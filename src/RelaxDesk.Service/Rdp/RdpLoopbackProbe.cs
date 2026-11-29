@@ -219,8 +219,13 @@ static class RdpLoopbackProbe
             return value.ValueKind == JsonValueKind.String ? value.GetString() ?? "n/a" : value.ToString();
         }
         string capture = "n/a", diagnostics = "n/a", displays = "n/a";
-        if (root.TryGetProperty("capture", out var sample) && sample.TryGetProperty("frames", out _))
-            capture = $"frames={Get("capture", "frames")} size={Get("capture", "width")}x{Get("capture", "height")} p50={Get("capture", "captureP50Ms")}ms p95={Get("capture", "captureP95Ms")}ms";
+        string CaptureSection(string section)
+        {
+            if (!root.TryGetProperty(section, out var node)) return "n/a";
+            if (node.TryGetProperty("error", out var failure)) return "error=" + failure.GetString();
+            return $"{Get(section, "frames")}f {Get(section, "width")}x{Get(section, "height")} p50={Get(section, "captureP50Ms")}ms";
+        }
+        capture = "gdi[" + CaptureSection("captureGdi") + "] dxgi[" + CaptureSection("captureDxgi") + "]";
         if (root.TryGetProperty("captureDiagnostics", out var diagnosticsNode))
             diagnostics = diagnosticsNode.ValueKind == JsonValueKind.Object && diagnosticsNode.TryGetProperty("error", out var failure)
                 ? "error=" + failure.GetString() : diagnosticsNode.GetRawText();

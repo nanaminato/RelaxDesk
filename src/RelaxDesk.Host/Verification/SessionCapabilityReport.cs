@@ -34,7 +34,9 @@ static class SessionCapabilityReport
             WindowsInputPrivilege.EnsureOrdinaryProcess();
             return new { ordinary = true };
         });
-        Capture(report, "capture", () => Sample());
+        Capture(report, "capture", () => Sample(new GdiCaptureBackend(), "gdi"));
+        Capture(report, "captureGdi", () => Sample(new GdiCaptureBackend(), "gdi"));
+        Capture(report, "captureDxgi", () => Sample(new DxgiCaptureBackend(), "dxgi"));
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine("capability_report=" + Path.GetFullPath(path));
@@ -51,31 +53,38 @@ static class SessionCapabilityReport
 
     static object Parse(string json) => JsonSerializer.Deserialize<JsonElement>(json);
 
-    static object Sample()
+    static object Sample(ICaptureBackend backend, string kind)
     {
-        using var desktop = new Desktop();
-        var times = new List<double>(10);
-        long bytes = 0;
-        int frames = 0;
-        for (int index = 0; index < 10; index++)
+        using (backend)
         {
-            var timer = Stopwatch.StartNew();
-            byte[] pixels = desktop.Capture();
-            times.Add(timer.Elapsed.TotalMilliseconds);
-            using var buffer = new MemoryStream();
-            using (var zip = new DeflateStream(buffer, CompressionLevel.Fastest, true)) zip.Write(pixels);
-            bytes += buffer.Length;
-            frames++;
+            var times = new List<double>(10);
+            long bytes = 0;
+            int frames = 0, width = 0, height = 0;
+            for (int index = 0; index < 10; index++)
+            {
+                var timer = Stopwatch.StartNew();
+                CapturedFrame? frame = backend.Capture(200);
+                if (frame is null) { times.Add(timer.Elapsed.TotalMilliseconds); continue; }
+                byte[] pixels = backend.ReadPixels(frame);
+                times.Add(timer.Elapsed.TotalMilliseconds);
+                width = frame.Width;
+                height = frame.Height;
+                using var buffer = new MemoryStream();
+                using (var zip = new DeflateStream(buffer, CompressionLevel.Fastest, true)) zip.Write(pixels);
+                bytes += buffer.Length;
+                frames++;
+            }
+            times.Sort();
+            return new
+            {
+                backend = kind,
+                frames,
+                width,
+                height,
+                captureP50Ms = Math.Round(times[times.Count / 2], 2),
+                captureP95Ms = Math.Round(times[Math.Max(0, (int)(times.Count * 0.95) - 1)], 2),
+                meanCompressedBytes = frames == 0 ? 0 : bytes / frames
+            };
         }
-        times.Sort();
-        return new
-        {
-            frames,
-            width = desktop.Width,
-            height = desktop.Height,
-            captureP50Ms = Math.Round(times[times.Count / 2], 2),
-            captureP95Ms = Math.Round(times[Math.Max(0, (int)(times.Count * 0.95) - 1)], 2),
-            meanCompressedBytes = frames == 0 ? 0 : bytes / frames
-        };
     }
 }
