@@ -138,6 +138,30 @@ Viewer ──TLS──> Host（运行在 Administrator 会话 4，捕获/编码/
 
 ## 9. 自动化状态
 
+### 2026-11-29 实机结果（192.168.1.3，Windows Server 2022）
+
+现场：codexdev 占用控制台会话 3；Administrator 会话 4 由 mstsc 断开并锁定；Host 在会话 4 监听 48200。
+
+| 观察 | 结果 |
+| --- | --- |
+| 规划与中继 | `probe_plan action=AttachRdp`；中继自检通过；`127.0.0.1:3389` 可连 |
+| 会话重新连接 | `Disconnected → Active`，约 1.0 s；会话 ID 仍为 4 |
+| 不变量 | 控制台仍为 3；codexdev 会话状态/所有者不变；无重复会话 |
+| 采集 | RDP 会话内 DXGI 可用（1280×800；`environment=rdp`）；GDI 30 帧 p50 24.57 ms |
+| 硬件编码 | `d3d11_available=true`、`h264_hw_encoder=true` |
+| Viewer 端到端 | Host 记录 `input_route=service-system-worker`、`media_transport=UDP`、`admin_input_first_forwarded`、`dxgi_changes frames=378`；控制台会话未变 |
+| 断开恢复 | 客户端结束后会话回到 `Disconnected`；控制台与另一会话不变 |
+
+实测踩到并已修复的障碍：
+
+1. `.rdp` 文件会触发“打开 RDP 文件”安全确认，且无法程序化确认；改用 `mstsc /v:127.0.0.1:<中继端口>`。
+2. 凭据提示由独立进程显示，窗口枚举不可见；需在该会话用户的 Credential Manager 中预置 `TERMSRV/127.0.0.1` 条目（Windows 以 DPAPI 保护，RelaxDesk 不保存明文）。
+3. `cmdkey` 在 WMI/批处理登录会话中不能写凭据；必须由该会话的交互登录执行。
+4. 普通用户不能把私有桌面的 owner 设为 SYSTEM；应以当前用户为 owner 再显式授权。
+5. 可见桌面承载 mstsc 会产生**自引用镜像**；必须放在私有桌面，且证书提示要由切换到该桌面的线程处理。
+
+仍未解决的架构约束：HostShell 的协调租约在 Viewer 准入期间每 250 ms 检查会话；Host 内附加的约 1.2 秒过渡里会话为 `Disconnected`，HostShell 会按旧逻辑结束当前 Viewer 授权（Viewer 显示“Host 已拒绝”）。正式版需要让 HostShell 在租约判定前触发/容忍附加。当前运行的是临时 SYSTEM 守护进程（`--rdp-attach-watch`，私有桌面客户端），会持续保持会话 `Active`；它不随重启自动恢复，`C:\ProgramData\RelaxDesk\rdp\watch.enabled` 为开关。
+
 ```powershell
 dotnet build RelaxDesk.sln -c Release
 dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --session-attachment
