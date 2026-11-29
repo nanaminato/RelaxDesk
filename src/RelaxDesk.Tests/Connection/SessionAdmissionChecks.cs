@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -141,7 +142,7 @@ internal static class SessionAdmissionChecks
                     }
                     string ticket = new('D', 64);
                     var topology = new DisplaySessionInfo(
-                        [new("one", new(0,0,640,360), 0,96,96,true,false,new string('A',64))], ["one","all"], "one", 1);
+                        [new("one", new(0,0,2,2), 0,96,96,true,false,new string('A',64))], ["one","all"], "one", 1);
                     await Wire.Write(ssl, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"],
                         InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
                         VideoVersion: VideoSettingsProtocol.Version, VideoSettings: VideoSettingsProtocol.Default), ct);
@@ -151,6 +152,7 @@ internal static class SessionAdmissionChecks
                     if (await Wire.Read(media, ct, 2048) != new Packet("media-v2", Text: ticket))
                         throw new IOException("Locked console media binding missing");
                     await Wire.Write(media, new("media-approved-v2"), ct);
+                    await RunLockedConsoleHost(ssl, media, topology, ct);
                     return;
                 }
                 if (mode is "wrong-password" or "rate-limit")
@@ -179,6 +181,7 @@ internal static class SessionAdmissionChecks
                 if (mode != "locked-console-active") throw new IOException("Fixture must not authorize a desktop");
                 Check(viewer.Features.Length == 0 && viewer.Data is null && viewer.ClipboardData is null &&
                     viewer.AudioData is null && viewer.Media is not null, "locked console opens only the authorized media channel");
+                Check(await RunLockedConsoleViewer(viewer, ct), "same locked console TLS session carries new desktop and input after unlock");
             }
             catch (HostAdmissionException error) when (mode is "confirm" or "cancel" or "rate-limit")
             {
@@ -193,5 +196,100 @@ internal static class SessionAdmissionChecks
             Check(prompted == (mode is "confirm" or "cancel" ? 1 : 0), "only manual valid offers prompt");
         }
         return checks;
+    }
+
+    static async Task RunLockedConsoleHost(Stream control, Stream media, DisplaySessionInfo topology, CancellationToken ct)
+    {
+        var display = new DisplaySwitchSession(topology, true);
+        var channel = new TcpTlsVideoChannel(media, true, true);
+        var epoch = new ServiceDesktopEpoch();
+        epoch.Observe(ServiceInputDesktop.LockedConsole);
+        long sequence = 0;
+        int accepted = 0;
+        void Require(bool condition)
+        {
+            if (!condition) throw new IOException("Unexpected display or input during locked console TLS handoff");
+        }
+        async Task ReadControl(string kind, long generation)
+        {
+            var packet = await SessionControl.Read(control, ct);
+            Require(packet.Kind == kind && packet.Sequence == ++sequence && packet.DisplayGeneration == generation);
+        }
+        async Task ReadInput(long generation, bool authorized)
+        {
+            var packet = await SessionControl.Read(control, ct);
+            Require(packet == InputProtocol.Encode(new("move"), ++sequence, generation));
+            Require(display.TryInput(packet.DisplayGeneration, () =>
+            {
+                Require(epoch.Accept(generation));
+                accepted++;
+            }) == authorized);
+        }
+        await ReadInput(1, false);
+        await channel.Write(Frame(1, 0x52), ct);
+        await ReadControl("display-ready-v2", 1);
+        Require(display.Confirm(1));
+        await ReadInput(1, true);
+
+        display.SuspendTopology(() => {});
+        epoch.Observe(ServiceInputDesktop.UserDesktop);
+        var next = display.ApplyTopology(topology with { Generation = 2 }, () => {});
+        await Wire.Write(control, new("display-topology-v2", DisplayState: next), ct);
+        await ReadInput(1, false);
+        await ReadControl("display-configured-v2", 2);
+        Require(display.ConfirmConfiguration(2));
+        await ReadInput(2, false);
+        await channel.Write(Frame(2, 0xA4), ct);
+        await ReadControl("display-ready-v2", 2);
+        Require(display.Confirm(2));
+        await ReadInput(1, false);
+        await ReadInput(2, true);
+        Require(accepted == 2);
+        await Wire.Write(control, new("pong-v2", 99), ct);
+
+        static MediaFrame Frame(long generation, byte color)
+        {
+            using var bytes = new MemoryStream();
+            using (var compressed = new DeflateStream(bytes, CompressionLevel.Fastest, leaveOpen: true))
+                compressed.Write(Enumerable.Repeat(color, 16).ToArray());
+            return new(MediaCodec.DeflateBgra, generation, 0, 2, 2, true, false, 0, 0, [], bytes.ToArray(), generation, 1);
+        }
+    }
+
+    static async Task<bool> RunLockedConsoleViewer(SessionClient client, CancellationToken ct)
+    {
+        var display = new DisplayViewerSession(client.DisplayState!, true);
+        long sequence = 0;
+        Task Input(long generation) => Wire.Write(client.Control, InputProtocol.Encode(new("move"), ++sequence, generation), ct);
+        Task Control(string kind, long generation) => Wire.Write(client.Control, new(kind, ++sequence, DisplayGeneration: generation), ct);
+
+        await Input(1);
+        var locked = await client.Video.Read(ct);
+        if (!Presented(locked, 1, 0x52)) return false;
+        await Control("display-ready-v2", 1);
+        await Input(1);
+
+        var update = await SessionControl.Read(client.Control, ct);
+        if (update.Kind != "display-topology-v2" || update.DisplayState is null) return false;
+        display.ReceiveTopology(update.DisplayState);
+        if (display.Ready || display.AcceptFrame(locked)) return false;
+        await Input(1);
+        await Control("display-configured-v2", 2);
+        await Input(2);
+        if (!Presented(await client.Video.Read(ct), 2, 0xA4)) return false;
+        await Control("display-ready-v2", 2);
+        await Input(1);
+        await Input(2);
+        return await Wire.Read(client.Control, ct) == new Packet("pong-v2", 99);
+
+        bool Presented(MediaFrame frame, long generation, byte color)
+        {
+            if (!frame.KeyFrame || frame.DisplayGeneration != generation || !display.AcceptFrame(frame)) return false;
+            using var encoded = new MemoryStream(frame.Data);
+            using var decoder = new DeflateStream(encoded, CompressionMode.Decompress);
+            byte[] pixels = new byte[16];
+            decoder.ReadExactly(pixels);
+            return pixels.All(pixel => pixel == color) && decoder.ReadByte() == -1 && display.Presented(generation);
+        }
     }
 }
