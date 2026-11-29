@@ -57,7 +57,7 @@ Host 转发输入时会携带该 Viewer 显示代次对应的 Worker 代次。�
 
 Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 恢复决策、生产 Host 媒体、命名管道和 Viewer 协议串在一条回环 TLS 连接内。它验证锁屏首帧、解锁后新画面及两次确认后的输入，模拟 WTS、桌面和输入。此检查已加入源码与安装负载验证脚本。
 
-本轮验证记录为 .NET SDK 11.0.100 Release 构建 0 个警告、0 个错误；核心套件 14,832 项通过，Broker 跨进程套件 122 项通过，Host 回环 TLS 锁屏交接用例通过，新增 HostShell loopback 附加契约 15 项通过。真实 WTS 控制台附加、Winlogon 画面和实际键鼠仍待 Windows 实机验证；完整记录、实机步骤和缺失证据见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。
+本轮验证记录为 .NET SDK 11.0.100 Release 构建 0 个警告、0 个错误；核心套件 14,832 项通过，Broker 跨进程套件 122 项通过，Host 回环 TLS 锁屏交接用例通过，新增 HostShell loopback 附加契约 16 项通过。真实 WTS 控制台附加、Winlogon 画面和实际键鼠仍待 Windows 实机验证；完整记录、实机步骤和缺失证据见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。
 
 普通桌面 Host 使用自动采集模式，先尝试 DXGI。若初始化返回设备不支持或找不到输出，或原生采集模块加载失败，改用 GDI 并写入 `capture_fallback`。锁屏采集使用独立 Worker，Windows 必须为恢复后的控制台提供显示输出。
 

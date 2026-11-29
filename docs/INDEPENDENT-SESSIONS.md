@@ -186,5 +186,5 @@ dotnet src/RelaxDesk.HostShell/bin/Release/net11.0-windows/RelaxDesk.HostShell.d
 
 - `--session-attachment`：27 项规划/校验用例（策略、SID、会话状态、控制台、重复会话、RDP 监听、附加后不变量）。
 - `--loopback-relay`：16 项中继与 `.rdp` 生成用例（仅回环、字节转发、端口拒绝、第二轮重连）。
-- `--rdp-attach-contracts`：15 项 HostShell/Host/TLS/跨进程 Broker 契约，覆盖 Viewer 已连接时断开、附加先于租约重建、新 Viewer、停止抑制和撤销释放（合成 RDP 客户端/WTS，不注入真实输入）。
+- `--rdp-attach-contracts`：16 项 HostShell/Host/TLS/跨进程 Broker 契约，覆盖 Viewer 已连接时断开、附加先于租约重建、新 Viewer、停止抑制和撤销释放（合成 RDP 客户端/WTS，不注入真实输入）。
 - 探针本身仍需要在目标 Windows Server 上以 LocalSystem 运行；本轮没有目标机登录，因此**没有新的实机附加结论**。早前提交的 192.168.1.3 结果仍见第 9 节，但不能当作当前提交的复测。

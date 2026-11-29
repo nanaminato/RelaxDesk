@@ -11,7 +11,7 @@ using RelaxDesk.Windows;
 namespace RelaxDesk.HostShell;
 
 /// <summary>
-/// Contract for the disconnect â†?loopback attach â†?broker-lease rebuild
+/// Contract for the disconnect ->loopback attach ->broker-lease rebuild
 /// sequence. The RDP client, broker authorization and WTS snapshot are test
 /// doubles; the production coordination, Host authentication/TLS/media and the
 /// real broker process are exercised. No real session or input is touched.
@@ -64,7 +64,11 @@ internal static class RdpAttachVerification
                     Volatile.Write(ref fake.Value, desktop with { ConnectionState = 4 });
                 }));
         };
-        SessionRdpAttach.Log = message => { lock (logs) logs.Add(message); };
+        SessionRdpAttach.Log = message =>
+        {
+            lock (logs) logs.Add(message);
+            window.Host.RecordLifecycle(message);
+        };
 
         window.Loaded += async (_, _) =>
         {
@@ -145,6 +149,10 @@ internal static class RdpAttachVerification
                     Check(attached == 1 && released == 0);
                     Check(HasLog("service_lease_recovered") ||
                         window.Host.LifecycleSnapshot().Any(line => line.Contains("service_lease_recovered", StringComparison.Ordinal)));
+                    string[] lifecycle = window.Host.LifecycleSnapshot();
+                    int attachIndex = Array.FindIndex(lifecycle, line => line.Contains("session_attach_ready", StringComparison.Ordinal));
+                    int recoveredIndex = Array.FindIndex(lifecycle, line => line.Contains("service_lease_recovered", StringComparison.Ordinal));
+                    Check(attachIndex >= 0 && recoveredIndex > attachIndex);
                     Check(window.Host.Generation == generation && window.Host.ListeningEndpoint?.Port == port);
                 }
 

@@ -74,7 +74,7 @@ dotnet --version
 | Session admission（含错误密码、reconnect 拒绝） | `PASS 48` |
 | Broker 跨进程 IPC | `PASS 122`（含 `rdp-attach-authorize` 拒绝路径） |
 | WPF service contracts | `PASS 27` |
-| **新增 loopback attach 契约** | `PASS 15` |
+| **新增 loopback attach 契约** | `PASS 16` |
 | WPF worker recovery | `PASS` |
 | 密码登录/首次批准/设备撤销 | `PASS` |
 | WPF error-details/pipeline/viewport/display/topology/input/pointer/audio/history/statistics/video/toolbar/UI/HWND | `PASS`，见日志 |
