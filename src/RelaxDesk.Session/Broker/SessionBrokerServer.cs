@@ -97,6 +97,20 @@ public sealed class SessionBrokerServer
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct))
             {deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);registration=await SessionAgentProtocol.Read(pipe,deadline.Token);}
             bool lockedConsole = registration == new SessionAgentPacket("locked-console-prove", registration.Nonce);
+            if (registration.Kind == "rdp-attach-authorize")
+            {
+                if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
+                    throw new System.Security.SecurityException("RDP attach authorization requires the installed LocalSystem broker");
+                using var requester = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: true);
+                requester.EnsureSession(allowDisconnected: true);
+                bool allowed = registration.Sequence == requester.Identity.SessionId &&
+                    requester.Identity.SessionId != InteractiveSessionLauncher.ReadConsoleSessionId() &&
+                    ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(requester.Identity.User);
+                diagnostic($"rdp_attach_authorize session={requester.Identity.SessionId} allowed={allowed}");
+                await Write(new(allowed ? "rdp-attach-authorized-v1" : "rdp-attach-denied-v1",
+                    registration.Nonce, registration.Sequence), ct);
+                return;
+            }
             if (lockedConsole && (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem()))
                 throw new System.Security.SecurityException("Locked console proof requires the installed LocalSystem broker");
             using var peer=LocalAgentPipe.AuthenticateClient(pipe,approvedUser,allowDisconnected:lockedConsole);

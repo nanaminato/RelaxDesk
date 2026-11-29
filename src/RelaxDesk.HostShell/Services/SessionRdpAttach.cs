@@ -110,6 +110,18 @@ internal static class SessionRdpAttach
         if (snapshot.Denial is null) return true;
         if (snapshot.Denial != "session-not-active") return false;
         if (!Enabled() || snapshot.SessionId is not { } session || session == snapshot.ConsoleSessionId) return false;
+        bool authorized;
+        try { authorized = await SessionAgentClient.AuthorizeRdpAttach(session, ct); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Record("session_attach_broker_unavailable type=" + error.GetType().Name);
+            return false;
+        }
+        if (!authorized)
+        {
+            Record("session_attach_denied");
+            return false;
+        }
         await gate.WaitAsync(ct);
         try
         {
