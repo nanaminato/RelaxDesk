@@ -6,13 +6,21 @@ namespace RelaxDesk.Session;
 
 public sealed record ServiceSetupResult(string Operation,bool Changed,string Root,string Owner,string? Version,uint Startup,bool Running,bool PendingDelete,bool RetainedFiles);
 public sealed record MachineServiceStatus(bool Installed,uint State,uint Startup,bool PendingDelete,
-    AdminWorkerDeployment? WorkerDeployment = null);
+    AdminWorkerDeployment? WorkerDeployment = null, bool? LockedConsoleEnabled = null, string? LockedConsoleDevice = null);
 
 public static class MachineServiceSetup
 {
     // Read-only bundle preflight, independent of protected installed receipts.
     public static string ValidatePackage(string package)=>ServicePayload.Read(ServiceFilePolicy.FullPath(package)).Version;
     public static MachineServiceStatus Inspect(string owner)=>Inspect(LocalAgentPipe.CanonicalUser(owner),new WindowsServiceRegistrationStore().Read());
+    public static MachineServiceStatus InspectLockedConsoleAccess(string owner, MachineServiceStatus status)
+    {
+        if (!status.Installed || status.PendingDelete) return status;
+        var state = new ServiceFilePolicy(ServiceFilePolicy.MachineRoot).ReadState();
+        return state is { Ready: true, PendingDelete: false } && state.Owner == LocalAgentPipe.CanonicalUser(owner)
+            ? status with { LockedConsoleEnabled = state.LockedConsoleEnabled, LockedConsoleDevice = state.LockedConsoleDevice }
+            : status;
+    }
     internal static MachineServiceStatus Inspect(string owner,ServiceRegistration? item)
     {
         owner=LocalAgentPipe.CanonicalUser(owner);

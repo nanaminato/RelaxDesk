@@ -54,6 +54,7 @@ internal sealed partial class HostWindow
     void SetTrusted(string[] entries)
     {
         trusted = entries;
+        UpdateLockedAccessDevices();
         LocalizedText.Bind(deviceOverview,"Text","Ui.DeviceTrustUi.Text194",entries.Length);
         trustedDevices.Items.Clear();
         foreach (var entry in entries)

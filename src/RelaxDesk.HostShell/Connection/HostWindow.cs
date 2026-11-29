@@ -85,7 +85,7 @@ internal sealed partial class HostWindow:Window
         };
         allow.Click+=async(_,_)=>await Decide(true);deny.Click+=async(_,_)=>await Decide(false);
         Host.Changed+=change=>Dispatcher.BeginInvoke(()=>Changed(change));Host.Diagnostic+=line=>Dispatcher.BeginInvoke(()=>{logs.Text=string.Join(Environment.NewLine,Host.Snapshot());if(!Host.Running)return;if(line.StartsWith("producer_error")||line.StartsWith("Session ended:")||line.StartsWith("clipboard_")||line.StartsWith("file_transfer_disabled"))detail.Text=line;if(line.StartsWith("audio_disabled")){LocalizedText.Bind(detail,"Text","Ui.AudioSession.Text164");}});
-        Closing+=async(_,e)=>{if(ServiceSetupBusy){e.Cancel=true;LocalizedText.Bind(serviceSetupNotice,"Text","Ui.HostWindow.Text353");return;}CancelRecovery();if(!Host.Running&&serviceAgent is null&&serviceAttempt is null&&serviceWatch is null)return;e.Cancel=true;if(closing)return;closing=true;await DisconnectService();await StopSharing();Close();};
+        Closing+=async(_,e)=>{if(ServiceSetupBusy||lockedAccessBusy){e.Cancel=true;LocalizedText.Bind(serviceSetupNotice,"Text","Ui.HostWindow.Text353");return;}CancelRecovery();if(!Host.Running&&serviceAgent is null&&serviceAttempt is null&&serviceWatch is null)return;e.Cancel=true;if(closing)return;closing=true;await DisconnectService();await StopSharing();Close();};
     }
     bool showingSettings;
     void ConfigureLanguageSelector()
@@ -335,7 +335,7 @@ internal sealed partial class HostWindow:Window
         switch(kind){
             case "listening":
                 if (Host.ListeningEndpoint is null) break;
-                CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text408");detail.Text=ListeningDetail;if(change.ServerFingerprint is {} serverPin)loginFingerprint.Text=serverPin;break;
+                CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text408");detail.Text=ListeningDetail;if(change.ServerFingerprint is {} serverPin)loginFingerprint.Text=serverPin;UpdateLockedAccessControls();break;
             case "desktop-unavailable":
                 if (change.DesktopReason == "host-input-token-denied") hostTokenDenied = true;
                 detail.Text = desktopNotice = change.DesktopReason switch

@@ -65,21 +65,9 @@ Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 
 
 新版 Viewer 在已建立的密码认证会话收到 Windows 锁屏或原会话断开通知后，会用已验证的 TLS 指纹和原设备凭据发起有界重连。重连重新经过 Host 准入及 Broker 锁屏授权。明确停止共享、被其他 Viewer 取代或 Windows 明确拒绝控制台附加时结束恢复。
 
-1. 安装版本匹配的 Host 和 Viewer。在 Host 的服务设置中更新或修复 Broker，连接服务并开始共享。通过现有 RelaxDesk 用户名、密码和本机批准，将测试 Viewer 登记为受信任设备。复制 Host 登录设置里的 TLS 证书指纹和受信任设备列表里对应的 Viewer 设备指纹。
-2. 从同一 Windows 账户打开管理员 PowerShell。使用 Host 应用包内的服务维护程序启用指定设备。以下变量使用刚复制的指纹，保留前导零并使用大写十六进制。
-
-   ```powershell
-   $device = '替换为 Viewer 设备指纹'
-   $pin = '替换为 Host TLS 证书指纹'
-   $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-   $session = (Get-Process -Id $PID).SessionId
-   $networkHost = @(Get-Process -Name 'RelaxDesk.Host' | Where-Object SessionId -eq $session)
-   if ($networkHost.Count -ne 1) { throw '当前 Windows 会话应恰好运行一个 RelaxDesk Host' }
-   $app = Split-Path (Split-Path $networkHost.Path -Parent) -Parent
-   $maintenance = Join-Path $app 'Service\RelaxDesk.Service.exe'
-   & $maintenance --set-locked-console-access --owner-sid $owner enable --device $device --tls-pin $pin
-   ```
+1. 安装版本匹配的 Host 和 Viewer。在 Host 的服务设置中更新或修复 Broker，连接服务并开始共享。通过现有 RelaxDesk 用户名、密码和本机批准，将测试 Viewer 登记为受信任设备。
+2. 在 Host 的「设置系统服务」中找到「无人值守锁屏访问」，选择受信任的 Viewer，点击「授权所选设备」并确认 Windows 提权提示。Host 自动使用当前共享的 TLS 证书指纹。
 
 3. 保持 Windows 账户登录，断开 MSTSC。用已授权 Viewer 重新连接，确认出现 Windows 锁屏，输入由 Windows 验证的解锁凭据。通过**同一条 Viewer 连接**验证普通桌面的画面与键鼠。确认期间无需重新打开 MSTSC，锁屏连接中也没有剪贴板、文件和音频通道。
 4. 保存 [MSTSC 日志](RDP-DISCONNECT-INVESTIGATION.md)。成功时应能关联 `locked_console_device_verified`、`locked_console_session_recovered`、`locked_console_worker_ready` 和 `service_desktop_transition`，并确认原 Host PID 没有改变。如果生产环境拒绝附加，保存 `locked_console_recovery_failed` 的 Win32 错误码以及当前控制台、原 WTS 会话和 Broker 版本。
-5. 验证密码错误和未授权设备不能触发恢复。通过 `& $maintenance --set-locked-console-access --owner-sid $owner disable` 撤销机器授权，再验证旧锁屏租约终止且新连接不能取得锁屏权限。
+5. 验证密码错误和未授权设备不能触发恢复。点击「撤销授权」，再验证旧锁屏租约终止且新连接不能取得锁屏权限。

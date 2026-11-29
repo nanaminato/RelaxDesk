@@ -25,6 +25,7 @@ internal static class ServiceSetupVerification
         internal MachineServiceStatus Current=new(false,0,0,false);
         internal Func<CancellationToken,Task<SessionAgentClient>>? Connector;
         internal int Connections;
+        internal (string? Device, string? Pin) LockedAccess;
         public Task<ServiceSetupPlan> Prepare(string host,bool uninstall,bool? automatic)
         {
             Prepared++;if(PreparationError is {} error)throw error;
@@ -34,6 +35,12 @@ internal static class ServiceSetupVerification
         {Runs++;Last=plan;if(RunError is {} error)throw error;int result=Pending is {} pending?await pending.Task:Code;if(result==0)Current=new(!plan.Uninstall,4,plan.Automatic==true?2u:3u,false);return result;}
         public Task<MachineServiceStatus> Inspect()=>Query?.Invoke()??Task.FromResult(Current);
         public Task<SessionAgentClient> Connect(CancellationToken ct){Connections++;return Connector?.Invoke(ct)??Task.FromException<SessionAgentClient>(new IOException("Fixture connection unavailable"));}
+        public Task<int> SetLockedConsoleAccess(string host, string? device, string? pin)
+        {
+            LockedAccess = (device, pin);
+            Current = Current with { LockedConsoleEnabled = device is not null, LockedConsoleDevice = device };
+            return Task.FromResult(0);
+        }
     }
     static IEnumerable<T> Children<T>(DependencyObject parent)where T:DependencyObject
     {for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is T item)yield return item;foreach(var nested in Children<T>(child))yield return nested;}}
@@ -94,6 +101,13 @@ internal static class ServiceSetupVerification
             try
             {
                 Check(!window.ServiceSetupBusy&&!window.Host.Running&&!window.ServiceRequired&&backend.Runs==0);
+                string device = new('A', 64), pin = new('B', 64);
+                backend.Current = new(true, 4, 3, false, AdminWorkerDeployment.Verified, false);
+                await window.InspectServiceInstallation();
+                await window.VerifyLockedAccessSettings(device, pin, Check,
+                    (expectedDevice, expectedPin) => Check(backend.LockedAccess == (expectedDevice, expectedPin)));
+                backend.Current = new(false, 0, 0, false);
+                await window.InspectServiceInstallation();
                 Check(window.InstallServiceButton.IsEnabled&&window.UninstallServiceButton.IsEnabled&&window.ServiceStartupChoice.SelectedIndex==0);
                 Check(await ServiceSetupBackend.OnSta(()=>Thread.CurrentThread.GetApartmentState())==ApartmentState.STA);
                 bool propagated=false;try{await ServiceSetupBackend.OnSta<int>(()=>throw new Win32Exception(1223));}catch(Win32Exception error)when(error.NativeErrorCode==1223){propagated=true;}Check(propagated);
