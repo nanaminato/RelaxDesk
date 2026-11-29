@@ -4,7 +4,7 @@ if(!$RunUserIntegration){throw 'Explicit -RunUserIntegration required: temporary
 $repository=Split-Path $PSScriptRoot -Parent;$output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh workspace/build fixture'}
 [void][IO.Directory]::CreateDirectory($output)
-$installers=@(Get-Content -LiteralPath (Join-Path $InstallerDirectory 'installers.json') -Raw | ConvertFrom-Json)
+$installers=(Get-Content -LiteralPath (Join-Path $InstallerDirectory 'installers.json') -Raw | ConvertFrom-Json)
 $runAliasLookup='NOT_TESTED';$checks=0;$steps=[Collections.Generic.List[object]]::new();$state='FAIL';$roles=@();$launched=$null;$restorePath=$null;$restoreBytes=$null
 function Check([bool]$Value,[string]$Message){if(!$Value){throw $Message};$script:checks++}
 function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$true){
@@ -133,7 +133,7 @@ try {
             Check ($resolved -ieq $expected -and $arguments.Length -eq 0 -and (Test-Path -LiteralPath $resolved -PathType Leaf)) ("Shortcut does not launch the role EXE directly: {0}; target=[{1}]; expected=[{2}]; argument length={3}" -f $path,$target,$expected,$arguments.Length)
         }
         $payload=Join-Path $role.root $role.release
-        $manifest=@(Get-Content -LiteralPath (Join-Path $payload 'SHA256SUMS.json') -Raw | ConvertFrom-Json)
+        $manifest=(Get-Content -LiteralPath (Join-Path $payload 'SHA256SUMS.json') -Raw | ConvertFrom-Json)
         foreach($member in $manifest){if((Get-FileHash -LiteralPath (Join-Path $payload $member.path) -Algorithm SHA256).Hash -ine $member.sha256){throw 'Installed payload hash mismatch'}}
         Check (@(Get-ChildItem -LiteralPath $payload -File -Recurse).Count -eq $manifest.Count+1) 'Installed runtime closure has unexpected files'
         $appInfo=[Diagnostics.ProcessStartInfo]::new($expected);$appInfo.UseShellExecute=$false;$appInfo.WindowStyle='Minimized';$appInfo.WorkingDirectory=$payload

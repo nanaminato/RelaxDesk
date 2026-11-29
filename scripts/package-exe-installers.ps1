@@ -30,7 +30,7 @@ try {
         if(!$metadata.version -or !$metadata.file_version){throw "Role package version is missing: $role"}
         if($sharedVersion -and ($metadata.version -cne $sharedVersion -or $metadata.file_version -cne $sharedFileVersion)){throw 'Host/Viewer versions differ'}
         $sharedVersion=$metadata.version;$sharedFileVersion=$metadata.file_version
-        $manifestPath=Join-Path $payload 'SHA256SUMS.json';$manifest=@(Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json)
+        $manifestPath=Join-Path $payload 'SHA256SUMS.json';$manifest=(Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json)
         if(@(Get-ChildItem -LiteralPath $payload -File -Recurse).Count -ne $manifest.Count+1){throw 'Unexpected role payload files'}
         $release='app-'+(Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.Substring(0,32).ToLowerInvariant()
         $lines=[Collections.Generic.List[string]]::new()

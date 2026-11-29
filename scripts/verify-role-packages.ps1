@@ -39,7 +39,7 @@ try {
         $package=Join-Path $destination $name
         $metadata=Get-Content -LiteralPath (Join-Path $package 'package.json') -Raw | ConvertFrom-Json
         Confirm ($metadata.role -in @('host','viewer')) 'Unknown role metadata'
-        $manifest=@(Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.json') -Raw | ConvertFrom-Json)
+        $manifest=(Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.json') -Raw | ConvertFrom-Json)
         Confirm (@(Get-ChildItem -LiteralPath $package -Recurse -File).Count -eq $manifest.Count+1) 'Unlisted package files'
         Confirm ($metadata.self_contained -and !$metadata.working_tree_dirty -and $metadata.rid -eq 'win-x64') 'Unexpected package provenance/runtime'
         Confirm ($metadata.version -and $metadata.file_version -and $metadata.revision -cmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') 'Missing or invalid role build provenance'
