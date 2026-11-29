@@ -188,7 +188,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             try
             {
                 var snapshot = WindowsSessionAccess.Read();
-                AdminInputConnection? locked = null;
+                (AdminInputConnection Worker, WindowsDisplaySelection Display)? locked = null;
                 if (!replacing && snapshot.Locked == true && (snapshot.ConnectionState == 4 || snapshot.IsActiveLockedConsole) &&
                     Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") == "1" &&
                     await Known(device) && scope.BindTrustedDevice(device))
@@ -202,13 +202,14 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                         return;
                     }
                 }
-                await using var lockedWorker = locked;
-                if (lockedWorker is not null)
+                await using var lockedWorker = locked?.Worker;
+                if (locked is { } authorized)
                 {
                     if (!await Known(device)) { await Status(tls, "denied-v2", lifetime.Token); return; }
                     ShellBridge.Emit("locked-console-approved", sessionId: scope.Id);
                     await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, null,
-                        scope, lifetime.Token, null, display, attachments, lease, sessions, lockedWorker: lockedWorker);
+                        scope, lifetime.Token, null, display, attachments, lease, sessions, lockedWorker: authorized.Worker,
+                        lockedDisplay: authorized.Display);
                     return;
                 }
                 if (!await CheckDesktop(tls, decision.Token)) return;
@@ -274,15 +275,20 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         return false;
     }
 
-    async Task<AdminInputConnection?> StartLockedConsole(SslStream tls, string deviceKey, CancellationToken ct)
+    async Task<(AdminInputConnection Worker, WindowsDisplaySelection Display)?> StartLockedConsole(SslStream tls, string deviceKey, CancellationToken ct)
     {
         try
         {
             using var user = WindowsIdentity.GetCurrent();
             if (user.User is not { } sid || !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(sid.Value)) return null;
             string pin = identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256);
+            WindowsDisplaySelection? selection = null;
             var worker = await AdminInputLauncher.StartLockedConsole(Guid.NewGuid(),
-                () => new WindowsDisplaySelection(display).Device, deviceKey, pin, async (nonce, token) =>
+                async token =>
+                {
+                    selection = await WindowsDisplaySelection.WaitForConsoleOutput(display, TimeSpan.FromSeconds(3), token);
+                    return selection.Device;
+                }, deviceKey, pin, async (nonce, token) =>
             {
                 await Wire.Write(tls, new(FullControlProtocol.LockedConsoleChallenge, Data: nonce), token);
                 var proof = await Wire.Read(tls, token, 2048);
@@ -292,11 +298,13 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                 return signature;
             }, ct);
             HostSessionLog.Write("locked_console_worker_ready");
-            return worker;
+            return (worker, selection!);
         }
         catch (Exception error) when (!ct.IsCancellationRequested &&
             (Expected(error) || error is System.Security.SecurityException or UnauthorizedAccessException or System.ComponentModel.Win32Exception))
         {
+            if (error is DisplayMetadataUnavailableException)
+                HostSessionLog.Write("locked_console_display_unavailable");
             HostSessionLog.Write($"locked_console_device_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}");
             return null;
         }

@@ -41,6 +41,40 @@ public sealed class WindowsDisplaySelection
     public DisplayInfo[] Topology=>snapshot.ToArray();
     public WindowsDisplaySelection Select(string device)=>new(snapshot,device);
     public WindowsDisplaySelection(string? device):this(WindowsDisplays.Enumerate(),device){}
+    public static Task<WindowsDisplaySelection> WaitForConsoleOutput(string? device, TimeSpan timeout, CancellationToken cancellation)
+        => WaitForConsoleOutput(device, timeout, () => WindowsDisplays.Enumerate(false, true), cancellation);
+
+    internal static async Task<WindowsDisplaySelection> WaitForConsoleOutput(string? device, TimeSpan timeout,
+        Func<DisplayInfo[]> read, CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(timeout);
+        try
+        {
+            while (true)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    var displays = read();
+                    if (displays.Length != 0 && (device is null or "all" ||
+                        displays.Any(item => item.Id.Equals(device, StringComparison.OrdinalIgnoreCase))))
+                    {
+                        var selection = new WindowsDisplaySelection(displays, device);
+                        string[] allowed = selection.Device == "all" ? [.. displays.Select(item => item.Id), "all"] : [selection.Device];
+                        if (DisplayTopologyAuthorization.CanTrack(new(displays, allowed, selection.Device, 1)))
+                            return selection;
+                    }
+                }
+                catch (DisplayMetadataUnavailableException) { }
+                await Task.Delay(150, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new DisplayMetadataUnavailableException();
+        }
+    }
     public WindowsDisplaySelection(DisplayInfo[] displays,string? device)
     {
         snapshot=DisplayTopology.Validate(displays);Bounds=DisplayTopology.Select(snapshot,device);

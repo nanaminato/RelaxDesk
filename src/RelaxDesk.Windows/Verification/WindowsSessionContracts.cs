@@ -15,6 +15,31 @@ public static class WindowsSessionContracts
     public static async Task Run()
     {
         int count=0;void Check(bool condition){if(!condition)throw new IOException($"Windows session contract {count+1} failed");count++;}
+        var monitor = new DisplayInfo("fixture", new(0,0,640,480), 0,96,96,true,false,new string('A',64));
+        int outputReads = 0;
+        var restored = await WindowsDisplaySelection.WaitForConsoleOutput("fixture", TimeSpan.FromSeconds(2),
+            () => ++outputReads switch
+            {
+                1 => [],
+                2 => [monitor with { Id = "different" }],
+                3 => [monitor with { Identity = null }],
+                _ => [monitor]
+            }, CancellationToken.None);
+        Check(restored.Device == "fixture" && outputReads == 4);
+        try
+        {
+            await WindowsDisplaySelection.WaitForConsoleOutput(null, TimeSpan.FromMilliseconds(20),
+                () => [], CancellationToken.None);
+            throw new IOException("Missing console output was accepted");
+        }
+        catch (DisplayMetadataUnavailableException) { Check(true); }
+        try
+        {
+            await WindowsDisplaySelection.WaitForConsoleOutput(null, TimeSpan.FromSeconds(2),
+                () => throw new IOException("Cancelled request enumerated output"), new CancellationToken(true));
+            throw new IOException("Cancelled display lookup was accepted");
+        }
+        catch (OperationCanceledException) { Check(true); }
         var active=new WindowsSessionSnapshot(1,0,true,"Default","Default");
         Check(active.Denial is null);active.EnsureAllowed();
         Check((active with { Locked = true }).Denial == "session-locked");

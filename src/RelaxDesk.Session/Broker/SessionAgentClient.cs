@@ -23,7 +23,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
         Interlocked.Exchange(ref secureAttentionPending, 1);
     }
     public static async Task<SessionAgentClient> ConnectLockedConsoleInput(Guid grant, string deviceKey, string tlsFingerprint,
-        Func<byte[], CancellationToken, Task<byte[]>> prove, Func<string> selectDisplay, CancellationToken ct)
+        Func<byte[], CancellationToken, Task<byte[]>> prove, Func<CancellationToken, Task<string>> selectDisplay, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(16));
@@ -33,7 +33,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
         {
             string nonce = grant.ToString("N");
             await ProveLockedConsoleDevice(pipe, nonce, deviceKey, tlsFingerprint, prove, token);
-            return await RequestInput(pipe, nonce, selectDisplay(), token, lockedConsole: true);
+            return await RequestInput(pipe, nonce, await selectDisplay(token), token, lockedConsole: true);
         }
         catch { pipe.Dispose(); throw; }
     }

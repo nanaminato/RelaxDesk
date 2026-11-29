@@ -110,7 +110,7 @@ internal static class HostConnection
         Packet hello, string backend, string? selectedFileRoot, ShellBridge.Session? shell, CancellationToken stop,
         FileTransferResumeStore? fileResumes, string? selectedDisplay, AttachmentRouter? attachments = null,
         SingleSessionAdmission.Lease? lease = null, SingleSessionAdmission? admission = null, string? credential = null,
-        AdminInputConnection? lockedWorker = null)
+        AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null)
     {
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         await using var elevated = lockedWorker ?? (synthetic && hello.DeviceKey is not null && backend is ("test-admin-lifecycle" or "test-admin-worker-loss")
@@ -146,7 +146,8 @@ internal static class HostConnection
         }
         var availableFeatures=lockedWorker is null ? SessionCapabilities.All : [];
         await VideoHostSession.Run(listener, client, tls, identity, hello, backend, stop,
-            availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,credential);
+            availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,credential,
+            lockedDisplay: lockedDisplay);
     }
 
     internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey, CancellationToken stop)

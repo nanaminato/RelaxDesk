@@ -28,7 +28,7 @@ internal static class VideoHostSession
     public static async Task Run(TcpListener listener, TcpClient controlSocket, SslStream control, HostMediaIdentity identity,
         Packet hello, string backend, CancellationToken stop, string[]? grantedFeatures = null, string? selectedFileRoot = null, FileTransferResumeStore? fileResumes=null,string? selectedDisplay=null,AdminInputConnection? elevated=null,string? shellSessionId=null, AttachmentRouter? attachments=null,
         SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null, string? credential=null,
-        WindowsDisplaySelection? testDisplay=null)
+        WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null)
     {
         var certificate = identity.Certificate;
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
@@ -54,9 +54,10 @@ internal static class VideoHostSession
             if (originalDesktop is null || originalDesktop.SessionId != originalDesktop.ConsoleSessionId)
                 throw new WindowsSessionUnavailableException("physical-console-session-changed");
             CheckServiceDesktop(originalDesktop);
+            lockedDisplay?.EnsureCurrent();
         }
         else originalDesktop?.EnsureAllowed();
-        var displaySelection=synthetic?testDisplay:new WindowsDisplaySelection(selectedDisplay);
+        var displaySelection=synthetic?testDisplay:lockedDisplay??new WindowsDisplaySelection(selectedDisplay);
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
         DisplayInfo[]? syntheticTopology = backend == "test-oversized-udp"
