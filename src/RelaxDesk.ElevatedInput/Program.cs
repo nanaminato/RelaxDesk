@@ -3,7 +3,8 @@ using RelaxDesk.Core;
 using RelaxDesk.Session;
 using RelaxDesk.Windows;
 
-bool serviceInput = args is ["--service-input", ..];
+bool lockedConsole = args is ["--locked-console-input", ..];
+bool serviceInput = lockedConsole || args is ["--service-input", ..];
 if (serviceInput) args = args[1..];
 string? fingerprint = args is ["--local-consent", var device, ..] ? device : null;
 if (fingerprint is not null && !LocalConnectionConsent.ValidFingerprint(fingerprint)) return 2;
@@ -33,7 +34,13 @@ try
     {
         using var desktop = await LocalAgentPipe.ConnectDesktop(request.Grant, startup.Token);
         LocalAgentPipe.AuthenticateAdminCoordinator(desktop, request.CoordinatorPid, request.Owner);
-        await ServiceDesktopWorker.Run(pipe, desktop, request.Grant, () => new WindowsDisplaySelection(request.Display), CancellationToken.None, ServiceWorkerDiagnostics.Message);
+        uint? lockedConsoleSession = lockedConsole ? InteractiveSessionLauncher.ActiveConsoleSessionId() : null;
+        if (lockedConsole && !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(request.Owner))
+            return 3;
+        bool reportPrimary = lockedConsole && request.Display == ServiceDesktopProtocol.ConsolePrimary;
+        await ServiceDesktopWorker.Run(pipe, desktop, request.Grant,
+            () => reportPrimary ? new WindowsDisplaySelection(WindowsDisplays.Enumerate(false), null) : new WindowsDisplaySelection(request.Display),
+            CancellationToken.None, ServiceWorkerDiagnostics.Message, lockedConsoleSession, reportPrimary);
     }
     else await ElevatedInputWorker.Run(pipe, request.Grant, () => new WindowsDisplaySelection(request.Display), CancellationToken.None);
     return 0;

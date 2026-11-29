@@ -316,7 +316,7 @@ public sealed partial class ViewerWindow : Window
                 {
             if (target.UserName is not null)
             {
-                string endpoint = new IPEndPoint(IPAddress.Parse(target.Host), target.Port).ToString();
+                string endpoint = new ConnectionEndpoint(target.Host, target.Port).ToString();
                 string? credential = null;
                 if (!App.VerificationMode)
                 {
@@ -335,7 +335,7 @@ public sealed partial class ViewerWindow : Window
                 }
                 if (previousPin is null && target.Pin.Length == 0)
                 {
-                    try { PasswordLoginSettings.SaveServerPin(new IPEndPoint(IPAddress.Parse(target.Host), target.Port).ToString(), connection.VerifiedFingerprint); }
+                    try { PasswordLoginSettings.SaveServerPin(new ConnectionEndpoint(target.Host, target.Port).ToString(), connection.VerifiedFingerprint); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                     { ViewerSessionLog.Record("server-pin-save-failed", error); }
                 }
@@ -350,20 +350,22 @@ public sealed partial class ViewerWindow : Window
             established=true;connectedAt=Stopwatch.GetTimestamp();onConnected();
             token.Clear();
             var permissionGate = new AccessGate(); permissionGate.Approve(connection.Features); sessionPermissions = permissionGate; inputVersion=connection.InputVersion;inputAuthorized=true;
+            lockedConsoleInput = connection.SupportsLockedConsoleSas;
             StartDisplaySession(connection);
             BeginVideoSettings(connection);
             controlTraffic = new(connection.Control, leaveOpen: true);
-            fileTraffic = new(connection.Data!);
+            fileTraffic = connection.Data is null ? null : new(connection.Data);
             var clipboardCounters = new TrafficAccountingCounters();
-            clipboardTraffic = new(connection.ClipboardData!, sharedCounters: clipboardCounters);
+            clipboardTraffic = connection.ClipboardData is null ? null : new(connection.ClipboardData, sharedCounters: clipboardCounters);
             audioTraffic = connection.AudioData is null ? null : new(connection.AudioData);
-            await StartFileSession(connection,fileTraffic,cancellation.Token);
-            var clipboardOffers=StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token);
+            if (fileTraffic is not null) await StartFileSession(connection,fileTraffic,cancellation.Token);
+            var clipboardOffers = clipboardTraffic is null ? null :
+                StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token);
             StartAudio(connection,audioTraffic,permissionGate,cancellation.Token);
             long initialCoalescedMoves = outgoing.CoalescedMoves;
             long initialDroppedPointerMoves = Interlocked.Read(ref droppedPointerMoves);
             BeginStatistics(()=>new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),connection.Video.TransportName,connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight)),
-                new(new IPEndPoint(IPAddress.Parse(target.Host), target.Port).ToString(), DateTimeOffset.UtcNow,
+                new(new ConnectionEndpoint(target.Host, target.Port).ToString(), DateTimeOffset.UtcNow,
                     DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                     connection.InputVersion, connection.DisplayVersion, connection.VideoVersion, [.. connection.Features]));
             toolbarStatisticsSource = () => new(metrics.ReadCounters(), connection.Video.TransportName,
@@ -428,7 +430,7 @@ public sealed partial class ViewerWindow : Window
                     {
                         if (!connection.AcceptClipboardRecoveryOffer(packet))
                             throw new InvalidDataException("Unexpected clipboard recovery offer");
-                        if (ClipboardFormats.Granted(permissionGate).Any) clipboardOffers.TryWrite(packet);
+                        if (ClipboardFormats.Granted(permissionGate).Any) clipboardOffers?.TryWrite(packet);
                         continue;
                     }
                     if (packet.Kind == QuicRecoveryProtocol.OfferKind)

@@ -41,6 +41,49 @@ public sealed class WindowsDisplaySelection
     public DisplayInfo[] Topology=>snapshot.ToArray();
     public WindowsDisplaySelection Select(string device)=>new(snapshot,device);
     public WindowsDisplaySelection(string? device):this(WindowsDisplays.Enumerate(),device){}
+    public static Task<WindowsDisplaySelection> WaitForConsoleOutput(string? device, TimeSpan timeout, CancellationToken cancellation,
+        string? expectedIdentity = null)
+        => WaitForConsoleOutput(device, timeout, () => WindowsDisplays.Enumerate(false, true), cancellation, expectedIdentity);
+
+    internal static async Task<WindowsDisplaySelection> WaitForConsoleOutput(string? device, TimeSpan timeout,
+        Func<DisplayInfo[]> read, CancellationToken cancellation, string? expectedIdentity = null)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(timeout);
+        try
+        {
+            while (true)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    var displays = read();
+                    string? selected = device;
+                    bool found = displays.Length != 0 && (device is null or "all" ||
+                        displays.Any(item => item.Id.Equals(device, StringComparison.OrdinalIgnoreCase)));
+                    if (expectedIdentity is not null)
+                    {
+                        var matches = displays.Where(item => item.Identity == expectedIdentity).Take(2).ToArray();
+                        found = matches.Length == 1;
+                        if (found) selected = matches[0].Id;
+                    }
+                    if (found)
+                    {
+                        var selection = new WindowsDisplaySelection(displays, selected);
+                        string[] allowed = selection.Device == "all" ? [.. displays.Select(item => item.Id), "all"] : [selection.Device];
+                        if (DisplayTopologyAuthorization.CanTrack(new(displays, allowed, selection.Device, 1)))
+                            return selection;
+                    }
+                }
+                catch (DisplayMetadataUnavailableException) { }
+                await Task.Delay(150, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new DisplayMetadataUnavailableException();
+        }
+    }
     public WindowsDisplaySelection(DisplayInfo[] displays,string? device)
     {
         snapshot=DisplayTopology.Validate(displays);Bounds=DisplayTopology.Select(snapshot,device);

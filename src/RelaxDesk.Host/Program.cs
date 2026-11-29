@@ -19,6 +19,59 @@ string? selectedFileRoot = null,selectedDisplay=null;
 while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--display")
 {if(option=="--file-root")selectedFileRoot=Path.GetFullPath(value);else selectedDisplay=value;args=remaining;}
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
+if (args is ["--session-capability-report", var capabilityReport])
+{
+    try { SessionCapabilityReport.Write(capabilityReport); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args is ["--rdp-session-client", ..])
+{
+    int relayPort = 0, maxSeconds = 900, width = 0, height = 0; string placement = "offscreen"; string? clientLog = null, credentialFile = null;
+    bool useRdpFile = false;
+    for (int index = 1; index < args.Length; index++)
+    {
+        switch (args[index])
+        {
+            case "--rdp-file": useRdpFile = true; break;
+            case "--relay-port": relayPort = int.Parse(args[++index], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--placement": placement = args[++index]; break;
+            case "--log": clientLog = args[++index]; break;
+            case "--credential-file": credentialFile = args[++index]; break;
+            case "--width": width = int.Parse(args[++index], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--height": height = int.Parse(args[++index], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--max-seconds": maxSeconds = int.Parse(args[++index], System.Globalization.CultureInfo.InvariantCulture); break;
+            default: throw new ArgumentException("Unknown RDP session client option " + args[index]);
+        }
+    }
+    Environment.ExitCode = await RdpSessionClient.RunAsync(relayPort, placement, clientLog, width > 0 ? width : null, height > 0 ? height : null, maxSeconds, useRdpFile, credentialFile);
+    return;
+}
+if (args is ["--locked-console-transport-contract"])
+{
+    try { await LockedConsoleTransportContract.Run(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args is ["--diagnose-session"])
+{
+    var snapshot = WindowsSessionAccess.Read();
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+    {
+        version = BuildIdentity.Version,
+        snapshot.SessionId,
+        snapshot.ConsoleSessionId,
+        snapshot.ConnectionState,
+        snapshot.Locked,
+        snapshot.VisibleWindowStation,
+        snapshot.ThreadDesktop,
+        snapshot.InputDesktop,
+        snapshot.InputDesktopOpenError,
+        snapshot.IsActiveLockedConsole,
+        snapshot.Denial
+    }));
+    return;
+}
 if(args is ["--secure-desktop-transport-probe",var secureTransportOutput])
 {
     try{await SecureDesktopTransportProbe.Run(secureTransportOutput);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -217,7 +270,13 @@ using var stop = new CancellationTokenSource();
 using var shell = shellMode ? new ShellBridge(stop) : null;
 await using var diagnosticLifetime=HostSessionLog.Lifetime;
 await using var fileResumes=selectedFileRoot is null?null:new FileTransferResumeStore(selectedFileRoot,diagnostic:HostSessionLog.Write);
-Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); listener.Stop(); };
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    HostSessionLog.Write("host_cancel source=console_cancel");
+    stop.Cancel();
+    listener.Stop();
+};
 try
 {
     if (!syntheticBackend)

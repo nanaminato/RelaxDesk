@@ -11,7 +11,8 @@ public sealed class SessionBrokerServer
     readonly SessionAgentRegistry registry;
     readonly SessionAgentRegistry inputRegistry;
     readonly Action<string> diagnostic;
-    readonly Channel<uint> invalidations=Channel.CreateBounded<uint>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
+    readonly Channel<(uint Session, uint EventType, bool Revoke)> sessionChanges =
+        Channel.CreateBounded<(uint, uint, bool)>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
     readonly CancellationTokenSource stop=new();
     int started;
     public SessionBrokerServer(string approvedUser,string name=LocalAgentPipe.Name,Action<string>? diagnostic=null)
@@ -21,7 +22,12 @@ public sealed class SessionBrokerServer
         registry=new(this.approvedUser);inputRegistry=new(this.approvedUser);this.diagnostic=diagnostic??(_=>{});
     }
     // SCM callbacks enqueue only; a full event queue ends all leases rather than dropping a security transition.
-    public void InvalidateSession(uint session){if(!invalidations.Writer.TryWrite(session))RequestStop();}
+    public void InvalidateSession(uint session){if(!sessionChanges.Writer.TryWrite((session, 0, true)))RequestStop();}
+    public void OnSessionChange(uint session, uint eventType)
+    {
+        bool revoke = eventType is 2 or 4 or 6 or 7 or 11;
+        if (!sessionChanges.Writer.TryWrite((session, eventType, revoke)) && revoke) RequestStop();
+    }
     public void RequestStop(){try{_=stop.CancelAsync();}catch(ObjectDisposedException){}}
     public async Task Run(CancellationToken ct,Action? ready=null)
     {
@@ -29,7 +35,14 @@ public sealed class SessionBrokerServer
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,ct);
         using var slots=new SemaphoreSlim(7);
         var workers=new List<Task>();NamedPipeServerStream? listening=null;
-        var events=Task.Run(async()=>{await foreach(var session in invalidations.Reader.ReadAllAsync(lifetime.Token)){registry.Invalidate(session);inputRegistry.Invalidate(session);}},lifetime.Token);
+        var events = Task.Run(async () =>
+        {
+            await foreach (var change in sessionChanges.Reader.ReadAllAsync(lifetime.Token))
+            {
+                if (change.Revoke) { registry.Invalidate(change.Session); inputRegistry.Invalidate(change.Session); }
+                diagnostic($"wts_session_change session={change.Session} event_type={change.EventType} leases_revoked={change.Revoke}");
+            }
+        }, lifetime.Token);
         try
         {
             lifetime.Token.ThrowIfCancellationRequested();
@@ -83,8 +96,30 @@ public sealed class SessionBrokerServer
             SessionAgentPacket registration;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct))
             {deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);registration=await SessionAgentProtocol.Read(pipe,deadline.Token);}
-            using var peer=LocalAgentPipe.AuthenticateClient(pipe,approvedUser);
-            inputLease = registration == new SessionAgentPacket("input-register", registration.Nonce);
+            bool lockedConsole = registration == new SessionAgentPacket("locked-console-prove", registration.Nonce);
+            if (registration.Kind == "rdp-attach-authorize")
+            {
+                if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
+                    throw new System.Security.SecurityException("RDP attach authorization requires the installed LocalSystem broker");
+                using var requester = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: true);
+                requester.EnsureSession(allowDisconnected: true);
+                bool allowed = registration.Sequence == requester.Identity.SessionId &&
+                    requester.Identity.SessionId != InteractiveSessionLauncher.ReadConsoleSessionId() &&
+                    ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(requester.Identity.User);
+                diagnostic($"rdp_attach_authorize session={requester.Identity.SessionId} allowed={allowed}");
+                await Write(new(allowed ? "rdp-attach-authorized-v1" : "rdp-attach-denied-v1",
+                    registration.Nonce, registration.Sequence), ct);
+                return;
+            }
+            if (lockedConsole && (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem()))
+                throw new System.Security.SecurityException("Locked console proof requires the installed LocalSystem broker");
+            using var peer=LocalAgentPipe.AuthenticateClient(pipe,approvedUser,allowDisconnected:lockedConsole);
+            System.Action? checkLockedConsole = null;
+            if (lockedConsole)
+            {
+                checkLockedConsole = await VerifyLockedConsoleDevice(pipe, peer, ct);
+            }
+            inputLease = lockedConsole || registration == new SessionAgentPacket("input-register", registration.Nonce);
             if (inputLease)
             {
                 if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
@@ -93,15 +128,18 @@ public sealed class SessionBrokerServer
                 using var launchDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 launchDeadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
                 var display = await Wire.Read(pipe, launchDeadline.Token, 2048);
-                if (display != new Packet("service-input-display-v1", Text: display.Text) || !AdminInputChannel.ValidDisplay(display.Text))
+                if (display != new Packet("service-input-display-v1", Text: display.Text) || !AdminInputChannel.ValidDisplay(display.Text) ||
+                    !lockedConsole && display.Text == ServiceDesktopProtocol.ConsolePrimary)
                     throw new InvalidDataException("Invalid service input display request");
                 // All executable paths, SID, PID and target session are derived by the broker.
                 // A client can supply only an opaque grant and a bounded display identity.
                 string executable = ServiceDeploymentTrust.ResolveElevatedInput(approvedUser);
                 var request = new AdminInputLaunchRequest(Guid.ParseExact(registration.Nonce, "N"), peer.Identity.ProcessId, approvedUser, display.Text!);
                 peer.EnsureActive();
+                checkLockedConsole?.Invoke();
                 uint pid = InteractiveSessionLauncher.LaunchInConsoleSession(executable,
-                    "--service-input " + string.Join(" ", request.Arguments().Select(QuoteArgument)), peer.Identity.SessionId);
+                    (lockedConsole ? "--locked-console-input " : "--service-input ") +
+                    string.Join(" ", request.Arguments().Select(QuoteArgument)), peer.Identity.SessionId);
                 inputWorker = System.Diagnostics.Process.GetProcessById(checked((int)pid));
                 await Write(new("input-started", lease.Nonce, pid, lease.Id), ct);
                 diagnostic($"service_input_started session={peer.Identity.SessionId} coordinator_pid={peer.Identity.ProcessId} worker_pid={pid}");
@@ -111,23 +149,40 @@ public sealed class SessionBrokerServer
                 lease=registry.Acquire(peer.Identity,registration);
                 await Write(lease.Approval,ct);
             }diagnostic($"agent_registered session={peer.Identity.SessionId} pid={peer.Identity.ProcessId}");
+            long lastSecureAttention = 0;
+            void SecureAttention()
+            {
+                long now = Environment.TickCount64;
+                if (lastSecureAttention != 0 && now - lastSecureAttention < 2000) return;
+                lastSecureAttention = now;
+                try
+                {
+                    bool submitted = LockedConsoleRecovery.TrySendSecureAttention(pipe, peer);
+                    diagnostic($"locked_console_sas session={peer.Identity.SessionId} submitted={submitted}");
+                }
+                catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or System.ComponentModel.Win32Exception)
+                {
+                    diagnostic($"locked_console_sas_unavailable session={peer.Identity.SessionId} hresult=0x{error.HResult:X8}");
+                }
+            }
             while(true)
             {
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
                 var reading=SessionAgentProtocol.Read(pipe,deadline.Token);
                 if(await Task.WhenAny(reading,lease.Revoked)==lease.Revoked)
                 {await deadline.CancelAsync();try{await reading;}catch(OperationCanceledException){}break;}
-                var packet=await reading;peer.EnsureActive();await Write(lease.Accept(packet),ct);
+                var packet=await reading;peer.EnsureActive();checkLockedConsole?.Invoke();
+                await Write(lease.Accept(packet, lockedConsole ? SecureAttention : null),ct);
             }
         }
-        catch(Exception error){diagnostic($"agent_ended error_type={error.GetType().Name}");}
+        catch(Exception error){diagnostic($"agent_ended session={lease?.Identity.SessionId} input_lease={inputLease} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");}
         finally
         {
+            bool workerExited = inputWorker is null;
             if(lease is not null)
             {
                 using var terminal=new CancellationTokenSource(TimeSpan.FromSeconds(1));
                 try{await Write(new("stopped",lease.Nonce,Lease:lease.Id),terminal.Token);}catch(Exception){}
-                (inputLease ? inputRegistry : registry).Release(lease);diagnostic($"agent_released session={lease.Identity.SessionId}");
             }
             if (inputWorker is not null)
             {
@@ -135,14 +190,104 @@ public sealed class SessionBrokerServer
                 {
                     // The coordinator normally sends End and receives the release acknowledgement first.
                     // A dead/revoked coordinator must not leave an input worker behind.
-                    if (!inputWorker.HasExited && !inputWorker.WaitForExit(1500)) inputWorker.Kill();
+                    bool forced = !inputWorker.HasExited && !inputWorker.WaitForExit(1500);
+                    if (forced) inputWorker.Kill();
+                    workerExited = inputWorker.HasExited || inputWorker.WaitForExit(1500);
+                    int? exit = workerExited ? inputWorker.ExitCode : null;
+                    diagnostic($"input_worker_released worker_pid={inputWorker.Id} exit_code={exit} forced={forced}");
                 }
                 catch (InvalidOperationException) { }
                 catch (System.ComponentModel.Win32Exception error) { diagnostic($"input_worker_cleanup_failed error={error.NativeErrorCode}"); }
                 finally { inputWorker.Dispose(); }
             }
+            if (lease is not null)
+            {
+                if (workerExited)
+                {
+                    (inputLease ? inputRegistry : registry).Release(lease);
+                    diagnostic($"agent_released session={lease.Identity.SessionId}");
+                }
+                else
+                {
+                    inputRegistry.Invalidate(lease.Identity.SessionId);
+                    diagnostic($"input_worker_release_unconfirmed session={lease.Identity.SessionId} slot_retained=true");
+                }
+            }
         }
         async Task Write(SessionAgentPacket packet,CancellationToken token)
         {using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(2));await SessionAgentProtocol.Write(pipe,packet,deadline.Token);}
+    }
+
+    async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        var profile = await Wire.Read(pipe, token, 2048);
+        string pin = profile.Text!;
+        var files = new ServiceFilePolicy(ServiceFilePolicy.MachineRoot);
+        PasswordVerifier? verifiedPassword = null;
+        try
+        {
+            if (profile.DeviceKey is not { Length: > 0 and <= 160 } || !ServiceFilePolicy.ValidFingerprint(profile.Text) ||
+                profile != new Packet("locked-console-profile-v1", DeviceKey: profile.DeviceKey, Text: profile.Text, Origin: profile.Origin, Data: profile.Data) ||
+                (profile.Origin is null) != (profile.Data is null))
+                throw new InvalidDataException("Invalid locked console device profile");
+            if (profile.Data is not null)
+            {
+                verifiedPassword = ServiceDeploymentTrust.ReadLockedConsolePassword(files, approvedUser, pin);
+                if (verifiedPassword?.Verify(profile.Origin, profile.Data) != true)
+                    throw new System.Security.SecurityException("Locked console password rejected by machine policy");
+            }
+        }
+        finally
+        {
+            if (profile.Data is not null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(profile.Data);
+        }
+        string key = profile.DeviceKey!;
+        using var publicKey = DeviceIdentity.Import(key);
+        bool Trusted(string fingerprint)
+        {
+            if (verifiedPassword is null)
+                return ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, approvedUser, fingerprint, pin);
+            var current = ServiceDeploymentTrust.ReadLockedConsolePassword(files, approvedUser, pin);
+            return current is not null && ServiceDeploymentTrust.SameVerifier(verifiedPassword, current);
+        }
+        if (!Trusted(DeviceIdentity.Fingerprint(publicKey)))
+            throw new System.Security.SecurityException("Locked console device is not machine-authorized");
+        var challenge = new LockedConsoleChallenge(requester.Identity, key, pin, TimeProvider.System);
+        await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleChallenge, Data: challenge.Nonce), token);
+        var proof = await Wire.Read(pipe, token, 2048);
+        requester.EnsureSession(allowDisconnected: true);
+        if (proof.Data is not { Length: 64 } signature ||
+            proof != new Packet(FullControlProtocol.LockedConsoleProof, Data: signature) ||
+            !challenge.TryVerify(requester.Identity, signature, Trusted))
+            throw new System.Security.SecurityException("Locked console device proof rejected");
+        diagnostic($"locked_console_device_verified session={requester.Identity.SessionId} pid={requester.Identity.ProcessId}");
+        string fingerprint = DeviceIdentity.Fingerprint(publicKey);
+        using (var recovery = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            recovery.CancelAfter(TimeSpan.FromSeconds(6));
+            try { await LockedConsoleRecovery.Recover(pipe, requester, () => Trusted(fingerprint), recovery.Token); }
+            catch (Exception error)
+            {
+                int? win32 = (error as System.ComponentModel.Win32Exception)?.NativeErrorCode;
+                diagnostic($"locked_console_recovery_failed session={requester.Identity.SessionId} type={error.GetType().Name} hresult=0x{error.HResult:X8} win32={win32}");
+                if (win32 == LockedConsoleRecovery.ConsoleReconnectUnsupported)
+                    await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleUnsupported), token);
+                else if (error is LockedConsoleOccupiedException)
+                    await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleOccupied), token);
+                throw;
+            }
+        }
+        diagnostic($"locked_console_session_recovered session={requester.Identity.SessionId}");
+        void CheckLease()
+        {
+            if (!Trusted(fingerprint) || !LockedConsoleRecovery.IsOriginalConsole(requester))
+                throw new System.Security.SecurityException("Locked console lease was revoked or lost its console");
+        }
+        CheckLease();
+        await Wire.Write(pipe, new("locked-console-device-verified-v1"), token);
+        return CheckLease;
     }
 }

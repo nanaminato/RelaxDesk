@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
 
@@ -14,6 +15,40 @@ public static class WindowsSessionContracts
     public static async Task Run()
     {
         int count=0;void Check(bool condition){if(!condition)throw new IOException($"Windows session contract {count+1} failed");count++;}
+        var monitor = new DisplayInfo("fixture", new(0,0,640,480), 0,96,96,true,false,new string('A',64));
+        int outputReads = 0;
+        var restored = await WindowsDisplaySelection.WaitForConsoleOutput("fixture", TimeSpan.FromSeconds(2),
+            () => ++outputReads switch
+            {
+                1 => [],
+                2 => [monitor with { Id = "different" }],
+                3 => [monitor with { Identity = null }],
+                _ => [monitor]
+            }, CancellationToken.None);
+        Check(restored.Device == "fixture" && outputReads == 4);
+        int renamedReads = 0;
+        var renamed = await WindowsDisplaySelection.WaitForConsoleOutput("fixture", TimeSpan.FromSeconds(2),
+            () => ++renamedReads switch
+            {
+                1 => [monitor with { Identity = new string('B',64) }],
+                2 => [monitor, monitor with { Id = "ambiguous", Primary = false, Bounds = new(640,0,640,480) }],
+                _ => [monitor with { Id = "renumbered" }]
+            }, CancellationToken.None, monitor.Identity);
+        Check(renamed.Device == "renumbered" && renamedReads == 3);
+        try
+        {
+            await WindowsDisplaySelection.WaitForConsoleOutput(null, TimeSpan.FromMilliseconds(20),
+                () => [], CancellationToken.None);
+            throw new IOException("Missing console output was accepted");
+        }
+        catch (DisplayMetadataUnavailableException) { Check(true); }
+        try
+        {
+            await WindowsDisplaySelection.WaitForConsoleOutput(null, TimeSpan.FromSeconds(2),
+                () => throw new IOException("Cancelled request enumerated output"), new CancellationToken(true));
+            throw new IOException("Cancelled display lookup was accepted");
+        }
+        catch (OperationCanceledException) { Check(true); }
         var active=new WindowsSessionSnapshot(1,0,true,"Default","Default");
         Check(active.Denial is null);active.EnsureAllowed();
         Check((active with { Locked = true }).Denial == "session-locked");
@@ -24,6 +59,27 @@ public static class WindowsSessionContracts
         systemSecure.EnsureAllowed();
         ServiceDesktopWorker.EnsureCaptureAllowed(systemSecure with { Locked = false }); Check(true);
         var consent = systemSecure with { Locked = false };
+        var lockedConsole = systemSecure with { Locked = true, ConsoleSessionId = 1 };
+        Check(ServiceDesktopWorker.AuthorizedDesktop(lockedConsole, 1) == ServiceInputDesktop.LockedConsole);
+        Check(ServiceDesktopWorker.AuthorizedDesktop(lockedConsole with { ThreadDesktop = "Default" }, 1) == ServiceInputDesktop.LockedConsole);
+        Check(ServiceDesktopWorker.AuthorizedDesktop(consent, null) == ServiceInputDesktop.UacConsent);
+        Check(ServiceDesktopWorker.AuthorizedDesktop(active, null) == ServiceInputDesktop.UserDesktop);
+        foreach (var (snapshot, scope) in new (WindowsSessionSnapshot, uint?)[]
+        {
+            (lockedConsole, null),
+            (lockedConsole, 2),
+            (lockedConsole with { SessionId = 2 }, 1),
+            (lockedConsole with { ConsoleSessionId = 2 }, 1),
+            (lockedConsole with { ConnectionState = 4 }, 1),
+            (lockedConsole with { Locked = null }, 1),
+            (lockedConsole with { AllowSecureDesktop = false }, 1),
+            (lockedConsole with { InputDesktop = "Default" }, 1),
+            (lockedConsole with { ThreadDesktop = "Other" }, 1),
+        })
+        {
+            try { _ = ServiceDesktopWorker.AuthorizedDesktop(snapshot, scope); throw new IOException("Invalid scope entered locked console"); }
+            catch (WindowsSessionUnavailableException) { Check(true); }
+        }
         Check(!ServiceDesktopWorker.ConsentCaptureEnded(consent, () => true));
         Check(ServiceDesktopWorker.ConsentCaptureEnded(consent, () => false));
         Check(ServiceDesktopWorker.ConsentCaptureEnded(consent with { InputDesktop = "Default" }, () => throw new InvalidOperationException()));

@@ -49,6 +49,7 @@ public sealed partial class ViewerWindow
         bool inputReady=inputAuthorized&&viewportInputReady&&(displaySession is null||displaySession.Ready);
         sessionToolbar?.SetRemoteInputReady(inputReady);
         sessionToolbar?.SetTextInput(inputReady&&inputVersion==2?OpenTextInput:null);
+        sessionToolbar?.SetSecureAttention(lockedConsoleInput && inputReady ? SendSecureAttention : null);
     }
     void SelectRemoteDisplay(string id)
     {
@@ -64,5 +65,5 @@ public sealed partial class ViewerWindow
         if(!outgoing.TryWrite(new("display-ready-v2",++sequence,DisplayGeneration:frame.DisplayGeneration))){session?.Cancel();return;}
         displayDeadline?.Stop();RefreshDisplayMenu();
     }
-    void EndDisplaySession(){displayDeadline?.Stop();displayDeadline=null;displaySession=null;displayUnavailable.Visibility=Visibility.Collapsed;sessionToolbar?.SetDisplays(null,false,null);sessionToolbar?.SetRemoteInputReady(false);sessionToolbar?.SetTextInput(null);}
+    void EndDisplaySession(){displayDeadline?.Stop();displayDeadline=null;displaySession=null;displayUnavailable.Visibility=Visibility.Collapsed;sessionToolbar?.SetDisplays(null,false,null);sessionToolbar?.SetRemoteInputReady(false);sessionToolbar?.SetTextInput(null);sessionToolbar?.SetSecureAttention(null);}
 }

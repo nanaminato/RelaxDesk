@@ -12,7 +12,12 @@ internal static class ConnectionHistoryChecks
         var ipv6=ConnectionHistory.Endpoint("2001:0DB8:0000::1",443);Check(ipv6.Address=="2001:db8::1"&&ipv6.ToString()=="[2001:db8::1]:443");
         Check(ConnectionHistory.Decode(ConnectionHistory.Encode(entries)).SequenceEqual(entries));
         Check(ConnectionHistory.Decode(ConnectionHistory.Encode([])).Length==0);
-        foreach(string? address in new string?[]{null,"","password=private","example.com","0.0.0.0","::",new('A',129)})Reject(()=>ConnectionHistory.Endpoint(address,1));
+        var domain = ConnectionHistory.Endpoint("Example.COM", 48200);
+        Check(domain.ToString() == "example.com:48200" && ConnectionHistory.IsCanonicalEndpoint(domain.ToString()));
+        Check(ConnectionHistory.IsCanonicalEndpoint(ipv6.ToString()));
+        Check(ConnectionHistory.Endpoint("bücher.example", 443).Address == "xn--bcher-kva.example");
+        Check(ConnectionHistory.Decode(ConnectionHistory.Encode([domain, ipv6])).SequenceEqual([domain, ipv6]));
+        foreach(string? address in new string?[]{null,"","password=private","https://example.com","example.com:443","example..com","0.0.0.0","::","::ffff:0.0.0.0",new('A',129)})Reject(()=>ConnectionHistory.Endpoint(address,1));
         foreach(int port in new[]{-1,0,65536})Reject(()=>ConnectionHistory.Endpoint("127.0.0.1",port));
         foreach(string json in new[]{"null","{}","{\"Format\":2,\"Entries\":[]}","{\"Format\":1,\"Entries\":null}","{\"Format\":1,\"Entries\":[null]}","{\"Format\":1,\"Entries\":[],\"Token\":\"secret\"}","{\"Format\":1,\"Format\":1,\"Entries\":[]}","{\"Format\":1,\"Entries\":[{\"Address\":\"127.0.0.1\",\"Port\":1,\"Pin\":\"secret\"}]}"})Reject(()=>ConnectionHistory.Decode(Encoding.UTF8.GetBytes(json)));
         Reject(()=>ConnectionHistory.Decode(new byte[ConnectionHistory.MaximumBytes+1]));Reject(()=>ConnectionHistory.Encode(Enumerable.Repeat(ipv6,21).ToArray()));Reject(()=>ConnectionHistory.Encode([ipv6,ipv6]));

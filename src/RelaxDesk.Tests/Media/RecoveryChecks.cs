@@ -11,6 +11,12 @@ internal static class RecoveryChecks
         Check(!ConnectionRecovery.IsTransient(new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable)));
         Check(!ConnectionRecovery.IsTransient(new UdpMediaUnavailableException(UdpMediaFailure.HostUnavailable)));
         Check(ConnectionRecovery.IsTransient(new UdpMediaUnavailableException(UdpMediaFailure.AttachmentFailed)));
+        Check(ConnectionRecovery.CanRetryDesktop(new RemoteSessionEndedException(SessionEndReason.WindowsSessionDisconnected), false));
+        Check(ConnectionRecovery.CanRetryDesktop(new RemoteSessionEndedException(SessionEndReason.WindowsLocked), false));
+        Check(!ConnectionRecovery.CanRetryDesktop(new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer), true));
+        Check(ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-desktop-unavailable-v5"), false));
+        Check(ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-desktop-unavailable-v5"), true));
+        Check(!ConnectionRecovery.CanRetryDesktop(new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported), true));
         foreach (Exception error in new Exception[] { new IOException(), new EndOfStreamException(), new SocketException(), new AggregateException(new IOException()), new IOException("control silence timeout", new OperationCanceledException()) }) Check(ConnectionRecovery.IsTransient(error));
         foreach (Exception error in new Exception[] { new AuthenticationException(), new HostConsentRejectedException(), new RemoteSessionEndedException(), new InvalidDataException(), new OperationCanceledException(), new InvalidOperationException(), new AggregateException(new InvalidDataException()), new AuthenticationException("TLS", new IOException()), new IOException("wrapped TLS", new AuthenticationException()) }) Check(!ConnectionRecovery.IsTransient(error));
         for (int attempt = 1; attempt <= 5; attempt++)

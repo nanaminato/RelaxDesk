@@ -79,6 +79,8 @@ public static class InteractiveSessionLauncher
     }
 
     [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    static extern bool WTSQueryUserToken(uint session, out SafeAccessTokenHandle token);
     [DllImport("kernel32.dll")] static extern nint GetCurrentProcess();
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(nint handle);
     [DllImport("advapi32.dll", SetLastError = true)]
@@ -101,10 +103,23 @@ public static class InteractiveSessionLauncher
 
     public static uint ActiveConsoleSessionId()
     {
-        uint sessionId = WTSGetActiveConsoleSessionId();
-        if (sessionId is 0 or uint.MaxValue)
-            throw new IOException("No active physical console session is available.");
-        return sessionId;
+        return ReadConsoleSessionId() ?? throw new IOException("No active physical console session is available.");
+    }
+
+    internal static uint? ReadConsoleSessionId() =>
+        WTSGetActiveConsoleSessionId() is > 0 and < uint.MaxValue and var session ? session : null;
+
+    internal static SafeAccessTokenHandle QueryInteractiveUserToken(uint session)
+    {
+        if (!IsLocalSystem()) throw new SecurityException("Interactive user token query requires LocalSystem.");
+        lock (launchSync)
+        {
+            using var privilege = new SessionPrivilege();
+            if (WTSQueryUserToken(session, out var token)) return token;
+            int error = Marshal.GetLastWin32Error();
+            token?.Dispose();
+            throw new Win32Exception(error);
+        }
     }
 
     public static uint LaunchInConsoleSession(string executablePath, string arguments, uint? targetSessionId = null)

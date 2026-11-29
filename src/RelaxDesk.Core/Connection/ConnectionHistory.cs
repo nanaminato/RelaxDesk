@@ -1,4 +1,6 @@
 using System.Net;
+using System.Globalization;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace RelaxDesk.Core;
@@ -14,8 +16,31 @@ public static class ConnectionHistory
     static readonly JsonSerializerOptions Options=new(){UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false};
     public static ConnectionEndpoint Endpoint(string? address,int port)
     {
-        if(address is null||address.Length>128||!IPAddress.TryParse(address,out var ip)||ip.Equals(IPAddress.Any)||ip.Equals(IPAddress.IPv6Any)||port is <1 or >65535)throw new InvalidDataException("Invalid history endpoint");
-        return new(ip.ToString(),port);
+        return TryEndpoint(address, port, out var endpoint) ? endpoint : throw new InvalidDataException("Invalid connection endpoint");
+    }
+    public static bool TryEndpoint(string? address, int port, [NotNullWhen(true)] out ConnectionEndpoint? endpoint)
+    {
+        endpoint = null;
+        if (address is null || address.Length is < 1 or > 254 || port is < 1 or > 65535) return false;
+        if (IPAddress.TryParse(address, out var ip))
+        {
+            if (ip.Equals(IPAddress.IPv6Any) || (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).Equals(IPAddress.Any)) return false;
+            endpoint = new(ip.ToString(), port);
+            return true;
+        }
+        string name;
+        try { name = new IdnMapping { UseStd3AsciiRules = true }.GetAscii(address).ToLowerInvariant(); }
+        catch (ArgumentException) { return false; }
+        if (name.Length > 254 || Uri.CheckHostName(name) != UriHostNameType.Dns) return false;
+        endpoint = new(name, port);
+        return true;
+    }
+    public static bool IsCanonicalEndpoint(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return false;
+        int separator = value.LastIndexOf(':');
+        if (separator <= 0 || !int.TryParse(value.AsSpan(separator + 1), out int port)) return false;
+        return TryEndpoint(value[..separator], port, out var endpoint) && endpoint.ToString() == value;
     }
     static ConnectionEndpoint[] Validate(ConnectionEndpoint[] entries)
     {

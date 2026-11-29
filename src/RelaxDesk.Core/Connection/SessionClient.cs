@@ -178,6 +178,7 @@ public sealed class SessionClient : IDisposable
     public bool H264Only { get; init; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
+    public bool SupportsLockedConsoleSas { get; private set; }
     public int RequestedInputVersion {get;init;}=InputProtocol.Version;
     public int InputVersion {get;private set;}
     public int RequestedDisplayVersion {get;init;}=DisplayProtocol.TopologyVersion;
@@ -289,6 +290,19 @@ public sealed class SessionClient : IDisposable
             ConnectionStepChanged?.Invoke("host-approval");
             approval = await Wire.Read(Control, ct);
         }
+        bool lockedConsole = approval.Kind == FullControlProtocol.LockedConsoleChallenge;
+        if (lockedConsole)
+        {
+            if (userName is null || !deviceChallenged || deviceKey is null ||
+                approval.Data is not { Length: 32 } challenge ||
+                approval != new Packet(FullControlProtocol.LockedConsoleChallenge, Data: challenge))
+                throw new AuthenticationException("Invalid locked console device challenge");
+            using var proofDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            proofDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+            var proof = DeviceIdentity.SignLockedConsole(deviceKey, challenge, VerifiedFingerprint);
+            await Wire.Write(Control, new(FullControlProtocol.LockedConsoleProof, Data: proof), proofDeadline.Token);
+            approval = await Wire.Read(Control, ct);
+        }
         if (approval.Kind == "takeover-offer-v5")
         {
             if (userName is null || !deviceChallenged || reconnectOnly || confirmTakeover is null ||
@@ -312,7 +326,11 @@ public sealed class SessionClient : IDisposable
             approval = await Wire.Read(Control, ct);
         }
         if (approval == new Packet(FullControlProtocol.PasswordRejected)) throw new PasswordLoginRejectedException();
-        if (approval.Kind is "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5")
+        if (lockedConsole && approval == new Packet(FullControlProtocol.LockedConsoleUnsupported))
+            throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
+        if (lockedConsole && approval == new Packet(FullControlProtocol.LockedConsoleOccupied))
+            throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
+        if (approval.Kind is "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5")
         {
             if (approval != new Packet(approval.Kind)) throw new InvalidDataException("Invalid admission status");
             throw new HostAdmissionException(approval.Kind);
@@ -321,7 +339,10 @@ public sealed class SessionClient : IDisposable
         if (approval == new Packet(FullControlProtocol.InputUnavailable))
             throw new FullControlInputUnavailableException();
         if (approval.Kind != FullControlProtocol.Approved || approval.Text is null || approval.Capabilities is not { Length: > 0 }) throw new AuthenticationException("Host approval/capabilities missing");
-        FullControlProtocol.RequireCurrent(approval);
+        FullControlProtocol.RequireCurrent(approval, lockedConsole);
+        if (approval.LockedConsoleSas && !lockedConsole)
+            throw new AuthenticationException("Unsolicited locked console secure attention");
+        SupportsLockedConsoleSas = approval.LockedConsoleSas;
         if (H264Only && approval.Capabilities is not ["h264"])
             throw new InvalidDataException("Host did not accept the H.264-only codec offer");
         if (approval.DeviceCredential is { } issued)
@@ -347,7 +368,8 @@ public sealed class SessionClient : IDisposable
         SupportsFileResume=approval.FileResume;FileScope=approval.FileScope;
         if (Capabilities.Any(c => c is not ("h264" or "deflate"))) throw new InvalidDataException("Unknown negotiated capability");
         if(approval.Text is not {Length:64} || !approval.Text.All(char.IsAsciiHexDigit) ||
-            approval.DataTicket is not {Length:64} || !approval.DataTicket.All(char.IsAsciiHexDigit) || approval.DataTicket==approval.Text)
+            (lockedConsole ? approval.DataTicket is not null :
+                approval.DataTicket is not {Length:64} || !approval.DataTicket.All(char.IsAsciiHexDigit) || approval.DataTicket==approval.Text))
             throw new AuthenticationException("Missing or invalid session binding tickets");
         bool richClipboard=SessionCapabilities.RichClipboard(Features);
         bool sound=Features.Contains(SessionCapabilities.SystemAudio);

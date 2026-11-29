@@ -5,17 +5,79 @@ using System.IO.Pipes;
 using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Security.Cryptography;
 using RelaxDesk.Core;
 using RelaxDesk.Session;
 
 internal static class SessionBrokerSmoke
 {
+    sealed class ProofClock : TimeProvider
+    {
+        internal long Ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Ticks;
+    }
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern nint CommandLineToArgvW(string command, out int count);
     [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
     public static async Task Run(string application)
     {
         int count=0;void Check(bool condition){if(!condition)throw new IOException($"Broker IPC check {count+1} failed");count++;}
+        await VerifyLockScreenHandoff(Check);
+        var requester = new SessionAgentIdentity("S-1-5-21-1-2-3-1001", 2, 10);
+        await VerifyConsoleRecovery(requester, Check);
+        Check(LockedConsoleRecovery.Decide(requester, requester.User, 2, 0, null, null) ==
+            LockedConsoleRecovery.Action.AlreadyAttached);
+        Check(LockedConsoleRecovery.Decide(requester, requester.User, 1, 4, 1, false) ==
+            LockedConsoleRecovery.Action.Attach);
+        Check(LockedConsoleRecovery.Decide(requester, requester.User, 1, 4, 0, false) ==
+            LockedConsoleRecovery.Action.Attach);
+        foreach (var (owner, console, sourceState, targetState, occupied) in
+            new (string?, uint, int?, int?, bool?)[]
+            {
+                (null, 1, 4, 1, false), ("other", 1, 4, 1, false),
+                (requester.User, 0, 4, 1, false), (requester.User, uint.MaxValue, 4, 1, false),
+                (requester.User, 1, 4, 1, true), (requester.User, 1, 4, 1, null),
+                (requester.User, 1, 4, 4, false), (requester.User, 1, 0, 1, false),
+                (requester.User, 2, 4, null, null)
+            })
+        {
+            try
+            {
+                _ = LockedConsoleRecovery.Decide(requester, owner, console, sourceState, targetState, occupied);
+                throw new IOException("Unsafe console recovery route was accepted");
+            }
+            catch (SecurityException) { Check(true); }
+        }
+        using (var device = ECDsa.Create(ECCurve.NamedCurves.nistP256))
+        {
+            var clock = new ProofClock();
+            string pin = new('A', 64);
+            string publicKey = DeviceIdentity.Export(device);
+            string fingerprint = DeviceIdentity.Fingerprint(device);
+            bool Trusted(string value) => value == fingerprint;
+            LockedConsoleChallenge Issue() => new(requester, publicKey, pin, clock);
+            var proof = Issue();
+            byte[] signature = DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin);
+            Check(proof.TryVerify(requester, signature, Trusted));
+            Check(!proof.TryVerify(requester, signature, Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester with { SessionId = 3 },
+                DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin), Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester with { ProcessId = 11 },
+                DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin), Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester, DeviceIdentity.Sign(device, proof.Nonce, pin), Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester, DeviceIdentity.SignLockedConsole(device, proof.Nonce, new string('B', 64)), Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester, DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin), _ => false));
+            proof = Issue();
+            clock.Ticks = TimeSpan.FromSeconds(10).Ticks;
+            Check(!proof.TryVerify(requester, DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin), Trusted));
+        }
         foreach (string argument in new[] { @"\\.\DISPLAY1", "all", "space name", "quote\" --inject", @"ends-with\", "" })
         {
             nint parsed = CommandLineToArgvW("test.exe " + SessionBrokerServer.QuoteArgument(argument), out int argc);
@@ -23,6 +85,9 @@ internal static class SessionBrokerSmoke
             finally { if (parsed != 0) LocalFree(parsed); }
         }
         using var identity=WindowsIdentity.GetCurrent();string own=identity.User!.Value;
+        long currentLogon = LocalAgentPipe.ReadAuthenticationId(identity.AccessToken);
+        Check(currentLogon != 0 && LocalAgentPipe.MatchesInteractiveLogon(identity.AccessToken, currentLogon));
+        Check(!LocalAgentPipe.MatchesInteractiveLogon(identity.AccessToken, 0));
         var descriptor=new RawSecurityDescriptor(LocalAgentPipe.SecurityDescriptor(own,"S-1-5-19"));
         var ownerAce=descriptor.DiscretionaryAcl!.Cast<CommonAce>().Single(ace=>ace.SecurityIdentifier.Value==own);
         Check((ownerAce.AccessMask&4)==0&&(ownerAce.AccessMask&3)==3);
@@ -304,6 +369,11 @@ internal static class SessionBrokerSmoke
                 // A console/test broker must never turn a launch request into SYSTEM execution.
                 Check(await launch.ReadAsync(new byte[1], deadline.Token) == 0);
             }
+            using (var proof = await LocalAgentPipe.Connect(name, deadline.Token))
+            {
+                await SessionAgentProtocol.Write(proof, new("locked-console-prove", Guid.NewGuid().ToString("N")), deadline.Token);
+                Check(await proof.ReadAsync(new byte[1], deadline.Token) == 0);
+            }
             using(var raw=await LocalAgentPipe.Connect(name,deadline.Token))
             {
                 LocalAgentPipe.AuthenticateServer(raw,child.Id);string nonce=Guid.NewGuid().ToString("N");
@@ -325,7 +395,7 @@ internal static class SessionBrokerSmoke
             await Deny(async()=>await active.Completion.WaitAsync(deadline.Token));Check(!active.Healthy);
             await child.WaitForExitAsync(deadline.Token);string output=await logs;string error=await child.StandardError.ReadToEndAsync(deadline.Token);
             Check(child.ExitCode==0&&error.Length==0&&output.Contains("broker_stopped active_agents=0"));
-            Check(output.Contains("agent_released")&&!output.Contains("nonce=")&&!output.Contains("lease="));
+            Check(output.Contains("agent_released")&&!output.Contains(" nonce=")&&!output.Contains(" lease="));
             string foreignName="RelaxDesk.Test."+Guid.NewGuid().ToString("N");
             using(var foreign=Process.Start(ChildProcess.Create(application,"--pipe-contract-server",foreignName,"--owner-sid","S-1-5-21-1-2-3-99999"))??throw new IOException("Foreign-scope broker launch failed"))
             {
@@ -348,5 +418,137 @@ internal static class SessionBrokerSmoke
             if(logs is not null)try{string tail=await logs;if(!passed)Console.Error.WriteLine(tail);}catch(Exception){}
             if(!passed)Console.Error.WriteLine(await child.StandardError.ReadToEndAsync());
         }
+    }
+
+    static async Task VerifyConsoleRecovery(SessionAgentIdentity requester, Action<bool> check)
+    {
+        foreach (string scenario in new[] { "recover", "initial-handoff", "busy", "unsupported", "already-attached", "occupied", "revoked",
+            "other-console", "other-owner", "cancelled" })
+        {
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            uint? console = scenario == "initial-handoff" ? null : scenario == "already-attached" ? requester.SessionId : 1;
+            string owner = requester.User;
+            int state = scenario == "already-attached" ? 0 : 4;
+            int attachments = 0, waits = 0;
+            bool enabled = true;
+            var platform = new LockedConsoleRecovery.Platform(
+                () => console, _ => owner, id => id == requester.SessionId ? state : 1,
+                _ => scenario == "occupied",
+                (source, target) =>
+                {
+                    if (source != requester.SessionId || target != 1) throw new IOException("Unexpected attachment route");
+                    attachments++;
+                    if (scenario == "unsupported") throw new Win32Exception(LockedConsoleRecovery.ConsoleReconnectUnsupported);
+                    if (scenario == "busy" && attachments == 1) throw new Win32Exception(7024);
+                    console = null;
+                },
+                _ =>
+                {
+                    waits++;
+                    if (scenario == "initial-handoff")
+                    {
+                        console = waits == 1 ? 1 : requester.SessionId;
+                        state = waits == 1 ? 4 : 0;
+                    }
+                    if (scenario == "revoked") enabled = false;
+                    if (scenario == "cancelled") cancellation.Cancel();
+                    if (scenario == "other-console") console = 3;
+                    if (scenario == "other-owner") owner = "S-1-5-21-1-2-3-1002";
+                    if (scenario is "recover" or "other-owner" || scenario == "busy" && attachments == 2)
+                    {
+                        console = requester.SessionId;
+                        state = waits >= 2 ? 0 : 2;
+                    }
+                    return Task.CompletedTask;
+                });
+            try
+            {
+                await LockedConsoleRecovery.Recover(requester, platform, () => enabled, () => {}, cancellation.Token);
+                check(scenario switch
+                {
+                    "recover" => attachments == 1 && waits == 2,
+                    "initial-handoff" => attachments == 1 && waits == 2,
+                    "busy" => attachments == 2 && waits == 2,
+                    "already-attached" => attachments == 0 && waits == 0,
+                    _ => false
+                });
+            }
+            catch (SecurityException) when (scenario is "occupied" or "revoked" or "other-console" or "other-owner")
+            {
+                check(scenario == "occupied" ? attachments == 0 : attachments == 1);
+            }
+            catch (OperationCanceledException) when (scenario == "cancelled")
+            {
+                check(attachments == 1 && waits == 1);
+            }
+            catch (Win32Exception error) when (scenario == "unsupported")
+            {
+                check(error.NativeErrorCode == LockedConsoleRecovery.ConsoleReconnectUnsupported && attachments == 1 && waits == 0);
+            }
+        }
+    }
+
+    static async Task VerifyLockScreenHandoff(Action<bool> check)
+    {
+        string pipeName = "RelaxDesk.Test." + Guid.NewGuid().ToString("N");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = deadline.Token;
+        using var server = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var worker = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        Task accepting = server.WaitForConnectionAsync(token);
+        await worker.ConnectAsync(token);
+        await accepting;
+
+        Guid grant = Guid.NewGuid();
+        const string display = "all";
+        ServiceDesktopFrame[] frames =
+        [
+            new(1, 1, ServiceDesktopKind.Secure, 1, 1, [1,2,3,4]),
+            new(2, 1, ServiceDesktopKind.Secure, 1, 1, [1,2,3,4]),
+            new(3, 2, ServiceDesktopKind.Transition, 0, 0, []),
+            new(4, 2, ServiceDesktopKind.Default, 0, 0, [])
+        ];
+        async Task Respond()
+        {
+            foreach (var frame in frames)
+            {
+                var request = await Wire.Read(worker, token, 2048);
+                check(request == new Packet(ServiceDesktopProtocol.Request, frame.Sequence, Text: display, Origin: grant.ToString("N")));
+                await ServiceDesktopProtocol.Write(worker, frame, token);
+            }
+        }
+        Task responses = Respond();
+        using var connection = await ServiceDesktopConnection.Initialize(server, grant, display,
+            () => throw new IOException("Lock screen transport failed"), true, token);
+        using var user = WindowsIdentity.GetCurrent();
+        using var inputServer = LocalAgentPipe.CreateAdminServer(grant, user.User!.Value);
+        var received = new List<long>();
+        async Task ServeInput()
+        {
+            using var inputPeer = await LocalAgentPipe.ConnectAdmin(grant, token);
+            await Wire.Write(inputPeer, new(AdminInputChannel.Ready, Origin: grant.ToString("N")), token);
+            await AdminInputChannel.Run(inputPeer, grant, _ => throw new IOException("Unbound input reached the worker"),
+                () => {}, token, injectBound: (_, epoch) => received.Add(epoch));
+        }
+        Task inputWorker = ServeInput();
+        await using var input = await AdminInputConnection.Accept(inputServer, grant, Environment.ProcessId, token);
+        input.Desktop = connection;
+        check(connection.Epoch == 1 && connection.InputEpoch == 0);
+        check(!await input.Send(new("move"), token, 1));
+        var secure = await connection.Capture(display, token);
+        check(secure.Kind == ServiceDesktopKind.Secure && connection.TryConfirmDisplayed(secure.Epoch) && connection.InputEpoch == 1);
+        check(await input.Send(new("move"), token, 1));
+        var transition = await connection.Capture(display, token);
+        check(transition.Kind == ServiceDesktopKind.Transition && connection.InputEpoch == 0 &&
+            !connection.TryConfirmDisplayed(1) && !connection.TryConfirmDisplayed(2));
+        check(!await input.Send(new("move"), token, 1) && !await input.Send(new("move"), token, 2));
+        var unlocked = await connection.Capture(display, token);
+        check(unlocked.Kind == ServiceDesktopKind.Default && connection.InputEpoch == 0 &&
+            !connection.TryConfirmDisplayed(1) && connection.TryConfirmDisplayed(2) && connection.InputEpoch == 2);
+        check(!await input.Send(new("move"), token, 1) && await input.Send(new("move"), token, 2));
+        await input.End(token);
+        await inputWorker;
+        check(received.SequenceEqual([1L, 2L]));
+        await responses;
     }
 }

@@ -1,5 +1,6 @@
 using RelaxDesk.Core.Localization;
 using System.Text.Json;
+using System.Net;
 using Microsoft.Win32;
 using RelaxDesk.Core;
 
@@ -55,6 +56,24 @@ public static class PasswordLoginSettings
             credentials?.DeleteValue(endpoint, throwOnMissingValue: false);
         }
         else key.SetValue(endpoint, pin, RegistryValueKind.String);
+    }
+
+    public static void ClearServerTrust(string endpoint)
+    {
+        if (!ConnectionHistory.IsCanonicalEndpoint(endpoint))
+            throw new ArgumentException("Invalid connection endpoint", nameof(endpoint));
+        IPEndPoint.TryParse(endpoint, out var selectedIp);
+        foreach (string path in new[] { ViewerKey, DeviceCredentialKey })
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(path, writable: true);
+            if (key is null) continue;
+            foreach (string saved in key.GetValueNames())
+            {
+                if (saved.Equals(endpoint, StringComparison.OrdinalIgnoreCase) ||
+                    selectedIp is not null && IPEndPoint.TryParse(saved, out var savedIp) && savedIp.Address.Equals(selectedIp.Address))
+                    key.DeleteValue(saved, throwOnMissingValue: false);
+            }
+        }
     }
 
 }

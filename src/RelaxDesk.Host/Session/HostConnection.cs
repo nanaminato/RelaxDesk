@@ -111,13 +111,14 @@ internal static class HostConnection
     internal static async Task RunApproved(TcpListener listener, TcpClient client, SslStream tls, HostMediaIdentity identity,
         Packet hello, string backend, string? selectedFileRoot, ShellBridge.Session? shell, CancellationToken stop,
         FileTransferResumeStore? fileResumes, string? selectedDisplay, AttachmentRouter? attachments = null,
-        SingleSessionAdmission.Lease? lease = null, SingleSessionAdmission? admission = null, string? credential = null)
+        SingleSessionAdmission.Lease? lease = null, SingleSessionAdmission? admission = null, string? credential = null,
+        AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null)
     {
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
-        await using var elevated = synthetic && hello.DeviceKey is not null && backend is ("test-admin-lifecycle" or "test-admin-worker-loss")
+        await using var elevated = lockedWorker ?? (synthetic && hello.DeviceKey is not null && backend is ("test-admin-lifecycle" or "test-admin-worker-loss")
                 ? await AdminInputFixture.Start(backend == "test-admin-worker-loss", stop)
                 : !synthetic && Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") == "1"
-                    ? await StartServiceInput() : null;
+                    ? await StartServiceInput() : null);
         async Task<AdminInputConnection> StartServiceInput()
         {
             if (hello.InputVersion != InputProtocol.Version) throw new IOException("Service input requires current input protocol.");
@@ -140,14 +141,15 @@ internal static class HostConnection
         }
         if (!synthetic && elevated is null) HostSessionLog.Write("input_route=ordinary-user");
         if (shell is not null && attachments is null) ShellBridge.Emit("approved", sessionId: shell.Id);
-        if(selectedFileRoot is null)
+        if(selectedFileRoot is null && lockedWorker is null)
         {
             selectedFileRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RelaxDesk","Transfers");
             Directory.CreateDirectory(selectedFileRoot);_ = new WindowsFileRoot(selectedFileRoot);
         }
-        var availableFeatures=SessionCapabilities.All;
+        var availableFeatures=lockedWorker is null ? SessionCapabilities.All : [];
         await VideoHostSession.Run(listener, client, tls, identity, hello, backend, stop,
-            availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,credential);
+            availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,credential,
+            lockedDisplay: lockedDisplay, shellSession: shell);
     }
 
     internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey, CancellationToken stop)

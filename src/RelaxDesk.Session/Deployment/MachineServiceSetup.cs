@@ -1,18 +1,28 @@
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
+using RelaxDesk.Core;
 
 namespace RelaxDesk.Session;
 
 public sealed record ServiceSetupResult(string Operation,bool Changed,string Root,string Owner,string? Version,uint Startup,bool Running,bool PendingDelete,bool RetainedFiles);
 public sealed record MachineServiceStatus(bool Installed,uint State,uint Startup,bool PendingDelete,
-    AdminWorkerDeployment? WorkerDeployment = null);
+    AdminWorkerDeployment? WorkerDeployment = null, bool? LockedConsoleEnabled = null, string? LockedConsoleDevice = null, bool LockedConsolePasswordEnabled = false);
 
 public static class MachineServiceSetup
 {
     // Read-only bundle preflight, independent of protected installed receipts.
     public static string ValidatePackage(string package)=>ServicePayload.Read(ServiceFilePolicy.FullPath(package)).Version;
     public static MachineServiceStatus Inspect(string owner)=>Inspect(LocalAgentPipe.CanonicalUser(owner),new WindowsServiceRegistrationStore().Read());
+    public static MachineServiceStatus InspectLockedConsoleAccess(string owner, MachineServiceStatus status)
+    {
+        if (!status.Installed || status.PendingDelete) return status;
+        var state = new ServiceFilePolicy(ServiceFilePolicy.MachineRoot).ReadState();
+        return state is { Ready: true, PendingDelete: false } && state.Owner == LocalAgentPipe.CanonicalUser(owner)
+            ? status with { LockedConsoleEnabled = state.LockedConsoleEnabled, LockedConsoleDevice = state.LockedConsoleDevice,
+                LockedConsolePasswordEnabled = state.LockedConsolePassword is not null }
+            : status;
+    }
     internal static MachineServiceStatus Inspect(string owner,ServiceRegistration? item)
     {
         owner=LocalAgentPipe.CanonicalUser(owner);
@@ -30,10 +40,45 @@ public static class MachineServiceSetup
         account.Equals(@"NT AUTHORITY\LocalService", StringComparison.OrdinalIgnoreCase);
     public static Task<ServiceSetupResult> Install(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct)=>new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),()=>WindowsServiceRegistrationStore.Administrator,inputTasks:new AdminInputTask()).Install(package,owner,automatic,start,whatIf,ct);
     public static Task<ServiceSetupResult> Uninstall(string owner,bool whatIf,CancellationToken ct)=>new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),()=>WindowsServiceRegistrationStore.Administrator,inputTasks:new AdminInputTask()).Uninstall(owner,whatIf,ct);
+    public static void SetLockedConsoleAccess(string owner, bool enabled, string? device = null, string? tlsPin = null, PasswordVerifier? password = null) =>
+        new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),
+            ()=>WindowsServiceRegistrationStore.Administrator).SetLockedConsoleAccess(owner, enabled, device, tlsPin, password);
 }
 
 internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRegistrationStore services,Func<bool> administrator,Action<string>? checkpoint=null,IAdminInputTaskRegistration? inputTasks=null)
 {
+    internal void SetLockedConsoleAccess(string owner, bool enabled, string? device = null, string? tlsPin = null, PasswordVerifier? password = null)
+    {
+        DemandAdmin();
+        if (password is not null && (!enabled || device is not null || !password.IsValid || !ServiceFilePolicy.ValidFingerprint(tlsPin)) ||
+            password is null && (device is not null || tlsPin is not null) &&
+            (!enabled || !ServiceFilePolicy.ValidFingerprint(device) || !ServiceFilePolicy.ValidFingerprint(tlsPin)))
+            throw new ArgumentException("Locked console authorization requires a canonical device fingerprint and TLS pin");
+        owner = LocalAgentPipe.CanonicalUser(owner);
+        using var mutex = Lock();
+        try
+        {
+            var state = files.ReadState() ?? throw new IOException("Owned machine service installation not found");
+            Preflight(state, owner);
+            var registration = services.Read() ?? throw new IOException("Broker service is not installed");
+            ValidateRegistration(registration, state);
+            if (!state.Ready || state.PendingDelete)
+                throw new IOException("Broker deployment is not ready");
+            if (!registration.Command.Equals(Command(files,state.Current,owner),StringComparison.OrdinalIgnoreCase))
+                throw new SecurityException("Broker registration does not match the current release");
+            if (enabled)
+            {
+                if (!(registration.Account.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase) ||
+                      registration.Account.Equals(@"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase)))
+                    throw new SecurityException("Locked console access requires the LocalSystem broker");
+                _ = ServiceDeploymentTrust.ResolveElevatedInput(files, owner);
+            }
+            if (state.LockedConsoleEnabled != enabled || state.LockedConsoleDevice != device || state.LockedConsoleTlsPin != tlsPin || state.LockedConsolePassword != password)
+                files.WriteState(state with { LockedConsoleEnabled = enabled,
+                    LockedConsoleDevice = device, LockedConsoleTlsPin = tlsPin, LockedConsolePassword = password });
+        }
+        finally { mutex.ReleaseMutex(); }
+    }
     void Point(string name)=>checkpoint?.Invoke(name);
     static string Command(ServiceFilePolicy files,string release,string owner)=>"\""+Path.Combine(files.ReleasePath(release),"RelaxDesk.Service.exe")+"\" --service --owner-sid "+LocalAgentPipe.CanonicalUser(owner);
     string WorkerPath(ServiceRelease release) => Path.Combine(files.ReleasePath(release.Id), "ElevatedInput", "RelaxDesk.ElevatedInput.exe");
@@ -102,7 +147,11 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
                 if(before is null){touched=true;services.Create(Command(files,release.Id,owner),owner);}
                 var current=services.Read()??throw new IOException("Service registration missing");ValidateRegistration(current,staged);
                 touched=true;services.Configure(current,Command(files,release.Id,owner),startup);Point("after-configure");
-                var ready=staged with{Current=release.Id,Ready=true};files.WriteState(ready);Point("after-commit");
+                var ready=staged with{Current=release.Id,Ready=true,
+                    LockedConsoleEnabled=includesWorker && previous?.LockedConsoleEnabled==true,
+                    LockedConsoleDevice=includesWorker ? previous?.LockedConsoleDevice : null,
+                    LockedConsolePassword=includesWorker ? previous?.LockedConsolePassword : null,
+                    LockedConsoleTlsPin=includesWorker ? previous?.LockedConsoleTlsPin : null};files.WriteState(ready);Point("after-commit");
                 if(start||wasRunning){var configured=services.Read()??throw new IOException("Service registration missing");ValidateRegistration(configured,ready);services.Start(configured,ct).GetAwaiter().GetResult();}
                 // Publish parent inspection only after the service update and an optional start have succeeded.
                 if (includesWorker && !files.Fixture) files.AllowOwnerParentInspection(owner);

@@ -161,6 +161,8 @@ try {
     Confirm ($inputLifecycle.Contains('PASS one full-control approval enables clipboard, scoped files, audio and display selection over TLS')) 'Packaged whole-connection feature negotiation evidence missing'
     Confirm ($inputLifecycle.Contains('PASS full-control disconnect releases input and requires fresh consent') -and
         $inputLifecycle.Contains('PASS full-control worker loss releases input and requires fresh consent')) 'Packaged full-control input cleanup or fresh consent evidence missing'
+    $lockedTransport = Invoke-App 'packaged-host-locked-console' $hostExe @('--locked-console-transport-contract')
+    Confirm ($lockedTransport.Contains('PASS production Host TLS media and real worker pipes: same-account recovery')) 'Packaged locked-console transport evidence missing'
     $deviceTrust = Invoke-App 'packaged-first-approval' $shellExe @('--password-login-contracts',$hostExe,(Join-Path $output 'device-trust-fixtures'))
     Confirm ($deviceTrust.Contains('PASS password TLS, legacy rejection, first approval, unattended return, pinned reconnect, device mismatch, and revocation')) 'Packaged first approval and recognized-device authentication evidence missing'
 

@@ -26,6 +26,16 @@
 
         <Border Height="1" Background="#E2E8F0" Margin="0,14,0,14" />
 
+        <TextBlock Text="{ui:Loc Host.LockedAccess.Title}" FontWeight="SemiBold" />
+        <TextBlock x:Name="LockedAccessStatus" TextWrapping="Wrap" Margin="0,5,0,8" />
+        <CheckBox x:Name="PasswordLockedAccess" Content="{ui:Loc Host.LockedAccess.Password}" Margin="0,0,0,8" />
+        <ComboBox x:Name="LockedAccessDevice" AutomationProperties.Name="{ui:Loc Host.TrustedDevices}" />
+        <WrapPanel Margin="0,6,0,10">
+            <Button x:Name="EnableLockedAccess" Content="{ui:Loc Host.LockedAccess.Enable}" Margin="0,4,8,4" />
+            <Button x:Name="DisableLockedAccess" Content="{ui:Loc Host.LockedAccess.Disable}" Margin="0,4,0,4" />
+        </WrapPanel>
+        <Border Height="1" Background="#E2E8F0" Margin="0,4,0,14" />
+
         <TextBlock Text="{ui:Loc Ui.ServiceSettingsView.Text154}" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,6" />
         <ComboBox x:Name="Startup" SelectedIndex="0" MinWidth="260" MinHeight="34" Padding="10,6"
                   VerticalContentAlignment="Center" HorizontalAlignment="Left">

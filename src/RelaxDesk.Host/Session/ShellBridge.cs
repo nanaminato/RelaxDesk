@@ -42,7 +42,12 @@ internal sealed class ShellBridge : IDisposable
             while (!stop.IsCancellationRequested)
             {
                 string? line = await Console.In.ReadLineAsync(stop.Token);
-                if (line is null or "STOP") { stop.Cancel(); return; }
+                if (line is null or "STOP")
+                {
+                    HostSessionLog.Write($"host_cancel source={(line is null ? "shell_stdin_eof" : "shell_stop_command")}");
+                    stop.Cancel();
+                    return;
+                }
                 if (line.Length > 96) continue;
                 string[] parts = line.Split(' ');
                 if (parts.Length != 2) continue;
@@ -52,13 +57,25 @@ internal sealed class ShellBridge : IDisposable
                     {
                         if (revoked.Count >= 128) revocationOverflow = true;
                         else revoked.Add(parts[1]);
-                        if (current?.Device == parts[1]) current.Lifetime.Cancel();
+                        if (current?.Device == parts[1])
+                        {
+                            HostSessionLog.Write("session_cancel source=device_revoked");
+                            current.Lifetime.Cancel();
+                        }
                         continue;
                     }
                     if (current is not { } scope || parts[1] != scope.Id) continue;
                     switch (parts[0])
                     {
-                        case "DISCONNECT": scope.Lifetime.Cancel(); break;
+                        case "DISCONNECT":
+                            HostSessionLog.Write("session_cancel source=shell_disconnect");
+                            scope.Lifetime.Cancel();
+                            break;
+                        case "WINDOWS_SESSION_DISCONNECTED":
+                            scope.MarkWindowsDisconnected();
+                            HostSessionLog.Write("session_cancel source=shell_windows_session_disconnected");
+                            scope.Lifetime.Cancel();
+                            break;
                         default:
                             if (!scope.Requested || scope.Consent.Decision.IsCompleted) break;
                             ConsentDecision? decision = parts[0] switch { "APPROVE" or "APPROVE_NEW"=>ConsentDecision.Allow,"DENY"=>ConsentDecision.Deny,_=>null };
@@ -86,10 +103,22 @@ internal sealed class ShellBridge : IDisposable
         internal bool Requested;
         internal string? Device;
         bool disposed;
+        int windowsDisconnected;
+        internal bool WindowsDisconnected => Volatile.Read(ref windowsDisconnected) != 0;
+        internal void MarkWindowsDisconnected() => Volatile.Write(ref windowsDisconnected, 1);
         public string Id => Consent.Id;
         public CancellationToken Token => Lifetime.Token;
         internal Session(ShellBridge owner, CancellationToken stop)
         { this.owner = owner; Lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop); }
+        internal bool BindTrustedDevice(string fingerprint)
+        {
+            lock (owner.sync)
+            {
+                if (disposed || Requested || owner.revocationOverflow || owner.revoked.Contains(fingerprint)) return false;
+                Device = fingerprint;
+                return true;
+            }
+        }
         public Task<ConsentDecision> Request(string endpoint, string[] features, bool fullControl, string? deviceFingerprint, CancellationToken cancellation, bool passwordLogin = false, bool reconnectOnly = false)
         {
             lock (owner.sync)

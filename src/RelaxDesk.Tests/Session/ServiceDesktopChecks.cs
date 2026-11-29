@@ -8,13 +8,17 @@ internal static class ServiceDesktopChecks
         int count = 0;
         void Check(bool good) { if (!good) throw new IOException($"Service desktop contract {count + 1} failed"); count++; }
         var epoch = new ServiceDesktopEpoch();
-        Check(!epoch.Accept(1)); Check(epoch.Observe("Default") && epoch.Accept(1));
-        Check(!epoch.Observe("Default") && epoch.Epoch == 1);
-        Check(epoch.Observe("Winlogon") && epoch.Epoch == 2 && epoch.Secure && !epoch.Accept(1));
-        Check(epoch.Accept(2)); epoch.BeginTransition(); Check(!epoch.Accept(2) && epoch.Epoch == 3);
-        epoch.BeginTransition(); Check(epoch.Epoch == 3);
-        Check(epoch.Observe("Default") && epoch.Accept(3) && !epoch.Secure);
-        try { epoch.Observe("ScreenSaver"); throw new Exception("Unapproved desktop accepted"); } catch (InvalidDataException) { count++; }
+        Check(!epoch.Accept(1)); Check(epoch.Observe(ServiceInputDesktop.UserDesktop) && epoch.Accept(1));
+        Check(!epoch.Observe(ServiceInputDesktop.UserDesktop) && epoch.Epoch == 1);
+        Check(epoch.Observe(ServiceInputDesktop.UacConsent) && epoch.Epoch == 2 && epoch.Secure && !epoch.Accept(1));
+        Check(epoch.Accept(2));
+        // Both purposes use Winlogon. Reusing the Windows desktop name must
+        // not let a queued UAC click reach a lock screen.
+        Check(epoch.Observe(ServiceInputDesktop.LockedConsole) && !epoch.Accept(2) && epoch.Accept(3));
+        epoch.BeginTransition(); Check(!epoch.Accept(3) && epoch.Epoch == 4);
+        epoch.BeginTransition(); Check(epoch.Epoch == 4);
+        Check(epoch.Observe(ServiceInputDesktop.UserDesktop) && epoch.Accept(4) && !epoch.Secure);
+        try { epoch.Observe((ServiceInputDesktop)99); throw new Exception("Unapproved desktop accepted"); } catch (InvalidDataException) { count++; }
         foreach (var frame in new[] {
             new ServiceDesktopFrame(1,1,ServiceDesktopKind.Default,0,0,[]),
             new ServiceDesktopFrame(2,2,ServiceDesktopKind.Secure,2,3,Enumerable.Range(0,24).Select(i=>(byte)i).ToArray()),
@@ -38,7 +42,7 @@ internal static class ServiceDesktopChecks
             try { await ServiceDesktopProtocol.Read(new MemoryStream(original[..length]),7,CancellationToken.None); throw new Exception("Truncated secure frame accepted"); }
             catch(EndOfStreamException) { count++; }
         }
-        var desktopState=new ServiceDesktopEpoch(); desktopState.Observe("Default"); desktopState.Observe("Winlogon");
+        var desktopState=new ServiceDesktopEpoch(); desktopState.Observe(ServiceInputDesktop.UserDesktop); desktopState.Observe(ServiceInputDesktop.UacConsent);
         Guid grant=Guid.NewGuid(); string origin=grant.ToString("N");
         using(var commands=new MemoryStream())
         {
@@ -53,6 +57,21 @@ internal static class ServiceDesktopChecks
         // The existing Viewer presentation barrier also protects same-size UAC transitions.
         var display = new DisplayInfo("test",new(0,0,2,2),0,96,96,true,false,new string('A',64));
         var initial = new DisplaySessionInfo([display],["test"],"test",1);
+        var secondary = display with { Id = "secondary", Primary = false, Identity = new string('B', 64) };
+        var console = initial with { Displays = [display, secondary] };
+        Check(ServiceDesktopProtocol.ValidateConsolePrimary(console).Selected == display.Id);
+        foreach (var invalid in new[]
+        {
+            console with { Generation = 2 },
+            console with { Allowed = [display.Id, secondary.Id] },
+            console with { Allowed = [secondary.Id], Selected = secondary.Id },
+            console with { Displays = [display with { Identity = null }, secondary] },
+            console with { Displays = [display, secondary with { Identity = display.Identity }] }
+        })
+        {
+            try { ServiceDesktopProtocol.ValidateConsolePrimary(invalid); throw new Exception("Invalid console primary accepted"); }
+            catch (InvalidDataException) { count++; }
+        }
         var host = new DisplaySwitchSession(initial,true); var viewer=new DisplayViewerSession(initial,true);
         host.ConfirmConfiguration(1);host.Confirm(1);
         int released=0;host.SuspendTopology(()=>released++);

@@ -27,7 +27,8 @@ internal static class VideoHostSession
     }
     public static async Task Run(TcpListener listener, TcpClient controlSocket, SslStream control, HostMediaIdentity identity,
         Packet hello, string backend, CancellationToken stop, string[]? grantedFeatures = null, string? selectedFileRoot = null, FileTransferResumeStore? fileResumes=null,string? selectedDisplay=null,AdminInputConnection? elevated=null,string? shellSessionId=null, AttachmentRouter? attachments=null,
-        SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null, string? credential=null)
+        SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null, string? credential=null,
+        WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null)
     {
         var certificate = identity.Certificate;
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
@@ -35,22 +36,42 @@ internal static class VideoHostSession
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         if (synthetic && !IPAddress.IsLoopback(((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address))
             throw new AuthenticationException("Synthetic video testing is loopback-only");
+        if (testDisplay is not null && !synthetic) throw new InvalidOperationException("Fixture display requires synthetic capture");
         var originalDesktop = synthetic ? null : WindowsSessionAccess.Read();
-        originalDesktop?.EnsureAllowed();
-        var displaySelection=synthetic?null:new WindowsDisplaySelection(selectedDisplay);
+        bool lockedConsole = elevated?.LockedConsole == true;
+        void CheckServiceDesktop(WindowsSessionSnapshot snapshot)
+        {
+            if (lockedConsole && snapshot.IsActiveLockedConsole)
+            {
+                if (snapshot.SessionChangeFrom(originalDesktop!) is { } change)
+                    throw new WindowsSessionUnavailableException(change);
+                return;
+            }
+            snapshot.EnsureBrokerLeaseAllowedFrom(originalDesktop!);
+        }
+        if (lockedConsole && !synthetic)
+        {
+            if (originalDesktop is null || originalDesktop.SessionId != originalDesktop.ConsoleSessionId)
+                throw new WindowsSessionUnavailableException("physical-console-session-changed");
+            CheckServiceDesktop(originalDesktop);
+            if (elevated?.Desktop?.ConsoleTopology is null) lockedDisplay?.EnsureCurrent();
+        }
+        else originalDesktop?.EnsureAllowed();
+        var displaySelection=synthetic?testDisplay:lockedDisplay??new WindowsDisplaySelection(selectedDisplay);
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
         DisplayInfo[]? syntheticTopology = backend == "test-oversized-udp"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
-        var displays=new HostDisplaySession(displaySelection,synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology);
+        var displays=new HostDisplaySession(displaySelection,synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology,
+            fixedTopology:testDisplay is not null);
         int displayVersion=displays?.Version??0;
-        var features = SessionCapabilities.RequireAll(grantedFeatures);
+        var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
         var video=hello.VideoVersion==VideoSettingsProtocol.Version?new HostVideoSettings():null;
         var fileRoot = features.Contains(SessionCapabilities.FileTransfer) && selectedFileRoot is not null ? new WindowsFileRoot(selectedFileRoot) : null;
         // A directly launched Host is already in the interactive user session;
         // clipboard file exposure must not depend on the optional shell bridge.
         var clipboardSources = !synthetic && features.Contains(SessionCapabilities.ClipboardFiles) ? new ClipboardFileSources() : null;
-        if(fileRoot is null)throw new InvalidDataException("Current session requires file staging");
+        if(!lockedConsole && fileRoot is null)throw new InvalidDataException("Current session requires file staging");
         bool resumeFiles=hello.FileResume&&fileRoot is not null&&fileResumes is not null&&clipboardSources is null;
         string? fileScope=resumeFiles?await fileResumes!.Scope():null;
         using var datagrams = OpenDatagrams();
@@ -94,7 +115,7 @@ internal static class VideoHostSession
 
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
         bool pointerSync = hello.PointerSync == true;
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
         if (datagrams is not null)
@@ -293,12 +314,12 @@ internal static class VideoHostSession
             slot.Detach(); // The authenticated stream now owns the accepted socket.
             return new TrafficAccountingStream(incoming.Stream, sharedCounters: clipboardCounters);
         }
-        await using var richClipboard=new ClipboardContentSession(clipboardTraffic??throw new InvalidDataException("Current clipboard channel missing"),
+        await using var richClipboard=lockedConsole ? null : new ClipboardContentSession(clipboardTraffic??throw new InvalidDataException("Current clipboard channel missing"),
             CreateRichClipboard,gate,clipboardLifetime.Token,HostSessionLog.Write,pollMilliseconds: remoteFiles is null ? 250 : 20, receiveFiles:remoteFiles is not null,
             reattach:clipboardRecovery?ReattachClipboard:null);
         var clipboardSender = Task.Run(async () =>
         {
-            await richClipboard.Completion;
+            if (richClipboard is not null) await richClipboard.Completion;
             if(!session.IsCancellationRequested)foreach(string feature in features.Where(SessionCapabilities.IsClipboard))await WriteControl(new("component-unavailable-v5",Features:[feature]));
             await Task.Delay(Timeout.Infinite,session.Token);
         }, session.Token);
@@ -481,6 +502,14 @@ internal static class VideoHostSession
                         if (desktopPause.IsPaused) return;
                         void Inject()
                         {
+                            if (packet.Input?.Kind == "sas")
+                            {
+                                if (elevated?.LockedConsole == true &&
+                                    Volatile.Read(ref desktopBinding) is { } sasBinding &&
+                                    sasBinding.DisplayGeneration == packet.DisplayGeneration)
+                                    _ = elevated.RequestSecureAttention(sasBinding.Epoch);
+                                return;
+                            }
                             if (synthetic && elevated is null)
                             {
                                 HostSessionLog.Write($"test_display_input generation={packet.DisplayGeneration}");
@@ -488,6 +517,13 @@ internal static class VideoHostSession
                             }
                             if (elevated is not null)
                             {
+                                long inputEpoch = 0;
+                                if (elevated.Desktop is not null)
+                                {
+                                    var binding = Volatile.Read(ref desktopBinding);
+                                    if (binding is null || binding.DisplayGeneration != packet.DisplayGeneration) return;
+                                    inputEpoch = binding.Epoch;
+                                }
                                 var device = (displays?.Active ?? displaySelection)?.Device;
                                 try
                                 {
@@ -496,7 +532,8 @@ internal static class VideoHostSession
                                         elevated.SelectDisplay(device, session.Token).GetAwaiter().GetResult();
                                         elevatedDisplay = device;
                                     }
-                                    elevated.Send(packet.Input ?? throw new InvalidDataException("Administrator input requires rich input"), session.Token).GetAwaiter().GetResult();
+                                    if (!elevated.Send(packet.Input ?? throw new InvalidDataException("Administrator input requires rich input"),
+                                        session.Token, inputEpoch).GetAwaiter().GetResult()) return;
                                 }
                                 catch (Exception error) when (!session.IsCancellationRequested && error is IOException or ObjectDisposedException or OperationCanceledException)
                                 {
@@ -691,7 +728,7 @@ internal static class VideoHostSession
             ? WindowsSessionAccess.Watch(session.Token, TransitionSnapshot):
             simulatedPause?WindowsSessionAccess.Watch(session.Token, TestDesktop, authorize:desktopPause.Check):
             synthetic?Task.Delay(Timeout.Infinite,session.Token):WindowsSessionAccess.Watch(session.Token, authorize:
-                elevated?.Desktop is null ? desktopPause.CheckOrAutoPause : snapshot=>snapshot.EnsureBrokerLeaseAllowedFrom(originalDesktop!));
+                elevated?.Desktop is null ? desktopPause.CheckOrAutoPause : CheckServiceDesktop);
         Task observedSession=Observe(sessionWatch,"windows-session",failures,session.Token);
         async Task WatchAdmin()
         {
@@ -716,6 +753,12 @@ internal static class VideoHostSession
             // The worker checks the same Windows session and can disconnect before the Host watcher ticks.
             var currentDesktop = WindowsSessionAccess.Read();
             desktopEnd = currentDesktop.SessionChangeFrom(originalDesktop) ?? currentDesktop.Denial;
+        }
+        if (desktopEnd == "session-not-active" && originalDesktop is not null)
+        {
+            var currentDesktop = WindowsSessionAccess.Read();
+            if (currentDesktop.ConnectionState == 4 && currentDesktop.SessionChangeFrom(originalDesktop) is null)
+                desktopEnd = "session-disconnected";
         }
         HostSessionLog.Write($"session_end worker={worker} stage={failure?.Stage ?? "shutdown"} completed_frames={failure?.CompletedFrames ?? 0} state={first.Status} error_type={failure?.Error.GetType().Name ?? "none"} hresult=0x{failure?.Error.HResult ?? 0:X8} reason={failure?.Error.Message ?? "worker completed/cancelled"}");
         // Stop file I/O before closing the shared grants so transport loss can
@@ -744,9 +787,12 @@ internal static class VideoHostSession
                 await controlWrite.WaitAsync(terminal.Token);
                 try
                 {
-                    var reason = lease?.Replacement.IsCancellationRequested == true ? SessionEndReason.ReplacedByViewer : desktopEnd switch
+                    var reason = lease?.Replacement.IsCancellationRequested == true ? SessionEndReason.ReplacedByViewer :
+                        shellSession?.WindowsDisconnected == true && desktopEnd is (null or "session-not-active" or "session-disconnected" or "session-locked")
+                            ? SessionEndReason.WindowsSessionDisconnected : desktopEnd switch
                     {
                         "session-locked" => SessionEndReason.WindowsLocked,
+                        "session-disconnected" => SessionEndReason.WindowsSessionDisconnected,
                         "physical-console-session-changed" => SessionEndReason.WindowsSessionChanged,
                         "input-desktop-unavailable" or "input-desktop-unsupported" or "thread-desktop-unsupported" or
                             "expected-desktop-transition-expired" => SessionEndReason.WindowsDesktopUnavailable,
@@ -1193,9 +1239,9 @@ internal static class VideoHostSession
         if (backend == "gdi"||selection?.RequiresGdi==true){if(selection?.RequiresGdi==true)Console.WriteLine("capture_compatibility reason=rotated-or-all-displays path=gdi cpu_readback=True hdr_precision=system-sdr");return new GdiCaptureBackend(selection); }
         try { return new DxgiCaptureBackend(selection?.Device, reusePointerShape: true); }
         catch (ExternalException e) when (backend == "auto" && e.HResult is unchecked((int)0x887A0004) or unchecked((int)0x887A0002))
-        { Console.WriteLine($"DXGI unsupported: {e.Message}; using GDI compatibility fallback"); return new GdiCaptureBackend(selection); }
+        { HostSessionLog.Write($"capture_fallback from=dxgi to=gdi hresult=0x{e.HResult:X8}"); return new GdiCaptureBackend(selection); }
         catch (Exception e) when (backend == "auto" && e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
-        { Console.WriteLine($"DXGI native module unavailable: {e.Message}; using GDI compatibility fallback"); return new GdiCaptureBackend(selection); }
+        { HostSessionLog.Write($"capture_fallback from=dxgi to=gdi error_type={e.GetType().Name} hresult=0x{e.HResult:X8}"); return new GdiCaptureBackend(selection); }
     }
 
     const int SyntheticPointerStepCount = 11;

@@ -29,6 +29,7 @@ public static class InputProtocol
             "wheel"=>(input.WheelX!=0||input.WheelY!=0)&&input.WheelX is >=-32768 and <=32767&&input.WheelY is >=-32768 and <=32767&&input==new RemoteInput("wheel",WheelX:input.WheelX,WheelY:input.WheelY),
             "text"=>TextValid(input.Text)&&input==new RemoteInput("text",Text:input.Text),
             "release"=>input==new RemoteInput("release"),
+            "sas"=>input==new RemoteInput("sas"),
             _=>false
         };
     }

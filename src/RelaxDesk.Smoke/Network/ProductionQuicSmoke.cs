@@ -305,11 +305,11 @@ internal static class ProductionQuicSmoke
                 using (var decoder = new MediaDecoder(() => { }, preferHardware: false))
                     if (decoder.Decode(recovered) is null) throw new IOException("Host fallback did not provide a decodable key frame");
                 await Wire.Write(viewer.Control, new("ping-v2", 2, QueryVideoQueue: true), ct);
-                var tcpPong = await Wire.Read(viewer.Control, ct);
+                var tcpPong = await ReadControlPacket();
                 viewer.ObserveControlPong(tcpPong);
                 if (tcpPong != new Packet("pong-v2", 2, VideoQueue: tcpPong.VideoQueue, VideoFallbackReason: "udp-persistent-loss") ||
                     viewer.HostVideoQueue is null || viewer.VideoFallback != "udp-persistent-loss")
-                    throw new IOException("Host fallback lost the original control channel");
+                    throw new IOException($"Unexpected control reply after persistent loss: kind={tcpPong.Kind}, sequence={tcpPong.Sequence}, fallback={tcpPong.VideoFallbackReason}, queue={tcpPong.VideoQueue is not null}");
                 relay.DisableLoss();
                 var nextFrame = await viewer.Video.Read(ct);
                 if (nextFrame.Sequence <= recovered.Sequence || nextFrame.Data.Length == 0)
@@ -402,8 +402,10 @@ internal static class ProductionQuicSmoke
                 if (viewer.Video.TransportName != "TCP/TLS" || viewer.VideoFallback != (silent || incompleteFrames ? "udp-datagrams-silent" : "udp-interrupted") ||
                     recovered.Sequence <= frame.Sequence || !recovered.KeyFrame || recovered.Codec != MediaCodec.H264)
                     throw new IOException("Live fallback did not deliver its first TCP key frame");
-                if (incompleteFrames && liveDatagrams!.IncompleteCount < 5)
-                    throw new IOException("The receiver did not see sustained incomplete video frames");
+                // Frame pacing can produce only four fragmented frames before
+                // the media deadline. Require repeated incomplete frames.
+                if (incompleteFrames && liveDatagrams!.IncompleteCount < 3)
+                    throw new IOException($"The receiver saw {liveDatagrams.IncompleteCount} incomplete video frames, expected at least three; UDP fragments seen={liveDatagrams.VideoFragments}");
                 if (viewer.ReadVideoNetworkStatistics() is not null) throw new IOException("Fallback retained UDP statistics");
                 // Decode and dispose on the same thread before awaiting control I/O.
                 using (var decoder = new MediaDecoder(() => { }, preferHardware: false))
@@ -413,8 +415,9 @@ internal static class ProductionQuicSmoke
                         throw new IOException("TCP fallback key frame could not initialize a decoder");
                 }
                 await Wire.Write(viewer.Control, new("ping-v2", ++controlSequence), ct);
-                if (await Wire.Read(viewer.Control, ct) != new Packet("pong-v2", controlSequence))
-                    throw new IOException("Fallback replaced or interrupted the control channel");
+                var fallbackPong = await ReadControlPacket();
+                if (fallbackPong != new Packet("pong-v2", controlSequence))
+                    throw new IOException($"Unexpected control reply after video fallback: kind={fallbackPong.Kind}, sequence={fallbackPong.Sequence}");
                 string fault = incompleteFrames ? "incomplete UDP frames" : silent ? "silent UDP receive path" : "active UDP receive interruption";
                 Console.WriteLine($"PASS {fault} -> TCP key frame in {timer.Elapsed.TotalMilliseconds:F0} ms, same TLS control");
                 if (silent)

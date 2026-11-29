@@ -1,5 +1,6 @@
 using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Windows;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -17,6 +18,7 @@ internal sealed class HostProcess
     readonly SemaphoreSlim commands = new(1);
     public string? SessionId { get; private set; }
     public bool Running => process is not null;
+    public IPEndPoint? ListeningEndpoint { get; private set; }
     public int Generation{get;private set;}
     internal void TerminateForVerification(){var child=process??throw new InvalidOperationException("No owned child");child.Kill(true);}
     public bool Pending { get; private set; }
@@ -26,11 +28,15 @@ internal sealed class HostProcess
     public readonly List<string> Lines = [];
     public string[] Snapshot(){lock(Lines)return Lines.ToArray();}
     public Task Finished => completion ?? Task.CompletedTask;
-    public async Task Start(string application,string ip,int port,string backend="dxgi",string? fileRoot=null,string? display=null,RelaxDesk.Core.PasswordVerifier? testVerifier=null,bool serviceInput=false)
+    readonly DiagnosticFileLog lifecycle = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "host-shell.log"));
+    internal void RecordLifecycle(string message) => lifecycle.TryWrite($"shell_pid={Environment.ProcessId} generation={Generation} {message}");
+    internal ValueTask CloseLog() => lifecycle.DisposeAsync();
+    public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,RelaxDesk.Core.PasswordVerifier? testVerifier=null,bool serviceInput=false)
     {
         if(Running) throw new InvalidOperationException(Strings.Get("Ui.HostProcess.Text122"));
         if(!HostListenAddress.TryParse(ip,out var address)||port is <1 or >65535)throw new ArgumentException(Strings.Get("Ui.HostProcess.Text464"));
-        if(backend!="dxgi"&&!((backend is "test-hardware" or "test-displays" or "test-clipboard" or "test-clipboard-rich" or "test-clipboard-files" or "test-session-unavailable" or "test-session-locked" or "test-session-switched" or "test-session-desktop" or "test-audio" or "test-audio-failure")&&IPAddress.IsLoopback(address)))throw new ArgumentException(Strings.Get("Ui.HostProcess.Text375"));
+        if(backend is not ("auto" or "dxgi")&&!((backend is "test-hardware" or "test-displays" or "test-clipboard" or "test-clipboard-rich" or "test-clipboard-files" or "test-session-unavailable" or "test-session-locked" or "test-session-switched" or "test-session-desktop" or "test-audio" or "test-audio-failure")&&IPAddress.IsLoopback(address)))throw new ArgumentException(Strings.Get("Ui.HostProcess.Text375"));
         var start=new ProcessStartInfo(Path.GetExtension(application).Equals(".exe",StringComparison.OrdinalIgnoreCase)?application:"dotnet") {UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         if(!application.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))start.ArgumentList.Add(application);
         start.ArgumentList.Add("--shell");
@@ -58,7 +64,9 @@ internal sealed class HostProcess
         }
         process=child.Process;
         commandInput=child.Input;
-        completion=Run(child,++Generation);
+        ++Generation;
+        RecordLifecycle($"host_started pid={child.Process.Id}");
+        completion=Run(child,Generation);
         await Task.Yield();
     }
     async Task Run(RestrictedHostLaunch.Child launch,int generation)
@@ -79,13 +87,16 @@ internal sealed class HostProcess
                     string? address=data.RootElement.TryGetProperty("address",out var endpoint)?endpoint.GetString():null;
                     string? id=data.RootElement.TryGetProperty("sessionId",out var identity)?identity.GetString():null;
                     string[] features=data.RootElement.TryGetProperty("features",out var offered)&&offered.ValueKind==JsonValueKind.Array?offered.EnumerateArray().Select(feature=>feature.GetString()!).ToArray():[];
-                    if(type is "approval-request" or "native-approval-request")
+                    if(type is "approval-request" or "native-approval-request" or "locked-console-approved")
                     {
                         if(id is not {Length:32}||!id.All(char.IsAsciiHexDigit))throw new IOException("Host request identity missing");
                         SessionId=id;
                     }
                     Pending=type=="approval-request";
                     if(type is "session-ended" or "listening") {SessionId=null;}
+                    if (type == "listening" && IPAddress.TryParse(address, out var ip) &&
+                        data.RootElement.GetProperty("port").TryGetInt32(out int port) && port is > 0 and <= 65535)
+                        ListeningEndpoint = new(ip, port);
                     if(type!="ended")Emit(new(type,address,id,features,FullControl:data.RootElement.TryGetProperty("fullControl",out var fullControl)&&fullControl.ValueKind==JsonValueKind.True,DeviceFingerprint:data.RootElement.TryGetProperty("deviceFingerprint",out var device)?device.GetString():null,RequestId:data.RootElement.TryGetProperty("requestId",out var request)?request.GetString():null,DesktopReason:data.RootElement.TryGetProperty("desktopReason",out var desktop)?desktop.GetString():null,
                         ServerFingerprint:data.RootElement.TryGetProperty("serverFingerprint",out var server)?server.GetString():null,
                         PasswordLogin:data.RootElement.TryGetProperty("passwordLogin",out var login)&&login.ValueKind==JsonValueKind.True,
@@ -97,9 +108,25 @@ internal sealed class HostProcess
                 if(line.StartsWith("capture_color "))Emit(new("color",line[14..],SessionId));
             }
         }
-        try {await Task.WhenAll(Read(output),Read(error),child.WaitForExitAsync());if(child.ExitCode!=0)Diagnostic?.Invoke($"Host exit_code={child.ExitCode}");}
-        catch(Exception e){Diagnostic?.Invoke(e.Message);}
-        finally {int? exit=child.HasExited?child.ExitCode:null;Pending=false;SessionId=null;process=null;commandInput=null;child.Dispose();Emit(new(stopping?"stopped":"ended",ExitCode:exit));}
+        try { await Task.WhenAll(Read(output), Read(error), child.WaitForExitAsync()); }
+        catch (Exception e)
+        {
+            RecordLifecycle($"host_bridge_failed error_type={e.GetType().Name} hresult=0x{e.HResult:X8}");
+            Diagnostic?.Invoke(e.Message);
+        }
+        finally
+        {
+            int? exit = child.HasExited ? child.ExitCode : null;
+            RecordLifecycle($"host_exited pid={child.Id} exit_code={exit} stop_requested={stopping}");
+            if (exit is not null and not 0) Diagnostic?.Invoke($"Host exit_code={exit}");
+            ListeningEndpoint = null;
+            Pending = false;
+            SessionId = null;
+            process = null;
+            commandInput = null;
+            child.Dispose();
+            Emit(new(stopping ? "stopped" : "ended", ExitCode: exit));
+        }
     }
     async Task Send(Process child,string command)
     {
@@ -124,6 +151,7 @@ internal sealed class HostProcess
     public Task RevokeDevice(string fingerprint) =>
         process is { } child ? Send(child, "REVOKE " + fingerprint) : Task.CompletedTask;
     public Task Disconnect(string? expectedSessionId=null)=>SessionCommand("DISCONNECT",expectedSessionId);
+    public Task DisconnectForWindowsSessionChange() => SessionCommand("WINDOWS_SESSION_DISCONNECTED", null);
     Task SessionCommand(string command,string? expectedSessionId)
     {
         var child=process;string? id=expectedSessionId??SessionId;
@@ -132,6 +160,7 @@ internal sealed class HostProcess
     public async Task Stop()
     {
         var child=process;if(child is null)return;stopping=true;Pending=false;
+        RecordLifecycle("host_stop_requested source=host_shell");
         try {await Send(child,"STOP");}
         catch(Exception e) when(e is IOException or ObjectDisposedException or InvalidOperationException){}
         try {await Finished.WaitAsync(TimeSpan.FromSeconds(5));}

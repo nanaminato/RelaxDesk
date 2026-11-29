@@ -20,6 +20,12 @@ public sealed record WindowsSessionSnapshot(uint? SessionId, int? ConnectionStat
     public bool TemporaryInputDesktopUnavailable =>
         Denial is "input-desktop-unavailable" or "input-desktop-unsupported";
 
+    // A disconnected RDP session and an active locked console both can have
+    // a Winlogon desktop. Only the latter has the console terminal attached.
+    public bool IsActiveLockedConsole =>
+        SessionId is > 0 and < uint.MaxValue && SessionId == ConsoleSessionId &&
+        ConnectionState == 0 && Locked == true && VisibleWindowStation == true;
+
     public void EnsureBrokerLeaseAllowedFrom(WindowsSessionSnapshot original)
     {
         if (SessionChangeFrom(original) is { } change)

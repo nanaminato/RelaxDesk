@@ -7,13 +7,16 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
+using RelaxDesk.Core;
 
 [assembly:InternalsVisibleTo("RelaxDesk.Smoke")]
+[assembly:InternalsVisibleTo("RelaxDesk.Host")]
 namespace RelaxDesk.Session;
 
 internal sealed record ServiceFileEntry(string Path,string Sha256,long Bytes);
 internal sealed record ServiceRelease(string Id,string Version,ServiceFileEntry[] Files);
-internal sealed record ServiceInstallState(int Format,string Owner,string Current,ServiceRelease[] Releases,bool Ready,bool PendingDelete=false);
+internal sealed record ServiceInstallState(int Format,string Owner,string Current,ServiceRelease[] Releases,bool Ready,bool PendingDelete=false,
+    bool LockedConsoleEnabled=false, string? LockedConsoleDevice=null, string? LockedConsoleTlsPin=null, PasswordVerifier? LockedConsolePassword=null);
 
 internal sealed class ServiceFilePolicy
 {
@@ -179,6 +182,11 @@ internal sealed class ServiceFilePolicy
         CheckBoundary();Check(Root);string path=Path.Combine(Root,"broker-install.json");Check(path);
         var state=JsonSerializer.Deserialize<ServiceInstallState>(ReadMetadata(path))??throw new InvalidDataException("Deployment state missing");
         if(state.Format!=1||LocalAgentPipe.CanonicalUser(state.Owner)!=state.Owner||state.Releases is not {Length:>0 and <=4}||state.Releases.Select(item=>item.Id).Distinct(StringComparer.Ordinal).Count()!=state.Releases.Length||!state.Releases.Any(item=>item.Id==state.Current))throw new InvalidDataException("Invalid deployment state");
+        if (state.LockedConsolePassword is not null &&
+                (!state.LockedConsoleEnabled || state.LockedConsoleDevice is not null || !ValidFingerprint(state.LockedConsoleTlsPin) || !state.LockedConsolePassword.IsValid) ||
+            state.LockedConsolePassword is null && ((state.LockedConsoleDevice is null) != (state.LockedConsoleTlsPin is null) ||
+                state.LockedConsoleDevice is not null && (!state.LockedConsoleEnabled || !ValidFingerprint(state.LockedConsoleDevice) || !ValidFingerprint(state.LockedConsoleTlsPin))))
+            throw new InvalidDataException("Invalid locked console device or TLS pin");
         foreach(var release in state.Releases)
         {
             _=ReleasePath(release.Id);if(release.Files is not {Length:>0 and <=10000}||string.IsNullOrWhiteSpace(release.Version)||release.Version.Length>128)throw new InvalidDataException("Invalid release state");
@@ -187,6 +195,8 @@ internal sealed class ServiceFilePolicy
         }
         return state;
     }
+    internal static bool ValidFingerprint(string? value) =>
+        value is { Length: 64 } && value.All(character => char.IsAsciiDigit(character) || character is >= 'A' and <= 'F');
     internal void WriteState(ServiceInstallState state)
     {
         Check(Root);string target=Path.Combine(Root,"broker-install.json"),temporary=Path.Combine(Root,"state-"+Guid.NewGuid().ToString("N")+".tmp");NoReparse(target);
@@ -246,6 +256,32 @@ public static class ServiceDeploymentTrust
 
     public static string ResolveElevatedInput(string owner) =>
         ResolveElevatedInput(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner);
+
+    public static bool IsLockedConsoleAccessEnabled(string owner) =>
+        IsLockedConsoleAccessEnabled(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner);
+
+    internal static bool IsLockedConsoleAccessEnabled(ServiceFilePolicy files, string owner) =>
+        files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true } state &&
+        state.Owner == LocalAgentPipe.CanonicalUser(owner);
+
+    internal static bool ApprovedLockedConsoleDevice(ServiceFilePolicy files, string owner, string fingerprint, string tlsPin) =>
+        files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true } state &&
+        state.Owner == owner && state.LockedConsoleDevice == fingerprint && state.LockedConsoleTlsPin == tlsPin;
+
+    internal static PasswordVerifier? ReadLockedConsolePassword(ServiceFilePolicy files, string owner, string tlsPin) =>
+        files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true } state &&
+        state.Owner == owner && state.LockedConsoleTlsPin == tlsPin ? state.LockedConsolePassword : null;
+
+    internal static bool AllowsPasswordLockedConsole(string owner, string tlsPin, PasswordVerifier current)
+    {
+        var approved = ReadLockedConsolePassword(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner, tlsPin);
+        return approved is not null && SameVerifier(approved, current);
+    }
+
+    internal static bool SameVerifier(PasswordVerifier approved, PasswordVerifier current) =>
+        approved.UserName == current.UserName &&
+        CryptographicOperations.FixedTimeEquals(approved.Salt, current.Salt) &&
+        CryptographicOperations.FixedTimeEquals(approved.Hash, current.Hash);
 
     internal static string ResolveElevatedInput(ServiceFilePolicy files, string owner)
     {

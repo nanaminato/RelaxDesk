@@ -7,7 +7,7 @@ namespace RelaxDesk.Host;
 internal sealed class HostDisplaySession
 {
     readonly object sync=new();
-    readonly bool synthetic,scripted;
+    readonly bool synthetic,scripted,fixedTopology;
     readonly DisplayInfo[] originalCatalog;
     readonly DisplayTopologyAuthorization? authorization;
     readonly DisplayRefreshBudget refreshBudget=new();
@@ -22,9 +22,10 @@ internal sealed class HostDisplaySession
     public DisplaySwitchSession Switch {get;}
     public WindowsDisplaySelection? Active=>Volatile.Read(ref active);
     public bool NeedsRefresh=>Volatile.Read(ref needsRefresh);
-    public HostDisplaySession(WindowsDisplaySelection? initial,string? syntheticSelection=null,int requestedVersion=DisplayProtocol.TopologyVersion,bool scripted=false,DisplayInfo[]? syntheticTopology=null)
+    public HostDisplaySession(WindowsDisplaySelection? initial,string? syntheticSelection=null,int requestedVersion=DisplayProtocol.TopologyVersion,bool scripted=false,DisplayInfo[]? syntheticTopology=null,bool fixedTopology=false)
     {
         synthetic=initial is null;this.scripted=scripted;active=initial;
+        this.fixedTopology=fixedTopology;
         catalog=initial?.Topology??syntheticTopology??[
             new("test-primary",new(0,0,640,360),0,96,96,true,false,new string('A',64)),
             new("test-left",new(-640,0,640,360),0,144,144,false,false,new string('B',64)),
@@ -63,7 +64,7 @@ internal sealed class HostDisplaySession
     }
     public DisplayInfo[] CurrentTopology()
     {
-        if(!synthetic)
+        if(!synthetic && !fixedTopology)
         {
             try{var current=WindowsDisplays.Enumerate(false,true);lock(sync)metadataRecovery.Success();return current;}
             catch(DisplayMetadataUnavailableException)when(TopologyEnabled){RecordMetadataFailure();return [];}
