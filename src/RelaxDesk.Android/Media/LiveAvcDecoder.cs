@@ -110,7 +110,8 @@ internal sealed class LiveAvcDecoder : IDisposable
             catch (PlatformCodec.CodecException ex)
             {
 #if DEBUG
-                global::Android.Util.Log.Warn("RelaxDeskCodec", $"LiveAvcDecoder error ({ex.ErrorCode}): {ex.DiagnosticInfo}");
+                if (DiagnosticLogPreference.Enabled)
+                    global::Android.Util.Log.Warn("RelaxDeskCodec", $"LiveAvcDecoder error ({ex.ErrorCode}): {ex.DiagnosticInfo}");
 #else
                 _ = ex;
 #endif
@@ -161,7 +162,8 @@ internal sealed class LiveAvcDecoder : IDisposable
             activeCodecName = candidate.Name ?? "hw-avc";
             configuredWidth = width;
             configuredHeight = height;
-            global::Android.Util.Log.Info("RelaxDesk", $"MediaCodec configured: {activeCodecName} {width}x{height} low_latency={lowLatency}");
+            if (DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Info("RelaxDesk", $"MediaCodec configured: {activeCodecName} {width}x{height} low_latency={lowLatency}");
         }
         catch
         {

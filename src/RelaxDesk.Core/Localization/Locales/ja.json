@@ -109,6 +109,8 @@
     "Host.TrustedDevices": "信頼済みデバイス",
     "Host.LoadingDevices": "デバイスを読み込み中…",
     "Host.DiagnosticsAndLogs": "診断とログ",
+    "Diagnostics.EnableLogging": "診断ログを有効にする",
+    "Diagnostics.LoggingSaveFailed": "診断ログの設定を保存できませんでした。",
     "Host.LanguageSection": "表示言語",
     "Host.LanguageOverview": "表示言語を選択します。",
     "Ui.SetupResultDialog.Text000": "\n\n復旧記録や部分的な変更が残る可能性があります。状態を更新して確認し、サービスフォルダーを削除しないでください。",

@@ -150,7 +150,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         client.ConnectionStepChanged += step =>
         {
             connectStep = step;
-            global::Android.Util.Log.Info("RelaxDesk", "connect_step=" + step);
+            if (DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Info("RelaxDesk", "connect_step=" + step);
             StatusChanged?.Invoke(step switch
             {
                 "control-tcp" => AndroidStrings.Get("status_step_tcp"),
@@ -187,7 +188,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         client.ClipboardData?.Dispose();
         client.Data?.Dispose();
         var initialDisplay = client.DisplayState ?? throw new InvalidDataException("Missing approved display.");
-        global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}");
+        if (DiagnosticLogPreference.Enabled)
+            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}");
         var displaySession = new AndroidDisplaySession(initialDisplay, client.DisplayVersion == DisplayProtocol.TopologyVersion,
             packet => { if (!controlQueue.TryWrite(packet)) throw new IOException("Control queue full"); });
 
@@ -248,8 +250,12 @@ internal sealed class RemoteDesktopSession : IDisposable
                 videoSettings.Pump();
                 if (++ticks % 5 == 0)
                 {
-                    global::Android.Util.Log.Info("RelaxDeskPerf", System.Text.Json.JsonSerializer.Serialize(telemetry.Sample()));
-                    global::Android.Util.Log.Info("RelaxDeskPipeline", System.Text.Json.JsonSerializer.Serialize(diagnostics.Snapshot()));
+                    var sample = telemetry.Sample();
+                    if (DiagnosticLogPreference.Enabled)
+                    {
+                        global::Android.Util.Log.Info("RelaxDeskPerf", System.Text.Json.JsonSerializer.Serialize(sample));
+                        global::Android.Util.Log.Info("RelaxDeskPipeline", System.Text.Json.JsonSerializer.Serialize(diagnostics.Snapshot()));
+                    }
                 }
             }
         }, activeCts.Token);
@@ -343,12 +349,13 @@ internal sealed class RemoteDesktopSession : IDisposable
         {
             var frame = await videoChannel.Read(ct).ConfigureAwait(false);
             rxCount++;
-            if (rxCount <= 3)
+            if (rxCount <= 3 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Info("RelaxDesk", $"Rx frame #{rxCount}: seq={frame.Sequence} codec={frame.Codec} {frame.Width}x{frame.Height} key={frame.KeyFrame} bytes={frame.Data.Length} dGen={frame.DisplayGeneration} vGen={frame.VideoGeneration}");
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
             if (!displaySession.AcceptFrame(frame) || !videoSettings!.Accept(frame))
             {
-                if (rxCount <= 5) global::Android.Util.Log.Warn("RelaxDesk", $"DisplaySession rejected frame #{rxCount} dGen={frame.DisplayGeneration}");
+                if (rxCount <= 5 && DiagnosticLogPreference.Enabled)
+                    global::Android.Util.Log.Warn("RelaxDesk", $"DisplaySession rejected frame #{rxCount} dGen={frame.DisplayGeneration}");
                 continue;
             }
 
@@ -363,7 +370,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                 PointerUpdated?.Invoke(pointer);
 
             bool ok = videoQueue!.TryEnqueue(frame, out var dropReason);
-            if (!ok && rxCount <= 5)
+            if (!ok && rxCount <= 5 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Warn("RelaxDesk", $"Queue dropped frame #{rxCount}: reason={dropReason}");
             telemetry.RecordReceived(frame.Width, frame.Height, videoQueue.Depth);
             diagnostics.Received(frame, videoQueue.Depth);

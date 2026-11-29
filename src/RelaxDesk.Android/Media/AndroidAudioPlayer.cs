@@ -70,7 +70,8 @@ internal sealed class AndroidAudioPlayer : IDisposable
         catch (IOException) { }
         catch (Exception ex)
         {
-            global::Android.Util.Log.Warn("RelaxDeskAudio", $"Audio playback stopped: {ex.GetType().Name} - {ex.Message}");
+            if (DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Warn("RelaxDeskAudio", $"Audio playback stopped: {ex.GetType().Name}");
         }
         finally
         {

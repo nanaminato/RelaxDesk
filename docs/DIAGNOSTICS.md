@@ -16,9 +16,23 @@ Host 忙时按[接管流程](SESSION-ADMISSION.md)操作。使用公网转发或
 
 ## 收集诊断
 
-Windows 应用日志位于 `%LOCALAPPDATA%\RelaxDesk\logs`，当前角色日志为 `host.log`、`viewer.log`，轮转档为 `.1` 至 `.3`。旧包可能留下日期命名日志。日志队列有界，压力下可能丢记录；日志不是完整审计轨迹。
+诊断日志默认关闭。开关保存在本机，切换后应用于后续日志，无需重启。关闭前已排队的记录仍可能写入。
+
+- HostShell：打开「设置 → 诊断与日志」，勾选「启用诊断日志」。该开关同时控制同一 Windows 用户下的 Host 日志。
+- Windows Viewer：打开连接页面的「选项 → 高级」，勾选「启用诊断日志」。
+- Android：打开主页面的「更多 → 诊断」，选择「开启诊断日志」或「关闭诊断日志」。通过 `adb logcat -s RelaxDesk RelaxDeskPerf RelaxDeskPipeline RelaxDeskCodec RelaxDeskAudio` 采集。
+
+日志位于 `%LOCALAPPDATA%\RelaxDesk\logs`，文件名为 `host.log`、`host-shell.log` 和 `viewer.log`，轮转档为 `.1` 至 `.3`。关闭后已有文件仍可用于排查。日志队列有界，压力下可能丢记录。RDP 辅助程序日志和 Windows 事件日志有各自的收集入口。
 
 Viewer 可展开安全错误详情，复制阶段、类型、HRESULT 和本地关联 ID。两端关联 ID 不保证相同，请同时提供时间和步骤。Android 源码测试可用 ADB logcat 收集 `RelaxDeskPerf` / `RelaxDeskPipeline`，记录设备、构建配置和采样窗口。
+
+### 对比 Host 和 Windows Viewer 的鼠标样式
+
+两端开启日志后，复现箭头、文本光标、缩放光标等切换。在 `host.log` 和 `viewer.log` 中按相同的 `session_id` 搜索 `cursor_stage=`。每次重新连接会生成新的诊断会话 ID。
+
+- Host 的 `capture` 和 `send` 分别记录采集后的有效光标状态和控制通道写入成功的状态。`queue_dropped` 是发送队列累计丢弃数。
+- Viewer 的 `receive`、`apply`、`fallback` 和 `ignore` 分别记录收到、应用、回退和忽略的状态。`visibility` 表示远程光标显示区域是否激活。
+- 对照 `display_generation`、`mode`、`shape_id`、尺寸和热点。形状 ID 是传输字节的摘要，日志只记录摘要和字节数。旧版视频内嵌光标只记录协商路径。
 
 报错请包含：两端版本、OS、CPU/GPU/驱动、分辨率/DPI/HDR、网络与传输模式、复现步骤及脱敏错误详情。性能问题附实际统计窗口，区别目标 FPS 与收到/提交 FPS。
 

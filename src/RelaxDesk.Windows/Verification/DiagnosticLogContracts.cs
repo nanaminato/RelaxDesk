@@ -7,6 +7,14 @@ public static class DiagnosticLogContracts
         string root = Path.Combine(Path.GetFullPath(directory), "diagnostics-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
         int checks = 0;
         void Check(bool value, string message) { if (!value) throw new IOException(message); checks++; }
+        string settingPath = Path.Combine(root, "preferences", "diagnostic-logging");
+        var settingsUi = new DiagnosticLogSetting(settingPath);
+        var host = new DiagnosticLogSetting(settingPath);
+        Check(!host.Enabled, "File logging must be disabled by default");
+        settingsUi.SetEnabled(true);
+        Check(host.Enabled && new DiagnosticLogSetting(settingPath).Enabled, "Enabled setting must persist and be visible to the host");
+        settingsUi.SetEnabled(false);
+        Check(!host.Enabled && !new DiagnosticLogSetting(settingPath).Enabled, "Disabled setting must persist and be visible to the host");
         string path = Path.Combine(root, "rolling.log");
         await using (var log = new DiagnosticFileLog(path, 8192, 2, 4))
         {

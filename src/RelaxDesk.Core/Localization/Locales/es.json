@@ -109,6 +109,8 @@
     "Host.TrustedDevices": "Dispositivos de confianza",
     "Host.LoadingDevices": "Cargando dispositivos…",
     "Host.DiagnosticsAndLogs": "Diagnóstico y registros",
+    "Diagnostics.EnableLogging": "Activar registros de diagnóstico",
+    "Diagnostics.LoggingSaveFailed": "No se pudo guardar la configuración de los registros de diagnóstico.",
     "Host.LanguageSection": "Idioma",
     "Host.LanguageOverview": "Elige el idioma de la interfaz.",
     "Ui.SetupResultDialog.Text000": "\n\nPueden quedar registros de recuperación o cambios parciales. Actualice el estado y revíselos; no elimine la carpeta del servicio.",

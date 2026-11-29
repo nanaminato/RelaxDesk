@@ -30,18 +30,19 @@ internal sealed class HostProcess
     public string[] Snapshot(){lock(Lines)return Lines.ToArray();}
     internal string[] LifecycleSnapshot(){lock(lifecycleLines)return lifecycleLines.ToArray();}
     public Task Finished => completion ?? Task.CompletedTask;
-    readonly DiagnosticFileLog lifecycle = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "host-shell.log"));
+    readonly Lazy<DiagnosticFileLog> lifecycle = new(() => new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "host-shell.log")));
     internal void RecordLifecycle(string message)
     {
-        lifecycle.TryWrite($"shell_pid={Environment.ProcessId} generation={Generation} {message}");
+        if (DiagnosticLogSetting.Host.Enabled)
+            lifecycle.Value.TryWrite($"shell_pid={Environment.ProcessId} generation={Generation} {message}");
         lock (lifecycleLines)
         {
             if (lifecycleLines.Count >= 400) lifecycleLines.RemoveAt(0);
             lifecycleLines.Add(message);
         }
     }
-    internal ValueTask CloseLog() => lifecycle.DisposeAsync();
+    internal ValueTask CloseLog() => lifecycle.IsValueCreated ? lifecycle.Value.DisposeAsync() : ValueTask.CompletedTask;
     public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,RelaxDesk.Core.PasswordVerifier? testVerifier=null,bool serviceInput=false)
     {
         if(Running) throw new InvalidOperationException(Strings.Get("Ui.HostProcess.Text122"));

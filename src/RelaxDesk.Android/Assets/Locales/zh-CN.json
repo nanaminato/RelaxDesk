@@ -24,6 +24,8 @@
   "theme_dark": "深色",
   "more_options": "更多选项",
   "diag_title": "诊断",
+  "diag_enable_logging": "开启诊断日志",
+  "diag_disable_logging": "关闭诊断日志",
   "diag_keystore": "密钥自检",
   "diag_keystore_ok": "密钥自检通过",
   "diag_keystore_fail": "密钥自检失败：{0}",

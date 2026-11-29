@@ -109,6 +109,8 @@
     "Host.TrustedDevices": "Trusted Devices",
     "Host.LoadingDevices": "Loading devices…",
     "Host.DiagnosticsAndLogs": "Diagnostics & Logs",
+    "Diagnostics.EnableLogging": "Enable diagnostic logging",
+    "Diagnostics.LoggingSaveFailed": "Could not save the diagnostic logging setting.",
     "Host.LanguageSection": "Language",
     "Host.LanguageOverview": "Choose display language.",
     "Ui.SetupResultDialog.Text000": "\n\nRecovery records or partial changes may remain. Refresh service status and inspect them; do not delete the service directory.",

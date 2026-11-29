@@ -24,6 +24,8 @@
   "theme_dark": "ダーク",
   "more_options": "その他のオプション",
   "diag_title": "診断",
+  "diag_enable_logging": "診断ログを有効にする",
+  "diag_disable_logging": "診断ログを無効にする",
   "diag_keystore": "キーストアテスト",
   "diag_keystore_ok": "キーストア正常",
   "diag_keystore_fail": "キーストア失敗: {0}",

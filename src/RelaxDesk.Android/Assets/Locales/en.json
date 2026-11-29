@@ -24,6 +24,8 @@
   "theme_dark": "Dark",
   "more_options": "More options",
   "diag_title": "Diagnostics",
+  "diag_enable_logging": "Enable diagnostic logging",
+  "diag_disable_logging": "Disable diagnostic logging",
   "diag_keystore": "Keystore Self-Test",
   "diag_keystore_ok": "Keystore OK",
   "diag_keystore_fail": "Keystore failed: {0}",

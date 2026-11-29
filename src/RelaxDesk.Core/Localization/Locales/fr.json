@@ -109,6 +109,8 @@
     "Host.TrustedDevices": "Appareils de confiance",
     "Host.LoadingDevices": "Chargement des appareils…",
     "Host.DiagnosticsAndLogs": "Diagnostics et journaux",
+    "Diagnostics.EnableLogging": "Activer les journaux de diagnostic",
+    "Diagnostics.LoggingSaveFailed": "Impossible d’enregistrer le paramètre des journaux de diagnostic.",
     "Host.LanguageSection": "Langue",
     "Host.LanguageOverview": "Choisissez la langue d'affichage.",
     "Ui.SetupResultDialog.Text000": "\n\nDes journaux de récupération ou des modifications partielles peuvent subsister. Actualisez l’état et vérifiez ; ne supprimez pas le dossier du service.",

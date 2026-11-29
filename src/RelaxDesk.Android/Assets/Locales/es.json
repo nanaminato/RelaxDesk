@@ -24,6 +24,8 @@
   "theme_dark": "Oscuro",
   "more_options": "Más opciones",
   "diag_title": "Diagnósticos",
+  "diag_enable_logging": "Activar registros de diagnóstico",
+  "diag_disable_logging": "Desactivar registros de diagnóstico",
   "diag_keystore": "Prueba Keystore",
   "diag_keystore_ok": "Keystore OK",
   "diag_keystore_fail": "Error de Keystore: {0}",

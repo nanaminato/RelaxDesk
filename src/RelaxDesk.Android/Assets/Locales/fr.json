@@ -24,6 +24,8 @@
   "theme_dark": "Sombre",
   "more_options": "Plus d'options",
   "diag_title": "Diagnostics",
+  "diag_enable_logging": "Activer les journaux de diagnostic",
+  "diag_disable_logging": "Désactiver les journaux de diagnostic",
   "diag_keystore": "Test Keystore",
   "diag_keystore_ok": "Keystore OK",
   "diag_keystore_fail": "Échec Keystore : {0}",

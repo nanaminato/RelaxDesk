@@ -11,6 +11,7 @@ public sealed class SessionClient : IDisposable
 {
     // Fixed diagnostic stage names only; never credentials, endpoints or tickets.
     public event Action<string>? ConnectionStepChanged;
+    public string? DiagnosticSessionId { get; private set; }
     readonly TcpClient control = new() { NoDelay = true };
     readonly TcpClient media = new() { NoDelay = true };
     readonly TcpClient clipboardPull = new() { NoDelay = true };
@@ -371,6 +372,7 @@ public sealed class SessionClient : IDisposable
             (lockedConsole ? approval.DataTicket is not null :
                 approval.DataTicket is not {Length:64} || !approval.DataTicket.All(char.IsAsciiHexDigit) || approval.DataTicket==approval.Text))
             throw new AuthenticationException("Missing or invalid session binding tickets");
+        DiagnosticSessionId = CursorDiagnostics.SessionId(approval.Text);
         bool richClipboard=SessionCapabilities.RichClipboard(Features);
         bool sound=Features.Contains(SessionCapabilities.SystemAudio);
         if(sound?(approval.AudioTicket is not {Length:64}||!approval.AudioTicket.All(char.IsAsciiHexDigit)||new[]{approval.Text,approval.DataTicket,approval.ClipboardTicket}.Contains(approval.AudioTicket)):approval.AudioTicket is not null)throw new AuthenticationException("Missing/unsolicited audio binding ticket");

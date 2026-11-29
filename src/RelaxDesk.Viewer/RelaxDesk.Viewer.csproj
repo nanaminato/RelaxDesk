@@ -11,6 +11,7 @@
     <ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" />
     <Compile Include="../SharedUI/Localization.cs" Link="SharedUI/Localization.cs" />
+    <Compile Include="../SharedUI/DiagnosticLogToggle.cs" Link="SharedUI/DiagnosticLogToggle.cs" />
     <Page Include="../SharedUI/ModernTheme.xaml" Link="Themes/ModernTheme.xaml" />
     <Resource Include="Assets\viewer.ico" />
   </ItemGroup>

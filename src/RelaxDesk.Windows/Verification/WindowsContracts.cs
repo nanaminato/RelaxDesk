@@ -71,6 +71,14 @@ public static class WindowsContracts
         var dxgiArrow = new CaptureMetadata(10, 1, [], [], 50, 60, true, 2, 16, 16, 64, 0, 0, arrowBytes);
         var firstEmit = tracker.Observe(dxgiArrow, 1, isDxgi: true);
         Check(firstEmit is { Mode: RemoteCursorMode.Shape, Width: 16, Height: 16, DisplayGeneration: 1 });
+        string binding = new('A', 64);
+        string sessionId = CursorDiagnostics.SessionId(binding);
+        Check(sessionId.Length == 32 && !sessionId.Contains(binding) &&
+            sessionId == CursorDiagnostics.SessionId(binding) && sessionId != CursorDiagnostics.SessionId(new string('B', 64)));
+        string descriptor = CursorDiagnostics.Describe(firstEmit!);
+        Check(descriptor == CursorDiagnostics.Describe(firstEmit! with { Data = (byte[])firstEmit!.Data!.Clone() }) &&
+            descriptor != CursorDiagnostics.Describe(firstEmit! with { Data = [1] }) &&
+            descriptor.Contains("hotspot_x=0") && !descriptor.Contains("pointer_x"));
         // Moving coordinates (PointerX/PointerY) or cloning identical shape bytes must not re-send.
         Check(tracker.Observe(dxgiArrow with { PointerX = 300, PointerY = 400 }, 1, isDxgi: true) is null);
         Check(tracker.Observe(dxgiArrow with { PointerX = 310, PointerY = 420, PointerShape = (byte[])arrowBytes.Clone() }, 1, isDxgi: true) is null);

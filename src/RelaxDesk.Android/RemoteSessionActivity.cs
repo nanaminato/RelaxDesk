@@ -97,6 +97,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         base.OnCreate(savedInstanceState);
         touchSlop = ViewConfiguration.Get(this)!.ScaledTouchSlop;
         AndroidStrings.Init(this);
+        DiagnosticLogPreference.Load(this);
         AndroidTheme.Init(this);
         using (var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private))
         {
@@ -667,7 +668,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             finally
             {
                 password = "";
-                global::Android.Util.Log.Info("RelaxDesk", "session_end=" + endMessage);
+                if (DiagnosticLogPreference.Enabled)
+                    global::Android.Util.Log.Info("RelaxDesk", $"session_end replaced={replaced} cancelled={cts.IsCancellationRequested}");
             }
 
             RunOnUiThread(() =>

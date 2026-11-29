@@ -143,7 +143,7 @@ dotnet --version
 
 记录：Server 2022 build、Host/Viewer 版本、原 WTS 会话 ID、控制台 ID、Host PID、监听端口、TLS SHA-256、开始/断开/附加/租约恢复/首帧/首次输入的时刻。
 
-期望日志（`%LOCALAPPDATA%\RelaxDesk\logs\host-shell.log`、`host.log`、`rdp-attach.log`，以及 Broker/Viewer 日志）：
+复现前按[故障排查与日志](DIAGNOSTICS.md#收集诊断)开启 Host、HostShell 和 Viewer 的文件诊断日志。期望日志包括 `%LOCALAPPDATA%\RelaxDesk\logs\host-shell.log`、`host.log`、`rdp-attach.log`，以及 Broker 和 Viewer 日志。
 
 ```
 shell_sharing_intent enabled=true source=user

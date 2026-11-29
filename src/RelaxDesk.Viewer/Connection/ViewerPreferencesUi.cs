@@ -15,7 +15,10 @@ public sealed partial class ViewerWindow
     void ConfigurePreferences()
     {
         if (!App.VerificationMode)
+        {
             preferencesStore = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "preferences", "viewer.json"));
+            DiagnosticLogToggle.Bind(diagnosticLogging, DiagnosticLogSetting.Viewer);
+        }
         try { if (preferencesStore is not null) preferences = preferencesStore.Load(); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or System.Security.SecurityException)
         { LocalizedText.Bind(status,"Text","Ui.ViewerPreferencesUi.Text294"); }

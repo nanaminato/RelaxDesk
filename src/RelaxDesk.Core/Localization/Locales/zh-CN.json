@@ -109,6 +109,8 @@
     "Host.TrustedDevices": "受信任的设备",
     "Host.LoadingDevices": "正在读取设备…",
     "Host.DiagnosticsAndLogs": "诊断与日志",
+    "Diagnostics.EnableLogging": "启用诊断日志",
+    "Diagnostics.LoggingSaveFailed": "无法保存诊断日志设置。",
     "Host.LanguageSection": "界面语言",
     "Host.LanguageOverview": "选择界面显示语言。",
     "Ui.SetupResultDialog.Text000": "\n\n可能保留了恢复记录或已更改部分状态。请刷新服务状态并检查，不要直接删除服务目录。",

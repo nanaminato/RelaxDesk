@@ -15,6 +15,7 @@ public sealed partial class ViewerWindow
     Action<bool>? pointerPresentationChanged;
     DispatcherTimer? pointerPresentationTimer;
     bool remotePointerSyncActive;
+    string? cursorDiagnosticSessionId;
     RemotePointerUpdate currentPointerUpdate = new(RemoteCursorMode.Default);
     byte[] currentPointerRawShape = [];
     RemoteSystemCursor? activeRemoteCursor;
@@ -50,11 +51,14 @@ public sealed partial class ViewerWindow
         image.MouseLeave += (_, _) => SetPointerPresentation(false);
     }
 
-    void BeginRemotePointerSync(bool active, CpuBitmapRenderer cpu)
+    void BeginRemotePointerSync(bool active, CpuBitmapRenderer cpu, string? diagnosticSessionId = null)
     {
         EndRemotePointerSync();
         activeCpuRenderer = cpu;
         remotePointerSyncActive = active;
+        cursorDiagnosticSessionId = diagnosticSessionId;
+        ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "presentation",
+            detail: active ? "path=control_sync" : "path=legacy_video_metadata");
         currentPointerUpdate = new(RemoteCursorMode.Default);
         currentPointerRawShape = [];
         activeCursorScale = ResolveRemoteCursorScale();
@@ -72,6 +76,7 @@ public sealed partial class ViewerWindow
         currentPointerUpdate = new(RemoteCursorMode.Default);
         currentPointerRawShape = [];
         remotePointerSyncActive = false;
+        cursorDiagnosticSessionId = null;
         nativeView?.SetSyncedCursor(false);
         activeCpuRenderer?.SetSyncedCursor(false);
         activeCpuRenderer = null;
@@ -81,6 +86,8 @@ public sealed partial class ViewerWindow
     internal void ResetSyncedPointerToDefault()
     {
         if (!remotePointerSyncActive) return;
+        ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "fallback", currentPointerUpdate,
+            "reason=display_reset effective_mode=Default");
         ApplySyncedPointerOnUi(new(RemoteCursorMode.Default, DisplayGeneration: displaySession?.Generation ?? 0), []);
     }
 
@@ -122,9 +129,14 @@ public sealed partial class ViewerWindow
         if (displaySession is not null)
         {
             if (update.DisplayGeneration != 0 && update.DisplayGeneration < displaySession.Generation)
+            {
+                ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "ignore", update, "reason=stale_display");
                 return;
+            }
             if (displaySession.Snapshot.Unavailable && update.Mode != RemoteCursorMode.Default)
             {
+                ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "fallback", update,
+                    "reason=display_unavailable effective_mode=Default");
                 update = new(RemoteCursorMode.Default, DisplayGeneration: displaySession.Generation);
                 rawShape = [];
             }
@@ -145,6 +157,7 @@ public sealed partial class ViewerWindow
             : RemoteCursorMode.Default;
         nativeView?.SetSyncedCursor(true, effectiveMode);
         activeCpuRenderer?.SetSyncedCursor(true, effectiveMode);
+        ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "apply", update, $"effective_mode={effectiveMode}");
         previous?.Dispose();
     }
 
@@ -167,6 +180,7 @@ public sealed partial class ViewerWindow
             currentPointerUpdate = update;
             nativeView?.SetSyncedCursor(true, RemoteCursorMode.Shape, activeRemoteCursor.Handle);
             activeCpuRenderer?.SetSyncedCursor(true, RemoteCursorMode.Shape, activeRemoteCursor.WpfCursor);
+            ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "apply", update, "effective_mode=Shape reused=True");
             return;
         }
 
@@ -180,7 +194,8 @@ public sealed partial class ViewerWindow
         }
         catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or OverflowException)
         {
-            ViewerSessionLog.Record("remote-cursor-create-fallback", error);
+            ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "fallback", update,
+                "reason=cursor_create effective_mode=Default", error);
             var old = activeRemoteCursor;
             activeRemoteCursor = null;
             currentPointerUpdate = new(RemoteCursorMode.Default, DisplayGeneration: update.DisplayGeneration);
@@ -198,6 +213,8 @@ public sealed partial class ViewerWindow
         currentPointerRawShape = rawShape;
         nativeView?.SetSyncedCursor(true, RemoteCursorMode.Shape, next.Handle);
         activeCpuRenderer?.SetSyncedCursor(true, RemoteCursorMode.Shape, next.WpfCursor);
+        ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "apply", update,
+            $"effective_mode=Shape dpi_rebuild={forceRebuild} scale_x={scale.ScaleX} scale_y={scale.ScaleY}");
         previous?.Dispose();
     }
 
@@ -241,6 +258,9 @@ public sealed partial class ViewerWindow
     {
         if (remotePointerVisible == visible) return;
         remotePointerVisible = visible;
+        if (remotePointerSyncActive)
+            ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "visibility",
+                detail: $"remote_presentation_active={visible} mode={currentPointerUpdate.Mode}");
         if (visible) pointerPresentationTimer?.Start();
         else pointerPresentationTimer?.Stop();
         pointerPresentationChanged?.Invoke(visible);

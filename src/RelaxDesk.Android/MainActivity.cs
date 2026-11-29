@@ -42,6 +42,7 @@ public sealed class MainActivity : Activity
     {
         base.OnCreate(savedInstanceState);
         AndroidStrings.Init(this);
+        DiagnosticLogPreference.Load(this);
         AndroidTheme.Init(this);
         SetContentView(Resource.Layout.activity_main);
 
@@ -396,12 +397,17 @@ public sealed class MainActivity : Activity
 
     void ShowDiagnosticsMenu()
     {
-        string[] items = [AndroidStrings.Get("diag_keystore"), AndroidStrings.Get("diag_probe")];
+        string[] items = [AndroidStrings.Get(DiagnosticLogPreference.Enabled ? "diag_disable_logging" : "diag_enable_logging"),
+            AndroidStrings.Get("diag_keystore"), AndroidStrings.Get("diag_probe")];
         AndroidTheme.CreateDialogBuilder(this)
             .SetTitle(AndroidStrings.Get("diag_title"))!
             .SetItems(items, async (_, e) =>
             {
                 if (e.Which == 0)
+                {
+                    DiagnosticLogPreference.SetEnabled(this, !DiagnosticLogPreference.Enabled);
+                }
+                else if (e.Which == 1)
                 {
                     try
                     {
@@ -413,7 +419,7 @@ public sealed class MainActivity : Activity
                         Toast.MakeText(this, AndroidStrings.Format("diag_keystore_fail", ex.GetType().Name), ToastLength.Long)?.Show();
                     }
                 }
-                else if (e.Which == 1)
+                else if (e.Which == 2)
                 {
                     StartActivity(typeof(RemoteProbeActivity));
                 }

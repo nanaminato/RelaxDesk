@@ -401,7 +401,7 @@ public sealed partial class ViewerWindow : Window
                 image.Visibility=Visibility.Visible;LocalizedText.Bind(status,"Text",()=>Strings.Get("Viewer.GpuUnavailable")+e.Message);
             }
         }
-        BeginRemotePointerSync(connection.SupportsPointerSync, cpu);
+        BeginRemotePointerSync(connection.SupportsPointerSync, cpu, connection.DiagnosticSessionId);
         RefreshPointerPresentation();
         FocusRemoteSurface();
 
@@ -451,15 +451,20 @@ public sealed partial class ViewerWindow : Window
                     if (packet.Kind == PointerProtocol.UpdateKind)
                     {
                         if (!connection.SupportsPointerSync || !PointerProtocol.ValidPacket(packet, connection.DisplayVersion != 0))
+                        {
+                            ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "reject", detail: "reason=invalid_pointer_packet");
                             throw new InvalidDataException("Unnegotiated or malformed pointer update");
+                        }
                         var pointerUpdate = packet.Pointer!;
+                        ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "receive", pointerUpdate);
                         byte[] rawShape = [];
                         if (pointerUpdate.Mode == RemoteCursorMode.Shape)
                         {
                             try { rawShape = PointerProtocol.ExpandShape(pointerUpdate, connection.DisplayVersion != 0); }
                             catch (InvalidDataException error)
                             {
-                                if (smoke is null) ViewerSessionLog.Record("remote-cursor-decode-fallback", error);
+                                ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "fallback", pointerUpdate,
+                                    "reason=shape_decode effective_mode=Default", error);
                                 pointerUpdate = new RemotePointerUpdate(RemoteCursorMode.Default, DisplayGeneration: pointerUpdate.DisplayGeneration);
                             }
                         }
