@@ -437,6 +437,7 @@
     "Host.ListenerEnded": "Listener stopped unexpectedly",
     "Host.ListenerClosed": "The network listener is closed.",
     "Host.DesktopTemporarilyUnavailable": "The Host desktop or display is temporarily unavailable. Reconnect when it returns.",
+    "Host.ConsoleAttachUnsupported": "Windows does not support attaching this disconnected session to the console.",
     "Ui.SessionStatistics.Text423": "Statistics unavailable",
     "Ui.SessionStatistics.Text424": "Statistics unavailable; remote desktop is still available.",
     "Ui.TransferQueueRecovery.Text427": "Resume expired or already handled",

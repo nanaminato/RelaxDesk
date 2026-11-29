@@ -437,6 +437,7 @@
     "Host.ListenerEnded": "ネットワーク待受が異常終了しました",
     "Host.ListenerClosed": "ネットワーク待受は終了しました。",
     "Host.DesktopTemporarilyUnavailable": "ホストのデスクトップまたは画面を一時的に利用できません。復旧後に再接続してください。",
+    "Host.ConsoleAttachUnsupported": "Windows は切断されたこのセッションのコンソールへの接続をサポートしていません。",
     "Ui.SessionStatistics.Text423": "統計を利用できません",
     "Ui.SessionStatistics.Text424": "統計を利用できませんが、リモートデスクトップは利用可能です。",
     "Ui.TransferQueueRecovery.Text427": "再開期限切れまたは処理済み",

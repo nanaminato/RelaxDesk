@@ -342,6 +342,7 @@ internal sealed partial class HostWindow:Window
                 {
                     "host-input-token-denied" => Strings.Get("Ui.HostWindow.Text450"),
                     "session-locked" => Strings.Get("Ui.HostWindow.Text054"),
+                    "console-attach-unsupported" => Strings.Get("Host.ConsoleAttachUnsupported"),
                     "physical-console-session-changed" => Strings.Get("Ui.HostWindow.Text053"),
                     "input-desktop-unavailable" => Strings.Get("Ui.HostWindow.Text033"),
                     "input-desktop-unsupported" or "thread-desktop-unsupported" => Strings.Get("Ui.HostWindow.Text032"),

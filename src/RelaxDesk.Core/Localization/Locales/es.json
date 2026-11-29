@@ -437,6 +437,7 @@
     "Host.ListenerEnded": "La escucha de red terminó inesperadamente",
     "Host.ListenerClosed": "La escucha de red está cerrada.",
     "Host.DesktopTemporarilyUnavailable": "El escritorio o la pantalla del host no está disponible temporalmente. Vuelva a conectarse cuando se restablezca.",
+    "Host.ConsoleAttachUnsupported": "Windows no admite conectar esta sesión desconectada a la consola.",
     "Ui.SessionStatistics.Text423": "Estadísticas no disponibles",
     "Ui.SessionStatistics.Text424": "Estadísticas no disponibles; el escritorio remoto sigue disponible.",
     "Ui.TransferQueueRecovery.Text427": "Reanudación caducada o ya procesada",

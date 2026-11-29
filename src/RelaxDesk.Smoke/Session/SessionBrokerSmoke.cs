@@ -419,7 +419,7 @@ internal static class SessionBrokerSmoke
 
     static async Task VerifyConsoleRecovery(SessionAgentIdentity requester, Action<bool> check)
     {
-        foreach (string scenario in new[] { "recover", "already-attached", "occupied", "revoked",
+        foreach (string scenario in new[] { "recover", "busy", "unsupported", "already-attached", "occupied", "revoked",
             "other-console", "other-owner", "cancelled" })
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -435,6 +435,8 @@ internal static class SessionBrokerSmoke
                 {
                     if (source != requester.SessionId || target != 1) throw new IOException("Unexpected attachment route");
                     attachments++;
+                    if (scenario == "unsupported") throw new Win32Exception(LockedConsoleRecovery.ConsoleReconnectUnsupported);
+                    if (scenario == "busy" && attachments == 1) throw new Win32Exception(7024);
                     console = null;
                 },
                 _ =>
@@ -444,7 +446,7 @@ internal static class SessionBrokerSmoke
                     if (scenario == "cancelled") cancellation.Cancel();
                     if (scenario == "other-console") console = 3;
                     if (scenario == "other-owner") owner = "S-1-5-21-1-2-3-1002";
-                    if (scenario is "recover" or "other-owner")
+                    if (scenario is "recover" or "other-owner" || scenario == "busy" && attachments == 2)
                     {
                         console = requester.SessionId;
                         state = waits >= 2 ? 0 : 2;
@@ -454,8 +456,13 @@ internal static class SessionBrokerSmoke
             try
             {
                 await LockedConsoleRecovery.Recover(requester, platform, () => enabled, () => {}, cancellation.Token);
-                check(scenario == "recover" ? attachments == 1 && waits == 2 :
-                    scenario == "already-attached" && attachments == 0 && waits == 0);
+                check(scenario switch
+                {
+                    "recover" => attachments == 1 && waits == 2,
+                    "busy" => attachments == 2 && waits == 2,
+                    "already-attached" => attachments == 0 && waits == 0,
+                    _ => false
+                });
             }
             catch (SecurityException) when (scenario is "occupied" or "revoked" or "other-console" or "other-owner")
             {
@@ -464,6 +471,10 @@ internal static class SessionBrokerSmoke
             catch (OperationCanceledException) when (scenario == "cancelled")
             {
                 check(attachments == 1 && waits == 1);
+            }
+            catch (Win32Exception error) when (scenario == "unsupported")
+            {
+                check(error.NativeErrorCode == LockedConsoleRecovery.ConsoleReconnectUnsupported && attachments == 1 && waits == 0);
             }
         }
     }

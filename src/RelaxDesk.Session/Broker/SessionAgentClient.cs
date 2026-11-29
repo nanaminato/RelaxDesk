@@ -50,7 +50,10 @@ public sealed class SessionAgentClient:IAsyncDisposable
         var proof = await prove(nonce, token);
         if (proof.Length != 64) throw new InvalidDataException("Invalid locked console proof");
         await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleProof, Data: proof), token);
-        if (await Wire.Read(pipe, token, 2048) != new Packet("locked-console-device-verified-v1"))
+        var result = await Wire.Read(pipe, token, 2048);
+        if (result == new Packet(FullControlProtocol.LockedConsoleUnsupported))
+            throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
+        if (result != new Packet("locked-console-device-verified-v1"))
             throw new IOException("Broker rejected locked console device");
     }
     public static async Task<SessionAgentClient> ConnectInput(AdminInputLaunchRequest request, CancellationToken ct)

@@ -212,7 +212,13 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     await Known(device) && scope.BindTrustedDevice(device))
                 {
                     using var launch = CancellationTokenSource.CreateLinkedTokenSource(decision.Token, lifetime.Token);
-                    locked = await StartLockedConsole(tls, key, launch.Token);
+                    try { locked = await StartLockedConsole(tls, key, launch.Token); }
+                    catch (HostAdmissionException error) when (error.Reason == FullControlProtocol.LockedConsoleUnsupported)
+                    {
+                        ShellBridge.Emit("desktop-unavailable", desktopReason: "console-attach-unsupported");
+                        await Status(tls, error.Reason, lifetime.Token);
+                        return;
+                    }
                     if (locked is null)
                     {
                         ShellBridge.Emit("desktop-unavailable", desktopReason: snapshot.Denial);
@@ -323,7 +329,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             HostSessionLog.Write("locked_console_worker_ready");
             return (worker, selection!);
         }
-        catch (Exception error) when (!ct.IsCancellationRequested &&
+        catch (Exception error) when (error is not HostAdmissionException && !ct.IsCancellationRequested &&
             (Expected(error) || error is System.Security.SecurityException or UnauthorizedAccessException or System.ComponentModel.Win32Exception))
         {
             if (error is DisplayMetadataUnavailableException)

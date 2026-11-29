@@ -236,6 +236,8 @@ public sealed class SessionBrokerServer
             {
                 int? win32 = (error as System.ComponentModel.Win32Exception)?.NativeErrorCode;
                 diagnostic($"locked_console_recovery_failed session={requester.Identity.SessionId} type={error.GetType().Name} hresult=0x{error.HResult:X8} win32={win32}");
+                if (win32 == LockedConsoleRecovery.ConsoleReconnectUnsupported)
+                    await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleUnsupported), token);
                 throw;
             }
         }

@@ -19,6 +19,8 @@ internal static class LockedConsoleRecovery
     static extern void SendSAS(bool asUser);
 
     static readonly SemaphoreSlim recoveryGate = new(1);
+    internal const int ConsoleReconnectUnsupported = 7042;
+    const int TerminalBusy = 7024;
     internal enum Action { AlreadyAttached, Attach }
 
     internal sealed record Platform(Func<uint?> Console, Func<uint, string?> Owner, Func<uint, int?> State,
@@ -68,12 +70,21 @@ internal static class LockedConsoleRecovery
             console == source ? null : platform.State(console), console == source ? null : platform.Occupied(console));
         if (Inspect() == Action.AlreadyAttached) return;
 
-        // Re-read both session roles at the operating-system boundary.
-        CheckRequest();
-        if (platform.Console() != console || Inspect() != Action.Attach)
-            throw new SecurityException("Locked console recovery state changed");
-        CheckRequest();
-        platform.Attach(source, console);
+        // Revalidate the complete route before any retry. A successful native
+        // submission is observed below, never submitted a second time.
+        for (int attempts = 1; ; attempts++)
+        {
+            CheckRequest();
+            uint? current = platform.Console();
+            if (current == source && platform.State(source) == 0 && platform.Owner(source) == requester.User)
+                return;
+            if (current != console || Inspect() != Action.Attach)
+                throw new SecurityException("Locked console recovery state changed");
+            CheckRequest();
+            try { platform.Attach(source, console); break; }
+            catch (Win32Exception error) when (error.NativeErrorCode == TerminalBusy && attempts < 3)
+            { await platform.Wait(ct); }
+        }
         while (true)
         {
             CheckRequest();

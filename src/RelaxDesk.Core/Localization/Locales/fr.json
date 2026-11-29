@@ -437,6 +437,7 @@
     "Host.ListenerEnded": "Arrêt inattendu de l’écoute réseau",
     "Host.ListenerClosed": "L’écoute réseau est fermée.",
     "Host.DesktopTemporarilyUnavailable": "Le bureau ou l’écran de l’hôte est temporairement indisponible. Reconnectez-vous après son rétablissement.",
+    "Host.ConsoleAttachUnsupported": "Windows ne prend pas en charge le rattachement de cette session déconnectée à la console.",
     "Ui.SessionStatistics.Text423": "Statistiques indisponibles",
     "Ui.SessionStatistics.Text424": "Statistiques indisponibles ; bureau distant toujours disponible.",
     "Ui.TransferQueueRecovery.Text427": "Reprise expirée ou déjà traitée",

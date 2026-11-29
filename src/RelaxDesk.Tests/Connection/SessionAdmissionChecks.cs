@@ -103,7 +103,8 @@ internal static class SessionAdmissionChecks
                 "matching attachment routed exactly once");
         }
 
-        foreach (string mode in new[] { "confirm", "cancel", "reconnect", "wrong-password", "rate-limit", "locked-console", "locked-console-active" })
+        foreach (string mode in new[] { "confirm", "cancel", "reconnect", "wrong-password", "rate-limit", "locked-console",
+            "locked-console-unsupported", "locked-console-active" })
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -125,7 +126,7 @@ internal static class SessionAdmissionChecks
                 var proof = await Wire.Read(ssl, ct, 2048);
                 using var publicKey = DeviceIdentity.Import(hello.DeviceKey!);
                 if (!DeviceIdentity.Verify(publicKey, challenge, pin, proof.Data!)) throw new IOException("Incorrect device proof");
-                if (mode is "locked-console" or "locked-console-active")
+                if (mode is "locked-console" or "locked-console-unsupported" or "locked-console-active")
                 {
                     var lockedChallenge = RandomNumberGenerator.GetBytes(32);
                     await Wire.Write(ssl, new(FullControlProtocol.LockedConsoleChallenge, Data: lockedChallenge), ct);
@@ -135,9 +136,10 @@ internal static class SessionAdmissionChecks
                         !DeviceIdentity.VerifyLockedConsole(publicKey, lockedChallenge, pin, signature) ||
                         DeviceIdentity.Verify(publicKey, lockedChallenge, pin, signature))
                         throw new IOException("Incorrect locked console proof or signature scope");
-                    if (mode == "locked-console")
+                    if (mode != "locked-console-active")
                     {
-                        await Wire.Write(ssl, new("admission-desktop-unavailable-v5"), ct);
+                        await Wire.Write(ssl, new(mode == "locked-console" ? "admission-desktop-unavailable-v5" :
+                            FullControlProtocol.LockedConsoleUnsupported), ct);
                         return;
                     }
                     string ticket = new('D', 64);
@@ -193,6 +195,8 @@ internal static class SessionAdmissionChecks
             catch (InvalidDataException) when (mode == "reconnect") { Check(true, "automatic reconnect refuses any offer"); }
             catch (HostAdmissionException error) when (mode == "locked-console")
             { Check(error.Reason == "admission-desktop-unavailable-v5", "locked console proof alone does not approve a session"); }
+            catch (HostAdmissionException error) when (mode == "locked-console-unsupported")
+            { Check(error.Reason == FullControlProtocol.LockedConsoleUnsupported, "platform refusal is a distinct admission status"); }
             catch (PasswordLoginRejectedException) when (mode == "wrong-password") { Check(true, "password denial accepted after device proof"); }
             await server;
             Check(prompted == (mode is "confirm" or "cancel" ? 1 : 0), "only manual valid offers prompt");
