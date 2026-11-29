@@ -231,8 +231,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                 if (!replacing && serviceInputEnabled && hello.RdpTakeover && !hello.ReconnectOnly &&
                     snapshot.ConnectionState == 0 && snapshot.SessionId is { } target &&
                     target != snapshot.ConsoleSessionId &&
-                    WindowsSessionTable.ReadClientName(target) is { Length: > 0 } client &&
-                    !string.Equals(client, Environment.MachineName, StringComparison.OrdinalIgnoreCase) &&
+                    WindowsSessionTable.ReadRdpPeer(target) is { } peer && !WindowsSessionTable.IsLoopbackPeer(peer) &&
                     await Known(device) && scope.BindTrustedDevice(device))
                 {
                     using var owner = WindowsIdentity.GetCurrent();
@@ -269,7 +268,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                         { HostSessionLog.Write($"rdp_direct_failed type={error.GetType().Name}"); }
                         snapshot = WindowsSessionAccess.Read();
                         if (!ready || snapshot.Denial is not null || snapshot.SessionId != target ||
-                            !string.Equals(WindowsSessionTable.ReadClientName(target), Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+                            WindowsSessionTable.ReadRdpPeer(target) is not { } attachedPeer || !WindowsSessionTable.IsLoopbackPeer(attachedPeer) ||
                             !await Known(device))
                         {
                             await Status(tls, "admission-rdp-takeover-failed-v1", lifetime.Token);

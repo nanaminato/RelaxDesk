@@ -27,7 +27,7 @@ internal static class SessionRdpAttach
 {
     static readonly SemaphoreSlim gate = new(1);
     static Attachment? current;
-    static long cooldownUntil, nextPolicyCheck;
+    static long cooldownUntil, nextPolicyCheck, ownershipLostAt;
     static int suppressed;
 
     /// <summary>Test seams. Production defaults read and control the real session.</summary>
@@ -35,6 +35,7 @@ internal static class SessionRdpAttach
     internal static Func<bool> PolicyEnabled { get; set; } = MachinePolicyEnabled;
     internal static Func<uint, CancellationToken, Task<bool>> Authorize { get; set; } = SessionAgentClient.AuthorizeRdpAttach;
     internal static Func<int?> ReadRdpPort { get; set; } = WindowsSessionTable.ReadRdpListenerPort;
+    internal static Func<uint, int?, System.Net.IPEndPoint?> ReadRdpPeer { get; set; } = WindowsSessionTable.ReadRdpPeer;
     internal static Func<string?> ResolveClient { get; set; } = ResolveHostClient;
     internal static Func<uint, int, string, CancellationToken, Task<Attachment?>> StartClient { get; set; } = StartProductionClient;
 
@@ -106,6 +107,7 @@ internal static class SessionRdpAttach
     static void Release(string reason)
     {
         var existing = Interlocked.Exchange(ref current, null);
+        Interlocked.Exchange(ref ownershipLostAt, 0);
         if (existing is null) return;
         existing.Dispose();
         Record(reason);
@@ -132,13 +134,23 @@ internal static class SessionRdpAttach
     {
         var held = Volatile.Read(ref current);
         if (held is null) return false;
-        // An external mstsc took the session over; yield instead of fighting.
         if (!held.OwnsSession)
         {
             var snapshot = ReadSession();
             bool external = snapshot.SessionId is { } session && session != snapshot.ConsoleSessionId &&
-                snapshot.ConnectionState == 0 && WindowsSessionTable.ReadClientName(session) is { Length: > 0 } client &&
-                !string.Equals(client, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+                snapshot.ConnectionState == 0 && ReadRdpPeer(session, null) is { } peer &&
+                !WindowsSessionTable.IsLoopbackPeer(peer);
+            long nowLost = Environment.TickCount64;
+            if (!external)
+            {
+                // An external reconnect can briefly leave no attributable TCP row.
+                long since = Interlocked.Read(ref ownershipLostAt);
+                if (since == 0) Interlocked.CompareExchange(ref ownershipLostAt, nowLost, 0);
+                if (since == 0 || nowLost - since < 1500) return false;
+                Volatile.Write(ref cooldownUntil, nowLost + 10000);
+                Release(held.Alive ? "session_attach_transport_lost" : "session_attach_helper_failed");
+                return false;
+            }
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(YieldPath)!);
@@ -147,8 +159,9 @@ internal static class SessionRdpAttach
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             Volatile.Write(ref cooldownUntil, Environment.TickCount64 + 120000);
             Release("session_attach_yielded");
-            return external;
+            return true;
         }
+        Interlocked.Exchange(ref ownershipLostAt, 0);
         long now = Environment.TickCount64;
         if (now < Interlocked.Read(ref nextPolicyCheck)) return false;
         Interlocked.Exchange(ref nextPolicyCheck, now + 10000);
@@ -222,11 +235,11 @@ internal static class SessionRdpAttach
             RecordState($"session_attach_refused session={snapshot.SessionId} console={snapshot.ConsoleSessionId}");
             return false;
         }
-        string? external = direct ? WindowsSessionTable.ReadClientName(session) : null;
-        if (direct && (string.IsNullOrEmpty(external) ||
-            string.Equals(external, Environment.MachineName, StringComparison.OrdinalIgnoreCase))) return false;
+        var external = direct ? ReadRdpPeer(session, null) : null;
+        if (direct && (external is null || WindowsSessionTable.IsLoopbackPeer(external))) return false;
         if (!direct)
         {
+            if (Environment.TickCount64 < Volatile.Read(ref cooldownUntil)) return false;
             // Wait for a transient external reconnect before starting a local client.
             long observedAt = Environment.TickCount64;
             long since = Interlocked.Read(ref disconnectedSince);
@@ -262,12 +275,11 @@ internal static class SessionRdpAttach
             {
                 if (direct) return false;
                 if (existing.OwnsSession && ReadSession().Denial is null) return true;
-                existing.Dispose();
-                current = null;
+                return false; // Maintain classifies the loss before another helper may start.
             }
             var pending = ReadSession();
             if (!direct && pending.Denial is null) return true;
-            if ((direct ? pending.ConnectionState != 0 || WindowsSessionTable.ReadClientName(session) != external :
+            if ((direct ? pending.ConnectionState != 0 || !Equals(ReadRdpPeer(session, null), external) :
                     pending.Denial != "session-not-active") || pending.SessionId != session ||
                 pending.ConsoleSessionId != snapshot.ConsoleSessionId) return false;
             if (!direct && Environment.TickCount64 < Volatile.Read(ref cooldownUntil))
@@ -294,6 +306,7 @@ internal static class SessionRdpAttach
                 }
                 var clock = Stopwatch.StartNew();
                 bool owned = false;
+                TimeSpan? readySince = null;
                 while (clock.Elapsed < TimeSpan.FromSeconds(25))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -310,11 +323,14 @@ internal static class SessionRdpAttach
                     var now = ReadSession();
                     if (now.SessionId != session || now.ConsoleSessionId != snapshot.ConsoleSessionId || !Enabled()) break;
                     bool owns = attachment.OwnsSession;
-                    if (owns && !owned) attachment.StopAccepting();
-                    if (direct && owned && !owns && now.ConnectionState == 0) break;
+                    if (direct && owned && !owns && now.ConnectionState == 0 &&
+                        ReadRdpPeer(session, port) is { } other && !WindowsSessionTable.IsLoopbackPeer(other)) break;
                     owned |= owns;
-                    if (now.Denial is null && owns)
+                    if (now.Denial is null && owns) readySince ??= clock.Elapsed;
+                    else readySince = null;
+                    if (readySince is { } since && clock.Elapsed - since >= TimeSpan.FromMilliseconds(800))
                     {
+                        attachment.StopAccepting();
                         current = attachment;
                         attached = true;
                         Record($"session_attach_ready session={session} elapsed_ms={clock.ElapsedMilliseconds}");
@@ -335,7 +351,7 @@ internal static class SessionRdpAttach
                 if (!attached)
                 {
                     attachment?.Dispose();
-                    Volatile.Write(ref cooldownUntil, Environment.TickCount64 + 120000);
+                    Volatile.Write(ref cooldownUntil, Environment.TickCount64 + (direct ? 20000 : 10000));
                 }
             }
         }
@@ -378,9 +394,9 @@ internal static class SessionRdpAttach
                     process.Dispose();
                     _ = relay.DisposeAsync();
                 },
-                () => relay.LastTargetSourcePort != 0 &&
-                    string.Equals(WindowsSessionTable.ReadClientName(session), Environment.MachineName,
-                        StringComparison.OrdinalIgnoreCase), relay.StopAccepting));
+                () => relay.LastTargetSourcePort is > 0 and var sourcePort &&
+                    ReadRdpPeer(session, port) is { } peer && WindowsSessionTable.IsLoopbackPeer(peer) &&
+                    peer.Port == sourcePort, relay.StopAccepting));
         }
         catch
         {

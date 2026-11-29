@@ -36,6 +36,7 @@ internal static class RdpAttachVerification
         var desktop = new WindowsSessionSnapshot(10, 0, true, "Default", "Default");
         var fake = new FakeDesktop(desktop);
         var policy = new Flag(true);
+        var helperHealthy = new Flag(true);
         int attached = 0, released = 0;
         var logs = new List<string>();
 
@@ -43,6 +44,7 @@ internal static class RdpAttachVerification
         var previousPolicy = SessionRdpAttach.PolicyEnabled;
         var previousAuthorize = SessionRdpAttach.Authorize;
         var previousPort = SessionRdpAttach.ReadRdpPort;
+        var previousPeer = SessionRdpAttach.ReadRdpPeer;
         var previousResolve = SessionRdpAttach.ResolveClient;
         var previousStart = SessionRdpAttach.StartClient;
         var previousLog = SessionRdpAttach.Log;
@@ -51,13 +53,14 @@ internal static class RdpAttachVerification
         SessionRdpAttach.PolicyEnabled = () => policy.Value;
         SessionRdpAttach.Authorize = (_, _) => Task.FromResult(true);
         SessionRdpAttach.ReadRdpPort = static () => 3389;
+        SessionRdpAttach.ReadRdpPeer = static (_, _) => null;
         SessionRdpAttach.ResolveClient = static () => @"C:\RelaxDesk\RelaxDesk.Host.exe";
         SessionRdpAttach.StartClient = (_, _, _, _) =>
         {
             Interlocked.Increment(ref attached);
             Volatile.Write(ref fake.Value, desktop);
             return Task.FromResult<SessionRdpAttach.Attachment?>(new SessionRdpAttach.Attachment(
-                static () => true,
+                () => helperHealthy.Value,
                 () =>
                 {
                     Interlocked.Increment(ref released);
@@ -192,12 +195,17 @@ internal static class RdpAttachVerification
                 await Until(() => attached == 2 && HasLog("session_attach_ready"), 15);
                 await Until(() => window.ServiceReady, 20);
                 Check(released == 1);
+                helperHealthy.Value = false;
+                await Until(() => released == 2 && HasLog("session_attach_helper_failed"));
+                Check(!HasLog("session_attach_yielded"));
+                helperHealthy.Value = true;
+                await Until(() => attached == 3 && window.ServiceReady, 25);
                 policy.Value = false;
-                await Until(() => released == 2, 20);
+                await Until(() => released == 3, 20);
                 Check(HasLog("session_attach_revoked"));
                 Volatile.Write(ref fake.Value, desktop with { ConnectionState = 4 });
                 await Task.Delay(2500, deadline.Token);
-                Check(attached == 2);
+                Check(attached == 3);
 
                 Console.WriteLine($"PASS {checks} RDP attach coordination checks: disconnect and external takeover terminal reasons, cleanup before attach, attach before lease rebuild, stable listener, Viewer reconnect, explicit stop, and policy revocation (synthetic RDP client and WTS, console test broker)");
             }
@@ -225,6 +233,7 @@ internal static class RdpAttachVerification
             SessionRdpAttach.PolicyEnabled = previousPolicy;
             SessionRdpAttach.Authorize = previousAuthorize;
             SessionRdpAttach.ReadRdpPort = previousPort;
+            SessionRdpAttach.ReadRdpPeer = previousPeer;
             SessionRdpAttach.ResolveClient = previousResolve;
             SessionRdpAttach.StartClient = previousStart;
             SessionRdpAttach.Log = previousLog;

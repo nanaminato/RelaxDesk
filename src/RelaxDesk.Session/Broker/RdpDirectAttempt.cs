@@ -1,8 +1,8 @@
-using RelaxDesk.Core;
+using System.Net;
 
 namespace RelaxDesk.Session;
 
-internal sealed class RdpDirectAttempt(string id, AuthenticatedAgent requester, uint console, string originalClient, Action checkPolicy)
+internal sealed class RdpDirectAttempt(string id, AuthenticatedAgent requester, uint console, IPEndPoint originalPeer, Action checkPolicy)
 {
     public const int WindowMilliseconds = 18000;
     public string Id { get; } = id;
@@ -33,6 +33,6 @@ internal sealed class RdpDirectAttempt(string id, AuthenticatedAgent requester, 
     public bool Consume(AuthenticatedAgent shell) =>
         shell.Identity.SessionId == Session && shell.Identity.User == requester.Identity.User &&
         shell.AuthenticationId == requester.AuthenticationId && Valid && LocalAgentPipe.SessionActive(Session) &&
-        string.Equals(WindowsSessionTable.ReadClientName(Session), originalClient, StringComparison.OrdinalIgnoreCase) &&
+        originalPeer.Equals(WindowsSessionTable.ReadRdpPeer(Session)) &&
         Interlocked.CompareExchange(ref consumed, 1, 0) == 0;
 }

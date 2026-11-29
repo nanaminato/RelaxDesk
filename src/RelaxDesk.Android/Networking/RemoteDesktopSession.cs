@@ -130,7 +130,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         Func<string, CancellationToken, Task<bool>> confirmServer,
         Action<string>? onFingerprintVerified,
         CancellationToken ct,
-        Func<CancellationToken, Task<bool>>? confirmTakeover = null)
+        Func<CancellationToken, Task<bool>>? confirmTakeover = null,
+        Func<CancellationToken, Task<bool>>? confirmRdpTakeover = null)
     {
         host = host.Trim();
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
@@ -173,7 +174,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             {
                 await client.ConnectWithPassword(host, port, savedPin ?? "", user, password,
                     (pin, token) => ServerTrustConfirmation.Confirm(pin, confirmServer, onFingerprintVerified, token),
-                    connectCts.Token, confirmTakeover: confirmTakeover).ConfigureAwait(false);
+                    connectCts.Token, confirmTakeover: confirmTakeover, confirmRdpTakeover: confirmRdpTakeover).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             { throw new TimeoutException(connectStep == "host-approval"

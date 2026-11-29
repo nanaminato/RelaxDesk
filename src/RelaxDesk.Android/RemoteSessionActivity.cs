@@ -641,7 +641,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                     ConfirmServerCertificateAsync,
                     verifiedPin => ConnectionStore.SaveOrUpdate(this,
                         new SavedHostEntry(displayName, ip, port, verifiedPin, username, DateTime.UtcNow.Ticks)),
-                    cts.Token, ConfirmSessionTakeoverAsync);
+                    cts.Token, ConfirmSessionTakeoverAsync, ConfirmRdpTakeoverAsync);
             }
             catch (System.OperationCanceledException) when (cts.IsCancellationRequested) { endMessage = AndroidStrings.Get("disconnected"); }
             catch (HostConsentRejectedException) { endMessage = AndroidStrings.Get("err_host_rejected"); }
@@ -656,12 +656,19 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 "admission-busy-v5" => AndroidStrings.Get("err_admission_busy"),
                 "admission-rate-limited-v5" => AndroidStrings.Get("err_admission_rate_limited"),
                 "takeover-cancel-v5" => AndroidStrings.Get("err_takeover_cancelled"),
+                "admission-rdp-taken-over-v1" => AndroidStrings.Get("err_rdp_took_over"),
+                "admission-rdp-takeover-failed-v1" => AndroidStrings.Get("err_rdp_takeover_failed"),
                 _ => AndroidStrings.Get("err_session_state_changed")
             }; }
             catch (RemoteSessionEndedException ex)
             {
                 replaced = ex.Reason == SessionEndReason.ReplacedByViewer;
-                endMessage = AndroidStrings.Get(replaced ? "err_session_replaced" : "err_session_ended");
+                endMessage = AndroidStrings.Get(ex.Reason switch
+                {
+                    SessionEndReason.ReplacedByViewer => "err_session_replaced",
+                    SessionEndReason.ExternalRdpTookOver => "err_rdp_took_over",
+                    _ => "err_session_ended"
+                });
             }
             catch (AuthenticationException) { endMessage = AndroidStrings.Get("err_tls_auth_failed"); }
             catch (Exception ex) { endMessage = $"{ex.GetType().Name}: {ex.Message}"; }
@@ -709,6 +716,11 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     Task<bool> ConfirmSessionTakeoverAsync(CancellationToken ct) => ConfirmConnectionAsync(
         AndroidStrings.Get("takeover_title"),
         AndroidStrings.Get("takeover_msg"),
+        AndroidStrings.Get("takeover_accept"), ct);
+
+    Task<bool> ConfirmRdpTakeoverAsync(CancellationToken ct) => ConfirmConnectionAsync(
+        AndroidStrings.Get("takeover_title"),
+        AndroidStrings.Get("rdp_takeover_msg"),
         AndroidStrings.Get("takeover_accept"), ct);
 
     Task<bool> ConfirmServerCertificateAsync(string fingerprint, CancellationToken ct)

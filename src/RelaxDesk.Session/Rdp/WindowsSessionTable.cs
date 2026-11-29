@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32;
@@ -44,7 +46,32 @@ public static class WindowsSessionTable
     }
 
     public static uint ActiveConsoleSessionId => WTSGetActiveConsoleSessionId();
-    public static string? ReadClientName(uint session) => ReadString(session, ClientName);
+
+    public static bool IsLoopbackPeer(IPEndPoint peer) =>
+        IPAddress.IsLoopback(peer.Address.IsIPv4MappedToIPv6 ? peer.Address.MapToIPv4() : peer.Address);
+
+    // TCP rows do not carry a WTS session ID. Never attribute a connection
+    // when more than one active RDP session or established RDP peer exists.
+    public static IPEndPoint? ReadRdpPeer(uint session, int? listenerPort = null)
+    {
+        if (session == ActiveConsoleSessionId || ReadInt(session, ConnectState) != 0 || ReadProtocol(session) != 2)
+            return null;
+        int? port = listenerPort ?? ReadRdpListenerPort();
+        if (port is null) return null;
+        try
+        {
+            var sessions = ReadAll(includeUserSid: false);
+            if (!sessions.Any(entry => entry.SessionId == session && entry.IsRemote && entry.State == WtsConnectState.Active) ||
+                sessions.Any(entry => entry.SessionId != session && entry.IsRemote && entry.State == WtsConnectState.Active))
+                return null;
+            var peers = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections()
+                .Where(row => row.State == TcpState.Established && row.LocalEndPoint.Port == port)
+                .Take(2).ToArray();
+            return peers.Length == 1 ? peers[0].RemoteEndPoint : null;
+        }
+        catch (Exception error) when (error is Win32Exception or NetworkInformationException or UnauthorizedAccessException)
+        { return null; }
+    }
 
     /// <summary>Port the local RDP listener is registered on; null when the role is absent.</summary>
     public static int? ReadRdpListenerPort()
@@ -76,7 +103,7 @@ public static class WindowsSessionTable
                 string? user = ReadString(info.SessionId, UserName);
                 string? domain = ReadString(info.SessionId, DomainName);
                 int? state = ReadInt(info.SessionId, ConnectState);
-                int? protocol = ReadInt(info.SessionId, ClientProtocolType);
+                int? protocol = ReadProtocol(info.SessionId);
                 if (protocol is null && ReadInt(info.SessionId, IsRemoteSession) == 1) protocol = 2;
                 if (protocol is null && info.SessionId == WTSGetActiveConsoleSessionId()) protocol = 0;
                 bool? locked = ReadLocked(info.SessionId);
@@ -135,6 +162,17 @@ public static class WindowsSessionTable
         {
             return QuerySession(0, session, infoClass, out memory, out uint bytes) && memory != 0 && bytes == 4
                 ? Marshal.ReadInt32(memory) : null;
+        }
+        finally { if (memory != 0) WTSFreeMemory(memory); }
+    }
+
+    static int? ReadProtocol(uint session)
+    {
+        nint memory = 0;
+        try
+        {
+            return QuerySession(0, session, ClientProtocolType, out memory, out uint bytes) && memory != 0 && bytes == sizeof(ushort)
+                ? unchecked((ushort)Marshal.ReadInt16(memory)) : null;
         }
         finally { if (memory != 0) WTSFreeMemory(memory); }
     }

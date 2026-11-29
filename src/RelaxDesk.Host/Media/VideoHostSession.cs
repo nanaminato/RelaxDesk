@@ -742,13 +742,12 @@ internal static class VideoHostSession
         }
         uint? loopbackSession = originalDesktop is { SessionId: { } initialSession } &&
             initialSession != originalDesktop.ConsoleSessionId &&
-            string.Equals(WindowsSessionTable.ReadClientName(initialSession), Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+            WindowsSessionTable.ReadRdpPeer(initialSession) is { } initialPeer && WindowsSessionTable.IsLoopbackPeer(initialPeer)
                 ? initialSession : null;
         bool ExternalRdpOwnsSession(WindowsSessionSnapshot snapshot) =>
             loopbackSession is { } sessionId && snapshot.SessionId == sessionId &&
             snapshot.SessionChangeFrom(originalDesktop!) is null && snapshot.ConnectionState == 0 &&
-            WindowsSessionTable.ReadClientName(sessionId) is { Length: > 0 } client &&
-            !string.Equals(client, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+            WindowsSessionTable.ReadRdpPeer(sessionId) is { } peer && !WindowsSessionTable.IsLoopbackPeer(peer);
         WindowsSessionSnapshot ReadWithClientCheck()
         {
             var snapshot = WindowsSessionAccess.Read();

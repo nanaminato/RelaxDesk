@@ -258,11 +258,12 @@ public sealed class SessionBrokerServer
         var inventory = WindowsSessionTable.ReadSnapshot();
         var session = requester.Identity.SessionId;
         var target = inventory.Find(session);
-        if (session == inventory.ConsoleSessionId || target is not { State: WtsConnectState.Active, UserSid: { } sid, ClientName: { Length: > 0 } client } ||
-            sid != requester.Identity.User || string.Equals(client, Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
-            inventory.OwnedBy(sid).Count() != 1 || inventory.RdpListenerPort is null)
+        if (session == inventory.ConsoleSessionId || target is not { State: WtsConnectState.Active, UserSid: { } sid } ||
+            sid != requester.Identity.User || inventory.OwnedBy(sid).Count() != 1 ||
+            WindowsSessionTable.ReadRdpPeer(session, inventory.RdpListenerPort) is not { } peer ||
+            WindowsSessionTable.IsLoopbackPeer(peer))
             throw new System.Security.SecurityException("Direct RDP target no longer eligible");
-        var attempt = new RdpDirectAttempt(id, requester, inventory.ConsoleSessionId, client, check);
+        var attempt = new RdpDirectAttempt(id, requester, inventory.ConsoleSessionId, peer, check);
         if (Interlocked.CompareExchange(ref directAttempt, attempt, null) is not null)
             throw new IOException("An RDP transition is already pending");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
