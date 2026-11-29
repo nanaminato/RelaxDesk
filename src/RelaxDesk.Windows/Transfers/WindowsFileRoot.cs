@@ -97,6 +97,9 @@ public sealed class WindowsFileRoot
         catch { handle?.Dispose(); lease.Dispose(); throw; }
     }
     public IncomingTransferFile CreateUpload(string relative, long expectedBytes, bool overwrite)
+        => CreateUpload(relative, expectedBytes, overwrite, transient: false);
+
+    internal IncomingTransferFile CreateUpload(string relative, long expectedBytes, bool overwrite, bool transient)
     {
         if (expectedBytes is < 0 or > TransferLimits.MaximumFileBytes) throw new InvalidDataException("File exceeds transfer limit");
         using var rootLease=DirectoryLease.Acquire(root,false);VerifyIdentity();
@@ -106,7 +109,7 @@ public sealed class WindowsFileRoot
             if (Directory.Exists(destination) || File.Exists(destination) && !overwrite) throw new TransferRejectedException("exists");
             if (File.Exists(destination) && (File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0) throw new IOException("Destination is a reparse point");
             EnsureSpace(expectedBytes);
-            return new(destination, expectedBytes, overwrite, lease, () => EnsureSpace(TransferLimits.ChunkBytes));
+            return new(destination, expectedBytes, overwrite, lease, () => EnsureSpace(TransferLimits.ChunkBytes), transient);
         }
         catch { lease.Dispose(); throw; }
     }

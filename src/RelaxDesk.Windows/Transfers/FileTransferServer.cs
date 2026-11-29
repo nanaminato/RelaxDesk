@@ -5,7 +5,7 @@ namespace RelaxDesk.Windows;
 
 // One independently authorized operation at a time. Resumable resources remain
 // inside the process-local, bounded store; a new grant is mandatory to reattach.
-public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null)
+public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null)
 {
     sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
     public async Task Run(Stream data, CancellationToken ct)
@@ -79,6 +79,8 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
         {
             bool fromClipboard = IsClipboardSource(request.Path!);
             TransferReadFile? legacySource = null;
+            ClipboardPasteProgress? paste = null;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 if (fileSources is not null && !fromClipboard)
@@ -96,6 +98,11 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                 }
                 else legacySource = root!.OpenRead(request.Path!);
                 var source = retained?.Source ?? legacySource!; long length = source.Stream.Length;
+                if (fromClipboard && pasteStarted is not null)
+                {
+                    paste = new ClipboardPasteProgress(Path.GetFileName(request.Path!), length);
+                    pasteStarted(paste);
+                }
                 long offset = request.ResumeToken is null ? 0 : request.Offset;
                 if (offset > length || retained is not null && offset > retained.SentBytes) throw new TransferRejectedException("resume-unavailable");
                 bool cached = retained is not null && (retained.CurrentHash is not null && retained.CurrentOffset == offset || retained.PreviousHash is not null && retained.PreviousOffset == offset);
@@ -120,16 +127,26 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                     if (retained is not null) retained.SentBytes = Math.Max(retained.SentBytes, offset + size);
                     await Send(new("chunk", request.Id, Offset: offset, Data: buffer.AsSpan(0, size).ToArray())); offset += size;
                     var acknowledgement = await Acknowledgement(request.Id);
-                    if (acknowledgement.Kind == "cancel") { await Discard(); await Send(new("result", request.Id, Error: "cancelled")); return; }
+                    if (acknowledgement.Kind == "cancel") { paste?.Finish(ClipboardPasteProgress.Phase.Cancelled); await Discard(); await Send(new("result", request.Id, Error: "cancelled")); return; }
                     if (acknowledgement.Kind != "progress" || acknowledgement.Offset != offset) throw new InvalidDataException("File acknowledgement offset mismatch");
+                    paste?.Report(offset, offset / Math.Max(.001, clock.Elapsed.TotalSeconds));
+                    paste?.CheckCancellation();
                 }
+                paste?.CheckCancellation();
                 await Send(new("complete", request.Id, Length: offset, Hash: Convert.ToHexString(hash.GetHashAndReset())));
+                paste?.Finish(ClipboardPasteProgress.Phase.Ready);
                 if (retained is not null)
                 {
                     var final = await Acknowledgement(request.Id);
                     if (final.Kind is not ("committed" or "cancel")) throw new InvalidDataException("Download commit acknowledgement missing");
                     await Discard(); if (final.Kind == "cancel") await Send(new("result", request.Id, Error: "cancelled"));
                 }
+            }
+            catch (Exception error)
+            {
+                paste?.Finish(error is OperationCanceledException or TransferRejectedException { Code: "cancelled" }
+                    ? ClipboardPasteProgress.Phase.Cancelled : ClipboardPasteProgress.Phase.Failed);
+                throw;
             }
             finally { if (legacySource is not null) await legacySource.DisposeAsync(); }
         }

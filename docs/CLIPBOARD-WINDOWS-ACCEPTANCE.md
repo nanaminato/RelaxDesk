@@ -34,9 +34,11 @@
 ## 双向按需文件粘贴
 
 - 两端均支持此功能且会话授权文件剪贴板时，在任意一端用资源管理器复制文件或目录，只同步选择清单。接收端通过 OLE 提供 `FileGroupDescriptorW` 和 `FileContents`。枚举格式、读取清单、查询文件大小和打开流都不传输文件内容。
-- 第一次读取某个文件的内容时，接收端通过已绑定的文件 TLS 通道拉取该文件。文件分块写入本地临时文件，长度和 SHA-256 验证通过后由 OLE 流交给 Windows。临时文件随流生命周期清理，会话取消时也会关闭已打开的临时文件。
+- 第一次读取某个文件的内容时，接收端通过已绑定的文件 TLS 通道拉取该文件。文件分块写入本地临时文件。OLE 流在请求范围收到后即可返回数据，包含文件末尾的读取等待长度和 SHA-256 验证。验证或传输失败会让读取报错。临时文件随流生命周期清理，会话取消时也会关闭已打开的临时文件。
+- OLE 提供 `IDataObjectAsyncCapability`，允许支持该接口的粘贴目标在后台提取内容。实际是否异步由目标应用决定。
 - Host 请求 Viewer 文件使用单独的一次性 TLS 绑定票据。两个方向都只能读取当前会话中对端主动复制的选择。与旧版本连接时使用原有的预传输流程。
 - 诊断 `clipboard_paste_start` 和 `clipboard_paste_complete` 记录字节数和耗时，不记录路径。富剪贴板通道恢复过程中，Viewer 查询 Host 的备援清单也使用按需发布。Viewer 到 Host 的新清单等待富剪贴板通道恢复。
+- 双向进度都在 Viewer 的独立窗口显示。粘贴触发文件内容请求时弹出，复制清单时没有窗口。显示当前文件、方向、进度、速度和预计剩余时间。窗口打开和鼠标点击取消时保持原窗口焦点。取消会结束当前文件传输，并清理接收方的未完成临时文件。
 
 ## 自动化入口
 
@@ -48,6 +50,7 @@ dotnet run --project src/RelaxDesk.Tests -- --clipboard-files
 dotnet run --project src/RelaxDesk.Tests -- --clipboard-recovery-tls
 dotnet run --project src/RelaxDesk.Smoke -- --file-clipboard-contracts clipboard-test-fixtures
 dotnet run --project src/RelaxDesk.Smoke -- --clipboard-pull clipboard-test-fixtures
+dotnet run --project src/RelaxDesk.Viewer -- --clipboard-paste-window
 dotnet run --project src/RelaxDesk.Smoke -- --windows-file-clipboard --replace-current-clipboard
 dotnet run --project src/RelaxDesk.Smoke -- --clipboard-image-contracts
 ```
@@ -74,6 +77,7 @@ dotnet run --project src/RelaxDesk.Smoke -- --clipboard-image-contracts
 | 单文件、多文件和目录 | 混选普通文件、零字节文件、嵌套目录、空目录及中文／日文名称，交叉测试 Ctrl+C/Ctrl+V 和右键。目标名称、空目录、文件数量和 SHA-256 一致。 |
 | 快速与重复粘贴 | 复制后立即粘贴，再在两个不同目标目录重复粘贴。记录第一次是否缺失、是否粘贴了旧内容，以及第二次是否重新传输。 |
 | 80 MiB 按需粘贴 | 两端各准备一个 80 MiB 文件，先按 Ctrl+C，等待 5 秒。记录对端“粘贴”变为可用的时间，并验证等待期间文件内容传输计数保持不变。对端按 Ctrl+V 后应开始传输，完成后比较长度和 SHA-256。交换源端与目标端，再用右键菜单重复。可用 `clipboard_paste_start` 和 `clipboard_paste_complete` 对照操作时间。 |
+| 80 MiB 异步交互 | 两端分别限制带宽，让粘贴持续至少 20 秒。传输时切换资源管理器目录、选择其他文件，再操作远程桌面的普通窗口。记录 Explorer 和 Viewer 是否仍响应。对每个方向再执行一次中途取消并检查目标是否有残留。 |
 | 交替复制和焦点 | 两边交替复制不同内容，Tab 或 Alt+Tab 切换、最小化后恢复 Viewer，检查两端顺序和目标文件。窗口恢复不应产生新的 `clipboard_rich_echo` 之外的上传/下载。 |
 | 格式竞争 | 先复制文件，再复制文本、HTML、图片，再复制原来文件。检查旧文件没有覆盖较新的格式，连续复制同样的文本应合并。 |
 | 传输中再次复制 | 开始粘贴大型目录，传输中复制另一份同名且内容不同的文件。记录旧传输是否完成或取消，任何完成的文件必须匹配对应源哈希；已开始的目录列表不应因新复制而失败。 |

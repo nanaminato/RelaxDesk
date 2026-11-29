@@ -17,9 +17,9 @@ public sealed partial class ViewerWindow
         var ready=new TaskCompletionSource<ILocalFileClipboard?>(TaskCreationOptions.RunContinuationsAsynchronously);localFileClipboard=ready;
         var sources = connection.ClipboardPullData is null ? null : new ClipboardFileSources();
         var pull = sources is null ? null : new ClipboardFilePull(fileClient!, gate, fileClipboardLifetime.Token,
-            message => ViewerSessionLog.Record(message));
+            message => ViewerSessionLog.Record(message), pasteStarted: paste => ShowClipboardPaste(paste, false, ct));
         if (sources is not null)
-            clipboardPullServer = ServeClipboardPull(connection.ClipboardPullData!, sources, gate, fileClipboardLifetime.Token);
+            clipboardPullServer = ServeClipboardPull(connection.ClipboardPullData!, sources, gate, fileClipboardLifetime.Token, paste => ShowClipboardPaste(paste, true, ct));
         IContentClipboard Create()
         {
             try
@@ -58,10 +58,10 @@ public sealed partial class ViewerWindow
         }),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return offers.Writer;
     }
-    static async Task ServeClipboardPull(System.IO.Stream stream, ClipboardFileSources sources, AccessGate gate, CancellationToken ct)
+    static async Task ServeClipboardPull(System.IO.Stream stream, ClipboardFileSources sources, AccessGate gate, CancellationToken ct, Action<ClipboardPasteProgress> pasteStarted)
     {
         using var close = ct.Register(stream.Dispose);
-        try { await new FileTransferServer(null, gate, fileSources: sources).Run(stream, ct).ConfigureAwait(false); }
+        try { await new FileTransferServer(null, gate, fileSources: sources, pasteStarted: pasteStarted).Run(stream, ct).ConfigureAwait(false); }
         catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or OperationCanceledException or ObjectDisposedException)
         {
             if (!ct.IsCancellationRequested) ViewerSessionLog.Record("clipboard-pull-server", error);

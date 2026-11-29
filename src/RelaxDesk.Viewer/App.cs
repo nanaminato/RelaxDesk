@@ -87,6 +87,7 @@ public sealed class App : Application
             else if (args is ["--fullscreen-contracts", var fullscreenOutput]) ViewerWindow.VerifyFullscreenInteraction(app, fullscreenOutput);
             else if (args is ["--credential-contracts"]) ViewerWindow.VerifySavedCredentials(app);
             else if (args is ["--design-contracts", var designOutput]) ViewerWindow.VerifyDesign(app, designOutput);
+            else if (args is ["--clipboard-paste-window"]) ClipboardPasteWindowVerification.Run(app);
             else if (args is ["--keyboard-contracts"]) KeyboardFocusVerification.Run(app);
             else if (args is ["--ui-contracts"]) ViewerUiVerification.Run(app, null);
             else if (args is ["--ui-contracts", var output]) ViewerUiVerification.Run(app, output);

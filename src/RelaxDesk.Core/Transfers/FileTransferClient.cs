@@ -338,10 +338,15 @@ public sealed class FileTransferClient : IAsyncDisposable
             {
                 var message = await Read();
                 if (message.Id != id) throw new InvalidDataException("Download request mismatch");
-                if (message.Kind == "result" && message.Error is { } rejection) throw new TransferRejectedException(rejection);
+                if (message.Kind == "result" && message.Error is { } rejection)
+                {
+                    active = false;
+                    throw new TransferRejectedException(rejection);
+                }
                 if (message.Kind == "complete")
                 {
                     if (offset != ready.Length || message.Length != offset) throw new InvalidDataException("Download size mismatch");
+                    if (!resumable) active = false;
                     ct.ThrowIfCancellationRequested(); await sink.Commit(message.Hash!, ct); success = true; active = false;
                     if (resumable) { resume!.Sink = null; await sink.DisposeAsync(); sink = null; await resume.DisposeAsync(); await CommitAcknowledged(id); }
                     Report(progress, offset, ready.Length, clock, start); return;

@@ -13,15 +13,17 @@ public sealed class ClipboardFilePull
     readonly CancellationToken lifetime;
     readonly Action<string> diagnostic;
     readonly string stagingDirectory;
-    readonly List<WeakReference<FileStream>> openFiles = [];
+    readonly Action<ClipboardPasteProgress>? pasteStarted;
+    readonly List<WeakReference<ClipboardReadSpool>> openFiles = [];
 
     public ClipboardFilePull(FileTransferClient client, AccessGate gate, CancellationToken lifetime,
-        Action<string> diagnostic, string? stagingDirectory = null)
+        Action<string> diagnostic, string? stagingDirectory = null, Action<ClipboardPasteProgress>? pasteStarted = null)
     {
         this.client = client;
         this.gate = gate;
         this.lifetime = lifetime;
         this.diagnostic = diagnostic;
+        this.pasteStarted = pasteStarted;
         this.stagingDirectory = stagingDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "Clipboard");
         lifetime.Register(CloseFiles);
@@ -33,7 +35,7 @@ public sealed class ClipboardFilePull
         {
             foreach (var reference in openFiles)
                 if (reference.TryGetTarget(out var stream))
-                    try { stream.Dispose(); }
+                    try { stream.Finish(new OperationCanceledException(lifetime)); }
                     catch (IOException error) { diagnostic($"clipboard_paste_cleanup_failed reason={error.GetType().Name}"); }
             openFiles.Clear();
         }
@@ -90,45 +92,58 @@ public sealed class ClipboardFilePull
         }
     }
 
-    internal async Task<Stream> Open(Item item)
+    internal ClipboardReadSpool Open(Item item)
     {
-        Check();
-        Directory.CreateDirectory(stagingDirectory);
-        var root = new WindowsFileRoot(stagingDirectory);
-        string name = "Clipboard-Pull-" + Guid.NewGuid().ToString("N") + ".tmp";
-        string path = root.Resolve(name);
-        bool committed = false;
+        var spool = new ClipboardReadSpool(item.Entry.Length);
+        lock (openFiles)
+        {
+            Check();
+            openFiles.RemoveAll(reference => !reference.TryGetTarget(out _));
+            openFiles.Add(new(spool));
+        }
+        _ = Task.Run(() => Download(item, spool));
+        return spool;
+    }
+
+    async Task Download(Item item, ClipboardReadSpool spool)
+    {
+        var paste = new ClipboardPasteProgress(item.Name, item.Entry.Length);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        diagnostic($"clipboard_paste_start bytes={item.Entry.Length}");
         try
         {
+            Check();
+            pasteStarted?.Invoke(paste);
+            diagnostic($"clipboard_paste_start bytes={item.Entry.Length}");
+            Directory.CreateDirectory(stagingDirectory);
+            var root = new WindowsFileRoot(stagingDirectory);
+            string name = "Clipboard-Pull-" + Guid.NewGuid().ToString("N") + ".tmp";
             await client.Download(item.Entry.Path, length =>
             {
                 Check();
+                paste.CheckCancellation();
                 if (length != item.Entry.Length) throw new TransferRejectedException("source-changed");
-                return root.CreateUpload(name, length, false);
-            }, lifetime, progress: _ => Check()).ConfigureAwait(false);
-            committed = true;
-            FileStream stream;
-            lock (openFiles)
+                var sink = root.CreateUpload(name, length, false, transient: true);
+                try { return spool.Attach(sink); }
+                catch { sink.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
+            }, lifetime, progress: progress =>
             {
                 Check();
-                stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
-                    64 * 1024, FileOptions.DeleteOnClose);
-                openFiles.RemoveAll(reference => !reference.TryGetTarget(out _));
-                openFiles.Add(new(stream));
-            }
+                paste.CheckCancellation();
+                paste.Report(progress.Completed, progress.BytesPerSecond);
+                if (progress.Completed == progress.Total) paste.Finish(ClipboardPasteProgress.Phase.Verifying);
+            }).ConfigureAwait(false);
+            Check();
+            paste.Finish(ClipboardPasteProgress.Phase.Ready);
+            spool.Finish();
             diagnostic($"clipboard_paste_complete bytes={item.Entry.Length} elapsed_ms={elapsed.ElapsedMilliseconds}");
-            return stream;
         }
         catch (Exception error)
         {
-            if (committed)
-                try { File.Delete(path); }
-                catch (IOException cleanupError) { diagnostic($"clipboard_paste_cleanup_failed reason={cleanupError.GetType().Name}"); }
             string reason = error is TransferRejectedException rejected ? rejected.Code : error.GetType().Name;
+            paste.Finish(reason == "cancelled" || error is OperationCanceledException
+                ? ClipboardPasteProgress.Phase.Cancelled : ClipboardPasteProgress.Phase.Failed);
+            spool.Finish(error);
             diagnostic($"clipboard_paste_failed reason={reason}");
-            throw;
         }
     }
 }

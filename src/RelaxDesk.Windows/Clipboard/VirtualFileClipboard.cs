@@ -6,8 +6,18 @@ using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
 
+[ComVisible(true), Guid("3D8B0590-F691-11D2-8EA9-006097DF5BD4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IDataObjectAsyncCapability
+{
+    void SetAsyncMode([MarshalAs(UnmanagedType.Bool)] bool enabled);
+    void GetAsyncMode([MarshalAs(UnmanagedType.Bool)] out bool enabled);
+    void StartOperation(nint reserved);
+    void InOperation([MarshalAs(UnmanagedType.Bool)] out bool active);
+    void EndOperation(int result, nint reserved, uint effect);
+}
+
 [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-internal sealed class VirtualFileClipboard : IDataObject
+internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapability
 {
     const int InvalidFormat = unchecked((int)0x80040064);
     const int InvalidIndex = unchecked((int)0x80040068);
@@ -31,7 +41,9 @@ internal sealed class VirtualFileClipboard : IDataObject
     readonly short descriptor = Register("FileGroupDescriptorW");
     readonly short contents = Register("FileContents");
     readonly short effect = Register("Preferred DropEffect");
-    ClipboardFilePull.Item[]? items;
+    readonly object manifestLock = new();
+    ClipboardFilePull.Item[]? manifest;
+    int asyncMode = 1, operation;
     int valid = 1;
 
     internal VirtualFileClipboard(ClipboardFilePull pull, ClipboardFiles selection)
@@ -84,7 +96,8 @@ internal sealed class VirtualFileClipboard : IDataObject
         {
             Check();
             if (format.cfFormat == effect) { medium = GlobalData([1, 0, 0, 0]); return; }
-            items ??= pull.Describe(selection).GetAwaiter().GetResult();
+            ClipboardFilePull.Item[] items;
+            lock (manifestLock) items = manifest ??= pull.Describe(selection).GetAwaiter().GetResult();
             if (format.cfFormat == descriptor) { medium = GlobalData(Descriptors(items)); return; }
             int index = format.lindex;
             if ((uint)index >= (uint)items.Length || items[index].Entry.Directory)
@@ -155,27 +168,37 @@ internal sealed class VirtualFileClipboard : IDataObject
     public void DUnadvise(int connection) => throw new COMException("Clipboard notifications unsupported", AdvisoryUnsupported);
     public int EnumDAdvise(out IEnumSTATDATA? result) { result = null; return AdvisoryUnsupported; }
 
+    public void SetAsyncMode(bool enabled) => Volatile.Write(ref asyncMode, enabled ? 1 : 0);
+    public void GetAsyncMode(out bool enabled) => enabled = Volatile.Read(ref asyncMode) != 0;
+    public void StartOperation(nint reserved) => Interlocked.Increment(ref operation);
+    public void InOperation(out bool active) => active = Volatile.Read(ref operation) > 0;
+    public void EndOperation(int result, nint reserved, uint effect)
+    {
+        int current;
+        do { current = Volatile.Read(ref operation); }
+        while (current > 0 && Interlocked.CompareExchange(ref operation, current - 1, current) != current);
+    }
+
     // COM consumers can inspect length, request a medium or seek without
-    // triggering a download. The first non-empty read materializes the file.
+    // triggering a download. The first non-empty read starts the spool.
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
     internal sealed class ContentStream(ClipboardFilePull pull, ClipboardFilePull.Item item, Action check) : IStream
     {
-        Stream? file;
+        ClipboardReadSpool? file;
         long position;
 
         public void Read(byte[] buffer, int count, nint read)
         {
             int length = (int)Math.Min(count, Math.Max(0, item.Entry.Length - position));
             int actual = 0;
-            if (length > 0)
+            if (length > 0 || (count > 0 && file is not null))
             {
                 try
                 {
                     if (file is null) check();
                     pull.Check();
-                    file ??= pull.Open(item).GetAwaiter().GetResult();
-                    file.Position = position;
-                    actual = file.Read(buffer, 0, length);
+                    file ??= pull.Open(item);
+                    actual = file.Read(position, buffer, length);
                     position += actual;
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or UnauthorizedAccessException)
