@@ -310,7 +310,7 @@ public sealed class SessionClient : IDisposable
             approval = await Wire.Read(Control, ct);
         }
         if (approval == new Packet(FullControlProtocol.PasswordRejected)) throw new PasswordLoginRejectedException();
-        if (approval.Kind is "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5")
+        if (approval.Kind is "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5")
         {
             if (approval != new Packet(approval.Kind)) throw new InvalidDataException("Invalid admission status");
             throw new HostAdmissionException(approval.Kind);

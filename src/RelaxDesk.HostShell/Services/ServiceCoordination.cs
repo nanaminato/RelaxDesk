@@ -54,14 +54,14 @@ internal sealed partial class HostWindow
         SessionAgentClient? candidate=null;
         try
         {
-            var original = WindowsSessionAccess.Read();
+            var original = ReadServiceDesktop();
             original.EnsureAllowed();
             candidate=await connect(serviceAttempt.Token);
-            var current = WindowsSessionAccess.Read();
+            var current = ReadServiceDesktop();
             current.EnsureBrokerLeaseAllowedFrom(original);
             current.EnsureAllowed();
             if(generation!=serviceGeneration||closing||!ServiceRequired)throw new OperationCanceledException();
-            serviceAgent=candidate;candidate=null;serviceWatch?.Dispose();serviceWatch=new();serviceObserver=ObserveService(serviceAgent,generation,original,serviceWatch.Token);
+            serviceAgent=candidate;candidate=null;serviceWatch?.Dispose();serviceWatch=new();serviceObserver=ObserveService(serviceAgent,generation,original,connect,serviceWatch.Token);
             if(serviceAgent?.Healthy==true)LocalizedText.Bind(serviceStatus,"Text","Ui.ServiceCoordination.Text418");
         }
         catch(Exception error)
@@ -69,30 +69,78 @@ internal sealed partial class HostWindow
         finally
         {if(candidate is not null)await candidate.DisposeAsync();serviceAttempt.Dispose();serviceAttempt=null;serviceConnecting=false;UpdateServiceControls();}
     }
-    async Task ObserveService(SessionAgentClient agent,int generation,WindowsSessionSnapshot original,CancellationToken ct)
+    async Task ObserveService(SessionAgentClient agent,int generation,WindowsSessionSnapshot original,
+        Func<CancellationToken,Task<SessionAgentClient>> connect,CancellationToken ct)
     {
-        try
+        while (!ct.IsCancellationRequested && generation == serviceGeneration)
         {
-            while(true)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                if(agent.Completion.IsCompleted){await agent.Completion;throw new IOException("Agent lease completed");}
-                WindowsSessionAccess.Read().EnsureBrokerLeaseAllowedFrom(original);
-                await Task.Delay(250,ct);
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var current = ReadServiceDesktop();
+                    current.EnsureBrokerLeaseAllowedFrom(original);
+                    if (agent.Completion.IsCompleted) { await agent.Completion; throw new IOException("Agent lease completed"); }
+                    await Task.Delay(250, ct);
+                }
+            }
+            catch (Exception error)
+            {
+                if (ct.IsCancellationRequested || generation != serviceGeneration) return;
+                string reason = error is WindowsSessionUnavailableException desktop ? desktop.Reason : "broker-lease-ended";
+                Host.RecordLifecycle($"service_lease_ended source={reason} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+            }
+
+            serviceCleaning = true;
+            serviceAgent = null;
+            LocalizedText.Bind(serviceStatus,"Text","Ui.ServiceCoordination.Text422");
+            UpdateServiceControls();
+            try
+            {
+                CloseRequest();
+                await Host.Disconnect();
+                await agent.DisposeAsync();
+                // The protected input lease is acquired separately by the Host
+                // for each approved Viewer. Keep TCP/TLS bound while it is unavailable.
+                while (Host.Running && !closing)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    var current = ReadServiceDesktop();
+                    if (current.SessionChangeFrom(original) is "physical-console-session-changed") return;
+                    if (current.Denial is not null || !Host.Running) continue;
+                    SessionAgentClient? candidate = null;
+                    try
+                    {
+                        candidate = await connect(ct);
+                        current = ReadServiceDesktop();
+                        current.EnsureBrokerLeaseAllowedFrom(original);
+                        current.EnsureAllowed();
+                        ct.ThrowIfCancellationRequested();
+                        if (generation != serviceGeneration || closing || !Host.Running) return;
+                        agent = serviceAgent = candidate;
+                        candidate = null;
+                        Host.RecordLifecycle("service_lease_recovered");
+                        LocalizedText.Bind(serviceStatus,"Text","Ui.ServiceCoordination.Text418");
+                        break;
+                    }
+                    catch (Exception error) when (!ct.IsCancellationRequested)
+                    {
+                        Host.RecordLifecycle($"service_lease_retry_failed error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+                    }
+                    finally { if (candidate is not null) await candidate.DisposeAsync(); }
+                }
+                if (serviceAgent is null) return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            finally
+            {
+                serviceCleaning = false;
+                UpdateServiceControls();
             }
         }
-        catch(Exception error)
-        {
-            if(ct.IsCancellationRequested||generation!=serviceGeneration||!ReferenceEquals(serviceAgent,agent))return;
-            serviceCleaning=true;serviceAgent=null;UpdateServiceControls();
-            LocalizedText.Bind(serviceStatus,"Text","Ui.ServiceCoordination.Text417");
-            string reason = error is WindowsSessionUnavailableException desktop ? " reason=" + desktop.Reason : "";
-            logs.AppendText($"service_lease_ended error_type={error.GetType().Name}{reason}\n");
-            try{await StopSharing();await agent.DisposeAsync();}
-            finally
-            {serviceCleaning=false;LocalizedText.Bind(serviceStatus,"Text","Ui.ServiceCoordination.Text422");if(!ServiceSetupBusy)LocalizedText.Bind(serviceSetupNotice,"Text","Ui.ServiceCoordination.Text380");UpdateServiceControls();}
-        }
     }
+    internal Func<WindowsSessionSnapshot> ReadServiceDesktop { get; set; } = WindowsSessionAccess.Read;
     internal async Task DisconnectService()
     {
         ++serviceGeneration;serviceAttempt?.Cancel();serviceWatch?.Cancel();

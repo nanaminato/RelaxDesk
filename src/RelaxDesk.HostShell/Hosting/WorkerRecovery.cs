@@ -26,7 +26,7 @@ internal sealed partial class HostWindow
     }
     async void RecoverWorker(HostEvent change)
     {
-        if(change.Kind!="ended"||closing||hostTokenDenied||restartBudget is null||restartOrigin is not {} original)return;
+        if(change.Kind!="ended"||!sharingRequested||closing||hostTokenDenied||restartBudget is null||restartOrigin is not {} original)return;
         if(RestartPending){deferredExit=change;return;}
         bool allowed=!ServiceSetupBusy&&(!ServiceRequired||ServiceReady);
         try{ReadRecoveryDesktop().EnsureBrokerLeaseAllowedFrom(original);}catch{allowed=false;}

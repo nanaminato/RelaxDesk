@@ -42,7 +42,12 @@ internal sealed class ShellBridge : IDisposable
             while (!stop.IsCancellationRequested)
             {
                 string? line = await Console.In.ReadLineAsync(stop.Token);
-                if (line is null or "STOP") { stop.Cancel(); return; }
+                if (line is null or "STOP")
+                {
+                    HostSessionLog.Write($"host_cancel source={(line is null ? "shell_stdin_eof" : "shell_stop_command")}");
+                    stop.Cancel();
+                    return;
+                }
                 if (line.Length > 96) continue;
                 string[] parts = line.Split(' ');
                 if (parts.Length != 2) continue;
@@ -52,13 +57,20 @@ internal sealed class ShellBridge : IDisposable
                     {
                         if (revoked.Count >= 128) revocationOverflow = true;
                         else revoked.Add(parts[1]);
-                        if (current?.Device == parts[1]) current.Lifetime.Cancel();
+                        if (current?.Device == parts[1])
+                        {
+                            HostSessionLog.Write("session_cancel source=device_revoked");
+                            current.Lifetime.Cancel();
+                        }
                         continue;
                     }
                     if (current is not { } scope || parts[1] != scope.Id) continue;
                     switch (parts[0])
                     {
-                        case "DISCONNECT": scope.Lifetime.Cancel(); break;
+                        case "DISCONNECT":
+                            HostSessionLog.Write("session_cancel source=shell_disconnect");
+                            scope.Lifetime.Cancel();
+                            break;
                         default:
                             if (!scope.Requested || scope.Consent.Decision.IsCompleted) break;
                             ConsentDecision? decision = parts[0] switch { "APPROVE" or "APPROVE_NEW"=>ConsentDecision.Allow,"DENY"=>ConsentDecision.Deny,_=>null };

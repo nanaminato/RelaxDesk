@@ -11,7 +11,8 @@ public sealed class SessionBrokerServer
     readonly SessionAgentRegistry registry;
     readonly SessionAgentRegistry inputRegistry;
     readonly Action<string> diagnostic;
-    readonly Channel<uint> invalidations=Channel.CreateBounded<uint>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
+    readonly Channel<(uint Session, uint EventType, bool Revoke)> sessionChanges =
+        Channel.CreateBounded<(uint, uint, bool)>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
     readonly CancellationTokenSource stop=new();
     int started;
     public SessionBrokerServer(string approvedUser,string name=LocalAgentPipe.Name,Action<string>? diagnostic=null)
@@ -21,7 +22,12 @@ public sealed class SessionBrokerServer
         registry=new(this.approvedUser);inputRegistry=new(this.approvedUser);this.diagnostic=diagnostic??(_=>{});
     }
     // SCM callbacks enqueue only; a full event queue ends all leases rather than dropping a security transition.
-    public void InvalidateSession(uint session){if(!invalidations.Writer.TryWrite(session))RequestStop();}
+    public void InvalidateSession(uint session){if(!sessionChanges.Writer.TryWrite((session, 0, true)))RequestStop();}
+    public void OnSessionChange(uint session, uint eventType)
+    {
+        bool revoke = eventType is 2 or 4 or 6 or 7 or 11;
+        if (!sessionChanges.Writer.TryWrite((session, eventType, revoke)) && revoke) RequestStop();
+    }
     public void RequestStop(){try{_=stop.CancelAsync();}catch(ObjectDisposedException){}}
     public async Task Run(CancellationToken ct,Action? ready=null)
     {
@@ -29,7 +35,14 @@ public sealed class SessionBrokerServer
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,ct);
         using var slots=new SemaphoreSlim(7);
         var workers=new List<Task>();NamedPipeServerStream? listening=null;
-        var events=Task.Run(async()=>{await foreach(var session in invalidations.Reader.ReadAllAsync(lifetime.Token)){registry.Invalidate(session);inputRegistry.Invalidate(session);}},lifetime.Token);
+        var events = Task.Run(async () =>
+        {
+            await foreach (var change in sessionChanges.Reader.ReadAllAsync(lifetime.Token))
+            {
+                if (change.Revoke) { registry.Invalidate(change.Session); inputRegistry.Invalidate(change.Session); }
+                diagnostic($"wts_session_change session={change.Session} event_type={change.EventType} leases_revoked={change.Revoke}");
+            }
+        }, lifetime.Token);
         try
         {
             lifetime.Token.ThrowIfCancellationRequested();
@@ -120,7 +133,7 @@ public sealed class SessionBrokerServer
                 var packet=await reading;peer.EnsureActive();await Write(lease.Accept(packet),ct);
             }
         }
-        catch(Exception error){diagnostic($"agent_ended error_type={error.GetType().Name}");}
+        catch(Exception error){diagnostic($"agent_ended session={lease?.Identity.SessionId} input_lease={inputLease} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");}
         finally
         {
             if(lease is not null)
@@ -135,7 +148,10 @@ public sealed class SessionBrokerServer
                 {
                     // The coordinator normally sends End and receives the release acknowledgement first.
                     // A dead/revoked coordinator must not leave an input worker behind.
-                    if (!inputWorker.HasExited && !inputWorker.WaitForExit(1500)) inputWorker.Kill();
+                    bool forced = !inputWorker.HasExited && !inputWorker.WaitForExit(1500);
+                    if (forced) inputWorker.Kill();
+                    int? exit = inputWorker.HasExited ? inputWorker.ExitCode : null;
+                    diagnostic($"input_worker_released worker_pid={inputWorker.Id} exit_code={exit} forced={forced}");
                 }
                 catch (InvalidOperationException) { }
                 catch (System.ComponentModel.Win32Exception error) { diagnostic($"input_worker_cleanup_failed error={error.NativeErrorCode}"); }

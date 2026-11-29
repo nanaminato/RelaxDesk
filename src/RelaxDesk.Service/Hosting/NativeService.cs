@@ -40,8 +40,8 @@ internal static class NativeService
                 if(control==4)return 0;
                 if(control==14)
                 {
-                    if(eventType is 2 or 4 or 6 or 7 or 11)
-                    {if(data==0||Marshal.ReadInt32(data)!=8){broker?.RequestStop();return 0;}broker?.InvalidateSession(unchecked((uint)Marshal.ReadInt32(data,4)));}
+                    if(data==0||Marshal.ReadInt32(data)!=8){broker?.RequestStop();return 0;}
+                    broker?.OnSessionChange(unchecked((uint)Marshal.ReadInt32(data,4)),eventType);
                     return 0;
                 }
                 return 120;

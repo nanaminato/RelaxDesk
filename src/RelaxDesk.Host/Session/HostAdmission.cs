@@ -25,6 +25,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
     public async Task Run()
     {
         listener.Start(16);
+        HostSessionLog.Write($"listener_started pid={Environment.ProcessId} endpoint={listener.LocalEndpoint}");
         Listening();
         try
         {
@@ -48,6 +49,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         finally
         {
             listener.Stop();
+            HostSessionLog.Write($"listener_closed pid={Environment.ProcessId} host_cancelled={stop.IsCancellationRequested}");
             Task[] remaining;
             lock (sync) remaining = workers.ToArray();
             try { await Task.WhenAll(remaining); }
@@ -162,7 +164,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                 { await Status(tls, "admission-busy-v5", decision.Token); return; }
 
                 decision.Token.ThrowIfCancellationRequested();
-                CheckDesktop();
+                if (!await CheckDesktop(tls, decision.Token)) return;
                 lease = shell.IfDeviceNotRevoked(device, () => sessions.ReserveReplacement(current));
                 if (lease is null)
                 { await Status(tls, "admission-stale-v5", decision.Token); return; }
@@ -178,7 +180,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             }
 
             stop.ThrowIfCancellationRequested();
-            CheckDesktop();
+            if (!await CheckDesktop(tls, decision.Token)) return;
             using var diagnostic = DiagnosticCorrelation.Begin();
             using var scope = shell.Begin();
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, lease.Replacement);
@@ -226,11 +228,24 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         }
     }
 
-    void CheckDesktop()
+    async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
-        WindowsSessionAccess.EnsureAllowed();
-        _ = new WindowsDisplaySelection(display).Device;
+        var snapshot = WindowsSessionAccess.Read();
+        string? reason = snapshot.Denial;
+        if (reason is null)
+        {
+            try { _ = new WindowsDisplaySelection(display); return true; }
+            catch (Exception error) when (error is IOException or InvalidDataException or System.Runtime.InteropServices.ExternalException)
+            {
+                HostSessionLog.Write($"display_unavailable error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+                reason = "display-unavailable";
+            }
+        }
+        HostSessionLog.Write($"desktop_admission_blocked session={snapshot.SessionId} wts_state={snapshot.ConnectionState} locked={snapshot.Locked} desktop_open_error={snapshot.InputDesktopOpenError} reason={reason}");
+        ShellBridge.Emit("desktop-unavailable", desktopReason: reason);
+        await Status(tls, "admission-desktop-unavailable-v5", ct);
+        return false;
     }
 
     async Task<bool> Known(string device)

@@ -34,31 +34,52 @@ internal static class ServiceVerification
                     {
                         Check(await broker.StandardOutput.ReadLineAsync(deadline.Token)=="BROKER_READY");output=broker.StandardOutput.ReadToEndAsync(deadline.Token);
                         window.ServiceRequired=true;int port=Port();await window.StartSharing("127.0.0.1",port,"test-hardware");Check(!window.Host.Running);
-                        await window.ConnectService(ct=>SessionAgentClient.ConnectTest(name,broker.Id,ct));Check(window.ServiceReady&&!window.Host.Running);
+                        var desktop = new RelaxDesk.Windows.WindowsSessionSnapshot(10, 0, true, "Default", "Default");
+                        var currentDesktop = desktop;
+                        window.ReadServiceDesktop = () => currentDesktop;
+                        int brokerPid = broker.Id;
+                        await window.ConnectService(ct=>SessionAgentClient.ConnectTest(name,brokerPid,ct));Check(window.ServiceReady&&!window.Host.Running);
                         await window.StartSharing("127.0.0.1",port,"test-hardware");await Until(()=>window.Status=="等待连接");
+                        int generation = window.Host.Generation;
                         using(var viewer=new SessionClient())
                         {
                             var connecting=viewer.ConnectByApproval("127.0.0.1",port,deadline.Token);await Until(()=>window.RequestVisible);Check(!connecting.IsCompleted);
                             await window.Decide(true);await connecting;Check((await viewer.Video.Read(deadline.Token)).Data.Length>0);
-                            if(abrupt)broker.Kill(true);else{await broker.StandardInput.WriteLineAsync("STOP");await broker.StandardInput.FlushAsync();}
-                            Check(ConnectionRecovery.IsExplicitEnd(await SessionControl.Read(viewer.Control,deadline.Token)));
-                            await Until(()=>!window.Host.Running&&!window.ServiceReady&&window.ServiceStatus.Contains("共享已停止",StringComparison.Ordinal));
-                            Check(window.ServiceRequired);await window.StartSharing("127.0.0.1",port,"test-hardware");Check(!window.Host.Running);
+                            if (abrupt) broker.Kill(true);
+                            else currentDesktop = desktop with { ConnectionState = 4 };
+                            while (!ConnectionRecovery.IsExplicitEnd(await SessionControl.Read(viewer.Control, deadline.Token))) { }
+                            await Until(()=>!window.ServiceReady && window.Status=="等待连接");
+                            Check(window.ServiceRequired && window.Host.Running && window.Host.ListeningEndpoint?.Port == port);
+                            using var socket = new TcpClient();
+                            await socket.ConnectAsync(IPAddress.Loopback, port, deadline.Token);
+                        }
+                        if (!abrupt)
+                        {
+                            currentDesktop = desktop;
+                            await Until(() => window.ServiceReady);
+                            Check(window.Host.Generation == generation && window.Host.ListeningEndpoint?.Port == port);
+                            await broker.StandardInput.WriteLineAsync("STOP");
+                            await broker.StandardInput.FlushAsync(deadline.Token);
+                            await Until(() => !window.ServiceReady);
+                            Check(window.Host.Running && window.Host.ListeningEndpoint?.Port == port);
                         }
                         await broker.WaitForExitAsync(deadline.Token);string tail=await output;
                         if(!abrupt)Check(broker.ExitCode==0&&tail.Contains("broker_stopped active_agents=0",StringComparison.Ordinal));
-                        Check(window.Host.Snapshot().Any(line=>line.Contains("native_live_resources=0",StringComparison.Ordinal)));
+                        await Until(()=>window.Host.Snapshot().Any(line=>line.Contains("session_cleanup",StringComparison.Ordinal) &&
+                            line.Contains("input_release_attempted=True",StringComparison.Ordinal)));
                         if (abrupt)
                         {
                             using var replacement = Process.Start(startInfo) ?? throw new IOException("Replacement broker launch failed");
                             try
                             {
                                 Check(await replacement.StandardOutput.ReadLineAsync(deadline.Token) == "BROKER_READY");
-                                Check(!window.ServiceReady && !window.Host.Running);
-                                await window.ConnectService(ct => SessionAgentClient.ConnectTest(name, replacement.Id, ct));
-                                Check(window.ServiceReady && !window.Host.Running);
-                                await window.StartSharing("127.0.0.1", port, "test-hardware");
-                                await Until(() => window.Status == "等待连接");
+                                currentDesktop = desktop with { ConnectionState = 4 };
+                                brokerPid = replacement.Id;
+                                await Task.Delay(TimeSpan.FromSeconds(3), deadline.Token);
+                                Check(!window.ServiceReady && window.Host.Running && window.Host.Generation == generation);
+                                currentDesktop = desktop;
+                                await Until(() => window.ServiceReady);
+                                Check(window.Host.Generation == generation);
                                 using var freshViewer = new SessionClient();
                                 var freshConnection = freshViewer.ConnectByApproval("127.0.0.1", port, deadline.Token);
                                 await Until(() => window.RequestVisible);
@@ -79,8 +100,11 @@ internal static class ServiceVerification
                                 if (!replacement.HasExited) replacement.Kill(true);
                                 await replacement.WaitForExitAsync();
                             }
-                            Console.WriteLine("PASS replacement Broker required a new lease, explicit start and new Viewer consent");
+                            Console.WriteLine("PASS replacement Broker acquired a fresh lease after the same desktop returned, preserving Host generation and requiring new Viewer consent");
                         }
+                        await window.StopSharing();
+                        await Until(() => window.Status == "已停止共享");
+                        Check(window.Host.ListeningEndpoint is null);
                         await window.DisconnectService();window.ServiceRequired=false;
                         await window.StartSharing("127.0.0.1",Port(),"test-hardware");await Until(()=>window.Status=="等待连接");Check(window.Host.Running);
                         await window.StopSharing();await window.Host.Finished;
@@ -90,7 +114,7 @@ internal static class ServiceVerification
                         await window.DisconnectService();await window.StopSharing();if(!broker.HasExited)broker.Kill(true);await broker.WaitForExitAsync();if(output is not null)try{await output;}catch(Exception){}
                     }
                 }
-                Console.WriteLine($"PASS {checks} actual WPF service-agent/Host/TLS checks: opt-in, no implicit sharing, fresh Viewer consent, broker stop/crash stops owned Host, no silent portable fallback, explicit ordinary mode and resource cleanup; console broker/synthetic video only, no installed SCM or physical capture/input");
+                Console.WriteLine($"PASS {checks} WPF service-agent/Host/TLS checks: opt-in, fresh Viewer consent, listener survives lease loss and recovers on the same desktop, explicit stop clears listener; console broker and simulated WTS only");
             }
             catch(Exception error){Console.Error.WriteLine(error);foreach(var line in window.Host.Snapshot())Console.Error.WriteLine(line);Environment.ExitCode=1;}
             finally{await window.DisconnectService();await window.StopSharing();window.Close();}

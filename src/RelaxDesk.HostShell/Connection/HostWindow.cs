@@ -24,7 +24,7 @@ internal sealed partial class HostWindow:Window
     TextBlock consentAccess => consent.Access;
     HostPanelWindow? requestWindow;
     bool fullControlRequest;
-    bool nativeApproval, stoppingSharing;
+    bool nativeApproval, stoppingSharing, sharingRequested;
     bool activeInput;
     readonly TextBox logs;
     readonly string application;
@@ -77,14 +77,14 @@ internal sealed partial class HostWindow:Window
         start.Style = (Style)Resources["PrimaryButton"];
         allow.Style = (Style)Resources["PrimaryButton"];
         deny.Style = (Style)Resources["DangerButton"];
-        Closed += (_, _) => CloseRequest();
+        Closed += async (_, _) => { CloseRequest(); await Host.CloseLog(); };
         start.Click += async (_, _) =>
         {
             if (Host.Running || RestartPending) await StopSharing();
             else await StartSharing();
         };
         allow.Click+=async(_,_)=>await Decide(true);deny.Click+=async(_,_)=>await Decide(false);
-        Host.Changed+=change=>Dispatcher.BeginInvoke(()=>Changed(change));Host.Diagnostic+=line=>Dispatcher.BeginInvoke(()=>{logs.Text=string.Join(Environment.NewLine,Host.Snapshot());if(line.StartsWith("producer_error")||line.StartsWith("Session ended:")||line.StartsWith("clipboard_")||line.StartsWith("file_transfer_disabled"))detail.Text=line;if(line.StartsWith("audio_disabled")){LocalizedText.Bind(detail,"Text","Ui.AudioSession.Text164");}});
+        Host.Changed+=change=>Dispatcher.BeginInvoke(()=>Changed(change));Host.Diagnostic+=line=>Dispatcher.BeginInvoke(()=>{logs.Text=string.Join(Environment.NewLine,Host.Snapshot());if(!Host.Running)return;if(line.StartsWith("producer_error")||line.StartsWith("Session ended:")||line.StartsWith("clipboard_")||line.StartsWith("file_transfer_disabled"))detail.Text=line;if(line.StartsWith("audio_disabled")){LocalizedText.Bind(detail,"Text","Ui.AudioSession.Text164");}});
         Closing+=async(_,e)=>{if(ServiceSetupBusy){e.Cancel=true;LocalizedText.Bind(serviceSetupNotice,"Text","Ui.HostWindow.Text353");return;}CancelRecovery();if(!Host.Running&&serviceAgent is null&&serviceAttempt is null&&serviceWatch is null)return;e.Cancel=true;if(closing)return;closing=true;await DisconnectService();await StopSharing();Close();};
     }
     bool showingSettings;
@@ -221,11 +221,12 @@ internal sealed partial class HostWindow:Window
     internal string? DesktopStatusNotice=>detail.Text==desktopNotice?desktopNotice:null;
     internal bool AdminDeploymentNoticeVisible=>detail.Text==AdminDeploymentNotice;
     string ListeningDetail => desktopNotice ?? (adminDeploymentUnavailable ? AdminDeploymentNotice : adminStartupNotice ??
-        (ip.Text.Trim() switch
+        (Host.ListeningEndpoint?.Address.ToString() switch
         {
-            HostListenAddress.AllIPv4 => Strings.Format("Host.AllIPv4ListeningDetail",port.Text),
-            HostListenAddress.AllIPv6 => Strings.Format("Host.AllIPv6ListeningDetail",port.Text),
-            var address => Strings.Format("Ui.HostWindow.Text052",address.Contains(':') ? $"[{address}]" : address,port.Text)
+            HostListenAddress.AllIPv4 => Strings.Format("Host.AllIPv4ListeningDetail",Host.ListeningEndpoint!.Port),
+            HostListenAddress.AllIPv6 => Strings.Format("Host.AllIPv6ListeningDetail",Host.ListeningEndpoint!.Port),
+            string address => Strings.Format("Ui.HostWindow.Text052",address.Contains(':') ? $"[{address}]" : address,Host.ListeningEndpoint!.Port),
+            null => ""
         }));
     internal async Task StartSharing(string? address=null,int? number=null,string backend="dxgi",bool recovering=false)
     {
@@ -244,9 +245,11 @@ internal sealed partial class HostWindow:Window
                 restartOrigin.EnsureAllowed();
                 restartBudget = new();
                 restartBackend = backend;
+                sharingRequested = true;
+                Host.RecordLifecycle("sharing_intent enabled=true source=user");
             }
             if(address is not null)ip.Text=address;if(number.HasValue)port.Text=number.Value.ToString();if(!int.TryParse(port.Text,out int selected))throw new ArgumentException(Strings.Get("Ui.HostWindow.Text398"));ip.IsEnabled=port.IsEnabled=start.IsEnabled=false;SetDisplayConfigurationEnabled(false);LocalizedText.Bind(state,"Text","Ui.HostWindow.Text350");await Host.Start(application,ip.Text.Trim(),selected,backend,selectedFileRoot,SelectedDisplay,loginVerifierForTests,ServiceRequired);}
-        catch(Exception e){LocalizedText.Bind(state,"Text","Ui.HostWindow.Text287");detail.Text=e.Message;ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);}
+        catch(Exception e){if(!recovering)sharingRequested=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text287");detail.Text=e.Message;ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);}
         finally{UpdateServiceControls();}
     }
 
@@ -289,6 +292,7 @@ internal sealed partial class HostWindow:Window
     {
         string? id = displayedSessionId;
         if (id is null) return;
+        if (accepted && ServiceRequired && !ServiceReady) accepted = false;
         allow.IsEnabled = deny.IsEnabled = false;
         bool newDevice = accepted && passwordLoginRequest && activeDeviceFingerprint is { } device && !KnownDevice(device);
         if (newDevice && activeDeviceFingerprint is { } fingerprint)
@@ -311,6 +315,8 @@ internal sealed partial class HostWindow:Window
     {
         if (stoppingSharing) return;
         stoppingSharing = true;
+        sharingRequested = false;
+        Host.RecordLifecycle("sharing_intent enabled=false source=stop");
         CloseRequest();
         CancelRecovery();
         UpdateServiceControls();
@@ -327,7 +333,9 @@ internal sealed partial class HostWindow:Window
                 "ordinary-input-blocked" or "ordinary-input-restored") &&
             (displayedSessionId is null || change.SessionId != displayedSessionId)) return;
         switch(kind){
-            case "listening":CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text408");detail.Text=ListeningDetail;if(change.ServerFingerprint is {} serverPin)loginFingerprint.Text=serverPin;break;
+            case "listening":
+                if (Host.ListeningEndpoint is null) break;
+                CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text408");detail.Text=ListeningDetail;if(change.ServerFingerprint is {} serverPin)loginFingerprint.Text=serverPin;break;
             case "desktop-unavailable":
                 if (change.DesktopReason == "host-input-token-denied") hostTokenDenied = true;
                 detail.Text = desktopNotice = change.DesktopReason switch
@@ -357,6 +365,12 @@ internal sealed partial class HostWindow:Window
                 if(change.DeviceFingerprint is {Length:64} device)peer.Text+=Strings.Format("Ui.HostWindow.Text010",device);
                 LocalizedText.Bind(consentAccess,"Text","Session.AllAccess");
                 allow.IsEnabled=deny.IsEnabled=true;ApplyDeviceTrust(change);
+                if (ServiceRequired && !ServiceReady)
+                {
+                    CloseRequest();
+                    _ = Decide(false);
+                    break;
+                }
                 if (passwordLoginRequest && activeDeviceFingerprint is { } approvedDevice && KnownDevice(approvedDevice))
                 {
                     CloseRequest();
@@ -419,7 +433,8 @@ internal sealed partial class HostWindow:Window
                 }
                 catch(JsonException){}break;
             case "session-ended":CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
-            case "ended":case "stopped":displayedSessionId=null;if(state.Text!=Strings.Get("Ui.HostWindow.Text218"))LocalizedText.Bind(state,"Text",()=>kind=="stopped"?Strings.Get("Ui.HostWindow.Text198"):Strings.Get("Ui.HostWindow.Text089"));CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);
+            case "ended":case "stopped":displayedSessionId=null;activeInput=false;desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);
+                LocalizedText.Bind(detail,"Text","Host.ListenerClosed");
                 if(kind=="ended"&&change.ExitCode==WorkerRestartBudget.DllInitializationFailed)
                     LocalizedText.Bind(detail,"Text","Host.DllInitializationFailed");
                 break;

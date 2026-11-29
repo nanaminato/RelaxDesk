@@ -43,6 +43,8 @@ HostUi/RelaxDesk.HostShell.exe --restricted-host-launch-probe Host/RelaxDesk.Hos
 
 成功使用服务输入时，Host 日志包含 `input_route=service-system-worker`；普通模式为 `input_route=ordinary-user`。服务路径启动失败时报告 `service_input_start_failed` 并拒绝本次连接，不静默降级。断开、设备撤销、服务停止或会话失效会关闭输入授权；正常结束必须收到释放按键/鼠标的确认。
 
+系统服务协调租约中断后，手动共享的 TCP/TLS 监听继续运行。当前 Viewer 授权结束，恢复原 Windows 会话和协调租约后可重新连接。MSTSC 断开期间画面和输入仍取决于原 Windows 会话、桌面及显示设备。复现方法和日志位置见 [MSTSC 断开故障与验收](RDP-DISCONNECT-INVESTIGATION.md)。
+
 可执行真实窗口切换测试（会创建两个临时测试窗口并移动鼠标）：
 
 ```powershell

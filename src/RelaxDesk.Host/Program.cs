@@ -217,7 +217,13 @@ using var stop = new CancellationTokenSource();
 using var shell = shellMode ? new ShellBridge(stop) : null;
 await using var diagnosticLifetime=HostSessionLog.Lifetime;
 await using var fileResumes=selectedFileRoot is null?null:new FileTransferResumeStore(selectedFileRoot,diagnostic:HostSessionLog.Write);
-Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); listener.Stop(); };
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    HostSessionLog.Write("host_cancel source=console_cancel");
+    stop.Cancel();
+    listener.Stop();
+};
 try
 {
     if (!syntheticBackend)
