@@ -27,7 +27,7 @@
 
 云端当前证据与具体时间线见 [MSTSC 断开故障与验收](RDP-DISCONNECT-INVESTIGATION.md)。
 
-机器级锁屏授权写入 Broker 的受保护安装记录，默认为关闭。管理员可从完整 Host 程序包运行 `RelaxDesk.Service.exe --set-locked-console-access --owner-sid <已安装 Broker 的账户 SID> enable` 或用 `disable` 撤销。启用要求安装记录、当前服务注册和已验证的 LocalSystem Worker 部署全部一致。安装升级保留原账户的授权，移除 Worker 的升级清除该授权。该设置目前用于验证配置路径，生产 Broker 尚未将它用于签发 Viewer 的锁屏租约。
+机器级锁屏授权写入 Broker 的受保护安装记录，默认为关闭。启用要求安装记录、当前服务注册和已验证的 LocalSystem Worker 部署全部一致。安装升级保留原账户的授权，移除 Worker 的升级清除该授权。生产 Broker 要求机器授权同时绑定 Viewer 设备指纹和 Host TLS 证书指纹，才能签发锁屏租约。
 
 锁屏设备证明复用 Viewer 现有设备密钥，另用单独的签名域绑定 Broker 单次随机数与当前 TLS 证书。机器授权可附加 `--device <已受信任设备的指纹> --tls-pin <Host TLS 证书指纹>`，值须为 64 个大写十六进制字符。Host 保持原有密码和设备验证，仅对通过验证、仍受信任的设备请求锁屏证明。Broker 的本机管道只在两个指纹和受保护配置一致时发出挑战，也会在返回验证结果前再次读取配置。普通租约仍要求活动会话。锁屏证明请求可来自同账户仍存活的断开会话，并要核对请求进程、SID 和会话。
 
@@ -45,4 +45,25 @@ Host 转发输入时会携带该 Viewer 显示代次对应的 Worker 代次。�
 
 Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 恢复决策、生产 Host 媒体、命名管道和 Viewer 协议串在一条回环 TLS 连接内。它验证锁屏首帧、解锁后新画面及两次确认后的输入，模拟 WTS、桌面和输入。此检查已加入源码与安装负载验证脚本。
 
-生产 HostShell 现使用现有的自动采集模式，先尝试 DXGI。若初始化返回设备不支持或找不到输出，或原生采集模块加载失败，改用 GDI 并写入 `capture_fallback`。显式 DXGI 模式仍可用于隔离诊断。此次改动针对云端早先观测到的 `D3D11CreateDevice hardware: 0x887A0004`。它保留原会话检查，已断开且锁定的会话仍会在采集开始前被拒绝。
+普通桌面 Host 使用自动采集模式，先尝试 DXGI。若初始化返回设备不支持或找不到输出，或原生采集模块加载失败，改用 GDI 并写入 `capture_fallback`。锁屏采集使用独立 Worker，Windows 必须为恢复后的控制台提供显示输出。
+
+## MSTSC 云服务器验收
+
+1. 安装版本匹配的 Host 和 Viewer。在 Host 的服务设置中更新或修复 Broker，连接服务并开始共享。通过现有 RelaxDesk 用户名、密码和本机批准，将测试 Viewer 登记为受信任设备。复制 Host 登录设置里的 TLS 证书指纹和受信任设备列表里对应的 Viewer 设备指纹。
+2. 从同一 Windows 账户打开管理员 PowerShell。使用 Host 应用包内的服务维护程序启用指定设备。以下变量使用刚复制的指纹，保留前导零并使用大写十六进制。
+
+   ```powershell
+   $device = '替换为 Viewer 设备指纹'
+   $pin = '替换为 Host TLS 证书指纹'
+   $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+   $session = (Get-Process -Id $PID).SessionId
+   $networkHost = @(Get-Process -Name 'RelaxDesk.Host' | Where-Object SessionId -eq $session)
+   if ($networkHost.Count -ne 1) { throw '当前 Windows 会话应恰好运行一个 RelaxDesk Host' }
+   $app = Split-Path (Split-Path $networkHost.Path -Parent) -Parent
+   $maintenance = Join-Path $app 'Service\RelaxDesk.Service.exe'
+   & $maintenance --set-locked-console-access --owner-sid $owner enable --device $device --tls-pin $pin
+   ```
+
+3. 保持 Windows 账户登录，断开 MSTSC。用已授权 Viewer 重新连接，确认出现 Windows 锁屏，输入由 Windows 验证的解锁凭据。通过**同一条 Viewer 连接**验证普通桌面的画面与键鼠。确认期间无需重新打开 MSTSC，锁屏连接中也没有剪贴板、文件和音频通道。
+4. 保存 [MSTSC 日志](RDP-DISCONNECT-INVESTIGATION.md)。成功时应能关联 `locked_console_device_verified`、`locked_console_session_recovered`、`locked_console_worker_ready` 和 `service_desktop_transition`，并确认原 Host PID 没有改变。如果生产环境拒绝附加，保存 `locked_console_recovery_failed` 的 Win32 错误码以及当前控制台、原 WTS 会话和 Broker 版本。
+5. 验证密码错误和未授权设备不能触发恢复。通过 `& $maintenance --set-locked-console-access --owner-sid $owner disable` 撤销机器授权，再验证旧锁屏租约终止且新连接不能取得锁屏权限。
