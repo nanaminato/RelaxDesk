@@ -154,7 +154,7 @@
                                     <ColumnDefinition Width="140" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,16,0">
-                                    <TextBlock Text="{ui:Loc Host.LocalLanIp}" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Text="{ui:Loc Host.ListenAddress}" Style="{StaticResource FieldLabel}" />
                                     <TextBox x:Name="ip" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">

@@ -29,7 +29,7 @@ if (args is ["--version"]) { Console.WriteLine(BuildIdentity.Display); return; }
 if (args.Length == 0)
 {
     Console.WriteLine("RelaxDesk Host " + BuildIdentity.Display);
-    Console.Write("本机局域网 IP（只监听指定网卡）: "); string localIp = Console.ReadLine()?.Trim() ?? "";
+    Console.Write("监听 IP（0.0.0.0 监听所有 IPv4 接口，:: 监听所有 IPv6 接口）: "); string localIp = Console.ReadLine()?.Trim() ?? "";
     Console.Write("端口 [48200]: "); string localPort = Console.ReadLine()?.Trim() ?? "";
     args = [localIp, string.IsNullOrEmpty(localPort) ? "48200" : localPort, "dxgi"];
 }
@@ -171,8 +171,8 @@ if (args is ["--capture-test"])
     }
     catch (IOException e) { Console.Error.WriteLine($"Capture test failed: {e.Message}"); Environment.ExitCode = 1; return; }
 }
-if (args.Length is < 2 or > 3 || !IPAddress.TryParse(args[0], out var address) || !int.TryParse(args[1], out int port) || port is < 1 or > 65535 || IPAddress.Any.Equals(address) || IPAddress.IPv6Any.Equals(address))
-{ Console.WriteLine("Usage: RelaxDesk.Host [--listen] [--file-root <local directory>] [--display <device name|all>] <specific LAN IP> <port> [backend]"); return; }
+if (args.Length is < 2 or > 3 || !HostListenAddress.TryParse(args[0], out var address) || !int.TryParse(args[1], out int port) || port is < 1 or > 65535)
+{ Console.WriteLine("Usage: RelaxDesk.Host [--listen] [--file-root <local directory>] [--display <device name|all>] <local IP|0.0.0.0|::> <port> [backend]"); return; }
 string backend = args.Length == 3 ? args[2] : "auto";
 if (backend is not ("auto" or "dxgi" or "gdi" or "test-software" or "test-hardware" or "test-deflate" or "test-oversized-udp" or "test-udp-unavailable" or "test-resolution" or "test-idle" or "test-producer-failure" or "test-runtime-fallback" or "test-capture-recovery" or "test-capture-exhausted" or "test-clipboard" or "test-clipboard-failure" or "test-clipboard-rich" or "test-clipboard-rich-failure" or "test-clipboard-files" or "test-displays" or "test-topology" or "test-topology-init-race" or "test-session-unavailable" or "test-session-locked" or "test-session-switched" or "test-session-desktop" or "test-desktop-pause" or "test-desktop-pause-expiry" or "test-admin-lifecycle" or "test-admin-worker-loss" or "test-full-control" or "test-audio" or "test-audio-failure" or "test-video-settings-static")) throw new ArgumentException("Unknown capture backend");
 bool syntheticBackend = backend.StartsWith("test-", StringComparison.Ordinal);
@@ -211,6 +211,8 @@ using var mediaIdentity = new HostMediaIdentity(persistent: !syntheticBackend);
 var cert = mediaIdentity.Certificate;
 bool persistent = shellMode || listenMode || interactiveLaunch;
 var listener = new TcpListener(address, port);
+if (address.Equals(IPAddress.IPv6Any))
+    listener.Server.DualMode = false;
 using var stop = new CancellationTokenSource();
 using var shell = shellMode ? new ShellBridge(stop) : null;
 await using var diagnosticLifetime=HostSessionLog.Lifetime;

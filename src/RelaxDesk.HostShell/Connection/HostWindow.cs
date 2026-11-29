@@ -47,14 +47,17 @@ internal sealed partial class HostWindow:Window
         BuildVersion.Text = BuildIdentity.Display;
         var addresses = Addresses();
         ip.Text = addresses.FirstOrDefault() ?? "127.0.0.1";
-        if (addresses.Length > 1)
+        foreach (string address in addresses.Concat(Socket.OSSupportsIPv6
+            ? [HostListenAddress.AllIPv4,HostListenAddress.AllIPv6]
+            : [HostListenAddress.AllIPv4]))
         {
-            foreach (string address in addresses)
-            {
-                var choice = new Button { Content = address,Padding = new(10, 5, 10, 5),FontSize = 12 };
-                choice.Click += (_, _) => { if (!Host.Running && !RestartPending) ip.Text = address; };
-                addressChoices.Children.Add(choice);
-            }
+            var choice = new Button { Content = address,Padding = new(10, 5, 10, 5),FontSize = 12 };
+            if (address == HostListenAddress.AllIPv4)
+                LocalizedText.Bind(choice,"Content","Host.ListenAllIPv4");
+            else if (address == HostListenAddress.AllIPv6)
+                LocalizedText.Bind(choice,"Content","Host.ListenAllIPv6");
+            choice.Click += (_, _) => { if (ip.IsEnabled && !Host.Running && !RestartPending) ip.Text = address; };
+            addressChoices.Children.Add(choice);
         }
 
         ConfigureDisplaySettings();
@@ -206,12 +209,24 @@ internal sealed partial class HostWindow:Window
         requestWindow = null;
         window?.Close();
     }
-    static string[] Addresses()=>NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback).OrderByDescending(n=>n.GetIPProperties().GatewayAddresses.Count>0).SelectMany(n=>n.GetIPProperties().UnicastAddresses).Where(a=>a.Address.AddressFamily==AddressFamily.InterNetwork).Select(a=>a.Address.ToString()).Distinct().ToArray();
+    static string[] Addresses()=>NetworkInterface.GetAllNetworkInterfaces()
+        .Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback)
+        .OrderByDescending(n=>n.GetIPProperties().GatewayAddresses.Count>0)
+        .SelectMany(n=>n.GetIPProperties().UnicastAddresses.Select(a=>a.Address))
+        .Where(a=>a.AddressFamily==AddressFamily.InterNetwork||Socket.OSSupportsIPv6&&a.AddressFamily==AddressFamily.InterNetworkV6)
+        .OrderBy(a=>a.AddressFamily!=AddressFamily.InterNetwork).ThenBy(a=>a.IsIPv6LinkLocal)
+        .Select(a=>a.ToString()).Distinct().ToArray();
     internal bool RequestVisible => requestWindow?.IsVisible == true;
     internal string Status=>state.Text;
     internal string? DesktopStatusNotice=>detail.Text==desktopNotice?desktopNotice:null;
     internal bool AdminDeploymentNoticeVisible=>detail.Text==AdminDeploymentNotice;
-    string ListeningDetail => desktopNotice ?? (adminDeploymentUnavailable ? AdminDeploymentNotice : adminStartupNotice ?? Strings.Format("Ui.HostWindow.Text052",ip.Text,port.Text));
+    string ListeningDetail => desktopNotice ?? (adminDeploymentUnavailable ? AdminDeploymentNotice : adminStartupNotice ??
+        (ip.Text.Trim() switch
+        {
+            HostListenAddress.AllIPv4 => Strings.Format("Host.AllIPv4ListeningDetail",port.Text),
+            HostListenAddress.AllIPv6 => Strings.Format("Host.AllIPv6ListeningDetail",port.Text),
+            var address => Strings.Format("Ui.HostWindow.Text052",address.Contains(':') ? $"[{address}]" : address,port.Text)
+        }));
     internal async Task StartSharing(string? address=null,int? number=null,string backend="dxgi",bool recovering=false)
     {
         if(ServiceSetupBusy || savingLogin || checkingInputDeployment || Host.Running)return;

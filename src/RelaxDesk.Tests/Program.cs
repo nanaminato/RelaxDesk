@@ -11,6 +11,7 @@ if (args is ["--clipboard-recovery-tls"])
     return;
 }
 if (args is ["--worker-restart"]) { Console.WriteLine($"PASS {WorkerRestartChecks.Run()} worker restart checks"); return; }
+if (args is ["--host-listen"]) { await HostListenChecks.Run(); return; }
 int count = await SessionAdmissionChecks.Run();
 Console.WriteLine($"PASS {count} session admission checks");
 void Check(bool result) { if (!result) throw new Exception($"Test {count + 1} failed"); count++; }

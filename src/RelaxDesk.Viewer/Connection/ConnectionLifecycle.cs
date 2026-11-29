@@ -35,7 +35,9 @@ public sealed partial class ViewerWindow
     {
         if (connectionRun is not null) return;
         ClearConnectionError();
-        if (!IPAddress.TryParse(host.Text.Trim(), out var address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) || !int.TryParse(port.Text, out int number) || number is < 1 or > 65535)
+        if (!IPAddress.TryParse(host.Text.Trim(), out var address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ||
+            address.IsIPv4MappedToIPv6 && address.MapToIPv4().Equals(IPAddress.Any) ||
+            !int.TryParse(port.Text, out int number) || number is < 1 or > 65535)
         { LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text461"); ShowConnectionError(new FormatException("Invalid endpoint"), "configuration"); return; }
         var target = new ConnectionTarget(address.ToString(), number, pinnedConnection.IsChecked == true, fingerprint.Text, token.Password, RequestedFeatures(), fullScreen || startFullScreen.IsChecked == true,DisplayProtocol.TopologyVersion,networkMode.SelectedIndex switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto }, fullControl);
         if (!App.VerificationMode || !IPAddress.IsLoopback(address) || loginName.Text.Length != 0)
