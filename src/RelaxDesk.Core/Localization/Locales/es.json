@@ -444,6 +444,8 @@
     "Host.LockedAccess.On": "Un dispositivo de confianza puede desbloquear Windows de forma remota.",
     "Host.LockedAccess.Off": "Acceso a la pantalla de bloqueo revocado.",
     "Host.LockedAccess.Applying": "Actualizando el acceso a la pantalla de bloqueo…",
+    "Host.LockedAccess.Password": "Permitir acceso desatendido con la contraseña de RelaxDesk",
+    "Host.ConsoleOccupied": "Otra cuenta de Windows usa la consola. No se pudo restaurar la sesión original.",
     "Host.LockedAccess.Failed": "No se pudo actualizar el acceso. Compruebe el servicio del sistema.",
     "Host.ConsoleAttachUnsupported": "Windows no admite conectar esta sesión desconectada a la consola.",
     "Ui.SessionStatistics.Text423": "Estadísticas no disponibles",

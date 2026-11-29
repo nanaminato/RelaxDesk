@@ -210,13 +210,35 @@ public sealed class SessionBrokerServer
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         var token = deadline.Token;
         var profile = await Wire.Read(pipe, token, 2048);
-        if (profile.DeviceKey is not { Length: > 0 and <= 160 } key || !ServiceFilePolicy.ValidFingerprint(profile.Text) ||
-            profile != new Packet("locked-console-profile-v1", DeviceKey: key, Text: profile.Text))
-            throw new InvalidDataException("Invalid locked console device profile");
-        using var publicKey = DeviceIdentity.Import(key);
         string pin = profile.Text!;
         var files = new ServiceFilePolicy(ServiceFilePolicy.MachineRoot);
-        bool Trusted(string fingerprint) => ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, approvedUser, fingerprint, pin);
+        PasswordVerifier? verifiedPassword = null;
+        try
+        {
+            if (profile.DeviceKey is not { Length: > 0 and <= 160 } || !ServiceFilePolicy.ValidFingerprint(profile.Text) ||
+                profile != new Packet("locked-console-profile-v1", DeviceKey: profile.DeviceKey, Text: profile.Text, Origin: profile.Origin, Data: profile.Data) ||
+                (profile.Origin is null) != (profile.Data is null))
+                throw new InvalidDataException("Invalid locked console device profile");
+            if (profile.Data is not null)
+            {
+                verifiedPassword = ServiceDeploymentTrust.ReadLockedConsolePassword(files, approvedUser, pin);
+                if (verifiedPassword?.Verify(profile.Origin, profile.Data) != true)
+                    throw new System.Security.SecurityException("Locked console password rejected by machine policy");
+            }
+        }
+        finally
+        {
+            if (profile.Data is not null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(profile.Data);
+        }
+        string key = profile.DeviceKey!;
+        using var publicKey = DeviceIdentity.Import(key);
+        bool Trusted(string fingerprint)
+        {
+            if (verifiedPassword is null)
+                return ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, approvedUser, fingerprint, pin);
+            var current = ServiceDeploymentTrust.ReadLockedConsolePassword(files, approvedUser, pin);
+            return current is not null && ServiceDeploymentTrust.SameVerifier(verifiedPassword, current);
+        }
         if (!Trusted(DeviceIdentity.Fingerprint(publicKey)))
             throw new System.Security.SecurityException("Locked console device is not machine-authorized");
         var challenge = new LockedConsoleChallenge(requester.Identity, key, pin, TimeProvider.System);
@@ -239,6 +261,8 @@ public sealed class SessionBrokerServer
                 diagnostic($"locked_console_recovery_failed session={requester.Identity.SessionId} type={error.GetType().Name} hresult=0x{error.HResult:X8} win32={win32}");
                 if (win32 == LockedConsoleRecovery.ConsoleReconnectUnsupported)
                     await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleUnsupported), token);
+                else if (error is LockedConsoleOccupiedException)
+                    await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleOccupied), token);
                 throw;
             }
         }

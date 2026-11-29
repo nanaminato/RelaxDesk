@@ -194,7 +194,16 @@ internal static class ServiceSetupSmoke
         Check(ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, device, tlsPin));
         Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, tlsPin, device));
         Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, parentReader.Value, device, tlsPin));
+        var unattended = RelaxDesk.Core.PasswordVerifier.Create("locked-fixture", "test-password");
+        setup.SetLockedConsoleAccess(own, true, tlsPin: tlsPin, password: unattended);
+        var machineVerifier = ServiceDeploymentTrust.ReadLockedConsolePassword(files, own, tlsPin);
+        Check(machineVerifier is not null && ServiceDeploymentTrust.SameVerifier(machineVerifier, unattended));
+        Check(machineVerifier?.Verify("locked-fixture", "test-password"u8.ToArray()) == true);
+        Check(machineVerifier?.Verify("locked-fixture", "wrong-password"u8.ToArray()) == false);
+        Check(ServiceDeploymentTrust.ReadLockedConsolePassword(files, own, device) is null);
+        Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, device, tlsPin));
         setup.SetLockedConsoleAccess(own, false);
+        Check(ServiceDeploymentTrust.ReadLockedConsolePassword(files, own, tlsPin) is null);
         Check(!ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(files, own));
         Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, device, tlsPin));
         setup.SetLockedConsoleAccess(own, true);

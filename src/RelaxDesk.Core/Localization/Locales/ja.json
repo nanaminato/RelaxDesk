@@ -444,6 +444,8 @@
     "Host.LockedAccess.On": "信頼済みデバイスから Windows のロックを解除できます。",
     "Host.LockedAccess.Off": "ロック画面へのアクセスを取り消しました。",
     "Host.LockedAccess.Applying": "ロック画面の権限を更新中…",
+    "Host.LockedAccess.Password": "RelaxDesk のパスワードで無人アクセスを許可",
+    "Host.ConsoleOccupied": "別の Windows アカウントがコンソールを使用しているため、元のセッションを復元できません。",
     "Host.LockedAccess.Failed": "権限を更新できませんでした。システムサービスを確認してください。",
     "Host.ConsoleAttachUnsupported": "Windows は切断されたこのセッションのコンソールへの接続をサポートしていません。",
     "Ui.SessionStatistics.Text423": "統計を利用できません",

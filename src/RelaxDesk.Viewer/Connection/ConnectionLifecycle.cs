@@ -96,6 +96,7 @@ public sealed partial class ViewerWindow
                         HostAdmissionException { Reason: "admission-stale-v5" } => Strings.Get("Admission.Stale"),
                         HostAdmissionException { Reason: "admission-desktop-unavailable-v5" } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
                         HostAdmissionException { Reason: FullControlProtocol.LockedConsoleUnsupported } => Strings.Get("Host.ConsoleAttachUnsupported"),
+                        HostAdmissionException { Reason: FullControlProtocol.LockedConsoleOccupied } => Strings.Get("Host.ConsoleOccupied"),
                         HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Admission.Cancelled"),
                         RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Admission.Replaced"),
                         HostConsentRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text028"),

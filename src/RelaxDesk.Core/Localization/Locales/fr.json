@@ -444,6 +444,8 @@
     "Host.LockedAccess.On": "Un appareil de confiance peut déverrouiller Windows à distance.",
     "Host.LockedAccess.Off": "Accès à l’écran verrouillé révoqué.",
     "Host.LockedAccess.Applying": "Mise à jour de l’accès à l’écran verrouillé…",
+    "Host.LockedAccess.Password": "Autoriser l’accès sans surveillance avec le mot de passe RelaxDesk",
+    "Host.ConsoleOccupied": "Un autre compte Windows utilise la console. La session d’origine n’a pas pu être restaurée.",
     "Host.LockedAccess.Failed": "Impossible de mettre à jour l’accès. Vérifiez le service système.",
     "Host.ConsoleAttachUnsupported": "Windows ne prend pas en charge le rattachement de cette session déconnectée à la console.",
     "Ui.SessionStatistics.Text423": "Statistiques indisponibles",

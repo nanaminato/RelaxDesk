@@ -444,6 +444,8 @@
     "Host.LockedAccess.On": "已授权一台受信任设备远程解锁 Windows。",
     "Host.LockedAccess.Off": "已撤销锁屏授权。",
     "Host.LockedAccess.Applying": "正在更新锁屏授权…",
+    "Host.LockedAccess.Password": "允许凭 RelaxDesk 用户名和密码进行无人值守锁屏访问",
+    "Host.ConsoleOccupied": "另一个 Windows 账户正在使用控制台，无法恢复原会话。",
     "Host.LockedAccess.Failed": "无法更新锁屏授权。请检查系统服务状态。",
     "Host.ConsoleAttachUnsupported": "Windows 不支持将此已断开的会话附加到控制台。",
     "Ui.SessionStatistics.Text423": "统计暂不可用",

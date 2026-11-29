@@ -13,9 +13,9 @@ public static class AdminInputLauncher
         => StartService(grant, _ => Task.FromResult(display), null, cancellation);
 
     public static Task<AdminInputConnection> StartLockedConsole(Guid grant, Func<CancellationToken, Task<string>> selectDisplay,
-        string deviceKey, string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken cancellation)
+        string deviceKey, string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken cancellation, string? userName = null, byte[]? password = null)
         => StartService(grant, selectDisplay, (choose, token) => SessionAgentClient.ConnectLockedConsoleInput(
-            grant, deviceKey, tlsFingerprint, prove, choose, token), cancellation);
+            grant, deviceKey, tlsFingerprint, prove, choose, token, userName, password), cancellation);
 
     static async Task<AdminInputConnection> StartService(Guid grant, Func<CancellationToken, Task<string>> selectDisplay,
         Func<Func<CancellationToken, Task<string>>, CancellationToken, Task<SessionAgentClient>>? connectLockedConsole, CancellationToken cancellation)

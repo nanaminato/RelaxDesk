@@ -40,6 +40,8 @@ internal sealed partial class HostWindow
         serviceSettings.LockedAccessDevice.SelectionChanged += (_, _) => UpdateLockedAccessControls();
         serviceSettings.EnableLockedAccess.Click += async (_, _) => await ChangeLockedAccess(true);
         serviceSettings.DisableLockedAccess.Click += async (_, _) => await ChangeLockedAccess(false);
+        serviceSettings.PasswordLockedAccess.Click += async (_, _) =>
+            await ChangeLockedAccess(serviceSettings.PasswordLockedAccess.IsChecked == true, password: true);
         Loaded+=async(_,_)=>await InspectServiceInstallation();
         Closed+=(_,_)=>serviceSetupClosed=true;
     }
@@ -80,31 +82,37 @@ internal sealed partial class HostWindow
     {
         var device = serviceSettings.LockedAccessDevice.SelectedItem as string;
         bool available = !lockedAccessBusy && !ServiceSetupBusy && !serviceStatusUnavailable && !closing;
-        serviceSettings.LockedAccessDevice.IsEnabled = available && trusted.Length > 0;
-        serviceSettings.EnableLockedAccess.IsEnabled = available &&
+        bool canAuthorize = available &&
             serviceSnapshot is { Installed: true, PendingDelete: false, WorkerDeployment: AdminWorkerDeployment.Verified } &&
-            device is not null && trusted.Contains(device) && DeviceTrustStore.IsFingerprint(loginFingerprint.Text);
+            DeviceTrustStore.IsFingerprint(loginFingerprint.Text);
+        serviceSettings.PasswordLockedAccess.IsChecked = serviceSnapshot?.LockedConsolePasswordEnabled == true;
+        serviceSettings.PasswordLockedAccess.IsEnabled = canAuthorize ||
+            available && serviceSnapshot?.LockedConsolePasswordEnabled == true;
+        serviceSettings.LockedAccessDevice.IsEnabled = available && trusted.Length > 0;
+        serviceSettings.EnableLockedAccess.IsEnabled = canAuthorize && device is not null && trusted.Contains(device);
         serviceSettings.DisableLockedAccess.IsEnabled = available && serviceSnapshot is { LockedConsoleEnabled: true };
         LocalizedText.Bind(serviceSettings.LockedAccessStatus, "Text",
             lockedAccessBusy ? "Host.LockedAccess.Applying" :
+            serviceSnapshot?.LockedConsolePasswordEnabled == true ? "Host.LockedAccess.Password" :
             serviceSnapshot is { LockedConsoleEnabled: true, LockedConsoleDevice: { } authorized } && trusted.Contains(authorized)
                 ? "Host.LockedAccess.On" : "Host.LockedAccess.Setup");
     }
 
-    async Task ChangeLockedAccess(bool enable)
+    async Task ChangeLockedAccess(bool enable, bool password = false)
     {
-        if (!(enable ? serviceSettings.EnableLockedAccess : serviceSettings.DisableLockedAccess).IsEnabled) return;
-        string? device = enable ? serviceSettings.LockedAccessDevice.SelectedItem as string : null;
+        if (!(password ? serviceSettings.PasswordLockedAccess : (System.Windows.Controls.Primitives.ButtonBase)
+            (enable ? serviceSettings.EnableLockedAccess : serviceSettings.DisableLockedAccess)).IsEnabled) return;
+        string? device = enable && !password ? serviceSettings.LockedAccessDevice.SelectedItem as string : null;
         string? pin = enable ? loginFingerprint.Text : null;
-        if (enable && (device is null || pin is null)) return;
+        if (enable && (!password && device is null || !DeviceTrustStore.IsFingerprint(pin))) return;
         lockedAccessBusy = true;
         ++serviceSetupGeneration;
         UpdateServiceSetupControls();
         try
         {
-            int code = await SetupBackend.SetLockedConsoleAccess(application, device, pin);
+            int code = await SetupBackend.SetLockedConsoleAccess(application, device, pin, password: enable && password);
             LocalizedText.Bind(serviceSetupNotice, "Text", code == 0 ?
-                (enable ? "Host.LockedAccess.On" : "Host.LockedAccess.Off") : "Host.LockedAccess.Failed");
+                (enable ? (password ? "Host.LockedAccess.Password" : "Host.LockedAccess.On") : "Host.LockedAccess.Off") : "Host.LockedAccess.Failed");
         }
         catch (Win32Exception error) when (error.NativeErrorCode == 1223)
         { LocalizedText.Bind(serviceSetupNotice, "Text", "Ui.ServiceSetupUi.Text207"); }
@@ -138,6 +146,13 @@ internal sealed partial class HostWindow
             await ChangeLockedAccess(false);
             checkApplied(null, null);
             check(!serviceSettings.DisableLockedAccess.IsEnabled);
+            SetTrusted([]);
+            check(!serviceSettings.EnableLockedAccess.IsEnabled && serviceSettings.PasswordLockedAccess.IsEnabled);
+            await ChangeLockedAccess(true, password: true);
+            checkApplied(null, pin);
+            check(serviceSettings.PasswordLockedAccess.IsChecked == true);
+            await ChangeLockedAccess(false, password: true);
+            check(serviceSettings.PasswordLockedAccess.IsChecked == false);
         }
         finally
         {

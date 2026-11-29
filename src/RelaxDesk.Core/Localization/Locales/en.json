@@ -444,6 +444,8 @@
     "Host.LockedAccess.On": "A trusted device can remotely unlock Windows.",
     "Host.LockedAccess.Off": "Lock-screen access revoked.",
     "Host.LockedAccess.Applying": "Updating lock-screen access…",
+    "Host.LockedAccess.Password": "Allow unattended access with the RelaxDesk password",
+    "Host.ConsoleOccupied": "Another Windows account is using the console. The original session could not be restored.",
     "Host.LockedAccess.Failed": "Could not update lock-screen access. Check the system service.",
     "Host.ConsoleAttachUnsupported": "Windows does not support attaching this disconnected session to the console.",
     "Ui.SessionStatistics.Text423": "Statistics unavailable",

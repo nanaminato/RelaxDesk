@@ -13,6 +13,7 @@ public static class FullControlProtocol
     public const string LockedConsoleChallenge = "locked-console-challenge-v1";
     public const string LockedConsoleProof = "locked-console-proof-v1";
     public const string LockedConsoleUnsupported = "locked-console-attach-unsupported-v1";
+    public const string LockedConsoleOccupied = "locked-console-occupied-v1";
 
     public static void RequireCurrent(Packet packet, bool lockedConsole = false)
     {

@@ -7,6 +7,8 @@ using RelaxDesk.Core;
 
 namespace RelaxDesk.Session;
 
+internal sealed class LockedConsoleOccupiedException() : SecurityException("Another Windows session owns the active console");
+
 internal static class LockedConsoleRecovery
 {
     [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", SetLastError = true)]
@@ -32,6 +34,8 @@ internal static class LockedConsoleRecovery
         if (sessionOwner != requester.User || requester.SessionId is 0 or uint.MaxValue || console is 0 or uint.MaxValue)
             throw new SecurityException("Locked console recovery session identity is unavailable");
         if (requester.SessionId == console && sourceState == 0) return Action.AlreadyAttached;
+        if (requester.SessionId != console && sourceState == 4 && destinationOccupied == true)
+            throw new LockedConsoleOccupiedException();
         if (requester.SessionId != console && sourceState == 4 && destinationState is 0 or 1 && destinationOccupied == false)
             return Action.Attach;
         throw new SecurityException("Locked console recovery would switch an occupied or unavailable terminal");

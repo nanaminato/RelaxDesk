@@ -60,6 +60,8 @@ WPF 契约使用回环 TCP/TLS、本机测试 Broker、模拟 Windows 会话状�
 
 局域网 Windows 机器复测 `gc41256c` 时，MSTSC 关闭后 Host PID 1172 继续监听 48200。Host 记录显示拓扑不可用和原会话不活动，HostShell 随后以普通断开命令取消控制会话。同时 Broker 的锁屏授权关闭，Administrator 的 RDP 会话处于断开状态，活动控制台属于另一账户。修复后 HostShell 将同一会话的 Windows 断开原因传给 Host，回环 TLS 测试确认 Viewer 可以区分该通知与通用断开。真实恢复仍需原会话获得控制台并通过锁屏授权。
 
+在同一机器复测 `g1b51a26` 时，17:08:47（服务器当地时间）Host 正确记录 `shell_windows_session_disconnected`。随后五次重连均记录 `locked_console_device_verified`，紧接着 Broker 在恢复会话 4 时抛出 SecurityException。SSH 检查时会话 4 属于已断开的 Administrator，活动控制台由另一账户持有，Host PID 24584 仍在监听。该证据定位到 Broker 会话恢复阶段，早于锁屏采集。
+
 解锁功能需要先验证两项独立条件。原授权账户必须有可用的交互会话和显示输出，且 Windows 必须公开该会话的真实登录或锁屏桌面。当前 Broker 只为活动会话签发 Worker 租约，现有安全桌面 Worker 只接受符合条件的 UAC 提示。把断开的会话标为活动或把所有 Winlogon 桌面视为 UAC，会破坏这些授权边界。
 
 下一项实机检查应在云平台提供的控制台或本地 Server VM 上进行。保持原 Windows 账户，记录物理控制台会话 ID、用户会话 ID 和输出枚举，分别检查 RDP 断开后原会话是否可由 Windows 附加、锁定的控制台是否仍有可采集输出。本文复测中的控制台会话为 1，Administrator 的 RDP 会话为 2。若平台只能提供断开的 RDP 会话，应单独验证一个有显示输出的控制台方案。Windows 的 [WTSConnectSessionW](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsconnectsessionw) 需要现有目标会话和权限。DXGI [允许拒绝断开的会话](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutput1-duplicateoutput)。

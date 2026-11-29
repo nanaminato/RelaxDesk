@@ -35,10 +35,10 @@ internal static class ServiceSetupVerification
         {Runs++;Last=plan;if(RunError is {} error)throw error;int result=Pending is {} pending?await pending.Task:Code;if(result==0)Current=new(!plan.Uninstall,4,plan.Automatic==true?2u:3u,false);return result;}
         public Task<MachineServiceStatus> Inspect()=>Query?.Invoke()??Task.FromResult(Current);
         public Task<SessionAgentClient> Connect(CancellationToken ct){Connections++;return Connector?.Invoke(ct)??Task.FromException<SessionAgentClient>(new IOException("Fixture connection unavailable"));}
-        public Task<int> SetLockedConsoleAccess(string host, string? device, string? pin)
+        public Task<int> SetLockedConsoleAccess(string host, string? device, string? pin, bool password = false)
         {
             LockedAccess = (device, pin);
-            Current = Current with { LockedConsoleEnabled = device is not null, LockedConsoleDevice = device };
+            Current = Current with { LockedConsoleEnabled = device is not null || password, LockedConsoleDevice = device, LockedConsolePasswordEnabled = password };
             return Task.FromResult(0);
         }
     }

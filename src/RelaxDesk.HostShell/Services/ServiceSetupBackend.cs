@@ -24,7 +24,7 @@ internal interface IServiceSetupBackend
     Task<int> Run(ServiceSetupPlan plan);
     Task<MachineServiceStatus> Inspect();
     Task<SessionAgentClient> Connect(CancellationToken ct);
-    Task<int> SetLockedConsoleAccess(string host, string? device, string? pin) => throw new NotSupportedException();
+    Task<int> SetLockedConsoleAccess(string host, string? device, string? pin, bool password = false) => throw new NotSupportedException();
 }
 
 internal sealed class ServiceSetupBackend : IServiceSetupBackend
@@ -46,17 +46,18 @@ internal sealed class ServiceSetupBackend : IServiceSetupBackend
         // UAC can be cancelled by the operator before it starts.
         await child.WaitForExitAsync();return child.ExitCode;
     }
-    public async Task<int> SetLockedConsoleAccess(string host, string? device, string? pin)
+    public async Task<int> SetLockedConsoleAccess(string host, string? device, string? pin, bool password = false)
     {
         var plan = await Prepare(host, false, null);
         var info = new ProcessStartInfo(plan.Helper) { UseShellExecute = true, Verb = "runas", WorkingDirectory = plan.Package, WindowStyle = ProcessWindowStyle.Hidden };
-        foreach (string argument in new[] { "--set-locked-console-access", "--owner-sid", plan.Owner, device is null ? "disable" : "enable" })
+        foreach (string argument in new[] { "--set-locked-console-access", "--owner-sid", plan.Owner, password ? "enable-password" : device is null ? "disable" : "enable" })
             info.ArgumentList.Add(argument);
         if (device is not null)
         {
             info.ArgumentList.Add("--device"); info.ArgumentList.Add(device);
-            info.ArgumentList.Add("--tls-pin"); info.ArgumentList.Add(pin ?? throw new ArgumentNullException(nameof(pin)));
         }
+        if (device is not null || password)
+        { info.ArgumentList.Add("--tls-pin"); info.ArgumentList.Add(pin ?? throw new ArgumentNullException(nameof(pin))); }
         using var child = await OnSta(() => Process.Start(info) ?? throw new IOException("Service setup process did not start"));
         await child.WaitForExitAsync();
         return child.ExitCode;

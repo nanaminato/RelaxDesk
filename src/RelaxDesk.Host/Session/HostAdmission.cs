@@ -144,10 +144,10 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         finally
         {
             passwordWork.Release();
-            if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
         }
         if (!correct)
         {
+            if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
             limits.PasswordFailed(ipFailure);
             limits.PasswordFailed(deviceFailure);
             await Status(tls, FullControlProtocol.PasswordRejected, handshake);
@@ -155,6 +155,8 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         }
         limits.ClearPasswordFailures(deviceFailure);
         handshake.ThrowIfCancellationRequested();
+        var loginSecret = hello.Data;
+        var loginUser = hello.Text;
         hello = hello with { Data = null, Text = null, DeviceKey = null };
 
         if (Volatile.Read(ref inputCleanupFailed) != 0)
@@ -207,15 +209,28 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             {
                 var snapshot = WindowsSessionAccess.Read();
                 (AdminInputConnection Worker, WindowsDisplaySelection Display)? locked = null;
-                if (!replacing && snapshot.Locked == true && (snapshot.ConnectionState == 4 || snapshot.IsActiveLockedConsole) &&
-                    Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") == "1" &&
-                    await Known(device) && scope.BindTrustedDevice(device))
+                bool passwordAccess = false;
+                bool serviceInputEnabled = Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") == "1";
+                if (!replacing && serviceInputEnabled)
+                {
+                    using var identityToken = WindowsIdentity.GetCurrent();
+                    try
+                    {
+                        passwordAccess = identityToken.User is { } owner &&
+                            ServiceDeploymentTrust.AllowsPasswordLockedConsole(owner.Value, identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256), password);
+                    }
+                    catch (Exception error) when (Expected(error) || error is System.Security.SecurityException or UnauthorizedAccessException)
+                    { HostSessionLog.Write($"locked_console_policy_unavailable type={error.GetType().Name}"); }
+                }
+                if (!replacing && serviceInputEnabled && snapshot.Locked == true &&
+                    (snapshot.ConnectionState == 4 || snapshot.IsActiveLockedConsole) &&
+                    (passwordAccess || await Known(device)) && scope.BindTrustedDevice(device))
                 {
                     using var launch = CancellationTokenSource.CreateLinkedTokenSource(decision.Token, lifetime.Token);
-                    try { locked = await StartLockedConsole(tls, key, launch.Token); }
-                    catch (HostAdmissionException error) when (error.Reason == FullControlProtocol.LockedConsoleUnsupported)
+                    try { locked = await StartLockedConsole(tls, key, launch.Token, passwordAccess ? loginUser : null, passwordAccess ? loginSecret : null); }
+                    catch (HostAdmissionException error) when (error.Reason is FullControlProtocol.LockedConsoleUnsupported or FullControlProtocol.LockedConsoleOccupied)
                     {
-                        ShellBridge.Emit("desktop-unavailable", desktopReason: "console-attach-unsupported");
+                        ShellBridge.Emit("desktop-unavailable", desktopReason: error.Reason);
                         await Status(tls, error.Reason, lifetime.Token);
                         return;
                     }
@@ -226,10 +241,11 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                         return;
                     }
                 }
+                if (loginSecret is not null) CryptographicOperations.ZeroMemory(loginSecret);
                 await using var lockedWorker = locked?.Worker;
                 if (locked is { } authorized)
                 {
-                    if (!await Known(device)) { await Status(tls, "denied-v2", lifetime.Token); return; }
+                    if (!passwordAccess && !await Known(device)) { await Status(tls, "denied-v2", lifetime.Token); return; }
                     ShellBridge.Emit("locked-console-approved", sessionId: scope.Id);
                     await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, null,
                         scope, lifetime.Token, null, display, attachments, lease, sessions, lockedWorker: authorized.Worker,
@@ -239,8 +255,9 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                 if (!await CheckDesktop(tls, decision.Token)) return;
                 // The shell remains responsible for the first approval. A
                 // replacement may only use current trust and must never prompt.
-                var approval = await HostConnection.RequestConsent(socket, scope, features, false, device,
-                    lifetime.Token, passwordLogin: true, reconnectOnly: replacing || hello.ReconnectOnly);
+                var approval = passwordAccess && scope.BindTrustedDevice(device) ? "APPROVE" :
+                    await HostConnection.RequestConsent(socket, scope, features, false, device,
+                        lifetime.Token, passwordLogin: true, reconnectOnly: replacing || hello.ReconnectOnly);
                 if (approval != "APPROVE")
                 {
                     ShellBridge.Emit("denied", sessionId: scope.Id);
@@ -299,7 +316,8 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         return false;
     }
 
-    async Task<(AdminInputConnection Worker, WindowsDisplaySelection Display)?> StartLockedConsole(SslStream tls, string deviceKey, CancellationToken ct)
+    async Task<(AdminInputConnection Worker, WindowsDisplaySelection Display)?> StartLockedConsole(SslStream tls, string deviceKey, CancellationToken ct,
+        string? loginUser, byte[]? loginSecret)
     {
         try
         {
@@ -337,7 +355,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     proof != new Packet(FullControlProtocol.LockedConsoleProof, Data: signature))
                     throw new AuthenticationException("Invalid locked console proof");
                 return signature;
-            }, ct);
+            }, ct, loginUser, loginSecret);
             try
             {
                 if (selection is null && worker.Desktop?.ConsoleTopology is { } topology)

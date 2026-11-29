@@ -23,7 +23,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
         Interlocked.Exchange(ref secureAttentionPending, 1);
     }
     public static async Task<SessionAgentClient> ConnectLockedConsoleInput(Guid grant, string deviceKey, string tlsFingerprint,
-        Func<byte[], CancellationToken, Task<byte[]>> prove, Func<CancellationToken, Task<string>> selectDisplay, CancellationToken ct)
+        Func<byte[], CancellationToken, Task<byte[]>> prove, Func<CancellationToken, Task<string>> selectDisplay, CancellationToken ct, string? userName = null, byte[]? password = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(16));
@@ -32,18 +32,18 @@ public sealed class SessionAgentClient:IAsyncDisposable
         try
         {
             string nonce = grant.ToString("N");
-            await ProveLockedConsoleDevice(pipe, nonce, deviceKey, tlsFingerprint, prove, token);
+            await ProveLockedConsoleDevice(pipe, nonce, deviceKey, tlsFingerprint, prove, token, userName, password);
             return await RequestInput(pipe, nonce, await selectDisplay(token), token, lockedConsole: true);
         }
         catch { pipe.Dispose(); throw; }
     }
 
     static async Task ProveLockedConsoleDevice(NamedPipeClientStream pipe, string registrationNonce, string deviceKey,
-        string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken token)
+        string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken token, string? userName, byte[]? password)
     {
         LocalAgentPipe.AuthenticateServer(pipe);
         await SessionAgentProtocol.Write(pipe, new("locked-console-prove", registrationNonce), token);
-        await Wire.Write(pipe, new("locked-console-profile-v1", Text: tlsFingerprint, DeviceKey: deviceKey), token);
+        await Wire.Write(pipe, new("locked-console-profile-v1", Text: tlsFingerprint, DeviceKey: deviceKey, Origin: userName, Data: password), token);
         var challenge = await Wire.Read(pipe, token, 2048);
         if (challenge.Data is not { Length: 32 } nonce || challenge != new Packet(FullControlProtocol.LockedConsoleChallenge, Data: nonce))
             throw new InvalidDataException("Invalid broker locked console challenge");
@@ -53,6 +53,8 @@ public sealed class SessionAgentClient:IAsyncDisposable
         var result = await Wire.Read(pipe, token, 2048);
         if (result == new Packet(FullControlProtocol.LockedConsoleUnsupported))
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
+        if (result == new Packet(FullControlProtocol.LockedConsoleOccupied))
+            throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
         if (result != new Packet("locked-console-device-verified-v1"))
             throw new IOException("Broker rejected locked console device");
     }
