@@ -9,6 +9,7 @@ using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 
 [assembly:InternalsVisibleTo("RelaxDesk.Smoke")]
+[assembly:InternalsVisibleTo("RelaxDesk.Host")]
 namespace RelaxDesk.Session;
 
 internal sealed record ServiceFileEntry(string Path,string Sha256,long Bytes);

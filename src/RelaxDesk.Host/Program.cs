@@ -19,6 +19,12 @@ string? selectedFileRoot = null,selectedDisplay=null;
 while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--display")
 {if(option=="--file-root")selectedFileRoot=Path.GetFullPath(value);else selectedDisplay=value;args=remaining;}
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
+if (args is ["--locked-console-transport-contract"])
+{
+    try { await LockedConsoleTransportContract.Run(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if (args is ["--diagnose-session"])
 {
     var snapshot = WindowsSessionAccess.Read();

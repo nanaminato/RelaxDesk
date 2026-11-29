@@ -68,6 +68,8 @@ try {
     }
     Run-App $smokeDll $hostDll --session-access
     if ($LASTEXITCODE) { throw "Session access checks failed" }
+    Run-App $hostDll --locked-console-transport-contract
+    if ($LASTEXITCODE) { throw 'Locked console Host transport contract failed' }
     $adminDiagnosticOutput = Run-App $hostDll --admin-input-diagnose
     $adminDiagnosticExit = $LASTEXITCODE
     if ($adminDiagnosticExit -notin @(0, 2)) { throw 'Administrator input diagnostic failed' }

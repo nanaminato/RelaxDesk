@@ -27,7 +27,8 @@ internal static class VideoHostSession
     }
     public static async Task Run(TcpListener listener, TcpClient controlSocket, SslStream control, HostMediaIdentity identity,
         Packet hello, string backend, CancellationToken stop, string[]? grantedFeatures = null, string? selectedFileRoot = null, FileTransferResumeStore? fileResumes=null,string? selectedDisplay=null,AdminInputConnection? elevated=null,string? shellSessionId=null, AttachmentRouter? attachments=null,
-        SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null, string? credential=null)
+        SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null, string? credential=null,
+        WindowsDisplaySelection? testDisplay=null)
     {
         var certificate = identity.Certificate;
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
@@ -35,6 +36,7 @@ internal static class VideoHostSession
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         if (synthetic && !IPAddress.IsLoopback(((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address))
             throw new AuthenticationException("Synthetic video testing is loopback-only");
+        if (testDisplay is not null && !synthetic) throw new InvalidOperationException("Fixture display requires synthetic capture");
         var originalDesktop = synthetic ? null : WindowsSessionAccess.Read();
         bool lockedConsole = elevated?.LockedConsole == true;
         void CheckServiceDesktop(WindowsSessionSnapshot snapshot)
@@ -47,19 +49,20 @@ internal static class VideoHostSession
             }
             snapshot.EnsureBrokerLeaseAllowedFrom(originalDesktop!);
         }
-        if (lockedConsole)
+        if (lockedConsole && !synthetic)
         {
             if (originalDesktop is null || originalDesktop.SessionId != originalDesktop.ConsoleSessionId)
                 throw new WindowsSessionUnavailableException("physical-console-session-changed");
             CheckServiceDesktop(originalDesktop);
         }
         else originalDesktop?.EnsureAllowed();
-        var displaySelection=synthetic?null:new WindowsDisplaySelection(selectedDisplay);
+        var displaySelection=synthetic?testDisplay:new WindowsDisplaySelection(selectedDisplay);
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
         DisplayInfo[]? syntheticTopology = backend == "test-oversized-udp"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
-        var displays=new HostDisplaySession(displaySelection,synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology);
+        var displays=new HostDisplaySession(displaySelection,synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology,
+            fixedTopology:testDisplay is not null);
         int displayVersion=displays?.Version??0;
         var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
         var video=hello.VideoVersion==VideoSettingsProtocol.Version?new HostVideoSettings():null;
