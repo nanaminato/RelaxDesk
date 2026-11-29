@@ -12,8 +12,8 @@ namespace RelaxDesk.Session;
 /// </summary>
 public static class WindowsSessionTable
 {
-    const int UserName = 5, DomainName = 7, ConnectState = 8, ClientName = 10, ClientProtocolType = 16,
-        SessionInfoEx = 25, IsRemoteSession = 29;
+    const int UserName = 5, DomainName = 7, ConnectState = 8, ClientName = 10, ClientAddress = 14,
+        ClientProtocolType = 16, SessionInfoEx = 25, IsRemoteSession = 29;
 
     // WTS_SESSION_INFOW: SessionId, then the station name pointer, then state.
     // The 4+8+4 fields are 8-byte aligned on x64 (24-byte stride).
@@ -35,6 +35,24 @@ public static class WindowsSessionTable
 
     /// <summary>Disconnects the session's current RDP client (the account keeps running).</summary>
     public static bool DisconnectSession(uint session) => WTSDisconnectSession(0, session, false);
+
+    /// <summary>
+    /// Address of the session's current RDP client. The RelaxDesk loopback
+    /// client reports 127.0.0.1; an external mstsc reports a real address.
+    /// </summary>
+    public static string? ReadClientAddress(uint session)
+    {
+        nint memory = 0;
+        try
+        {
+            if (!QuerySession(0, session, ClientAddress, out memory, out uint bytes) || memory == 0 || bytes < 8) return null;
+            int family = Marshal.ReadInt32(memory);
+            return family == 2
+                ? $"{Marshal.ReadByte(memory, 4)}.{Marshal.ReadByte(memory, 5)}.{Marshal.ReadByte(memory, 6)}.{Marshal.ReadByte(memory, 7)}"
+                : null;
+        }
+        finally { if (memory != 0) WTSFreeMemory(memory); }
+    }
     [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(nint handle);
 

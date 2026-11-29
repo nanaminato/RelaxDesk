@@ -125,7 +125,14 @@ internal static class SessionRdpAttach
     /// </summary>
     internal static void Maintain()
     {
-        if (Volatile.Read(ref current) is null) return;
+        var held = Volatile.Read(ref current);
+        if (held is null) return;
+        // An external mstsc took the session over; yield instead of fighting.
+        if (!held.Alive)
+        {
+            Release("session_attach_yielded");
+            return;
+        }
         long now = Environment.TickCount64;
         if (now < Interlocked.Read(ref nextPolicyCheck)) return;
         Interlocked.Exchange(ref nextPolicyCheck, now + 10000);

@@ -224,6 +224,38 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                         HostSessionLog.Write($"rdp_attach_admission_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}");
                     }
                 }
+                // An external mstsc owns the session. The Viewer must take it
+                // over: ask the broker to disconnect that client and wait for the
+                // shell's own loopback attach, which then yields to mstsc again
+                // whenever mstsc reconnects.
+                if (!replacing && snapshot.Denial is null && snapshot.SessionId is { } ownedSession &&
+                    WindowsSessionTable.ReadClientAddress(ownedSession) is { Length: > 0 } external &&
+                    external != "127.0.0.1")
+                {
+                    HostSessionLog.Write($"rdp_takeover_admission session={ownedSession} client={external}");
+                    try
+                    {
+                        if (await SessionAgentClient.TakeoverSession(ownedSession, lifetime.Token))
+                        {
+                            long started = Environment.TickCount64;
+                            while (Environment.TickCount64 - started < 20000)
+                            {
+                                var current = WindowsSessionAccess.Read();
+                                if (current.Denial is null)
+                                {
+                                    snapshot = current;
+                                    break;
+                                }
+                                await Task.Delay(300, lifetime.Token);
+                            }
+                            HostSessionLog.Write($"rdp_takeover_result denial={WindowsSessionAccess.Read().Denial}");
+                        }
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        HostSessionLog.Write($"rdp_takeover_failed type={error.GetType().Name}");
+                    }
+                }
                 (AdminInputConnection Worker, WindowsDisplaySelection Display)? locked = null;
                 bool passwordAccess = false;
                 bool serviceInputEnabled = Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") == "1";
