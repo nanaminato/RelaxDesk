@@ -54,6 +54,16 @@ WPF 契约使用回环 TCP/TLS、本机测试 Broker、模拟 Windows 会话状�
 
 ## 后续阶段
 
+### 云服务器实测后的会话恢复条件
+
+2026-11-29 在云服务器复测 `g02a288c`。13:14:31 原网络 Host 开始监听 `0.0.0.0:48200`，13:14:37–38 会话 2 断开并锁定。13:15:40 Viewer 通过 TLS 和身份校验后到达桌面准入，Host 记录 `wts_state=4 locked=True desktop_open_error=5 reason=session-not-active`。13:15:51–52 MSTSC 回到会话 2，协调租约恢复且原 Host PID 仍绑定端口。重连后未观察到新的 Viewer 控制会话。
+
+解锁功能需要先验证两项独立条件。原授权账户必须有可用的交互会话和显示输出，且 Windows 必须公开该会话的真实登录或锁屏桌面。当前 Broker 只为活动会话签发 Worker 租约，现有安全桌面 Worker 只接受符合条件的 UAC 提示。把断开的会话标为活动或把所有 Winlogon 桌面视为 UAC，会破坏这些授权边界。
+
+下一项实机检查应在云平台提供的控制台或本地 Server VM 上进行。保持原 Windows 账户，记录物理控制台会话 ID、用户会话 ID 和输出枚举，分别检查 RDP 断开后原会话是否可由 Windows 附加、锁定的控制台是否仍有可采集输出。本文复测中的控制台会话为 1，Administrator 的 RDP 会话为 2。若平台只能提供断开的 RDP 会话，应单独验证一个有显示输出的控制台方案。Windows 的 [WTSConnectSessionW](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsconnectsessionw) 需要现有目标会话和权限。DXGI [允许拒绝断开的会话](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutput1-duplicateoutput)。
+
+如果平台验证通过，锁屏 Worker 应由明确启用的机器级授权启动，限定为原账户、原会话及已受信任且通过 RelaxDesk 认证的 Viewer。Windows 自身处理解锁凭据。解锁切换回普通桌面时应退出锁屏 Worker、释放旧输入并建立新的显示代次及输入授权。授权和画面测试必须覆盖无输出、锁屏状态不明、原会话注销及其他账户占用控制台的情形。
+
 1. **机器级无人值守。** 需要机器管理员显式配置无人值守授权、存放机器证书与设备信任，并让服务监督独立的受限网络进程。手动共享和便携 Host 继续依赖当前交互用户。验收门槛是注销与冷启动之后，原端口仍接受 TLS，原身份与信任仍有效，且网络进程始终使用受限令牌。
 2. **Windows 会话及安全桌面。** 需要用 WTS 事件关联机器授权、目标会话和显示代次，分别验证锁屏、Winlogon 与 UAC。切换前释放旧输入、终止旧 Worker，使用 Windows 原生登录校验并要求新的输入绑定。当前 Worker 的授权覆盖普通桌面和特定 UAC 条件。登录前、锁屏解锁和注销后 Worker 尚待实现并进行真实设备验证。
 3. **显示与 Headless。** 保留已有 DXGI/WGC/GDI 和显示切换机制。下一步在真实无显示输出和 RDP 输出重新枚举条件下验证捕获及输入暂停，测量恢复时间，再决定是否评估独立可选的 IddCx 驱动及其签名与部署。
