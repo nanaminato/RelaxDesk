@@ -112,6 +112,7 @@ public sealed partial class ViewerWindow
                         RemoteSessionEndedException { Reason: SessionEndReason.InputWorkerUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text037"),
                         RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text035"),
                         RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionDisconnected } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
+                        RemoteSessionEndedException { Reason: SessionEndReason.ExternalRdpTookOver } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
                         RemoteSessionEndedException => Strings.Get("Ui.ConnectionLifecycle.Text029"),
                         System.Security.Authentication.AuthenticationException => Strings.Get("Ui.ConnectionLifecycle.Text296"),
                         InvalidDataException => Strings.Get("Ui.ConnectionLifecycle.Text088"),

@@ -511,7 +511,6 @@
     "Ui.HostDisplaySettings.Text492": "Seleccione el ámbito; pantallas giradas o todas usan captura compatible.",
     "Ui.SessionStatistics.Text499": "Muestra (UTC): {0:yyyy-MM-dd HH:mm:ss}\nConectado (UTC): {1:yyyy-MM-dd HH:mm:ss}\n",
     "Ui.SessionToolbar.Text500": "Rehacer  Ctrl+Y",
-    "Ui.HostWindow.Text503": "Entrada de teclado y ratón no autorizada.",
     "Ui.SessionToolbar.Text504": "Silenciar",
     "Ui.SessionToolbar.Text505": "Volumen {0}%",
     "Ui.ViewerWindow.Text506": "Vista previa finalizada; listo para conectar",

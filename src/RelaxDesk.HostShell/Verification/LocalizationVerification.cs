@@ -22,6 +22,10 @@ internal sealed partial class HostWindow
                 using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 while(!window.DisplayEnumerationFinished)await Task.Delay(20,timeout.Token);
                 const string sessionId = "0123456789abcdef0123456789abcdef";
+                window.Changed(new("native-approval-request", SessionId: sessionId));
+                window.Changed(new("streaming", SessionId: sessionId));
+                Check(window.detail.Text == manager.Get("Ui.HostWindow.Text456"));
+                window.Changed(new("session-ended", SessionId: sessionId));
                 window.Changed(new("approved", SessionId: sessionId));
                 window.Changed(new("streaming", SessionId: sessionId));
                 Check(window.displayedSessionId == sessionId);

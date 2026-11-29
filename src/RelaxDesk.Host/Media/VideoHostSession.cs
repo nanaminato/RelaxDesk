@@ -740,10 +740,17 @@ internal static class VideoHostSession
                 _ => initial with { ConnectionState = 4 }
             };
         }
-        Task sessionWatch=backend is "test-session-unavailable" or "test-session-locked" or "test-session-switched" or "test-session-desktop"
-            ? WindowsSessionAccess.Watch(session.Token, TransitionSnapshot):
+        static WindowsSessionSnapshot ReadWithClientCheck()
+        {
+            var snapshot = WindowsSessionAccess.Read();
+            if (snapshot.SessionId is { } session && session != snapshot.ConsoleSessionId &&
+                WindowsSessionTable.ReadClientAddress(session) is { Length: > 0 } client && client != "127.0.0.1")
+                throw new WindowsSessionUnavailableException("session-taken-over");
+            return snapshot;
+        }
+        Task sessionWatch=backend is "test-session-unavailable" or "test-session-locked" or "test-session-switched" or "test-session-desktop"            ? WindowsSessionAccess.Watch(session.Token, TransitionSnapshot):
             simulatedPause?WindowsSessionAccess.Watch(session.Token, TestDesktop, authorize:desktopPause.Check):
-            synthetic?Task.Delay(Timeout.Infinite,session.Token):WindowsSessionAccess.Watch(session.Token, authorize:
+            synthetic?Task.Delay(Timeout.Infinite,session.Token):WindowsSessionAccess.Watch(session.Token, ReadWithClientCheck, authorize:
                 elevated?.Desktop is null ? desktopPause.CheckOrAutoPause : CheckServiceDesktop);
         Task observedSession=Observe(sessionWatch,"windows-session",failures,session.Token);
         async Task WatchAdmin()
@@ -809,6 +816,7 @@ internal static class VideoHostSession
                     {
                         "session-locked" => SessionEndReason.WindowsLocked,
                         "session-disconnected" => SessionEndReason.WindowsSessionDisconnected,
+                        "session-taken-over" => SessionEndReason.ExternalRdpTookOver,
                         "physical-console-session-changed" => SessionEndReason.WindowsSessionChanged,
                         "input-desktop-unavailable" or "input-desktop-unsupported" or "thread-desktop-unsupported" or
                             "expected-desktop-transition-expired" => SessionEndReason.WindowsDesktopUnavailable,

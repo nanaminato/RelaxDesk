@@ -439,11 +439,9 @@ internal sealed partial class HostWindow:Window
                 desktopNotice = null;
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text355");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text199");CloseRequest();break;
             case "denied":CloseRequest();LocalizedText.Bind(state,"Text","Ui.HostWindow.Text218");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text373");break;
-            case "streaming" when displayedSessionId is not null && displayedSessionId == change.SessionId:
+            case "streaming" when activeInput && displayedSessionId is not null && displayedSessionId == change.SessionId:
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text345");
-                LocalizedText.Bind(detail,"Text",activeInput
-                    ? fullControlRequest ? "Ui.HostWindow.Text411" : "Ui.HostWindow.Text180"
-                    : "Ui.HostWindow.Text503");
+                LocalizedText.Bind(detail,"Text",fullControlRequest ? "Ui.HostWindow.Text411" : "Ui.HostWindow.Text180");
                 break;
             case "color":
                 try
@@ -456,7 +454,7 @@ internal sealed partial class HostWindow:Window
                     if(!info.GetProperty("white_level_known").GetBoolean()) color.Text+=Strings.Get("Ui.HostWindow.Text518");
                 }
                 catch(JsonException){}break;
-            case "session-ended":CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
+            case "session-ended":CloseRequest();displayedSessionId=null;activeInput=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
             case "ended":case "stopped":displayedSessionId=null;activeInput=false;desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);
                 LocalizedText.Bind(detail,"Text","Host.ListenerClosed");
                 if(kind=="ended"&&change.ExitCode==WorkerRestartBudget.DllInitializationFailed)

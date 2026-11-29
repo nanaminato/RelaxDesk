@@ -511,7 +511,6 @@
     "Ui.HostDisplaySettings.Text492": "Choisissez le périmètre ; les écrans tournés ou tous les écrans utilisent la capture compatible.",
     "Ui.SessionStatistics.Text499": "Mesure (UTC) : {0:yyyy-MM-dd HH:mm:ss}\nConnexion (UTC) : {1:yyyy-MM-dd HH:mm:ss}\n",
     "Ui.SessionToolbar.Text500": "Rétablir  Ctrl+Y",
-    "Ui.HostWindow.Text503": "Saisie clavier et souris non autorisée.",
     "Ui.SessionToolbar.Text504": "Muet",
     "Ui.SessionToolbar.Text505": "Volume {0} %",
     "Ui.ViewerWindow.Text506": "Aperçu terminé ; prêt à connecter",

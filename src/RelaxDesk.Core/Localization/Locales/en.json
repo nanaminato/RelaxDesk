@@ -511,7 +511,6 @@
     "Ui.HostDisplaySettings.Text492": "Select sharing scope; rotated/all displays use compatibility capture.",
     "Ui.SessionStatistics.Text499": "Sample time (UTC): {0:yyyy-MM-dd HH:mm:ss}\nConnected (UTC): {1:yyyy-MM-dd HH:mm:ss}\n",
     "Ui.SessionToolbar.Text500": "Redo  Ctrl+Y",
-    "Ui.HostWindow.Text503": "Keyboard and mouse input not authorized.",
     "Ui.SessionToolbar.Text504": "Mute",
     "Ui.SessionToolbar.Text505": "Volume {0}%",
     "Ui.ViewerWindow.Text506": "Preview ended; ready to connect",
