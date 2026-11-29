@@ -111,6 +111,19 @@ public static class LocalAgentPipe
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
+    internal static void RequireOrdinaryImpersonation(string user)
+    {
+        using var identity = WindowsIdentity.GetCurrent(true);
+        if (identity?.User?.Value != user || identity.ImpersonationLevel < TokenImpersonationLevel.Impersonation)
+            throw new SecurityException("Console recovery requester identity mismatch");
+        var token = identity.AccessToken;
+        Check(GetTokenInformation(token, 20, out uint elevated, sizeof(uint), out uint elevationSize));
+        Check(GetTokenInformation(token, 26, out uint uiAccess, sizeof(uint), out uint uiAccessSize));
+        if (elevationSize != sizeof(uint) || uiAccessSize != sizeof(uint) || elevated != 0 || uiAccess != 0 ||
+            CoordinatorIntegrity(token) > 0x2000)
+            throw new SecurityException("Console recovery requires an ordinary coordinator without UIAccess");
+    }
+
     public static void AuthenticateAdminWorker(NamedPipeServerStream pipe, int? expectedPid, string? expectedImage = null, string? elevatedOwner = null, bool systemWorker = false)
     {
         Check(GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint pid));

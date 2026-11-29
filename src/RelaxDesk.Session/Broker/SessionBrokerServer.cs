@@ -195,6 +195,19 @@ public sealed class SessionBrokerServer
             !challenge.TryVerify(requester.Identity, signature, Trusted))
             throw new System.Security.SecurityException("Locked console device proof rejected");
         diagnostic($"locked_console_device_verified session={requester.Identity.SessionId} pid={requester.Identity.ProcessId}");
+        string fingerprint = DeviceIdentity.Fingerprint(publicKey);
+        using (var recovery = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            recovery.CancelAfter(TimeSpan.FromSeconds(6));
+            try { await LockedConsoleRecovery.Recover(pipe, requester, () => Trusted(fingerprint), recovery.Token); }
+            catch (Exception error)
+            {
+                int? win32 = (error as System.ComponentModel.Win32Exception)?.NativeErrorCode;
+                diagnostic($"locked_console_recovery_failed session={requester.Identity.SessionId} type={error.GetType().Name} hresult=0x{error.HResult:X8} win32={win32}");
+                throw;
+            }
+        }
+        diagnostic($"locked_console_session_recovered session={requester.Identity.SessionId}");
         await Wire.Write(pipe, new("locked-console-device-verified-v1"), token);
     }
 }

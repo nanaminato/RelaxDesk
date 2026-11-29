@@ -25,6 +25,29 @@ internal static class SessionBrokerSmoke
     {
         int count=0;void Check(bool condition){if(!condition)throw new IOException($"Broker IPC check {count+1} failed");count++;}
         var requester = new SessionAgentIdentity("S-1-5-21-1-2-3-1001", 2, 10);
+        Check(LockedConsoleRecovery.Decide(requester, requester.User, 2, 0, null, null) ==
+            LockedConsoleRecovery.Action.AlreadyAttached);
+        Check(LockedConsoleRecovery.Decide(requester, requester.User, 1, 4, 1, false) ==
+            LockedConsoleRecovery.Action.Attach);
+        Check(LockedConsoleRecovery.Decide(requester, requester.User, 1, 4, 0, false) ==
+            LockedConsoleRecovery.Action.Attach);
+        foreach (var (owner, console, sourceState, targetState, occupied) in
+            new (string?, uint, int?, int?, bool?)[]
+            {
+                (null, 1, 4, 1, false), ("other", 1, 4, 1, false),
+                (requester.User, 0, 4, 1, false), (requester.User, uint.MaxValue, 4, 1, false),
+                (requester.User, 1, 4, 1, true), (requester.User, 1, 4, 1, null),
+                (requester.User, 1, 4, 4, false), (requester.User, 1, 0, 1, false),
+                (requester.User, 2, 4, null, null)
+            })
+        {
+            try
+            {
+                _ = LockedConsoleRecovery.Decide(requester, owner, console, sourceState, targetState, occupied);
+                throw new IOException("Unsafe console recovery route was accepted");
+            }
+            catch (SecurityException) { Check(true); }
+        }
         using (var device = ECDsa.Create(ECCurve.NamedCurves.nistP256))
         {
             var clock = new ProofClock();
