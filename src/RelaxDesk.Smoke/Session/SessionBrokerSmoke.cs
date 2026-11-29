@@ -26,6 +26,7 @@ internal static class SessionBrokerSmoke
         int count=0;void Check(bool condition){if(!condition)throw new IOException($"Broker IPC check {count+1} failed");count++;}
         await VerifyLockScreenHandoff(Check);
         var requester = new SessionAgentIdentity("S-1-5-21-1-2-3-1001", 2, 10);
+        await VerifyConsoleRecovery(requester, Check);
         Check(LockedConsoleRecovery.Decide(requester, requester.User, 2, 0, null, null) ==
             LockedConsoleRecovery.Action.AlreadyAttached);
         Check(LockedConsoleRecovery.Decide(requester, requester.User, 1, 4, 1, false) ==
@@ -413,6 +414,57 @@ internal static class SessionBrokerSmoke
             if(active is not null)await active.DisposeAsync();if(!child.HasExited)child.Kill(true);await child.WaitForExitAsync();
             if(logs is not null)try{string tail=await logs;if(!passed)Console.Error.WriteLine(tail);}catch(Exception){}
             if(!passed)Console.Error.WriteLine(await child.StandardError.ReadToEndAsync());
+        }
+    }
+
+    static async Task VerifyConsoleRecovery(SessionAgentIdentity requester, Action<bool> check)
+    {
+        foreach (string scenario in new[] { "recover", "already-attached", "occupied", "revoked",
+            "other-console", "other-owner", "cancelled" })
+        {
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            uint? console = scenario == "already-attached" ? requester.SessionId : 1;
+            string owner = requester.User;
+            int state = scenario == "already-attached" ? 0 : 4;
+            int attachments = 0, waits = 0;
+            bool enabled = true;
+            var platform = new LockedConsoleRecovery.Platform(
+                () => console, _ => owner, id => id == requester.SessionId ? state : 1,
+                _ => scenario == "occupied",
+                (source, target) =>
+                {
+                    if (source != requester.SessionId || target != 1) throw new IOException("Unexpected attachment route");
+                    attachments++;
+                    console = null;
+                },
+                _ =>
+                {
+                    waits++;
+                    if (scenario == "revoked") enabled = false;
+                    if (scenario == "cancelled") cancellation.Cancel();
+                    if (scenario == "other-console") console = 3;
+                    if (scenario == "other-owner") owner = "S-1-5-21-1-2-3-1002";
+                    if (scenario is "recover" or "other-owner")
+                    {
+                        console = requester.SessionId;
+                        state = waits >= 2 ? 0 : 2;
+                    }
+                    return Task.CompletedTask;
+                });
+            try
+            {
+                await LockedConsoleRecovery.Recover(requester, platform, () => enabled, () => {}, cancellation.Token);
+                check(scenario == "recover" ? attachments == 1 && waits == 2 :
+                    scenario == "already-attached" && attachments == 0 && waits == 0);
+            }
+            catch (SecurityException) when (scenario is "occupied" or "revoked" or "other-console" or "other-owner")
+            {
+                check(scenario == "occupied" ? attachments == 0 : attachments == 1);
+            }
+            catch (OperationCanceledException) when (scenario == "cancelled")
+            {
+                check(attachments == 1 && waits == 1);
+            }
         }
     }
 

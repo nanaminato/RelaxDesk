@@ -16,7 +16,11 @@ internal static class LockedConsoleRecovery
     [DllImport("wtsapi32.dll", EntryPoint = "WTSConnectSessionW", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool ConnectSession(uint source, uint destination, string password, bool wait);
 
+    static readonly SemaphoreSlim recoveryGate = new(1);
     internal enum Action { AlreadyAttached, Attach }
+
+    internal sealed record Platform(Func<uint?> Console, Func<uint, string?> Owner, Func<uint, int?> State,
+        Func<uint, bool?> Occupied, System.Action<uint, uint> Attach, Func<CancellationToken, Task> Wait);
 
     internal static Action Decide(SessionAgentIdentity requester, string? sessionOwner, uint console, int? sourceState,
         int? destinationState, bool? destinationOccupied)
@@ -32,45 +36,63 @@ internal static class LockedConsoleRecovery
     internal static async Task Recover(NamedPipeServerStream pipe, AuthenticatedAgent peer,
         Func<bool> policyStillEnabled, CancellationToken ct)
     {
-        uint source = peer.Identity.SessionId;
-        uint console = InteractiveSessionLauncher.ActiveConsoleSessionId();
-        Action Inspect() => Decide(peer.Identity, ReadOwner(source), console, ReadState(source),
-            console == source ? null : ReadState(console), console == source ? null : ReadOccupied(console));
-
-        ct.ThrowIfCancellationRequested();
-        if (!policyStillEnabled()) throw new SecurityException("Locked console recovery was revoked");
         peer.EnsureSession(allowDisconnected: true);
         pipe.RunAsClient(() => LocalAgentPipe.RequireOrdinaryImpersonation(peer.Identity.User));
-        if (Inspect() == Action.AlreadyAttached) return;
-
-        // Re-read both session roles at the operating-system boundary. Make the
-        // request under the ordinary coordinator's authenticated token so
-        // Windows applies its own Connect access check to the destination.
-        if (InteractiveSessionLauncher.ActiveConsoleSessionId() != console || Inspect() != Action.Attach ||
-            !policyStillEnabled())
-            throw new SecurityException("Locked console recovery state changed");
-        pipe.RunAsClient(() =>
+        void Attach(uint source, uint console) => pipe.RunAsClient(() =>
         {
+            // Windows applies Connect access using the same ordinary requester.
             LocalAgentPipe.RequireOrdinaryImpersonation(peer.Identity.User);
             ct.ThrowIfCancellationRequested();
             if (!ConnectSession(source, console, string.Empty, wait: false))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         });
-
+        var platform = new Platform(InteractiveSessionLauncher.ReadConsoleSessionId, ReadOwner, ReadState,
+            ReadOccupied, Attach, token => Task.Delay(150, token));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        if (!await recoveryGate.WaitAsync(0, deadline.Token))
+            throw new IOException("Another console recovery is already in progress");
+        try { await Recover(peer.Identity, platform, policyStillEnabled, peer.EnsureAlive, deadline.Token); }
+        finally { recoveryGate.Release(); }
+    }
+
+    internal static async Task Recover(SessionAgentIdentity requester, Platform platform,
+        Func<bool> policyStillEnabled, System.Action checkRequester, CancellationToken ct)
+    {
+        uint source = requester.SessionId;
+        CheckRequest();
+        uint console = platform.Console() ?? throw new IOException("No active physical console session is available");
+        Action Inspect() => Decide(requester, platform.Owner(source), console, platform.State(source),
+            console == source ? null : platform.State(console), console == source ? null : platform.Occupied(console));
+        if (Inspect() == Action.AlreadyAttached) return;
+
+        // Re-read both session roles at the operating-system boundary.
+        CheckRequest();
+        if (platform.Console() != console || Inspect() != Action.Attach)
+            throw new SecurityException("Locked console recovery state changed");
+        CheckRequest();
+        platform.Attach(source, console);
         while (true)
         {
-            deadline.Token.ThrowIfCancellationRequested();
-            if (!policyStillEnabled()) throw new SecurityException("Locked console recovery was revoked");
-            peer.EnsureSession(allowDisconnected: true);
-            if (InteractiveSessionLauncher.ActiveConsoleSessionId() == source && ReadState(source) == 0)
+            CheckRequest();
+            uint? attached = platform.Console();
+            if (attached == source && platform.State(source) == 0)
             {
-                if (ReadOwner(source) != peer.Identity.User)
+                if (platform.Owner(source) != requester.User)
                     throw new SecurityException("Recovered console account changed");
                 return;
             }
-            await Task.Delay(150, deadline.Token);
+            // WTS returns no console ID during the terminal handoff.
+            if (attached is not null && attached != console && attached != source)
+                throw new SecurityException("Another session acquired the console during recovery");
+            await platform.Wait(ct);
+        }
+
+        void CheckRequest()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!policyStillEnabled()) throw new SecurityException("Locked console recovery was revoked");
+            checkRequester();
         }
     }
 

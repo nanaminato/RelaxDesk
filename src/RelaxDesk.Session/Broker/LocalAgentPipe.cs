@@ -278,10 +278,16 @@ public sealed class AuthenticatedAgent(SessionAgentIdentity identity,SafeProcess
 {
     public SessionAgentIdentity Identity=>identity;
     public void EnsureActive() => EnsureSession(allowDisconnected: false);
+    internal void EnsureAlive()
+    {
+        if (LocalAgentPipe.WaitForSingleObject(process,0)!=258)
+            throw new IOException("Agent process unavailable");
+    }
     internal void EnsureSession(bool allowDisconnected)
     {
-        if (LocalAgentPipe.WaitForSingleObject(process,0)!=258 || !LocalAgentPipe.SessionAvailable(identity.SessionId,allowDisconnected))
-            throw new IOException("Agent process/session unavailable");
+        EnsureAlive();
+        if (!LocalAgentPipe.SessionAvailable(identity.SessionId,allowDisconnected))
+            throw new IOException("Agent session unavailable");
     }
     public void Dispose()=>process.Dispose();
 }
