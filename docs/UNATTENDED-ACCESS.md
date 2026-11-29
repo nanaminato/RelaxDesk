@@ -33,6 +33,8 @@
 
 Broker 验证通过后，从 Windows 获取原会话登录账户和当前控制台 ID。仅当原账户匹配且控制台可用、未被占用时，才以普通协调进程的令牌调用 `WTSConnectSessionW`。Windows 控制调用的权限。Broker 在观察到原会话成为活动控制台且仍属于原账户后才返回成功。此路径已有会话选择契约，真实云平台能否完成附加仍待验证。
 
+Broker 还核对请求进程、管道模拟令牌和 WTS 会话令牌的 Windows 登录实例。允许同一次交互登录的 UAC 关联令牌。附加、租约续期和安全注意序列均绑定原登录实例，重新登录所得的同一账户 SID 无法继承旧租约。 [Microsoft TOKEN_STATISTICS 文档](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-token_statistics)
+
 Windows 返回会话子系统忙（7024）时，Broker 在同一有界请求中重新验证授权和会话后最多重试两次。若 Windows 返回不支持将断开会话附加到控制台（7042），Viewer 会收到明确原因，该请求结束。只有附加获准后才进入捕获和输入启动。 [Microsoft Win32 错误码](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--6000-8199-)
 
 原会话附加后，Host 在同一锁屏请求中最多等待三秒，直到可枚举到有可追踪标识的输出，再启动 Worker。用户显式选定单个屏幕时，Host 在开始共享时记录该输出的稳定标识。此次恢复可以接受同一设备的新编号，同名替换或标识有歧义时继续等待。没有记录到原输出则拒绝恢复。媒体沿用同一份显示快照。没有合格输出时连接返回桌面不可用，原监听继续运行。

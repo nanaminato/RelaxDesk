@@ -41,16 +41,16 @@ internal static class LockedConsoleRecovery
         Func<bool> policyStillEnabled, CancellationToken ct)
     {
         peer.EnsureSession(allowDisconnected: true);
-        pipe.RunAsClient(() => LocalAgentPipe.RequireOrdinaryImpersonation(peer.Identity.User));
+        pipe.RunAsClient(() => LocalAgentPipe.RequireOrdinaryImpersonation(peer));
         void Attach(uint source, uint console) => pipe.RunAsClient(() =>
         {
             // Windows applies Connect access using the same ordinary requester.
-            LocalAgentPipe.RequireOrdinaryImpersonation(peer.Identity.User);
+            LocalAgentPipe.RequireOrdinaryImpersonation(peer);
             ct.ThrowIfCancellationRequested();
             if (!ConnectSession(source, console, string.Empty, wait: false))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         });
-        var platform = new Platform(InteractiveSessionLauncher.ReadConsoleSessionId, ReadOwner, ReadState,
+        var platform = new Platform(InteractiveSessionLauncher.ReadConsoleSessionId, _ => ReadMatchingOwner(peer), ReadState,
             ReadOccupied, Attach, token => Task.Delay(150, token));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -109,12 +109,17 @@ internal static class LockedConsoleRecovery
         }
     }
 
-    static string? ReadOwner(uint session)
+    static string? ReadMatchingOwner(AuthenticatedAgent peer)
     {
-        using var token = InteractiveSessionLauncher.QueryInteractiveUserToken(session);
+        if (peer.AuthenticationId is not { } authenticationId) return null;
+        using var token = InteractiveSessionLauncher.QueryInteractiveUserToken(peer.Identity.SessionId);
         using var identity = new WindowsIdentity(token.DangerousGetHandle());
-        return identity.User?.Value;
+        return LocalAgentPipe.MatchesInteractiveLogon(token, authenticationId) ? identity.User?.Value : null;
     }
+
+    internal static bool IsOriginalConsole(AuthenticatedAgent peer) =>
+        InteractiveSessionLauncher.ReadConsoleSessionId() == peer.Identity.SessionId &&
+        ReadMatchingOwner(peer) == peer.Identity.User;
 
     static int? ReadState(uint session)
     {
@@ -139,12 +144,11 @@ internal static class LockedConsoleRecovery
     internal static bool TrySendSecureAttention(NamedPipeServerStream pipe, AuthenticatedAgent peer)
     {
         uint session = peer.Identity.SessionId;
-        if (InteractiveSessionLauncher.ReadConsoleSessionId() != session || ReadOwner(session) != peer.Identity.User ||
-            !IsLocked(session))
+        if (!IsOriginalConsole(peer) || !IsLocked(session))
             return false;
         pipe.RunAsClient(() =>
         {
-            LocalAgentPipe.RequireOrdinaryImpersonation(peer.Identity.User);
+            LocalAgentPipe.RequireOrdinaryImpersonation(peer);
             SendSAS(true);
         });
         return true;

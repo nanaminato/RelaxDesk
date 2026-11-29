@@ -111,17 +111,52 @@ public static class LocalAgentPipe
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    internal static void RequireOrdinaryImpersonation(string user)
+    internal static void RequireOrdinaryImpersonation(AuthenticatedAgent peer)
     {
         using var identity = WindowsIdentity.GetCurrent(true);
-        if (identity?.User?.Value != user || identity.ImpersonationLevel < TokenImpersonationLevel.Impersonation)
+        if (identity?.User?.Value != peer.Identity.User || identity.ImpersonationLevel < TokenImpersonationLevel.Impersonation ||
+            peer.AuthenticationId is not { } authenticationId)
             throw new SecurityException("Console recovery requester identity mismatch");
         var token = identity.AccessToken;
+        if (ReadAuthenticationId(token) != authenticationId)
+            throw new SecurityException("Console recovery requester logon changed");
         Check(GetTokenInformation(token, 20, out uint elevated, sizeof(uint), out uint elevationSize));
         Check(GetTokenInformation(token, 26, out uint uiAccess, sizeof(uint), out uint uiAccessSize));
         if (elevationSize != sizeof(uint) || uiAccessSize != sizeof(uint) || elevated != 0 || uiAccess != 0 ||
             CoordinatorIntegrity(token) > 0x2000)
             throw new SecurityException("Console recovery requires an ordinary coordinator without UIAccess");
+    }
+
+    internal static long ReadAuthenticationId(SafeAccessTokenHandle token)
+    {
+        const int TokenStatistics = 10, AuthenticationOffset = 8;
+        _ = QueryTokenBuffer(token, TokenStatistics, 0, 0, out uint bytes);
+        if (bytes is < 16 or > 1024) throw new SecurityException("Token logon session unavailable");
+        nint data = Marshal.AllocHGlobal((int)bytes);
+        try
+        {
+            Check(QueryTokenBuffer(token, TokenStatistics, data, bytes, out uint written));
+            if (written < 16) throw new SecurityException("Token logon session unavailable");
+            return Marshal.ReadInt64(data, AuthenticationOffset);
+        }
+        finally { Marshal.FreeHGlobal(data); }
+    }
+
+    internal static bool MatchesInteractiveLogon(SafeAccessTokenHandle token, long expected)
+    {
+        if (ReadAuthenticationId(token) == expected) return true;
+        // UAC can represent the same interactive login as a linked pair.
+        const int TokenLinkedToken = 19;
+        nint data = Marshal.AllocHGlobal(IntPtr.Size);
+        try
+        {
+            if (!QueryTokenBuffer(token, TokenLinkedToken, data, (uint)IntPtr.Size, out uint length) ||
+                length != IntPtr.Size)
+                return false;
+            using var linked = new SafeAccessTokenHandle(Marshal.ReadIntPtr(data));
+            return !linked.IsInvalid && ReadAuthenticationId(linked) == expected;
+        }
+        finally { Marshal.FreeHGlobal(data); }
     }
 
     public static void AuthenticateAdminWorker(NamedPipeServerStream pipe, int? expectedPid, string? expectedImage = null, string? elevatedOwner = null, bool systemWorker = false)
@@ -240,9 +275,18 @@ public static class LocalAgentPipe
                 if(process.IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error());
                 Check(ProcessIdToSessionId(pid,out uint actualSession));
                 Check(OpenProcessToken(process,8,out var token));
+                long? authenticationId = null;
                 using(token)using(var processIdentity=new WindowsIdentity(token.DangerousGetHandle()))
+                {
                     if(actualSession!=session||processIdentity.User?.Value!=approvedUser)throw new SecurityException("Agent process identity changed");
-                result=new(new(approvedUser,session,(int)pid),process);process=null!;
+                    if (allowDisconnected)
+                    {
+                        authenticationId = ReadAuthenticationId(token);
+                        if (authenticationId == 0 || authenticationId != ReadAuthenticationId(identity.AccessToken))
+                            throw new SecurityException("Agent logon session changed");
+                    }
+                }
+                result=new(new(approvedUser,session,(int)pid),process) { AuthenticationId = authenticationId };process=null!;
             }
             finally{process?.Dispose();}
         });
@@ -277,6 +321,7 @@ public static class LocalAgentPipe
 public sealed class AuthenticatedAgent(SessionAgentIdentity identity,SafeProcessHandle process):IDisposable
 {
     public SessionAgentIdentity Identity=>identity;
+    internal long? AuthenticationId { get; init; }
     public void EnsureActive() => EnsureSession(allowDisconnected: false);
     internal void EnsureAlive()
     {

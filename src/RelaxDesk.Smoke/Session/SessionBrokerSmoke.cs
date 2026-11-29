@@ -85,6 +85,9 @@ internal static class SessionBrokerSmoke
             finally { if (parsed != 0) LocalFree(parsed); }
         }
         using var identity=WindowsIdentity.GetCurrent();string own=identity.User!.Value;
+        long currentLogon = LocalAgentPipe.ReadAuthenticationId(identity.AccessToken);
+        Check(currentLogon != 0 && LocalAgentPipe.MatchesInteractiveLogon(identity.AccessToken, currentLogon));
+        Check(!LocalAgentPipe.MatchesInteractiveLogon(identity.AccessToken, 0));
         var descriptor=new RawSecurityDescriptor(LocalAgentPipe.SecurityDescriptor(own,"S-1-5-19"));
         var ownerAce=descriptor.DiscretionaryAcl!.Cast<CommonAce>().Single(ace=>ace.SecurityIdentifier.Value==own);
         Check((ownerAce.AccessMask&4)==0&&(ownerAce.AccessMask&3)==3);

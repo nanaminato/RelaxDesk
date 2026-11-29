@@ -244,7 +244,7 @@ public sealed class SessionBrokerServer
         diagnostic($"locked_console_session_recovered session={requester.Identity.SessionId}");
         void CheckLease()
         {
-            if (InteractiveSessionLauncher.ActiveConsoleSessionId() != requester.Identity.SessionId || !Trusted(fingerprint))
+            if (!Trusted(fingerprint) || !LockedConsoleRecovery.IsOriginalConsole(requester))
                 throw new System.Security.SecurityException("Locked console lease was revoked or lost its console");
         }
         CheckLease();
