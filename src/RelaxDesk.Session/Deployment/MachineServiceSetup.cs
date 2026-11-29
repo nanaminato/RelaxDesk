@@ -30,16 +30,19 @@ public static class MachineServiceSetup
         account.Equals(@"NT AUTHORITY\LocalService", StringComparison.OrdinalIgnoreCase);
     public static Task<ServiceSetupResult> Install(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct)=>new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),()=>WindowsServiceRegistrationStore.Administrator,inputTasks:new AdminInputTask()).Install(package,owner,automatic,start,whatIf,ct);
     public static Task<ServiceSetupResult> Uninstall(string owner,bool whatIf,CancellationToken ct)=>new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),()=>WindowsServiceRegistrationStore.Administrator,inputTasks:new AdminInputTask()).Uninstall(owner,whatIf,ct);
-    public static void SetLockedConsoleAccess(string owner, bool enabled) =>
+    public static void SetLockedConsoleAccess(string owner, bool enabled, string? device = null, string? tlsPin = null) =>
         new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),
-            ()=>WindowsServiceRegistrationStore.Administrator).SetLockedConsoleAccess(owner, enabled);
+            ()=>WindowsServiceRegistrationStore.Administrator).SetLockedConsoleAccess(owner, enabled, device, tlsPin);
 }
 
 internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRegistrationStore services,Func<bool> administrator,Action<string>? checkpoint=null,IAdminInputTaskRegistration? inputTasks=null)
 {
-    internal void SetLockedConsoleAccess(string owner, bool enabled)
+    internal void SetLockedConsoleAccess(string owner, bool enabled, string? device = null, string? tlsPin = null)
     {
         DemandAdmin();
+        if ((device is not null || tlsPin is not null) &&
+            (!enabled || !ServiceFilePolicy.ValidFingerprint(device) || !ServiceFilePolicy.ValidFingerprint(tlsPin)))
+            throw new ArgumentException("Locked console authorization requires a canonical device fingerprint and TLS pin");
         owner = LocalAgentPipe.CanonicalUser(owner);
         using var mutex = Lock();
         try
@@ -59,8 +62,9 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
                     throw new SecurityException("Locked console access requires the LocalSystem broker");
                 _ = ServiceDeploymentTrust.ResolveElevatedInput(files, owner);
             }
-            if (state.LockedConsoleEnabled != enabled)
-                files.WriteState(state with { LockedConsoleEnabled = enabled });
+            if (state.LockedConsoleEnabled != enabled || state.LockedConsoleDevice != device || state.LockedConsoleTlsPin != tlsPin)
+                files.WriteState(state with { LockedConsoleEnabled = enabled,
+                    LockedConsoleDevice = device, LockedConsoleTlsPin = tlsPin });
         }
         finally { mutex.ReleaseMutex(); }
     }
@@ -133,7 +137,9 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
                 var current=services.Read()??throw new IOException("Service registration missing");ValidateRegistration(current,staged);
                 touched=true;services.Configure(current,Command(files,release.Id,owner),startup);Point("after-configure");
                 var ready=staged with{Current=release.Id,Ready=true,
-                    LockedConsoleEnabled=includesWorker && previous?.LockedConsoleEnabled==true};files.WriteState(ready);Point("after-commit");
+                    LockedConsoleEnabled=includesWorker && previous?.LockedConsoleEnabled==true,
+                    LockedConsoleDevice=includesWorker ? previous?.LockedConsoleDevice : null,
+                    LockedConsoleTlsPin=includesWorker ? previous?.LockedConsoleTlsPin : null};files.WriteState(ready);Point("after-commit");
                 if(start||wasRunning){var configured=services.Read()??throw new IOException("Service registration missing");ValidateRegistration(configured,ready);services.Start(configured,ct).GetAwaiter().GetResult();}
                 // Publish parent inspection only after the service update and an optional start have succeeded.
                 if (includesWorker && !files.Fixture) files.AllowOwnerParentInspection(owner);

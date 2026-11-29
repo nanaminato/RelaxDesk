@@ -15,6 +15,25 @@ public sealed class SessionAgentClient:IAsyncDisposable
     public bool Healthy=>Volatile.Read(ref healthy)!=0;
     public Task Completion=>running;
     public int? InputWorkerPid { get; private init; }
+    public static async Task VerifyLockedConsoleDevice(string deviceKey, string tlsFingerprint,
+        Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        var token = deadline.Token;
+        using var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, token);
+        LocalAgentPipe.AuthenticateServer(pipe);
+        await SessionAgentProtocol.Write(pipe, new("locked-console-prove", Guid.NewGuid().ToString("N")), token);
+        await Wire.Write(pipe, new("locked-console-profile-v1", Text: tlsFingerprint, DeviceKey: deviceKey), token);
+        var challenge = await Wire.Read(pipe, token, 2048);
+        if (challenge.Data is not { Length: 32 } nonce || challenge != new Packet(FullControlProtocol.LockedConsoleChallenge, Data: nonce))
+            throw new InvalidDataException("Invalid broker locked console challenge");
+        var proof = await prove(nonce, token);
+        if (proof.Length != 64) throw new InvalidDataException("Invalid locked console proof");
+        await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleProof, Data: proof), token);
+        if (await Wire.Read(pipe, token, 2048) != new Packet("locked-console-device-verified-v1"))
+            throw new IOException("Broker rejected locked console device");
+    }
     public static async Task<SessionAgentClient> ConnectInput(AdminInputLaunchRequest request, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);

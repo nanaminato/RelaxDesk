@@ -341,6 +341,11 @@ internal static class SessionBrokerSmoke
                 // A console/test broker must never turn a launch request into SYSTEM execution.
                 Check(await launch.ReadAsync(new byte[1], deadline.Token) == 0);
             }
+            using (var proof = await LocalAgentPipe.Connect(name, deadline.Token))
+            {
+                await SessionAgentProtocol.Write(proof, new("locked-console-prove", Guid.NewGuid().ToString("N")), deadline.Token);
+                Check(await proof.ReadAsync(new byte[1], deadline.Token) == 0);
+            }
             using(var raw=await LocalAgentPipe.Connect(name,deadline.Token))
             {
                 LocalAgentPipe.AuthenticateServer(raw,child.Id);string nonce=Guid.NewGuid().ToString("N");

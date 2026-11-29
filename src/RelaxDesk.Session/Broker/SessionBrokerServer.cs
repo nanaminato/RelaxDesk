@@ -96,6 +96,15 @@ public sealed class SessionBrokerServer
             SessionAgentPacket registration;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct))
             {deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);registration=await SessionAgentProtocol.Read(pipe,deadline.Token);}
+            if (registration.Kind == "locked-console-prove")
+            {
+                if (registration != new SessionAgentPacket("locked-console-prove", registration.Nonce) ||
+                    name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
+                    throw new System.Security.SecurityException("Locked console proof requires the installed LocalSystem broker");
+                using var requester = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: true);
+                await VerifyLockedConsoleDevice(pipe, requester, ct);
+                return;
+            }
             using var peer=LocalAgentPipe.AuthenticateClient(pipe,approvedUser);
             inputLease = registration == new SessionAgentPacket("input-register", registration.Nonce);
             if (inputLease)
@@ -160,5 +169,32 @@ public sealed class SessionBrokerServer
         }
         async Task Write(SessionAgentPacket packet,CancellationToken token)
         {using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(2));await SessionAgentProtocol.Write(pipe,packet,deadline.Token);}
+    }
+
+    async Task VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        var profile = await Wire.Read(pipe, token, 2048);
+        if (profile.DeviceKey is not { Length: > 0 and <= 160 } key || !ServiceFilePolicy.ValidFingerprint(profile.Text) ||
+            profile != new Packet("locked-console-profile-v1", DeviceKey: key, Text: profile.Text))
+            throw new InvalidDataException("Invalid locked console device profile");
+        using var publicKey = DeviceIdentity.Import(key);
+        string pin = profile.Text!;
+        var files = new ServiceFilePolicy(ServiceFilePolicy.MachineRoot);
+        bool Trusted(string fingerprint) => ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, approvedUser, fingerprint, pin);
+        if (!Trusted(DeviceIdentity.Fingerprint(publicKey)))
+            throw new System.Security.SecurityException("Locked console device is not machine-authorized");
+        var challenge = new LockedConsoleChallenge(requester.Identity, key, pin, TimeProvider.System);
+        await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleChallenge, Data: challenge.Nonce), token);
+        var proof = await Wire.Read(pipe, token, 2048);
+        requester.EnsureSession(allowDisconnected: true);
+        if (proof.Data is not { Length: 64 } signature ||
+            proof != new Packet(FullControlProtocol.LockedConsoleProof, Data: signature) ||
+            !challenge.TryVerify(requester.Identity, signature, Trusted))
+            throw new System.Security.SecurityException("Locked console device proof rejected");
+        diagnostic($"locked_console_device_verified session={requester.Identity.SessionId} pid={requester.Identity.ProcessId}");
+        await Wire.Write(pipe, new("locked-console-device-verified-v1"), token);
     }
 }

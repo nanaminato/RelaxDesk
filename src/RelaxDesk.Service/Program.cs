@@ -4,6 +4,21 @@ using RelaxDesk.Service;
 using RelaxDesk.Session;
 
 if(args is ["--version"]){Console.WriteLine(BuildIdentity.Display);return;}
+if (args is ["--set-locked-console-access", "--owner-sid", var pinnedOwner, "enable",
+    "--device", var deviceFingerprint, "--tls-pin", var tlsPin])
+{
+    try
+    {
+        MachineServiceSetup.SetLockedConsoleAccess(pinnedOwner, true, deviceFingerprint, tlsPin);
+        Console.WriteLine("locked_console_policy=enable");
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"locked_console_policy_failed type={error.GetType().Name} reason={error.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if (args is ["--set-locked-console-access", "--owner-sid", var accessOwner, var setting] &&
     setting is "enable" or "disable")
 {

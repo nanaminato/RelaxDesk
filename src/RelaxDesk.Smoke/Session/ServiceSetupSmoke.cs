@@ -187,11 +187,16 @@ internal static class ServiceSetupSmoke
         var ordinarySetup = new ServiceSetupTransaction(files, services, () => false);
         await Reject(() => { ordinarySetup.SetLockedConsoleAccess(own, true); return Task.CompletedTask; });
         RejectPolicy(() => setup.SetLockedConsoleAccess(parentReader.Value, true));
-        setup.SetLockedConsoleAccess(own, true);
+        string device = new('A', 64), tlsPin = new('B', 64);
+        setup.SetLockedConsoleAccess(own, true, device, tlsPin);
         Check(ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(files, own));
         Check(!ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(files, parentReader.Value));
+        Check(ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, device, tlsPin));
+        Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, tlsPin, device));
+        Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, parentReader.Value, device, tlsPin));
         setup.SetLockedConsoleAccess(own, false);
         Check(!ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(files, own));
+        Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, device, tlsPin));
         setup.SetLockedConsoleAccess(own, true);
         var manual=await setup.Install(first,own,false,false,false,CancellationToken.None);Check(manual.Startup==3&&services.Current?.Startup==3&&manual.Running);
         Check(inputTasks.Registered.Count == 0);

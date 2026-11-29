@@ -210,6 +210,9 @@ public static class LocalAgentPipe
         }
     }
     public static AuthenticatedAgent AuthenticateClient(NamedPipeServerStream pipe,string approvedUser)
+        => AuthenticateClient(pipe, approvedUser, allowDisconnected: false);
+
+    internal static AuthenticatedAgent AuthenticateClient(NamedPipeServerStream pipe,string approvedUser,bool allowDisconnected)
     {
         Check(GetNamedPipeClientProcessId(pipe.SafePipeHandle,out uint pid));Check(GetNamedPipeClientSessionId(pipe.SafePipeHandle,out uint session));
         if(pid==0||pid>int.MaxValue||session==0)throw new SecurityException("Noninteractive agent rejected");
@@ -231,7 +234,7 @@ public static class LocalAgentPipe
             finally{process?.Dispose();}
         });
         var agent=result??throw new SecurityException("Agent identity missing");
-        try{agent.EnsureActive();return agent;}catch{agent.Dispose();throw;}
+        try{agent.EnsureSession(allowDisconnected);return agent;}catch{agent.Dispose();throw;}
     }
     public static void AuthenticateServer(NamedPipeClientStream pipe,int? expectedTestPid=null)
     {
@@ -243,17 +246,29 @@ public static class LocalAgentPipe
         using(token)using(var identity=new WindowsIdentity(token.DangerousGetHandle()))using(var own=WindowsIdentity.GetCurrent())
             if(identity.User!=own.User)throw new SecurityException("Test broker SID mismatch");
     }
-    internal static bool SessionActive(uint session)
+    internal static bool SessionAvailable(uint session, bool allowDisconnected)
     {
         nint memory=0;
-        try{return session!=0&&QuerySession(0,session,8,out memory,out uint bytes)&&memory!=0&&bytes==4&&Marshal.ReadInt32(memory)==0;}
+        try
+        {
+            if (session==0 || !QuerySession(0,session,8,out memory,out uint bytes) || memory==0 || bytes!=4)
+                return false;
+            int state = Marshal.ReadInt32(memory);
+            return state == 0 || allowDisconnected && state == 4;
+        }
         finally{if(memory!=0)WTSFreeMemory(memory);}
     }
+    internal static bool SessionActive(uint session) => SessionAvailable(session, allowDisconnected: false);
 }
 
 public sealed class AuthenticatedAgent(SessionAgentIdentity identity,SafeProcessHandle process):IDisposable
 {
     public SessionAgentIdentity Identity=>identity;
-    public void EnsureActive(){if(LocalAgentPipe.WaitForSingleObject(process,0)!=258||!LocalAgentPipe.SessionActive(identity.SessionId))throw new IOException("Agent process/session unavailable");}
+    public void EnsureActive() => EnsureSession(allowDisconnected: false);
+    internal void EnsureSession(bool allowDisconnected)
+    {
+        if (LocalAgentPipe.WaitForSingleObject(process,0)!=258 || !LocalAgentPipe.SessionAvailable(identity.SessionId,allowDisconnected))
+            throw new IOException("Agent process/session unavailable");
+    }
     public void Dispose()=>process.Dispose();
 }
