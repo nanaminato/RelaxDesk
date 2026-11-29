@@ -26,6 +26,15 @@ public static class WindowsSessionContracts
                 _ => [monitor]
             }, CancellationToken.None);
         Check(restored.Device == "fixture" && outputReads == 4);
+        int renamedReads = 0;
+        var renamed = await WindowsDisplaySelection.WaitForConsoleOutput("fixture", TimeSpan.FromSeconds(2),
+            () => ++renamedReads switch
+            {
+                1 => [monitor with { Identity = new string('B',64) }],
+                2 => [monitor, monitor with { Id = "ambiguous", Primary = false, Bounds = new(640,0,640,480) }],
+                _ => [monitor with { Id = "renumbered" }]
+            }, CancellationToken.None, monitor.Identity);
+        Check(renamed.Device == "renumbered" && renamedReads == 3);
         try
         {
             await WindowsDisplaySelection.WaitForConsoleOutput(null, TimeSpan.FromMilliseconds(20),

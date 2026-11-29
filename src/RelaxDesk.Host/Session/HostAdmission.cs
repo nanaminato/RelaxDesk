@@ -23,10 +23,28 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
     readonly HashSet<Task> workers = new();
     readonly object sync = new();
     int inputCleanupFailed;
+    string? lockedDisplayIdentity;
 
     public async Task Run()
     {
         listener.Start(16);
+        if (display is not (null or "all"))
+        {
+            try
+            {
+                if (WindowsSessionAccess.Read().Denial is null)
+                {
+                    var output = WindowsDisplays.Enumerate(false, true);
+                    var selected = Array.Find(output, item => item.Id.Equals(display, StringComparison.OrdinalIgnoreCase));
+                    if (selected?.Identity is { } fingerprint && output.Count(item => item.Identity == fingerprint) == 1)
+                        lockedDisplayIdentity = fingerprint;
+                }
+            }
+            catch (DisplayMetadataUnavailableException)
+            {
+                HostSessionLog.Write("locked_console_display_scope_unavailable");
+            }
+        }
         HostSessionLog.Write($"listener_started pid={Environment.ProcessId} endpoint={listener.LocalEndpoint}");
         Listening();
         try
@@ -281,12 +299,17 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         {
             using var user = WindowsIdentity.GetCurrent();
             if (user.User is not { } sid || !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(sid.Value)) return null;
+            if (display is not (null or "all") && lockedDisplayIdentity is null)
+            {
+                HostSessionLog.Write("locked_console_display_scope_unavailable");
+                return null;
+            }
             string pin = identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256);
             WindowsDisplaySelection? selection = null;
             var worker = await AdminInputLauncher.StartLockedConsole(Guid.NewGuid(),
                 async token =>
                 {
-                    selection = await WindowsDisplaySelection.WaitForConsoleOutput(display, TimeSpan.FromSeconds(3), token);
+                    selection = await WindowsDisplaySelection.WaitForConsoleOutput(display, TimeSpan.FromSeconds(3), token, lockedDisplayIdentity);
                     return selection.Device;
                 }, deviceKey, pin, async (nonce, token) =>
             {
