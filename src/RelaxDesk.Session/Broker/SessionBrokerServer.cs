@@ -146,11 +146,11 @@ public sealed class SessionBrokerServer
         catch(Exception error){diagnostic($"agent_ended session={lease?.Identity.SessionId} input_lease={inputLease} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");}
         finally
         {
+            bool workerExited = inputWorker is null;
             if(lease is not null)
             {
                 using var terminal=new CancellationTokenSource(TimeSpan.FromSeconds(1));
                 try{await Write(new("stopped",lease.Nonce,Lease:lease.Id),terminal.Token);}catch(Exception){}
-                (inputLease ? inputRegistry : registry).Release(lease);diagnostic($"agent_released session={lease.Identity.SessionId}");
             }
             if (inputWorker is not null)
             {
@@ -160,12 +160,26 @@ public sealed class SessionBrokerServer
                     // A dead/revoked coordinator must not leave an input worker behind.
                     bool forced = !inputWorker.HasExited && !inputWorker.WaitForExit(1500);
                     if (forced) inputWorker.Kill();
-                    int? exit = inputWorker.HasExited ? inputWorker.ExitCode : null;
+                    workerExited = inputWorker.HasExited || inputWorker.WaitForExit(1500);
+                    int? exit = workerExited ? inputWorker.ExitCode : null;
                     diagnostic($"input_worker_released worker_pid={inputWorker.Id} exit_code={exit} forced={forced}");
                 }
                 catch (InvalidOperationException) { }
                 catch (System.ComponentModel.Win32Exception error) { diagnostic($"input_worker_cleanup_failed error={error.NativeErrorCode}"); }
                 finally { inputWorker.Dispose(); }
+            }
+            if (lease is not null)
+            {
+                if (workerExited)
+                {
+                    (inputLease ? inputRegistry : registry).Release(lease);
+                    diagnostic($"agent_released session={lease.Identity.SessionId}");
+                }
+                else
+                {
+                    inputRegistry.Invalidate(lease.Identity.SessionId);
+                    diagnostic($"input_worker_release_unconfirmed session={lease.Identity.SessionId} slot_retained=true");
+                }
             }
         }
         async Task Write(SessionAgentPacket packet,CancellationToken token)

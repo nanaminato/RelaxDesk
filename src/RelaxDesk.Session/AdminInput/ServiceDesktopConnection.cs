@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Security.Cryptography;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Session;
@@ -27,7 +28,7 @@ public sealed class ServiceDesktopConnection : IDisposable
     { this.pipe = pipe; binding = grant.ToString("N"); this.failed = failed; }
 
     internal static async Task<ServiceDesktopConnection> Accept(NamedPipeServerStream pipe, Guid grant,
-        int workerPid, string image, string display, Action failed, CancellationToken cancellation)
+        int workerPid, string image, string display, Action failed, CancellationToken cancellation, bool lockedConsole = false)
     {
         try
         {
@@ -36,13 +37,32 @@ public sealed class ServiceDesktopConnection : IDisposable
             LocalAgentPipe.AuthenticateAdminWorker(pipe, workerPid, image, systemWorker: true);
             if (ready != new Packet(ServiceDesktopProtocol.Ready, Origin: grant.ToString("N")))
                 throw new IOException("Service desktop readiness rejected; update the system service");
-            var connection = new ServiceDesktopConnection(pipe, grant, failed);
-            var first = await connection.Capture(display, cancellation);
-            if (first.Kind != ServiceDesktopKind.Default) throw new IOException("Start sharing from the authorized Default desktop");
-            connection.ConfirmDisplayed(first.Epoch);
-            return connection;
+            return await Initialize(pipe, grant, display, failed, lockedConsole, cancellation);
         }
         catch { pipe.Dispose(); throw; }
+    }
+
+    internal static async Task<ServiceDesktopConnection> Initialize(NamedPipeServerStream pipe, Guid grant,
+        string display, Action failed, bool lockedConsole, CancellationToken cancellation)
+    {
+        var connection = new ServiceDesktopConnection(pipe, grant, failed);
+        var first = await connection.Capture(display, cancellation);
+        try
+        {
+            // The probe frame is discarded. Lock-screen input must wait until
+            // the viewer presents an actual frame for the negotiated generation.
+            if (!lockedConsole)
+            {
+                if (first.Kind != ServiceDesktopKind.Default)
+                    throw new IOException("Start sharing from the authorized Default desktop");
+                connection.ConfirmDisplayed(first.Epoch);
+            }
+            return connection;
+        }
+        finally
+        {
+            if (first.Pixels.Length != 0) CryptographicOperations.ZeroMemory(first.Pixels);
+        }
     }
     public async Task<ServiceDesktopFrame> Capture(string display, CancellationToken cancellation)
     {
@@ -56,6 +76,8 @@ public sealed class ServiceDesktopConnection : IDisposable
             await Wire.Write(pipe, new(ServiceDesktopProtocol.Request, checked(++sequence), Text: display, Origin: binding), deadline.Token).ConfigureAwait(false);
             var frame = await ServiceDesktopProtocol.Read(pipe, sequence, deadline.Token).ConfigureAwait(false);
             if (frame.Epoch < Epoch) throw new InvalidDataException("Service desktop epoch replay");
+            if (frame.Epoch != Epoch || frame.Kind == ServiceDesktopKind.Transition)
+                Interlocked.Exchange(ref inputEpoch, 0);
             Volatile.Write(ref kind, (int)frame.Kind);
             Interlocked.Exchange(ref epoch, frame.Epoch);
             return frame;

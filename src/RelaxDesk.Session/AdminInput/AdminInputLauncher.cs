@@ -40,7 +40,7 @@ public static class AdminInputLauncher
             input = await AdminInputConnection.Accept(server, grant, lease.InputWorkerPid, deadline.Token,
                 executable, systemWorker: true);
             input.Desktop = await ServiceDesktopConnection.Accept(desktopServer, grant, lease.InputWorkerPid!.Value,
-                executable, ChooseDisplay(), input.FailDesktop, deadline.Token);
+                executable, ChooseDisplay(), input.FailDesktop, deadline.Token, lockedConsole: connectLockedConsole is not null);
             input.LockedConsole = connectLockedConsole is not null;
             input.BindServiceLease(lease);
             lease = null;

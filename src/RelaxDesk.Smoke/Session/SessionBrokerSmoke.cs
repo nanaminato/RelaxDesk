@@ -24,6 +24,7 @@ internal static class SessionBrokerSmoke
     public static async Task Run(string application)
     {
         int count=0;void Check(bool condition){if(!condition)throw new IOException($"Broker IPC check {count+1} failed");count++;}
+        await VerifyLockScreenHandoff(Check);
         var requester = new SessionAgentIdentity("S-1-5-21-1-2-3-1001", 2, 10);
         Check(LockedConsoleRecovery.Decide(requester, requester.User, 2, 0, null, null) ==
             LockedConsoleRecovery.Action.AlreadyAttached);
@@ -413,5 +414,49 @@ internal static class SessionBrokerSmoke
             if(logs is not null)try{string tail=await logs;if(!passed)Console.Error.WriteLine(tail);}catch(Exception){}
             if(!passed)Console.Error.WriteLine(await child.StandardError.ReadToEndAsync());
         }
+    }
+
+    static async Task VerifyLockScreenHandoff(Action<bool> check)
+    {
+        string pipeName = "RelaxDesk.Test." + Guid.NewGuid().ToString("N");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = deadline.Token;
+        using var server = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var worker = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        Task accepting = server.WaitForConnectionAsync(token);
+        await worker.ConnectAsync(token);
+        await accepting;
+
+        Guid grant = Guid.NewGuid();
+        const string display = "all";
+        ServiceDesktopFrame[] frames =
+        [
+            new(1, 1, ServiceDesktopKind.Secure, 1, 1, [1,2,3,4]),
+            new(2, 1, ServiceDesktopKind.Secure, 1, 1, [1,2,3,4]),
+            new(3, 2, ServiceDesktopKind.Transition, 0, 0, []),
+            new(4, 2, ServiceDesktopKind.Default, 0, 0, [])
+        ];
+        async Task Respond()
+        {
+            foreach (var frame in frames)
+            {
+                var request = await Wire.Read(worker, token, 2048);
+                check(request == new Packet(ServiceDesktopProtocol.Request, frame.Sequence, Text: display, Origin: grant.ToString("N")));
+                await ServiceDesktopProtocol.Write(worker, frame, token);
+            }
+        }
+        Task responses = Respond();
+        using var connection = await ServiceDesktopConnection.Initialize(server, grant, display,
+            () => throw new IOException("Lock screen transport failed"), true, token);
+        check(connection.Epoch == 1 && connection.InputEpoch == 0);
+        var secure = await connection.Capture(display, token);
+        check(secure.Kind == ServiceDesktopKind.Secure && connection.TryConfirmDisplayed(secure.Epoch) && connection.InputEpoch == 1);
+        var transition = await connection.Capture(display, token);
+        check(transition.Kind == ServiceDesktopKind.Transition && connection.InputEpoch == 0 &&
+            !connection.TryConfirmDisplayed(1) && !connection.TryConfirmDisplayed(2));
+        var unlocked = await connection.Capture(display, token);
+        check(unlocked.Kind == ServiceDesktopKind.Default && connection.InputEpoch == 0 &&
+            !connection.TryConfirmDisplayed(1) && connection.TryConfirmDisplayed(2) && connection.InputEpoch == 2);
+        await responses;
     }
 }
