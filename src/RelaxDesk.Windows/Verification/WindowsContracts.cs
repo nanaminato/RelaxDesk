@@ -4,6 +4,9 @@ namespace RelaxDesk.Windows;
 
 public static class WindowsContracts
 {
+    [DllImport("user32.dll", EntryPoint = "LoadCursorW")]
+    static extern nint LoadCursor(nint instance, nint id);
+
     public static unsafe void Run()
     {
         int count = 0;
@@ -108,6 +111,20 @@ public static class WindowsContracts
         Check(stripped.PointerShape.Length == 0 && !stripped.PointerVisible && stripped.PointerType == 0 && stripped.PointerX == 50 && stripped.PointerY == 60);
         var strippedManaged = PointerSyncTracker.StripMetadata(dxgiArrow with { PointerType = CaptureMetadata.HostManagedPointer });
         Check(strippedManaged.PointerType == CaptureMetadata.HostManagedPointer && strippedManaged.PointerShape.Length == 0);
+
+        var hand = WindowsCursorShape.ReadShape(LoadCursor(0, 32649));
+        var text = WindowsCursorShape.ReadShape(LoadCursor(0, 32513));
+        Check(hand is { PointerVisible: true, PointerShape.Length: > 0 });
+        Check(text is { PointerVisible: true, PointerShape.Length: > 0 });
+        Check(!hand!.PointerShape.AsSpan().SequenceEqual(text!.PointerShape));
+        Check(WindowsCursorShape.ReadShape(0) is null);
+        var wgcTracker = new PointerSyncTracker(() => throw new InvalidOperationException("WGC already sampled visibility"));
+        Check(wgcTracker.ObserveWgc(hand, 4) is { Mode: RemoteCursorMode.Shape, DisplayGeneration: 4 });
+        Check(wgcTracker.ObserveWgc(hand, 4) is null);
+        Check(wgcTracker.ObserveWgc(text, 4) is { Mode: RemoteCursorMode.Shape, DisplayGeneration: 4 });
+        Check(wgcTracker.ObserveWgc(null, 4) is { Mode: RemoteCursorMode.Default });
+        Check(wgcTracker.ObserveWgc(text with { PointerVisible = false }, 4) is { Mode: RemoteCursorMode.Hidden });
+        Check(wgcTracker.ObserveWgc(embedded, 4) is { Mode: RemoteCursorMode.HostManaged });
         Console.WriteLine($"PASS {count} native ABI/metadata/pointer contracts; no capture or input");
     }
 }

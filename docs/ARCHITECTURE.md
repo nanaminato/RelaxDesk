@@ -23,6 +23,8 @@ Windows Viewer 支持 GPU 解码与 D3D11 显示；Android 用 MediaCodec 向 Su
 
 双方协商动态光标同步（`PointerSync`）后，Host 复用 DXGI Desktop Duplication 的 `PointerShapeBufferSize` 与 `GetFramePointerShape` 提取光标位图、类型、热点及可见性，仅在光标样式或可见性状态变化时通过控制 TLS 通道发送 `pointer-state-v1`，不在每帧视频元数据重复携带光标位图，也不因纯坐标移动触发多余的视频编码。Windows Viewer 在 GPU（`NativeVideoHost`）和兼容位图（`CpuBitmapRenderer`）两种模式下均通过本机系统 `HCURSOR`（`RemoteSystemCursor`）即时跟随本地鼠标位置，不等待远端回包且不使用远端历史坐标覆盖本地位置；同时按本地与受控显示器的 DPI 比例缩放光标与热点，处理单色（AND/XOR）、掩码彩色与 ARGB 透明光标。遇到 UAC、桌面切换、显示器切换、GDI/WGC 兼容采集、旧版对端或光标异常时自动切换受控态或回退为默认箭头，避免黑框、乱码和双鼠标。实机验证步骤见[远程光标样式同步说明](CURSOR-SYNC-VALIDATION.md)。
 
+HDR 使用无光标叠加的 WGC 帧时，Host 从同一交互桌面的 Win32 系统光标读取独立位图，复用 `pointer-state-v1` 的形状与可见性更新。WGC 等待新帧超时时也可以采样光标。若 WGC 只能输出已叠加光标的画面，Viewer 隐藏自己的远程光标，避免重复显示。
+
 Windows Viewer 在已获输入授权、位于前台且全屏远程画面持有键盘焦点时，拦截物理键盘事件并转发到 Host，适用于 GPU 和位图显示。失焦、退出全屏或断开时释放远端按键。按 `Ctrl+Alt+Home` 可打开本地会话菜单，按 `Ctrl+Alt+Break` 可切换全屏。Windows 保留安全组合键，例如 `Ctrl+Alt+Del`。
 
 实机验收可在两台 Windows 机器上使用物理键盘进行。全屏并点击远程画面，依次检查 `Win`、`Win+E`、`Win+D` 和 `Alt+Tab` 仅在 Host 上生效。按住一个已转发的修饰键，使用鼠标将焦点移到本地窗口，再松键并确认两端都没有残留按键状态。检查 `Ctrl+Alt+Home` 打开本地菜单、退出全屏后本机系统快捷键恢复，以及断开后的按键清理。GPU 和位图显示各验证一次。

@@ -35,6 +35,8 @@ dotnet build/artifacts/bin/RelaxDesk.Viewer/release/RelaxDesk.Viewer.dll --point
 
 ## Windows 双机实机验证步骤
 
+HDR 测试时保留 Host 的 HDR 设置。在 `host.log` 中确认 `capture_color` 显示 `hdr_active=true` 和 `capture_api=Windows.Graphics.Capture`。将 Viewer 的鼠标移到远端链接和可编辑文本框。按同一个 `session_id` 核对 Host 的 `source=wgc-win32 mode=Shape` 和 Viewer 的 `effective_mode=Shape`，并目视确认两处分别显示手形和 I 形、画面内没有双光标。WGC 视频保持无光标叠加，Host 使用 Win32 读取当前光标，静止画面时仍可发送样式变化。
+
 自动化契约无法替代真实物理显卡驱动、DWM 硬件光标合成及真实 UAC 安全桌面，请在两台 Windows 10/11 设备上按以下步骤逐项验收：
 
 1. **零延迟移动与无双鼠标**

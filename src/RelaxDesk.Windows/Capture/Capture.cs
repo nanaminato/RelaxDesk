@@ -62,6 +62,8 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     byte[]? pointerShape;
     readonly bool reusePointerShape;
     bool captureCopyMetricsAvailable = true;
+    bool? usesWindowsGraphicsCapture;
+    WindowsCursorShape? windowsCursor;
     sealed class Context : ThreadOwned
     {
         public Context(string? device) {if(device is null)NativeMethods.Check(NativeMethods.rd_capture_create(out Handle));else NativeMethods.Check(NativeMethods.rd_capture_create_display(device,out Handle));}
@@ -79,6 +81,16 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     internal nint NativeContext => context.Value;
     public string Name => "dxgi";
     public string ColorStatus { get { NativeMethods.Check(NativeMethods.rd_capture_color_status(context.Value, out var json)); return System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "{}"; } }
+    public bool UsesWindowsGraphicsCapture => usesWindowsGraphicsCapture ??=
+        ColorStatus.Contains("\"capture_api\":\"Windows.Graphics.Capture\"", StringComparison.Ordinal);
+
+    public CaptureMetadata? SampleWgcPointer()
+    {
+        WindowsSessionAccess.EnsureAllowed();
+        if (cached is null) return null;
+        if (cached.Metadata.PointerType == CaptureMetadata.HostManagedPointer) return cached.Metadata;
+        return (windowsCursor ??= new()).Sample();
+    }
     byte[] Blob(uint kind, byte[]? previous = null)
     {
         NativeMethods.Check(NativeMethods.rd_capture_blob(context.Value, kind, out var data, out var bytes));

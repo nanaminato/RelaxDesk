@@ -81,6 +81,14 @@ public sealed class PointerSyncTracker
         return ResetToDefault(displayGeneration);
     }
 
+    public RemotePointerUpdate? ObserveWgc(CaptureMetadata? sample, long displayGeneration) => sample switch
+    {
+        null => ResetToDefault(displayGeneration),
+        { PointerType: CaptureMetadata.HostManagedPointer } => TransitionSimple(RemoteCursorMode.HostManaged, displayGeneration),
+        { PointerVisible: false } => TransitionSimple(RemoteCursorMode.Hidden, displayGeneration),
+        _ => TransitionShape(sample, displayGeneration)
+    };
+
     RemotePointerUpdate? TransitionSimple(RemoteCursorMode mode, long displayGeneration)
     {
         if (initialized && lastGeneration == displayGeneration && lastMode == mode)

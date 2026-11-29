@@ -1083,6 +1083,10 @@ internal static class VideoHostSession
                     if (oversizedTest && frame?.Bgra is { } pixels) new Random(1).NextBytes(pixels);
                     if(backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&frame is not null)staticFrame=frame;
                     double captureMs = serviceSecure ? serviceCaptureMs : Stopwatch.GetElapsedTime(captureStarted).TotalMilliseconds;
+                    var wgc = pointerTracker is not null && !serviceSecure &&
+                        capture is DxgiCaptureBackend { UsesWindowsGraphicsCapture: true } hdr ? hdr : null;
+                    if (wgc is not null && pointerTracker is not null)
+                        EmitPointer(pointerTracker.ObserveWgc(wgc.SampleWgcPointer(), CurrentDisplayGeneration()), "wgc-win32");
                     if (frame is null)
                     {
                         if (capture is DxgiCaptureBackend) dxgiIdlePolls++;
@@ -1090,7 +1094,7 @@ internal static class VideoHostSession
                         if (synthetic || capture is GdiCaptureBackend) ct.WaitHandle.WaitOne(10);
                         continue;
                     }
-                    if (!synthetic && !isStaticSettle)
+                    if (!synthetic && !isStaticSettle && wgc is null)
                         EmitPointer(pointerTracker?.Observe(frame.Metadata, CurrentDisplayGeneration(), capture is DxgiCaptureBackend),
                             capture is DxgiCaptureBackend ? "dxgi" : "gdi");
                     bool hasDesktopChange = !synthetic && !serviceSecure && !isStaticSettle && capture is not null;
@@ -1138,7 +1142,12 @@ internal static class VideoHostSession
                     if (capture is DxgiCaptureBackend dxgi && clock.ElapsedMilliseconds >= colorPoll)
                     {
                         colorPoll = clock.ElapsedMilliseconds + 1000; string status = dxgi.ColorStatus;
-                        if (status != lastColor) { Console.WriteLine("capture_color " + status); lastColor = status; }
+                        if (status != lastColor)
+                        {
+                            Console.WriteLine("capture_color " + status);
+                            HostSessionLog.Write("capture_color " + status);
+                            lastColor = status;
+                        }
                     }
                     long timestamp = commonClock?(long)(Stopwatch.GetTimestamp()*(10_000_000d/Stopwatch.Frequency)):(long)(clock.Elapsed.TotalSeconds * 10_000_000);
                     bool force = forceRequested || queue.Dropped != previousDrops || sequence == 0 || forceNextKeyFrame;

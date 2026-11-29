@@ -55,8 +55,8 @@ void capture_context::start_hdr_capture(){
             [notifications=capture->notifications](auto const&,auto const&){SetEvent(notifications->available.get());});
         capture->session=capture->pool.CreateCaptureSession(capture->item);
         // Embedded cursors cannot be removed by the Viewer on mouse leave.
-        // Windows 10 2004+ supports cursor-free WGC; use the Viewer's local
-        // cursor until this backend supplies independent pointer shapes.
+        // Windows 10 2004+ supports cursor-free WGC. The Host samples the
+        // interactive desktop cursor separately for PointerSync clients.
         if(auto cursor_session=capture->session.try_as<IGraphicsCaptureSession2>()){
             cursor_session.IsCursorCaptureEnabled(false);
             capture->embedded_cursor=false;
