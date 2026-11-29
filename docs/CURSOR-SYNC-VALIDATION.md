@@ -60,4 +60,6 @@ dotnet build/artifacts/bin/RelaxDesk.Viewer/release/RelaxDesk.Viewer.dll --point
      ```powershell
      RelaxDesk.Viewer.exe --remote-pointer-probe <host-ip> <port> <username> <fresh-output-dir> gpu
      ```
-   - 该命令仅保存去重后的光标形状二进制样本与 `result.json` 摘要，不记录桌面画面或凭据。
+   - 在 60 秒采样期间，把鼠标移到远端链接、文本框和窗口边缘并各停留片刻。`result.json` 的 `observations` 每 50 毫秒检查一次远程画面内的 Win32 系统光标，最多记录 256 次状态变化。
+   - `ExpectedMode=Shape` 且 `Displayed=remote_shape` 表示 Win32 正在使用 Viewer 创建的远程光标句柄。可用 `BitmapSha256` 在 `shapes` 中找到对应的 `pointer-*.bin`，检查收到的像素。`ExpectedMode=Shape` 且 `Displayed=system_arrow` 表示此时实际显示的是系统箭头。`other_cursor` 表示其他句柄。
+   - 探针只保存去重后的光标二进制样本和状态摘要，无桌面画面、指针坐标或凭据。

@@ -1,8 +1,10 @@
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Threading;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
@@ -10,6 +12,23 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProbeCursorInfo
+    {
+        public uint Size, Flags;
+        public nint Cursor;
+        public int X, Y;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetCursorInfo(ref ProbeCursorInfo info);
+
+    [DllImport("user32.dll", EntryPoint = "LoadCursorW")]
+    static extern nint LoadProbeCursor(nint instance, nint id);
+
+    sealed record ProbeCursorSample(string ExpectedMode, string? BitmapSha256, string Displayed);
+
     // Explicit real-host probe. Requires an existing saved credential and pin;
     // stores bounded cursor-only metadata, never video, clipboard or credentials.
     internal static void VerifyRemotePointer(Application app, string address, int number, string userName, string output, bool gpu)
@@ -27,6 +46,37 @@ public sealed partial class ViewerWindow
         window.networkMode.SelectedIndex = 1;
         int frames = 0;
         var shapes = new Dictionary<string, object>();
+        var observations = new List<object>();
+        ProbeCursorSample? previousSample = null;
+        byte[]? previousShape = null;
+        string? bitmapHash = null;
+        nint arrow = LoadProbeCursor(0, 32512);
+        var sampler = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        sampler.Tick += (_, _) =>
+        {
+            if (!window.remotePointerVisible)
+            {
+                previousSample = null;
+                return;
+            }
+
+            var info = new ProbeCursorInfo { Size = (uint)Marshal.SizeOf<ProbeCursorInfo>() };
+            if (!GetCursorInfo(ref info)) return;
+            nint expected = window.activeRemoteCursor?.Handle ?? 0;
+            byte[] rawShape = window.currentPointerRawShape;
+            if (!ReferenceEquals(previousShape, rawShape))
+            {
+                previousShape = rawShape;
+                bitmapHash = rawShape.Length == 0 ? null : Convert.ToHexString(SHA256.HashData(rawShape));
+            }
+            string displayed = (info.Flags & 1) == 0 ? "hidden" :
+                expected != 0 && info.Cursor == expected ? "remote_shape" :
+                arrow != 0 && info.Cursor == arrow ? "system_arrow" : "other_cursor";
+            var sample = new ProbeCursorSample(window.currentPointerUpdate.Mode.ToString(), bitmapHash, displayed);
+            if (sample == previousSample || observations.Count >= 256) return;
+            previousSample = sample;
+            observations.Add(new { utc = DateTimeOffset.UtcNow, sample.ExpectedMode, sample.BitmapSha256, sample.Displayed });
+        };
         void RecordShape(CaptureMetadata pointer)
         {
             PointerCompositor.Validate(pointer);
@@ -67,15 +117,18 @@ public sealed partial class ViewerWindow
                     if (running.IsCompleted) throw new IOException("Connection ended before pointer probe received video");
                     await Task.Delay(20, deadline.Token);
                 }
+                sampler.Start();
                 await Task.Delay(TimeSpan.FromSeconds(60));
+                sampler.Stop();
                 if (running.IsCompleted) throw new IOException("Connection ended during pointer observation");
                 window.StopConnection(); await running;
-                File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { frames, renderer = gpu ? "gpu" : "cpu", shapes = shapes.Values, videoSaved = false, physicalVisualAcceptance = "MANUAL" }, new JsonSerializerOptions { WriteIndented = true }));
+                File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { frames, renderer = gpu ? "gpu" : "cpu", shapes = shapes.Values, observations, videoSaved = false, physicalVisualAcceptance = "MANUAL" }, new JsonSerializerOptions { WriteIndented = true }));
                 Console.WriteLine($"PASS real-host pointer probe: frames={frames}, shapes={shapes.Count}; visual results require observation");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally
             {
+                sampler.Stop();
                 window.StopConnection();
                 if (running is not null) await running;
                 window.pointerFrameForVerification = null;
