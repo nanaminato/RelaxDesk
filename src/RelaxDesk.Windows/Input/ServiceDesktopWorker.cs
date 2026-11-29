@@ -37,7 +37,7 @@ public static class ServiceDesktopWorker
     // A locked-console scope must come from broker authorization, never a Viewer message.
     public static async Task Run(Stream inputChannel, Stream desktopChannel, Guid grant,
         Func<WindowsDisplaySelection> display, CancellationToken cancellation, Action<string>? diagnostic=null,
-        uint? lockedConsoleSession = null)
+        uint? lockedConsoleSession = null, bool reportConsolePrimary = false)
     {
         WindowsInputPrivilege.EnsureSystemInputProcess();
         var original = WindowsSessionAccess.Read();
@@ -46,7 +46,8 @@ public static class ServiceDesktopWorker
             (original.SessionId != lockedConsoleSession || original.ConsoleSessionId != lockedConsoleSession))
             throw new WindowsSessionUnavailableException("physical-console-session-changed");
         using var thread = new InputDesktopThread();
-        WindowsDisplaySelection selection = display();
+        WindowsDisplaySelection selection = null!;
+        string? consolePrimaryIdentity = null;
         WindowsInputSession? input = null;
         var state = new ServiceDesktopEpoch();
         ServiceSecureCapture? secureCapture=null;
@@ -58,6 +59,21 @@ public static class ServiceDesktopWorker
         }
         thread.Invoke(() =>
         {
+            if (reportConsolePrimary)
+            {
+                if (lockedConsoleSession is null || EnsureSnapshotAllowed(WindowsSessionAccess.Read()) != ServiceInputDesktop.LockedConsole)
+                    throw new WindowsSessionUnavailableException("locked-console-output-required");
+                WindowsDesktopSwitch.SyncThreadToInputDesktop();
+                var attached = WindowsSessionAccess.Read();
+                if (EnsureSnapshotAllowed(attached) != ServiceInputDesktop.LockedConsole || attached.InputDesktop != attached.ThreadDesktop)
+                    throw new InputDesktopChangedException();
+            }
+            selection = display();
+            if (reportConsolePrimary)
+            {
+                var topology = ServiceDesktopProtocol.ValidateConsolePrimary(new(selection.Topology, [selection.Device], selection.Device, 1));
+                consolePrimaryIdentity = DisplayTopologyAuthorization.Target(topology, topology.Selected);
+            }
             input = new WindowsInputSession(() => selection);
             Observe();
         });
@@ -88,7 +104,8 @@ public static class ServiceDesktopWorker
             secureCapture = null;
         }
         bool IsTransition(Exception error) => error is InputDesktopChangedException ||
-            error is WindowsSessionUnavailableException { Reason: "input-desktop-unavailable" };
+            error is WindowsSessionUnavailableException { Reason: "input-desktop-unavailable" } ||
+            reportConsolePrimary && error is DisplayMetadataUnavailableException;
 
         void OnDesktop(Action operation) => thread.Invoke(() =>
         {
@@ -96,9 +113,30 @@ public static class ServiceDesktopWorker
             catch (IOException error) when (IsTransition(error)) { BeginTransition(); }
         });
         void Release() => OnDesktop(() => { Observe(); input!.ReleaseAll(); });
-        void Select(string device)
+        void Select(string device, bool refreshDefaultGeometry = false)
         {
-            if (selection.Device == device) return;
+            bool sameDevice = selection.Device == device;
+            if (sameDevice && (!refreshDefaultGeometry || consolePrimaryIdentity is null)) return;
+            if (consolePrimaryIdentity is not null)
+            {
+                if (!refreshDefaultGeometry)
+                    throw new InvalidDataException("The locked desktop output binding cannot change");
+                var current = WindowsDisplays.Enumerate(false, true);
+                var matches = current.Where(output => output.Identity == consolePrimaryIdentity).Take(2).ToArray();
+                // The Host can still be polling the old display name while it
+                // waits for Default; it must never receive secure pixels here.
+                if (refreshDefaultGeometry && sameDevice && (matches.Length != 1 || matches[0].Id != device))
+                    return;
+                if (matches.Length != 1 || matches[0].Id != device)
+                    throw new InvalidDataException("Requested output is outside the locked console primary grant");
+                if (sameDevice && DisplayTopologyAuthorization.Same(current, selection.Topology)) return;
+                var next = new WindowsDisplaySelection(current, device);
+                next.EnsureCurrent();
+                input!.ReleaseAll();
+                BeginTransition();
+                selection = next;
+                return;
+            }
             input!.ReleaseAll();secureCapture?.Dispose();secureCapture=null;
             selection = selection.Select(device);
             selection.EnsureCurrent();
@@ -130,7 +168,8 @@ public static class ServiceDesktopWorker
             thread.Invoke(() =>
             {
                 var (snapshot, desktop) = Observe();
-                Select(device);
+                Select(device, refreshDefaultGeometry: desktop == ServiceInputDesktop.UserDesktop);
+                if (desktop == ServiceInputDesktop.UserDesktop) state.Observe(desktop);
                 if (!state.Secure) { frame = new(sequence, state.Epoch, ServiceDesktopKind.Default, 0, 0, []); return; }
                 if (desktop == ServiceInputDesktop.UacConsent && !WindowsUacDesktop.ConsentIsForeground()) { frame = new(sequence,state.Epoch,ServiceDesktopKind.Transition,0,0,[]); return; }
                 long epoch = state.Epoch;
@@ -138,7 +177,9 @@ public static class ServiceDesktopWorker
                 byte[]? pixels = null;
                 try
                 {
+                    if (reportConsolePrimary) selection.EnsureCurrent();
                     pixels = secureCapture.Capture();
+                    if (reportConsolePrimary) selection.EnsureCurrent();
                     if (!GetCursorPos(out var pointer))
                         throw new IOException("Secure desktop cursor position unavailable");
                     var (after, afterDesktop) = Observe();
@@ -181,11 +222,15 @@ public static class ServiceDesktopWorker
             {
                 ready.CancelAfter(TimeSpan.FromSeconds(2));
                 await Wire.Write(inputChannel, new(AdminInputChannel.Ready, Origin: grant.ToString("N")), ready.Token);
-                await Wire.Write(desktopChannel, new(ServiceDesktopProtocol.Ready, Origin: grant.ToString("N")), ready.Token);
+                var desktopReady = reportConsolePrimary
+                    ? new Packet(ServiceDesktopProtocol.ConsoleTopologyReady, Origin: grant.ToString("N"),
+                        DisplayState: ServiceDesktopProtocol.ValidateConsolePrimary(new(selection.Topology, [selection.Device], selection.Device, 1)))
+                    : new Packet(ServiceDesktopProtocol.Ready, Origin: grant.ToString("N"));
+                await Wire.Write(desktopChannel, desktopReady, ready.Token);
             }
             Task commands = AdminInputChannel.Run(inputChannel, grant,
                 _ => throw new InvalidDataException("Service input requires a desktop epoch"), Release, lifetime.Token,
-                device => OnDesktop(() => { Observe(); Select(device); }), Inject);
+                device => OnDesktop(() => { var (_, desktop) = Observe(); Select(device, desktop == ServiceInputDesktop.UserDesktop); }), Inject);
             Task capture = CaptureLoop();
             long unavailableSince = 0;
             Task watch = WindowsSessionAccess.Watch(lifetime.Token, authorize: snapshot =>
@@ -213,6 +258,7 @@ public static class ServiceDesktopWorker
         async Task CaptureLoop()
         {
             long sequence = 0;
+            long nextMetadataDiagnostic = 0;
             while (true)
             {
                 var request = await Wire.Read(desktopChannel, lifetime.Token, 2048);
@@ -225,6 +271,12 @@ public static class ServiceDesktopWorker
                 {
                     long epoch = 0;
                     thread.Invoke(() => { BeginTransition(); epoch = state.Epoch; });
+                    long now = Environment.TickCount64;
+                    if (error is DisplayMetadataUnavailableException && now >= nextMetadataDiagnostic)
+                    {
+                        nextMetadataDiagnostic = now + 1000;
+                        diagnostic?.Invoke($"console_display_metadata_unavailable desktop_epoch={epoch} hresult=0x{error.HResult:X8}");
+                    }
                     frame = new(sequence, epoch, ServiceDesktopKind.Transition, 0, 0, []);
                 }
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);

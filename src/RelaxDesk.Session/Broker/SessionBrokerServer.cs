@@ -114,7 +114,8 @@ public sealed class SessionBrokerServer
                 using var launchDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 launchDeadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
                 var display = await Wire.Read(pipe, launchDeadline.Token, 2048);
-                if (display != new Packet("service-input-display-v1", Text: display.Text) || !AdminInputChannel.ValidDisplay(display.Text))
+                if (display != new Packet("service-input-display-v1", Text: display.Text) || !AdminInputChannel.ValidDisplay(display.Text) ||
+                    !lockedConsole && display.Text == ServiceDesktopProtocol.ConsolePrimary)
                     throw new InvalidDataException("Invalid service input display request");
                 // All executable paths, SID, PID and target session are derived by the broker.
                 // A client can supply only an opaque grant and a bounded display identity.

@@ -422,11 +422,11 @@ internal static class SessionBrokerSmoke
 
     static async Task VerifyConsoleRecovery(SessionAgentIdentity requester, Action<bool> check)
     {
-        foreach (string scenario in new[] { "recover", "busy", "unsupported", "already-attached", "occupied", "revoked",
+        foreach (string scenario in new[] { "recover", "initial-handoff", "busy", "unsupported", "already-attached", "occupied", "revoked",
             "other-console", "other-owner", "cancelled" })
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            uint? console = scenario == "already-attached" ? requester.SessionId : 1;
+            uint? console = scenario == "initial-handoff" ? null : scenario == "already-attached" ? requester.SessionId : 1;
             string owner = requester.User;
             int state = scenario == "already-attached" ? 0 : 4;
             int attachments = 0, waits = 0;
@@ -445,6 +445,11 @@ internal static class SessionBrokerSmoke
                 _ =>
                 {
                     waits++;
+                    if (scenario == "initial-handoff")
+                    {
+                        console = waits == 1 ? 1 : requester.SessionId;
+                        state = waits == 1 ? 4 : 0;
+                    }
                     if (scenario == "revoked") enabled = false;
                     if (scenario == "cancelled") cancellation.Cancel();
                     if (scenario == "other-console") console = 3;
@@ -462,6 +467,7 @@ internal static class SessionBrokerSmoke
                 check(scenario switch
                 {
                     "recover" => attachments == 1 && waits == 2,
+                    "initial-handoff" => attachments == 1 && waits == 2,
                     "busy" => attachments == 2 && waits == 2,
                     "already-attached" => attachments == 0 && waits == 0,
                     _ => false

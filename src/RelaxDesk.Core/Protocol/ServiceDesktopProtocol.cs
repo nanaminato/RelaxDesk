@@ -10,8 +10,22 @@ public sealed record ServiceDesktopFrame(long Sequence, long Epoch, ServiceDeskt
 public static class ServiceDesktopProtocol
 {
     public const string Ready = "service-desktop-ready-v1", Request = "service-desktop-frame-v1";
+    public const string ConsolePrimary = "console-primary-v1";
+    public const string ConsoleTopologyReady = "service-console-topology-v1";
     public const int HeaderSize = 48, MaximumPixels = 8_294_400;
     const uint Magic = 0x31445352;
+    public static DisplaySessionInfo ValidateConsolePrimary(DisplaySessionInfo state)
+    {
+        state = DisplayProtocol.Validate(state, true);
+        if (state.Generation != 1 || state.Unavailable || !DisplayTopologyAuthorization.CanTrack(state) ||
+            state.Allowed is not [var allowed] ||
+            allowed != state.Selected || !state.Displays.Any(display => display.Id == allowed && display.Primary))
+            throw new InvalidDataException("Invalid console primary display");
+        string identity = DisplayTopologyAuthorization.Target(state, allowed);
+        if (state.Displays.Count(display => display.Identity == identity) != 1)
+            throw new InvalidDataException("Ambiguous console primary display identity");
+        return state;
+    }
     public static int Validate(ServiceDesktopFrame frame)
     {
         if (frame.Sequence <= 0 || frame.Epoch is < 1 or > 1_000_000 ||

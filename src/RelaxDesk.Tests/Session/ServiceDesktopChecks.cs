@@ -57,6 +57,21 @@ internal static class ServiceDesktopChecks
         // The existing Viewer presentation barrier also protects same-size UAC transitions.
         var display = new DisplayInfo("test",new(0,0,2,2),0,96,96,true,false,new string('A',64));
         var initial = new DisplaySessionInfo([display],["test"],"test",1);
+        var secondary = display with { Id = "secondary", Primary = false, Identity = new string('B', 64) };
+        var console = initial with { Displays = [display, secondary] };
+        Check(ServiceDesktopProtocol.ValidateConsolePrimary(console).Selected == display.Id);
+        foreach (var invalid in new[]
+        {
+            console with { Generation = 2 },
+            console with { Allowed = [display.Id, secondary.Id] },
+            console with { Allowed = [secondary.Id], Selected = secondary.Id },
+            console with { Displays = [display with { Identity = null }, secondary] },
+            console with { Displays = [display, secondary with { Identity = display.Identity }] }
+        })
+        {
+            try { ServiceDesktopProtocol.ValidateConsolePrimary(invalid); throw new Exception("Invalid console primary accepted"); }
+            catch (InvalidDataException) { count++; }
+        }
         var host = new DisplaySwitchSession(initial,true); var viewer=new DisplayViewerSession(initial,true);
         host.ConfirmConfiguration(1);host.Confirm(1);
         int released=0;host.SuspendTopology(()=>released++);

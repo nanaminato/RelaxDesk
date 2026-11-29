@@ -315,8 +315,16 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             var worker = await AdminInputLauncher.StartLockedConsole(Guid.NewGuid(),
                 async token =>
                 {
-                    selection = await WindowsDisplaySelection.WaitForConsoleOutput(display, TimeSpan.FromSeconds(3), token, lockedDisplayIdentity);
-                    return selection.Device;
+                    try
+                    {
+                        selection = await WindowsDisplaySelection.WaitForConsoleOutput(display, TimeSpan.FromSeconds(3), token, lockedDisplayIdentity);
+                        return selection.Device;
+                    }
+                    catch (DisplayMetadataUnavailableException) when (display is null)
+                    {
+                        HostSessionLog.Write("locked_console_display_fallback source=worker");
+                        return ServiceDesktopProtocol.ConsolePrimary;
+                    }
                 }, deviceKey, pin, async (nonce, token) =>
             {
                 await Wire.Write(tls, new(FullControlProtocol.LockedConsoleChallenge, Data: nonce), token);
@@ -326,8 +334,15 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     throw new AuthenticationException("Invalid locked console proof");
                 return signature;
             }, ct);
-            HostSessionLog.Write("locked_console_worker_ready");
-            return (worker, selection!);
+            try
+            {
+                if (selection is null && worker.Desktop?.ConsoleTopology is { } topology)
+                    selection = new WindowsDisplaySelection(topology.Displays, topology.Selected);
+                if (selection is null) throw new DisplayMetadataUnavailableException();
+                HostSessionLog.Write("locked_console_worker_ready");
+                return (worker, selection);
+            }
+            catch { await worker.DisposeAsync(); throw; }
         }
         catch (Exception error) when (error is not HostAdmissionException && !ct.IsCancellationRequested &&
             (Expected(error) || error is System.Security.SecurityException or UnauthorizedAccessException or System.ComponentModel.Win32Exception))

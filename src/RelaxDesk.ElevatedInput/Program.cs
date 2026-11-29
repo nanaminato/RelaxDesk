@@ -37,8 +37,10 @@ try
         uint? lockedConsoleSession = lockedConsole ? InteractiveSessionLauncher.ActiveConsoleSessionId() : null;
         if (lockedConsole && !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(request.Owner))
             return 3;
-        await ServiceDesktopWorker.Run(pipe, desktop, request.Grant, () => new WindowsDisplaySelection(request.Display),
-            CancellationToken.None, ServiceWorkerDiagnostics.Message, lockedConsoleSession);
+        bool reportPrimary = lockedConsole && request.Display == ServiceDesktopProtocol.ConsolePrimary;
+        await ServiceDesktopWorker.Run(pipe, desktop, request.Grant,
+            () => reportPrimary ? new WindowsDisplaySelection(WindowsDisplays.Enumerate(false), null) : new WindowsDisplaySelection(request.Display),
+            CancellationToken.None, ServiceWorkerDiagnostics.Message, lockedConsoleSession, reportPrimary);
     }
     else await ElevatedInputWorker.Run(pipe, request.Grant, () => new WindowsDisplaySelection(request.Display), CancellationToken.None);
     return 0;

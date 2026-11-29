@@ -65,7 +65,14 @@ internal static class LockedConsoleRecovery
     {
         uint source = requester.SessionId;
         CheckRequest();
-        uint console = platform.Console() ?? throw new IOException("No active physical console session is available");
+        uint? availableConsole = platform.Console();
+        while (availableConsole is null)
+        {
+            await platform.Wait(ct);
+            CheckRequest();
+            availableConsole = platform.Console();
+        }
+        uint console = availableConsole.Value;
         Action Inspect() => Decide(requester, platform.Owner(source), console, platform.State(source),
             console == source ? null : platform.State(console), console == source ? null : platform.Occupied(console));
         if (Inspect() == Action.AlreadyAttached) return;

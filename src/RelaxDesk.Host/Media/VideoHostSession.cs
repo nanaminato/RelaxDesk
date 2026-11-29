@@ -54,7 +54,7 @@ internal static class VideoHostSession
             if (originalDesktop is null || originalDesktop.SessionId != originalDesktop.ConsoleSessionId)
                 throw new WindowsSessionUnavailableException("physical-console-session-changed");
             CheckServiceDesktop(originalDesktop);
-            lockedDisplay?.EnsureCurrent();
+            if (elevated?.Desktop?.ConsoleTopology is null) lockedDisplay?.EnsureCurrent();
         }
         else originalDesktop?.EnsureAllowed();
         var displaySelection=synthetic?testDisplay:lockedDisplay??new WindowsDisplaySelection(selectedDisplay);
