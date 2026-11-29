@@ -102,7 +102,7 @@ internal static class SessionAdmissionChecks
                 "matching attachment routed exactly once");
         }
 
-        foreach (string mode in new[] { "confirm", "cancel", "reconnect", "wrong-password", "rate-limit", "locked-console" })
+        foreach (string mode in new[] { "confirm", "cancel", "reconnect", "wrong-password", "rate-limit", "locked-console", "locked-console-active" })
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -124,7 +124,7 @@ internal static class SessionAdmissionChecks
                 var proof = await Wire.Read(ssl, ct, 2048);
                 using var publicKey = DeviceIdentity.Import(hello.DeviceKey!);
                 if (!DeviceIdentity.Verify(publicKey, challenge, pin, proof.Data!)) throw new IOException("Incorrect device proof");
-                if (mode == "locked-console")
+                if (mode is "locked-console" or "locked-console-active")
                 {
                     var lockedChallenge = RandomNumberGenerator.GetBytes(32);
                     await Wire.Write(ssl, new(FullControlProtocol.LockedConsoleChallenge, Data: lockedChallenge), ct);
@@ -134,7 +134,23 @@ internal static class SessionAdmissionChecks
                         !DeviceIdentity.VerifyLockedConsole(publicKey, lockedChallenge, pin, signature) ||
                         DeviceIdentity.Verify(publicKey, lockedChallenge, pin, signature))
                         throw new IOException("Incorrect locked console proof or signature scope");
-                    await Wire.Write(ssl, new("admission-desktop-unavailable-v5"), ct);
+                    if (mode == "locked-console")
+                    {
+                        await Wire.Write(ssl, new("admission-desktop-unavailable-v5"), ct);
+                        return;
+                    }
+                    string ticket = new('D', 64);
+                    var topology = new DisplaySessionInfo(
+                        [new("one", new(0,0,640,360), 0,96,96,true,false,new string('A',64))], ["one","all"], "one", 1);
+                    await Wire.Write(ssl, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"],
+                        InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
+                        VideoVersion: VideoSettingsProtocol.Version, VideoSettings: VideoSettingsProtocol.Default), ct);
+                    using var mediaSocket = await listener.AcceptTcpClientAsync(ct);
+                    using var media = new SslStream(mediaSocket.GetStream());
+                    await media.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct);
+                    if (await Wire.Read(media, ct, 2048) != new Packet("media-v2", Text: ticket))
+                        throw new IOException("Locked console media binding missing");
+                    await Wire.Write(media, new("media-approved-v2"), ct);
                     return;
                 }
                 if (mode is "wrong-password" or "rate-limit")
@@ -160,7 +176,9 @@ internal static class SessionAdmissionChecks
                 await viewer.ConnectWithPassword("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, pin,
                     "tester", "fixture-password", (_, _) => Task.FromResult(false), ct, reconnectOnly: mode == "reconnect",
                     deviceCredential: credential, confirmTakeover: _ => { prompted++; return Task.FromResult(mode == "confirm"); });
-                throw new IOException("Fixture must not authorize a desktop");
+                if (mode != "locked-console-active") throw new IOException("Fixture must not authorize a desktop");
+                Check(viewer.Features.Length == 0 && viewer.Data is null && viewer.ClipboardData is null &&
+                    viewer.AudioData is null && viewer.Media is not null, "locked console opens only the authorized media channel");
             }
             catch (HostAdmissionException error) when (mode is "confirm" or "cancel" or "rate-limit")
             {

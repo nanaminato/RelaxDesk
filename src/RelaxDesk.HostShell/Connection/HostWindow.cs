@@ -413,6 +413,15 @@ internal sealed partial class HostWindow:Window
             case "ordinary-input-restored" when activeInput && !fullControlRequest:
                 LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text304");
                 break;
+            case "locked-console-approved":
+                desktopNotice = null;
+                displayedSessionId = change.SessionId;
+                activeInput = true;
+                fullControlRequest = true;
+                LocalizedText.Bind(state,"Text","Ui.HostWindow.Text355");
+                LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text199");
+                CloseRequest();
+                break;
             case "approved":
                 if (nativeApproval && displayedSessionId == change.SessionId)
                 {

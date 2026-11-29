@@ -182,12 +182,36 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             }
 
             stop.ThrowIfCancellationRequested();
-            if (!await CheckDesktop(tls, decision.Token, replacing ? null : key, device)) return;
             using var diagnostic = DiagnosticCorrelation.Begin();
             using var scope = shell.Begin();
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, lease.Replacement);
             try
             {
+                var snapshot = WindowsSessionAccess.Read();
+                AdminInputConnection? locked = null;
+                if (!replacing && snapshot.Locked == true && (snapshot.ConnectionState == 4 || snapshot.IsActiveLockedConsole) &&
+                    Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") == "1" &&
+                    await Known(device) && scope.BindTrustedDevice(device))
+                {
+                    using var launch = CancellationTokenSource.CreateLinkedTokenSource(decision.Token, lifetime.Token);
+                    locked = await StartLockedConsole(tls, key, launch.Token);
+                    if (locked is null)
+                    {
+                        ShellBridge.Emit("desktop-unavailable", desktopReason: snapshot.Denial);
+                        await Status(tls, "admission-desktop-unavailable-v5", lifetime.Token);
+                        return;
+                    }
+                }
+                await using var lockedWorker = locked;
+                if (lockedWorker is not null)
+                {
+                    if (!await Known(device)) { await Status(tls, "denied-v2", lifetime.Token); return; }
+                    ShellBridge.Emit("locked-console-approved", sessionId: scope.Id);
+                    await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, null,
+                        scope, lifetime.Token, null, display, attachments, lease, sessions, lockedWorker: lockedWorker);
+                    return;
+                }
+                if (!await CheckDesktop(tls, decision.Token)) return;
                 // The shell remains responsible for the first approval. A
                 // replacement may only use current trust and must never prompt.
                 var approval = await HostConnection.RequestConsent(socket, scope, features, false, device,
@@ -230,7 +254,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         }
     }
 
-    async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct, string? deviceKey = null, string? device = null)
+    async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         var snapshot = WindowsSessionAccess.Read();
@@ -246,22 +270,19 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         }
         HostSessionLog.Write($"desktop_admission_blocked session={snapshot.SessionId} console_session={snapshot.ConsoleSessionId} wts_state={snapshot.ConnectionState} locked={snapshot.Locked} active_locked_console={snapshot.IsActiveLockedConsole} desktop_open_error={snapshot.InputDesktopOpenError} reason={reason}");
         ShellBridge.Emit("desktop-unavailable", desktopReason: reason);
-        if (deviceKey is not null && device is not null && snapshot.Locked == true &&
-            (snapshot.ConnectionState == 4 || snapshot.IsActiveLockedConsole) &&
-            Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") == "1" && await Known(device))
-            await VerifyLockedConsoleDevice(tls, deviceKey, ct);
         await Status(tls, "admission-desktop-unavailable-v5", ct);
         return false;
     }
 
-    async Task VerifyLockedConsoleDevice(SslStream tls, string deviceKey, CancellationToken ct)
+    async Task<AdminInputConnection?> StartLockedConsole(SslStream tls, string deviceKey, CancellationToken ct)
     {
         try
         {
             using var user = WindowsIdentity.GetCurrent();
-            if (user.User is not { } sid || !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(sid.Value)) return;
+            if (user.User is not { } sid || !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(sid.Value)) return null;
             string pin = identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256);
-            await SessionAgentClient.VerifyLockedConsoleDevice(deviceKey, pin, async (nonce, token) =>
+            var worker = await AdminInputLauncher.StartLockedConsole(Guid.NewGuid(),
+                () => new WindowsDisplaySelection(display).Device, deviceKey, pin, async (nonce, token) =>
             {
                 await Wire.Write(tls, new(FullControlProtocol.LockedConsoleChallenge, Data: nonce), token);
                 var proof = await Wire.Read(tls, token, 2048);
@@ -270,12 +291,14 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     throw new AuthenticationException("Invalid locked console proof");
                 return signature;
             }, ct);
-            HostSessionLog.Write("locked_console_device_verified");
+            HostSessionLog.Write("locked_console_worker_ready");
+            return worker;
         }
         catch (Exception error) when (!ct.IsCancellationRequested &&
             (Expected(error) || error is System.Security.SecurityException or UnauthorizedAccessException or System.ComponentModel.Win32Exception))
         {
             HostSessionLog.Write($"locked_console_device_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+            return null;
         }
     }
 

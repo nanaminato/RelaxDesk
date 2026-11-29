@@ -102,6 +102,15 @@ internal sealed class ShellBridge : IDisposable
         public CancellationToken Token => Lifetime.Token;
         internal Session(ShellBridge owner, CancellationToken stop)
         { this.owner = owner; Lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop); }
+        internal bool BindTrustedDevice(string fingerprint)
+        {
+            lock (owner.sync)
+            {
+                if (disposed || Requested || owner.revocationOverflow || owner.revoked.Contains(fingerprint)) return false;
+                Device = fingerprint;
+                return true;
+            }
+        }
         public Task<ConsentDecision> Request(string endpoint, string[] features, bool fullControl, string? deviceFingerprint, CancellationToken cancellation, bool passwordLogin = false, bool reconnectOnly = false)
         {
             lock (owner.sync)

@@ -13,9 +13,14 @@ public static class FullControlProtocol
     public const string LockedConsoleChallenge = "locked-console-challenge-v1";
     public const string LockedConsoleProof = "locked-console-proof-v1";
 
-    public static void RequireCurrent(Packet packet)
+    public static void RequireCurrent(Packet packet, bool lockedConsole = false)
     {
-        SessionCapabilities.RequireAll(packet.Features);
+        if (lockedConsole)
+        {
+            if (SessionCapabilities.Validate(packet.Features).Length != 0)
+                throw new InvalidDataException("Locked console session cannot grant additional features");
+        }
+        else SessionCapabilities.RequireAll(packet.Features);
         if(packet.InputVersion!=InputProtocol.Version||packet.DisplayVersion!=DisplayProtocol.TopologyVersion||packet.VideoVersion!=VideoSettingsProtocol.Version)
             throw new InvalidDataException("Unsupported session profile; update both endpoints");
     }

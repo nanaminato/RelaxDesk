@@ -351,12 +351,13 @@ public sealed partial class ViewerWindow : Window
             StartDisplaySession(connection);
             BeginVideoSettings(connection);
             controlTraffic = new(connection.Control, leaveOpen: true);
-            fileTraffic = new(connection.Data!);
+            fileTraffic = connection.Data is null ? null : new(connection.Data);
             var clipboardCounters = new TrafficAccountingCounters();
-            clipboardTraffic = new(connection.ClipboardData!, sharedCounters: clipboardCounters);
+            clipboardTraffic = connection.ClipboardData is null ? null : new(connection.ClipboardData, sharedCounters: clipboardCounters);
             audioTraffic = connection.AudioData is null ? null : new(connection.AudioData);
-            await StartFileSession(connection,fileTraffic,cancellation.Token);
-            var clipboardOffers=StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token);
+            if (fileTraffic is not null) await StartFileSession(connection,fileTraffic,cancellation.Token);
+            var clipboardOffers = clipboardTraffic is null ? null :
+                StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token);
             StartAudio(connection,audioTraffic,permissionGate,cancellation.Token);
             long initialCoalescedMoves = outgoing.CoalescedMoves;
             long initialDroppedPointerMoves = Interlocked.Read(ref droppedPointerMoves);
@@ -424,7 +425,7 @@ public sealed partial class ViewerWindow : Window
                     {
                         if (!connection.AcceptClipboardRecoveryOffer(packet))
                             throw new InvalidDataException("Unexpected clipboard recovery offer");
-                        if (ClipboardFormats.Granted(permissionGate).Any) clipboardOffers.TryWrite(packet);
+                        if (ClipboardFormats.Granted(permissionGate).Any) clipboardOffers?.TryWrite(packet);
                         continue;
                     }
                     if (packet.Kind == QuicRecoveryProtocol.OfferKind)

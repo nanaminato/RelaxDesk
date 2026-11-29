@@ -36,7 +36,24 @@ internal static class VideoHostSession
         if (synthetic && !IPAddress.IsLoopback(((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address))
             throw new AuthenticationException("Synthetic video testing is loopback-only");
         var originalDesktop = synthetic ? null : WindowsSessionAccess.Read();
-        originalDesktop?.EnsureAllowed();
+        bool lockedConsole = elevated?.LockedConsole == true;
+        void CheckServiceDesktop(WindowsSessionSnapshot snapshot)
+        {
+            if (lockedConsole && snapshot.IsActiveLockedConsole)
+            {
+                if (snapshot.SessionChangeFrom(originalDesktop!) is { } change)
+                    throw new WindowsSessionUnavailableException(change);
+                return;
+            }
+            snapshot.EnsureBrokerLeaseAllowedFrom(originalDesktop!);
+        }
+        if (lockedConsole)
+        {
+            if (originalDesktop is null || originalDesktop.SessionId != originalDesktop.ConsoleSessionId)
+                throw new WindowsSessionUnavailableException("physical-console-session-changed");
+            CheckServiceDesktop(originalDesktop);
+        }
+        else originalDesktop?.EnsureAllowed();
         var displaySelection=synthetic?null:new WindowsDisplaySelection(selectedDisplay);
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
@@ -44,13 +61,13 @@ internal static class VideoHostSession
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
         var displays=new HostDisplaySession(displaySelection,synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology);
         int displayVersion=displays?.Version??0;
-        var features = SessionCapabilities.RequireAll(grantedFeatures);
+        var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
         var video=hello.VideoVersion==VideoSettingsProtocol.Version?new HostVideoSettings():null;
         var fileRoot = features.Contains(SessionCapabilities.FileTransfer) && selectedFileRoot is not null ? new WindowsFileRoot(selectedFileRoot) : null;
         // A directly launched Host is already in the interactive user session;
         // clipboard file exposure must not depend on the optional shell bridge.
         var clipboardSources = !synthetic && features.Contains(SessionCapabilities.ClipboardFiles) ? new ClipboardFileSources() : null;
-        if(fileRoot is null)throw new InvalidDataException("Current session requires file staging");
+        if(!lockedConsole && fileRoot is null)throw new InvalidDataException("Current session requires file staging");
         bool resumeFiles=hello.FileResume&&fileRoot is not null&&fileResumes is not null&&clipboardSources is null;
         string? fileScope=resumeFiles?await fileResumes!.Scope():null;
         using var datagrams = OpenDatagrams();
@@ -292,12 +309,12 @@ internal static class VideoHostSession
             slot.Detach(); // The authenticated stream now owns the accepted socket.
             return new TrafficAccountingStream(incoming.Stream, sharedCounters: clipboardCounters);
         }
-        await using var richClipboard=new ClipboardContentSession(clipboardTraffic??throw new InvalidDataException("Current clipboard channel missing"),
+        await using var richClipboard=lockedConsole ? null : new ClipboardContentSession(clipboardTraffic??throw new InvalidDataException("Current clipboard channel missing"),
             CreateRichClipboard,gate,clipboardLifetime.Token,HostSessionLog.Write,pollMilliseconds: remoteFiles is null ? 250 : 20, receiveFiles:remoteFiles is not null,
             reattach:clipboardRecovery?ReattachClipboard:null);
         var clipboardSender = Task.Run(async () =>
         {
-            await richClipboard.Completion;
+            if (richClipboard is not null) await richClipboard.Completion;
             if(!session.IsCancellationRequested)foreach(string feature in features.Where(SessionCapabilities.IsClipboard))await WriteControl(new("component-unavailable-v5",Features:[feature]));
             await Task.Delay(Timeout.Infinite,session.Token);
         }, session.Token);
@@ -678,7 +695,7 @@ internal static class VideoHostSession
             ? WindowsSessionAccess.Watch(session.Token, TransitionSnapshot):
             simulatedPause?WindowsSessionAccess.Watch(session.Token, TestDesktop, authorize:desktopPause.Check):
             synthetic?Task.Delay(Timeout.Infinite,session.Token):WindowsSessionAccess.Watch(session.Token, authorize:
-                elevated?.Desktop is null ? desktopPause.CheckOrAutoPause : snapshot=>snapshot.EnsureBrokerLeaseAllowedFrom(originalDesktop!));
+                elevated?.Desktop is null ? desktopPause.CheckOrAutoPause : CheckServiceDesktop);
         Task observedSession=Observe(sessionWatch,"windows-session",failures,session.Token);
         async Task WatchAdmin()
         {

@@ -15,16 +15,6 @@ public sealed class SessionAgentClient:IAsyncDisposable
     public bool Healthy=>Volatile.Read(ref healthy)!=0;
     public Task Completion=>running;
     public int? InputWorkerPid { get; private init; }
-    public static async Task VerifyLockedConsoleDevice(string deviceKey, string tlsFingerprint,
-        Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken ct)
-    {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(12));
-        var token = deadline.Token;
-        using var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, token);
-        await ProveLockedConsoleDevice(pipe, Guid.NewGuid().ToString("N"), deviceKey, tlsFingerprint, prove, token);
-    }
-
     public static async Task<SessionAgentClient> ConnectLockedConsoleInput(Guid grant, string deviceKey, string tlsFingerprint,
         Func<byte[], CancellationToken, Task<byte[]>> prove, Func<string> selectDisplay, CancellationToken ct)
     {

@@ -287,7 +287,8 @@ public sealed class SessionClient : IDisposable
             ConnectionStepChanged?.Invoke("host-approval");
             approval = await Wire.Read(Control, ct);
         }
-        if (approval.Kind == FullControlProtocol.LockedConsoleChallenge)
+        bool lockedConsole = approval.Kind == FullControlProtocol.LockedConsoleChallenge;
+        if (lockedConsole)
         {
             if (userName is null || !deviceChallenged || deviceKey is null ||
                 approval.Data is not { Length: 32 } challenge ||
@@ -331,7 +332,7 @@ public sealed class SessionClient : IDisposable
         if (approval == new Packet(FullControlProtocol.InputUnavailable))
             throw new FullControlInputUnavailableException();
         if (approval.Kind != FullControlProtocol.Approved || approval.Text is null || approval.Capabilities is not { Length: > 0 }) throw new AuthenticationException("Host approval/capabilities missing");
-        FullControlProtocol.RequireCurrent(approval);
+        FullControlProtocol.RequireCurrent(approval, lockedConsole);
         if (H264Only && approval.Capabilities is not ["h264"])
             throw new InvalidDataException("Host did not accept the H.264-only codec offer");
         if (approval.DeviceCredential is { } issued)
@@ -357,7 +358,8 @@ public sealed class SessionClient : IDisposable
         SupportsFileResume=approval.FileResume;FileScope=approval.FileScope;
         if (Capabilities.Any(c => c is not ("h264" or "deflate"))) throw new InvalidDataException("Unknown negotiated capability");
         if(approval.Text is not {Length:64} || !approval.Text.All(char.IsAsciiHexDigit) ||
-            approval.DataTicket is not {Length:64} || !approval.DataTicket.All(char.IsAsciiHexDigit) || approval.DataTicket==approval.Text)
+            (lockedConsole ? approval.DataTicket is not null :
+                approval.DataTicket is not {Length:64} || !approval.DataTicket.All(char.IsAsciiHexDigit) || approval.DataTicket==approval.Text))
             throw new AuthenticationException("Missing or invalid session binding tickets");
         bool richClipboard=SessionCapabilities.RichClipboard(Features);
         bool sound=Features.Contains(SessionCapabilities.SystemAudio);
