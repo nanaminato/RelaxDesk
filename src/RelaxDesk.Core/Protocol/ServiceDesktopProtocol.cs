@@ -68,23 +68,25 @@ public static class ServiceDesktopProtocol
     }
 }
 
-// Worker-thread state. A desktop change invalidates all input stamped while the
-// previous image was visible. Only the same unlocked interactive session is eligible.
+public enum ServiceInputDesktop { UserDesktop, UacConsent, LockedConsole }
+
+// Worker-thread state. A change of desktop or its authorization invalidates
+// all input stamped while the previous image was visible.
 public sealed class ServiceDesktopEpoch
 {
-    string? desktop;
+    ServiceInputDesktop? desktop;
     public long Epoch { get; private set; } = 1;
-    public bool Secure => desktop == "Winlogon";
-    public bool Observe(string name)
+    public bool Secure => desktop is ServiceInputDesktop.UacConsent or ServiceInputDesktop.LockedConsole;
+    public bool Observe(ServiceInputDesktop current)
     {
-        if (name is not ("Default" or "Winlogon")) throw new InvalidDataException("Unsupported service desktop");
-        if (desktop == name) return false;
+        if (!Enum.IsDefined(current)) throw new InvalidDataException("Unsupported service desktop");
+        if (desktop == current) return false;
         if (desktop is not null)
         {
             if (Epoch == 1_000_000) throw new IOException("Desktop epoch exhausted");
             Epoch++;
         }
-        desktop = name;
+        desktop = current;
         return true;
     }
     public void BeginTransition()

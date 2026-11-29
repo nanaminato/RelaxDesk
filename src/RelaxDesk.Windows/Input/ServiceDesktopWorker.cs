@@ -56,7 +56,8 @@ public static class ServiceDesktopWorker
             EnsureSnapshotAllowed(snapshot);
             if (snapshot.InputDesktop != snapshot.ThreadDesktop)
                 throw new InputDesktopChangedException();
-            if (state.Observe(snapshot.InputDesktop!))
+            var desktop = snapshot.InputDesktop == "Winlogon" ? ServiceInputDesktop.UacConsent : ServiceInputDesktop.UserDesktop;
+            if (state.Observe(desktop))
             { secureCapture?.Dispose();secureCapture=null;input!.ReleaseAll(); }
             return snapshot;
         }
