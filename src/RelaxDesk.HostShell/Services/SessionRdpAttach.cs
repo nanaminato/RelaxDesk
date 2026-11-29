@@ -331,6 +331,11 @@ internal static class SessionRdpAttach
                     if (readySince is { } since && clock.Elapsed - since >= TimeSpan.FromMilliseconds(800))
                     {
                         attachment.StopAccepting();
+                        // A newly owned attachment supersedes an earlier external yield.
+                        try { File.Delete(YieldPath); }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                        { Record("session_attach_yield_clear_failed type=" + error.GetType().Name); }
+                        Volatile.Write(ref cooldownUntil, 0);
                         current = attachment;
                         attached = true;
                         Record($"session_attach_ready session={session} elapsed_ms={clock.ElapsedMilliseconds}");
