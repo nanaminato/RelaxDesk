@@ -39,10 +39,11 @@ public sealed class SessionAgentClient:IAsyncDisposable
     }
 
     static async Task ProveLockedConsoleDevice(NamedPipeClientStream pipe, string registrationNonce, string deviceKey,
-        string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken token, string? userName, byte[]? password)
+        string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken token, string? userName, byte[]? password,
+        bool direct = false)
     {
         LocalAgentPipe.AuthenticateServer(pipe);
-        await SessionAgentProtocol.Write(pipe, new("locked-console-prove", registrationNonce), token);
+        await SessionAgentProtocol.Write(pipe, new(direct ? SessionAgentProtocol.RdpDirectRequest : "locked-console-prove", registrationNonce), token);
         await Wire.Write(pipe, new("locked-console-profile-v1", Text: tlsFingerprint, DeviceKey: deviceKey, Origin: userName, Data: password), token);
         var challenge = await Wire.Read(pipe, token, 2048);
         if (challenge.Data is not { Length: 32 } nonce || challenge != new Packet(FullControlProtocol.LockedConsoleChallenge, Data: nonce))
@@ -50,6 +51,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
         var proof = await prove(nonce, token);
         if (proof.Length != 64) throw new InvalidDataException("Invalid locked console proof");
         await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleProof, Data: proof), token);
+        if (direct) return;
         var result = await Wire.Read(pipe, token, 2048);
         if (result == new Packet(FullControlProtocol.LockedConsoleUnsupported))
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
@@ -57,6 +59,52 @@ public sealed class SessionAgentClient:IAsyncDisposable
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
         if (result != new Packet("locked-console-device-verified-v1"))
             throw new IOException("Broker rejected locked console device");
+    }
+
+    public static async Task<bool> RequestDirectRdp(string deviceKey, string pin,
+        Func<byte[], CancellationToken, Task<byte[]>> prove, Action<string> notifyShell,
+        CancellationToken ct, string? userName, byte[]? password)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        string id = Guid.NewGuid().ToString("N");
+        using var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, deadline.Token);
+        await ProveLockedConsoleDevice(pipe, id, deviceKey, pin, prove, deadline.Token, userName, password, direct: true);
+        var grant = await SessionAgentProtocol.Read(pipe, deadline.Token);
+        if (!UseDirectGrant(grant, id, deadline)) return false;
+        notifyShell(id);
+        return await SessionAgentProtocol.Read(pipe, deadline.Token) == new SessionAgentPacket(SessionAgentProtocol.RdpDirectReady, id);
+    }
+
+    public static async Task<bool> ConsumeDirectRdp(string id, Func<CancellationToken, Task<bool>> attach, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
+        using var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, deadline.Token);
+        LocalAgentPipe.AuthenticateServer(pipe);
+        await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.RdpDirectConsume, id), deadline.Token);
+        var grant = await SessionAgentProtocol.Read(pipe, deadline.Token);
+        if (!UseDirectGrant(grant, id, deadline)) return false;
+        var finished = SessionAgentProtocol.Read(pipe, deadline.Token);
+        var attaching = attach(deadline.Token);
+        if (await Task.WhenAny(finished, attaching) == finished)
+        {
+            await deadline.CancelAsync();
+            try { await attaching; } catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+            return false;
+        }
+        bool success = await attaching;
+        await SessionAgentProtocol.Write(pipe, new(success ? SessionAgentProtocol.RdpDirectReady : SessionAgentProtocol.RdpDirectFailed, id), deadline.Token);
+        return success && await finished == new SessionAgentPacket(SessionAgentProtocol.RdpDirectReady, id);
+    }
+
+    static bool UseDirectGrant(SessionAgentPacket packet, string id, CancellationTokenSource deadline)
+    {
+        long remaining = packet.Sequence - Environment.TickCount64;
+        if (packet != new SessionAgentPacket(SessionAgentProtocol.RdpDirectGrant, id, packet.Sequence) ||
+            remaining is <= 0 or > RdpDirectAttempt.WindowMilliseconds) return false;
+        deadline.CancelAfter(TimeSpan.FromMilliseconds(remaining));
+        return true;
     }
     public static async Task<SessionAgentClient> ConnectInput(AdminInputLaunchRequest request, CancellationToken ct)
     {
@@ -100,25 +148,6 @@ public sealed class SessionAgentClient:IAsyncDisposable
             if (response == new SessionAgentPacket("rdp-attach-authorized-v1", nonce, session)) return true;
             if (response == new SessionAgentPacket("rdp-attach-denied-v1", nonce, session)) return false;
             throw new IOException("Broker rejected RDP attach authorization request");
-        }
-        finally { pipe.Dispose(); }
-    }
-
-    /// <summary>Asks the broker to disconnect this session's current RDP client.</summary>
-    public static async Task<bool> TakeoverSession(uint session, CancellationToken ct)
-    {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
-        var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, deadline.Token);
-        try
-        {
-            LocalAgentPipe.AuthenticateServer(pipe);
-            string nonce = Guid.NewGuid().ToString("N");
-            await SessionAgentProtocol.Write(pipe, new("rdp-takeover", nonce, session), deadline.Token);
-            var response = await SessionAgentProtocol.Read(pipe, deadline.Token);
-            if (response == new SessionAgentPacket("rdp-takeover-ok-v1", nonce, session)) return true;
-            if (response == new SessionAgentPacket("rdp-takeover-denied-v1", nonce, session)) return false;
-            throw new IOException("Broker rejected RDP takeover request");
         }
         finally { pipe.Dispose(); }
     }

@@ -34,12 +34,11 @@ internal static class SessionRdpAttach
     internal static Func<WindowsSessionSnapshot> ReadSession { get; set; } = WindowsSessionAccess.Read;
     internal static Func<bool> PolicyEnabled { get; set; } = MachinePolicyEnabled;
     internal static Func<uint, CancellationToken, Task<bool>> Authorize { get; set; } = SessionAgentClient.AuthorizeRdpAttach;
-    internal static Func<uint, CancellationToken, Task<bool>> Takeover { get; set; } = SessionAgentClient.TakeoverSession;
     internal static Func<int?> ReadRdpPort { get; set; } = WindowsSessionTable.ReadRdpListenerPort;
     internal static Func<string?> ResolveClient { get; set; } = ResolveHostClient;
     internal static Func<uint, int, string, CancellationToken, Task<Attachment?>> StartClient { get; set; } = StartProductionClient;
 
-    internal sealed class Attachment(Func<bool> alive, Action release) : IDisposable
+    internal sealed class Attachment(Func<bool> alive, Action release, Func<bool>? ownsSession = null, Action? stopAccepting = null) : IDisposable
     {
         int disposed;
 
@@ -58,6 +57,9 @@ internal static class SessionRdpAttach
             try { release(); }
             catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException or System.ComponentModel.Win32Exception or NotSupportedException) { }
         }
+
+        public bool OwnsSession => Alive && (ownsSession?.Invoke() ?? true);
+        public void StopAccepting() => stopAccepting?.Invoke();
     }
 
     static string SizePath => Path.Combine(
@@ -126,27 +128,33 @@ internal static class SessionRdpAttach
     /// an explicit revoke tears the helper down instead of leaving the session
     /// attached indefinitely.
     /// </summary>
-    internal static void Maintain()
+    internal static bool Maintain()
     {
         var held = Volatile.Read(ref current);
-        if (held is null) return;
+        if (held is null) return false;
         // An external mstsc took the session over; yield instead of fighting.
-        if (!held.Alive)
+        if (!held.OwnsSession)
         {
+            var snapshot = ReadSession();
+            bool external = snapshot.SessionId is { } session && session != snapshot.ConsoleSessionId &&
+                snapshot.ConnectionState == 0 && WindowsSessionTable.ReadClientName(session) is { Length: > 0 } client &&
+                !string.Equals(client, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(YieldPath)!);
                 File.WriteAllText(YieldPath, DateTimeOffset.UtcNow.ToString("O"));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            Volatile.Write(ref cooldownUntil, Environment.TickCount64 + 120000);
             Release("session_attach_yielded");
-            return;
+            return external;
         }
         long now = Environment.TickCount64;
-        if (now < Interlocked.Read(ref nextPolicyCheck)) return;
+        if (now < Interlocked.Read(ref nextPolicyCheck)) return false;
         Interlocked.Exchange(ref nextPolicyCheck, now + 10000);
-        if (Volatile.Read(ref suppressed) == 0 && Enabled()) return;
+        if (Volatile.Read(ref suppressed) == 0 && Enabled()) return false;
         Release("session_attach_revoked");
+        return false;
     }
 
     static long nextSizeSample;
@@ -186,19 +194,15 @@ internal static class SessionRdpAttach
     static long disconnectedSince;
 
     /// <summary>Attaches the current session when it is disconnected. Idempotent.</summary>
-    internal static async Task<bool> EnsureAsync(CancellationToken ct)
+    internal static async Task<bool> EnsureAsync(CancellationToken ct, bool direct = false)
     {
         var snapshot = ReadSession();
-        if (snapshot.Denial is null)
+        if (!direct && snapshot.Denial is null)
         {
             Interlocked.Exchange(ref disconnectedSince, 0);
             return true;
         }
-        // A locked, still-connected session (an external mstsc sitting at the
-        // logon screen) can only be served after an authorized takeover. The
-        // broker disconnects that client; the ordinary attach path then runs.
-        bool takeover = snapshot.Denial == "session-locked" && Enabled();
-        if (snapshot.Denial != "session-not-active" && !takeover)
+        if (direct ? snapshot.ConnectionState != 0 : snapshot.Denial != "session-not-active")
         {
             Interlocked.Exchange(ref disconnectedSince, 0);
             return false;
@@ -218,51 +222,33 @@ internal static class SessionRdpAttach
             RecordState($"session_attach_refused session={snapshot.SessionId} console={snapshot.ConsoleSessionId}");
             return false;
         }
-        if (takeover)
+        string? external = direct ? WindowsSessionTable.ReadClientName(session) : null;
+        if (direct && (string.IsNullOrEmpty(external) ||
+            string.Equals(external, Environment.MachineName, StringComparison.OrdinalIgnoreCase))) return false;
+        if (!direct)
         {
-            try
-            {
-                if (!await Takeover(session, ct))
-                {
-                    RecordState("session_attach_takeover_denied");
-                    return false;
-                }
-                RecordState($"session_attach_takeover_ok session={session}");
-            }
-            catch (Exception error) when (error is not OperationCanceledException)
-            {
-                Record("session_attach_takeover_failed type=" + error.GetType().Name);
-                return false;
-            }
-            var wait = Stopwatch.StartNew();
-            while (wait.Elapsed < TimeSpan.FromSeconds(10) && ReadSession().Denial != "session-not-active")
-                await Task.Delay(250, ct);
-            Interlocked.Exchange(ref disconnectedSince, 0);
-        }
-        else
-        {
-            // Do not race a user's mstsc reconnect: require the session to stay
-            // disconnected for a short interval before taking it over.
-            long now = Environment.TickCount64;
+            // Wait for a transient external reconnect before starting a local client.
+            long observedAt = Environment.TickCount64;
             long since = Interlocked.Read(ref disconnectedSince);
             if (since == 0)
             {
-                Interlocked.Exchange(ref disconnectedSince, now);
+                Interlocked.Exchange(ref disconnectedSince, observedAt);
                 return false;
             }
-            if (now - since < 2500) return false;
-        }
-        bool authorized;
-        try { authorized = await Authorize(session, ct); }
-        catch (Exception error) when (error is not OperationCanceledException)
-        {
-            Record("session_attach_broker_unavailable type=" + error.GetType().Name);
-            return false;
-        }
-        if (!authorized)
-        {
-            Record("session_attach_denied");
-            return false;
+            if (observedAt - since < 2500) return false;
+            try
+            {
+                if (!await Authorize(session, ct))
+                {
+                    Record("session_attach_denied");
+                    return false;
+                }
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                Record("session_attach_broker_unavailable type=" + error.GetType().Name);
+                return false;
+            }
         }
         await gate.WaitAsync(ct);
         try
@@ -274,12 +260,17 @@ internal static class SessionRdpAttach
             }
             if (current is { } existing)
             {
-                if (existing.Alive && ReadSession().Denial is null) return true;
+                if (direct) return false;
+                if (existing.OwnsSession && ReadSession().Denial is null) return true;
                 existing.Dispose();
                 current = null;
             }
-            if (ReadSession().Denial is null) return true;
-            if (Environment.TickCount64 < Volatile.Read(ref cooldownUntil))
+            var pending = ReadSession();
+            if (!direct && pending.Denial is null) return true;
+            if ((direct ? pending.ConnectionState != 0 || WindowsSessionTable.ReadClientName(session) != external :
+                    pending.Denial != "session-not-active") || pending.SessionId != session ||
+                pending.ConsoleSessionId != snapshot.ConsoleSessionId) return false;
+            if (!direct && Environment.TickCount64 < Volatile.Read(ref cooldownUntil))
             {
                 Record("session_attach_cooldown");
                 return false;
@@ -302,6 +293,7 @@ internal static class SessionRdpAttach
                     return false;
                 }
                 var clock = Stopwatch.StartNew();
+                bool owned = false;
                 while (clock.Elapsed < TimeSpan.FromSeconds(25))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -316,7 +308,12 @@ internal static class SessionRdpAttach
                         break;
                     }
                     var now = ReadSession();
-                    if (now.Denial is null && now.SessionId == session)
+                    if (now.SessionId != session || now.ConsoleSessionId != snapshot.ConsoleSessionId || !Enabled()) break;
+                    bool owns = attachment.OwnsSession;
+                    if (owns && !owned) attachment.StopAccepting();
+                    if (direct && owned && !owns && now.ConnectionState == 0) break;
+                    owned |= owns;
+                    if (now.Denial is null && owns)
                     {
                         current = attachment;
                         attached = true;
@@ -338,7 +335,7 @@ internal static class SessionRdpAttach
                 if (!attached)
                 {
                     attachment?.Dispose();
-                    Volatile.Write(ref cooldownUntil, Environment.TickCount64 + 20000);
+                    Volatile.Write(ref cooldownUntil, Environment.TickCount64 + 120000);
                 }
             }
         }
@@ -373,14 +370,17 @@ internal static class SessionRdpAttach
             var process = client;
             Record($"session_attach_started session={session} rdp_port={port} client_pid={process.Id}");
             return Task.FromResult<Attachment?>(new Attachment(
-                () => relay.IsListening && !process.HasExited,
+                () => !process.HasExited,
                 () =>
                 {
                     try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
                     catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
                     process.Dispose();
                     _ = relay.DisposeAsync();
-                }));
+                },
+                () => relay.LastTargetSourcePort != 0 &&
+                    string.Equals(WindowsSessionTable.ReadClientName(session), Environment.MachineName,
+                        StringComparison.OrdinalIgnoreCase), relay.StopAccepting));
         }
         catch
         {

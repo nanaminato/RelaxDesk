@@ -150,9 +150,10 @@ internal static class RdpAttachVerification
                     Check(HasLog("service_lease_recovered") ||
                         window.Host.LifecycleSnapshot().Any(line => line.Contains("service_lease_recovered", StringComparison.Ordinal)));
                     string[] lifecycle = window.Host.LifecycleSnapshot();
+                    int endedIndex = Array.FindIndex(lifecycle, line => line.Contains("service_lease_ended", StringComparison.Ordinal));
                     int attachIndex = Array.FindIndex(lifecycle, line => line.Contains("session_attach_ready", StringComparison.Ordinal));
                     int recoveredIndex = Array.FindIndex(lifecycle, line => line.Contains("service_lease_recovered", StringComparison.Ordinal));
-                    Check(attachIndex >= 0 && recoveredIndex > attachIndex);
+                    Check(endedIndex >= 0 && attachIndex > endedIndex && recoveredIndex > attachIndex);
                     Check(window.Host.Generation == generation && window.Host.ListeningEndpoint?.Port == port);
                 }
 
@@ -163,6 +164,11 @@ internal static class RdpAttachVerification
                     await window.Decide(true);
                     await connecting;
                     Check((await second.Video.Read(deadline.Token)).Data.Length > 0);
+                    await window.Host.DisconnectForExternalRdpTakeover();
+                    Packet ended;
+                    do { ended = await SessionControl.Read(second.Control, deadline.Token); }
+                    while (!ConnectionRecovery.IsExplicitEnd(ended));
+                    Check(ended.EndReason == SessionEndReason.ExternalRdpTookOver);
                 }
 
                 // Explicit Stop Sharing must release the helper and suppress any
@@ -193,7 +199,7 @@ internal static class RdpAttachVerification
                 await Task.Delay(2500, deadline.Token);
                 Check(attached == 2);
 
-                Console.WriteLine($"PASS {checks} RDP attach coordination checks: disconnected Viewer receives WindowsSessionDisconnected, attach runs before the lease rebuild, listener/generation stay stable, a new Viewer reconnects, Stop Sharing suppresses re-attach, and revoking machine policy releases the helper; synthetic RDP broker/client and WTS, console test broker");
+                Console.WriteLine($"PASS {checks} RDP attach coordination checks: disconnect and external takeover terminal reasons, cleanup before attach, attach before lease rebuild, stable listener, Viewer reconnect, explicit stop, and policy revocation (synthetic RDP client and WTS, console test broker)");
             }
             catch (Exception error)
             {

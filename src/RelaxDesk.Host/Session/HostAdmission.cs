@@ -208,62 +208,11 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             try
             {
                 var snapshot = WindowsSessionAccess.Read();
-                // A disconnected session has no display; re-attach it through the
-                // local RDP loopback before the console-bound lock-screen handler
-                // can claim the request. The lock-screen path only applies to the
-                // physical console.
-                if (!replacing && snapshot.Denial == "session-not-active")
+                if (!replacing && hello.ReconnectOnly &&
+                    snapshot.SessionId != snapshot.ConsoleSessionId && RecentlyYieldedToExternalRdp())
                 {
-                    HostSessionLog.Write($"rdp_attach_admission session={snapshot.SessionId} console={snapshot.ConsoleSessionId}");
-                    try
-                    {
-                        if (await SessionAutoAttach.EnsureAsync(lifetime.Token)) snapshot = WindowsSessionAccess.Read();
-                    }
-                    catch (Exception error) when (error is not OperationCanceledException)
-                    {
-                        HostSessionLog.Write($"rdp_attach_admission_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}");
-                    }
-                }
-                // An external mstsc owns the session. The Viewer must take it
-                // over: ask the broker to disconnect that client and wait for the
-                // shell's own loopback attach, which then yields to mstsc again
-                // whenever mstsc reconnects.
-                if (!replacing && snapshot.Denial is null && snapshot.SessionId is { } ownedSession &&
-                    WindowsSessionTable.ReadClientAddress(ownedSession) is { Length: > 0 } external &&
-                    external != "127.0.0.1")
-                {
-                    if (RecentlyYieldedToExternalRdp())
-                    {
-                        // The shell just yielded to this mstsc. Do not take the
-                        // session back; end the request without an automatic
-                        // reconnect loop.
-                        HostSessionLog.Write($"rdp_takeover_yielded session={ownedSession} client={external}");
-                        await Status(tls, "admission-rdp-taken-over-v1", lifetime.Token);
-                        return;
-                    }
-                    HostSessionLog.Write($"rdp_takeover_admission session={ownedSession} client={external}");
-                    try
-                    {
-                        if (await SessionAgentClient.TakeoverSession(ownedSession, lifetime.Token))
-                        {
-                            long started = Environment.TickCount64;
-                            while (Environment.TickCount64 - started < 20000)
-                            {
-                                var current = WindowsSessionAccess.Read();
-                                if (current.Denial is null)
-                                {
-                                    snapshot = current;
-                                    break;
-                                }
-                                await Task.Delay(300, lifetime.Token);
-                            }
-                            HostSessionLog.Write($"rdp_takeover_result denial={WindowsSessionAccess.Read().Denial}");
-                        }
-                    }
-                    catch (Exception error) when (error is not OperationCanceledException)
-                    {
-                        HostSessionLog.Write($"rdp_takeover_failed type={error.GetType().Name}");
-                    }
+                    await Status(tls, "admission-rdp-taken-over-v1", lifetime.Token);
+                    return;
                 }
                 (AdminInputConnection Worker, WindowsDisplaySelection Display)? locked = null;
                 bool passwordAccess = false;
@@ -278,6 +227,55 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     }
                     catch (Exception error) when (Expected(error) || error is System.Security.SecurityException or UnauthorizedAccessException)
                     { HostSessionLog.Write($"locked_console_policy_unavailable type={error.GetType().Name}"); }
+                }
+                if (!replacing && serviceInputEnabled && hello.RdpTakeover && !hello.ReconnectOnly &&
+                    snapshot.ConnectionState == 0 && snapshot.SessionId is { } target &&
+                    target != snapshot.ConsoleSessionId &&
+                    WindowsSessionTable.ReadClientName(target) is { Length: > 0 } client &&
+                    !string.Equals(client, Environment.MachineName, StringComparison.OrdinalIgnoreCase) &&
+                    await Known(device) && scope.BindTrustedDevice(device))
+                {
+                    using var owner = WindowsIdentity.GetCurrent();
+                    if (owner.User is { } sid && ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(sid.Value))
+                    {
+                        var offer = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(28));
+                        await Wire.Write(tls, new("rdp-takeover-offer-v1", Text: offer.Value), decision.Token);
+                        var confirm = await Wire.Read(tls, decision.Token, 2048);
+                        if (confirm == new Packet("takeover-cancel-v5")) return;
+                        if (confirm != new Packet("takeover-confirm-v5", Text: confirm.Text) ||
+                            !offer.Consume(confirm.Text, DateTimeOffset.UtcNow) || !await Known(device))
+                            throw new AuthenticationException("Invalid RDP takeover confirmation");
+
+                        decision.CancelAfter(TimeSpan.FromSeconds(32));
+                        using var transition = CancellationTokenSource.CreateLinkedTokenSource(decision.Token, lifetime.Token);
+                        bool ready = false;
+                        try
+                        {
+                            ready = await SessionAgentClient.RequestDirectRdp(key,
+                                identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256),
+                                async (nonce, ct) =>
+                                {
+                                    await Wire.Write(tls, new(FullControlProtocol.LockedConsoleChallenge, Data: nonce), ct);
+                                    var proof = await Wire.Read(tls, ct, 2048);
+                                    if (proof.Data is not { Length: 64 } signature ||
+                                        proof != new Packet(FullControlProtocol.LockedConsoleProof, Data: signature))
+                                        throw new AuthenticationException("Invalid RDP takeover device proof");
+                                    return signature;
+                                }, attempt => ShellBridge.Emit("rdp-direct-request", sessionId: scope.Id, requestId: attempt),
+                                transition.Token, passwordAccess ? loginUser : null, passwordAccess ? loginSecret : null);
+                        }
+                        catch (Exception error) when (!lifetime.IsCancellationRequested &&
+                            (Expected(error) || error is System.Security.SecurityException or UnauthorizedAccessException))
+                        { HostSessionLog.Write($"rdp_direct_failed type={error.GetType().Name}"); }
+                        snapshot = WindowsSessionAccess.Read();
+                        if (!ready || snapshot.Denial is not null || snapshot.SessionId != target ||
+                            !string.Equals(WindowsSessionTable.ReadClientName(target), Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+                            !await Known(device))
+                        {
+                            await Status(tls, "admission-rdp-takeover-failed-v1", lifetime.Token);
+                            return;
+                        }
+                    }
                 }
                 if (!replacing && serviceInputEnabled && snapshot.Locked == true &&
                     (snapshot.ConnectionState == 4 || snapshot.IsActiveLockedConsole) &&
@@ -309,7 +307,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                         lockedDisplay: authorized.Display);
                     return;
                 }
-                if (!await CheckDesktop(tls, decision.Token, allowAttach: true)) return;
+                if (!await CheckDesktop(tls, decision.Token)) return;
                 // The shell remains responsible for the first approval. A
                 // replacement may only use current trust and must never prompt.
                 var approval = passwordAccess && scope.BindTrustedDevice(device) ? "APPROVE" :
@@ -353,12 +351,10 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         }
     }
 
-    async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct, bool allowAttach = false)
+    async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         var snapshot = WindowsSessionAccess.Read();
-        if (allowAttach && snapshot.Denial == "session-not-active" && await SessionAutoAttach.EnsureAsync(ct))
-            snapshot = WindowsSessionAccess.Read();
         string? reason = snapshot.Denial;
         if (reason is null)
         {

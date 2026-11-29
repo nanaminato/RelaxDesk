@@ -95,11 +95,13 @@ public sealed partial class ViewerWindow
         cancellation.ThrowIfCancellationRequested();
         return Task.FromResult(accepted);
     }
-    Task<bool> ConfirmSessionTakeover(CancellationToken ct)
+    Task<bool> ConfirmSessionTakeover(CancellationToken ct) => ConfirmSessionTakeover(ct, "Admission.TakeoverBody");
+
+    Task<bool> ConfirmSessionTakeover(CancellationToken ct, string body)
     {
         ct.ThrowIfCancellationRequested();
         var panel = new StackPanel { Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock { Text = Strings.Get("Admission.TakeoverBody"), TextWrapping = TextWrapping.Wrap, MaxWidth = 420 });
+        panel.Children.Add(new TextBlock { Text = Strings.Get(body), TextWrapping = TextWrapping.Wrap, MaxWidth = 420 });
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
         var proceed = new Button { Content = Strings.Get("Admission.TakeoverAction"), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 5, 12, 5) };
         var cancel = new Button { Content = Strings.Get("Admission.Cancel"), IsCancel = true, IsDefault = true, Padding = new Thickness(12, 5, 12, 5) };

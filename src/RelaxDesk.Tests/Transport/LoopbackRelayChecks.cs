@@ -49,6 +49,16 @@ static class LoopbackRelayChecks
                 read += chunk;
             }
             Check(read == payload.Length && response.AsSpan().SequenceEqual(payload), "relay did not forward bytes");
+            relay.StopAccepting();
+            Check(!relay.IsListening, "sealed relay still reports listening");
+            using var reconnect = new TcpClient();
+            bool reconnectRefused = false;
+            try { await reconnect.ConnectAsync(IPAddress.Loopback, relay.ListenPort, deadline.Token); }
+            catch (SocketException) { reconnectRefused = true; }
+            Check(reconnectRefused, "sealed relay accepted a reconnect");
+            await stream.WriteAsync(new byte[] { 42 }, deadline.Token);
+            Check(await stream.ReadAsync(response.AsMemory(0, 1), deadline.Token) == 1 && response[0] == 42,
+                "sealing the relay interrupted the existing transfer");
         }
 
         // The relay reports exactly one accepted connection and can be disposed independently.

@@ -740,11 +740,19 @@ internal static class VideoHostSession
                 _ => initial with { ConnectionState = 4 }
             };
         }
-        static WindowsSessionSnapshot ReadWithClientCheck()
+        uint? loopbackSession = originalDesktop is { SessionId: { } initialSession } &&
+            initialSession != originalDesktop.ConsoleSessionId &&
+            string.Equals(WindowsSessionTable.ReadClientName(initialSession), Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+                ? initialSession : null;
+        bool ExternalRdpOwnsSession(WindowsSessionSnapshot snapshot) =>
+            loopbackSession is { } sessionId && snapshot.SessionId == sessionId &&
+            snapshot.SessionChangeFrom(originalDesktop!) is null && snapshot.ConnectionState == 0 &&
+            WindowsSessionTable.ReadClientName(sessionId) is { Length: > 0 } client &&
+            !string.Equals(client, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+        WindowsSessionSnapshot ReadWithClientCheck()
         {
             var snapshot = WindowsSessionAccess.Read();
-            if (snapshot.SessionId is { } session && session != snapshot.ConsoleSessionId &&
-                WindowsSessionTable.ReadClientAddress(session) is { Length: > 0 } client && client != "127.0.0.1")
+            if (ExternalRdpOwnsSession(snapshot))
                 throw new WindowsSessionUnavailableException("session-taken-over");
             return snapshot;
         }
@@ -783,11 +791,31 @@ internal static class VideoHostSession
             if (currentDesktop.ConnectionState == 4 && currentDesktop.SessionChangeFrom(originalDesktop) is null)
                 desktopEnd = "session-disconnected";
         }
+        if (shellSession?.ExternalRdpTakeover == true ||
+            loopbackSession is not null && ExternalRdpOwnsSession(WindowsSessionAccess.Read()))
+            desktopEnd = "session-taken-over";
         HostSessionLog.Write($"session_end worker={worker} stage={failure?.Stage ?? "shutdown"} completed_frames={failure?.CompletedFrames ?? 0} state={first.Status} error_type={failure?.Error.GetType().Name ?? "none"} hresult=0x{failure?.Error.HResult ?? 0:X8} reason={failure?.Error.Message ?? "worker completed/cancelled"}");
         // Stop file I/O before closing the shared grants so transport loss can
         // suspend a resumable transfer instead of looking like a file denial.
         fileSession.Cancel();
         gate.Revoke();
+        if (loopbackSession is not null &&
+            (desktopEnd is "session-not-active" or "session-disconnected" ||
+             desktopEnd is null && shellSession?.WindowsDisconnected == true))
+        {
+            // WTS can report the loopback disconnect before the replacement client appears.
+            session.Cancel();
+            var transition = Stopwatch.StartNew();
+            do
+            {
+                if (shellSession?.ExternalRdpTakeover == true || ExternalRdpOwnsSession(WindowsSessionAccess.Read()))
+                {
+                    desktopEnd = "session-taken-over";
+                    break;
+                }
+                await Task.Delay(100);
+            } while (transition.Elapsed < TimeSpan.FromMilliseconds(1500));
+        }
         Exception? inputReleaseError = null;
         if (elevated is not null)
         {
@@ -824,6 +852,8 @@ internal static class VideoHostSession
                         _ => SessionEndReason.WindowsSessionUnavailable
                     };
                     await Wire.Write(controlTraffic, new("session-ended-v2", Text: "host-ended", EndReason: reason), terminal.Token);
+                    if (reason == SessionEndReason.ExternalRdpTookOver)
+                        HostSessionLog.Write("viewer_session_ended reason=ExternalRdpTookOver");
                 }
                 finally { controlWrite.Release(); }
             }

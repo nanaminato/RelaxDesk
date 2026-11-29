@@ -6,6 +6,7 @@
     "Admission.HostCleanupAction": "Vérifiez le clavier et la souris sur l’hôte, puis arrêtez et relancez le partage.",
     "Admission.TakeoverTitle": "Prendre le contrôle",
     "Admission.TakeoverBody": "Une session de contrôle est déjà en cours sur cet ordinateur. Continuer déconnectera le client actuel.",
+    "Admission.RdpTakeoverBody": "Le Bureau à distance Windows (mstsc) est connecté. Reprendre cette session déconnectera le client RDP actuel.",
     "Admission.TakeoverAction": "Prendre le contrôle",
     "Admission.Cancel": "Annuler",
     "Admission.Busy": "Une session de contrôle est déjà en cours. Réessayez après sa fermeture.",

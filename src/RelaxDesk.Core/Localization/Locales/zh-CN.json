@@ -6,6 +6,7 @@
     "Admission.HostCleanupAction": "请在本机检查键鼠状态，然后停止并重新启动共享。",
     "Admission.TakeoverTitle": "接管连接",
     "Admission.TakeoverBody": "此电脑已有控制会话。继续将断开当前控制端。",
+    "Admission.RdpTakeoverBody": "Windows 远程桌面（mstsc）已连接。接管此会话将断开当前的 RDP 客户端。",
     "Admission.TakeoverAction": "接管连接",
     "Admission.Cancel": "取消",
     "Admission.Busy": "此电脑已有控制会话。请等当前会话结束后再试。",

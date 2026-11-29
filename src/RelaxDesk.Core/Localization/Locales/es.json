@@ -6,6 +6,7 @@
     "Admission.HostCleanupAction": "Comprueba el teclado y el ratón en el equipo local y reinicia la sesión compartida.",
     "Admission.TakeoverTitle": "Tomar el control",
     "Admission.TakeoverBody": "Este equipo ya tiene una sesión de control. Si continúas, se desconectará el visor actual.",
+    "Admission.RdpTakeoverBody": "El Escritorio remoto de Windows (mstsc) está conectado. Si tomas el control de esta sesión, se desconectará el cliente RDP actual.",
     "Admission.TakeoverAction": "Tomar el control",
     "Admission.Cancel": "Cancelar",
     "Admission.Busy": "Este equipo ya tiene una sesión de control. Inténtalo de nuevo cuando termine.",

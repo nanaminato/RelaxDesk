@@ -76,6 +76,11 @@ internal sealed class ShellBridge : IDisposable
                             HostSessionLog.Write("session_cancel source=shell_windows_session_disconnected");
                             scope.Lifetime.Cancel();
                             break;
+                        case "EXTERNAL_RDP_TAKEOVER":
+                            scope.MarkExternalRdpTakeover();
+                            HostSessionLog.Write("session_cancel source=shell_external_rdp_takeover");
+                            scope.Lifetime.Cancel();
+                            break;
                         default:
                             if (!scope.Requested || scope.Consent.Decision.IsCompleted) break;
                             ConsentDecision? decision = parts[0] switch { "APPROVE" or "APPROVE_NEW"=>ConsentDecision.Allow,"DENY"=>ConsentDecision.Deny,_=>null };
@@ -106,6 +111,9 @@ internal sealed class ShellBridge : IDisposable
         int windowsDisconnected;
         internal bool WindowsDisconnected => Volatile.Read(ref windowsDisconnected) != 0;
         internal void MarkWindowsDisconnected() => Volatile.Write(ref windowsDisconnected, 1);
+        int externalRdpTakeover;
+        internal bool ExternalRdpTakeover => Volatile.Read(ref externalRdpTakeover) != 0;
+        internal void MarkExternalRdpTakeover() => Volatile.Write(ref externalRdpTakeover, 1);
         public string Id => Consent.Id;
         public CancellationToken Token => Lifetime.Token;
         internal Session(ShellBridge owner, CancellationToken stop)

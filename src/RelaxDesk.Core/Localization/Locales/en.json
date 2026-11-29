@@ -6,6 +6,7 @@
     "Admission.HostCleanupAction": "Check the keyboard and mouse locally, then stop and restart sharing.",
     "Admission.TakeoverTitle": "Take over connection",
     "Admission.TakeoverBody": "This computer already has a control session. Continuing will disconnect the current viewer.",
+    "Admission.RdpTakeoverBody": "Windows Remote Desktop (mstsc) is connected. Taking over this session will disconnect its current RDP client.",
     "Admission.TakeoverAction": "Take over",
     "Admission.Cancel": "Cancel",
     "Admission.Busy": "This computer already has a control session. Try again after it ends.",

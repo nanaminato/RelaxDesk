@@ -18,7 +18,7 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
     readonly List<Task> transfers = new();
     readonly object sync = new();
     readonly int targetPort;
-    int accepted, active, disposed;
+    int accepted, active, disposed, lastTargetSourcePort, listening = 1;
     Task accept = Task.CompletedTask;
 
     LoopbackTcpRelay(TcpListener listener, int targetPort, int listenPort)
@@ -31,7 +31,14 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
     public int ListenPort { get; }
     public int TargetPort => targetPort;
     public int Accepted => Volatile.Read(ref accepted);
-    public bool IsListening { get; private set; }
+    public int LastTargetSourcePort => Volatile.Read(ref lastTargetSourcePort);
+    public bool IsListening => Volatile.Read(ref listening) != 0;
+
+    /// <summary>Stops new connections while existing transfers continue.</summary>
+    public void StopAccepting()
+    {
+        if (Interlocked.Exchange(ref listening, 0) != 0) listener.Stop();
+    }
 
     public static LoopbackTcpRelay Start(int targetPort, int listenPort = 0)
     {
@@ -40,18 +47,19 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
         var listener = new TcpListener(IPAddress.Loopback, listenPort);
         listener.Server.NoDelay = true;
         listener.Start(4);
-        var relay = new LoopbackTcpRelay(listener, targetPort, ((IPEndPoint)listener.LocalEndpoint).Port) { IsListening = true };
+        var relay = new LoopbackTcpRelay(listener, targetPort, ((IPEndPoint)listener.LocalEndpoint).Port);
         relay.accept = relay.AcceptLoop(relay.stop.Token);
         return relay;
     }
 
     async Task AcceptLoop(CancellationToken token)
     {
-        while (!token.IsCancellationRequested)
+        while (IsListening && !token.IsCancellationRequested)
         {
             TcpClient client;
             try { client = await listener.AcceptTcpClientAsync(token); }
             catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException or SocketException) { return; }
+            if (!IsListening) { client.Dispose(); return; }
             Interlocked.Increment(ref accepted);
             if (Interlocked.Increment(ref active) > MaxConnections)
             {
@@ -76,9 +84,12 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
         using (client)
         {
             using var target = new TcpClient { NoDelay = true };
+            int sourcePort = 0;
             try
             {
                 await target.ConnectAsync(IPAddress.Loopback, targetPort, token);
+                sourcePort = ((IPEndPoint)target.Client.LocalEndPoint!).Port;
+                Volatile.Write(ref lastTargetSourcePort, sourcePort);
                 using var upstream = client.GetStream();
                 using var downstream = target.GetStream();
                 var toTarget = Copy(upstream, downstream, token);
@@ -90,6 +101,10 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
                 await Task.WhenAll(toTarget, toClient);
             }
             catch (Exception error) when (error is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { }
+            finally
+            {
+                if (sourcePort != 0) Interlocked.CompareExchange(ref lastTargetSourcePort, 0, sourcePort);
+            }
         }
     }
 
@@ -111,9 +126,8 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        IsListening = false;
+        StopAccepting();
         await stop.CancelAsync();
-        listener.Stop();
         try { await accept; } catch (Exception error) when (error is OperationCanceledException or SocketException or ObjectDisposedException) { }
         Task[] pending;
         lock (sync) pending = transfers.ToArray();

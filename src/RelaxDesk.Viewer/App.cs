@@ -329,7 +329,8 @@ public sealed partial class ViewerWindow : Window
                 }
                 await connection.ConnectWithPassword(target.Host, target.Port, previousPin ?? target.Pin,
                     target.UserName, target.Token, ConfirmPasswordServer, connecting.Token, reconnectOnly: previousPin is not null,
-                    deviceCredential: credential, confirmTakeover: ConfirmSessionTakeover);
+                    deviceCredential: credential, confirmTakeover: ConfirmSessionTakeover,
+                    confirmRdpTakeover: ct => ConfirmSessionTakeover(ct, "Admission.RdpTakeoverBody"));
                 if (!App.VerificationMode && connection.IssuedDeviceCredential is { } issued)
                 {
                     try { PasswordLoginSettings.SaveDeviceCredential(endpoint, issued); }

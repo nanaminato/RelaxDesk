@@ -15,6 +15,10 @@ public sealed class SessionBrokerServer
         Channel.CreateBounded<(uint, uint, bool)>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
     readonly CancellationTokenSource stop=new();
     int started;
+    RdpDirectAttempt? directAttempt;
+
+    bool DirectTransition(uint session) => Volatile.Read(ref directAttempt) is { Consumed: true } attempt &&
+        attempt.Session == session && attempt.Valid;
     public SessionBrokerServer(string approvedUser,string name=LocalAgentPipe.Name,Action<string>? diagnostic=null)
     {
         this.approvedUser=LocalAgentPipe.CanonicalUser(approvedUser);LocalAgentPipe.ValidateName(name);this.name=name;
@@ -39,7 +43,17 @@ public sealed class SessionBrokerServer
         {
             await foreach (var change in sessionChanges.Reader.ReadAllAsync(lifetime.Token))
             {
-                if (change.Revoke) { registry.Invalidate(change.Session); inputRegistry.Invalidate(change.Session); }
+                if (change.Revoke)
+                {
+                    bool expected = change.EventType is 4 or 7 && DirectTransition(change.Session);
+                    if (!expected)
+                    {
+                        if (Volatile.Read(ref directAttempt) is { } attempt && attempt.Session == change.Session)
+                            attempt.Outcome.TrySetResult(false);
+                        registry.Invalidate(change.Session);
+                    }
+                    inputRegistry.Invalidate(change.Session);
+                }
                 diagnostic($"wts_session_change session={change.Session} event_type={change.EventType} leases_revoked={change.Revoke}");
             }
         }, lifetime.Token);
@@ -98,17 +112,20 @@ public sealed class SessionBrokerServer
             {deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);registration=await SessionAgentProtocol.Read(pipe,deadline.Token);}
             if (registration.Kind == "rdp-takeover")
             {
-                if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
-                    throw new System.Security.SecurityException("RDP takeover requires the installed LocalSystem broker");
+                // Older clients can still send this request during a rolling update.
+                await Write(new("rdp-takeover-denied-v1", registration.Nonce, registration.Sequence), ct);
+                return;
+            }
+            if (registration.Kind is SessionAgentProtocol.RdpDirectRequest or SessionAgentProtocol.RdpDirectConsume)
+            {
+                if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
+                    registration != new SessionAgentPacket(registration.Kind, registration.Nonce))
+                    throw new System.Security.SecurityException("Direct RDP transition requires the installed LocalSystem broker");
                 using var requester = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: true);
-                requester.EnsureSession(allowDisconnected: true);
-                bool allowed = registration.Sequence == requester.Identity.SessionId &&
-                    requester.Identity.SessionId != InteractiveSessionLauncher.ReadConsoleSessionId() &&
-                    ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(requester.Identity.User);
-                bool disconnected = allowed && WindowsSessionTable.DisconnectSession(requester.Identity.SessionId);
-                diagnostic($"rdp_takeover session={requester.Identity.SessionId} allowed={allowed} disconnected={disconnected}");
-                await Write(new(allowed && disconnected ? "rdp-takeover-ok-v1" : "rdp-takeover-denied-v1",
-                    registration.Nonce, registration.Sequence), ct);
+                if (registration.Kind == SessionAgentProtocol.RdpDirectRequest)
+                    await RequestDirectRdp(pipe, requester, registration.Nonce, ct);
+                else
+                    await ConsumeDirectRdp(pipe, requester, registration.Nonce, ct);
                 return;
             }
             bool lockedConsole = registration == new SessionAgentPacket("locked-console-prove", registration.Nonce);
@@ -186,7 +203,9 @@ public sealed class SessionBrokerServer
                 var reading=SessionAgentProtocol.Read(pipe,deadline.Token);
                 if(await Task.WhenAny(reading,lease.Revoked)==lease.Revoked)
                 {await deadline.CancelAsync();try{await reading;}catch(OperationCanceledException){}break;}
-                var packet=await reading;peer.EnsureActive();checkLockedConsole?.Invoke();
+                var packet=await reading;
+                peer.EnsureSession(allowDisconnected: !inputLease && DirectTransition(peer.Identity.SessionId));
+                checkLockedConsole?.Invoke();
                 await Write(lease.Accept(packet, lockedConsole ? SecureAttention : null),ct);
             }
         }
@@ -233,7 +252,67 @@ public sealed class SessionBrokerServer
         {using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(2));await SessionAgentProtocol.Write(pipe,packet,deadline.Token);}
     }
 
-    async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct)
+    async Task RequestDirectRdp(NamedPipeServerStream pipe, AuthenticatedAgent requester, string id, CancellationToken ct)
+    {
+        var check = await VerifyLockedConsoleDevice(pipe, requester, ct, direct: true);
+        var inventory = WindowsSessionTable.ReadSnapshot();
+        var session = requester.Identity.SessionId;
+        var target = inventory.Find(session);
+        if (session == inventory.ConsoleSessionId || target is not { State: WtsConnectState.Active, UserSid: { } sid, ClientName: { Length: > 0 } client } ||
+            sid != requester.Identity.User || string.Equals(client, Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+            inventory.OwnedBy(sid).Count() != 1 || inventory.RdpListenerPort is null)
+            throw new System.Security.SecurityException("Direct RDP target no longer eligible");
+        var attempt = new RdpDirectAttempt(id, requester, inventory.ConsoleSessionId, client, check);
+        if (Interlocked.CompareExchange(ref directAttempt, attempt, null) is not null)
+            throw new IOException("An RDP transition is already pending");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(RdpDirectAttempt.WindowMilliseconds);
+        try
+        {
+            await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.RdpDirectGrant, id, attempt.ExpiresAt), ct);
+            diagnostic($"rdp_direct_granted attempt={id} session={session}");
+            var closed = pipe.ReadAsync(new byte[1], deadline.Token).AsTask();
+            if (await Task.WhenAny(closed, attempt.Outcome.Task) == closed) return;
+            bool success = await attempt.Outcome.Task;
+            await SessionAgentProtocol.Write(pipe, new(success ? SessionAgentProtocol.RdpDirectReady : SessionAgentProtocol.RdpDirectFailed, id), ct);
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+            attempt.Outcome.TrySetResult(false);
+            Interlocked.CompareExchange(ref directAttempt, null, attempt);
+        }
+    }
+
+    async Task ConsumeDirectRdp(NamedPipeServerStream pipe, AuthenticatedAgent shell, string id, CancellationToken ct)
+    {
+        if (!registry.IsCurrentAgent(shell.Identity) || Volatile.Read(ref directAttempt) is not { } attempt ||
+            attempt.Id != id || !attempt.Consume(shell))
+        {
+            await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.RdpDirectFailed, id), ct);
+            return;
+        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, attempt.ExpiresAt - Environment.TickCount64)));
+        bool success = false;
+        try
+        {
+            await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.RdpDirectGrant, id, attempt.ExpiresAt), deadline.Token);
+            diagnostic($"rdp_direct_consumed attempt={id} session={attempt.Session}");
+            var result = SessionAgentProtocol.Read(pipe, deadline.Token);
+            if (await Task.WhenAny(result, attempt.Outcome.Task) == result)
+                success = await result == new SessionAgentPacket(SessionAgentProtocol.RdpDirectReady, id) &&
+                    attempt.Valid && LocalAgentPipe.SessionActive(attempt.Session);
+        }
+        finally
+        {
+            attempt.Outcome.TrySetResult(success);
+            diagnostic($"rdp_direct_finished attempt={id} session={attempt.Session} ready={success}");
+        }
+        await SessionAgentProtocol.Write(pipe, new(success ? SessionAgentProtocol.RdpDirectReady : SessionAgentProtocol.RdpDirectFailed, id), ct);
+    }
+
+    async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct, bool direct = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
@@ -280,6 +359,11 @@ public sealed class SessionBrokerServer
             throw new System.Security.SecurityException("Locked console device proof rejected");
         diagnostic($"locked_console_device_verified session={requester.Identity.SessionId} pid={requester.Identity.ProcessId}");
         string fingerprint = DeviceIdentity.Fingerprint(publicKey);
+        if (direct)
+            return () =>
+            {
+                if (!Trusted(fingerprint)) throw new System.Security.SecurityException("Direct RDP policy was revoked");
+            };
         using (var recovery = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             recovery.CancelAfter(TimeSpan.FromSeconds(6));

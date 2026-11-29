@@ -14,6 +14,9 @@ internal static class RecoveryChecks
         Check(ConnectionRecovery.CanRetryDesktop(new RemoteSessionEndedException(SessionEndReason.WindowsSessionDisconnected), false));
         Check(ConnectionRecovery.CanRetryDesktop(new RemoteSessionEndedException(SessionEndReason.WindowsLocked), false));
         Check(!ConnectionRecovery.CanRetryDesktop(new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer), true));
+        Check(!ConnectionRecovery.CanRetryDesktop(new RemoteSessionEndedException(SessionEndReason.ExternalRdpTookOver), true));
+        Check(!ConnectionRecovery.IsTransient(new RemoteSessionEndedException(SessionEndReason.ExternalRdpTookOver)));
+        Check(!ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-rdp-taken-over-v1"), true));
         Check(ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-desktop-unavailable-v5"), false));
         Check(ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-desktop-unavailable-v5"), true));
         Check(ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-pending-v5"), false));

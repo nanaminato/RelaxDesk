@@ -8,13 +8,15 @@ public sealed record SessionAgentPacket(string Kind,string Nonce,long Sequence=0
 
 public static class SessionAgentProtocol
 {
+    public const string RdpDirectRequest = "rdp-direct-request-v1", RdpDirectConsume = "rdp-direct-consume-v1",
+        RdpDirectGrant = "rdp-direct-grant-v1", RdpDirectReady = "rdp-direct-ready-v1", RdpDirectFailed = "rdp-direct-failed-v1";
     public const int Limit=2048;
     public static readonly TimeSpan HeartbeatInterval=TimeSpan.FromSeconds(1),MessageTimeout=TimeSpan.FromSeconds(5);
     static readonly JsonSerializerOptions Options=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
     public static bool Identifier(string? value)=>value is {Length:32}&&value.All(char.IsAsciiHexDigit);
     public static void Validate(SessionAgentPacket packet)
     {
-        if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove" or "locked-console-sas" or "rdp-attach-authorize" or "rdp-attach-authorized-v1" or "rdp-attach-denied-v1" or "rdp-takeover" or "rdp-takeover-ok-v1" or "rdp-takeover-denied-v1"))throw new InvalidDataException("Invalid session-agent packet");
+        if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove" or "locked-console-sas" or "rdp-attach-authorize" or "rdp-attach-authorized-v1" or "rdp-attach-denied-v1" or "rdp-takeover" or "rdp-takeover-ok-v1" or "rdp-takeover-denied-v1" or RdpDirectRequest or RdpDirectConsume or RdpDirectGrant or RdpDirectReady or RdpDirectFailed))throw new InvalidDataException("Invalid session-agent packet");
     }
     public static async Task Write(Stream stream,SessionAgentPacket packet,CancellationToken ct)
     {
@@ -83,6 +85,11 @@ public sealed class SessionAgentRegistry(string approvedUser)
         lock(sync){lease.Revoke();if(sessions.TryGetValue(lease.Identity.SessionId,out var current)&&ReferenceEquals(current,lease))sessions.Remove(lease.Identity.SessionId);}
     }
     public void Invalidate(uint sessionId){lock(sync)if(sessions.TryGetValue(sessionId,out var lease))lease.Revoke();}
+    public bool IsCurrentAgent(SessionAgentIdentity identity)
+    {
+        lock (sync) return sessions.TryGetValue(identity.SessionId, out var lease) &&
+            lease.Identity == identity && !lease.Revoked.IsCompleted;
+    }
     public void Stop(){lock(sync){stopped=true;foreach(var lease in sessions.Values)lease.Revoke();}}
 }
 

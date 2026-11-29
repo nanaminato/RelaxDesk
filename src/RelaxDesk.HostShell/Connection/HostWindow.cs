@@ -338,6 +338,9 @@ internal sealed partial class HostWindow:Window
                 "ordinary-input-blocked" or "ordinary-input-restored") &&
             (displayedSessionId is null || change.SessionId != displayedSessionId)) return;
         switch(kind){
+            case "rdp-direct-request":
+                if (change.RequestId is { } attempt) _ = RunDirectRdpAttempt(attempt);
+                break;
             case "listening":
                 if (Host.ListeningEndpoint is null) break;
                 CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text408");detail.Text=ListeningDetail;if(change.ServerFingerprint is {} serverPin)loginFingerprint.Text=serverPin;UpdateLockedAccessControls();break;

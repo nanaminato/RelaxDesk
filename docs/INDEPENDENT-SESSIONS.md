@@ -1,5 +1,27 @@
 # 多用户独立会话：RDP Loopback 技术验证
 
+## 2026-11-29 Windows Server 2022 直接接回验证
+
+隔离验证在 Windows Server 2022 build 20348 上执行。旧 HostShell 和本机 mstsc 辅助进程退出后，另一台机器的 mstsc 持有 Administrator 会话 4，codexdev 保持在控制台会话 3。探针使用构建产物临时运行，未调用 `WTSDisconnectSession`。
+
+| 观测 | 结果 |
+| --- | --- |
+| 外部 mstsc 与 Administrator 会话 | Windows 替换连接。探针启动后约 1,076 ms 观察到会话 4 断开，约 1,848 ms 观察到原会话 4 恢复 Active。原外部 TCP 端点结束。 |
+| 回环归属 | 探针连续至少 2 秒确认会话 4 的 SID 不变，且 RDP 服务端的连接源端口对应探针自己的中继。第一次未隔离的试验被旧 HostShell 的中继干扰，未通过此判据。 |
+| codexdev | 控制台一直是会话 3。前后快照中 SID、Active 状态和归属一致，其他会话也通过不变量检查。 |
+| 清理 | 探针销毁自己的回环客户端，Administrator 会话 4 随后为 Disconnected。临时计划任务和程序已删除。 |
+| 被动接回对照 | 已断开的会话使用现有 mstsc 命令行约 1,281 ms 恢复 Active，控制台与会话 ID 不变。尝试用关闭自动重连的 `.rdp` 文件启动时，22 秒内没有连接到中继。产品保留原启动方式，通过关闭中继监听阻止下一次接入。 |
+
+使用有管理员权限的 PowerShell 复测。先停止目标会话中的旧共享并退出 HostShell，再从另一台机器接回目标账户并保持 mstsc 打开。显式填写现场确认的原会话 ID、控制台 ID 和目标账户 SID。成功切换会替换当前的 mstsc 连接。
+
+```powershell
+.\scripts\rdp-session-acceptance.ps1 -Mode direct -SessionId 4 -ConsoleSessionId 3 -OwnerSid <Administrator-SID> -ServiceExe <本次构建的服务程序> -HostExe <本次构建的Host程序> -Timeout 25
+```
+
+被动恢复先清理失效的协调租约，再启动附加并建立新租约。主动接管由受信 Viewer 手动确认，Broker 验证设备签名与机器无人值守授权，将一次性授权绑定到原 Windows 会话及登录身份。只有持有该会话协调租约的 HostShell 可以消费授权。Broker 和 HostShell 按同一个 18 秒截止时间处理过渡，预期的 RDP 断开或锁屏只保留协调租约。输入租约仍按原规则撤销。
+
+HostShell 让 Windows 自行完成切换。确认本轮回环连接接回后，中继停止接受新连接并保留现有连接。超时、撤销或失去归属时释放本轮连接并暂停被动附加。Viewer 收到外部接管终止原因或对应准入拒绝时结束恢复，自动重连没有主动接管权限。
+
 更新：2026-11-29。状态：**Phase 1（技术验证）实现完成；HostShell loopback 附加 pilot 已接入，本轮修复授权来源、断开→附加→租约重建时序和停止/撤销释放。目标 Windows Server 2022 的实机复测仍待执行。** 本文记录机制定位、Windows 事实、验证工具、判据与剩余风险，以及 Phase 2 的架构边界。模拟与单元测试不能代替本文列出的实机结论。本文混有不同提交的记录：第 9 节的 192.168.1.3 观测来自早前提交，不等于 `b419960` 之后的复测；本轮结果见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。
 
 ## 1. 要解决的问题

@@ -103,9 +103,11 @@ internal static class SessionAdmissionChecks
                 "matching attachment routed exactly once");
         }
 
-        foreach (string mode in new[] { "confirm", "cancel", "reconnect", "wrong-password", "rate-limit", "locked-console",
+        foreach (string mode in new[] { "confirm", "cancel", "reconnect", "rdp-confirm", "rdp-cancel", "rdp-reconnect", "wrong-password", "rate-limit", "locked-console",
             "locked-console-unsupported", "locked-console-active" })
         {
+            bool direct = mode.StartsWith("rdp-", StringComparison.Ordinal);
+            bool reconnecting = mode is "reconnect" or "rdp-reconnect";
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -119,7 +121,8 @@ internal static class SessionAdmissionChecks
                 await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct);
                 var hello = await Wire.Read(ssl, ct, 16 * 1024);
                 if (hello.Kind != FullControlProtocol.PasswordRequest || hello.DeviceCredential != credential ||
-                    hello.ReconnectOnly != (mode == "reconnect")) throw new IOException("Wrong test login shape");
+                    hello.ReconnectOnly != reconnecting || hello.RdpTakeover != (direct && !reconnecting))
+                    throw new IOException("Wrong test login shape");
                 if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
                 var challenge = RandomNumberGenerator.GetBytes(32);
                 await Wire.Write(ssl, new(FullControlProtocol.DeviceChallenge, Data: challenge), ct);
@@ -163,15 +166,27 @@ internal static class SessionAdmissionChecks
                     await Wire.Write(ssl, new(mode == "wrong-password" ? FullControlProtocol.PasswordRejected : "admission-rate-limited-v5"), ct);
                     return;
                 }
-                await Wire.Write(ssl, new("takeover-offer-v5", Text: offer), ct);
-                if (mode == "reconnect") return;
+                await Wire.Write(ssl, new(direct ? "rdp-takeover-offer-v1" : "takeover-offer-v5", Text: offer), ct);
+                if (reconnecting) return;
                 var reply = await Wire.Read(ssl, ct, 2048);
-                if (mode == "cancel")
+                if (mode is "cancel" or "rdp-cancel")
                 {
                     if (reply != new Packet("takeover-cancel-v5")) throw new IOException("Expected cancellation only");
                     return;
                 }
                 if (reply != new Packet("takeover-confirm-v5", Text: offer)) throw new IOException("Wrong confirmation binding");
+                if (direct)
+                {
+                    var brokerChallenge = RandomNumberGenerator.GetBytes(32);
+                    await Wire.Write(ssl, new(FullControlProtocol.LockedConsoleChallenge, Data: brokerChallenge), ct);
+                    var brokerProof = await Wire.Read(ssl, ct, 2048);
+                    if (brokerProof != new Packet(FullControlProtocol.LockedConsoleProof, Data: brokerProof.Data) ||
+                        brokerProof.Data is not { Length: 64 } signature ||
+                        !DeviceIdentity.VerifyLockedConsole(publicKey, brokerChallenge, pin, signature))
+                        throw new IOException("Explicit RDP takeover must return the broker-bound device proof");
+                    await Wire.Write(ssl, new("admission-rdp-takeover-failed-v1"), ct);
+                    return;
+                }
                 await Wire.Write(ssl, new("admission-stale-v5"), ct);
             }, ct);
             using var viewer = new SessionClient { OpenDeviceKey = () => ECDsa.Create(ECCurve.NamedCurves.nistP256) };
@@ -179,8 +194,9 @@ internal static class SessionAdmissionChecks
             try
             {
                 await viewer.ConnectWithPassword("localhost", ((IPEndPoint)listener.LocalEndpoint).Port, pin,
-                    "tester", "fixture-password", (_, _) => Task.FromResult(false), ct, reconnectOnly: mode == "reconnect",
-                    deviceCredential: credential, confirmTakeover: _ => { prompted++; return Task.FromResult(mode == "confirm"); });
+                    "tester", "fixture-password", (_, _) => Task.FromResult(false), ct, reconnectOnly: reconnecting,
+                    deviceCredential: credential, confirmTakeover: _ => { prompted++; return Task.FromResult(mode == "confirm"); },
+                    confirmRdpTakeover: direct ? _ => { prompted++; return Task.FromResult(mode == "rdp-confirm"); } : null);
                 if (mode != "locked-console-active") throw new IOException("Fixture must not authorize a desktop");
                 Check(viewer.Features.Length == 0 && viewer.Data is null && viewer.ClipboardData is null &&
                     viewer.AudioData is null && viewer.Media is not null && viewer.SupportsLockedConsoleSas,
@@ -192,14 +208,19 @@ internal static class SessionAdmissionChecks
                 Check(error.Reason == (mode == "confirm" ? "admission-stale-v5" : mode == "cancel" ?
                     "takeover-cancel-v5" : "admission-rate-limited-v5"), "distinct negotiation status");
             }
-            catch (InvalidDataException) when (mode == "reconnect") { Check(true, "automatic reconnect refuses any offer"); }
+            catch (InvalidDataException) when (reconnecting) { Check(true, "automatic reconnect refuses any offer"); }
+            catch (HostAdmissionException error) when (direct && !reconnecting)
+            {
+                Check(error.Reason == (mode == "rdp-cancel" ? "takeover-cancel-v5" : "admission-rdp-takeover-failed-v1") &&
+                    !ConnectionRecovery.CanRetryDesktop(error, true), "direct takeover failure or cancellation is terminal");
+            }
             catch (HostAdmissionException error) when (mode == "locked-console")
             { Check(error.Reason == "admission-desktop-unavailable-v5", "locked console proof alone does not approve a session"); }
             catch (HostAdmissionException error) when (mode == "locked-console-unsupported")
             { Check(error.Reason == FullControlProtocol.LockedConsoleUnsupported, "platform refusal is a distinct admission status"); }
             catch (PasswordLoginRejectedException) when (mode == "wrong-password") { Check(true, "password denial accepted after device proof"); }
             await server;
-            Check(prompted == (mode is "confirm" or "cancel" ? 1 : 0), "only manual valid offers prompt");
+            Check(prompted == (mode is "confirm" or "cancel" or "rdp-confirm" or "rdp-cancel" ? 1 : 0), "only manual valid offers prompt");
         }
         return checks;
     }

@@ -205,18 +205,20 @@ public sealed class SessionClient : IDisposable
     }
     public Task ConnectWithPassword(string host, int port, string fingerprint, string userName, string password,
         Func<string, CancellationToken, Task<bool>> confirmServer, CancellationToken ct, bool reconnectOnly = false,
-        string? deviceCredential = null, Func<CancellationToken, Task<bool>>? confirmTakeover = null)
+        string? deviceCredential = null, Func<CancellationToken, Task<bool>>? confirmTakeover = null,
+        Func<CancellationToken, Task<bool>>? confirmRdpTakeover = null)
     {
         if (!PasswordVerifier.ValidUserName(userName) || OpenDeviceKey is null)
             throw new AuthenticationException("Password login requires a user name and a device key");
-        return ConnectInternal(host, port, fingerprint, "", true, ct, userName, password, confirmServer, reconnectOnly, deviceCredential, confirmTakeover);
+        return ConnectInternal(host, port, fingerprint, "", true, ct, userName, password, confirmServer, reconnectOnly, deviceCredential, confirmTakeover, confirmRdpTakeover);
     }
 
     public string? IssuedDeviceCredential { get; private set; }
 
     async Task ConnectInternal(string host, int port, string fingerprint, string token, bool approvalOnly, CancellationToken ct,
         string? userName = null, string? password = null, Func<string, CancellationToken, Task<bool>>? confirmServer = null,
-        bool reconnectOnly = false, string? deviceCredential = null, Func<CancellationToken, Task<bool>>? confirmTakeover = null)
+        bool reconnectOnly = false, string? deviceCredential = null, Func<CancellationToken, Task<bool>>? confirmTakeover = null,
+        Func<CancellationToken, Task<bool>>? confirmRdpTakeover = null)
     {
         var requestedFeatures = SessionCapabilities.RequireAll(RequestedFeatures);
         if(RequestedInputVersion!=InputProtocol.Version||RequestedDisplayVersion!=DisplayProtocol.TopologyVersion||RequestedVideoVersion!=VideoSettingsProtocol.Version)throw new InvalidDataException("Unsupported session profile; update both endpoints");
@@ -269,7 +271,8 @@ public sealed class SessionClient : IDisposable
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
-                DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? ""), ct);
+                DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? "",
+                RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly), ct);
         }
         finally { if (secret is not null) CryptographicOperations.ZeroMemory(secret); }
         PhaseChanged?.Invoke(ConnectionPhase.AwaitingApproval);
@@ -304,17 +307,19 @@ public sealed class SessionClient : IDisposable
             await Wire.Write(Control, new(FullControlProtocol.LockedConsoleProof, Data: proof), proofDeadline.Token);
             approval = await Wire.Read(Control, ct);
         }
-        if (approval.Kind == "takeover-offer-v5")
+        bool rdpTakeover = approval.Kind == "rdp-takeover-offer-v1";
+        if (rdpTakeover || approval.Kind == "takeover-offer-v5")
         {
-            if (userName is null || !deviceChallenged || reconnectOnly || confirmTakeover is null ||
+            var confirm = rdpTakeover ? confirmRdpTakeover : confirmTakeover;
+            if (userName is null || !deviceChallenged || reconnectOnly || confirm is null ||
                 approval.Text is not { Length: 64 } offer || !offer.All(char.IsAsciiHexDigit) ||
-                approval != new Packet("takeover-offer-v5", Text: offer))
+                approval != new Packet(approval.Kind, Text: offer))
                 throw new InvalidDataException("Invalid take-over offer");
 
             using var decision = CancellationTokenSource.CreateLinkedTokenSource(ct);
             decision.CancelAfter(TimeSpan.FromSeconds(28));
             bool confirmed;
-            try { confirmed = await confirmTakeover(decision.Token); }
+            try { confirmed = await confirm(decision.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             { throw new HostAdmissionException("takeover-cancel-v5"); }
             decision.Token.ThrowIfCancellationRequested();
@@ -326,12 +331,23 @@ public sealed class SessionClient : IDisposable
             await Wire.Write(Control, new("takeover-confirm-v5", Text: offer), decision.Token);
             approval = await Wire.Read(Control, ct);
         }
+        if (rdpTakeover && approval.Kind == FullControlProtocol.LockedConsoleChallenge)
+        {
+            if (deviceKey is null || approval.Data is not { Length: 32 } challenge ||
+                approval != new Packet(FullControlProtocol.LockedConsoleChallenge, Data: challenge))
+                throw new AuthenticationException("Invalid RDP takeover device challenge");
+            using var proofDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            proofDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+            var proof = DeviceIdentity.SignLockedConsole(deviceKey, challenge, VerifiedFingerprint);
+            await Wire.Write(Control, new(FullControlProtocol.LockedConsoleProof, Data: proof), proofDeadline.Token);
+            approval = await Wire.Read(Control, ct);
+        }
         if (approval == new Packet(FullControlProtocol.PasswordRejected)) throw new PasswordLoginRejectedException();
         if (lockedConsole && approval == new Packet(FullControlProtocol.LockedConsoleUnsupported))
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
         if (lockedConsole && approval == new Packet(FullControlProtocol.LockedConsoleOccupied))
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
-        if (approval.Kind is "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5")
+        if (approval.Kind is "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5" or "admission-rdp-taken-over-v1" or "admission-rdp-takeover-failed-v1")
         {
             if (approval != new Packet(approval.Kind)) throw new InvalidDataException("Invalid admission status");
             throw new HostAdmissionException(approval.Kind);

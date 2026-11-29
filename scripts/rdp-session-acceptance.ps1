@@ -11,8 +11,10 @@
 #   ... connect RelaxDesk Viewer, verify desktop, input, clipboard ...
 #   .\rdp-session-acceptance.ps1 -Mode stop
 param(
-    [ValidateSet('sessions', 'dry', 'attach', 'stop')][string]$Mode = 'sessions',
+    [ValidateSet('sessions', 'dry', 'attach', 'direct', 'stop')][string]$Mode = 'sessions',
     [uint32]$SessionId = 0,
+    [uint32]$ConsoleSessionId = 0,
+    [string]$OwnerSid = '',
     [string]$ServiceExe = '',
     [string]$HostExe = '',
     [ValidateSet('offscreen', 'hidden')][string]$Placement = 'offscreen',
@@ -78,7 +80,7 @@ function Show-Transcript($path, [int]$waitSeconds) {
     }
 }
 
-function Start-SystemProbe($arguments, $transcript) {
+function Start-SystemProbe($arguments, $transcript, [switch]$WaitForExit) {
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
@@ -86,10 +88,20 @@ function Start-SystemProbe($arguments, $transcript) {
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
     Register-ScheduledTask -TaskName $TaskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
-    Start-ScheduledTask -TaskName $TaskName
-    Start-Sleep -Seconds 2
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-    Write-Host "Probe started as LocalSystem. Transcript: $transcript"
+    try {
+        Start-ScheduledTask -TaskName $TaskName
+        Start-Sleep -Seconds 2
+        Write-Host "Probe started as LocalSystem. Transcript: $transcript"
+        if ($WaitForExit) {
+            $deadline = (Get-Date).AddSeconds($Timeout + 30)
+            while ((Get-ScheduledTask -TaskName $TaskName).State -in 'Queued','Running') {
+                if ((Get-Date) -ge $deadline) { throw "Probe did not exit. Inspect $transcript." }
+                Start-Sleep -Milliseconds 500
+            }
+        }
+    } finally {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    }
 }
 
 if (-not (Test-Administrator)) { throw 'Run from an elevated PowerShell window.' }
@@ -110,13 +122,22 @@ switch ($Mode) {
         Start-SystemProbe $arguments $transcript
         Show-Transcript $transcript 60
     }
-    'attach' {
-        if ($SessionId -eq 0) { throw '-SessionId is required for -Mode attach.' }
+    { $_ -in 'attach','direct' } {
+        if ($SessionId -eq 0) { throw '-SessionId is required for -Mode attach or direct.' }
         $hostExe = Resolve-HostExe $service
-        $transcript = Join-Path $directory "probe-attach-$stamp.log"
+        $transcript = Join-Path $directory "probe-$Mode-$stamp.log"
         $arguments = "--rdp-loopback-probe --session $SessionId --host-exe `"$hostExe`" --placement $Placement --timeout $Timeout --transcript `"$transcript`""
+        if ($Mode -eq 'direct') {
+            if ($ConsoleSessionId -eq 0 -or $OwnerSid -notmatch '^S-1-(\d+-)+\d+$' -or $KeepAlive) {
+                throw '-Mode direct requires -ConsoleSessionId and -OwnerSid and does not support -KeepAlive.'
+            }
+            $existing = Get-CimInstance Win32_Process -Filter "SessionId=$SessionId" |
+                Where-Object { $_.Name -in 'RelaxDesk.HostShell.exe','RelaxDesk.Host.exe','mstsc.exe' }
+            if ($existing) { throw 'Exit local HostShell, Host and mstsc processes in the target session before the direct probe.' }
+            $arguments += " --direct-reconnect-console $ConsoleSessionId --owner-sid $OwnerSid --skip-capabilities"
+        }
         if ($KeepAlive) { $arguments = $arguments + ' --keep-alive' }
-        Start-SystemProbe $arguments $transcript
+        Start-SystemProbe $arguments $transcript -WaitForExit:($Mode -eq 'direct')
         if ($KeepAlive) {
             Write-Host 'The target session stays attached while the probe runs. Connect the RelaxDesk Viewer now,'
             Write-Host 'then verify picture, input, clipboard and UAC. Finish with: .\rdp-session-acceptance.ps1 -Mode stop'

@@ -18,6 +18,33 @@ internal sealed partial class HostWindow
     Task? serviceConnectingOperation,serviceObserver;
     int serviceGeneration;
     bool serviceConnecting,serviceCleaning;
+    bool directTransition;
+
+    async Task RunDirectRdpAttempt(string attempt)
+    {
+        if (directTransition || !ServiceReady || !Host.Running || serviceWatch is not { } watch ||
+            !RelaxDesk.Core.SessionAgentProtocol.Identifier(attempt)) return;
+        bool prepared = false, accepted = false;
+        directTransition = true;
+        try
+        {
+            accepted = await SessionAgentClient.ConsumeDirectRdp(attempt, async ct =>
+            {
+                prepared = await SessionRdpAttach.EnsureAsync(ct, direct: true);
+                return prepared;
+            }, watch.Token);
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or UnauthorizedAccessException or
+            InvalidDataException or System.Security.SecurityException)
+        {
+            Host.RecordLifecycle($"rdp_direct_shell_failed attempt={attempt} type={error.GetType().Name}");
+        }
+        finally
+        {
+            if (prepared && !accepted) SessionRdpAttach.Stop(suppress: false);
+            directTransition = false;
+        }
+    }
     internal bool ServiceRequired{get=>useService.IsChecked==true;set=>useService.IsChecked=value;}
     internal bool ServiceReady=>serviceAgent?.Healthy==true&&!serviceConnecting&&!serviceCleaning;
     internal string ServiceStatus=>serviceStatus.Text;
@@ -83,10 +110,16 @@ internal sealed partial class HostWindow
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
-                    SessionRdpAttach.Maintain();
+                    if (SessionRdpAttach.Maintain())
+                        throw new WindowsSessionUnavailableException("session-taken-over");
                     var current = ReadServiceDesktop();
-                    if (current.Denial == "session-not-active" && await SessionRdpAttach.EnsureAsync(ct))
-                        current = ReadServiceDesktop();
+                    // Recovery below must dispose the old lease before it can start a new attachment.
+                    if (directTransition && current.SessionChangeFrom(original) is null &&
+                        current.Denial is ("session-not-active" or "session-locked") && !agent.Completion.IsCompleted)
+                    {
+                        await Task.Delay(250, ct);
+                        continue;
+                    }
                     if (current.Denial is null) SessionRdpAttach.RecordDisplaySize();
                     current.EnsureBrokerLeaseAllowedFrom(original);
                     if (agent.Completion.IsCompleted) { await agent.Completion; throw new IOException("Agent lease completed"); }
@@ -116,7 +149,9 @@ internal sealed partial class HostWindow
                 bool windowsTransition = currentDesktop.SessionChangeFrom(original) is null &&
                     (reason is "session-not-active" or "session-locked" or "session-disconnected" ||
                      currentDesktop.ConnectionState == 4 || currentDesktop.Locked == true || SessionRdpAttach.IsAttached);
-                if (windowsTransition)
+                if (reason == "session-taken-over")
+                    await Host.DisconnectForExternalRdpTakeover();
+                else if (windowsTransition)
                     await Host.DisconnectForWindowsSessionChange();
                 else
                     await Host.Disconnect();

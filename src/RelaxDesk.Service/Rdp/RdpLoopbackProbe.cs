@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -18,7 +19,7 @@ namespace RelaxDesk.Service;
 static class RdpLoopbackProbe
 {
     sealed record Options(uint Session, string? OwnerSid, string? HostExe, string Placement, int TimeoutSeconds,
-        bool DryRun, bool SkipCapabilities, bool KeepAlive, string? CredentialFile);
+        bool DryRun, bool SkipCapabilities, bool KeepAlive, string? CredentialFile, uint? ExpectedConsole);
 
     public static async Task<int> Run(string[] arguments)
     {
@@ -58,13 +59,32 @@ static class RdpLoopbackProbe
         var decision = SessionAttachmentPlanner.Decide(policy, ownerSid, options.Session, before);
         Console.WriteLine($"probe_plan action={decision.Action} provider={decision.Provider} reason={decision.Reason}");
         if (!decision.Granted) return Fail("plan-refused reason=" + decision.Reason);
-        if (decision.Action == SessionAttachmentAction.Available)
+        bool direct = options.ExpectedConsole.HasValue;
+        if (!direct && decision.Action == SessionAttachmentAction.Available)
         {
             Console.WriteLine("probe_result already-available reason=session-active (no attachment needed)");
             return 0;
         }
         int rdpPort = before.RdpListenerPort ?? 0;
         if (rdpPort is < 1 or > 65535) return Fail("rdp-listener-unavailable registry_port=none");
+        TcpConnectionInformation[] RdpConnections() => IPGlobalProperties.GetIPGlobalProperties()
+            .GetActiveTcpConnections().Where(connection => connection.State == TcpState.Established &&
+                connection.LocalEndPoint.Port == rdpPort).ToArray();
+        IPEndPoint? originalPeer = null;
+        if (direct)
+        {
+            var connections = RdpConnections();
+            if (decision.Action != SessionAttachmentAction.Available ||
+                before.ConsoleSessionId != options.ExpectedConsole ||
+                before.Find(before.ConsoleSessionId) is not { State: WtsConnectState.Active, UserSid: not null } console ||
+                console.UserSid == ownerSid || target.UserSid != ownerSid ||
+                string.IsNullOrWhiteSpace(target.ClientName) ||
+                string.Equals(target.ClientName, Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+                connections.Length != 1 || IsLoopback(connections[0].RemoteEndPoint.Address))
+                return Fail("direct-reconnect-baseline-requires-one-external-client-and-expected-console");
+            originalPeer = connections[0].RemoteEndPoint;
+            Console.WriteLine("probe_direct_baseline external_peer=" + originalPeer);
+        }
 
         if (options.DryRun)
         {
@@ -78,6 +98,7 @@ static class RdpLoopbackProbe
         string host = ResolveHost(options.HostExe) ?? throw new FileNotFoundException("RelaxDesk.Host.exe not found next to the probe; pass --host-exe");
         Console.WriteLine($"probe_host exe={host}");
         string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RelaxDesk", "rdp");
+        if (direct) directory = Path.Combine(directory, "direct-" + Guid.NewGuid().ToString("N"));
         PrepareDirectory(directory, ownerSid);
         string stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss");
         string clientLog = Path.Combine(directory, $"client-{stamp}.log"), capabilityPath = Path.Combine(directory, $"capabilities-{stamp}.json");
@@ -95,6 +116,16 @@ static class RdpLoopbackProbe
             Console.WriteLine($"probe_client_launched pid={helperPid} session={options.Session}");
             var clock = System.Diagnostics.Stopwatch.StartNew();
             int? lastState = null;
+            TimeSpan? directReadySince = null;
+            bool DirectConnected(WindowsSessionInventory inventory)
+            {
+                var connections = RdpConnections();
+                return relay.Accepted > 0 && inventory.Find(options.Session) is { State: WtsConnectState.Active } entry &&
+                    entry.UserSid == ownerSid &&
+                    string.Equals(entry.ClientName, Environment.MachineName, StringComparison.OrdinalIgnoreCase) &&
+                    connections.Length == 1 && IsLoopback(connections[0].RemoteEndPoint.Address) &&
+                    connections[0].RemoteEndPoint.Port == relay.LastTargetSourcePort;
+            }
             var deadline = TimeSpan.FromSeconds(options.TimeoutSeconds);
             while (clock.Elapsed < deadline)
             {
@@ -106,7 +137,20 @@ static class RdpLoopbackProbe
                     lastState = (int)entry.State;
                     Console.WriteLine($"probe_session_state elapsed_ms={clock.ElapsedMilliseconds} state={entry.State} locked={entry.Locked} protocol={entry.ProtocolType}");
                 }
-                if (current.Find(options.Session)?.State == WtsConnectState.Active) break;
+                if (direct)
+                {
+                    if (current.ConsoleSessionId != options.ExpectedConsole ||
+                        current.Find(current.ConsoleSessionId)?.UserSid != before.Find(before.ConsoleSessionId)?.UserSid ||
+                        current.Find(options.Session)?.UserSid != ownerSid)
+                        return Fail("direct-reconnect-session-identity-changed");
+                    if (!DirectConnected(current)) directReadySince = null;
+                    else
+                    {
+                        directReadySince ??= clock.Elapsed;
+                        if (clock.Elapsed - directReadySince >= TimeSpan.FromSeconds(2)) break;
+                    }
+                }
+                else if (current.Find(options.Session)?.State == WtsConnectState.Active) break;
                 if (!IsRunning(helperPid))
                 {
                     Console.WriteLine("probe_client_exited_before_attach");
@@ -122,6 +166,14 @@ static class RdpLoopbackProbe
             Console.WriteLine("probe_sessions_after " + Flatten(after));
             Console.WriteLine(WindowsSessionTable.Describe(after));
             Console.WriteLine($"probe_relay_accepted connections={relay.Accepted}");
+            if (direct)
+            {
+                bool externalStillConnected = RdpConnections().Any(connection => connection.RemoteEndPoint.Equals(originalPeer));
+                Console.WriteLine($"probe_direct_transport original_peer_still_connected={externalStillConnected}");
+                if (directReadySince is null || clock.Elapsed - directReadySince < TimeSpan.FromSeconds(2) ||
+                    !DirectConnected(after))
+                    return Fail("direct-reconnect-not-confirmed");
+            }
             if (after.Find(options.Session)?.State != WtsConnectState.Active)
             {
                 Console.WriteLine(ReadTail(clientLog));
@@ -136,6 +188,7 @@ static class RdpLoopbackProbe
                 return Fail("attach-invariants-failed");
             }
             Console.WriteLine("probe_attach_success session_reattached=true session_id_preserved=true console_preserved=true other_sessions_unchanged=true");
+            if (direct) Console.WriteLine($"probe_result success elapsed_ms={clock.ElapsedMilliseconds} owned_transport_stable_ms=2000");
 
             if (!options.SkipCapabilities)
             {
@@ -161,8 +214,9 @@ static class RdpLoopbackProbe
             if (helperPid != 0) Console.WriteLine($"probe_detach terminated={SessionUserProcess.TryTerminate(helperPid, TimeSpan.FromSeconds(5))}");
             // The helper owns mstsc as a child; if the tree kill raced the log,
             // end only the exact client pid recorded in this probe's log.
-            if (ClientPid(clientLog) is { } clientPid && IsRunning(clientPid))
+            if (!direct && ClientPid(clientLog) is { } clientPid && IsRunning(clientPid))
                 Console.WriteLine($"probe_client_detach pid={clientPid} terminated={SessionUserProcess.TryTerminate(clientPid, TimeSpan.FromSeconds(3))}");
+            await relay.DisposeAsync();
             var restored = await WaitRestored(options.Session, before.ConsoleSessionId, TimeSpan.FromSeconds(10));
             Console.WriteLine($"probe_restored session={options.Session} state={(int?)restored?.Find(options.Session)?.State} console={restored?.ConsoleSessionId}");
             if (restored is not null && restored.Sessions.Any(entry => entry.SessionId != options.Session && before.Find(entry.SessionId) is null))
@@ -324,6 +378,9 @@ static class RdpLoopbackProbe
         catch (ArgumentException) { return false; }
     }
 
+    static bool IsLoopback(IPAddress address) =>
+        IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
+
     static int? ClientPid(string logPath)
     {
         try
@@ -375,7 +432,7 @@ static class RdpLoopbackProbe
 
     static Options Parse(string[] arguments)
     {
-        uint session = 0; string? owner = null, host = null, placement = "offscreen", credentialFile = null;
+        uint session = 0; uint? expectedConsole = null; string? owner = null, host = null, placement = "offscreen", credentialFile = null;
         int timeout = 30; bool dry = false, skip = false, keep = false;
         for (int index = 0; index < arguments.Length; index++)
         {
@@ -390,6 +447,7 @@ static class RdpLoopbackProbe
                 case "--skip-capabilities": skip = true; break;
                 case "--keep-alive": keep = true; break;
                 case "--credential-file": credentialFile = arguments[++index]; break;
+                case "--direct-reconnect-console": expectedConsole = uint.Parse(arguments[++index], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--transcript": index++; break;
                 default: throw new ArgumentException("Unknown option " + arguments[index]);
             }
@@ -397,6 +455,8 @@ static class RdpLoopbackProbe
         if (session == 0) throw new ArgumentException("--session <id> is required");
         if (placement is not ("offscreen" or "hidden")) throw new ArgumentException("--placement must be offscreen or hidden");
         if (timeout is < 5 or > 300) throw new ArgumentException("--timeout must be 5..300 seconds");
-        return new(session, owner, host, placement, timeout, dry, skip, keep, credentialFile);
+        if (expectedConsole.HasValue && (string.IsNullOrWhiteSpace(owner) || keep || credentialFile is not null))
+            throw new ArgumentException("Direct reconnect requires --owner-sid and a bounded run using existing Windows credentials");
+        return new(session, owner, host, placement, timeout, dry, skip, keep, credentialFile, expectedConsole);
     }
 }

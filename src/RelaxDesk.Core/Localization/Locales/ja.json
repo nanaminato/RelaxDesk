@@ -6,6 +6,7 @@
     "Admission.HostCleanupAction": "ホスト側でキーボードとマウスの状態を確認し、共有を再開してください。",
     "Admission.TakeoverTitle": "接続を引き継ぐ",
     "Admission.TakeoverBody": "このコンピューターはすでに遠隔操作されています。続行すると現在の接続が切断されます。",
+    "Admission.RdpTakeoverBody": "Windows リモート デスクトップ（mstsc）が接続されています。このセッションを引き継ぐと、現在の RDP クライアントが切断されます。",
     "Admission.TakeoverAction": "引き継ぐ",
     "Admission.Cancel": "キャンセル",
     "Admission.Busy": "このコンピューターは遠隔操作中です。セッションの終了後に再試行してください。",
