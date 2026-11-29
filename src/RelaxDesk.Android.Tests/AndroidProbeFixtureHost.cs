@@ -9,7 +9,7 @@ using RelaxDesk.Core;
 // transfer, clipboard or audio provider. Never expose this listener to a LAN.
 internal static class AndroidProbeFixtureHost
 {
-    internal static async Task Run(string fixturePath, bool continuous = false)
+    internal static async Task Run(string fixturePath, bool continuous = false, bool recovery = false)
     {
         using var source = File.OpenRead(fixturePath);
         var frame = await MediaProtocol.Read(source, displayGeneration: true, videoGeneration: true);
@@ -43,7 +43,11 @@ internal static class AndroidProbeFixtureHost
                 }
                 FullControlProtocol.RequireCurrent(hello);
                 if (hello.Capabilities is not ["h264"] || hello.FileResume || hello.Network is not null ||
-                    (continuous ? hello.DeviceCredential is not "" : hello.DeviceCredential is not null)) throw new InvalidDataException("Unexpected probe features");
+                    (continuous && !(recovery && attempt > 0) ? hello.DeviceCredential is not "" : hello.DeviceCredential is not null))
+                    throw new InvalidDataException("Unexpected probe features");
+                if (recovery && (hello.PointerSync != true || hello.ReconnectOnly != (attempt > 0) || hello.RdpTakeover != (attempt == 0)))
+                    throw new InvalidDataException("Unexpected Android recovery offer");
+                if (recovery) Console.WriteLine(attempt == 0 ? "VALID manual RDP offer" : "VALID reconnect-only");
                 byte[] challenge = RandomNumberGenerator.GetBytes(32);
                 await Wire.Write(control, new(FullControlProtocol.DeviceChallenge, Data: challenge), timeout.Token);
                 var proof = await Wire.Read(control, timeout.Token, 2048);
@@ -55,15 +59,17 @@ internal static class AndroidProbeFixtureHost
                 Console.WriteLine("VALID device-proof-and-password");
                 string NewTicket() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
                 string[] tickets = Enumerable.Range(0, 4).Select(_ => NewTicket()).ToArray();
-                string[] components = ["media", "data", "clipboard", "audio"];
+                string[] components = recovery ? ["media"] : ["media", "data", "clipboard", "audio"];
                 var display = new DisplaySessionInfo(
                     [new("one", new(0, 0, frame.Width, frame.Height), 0, 96, 96, true, false, new string('A', 64))],
                     ["one", "all"], "one", 1);
                 await Wire.Write(control, new(FullControlProtocol.Approved, Text: tickets[0], Capabilities: ["h264"],
-                    Features: SessionCapabilities.All, InputVersion: InputProtocol.Version,
+                    Features: recovery ? [] : SessionCapabilities.All, InputVersion: InputProtocol.Version,
                     DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: display,
                     VideoVersion: VideoSettingsProtocol.Version, VideoSettings: VideoSettingsProtocol.Default,
-                    DataTicket: tickets[1], ClipboardTicket: tickets[2], AudioTicket: tickets[3]), timeout.Token);
+                    DataTicket: recovery ? null : tickets[1], ClipboardTicket: recovery ? null : tickets[2],
+                    AudioTicket: recovery ? null : tickets[3],
+                    PointerSync: recovery ? true : null), timeout.Token);
                 var channels = new List<SslStream>();
                 try
                 {
@@ -78,6 +84,9 @@ internal static class AndroidProbeFixtureHost
                     Console.WriteLine("VALID attachments");
                     await MediaProtocol.Write(channels[0], frame, timeout.Token);
                     Console.WriteLine("SENT first-avc-frame");
+                    if (recovery)
+                        await Wire.Write(control, PointerProtocol.Encode(new RemotePointerUpdate(RemoteCursorMode.Hidden, DisplayGeneration: 1),
+                            displayVersion: true), timeout.Token);
                     foreach (var tls in channels.Skip(1))
                         if (await tls.ReadAsync(new byte[1], timeout.Token) != 0) throw new IOException("Unexpected optional payload");
                     Console.WriteLine("VALID no-optional-payload");
@@ -94,11 +103,19 @@ internal static class AndroidProbeFixtureHost
                             {
                                 if (!gate.AcceptControl(ping)) throw new InvalidDataException("Invalid continuous probe control");
                                 Console.WriteLine("VALID " + ping.Kind);
+                                if (recovery && ping.Kind == "display-ready-v2")
+                                {
+                                    await Wire.Write(control, new("session-ended-v2", Text: "host-ended",
+                                        EndReason: attempt == 0 ? SessionEndReason.WindowsSessionDisconnected : SessionEndReason.ExternalRdpTookOver),
+                                        timeout.Token);
+                                    Console.WriteLine(attempt == 0 ? "SENT Windows disconnect" : "SENT external RDP takeover");
+                                    break;
+                                }
                                 if (ping.Kind == "keyframe-v2")
                                     await MediaProtocol.Write(channels[0], frame with { Sequence = ++mediaSequence }, timeout.Token);
                                 continue;
                             }
-                            if (ping != new Packet("ping-v2", Sequence: ping.Sequence) || !gate.AcceptControl(ping))
+                            if (ping != new Packet("ping-v2", Sequence: ping.Sequence, QueryVideoQueue: recovery ? true : null) || !gate.AcceptControl(ping))
                                 throw new InvalidDataException("Only probe heartbeats/display acknowledgements are accepted");
                             await Wire.Write(control, new("pong-v2", Sequence: ping.Sequence), timeout.Token);
                         }

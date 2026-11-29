@@ -45,9 +45,12 @@ internal sealed class RemoteDesktopSession : IDisposable
     }
     public event Action<int, int>? VideoSizeChanged;
     public event Action<RemotePointerState>? PointerUpdated;
+    public event Action<RemotePointerUpdate>? PointerStyleChanged;
     public event Action<string>? StatusChanged;
     public event Action? FirstFramePresented;
     int presented;
+    public bool HasPresentedFrame => Volatile.Read(ref presented) != 0;
+    public bool SupportsSecureAttention { get; private set; }
     readonly object videoSettingsLock = new();
     AndroidVideoSettings? videoSettings;
     AndroidVideoPreferences videoPreferences = new();
@@ -131,7 +134,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         Action<string>? onFingerprintVerified,
         CancellationToken ct,
         Func<CancellationToken, Task<bool>>? confirmTakeover = null,
-        Func<CancellationToken, Task<bool>>? confirmRdpTakeover = null)
+        Func<CancellationToken, Task<bool>>? confirmRdpTakeover = null,
+        bool reconnectOnly = false)
     {
         host = host.Trim();
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
@@ -144,6 +148,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         {
             Network = NetworkMode.Tcp,
             H264Only = true,
+            RequestPointerSync = true,
+            RequestPointerCompression = true,
             RequestFileResume = false,
             OpenDeviceKey = openKey
         };
@@ -174,7 +180,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             {
                 await client.ConnectWithPassword(host, port, savedPin ?? "", user, password,
                     (pin, token) => ServerTrustConfirmation.Confirm(pin, confirmServer, onFingerprintVerified, token),
-                    connectCts.Token, confirmTakeover: confirmTakeover, confirmRdpTakeover: confirmRdpTakeover).ConfigureAwait(false);
+                    connectCts.Token, reconnectOnly: reconnectOnly, confirmTakeover: confirmTakeover,
+                    confirmRdpTakeover: confirmRdpTakeover).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             { throw new TimeoutException(connectStep == "host-approval"
@@ -182,6 +189,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                 : AndroidStrings.Format("err_timeout_step", connectStep)); }
         }
 
+        SupportsSecureAttention = client.SupportsLockedConsoleSas;
         if (!string.IsNullOrEmpty(client.VerifiedFingerprint))
             onFingerprintVerified?.Invoke(client.VerifiedFingerprint);
 
@@ -233,8 +241,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             controlQueue.TryWrite(new Packet("ping-v2", Sequence: seq, QueryVideoQueue: true));
             return Task.CompletedTask;
         }, activeCts.Token);
-        var controlReadTask = RunControlReaderAsync(client.Control, displaySession, activeCts.Token);
-        var videoReadTask = RunVideoReaderAsync(client.Video, displaySession, activeCts.Token);
+        var controlReadTask = RunControlReaderAsync(client.Control, displaySession, client.SupportsPointerSync, activeCts.Token);
+        var videoReadTask = RunVideoReaderAsync(client.Video, displaySession, client.SupportsPointerSync, activeCts.Token);
         var decodeTask = Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
         Task audioTask = Task.CompletedTask;
         if (client.AudioData is { } audioStream)
@@ -264,7 +272,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         try
         {
             await SessionTermination.Wait(controlReadTask,
-                [controlWriteTask, heartbeatTask, videoReadTask, decodeTask, telemetryTask], activeCts.Token).ConfigureAwait(false);
+                [controlWriteTask, heartbeatTask, videoReadTask, decodeTask, telemetryTask], activeCts.Token,
+                endGrace: TimeSpan.FromMilliseconds(1800)).ConfigureAwait(false);
         }
         finally
         {
@@ -300,7 +309,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
     }
 
-    async Task RunControlReaderAsync(Stream controlStream, AndroidDisplaySession displaySession, CancellationToken ct)
+    async Task RunControlReaderAsync(Stream controlStream, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -308,6 +317,19 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (ConnectionRecovery.IsExplicitEnd(packet))
                 throw new RemoteSessionEndedException(packet.EndReason);
 
+            if (packet.Kind == PointerProtocol.UpdateKind)
+            {
+                if (!pointerSync || !PointerProtocol.ValidPacket(packet, displayVersion: true))
+                    throw new InvalidDataException("Invalid negotiated cursor update");
+                var pointer = packet.Pointer!;
+                if (pointer.DisplayGeneration == displaySession.DisplayGeneration)
+                {
+                    if (pointer.Mode == RemoteCursorMode.Shape && pointer.PointerType == 2)
+                        pointer = pointer with { Data = PointerProtocol.ExpandShape(pointer, displayVersion: true), Compressed = false };
+                    PointerStyleChanged?.Invoke(pointer);
+                }
+                continue;
+            }
             if (packet.Kind == "pong-v2" && packet.Sequence > 0)
             {
                 if (pendingPings.TryRemove(packet.Sequence, out long sentTs))
@@ -334,6 +356,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             {
                 ReleaseAllInputs();
                 displaySession.Receive(packet);
+                if (pointerSync)
+                    PointerStyleChanged?.Invoke(new(RemoteCursorMode.Default, DisplayGeneration: displaySession.DisplayGeneration));
                 Volatile.Write(ref activeDisplayGeneration, 0);
                 videoQueue?.RequestRecovery();
                 RequestKeyFrame();
@@ -342,7 +366,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
     }
 
-    async Task RunVideoReaderAsync(IVideoFrameChannel videoChannel, AndroidDisplaySession displaySession, CancellationToken ct)
+    async Task RunVideoReaderAsync(IVideoFrameChannel videoChannel, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
     {
         int lastW = 0, lastH = 0;
         long rxCount = 0;
@@ -367,7 +391,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                 VideoSizeChanged?.Invoke(lastW, lastH);
             }
 
-            if (frame.Metadata.Length > 0 && pointerParser.TryParse(frame.Metadata, out var pointer) && pointer is not null)
+            if (!pointerSync && frame.Metadata.Length > 0 && pointerParser.TryParse(frame.Metadata, out var pointer) && pointer is not null)
                 PointerUpdated?.Invoke(pointer);
 
             bool ok = videoQueue!.TryEnqueue(frame, out var dropReason);

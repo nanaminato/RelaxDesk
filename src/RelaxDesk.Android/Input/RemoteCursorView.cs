@@ -2,6 +2,7 @@ using Android.Content;
 using Android.Graphics;
 using Android.Views;
 using RelaxDesk.Mobile.Media;
+using RelaxDesk.Core;
 
 namespace RelaxDesk.Mobile;
 
@@ -66,6 +67,19 @@ internal sealed class RemoteCursorView : View
             currentShapeVersion = state.ShapeVersion;
             RebuildBitmap(state);
         }
+        Invalidate();
+    }
+
+    public void ApplyStyle(RemotePointerUpdate update)
+    {
+        bool color = update.Mode == RemoteCursorMode.Shape && update.PointerType == 2;
+        cursorVisible = update.Mode is RemoteCursorMode.Default or RemoteCursorMode.Shape;
+        hotspotX = color ? update.HotspotX : 0;
+        hotspotY = color ? update.HotspotY : 0;
+        currentShapeVersion = -1;
+        RebuildBitmap(new RemotePointerState(cursorVisible, 0, 0, color ? RemotePointerType.Color : RemotePointerType.None,
+            update.Width, update.Height, update.Pitch, hotspotX, hotspotY,
+            color ? update.Data! : ReadOnlyMemory<byte>.Empty, currentShapeVersion));
         Invalidate();
     }
 

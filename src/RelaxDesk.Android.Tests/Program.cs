@@ -11,6 +11,11 @@ if (args is ["--serve-live-probe", var liveAsset])
     await AndroidProbeFixtureHost.Run(liveAsset, continuous: true);
     return;
 }
+if (args is ["--serve-recovery-probe", var recoveryAsset])
+{
+    await AndroidProbeFixtureHost.Run(recoveryAsset, continuous: true, recovery: true);
+    return;
+}
 
 int checks = 0;
 void Check(bool pass, string message)

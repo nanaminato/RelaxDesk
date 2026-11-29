@@ -17,6 +17,7 @@ public sealed class AndroidDisplaySession
     }
 
     public long InputGeneration => state.Ready ? state.Generation : 0;
+    public long DisplayGeneration => state.Generation;
     public bool AcceptFrame(MediaFrame frame) => state.AcceptFrame(frame);
 
     public void Receive(Packet packet)

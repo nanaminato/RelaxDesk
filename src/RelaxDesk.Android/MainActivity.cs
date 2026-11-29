@@ -336,6 +336,28 @@ public sealed class MainActivity : Activity
         var hostEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_host"), existing?.Host ?? "");
         var portEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_port"), (existing?.Port ?? 48200).ToString(), InputTypes.ClassNumber);
         var userEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_user"), existing?.Username ?? "");
+        if (existing is { Fingerprint.Length: > 0 })
+        {
+            var resetTrust = new Button(dialogCtx) { Text = AndroidStrings.Get("reset_server_trust") };
+            resetTrust.SetAllCaps(false);
+            resetTrust.Click += (_, _) =>
+            {
+                if (existing is not { } saved) return;
+                AndroidTheme.CreateDialogBuilder(this)
+                    .SetTitle(AndroidStrings.Get("reset_server_trust"))!
+                    .SetMessage(AndroidStrings.Get("reset_server_trust_confirm"))!
+                    .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+                    .SetPositiveButton(AndroidStrings.Get("reset_server_trust"), (_, _) =>
+                    {
+                        existing = saved with { Fingerprint = "" };
+                        ConnectionStore.SaveOrUpdate(this, existing);
+                        resetTrust.Enabled = false;
+                        RefreshPcList();
+                    })!
+                    .Show();
+            };
+            container.AddView(resetTrust);
+        }
 
         var scroll = new ScrollView(dialogCtx);
         scroll.AddView(container);
@@ -359,7 +381,9 @@ public sealed class MainActivity : Activity
                 }
                 string displayName = (nameEdit.Text ?? "").Trim();
                 if (displayName.Length == 0) displayName = ip;
-                ConnectionStore.SaveOrUpdate(this, new SavedHostEntry(displayName, ip, port, existing?.Fingerprint ?? "", user, DateTime.UtcNow.Ticks));
+                string pin = existing is { } saved && saved.Port == port &&
+                    string.Equals(saved.Host, ip, StringComparison.OrdinalIgnoreCase) ? saved.Fingerprint : "";
+                ConnectionStore.SaveOrUpdate(this, new SavedHostEntry(displayName, ip, port, pin, user, DateTime.UtcNow.Ticks));
                 RefreshPcList();
             })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { });

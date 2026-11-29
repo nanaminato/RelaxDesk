@@ -60,6 +60,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     HorizontalScrollView pillScroll = null!;
     LinearLayout pillButtonsContainer = null!;
     HorizontalScrollView extraKeysBar = null!;
+    Button secureAttentionBtn = null!;
     EditText hostInput = null!, portInput = null!, userInput = null!, passInput = null!;
     CheckBox rememberPassCheck = null!;
     Button connectBtn = null!, backListBtn = null!, videoBtn = null!, modeBtn = null!, collapseBtn = null!;
@@ -392,6 +393,13 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         row.AddView(MakeKeyButton("↓", p.KeyBg, p.KeyText, () => SendTapKey(0x28, 0x50, true)));
         row.AddView(MakeKeyButton("→", p.KeyBg, p.KeyText, () => SendTapKey(0x27, 0x4D, true)));
         row.AddView(MakeKeyButton("Del", p.KeyBg, p.KeyText, () => SendTapKey(0x2E, 0x53, true)));
+        secureAttentionBtn = MakeKeyButton("Ctrl+Alt+Del", p.KeyBg, p.KeyText, () =>
+        {
+            if (session is { SupportsSecureAttention: true } active)
+                active.SendInput(new CoreRemoteInput("sas"));
+        });
+        secureAttentionBtn.Visibility = ViewStates.Gone;
+        row.AddView(secureAttentionBtn);
         row.AddView(MakeKeyButton("Win+D", p.KeyBg, p.KeyText, () =>
         {
             session?.SendInput(new CoreRemoteInput("key", VirtualKey: 0x5B, ScanCode: 0x5B, Extended: true, Up: false));
@@ -587,47 +595,79 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         ConnectionStore.SaveOrUpdate(this, new SavedHostEntry(displayName, ip, port, pinToUse, username, DateTime.UtcNow.Ticks));
 
         var cts = new CancellationTokenSource();
-        var activeSession = new RemoteDesktopSession();
-        activeSession.ConfigureVideo(videoPreferences);
         sessionCts = cts;
-        session = activeSession;
-        viewport.ResetPointer();
-        activeSession.AttachSurface(activeSurface);
+        var activeSession = PrepareSession();
 
-        activeSession.StatusChanged += msg => RunOnUiThread(() =>
+        RemoteDesktopSession PrepareSession()
         {
-            if (ReferenceEquals(session, activeSession) && !IsFinishing) statusText.Text = msg;
-        });
-        activeSession.FirstFramePresented += () => RunOnUiThread(() =>
-        {
-            if (!ReferenceEquals(session, activeSession) || IsFinishing) return;
-            connectOverlay.Visibility = ViewStates.Gone;
-            sessionPill.Visibility = ViewStates.Visible;
-        });
-        activeSession.VideoSizeChanged += (w, h) => RunOnUiThread(() =>
-        {
-            if (!ReferenceEquals(session, activeSession) || IsFinishing) return;
-            viewport.SetVideoSize(w, h);
-            UpdateVideoSurfaceLayout();
-        });
-        activeSession.PointerUpdated += ptr => RunOnUiThread(() =>
-        {
-            if (!ReferenceEquals(session, activeSession) || IsFinishing) return;
-            cursorView.ApplyRemoteState(ptr);
-            if (viewport.TrySyncRemotePointer(ptr))
+            var prepared = new RemoteDesktopSession();
+            prepared.ConfigureVideo(videoPreferences);
+            session = prepared;
+            viewport.ResetPointer();
+            cursorView.ApplyStyle(new(RemoteCursorMode.Default));
+            prepared.AttachSurface(activeSurface);
+
+            prepared.StatusChanged += msg => RunOnUiThread(() =>
             {
-                if (viewport.TryNormalizedToView(viewport.CursorNormalizedX, viewport.CursorNormalizedY, out float vx, out float vy))
-                    cursorView.UpdateLocalPosition(vx, vy);
-            }
-        });
+                if (ReferenceEquals(session, prepared) && !IsFinishing) statusText.Text = msg;
+            });
+            prepared.FirstFramePresented += () => RunOnUiThread(() =>
+            {
+                if (!ReferenceEquals(session, prepared) || IsFinishing) return;
+                connectOverlay.Visibility = ViewStates.Gone;
+                sessionPill.Visibility = ViewStates.Visible;
+                secureAttentionBtn.Visibility = prepared.SupportsSecureAttention ? ViewStates.Visible : ViewStates.Gone;
+            });
+            prepared.VideoSizeChanged += (w, h) => RunOnUiThread(() =>
+            {
+                if (!ReferenceEquals(session, prepared) || IsFinishing) return;
+                viewport.SetVideoSize(w, h);
+                UpdateVideoSurfaceLayout();
+            });
+            prepared.PointerUpdated += ptr => RunOnUiThread(() =>
+            {
+                if (!ReferenceEquals(session, prepared) || IsFinishing) return;
+                cursorView.ApplyRemoteState(ptr);
+                if (viewport.TrySyncRemotePointer(ptr))
+                {
+                    if (viewport.TryNormalizedToView(viewport.CursorNormalizedX, viewport.CursorNormalizedY, out float vx, out float vy))
+                        cursorView.UpdateLocalPosition(vx, vy);
+                }
+            });
 
-        connectOverlay.Visibility = ViewStates.Visible;
-        ShowConnectionProgress(true);
-        sessionPill.Visibility = ViewStates.Gone;
-        hudText.Visibility = showHud ? ViewStates.Visible : ViewStates.Gone;
-        ResetTrafficHud();
-        hudText.Text = "";
-        ScheduleHudTick(activeSession, sampleTraffic: true);
+            prepared.PointerStyleChanged += update => RunOnUiThread(() =>
+            {
+                if (ReferenceEquals(session, prepared) && !IsFinishing && !IsDestroyed)
+                    cursorView.ApplyStyle(update);
+            });
+
+            connectOverlay.Visibility = ViewStates.Visible;
+            ShowConnectionProgress(true);
+            sessionPill.Visibility = ViewStates.Gone;
+            secureAttentionBtn.Visibility = ViewStates.Gone;
+            hudText.Visibility = showHud ? ViewStates.Visible : ViewStates.Gone;
+            ResetTrafficHud();
+            hudText.Text = "";
+            ScheduleHudTick(prepared, sampleTraffic: true);
+            return prepared;
+        }
+
+        Task<RemoteDesktopSession?> ReplaceSession(RemoteDesktopSession previous)
+        {
+            var ready = new TaskCompletionSource<RemoteDesktopSession?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            RunOnUiThread(() =>
+            {
+                if (!ReferenceEquals(session, previous) || cts.IsCancellationRequested || IsFinishing || IsDestroyed)
+                {
+                    ready.TrySetResult(null);
+                    return;
+                }
+                ResetTouchInput();
+                previous.Dispose();
+                ready.TrySetResult(PrepareSession());
+            });
+            return ready.Task;
+        }
 
         _ = Task.Run(async () =>
         {
@@ -636,12 +676,73 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             bool replaced = false;
             try
             {
-                await activeSession.RunAsync(ip, port, pinToUse, username, password,
-                    AndroidDeviceKey.OpenProbeKey,
-                    ConfirmServerCertificateAsync,
-                    verifiedPin => ConnectionStore.SaveOrUpdate(this,
-                        new SavedHostEntry(displayName, ip, port, verifiedPin, username, DateTime.UtcNow.Ticks)),
-                    cts.Token, ConfirmSessionTakeoverAsync, ConfirmRdpTakeoverAsync);
+                string? approvedPin = null;
+                var outage = new System.Diagnostics.Stopwatch();
+                int retry = 0;
+                bool recoveringDesktop = false;
+                while (true)
+                {
+                    bool recovering = retry > 0;
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                    if (recovering)
+                    {
+                        var remaining = ConnectionRecovery.RecoveryWindow - outage.Elapsed;
+                        if (remaining <= TimeSpan.Zero) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"));
+                        attempt.CancelAfter(remaining);
+                    }
+                    var visible = new System.Diagnostics.Stopwatch();
+                    activeSession.FirstFramePresented += () =>
+                    {
+                        visible.Start();
+                        if (recovering) attempt.CancelAfter(Timeout.InfiniteTimeSpan);
+                    };
+                    string? verified = null;
+                    try
+                    {
+                        await activeSession.RunAsync(ip, port, approvedPin ?? pinToUse, username, password,
+                            AndroidDeviceKey.OpenProbeKey,
+                            recovering ? (_, _) => Task.FromResult(false) : ConfirmServerCertificateAsync,
+                            pin =>
+                            {
+                                verified = pin;
+                                if (!recovering)
+                                    ConnectionStore.SaveOrUpdate(this,
+                                        new SavedHostEntry(displayName, ip, port, pin, username, DateTime.UtcNow.Ticks));
+                            }, attempt.Token,
+                            recovering ? null : ConfirmSessionTakeoverAsync,
+                            recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering);
+                        break;
+                    }
+                    catch (Exception error) when (!cts.IsCancellationRequested)
+                    {
+                        if (activeSession.HasPresentedFrame)
+                        {
+                            approvedPin = verified ?? approvedPin;
+                            if (visible.Elapsed >= TimeSpan.FromSeconds(10))
+                            {
+                                retry = 0;
+                                outage.Reset();
+                                recoveringDesktop = false;
+                            }
+                        }
+                        bool retryDesktop = ConnectionRecovery.CanRetryDesktop(error, recoveringDesktop);
+                        if (approvedPin is null || !(retryDesktop || ConnectionRecovery.IsTransient(error))) throw;
+                        if (!outage.IsRunning) outage.Start();
+                        recoveringDesktop |= retryDesktop;
+                        var delay = ConnectionRecovery.Delay(++retry, outage.Elapsed, Random.Shared.NextDouble());
+                        if (delay is null) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"), error);
+                        if (DiagnosticLogPreference.Enabled)
+                            global::Android.Util.Log.Info("RelaxDesk", $"reconnect_wait attempt={retry} desktop={recoveringDesktop}");
+                        var replacement = await ReplaceSession(activeSession).ConfigureAwait(false);
+                        if (replacement is null) break;
+                        activeSession = replacement;
+                        RunOnUiThread(() =>
+                        {
+                            if (!IsFinishing && !IsDestroyed) statusText.Text = AndroidStrings.Get("status_reconnecting");
+                        });
+                        await Task.Delay(delay.Value, cts.Token).ConfigureAwait(false);
+                    }
+                }
             }
             catch (System.OperationCanceledException) when (cts.IsCancellationRequested) { endMessage = AndroidStrings.Get("disconnected"); }
             catch (HostConsentRejectedException) { endMessage = AndroidStrings.Get("err_host_rejected"); }
