@@ -1,0 +1,129 @@
+using System.Net;
+using System.Net.Sockets;
+using RelaxDesk.Core;
+
+static class LoopbackRelayChecks
+{
+    public static async Task Run()
+    {
+        int count = 0;
+        void Check(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+            count++;
+        }
+
+        // Invalid endpoints never start a listener.
+        foreach (var (port, listen) in new[] { (0, 0), (65536, 0), (3389, -1), (3389, 65536) })
+        {
+            bool rejected = false;
+            try { await using var invalid = LoopbackTcpRelay.Start(port, listen); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            Check(rejected, $"invalid relay endpoint accepted: {port}/{listen}");
+        }
+
+        using var echo = new TcpListener(IPAddress.Loopback, 0);
+        echo.Start(4);
+        int echoPort = ((IPEndPoint)echo.LocalEndpoint).Port;
+        using var echoStop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var echoServer = Echo(echo, echoStop.Token);
+
+        await using var relay = LoopbackTcpRelay.Start(echoPort);
+        Check(relay.IsListening && relay.ListenPort is > 0 and <= 65535, "relay did not bind a loopback port");
+        Check(!relay.ListenPort.Equals(echoPort), "relay reused the target port");
+        Check(relay.TargetPort == echoPort, "relay target mismatch");
+
+        using (var client = new TcpClient { NoDelay = true })
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await client.ConnectAsync(IPAddress.Loopback, relay.ListenPort, deadline.Token);
+            using var stream = client.GetStream();
+            byte[] payload = [1, 2, 3, 4, 5, 0, 255, 128];
+            await stream.WriteAsync(payload, deadline.Token);
+            byte[] response = new byte[payload.Length];
+            int read = 0;
+            while (read < response.Length)
+            {
+                int chunk = await stream.ReadAsync(response.AsMemory(read), deadline.Token);
+                if (chunk == 0) break;
+                read += chunk;
+            }
+            Check(read == payload.Length && response.AsSpan().SequenceEqual(payload), "relay did not forward bytes");
+        }
+
+        // The relay reports exactly one accepted connection and can be disposed independently.
+        for (int attempt = 0; attempt < 40 && relay.Accepted == 0; attempt++) await Task.Delay(25);
+        Check(relay.Accepted == 1, "relay accepted counter mismatch");
+
+        await relay.DisposeAsync();
+        Check(!relay.IsListening, "relay still reports listening after dispose");
+        bool refused = false;
+        try
+        {
+            using var client = new TcpClient { NoDelay = true };
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await client.ConnectAsync(IPAddress.Loopback, relay.ListenPort, deadline.Token);
+        }
+        catch (Exception error) when (error is SocketException or OperationCanceledException) { refused = true; }
+        Check(refused, "relay port still accepts after dispose");
+
+        // The relay remains usable for a second cycle (session reconnect).
+        await using (var second = LoopbackTcpRelay.Start(echoPort))
+        {
+            using var client = new TcpClient { NoDelay = true };
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await client.ConnectAsync(IPAddress.Loopback, second.ListenPort, deadline.Token);
+            using var stream = client.GetStream();
+            await stream.WriteAsync("ping"u8.ToArray(), deadline.Token);
+            byte[] response = new byte[4];
+            int read = 0;
+            while (read < 4)
+            {
+                int chunk = await stream.ReadAsync(response.AsMemory(read), deadline.Token);
+                if (chunk == 0) break;
+                read += chunk;
+            }
+            Check(read == 4 && response.AsSpan().SequenceEqual("ping"u8), "second relay cycle failed");
+        }
+
+        await echoStop.CancelAsync();
+        try { await echoServer; } catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException or SocketException) { }
+        echo.Stop();
+
+        // Generated connection files must target only the relay's loopback port.
+        string file = RdpConnectionFile.Build(13389, 1920, 1080);
+        Check(file.Contains("full address:s:127.0.0.1:13389", StringComparison.Ordinal), "rdp file destination");
+        Check(file.Contains("authentication level:i:0", StringComparison.Ordinal), "rdp file disables proxy authentication prompts");
+        Check(file.Contains("desktopwidth:i:1920", StringComparison.Ordinal) && file.Contains("desktopheight:i:1080", StringComparison.Ordinal), "rdp file resolution");
+        Check(!file.Contains("full address:s:127.0.0.1:3389", StringComparison.Ordinal), "rdp file must not use the blocked loopback port");
+        Console.WriteLine($"PASS {count} loopback relay and RDP connection file checks");
+    }
+
+    static async Task Echo(TcpListener listener, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            TcpClient client;
+            try { client = await listener.AcceptTcpClientAsync(token); }
+            catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException or SocketException) { return; }
+            _ = Task.Run(async () =>
+            {
+                using (client)
+                {
+                    using var stream = client.GetStream();
+                    byte[] buffer = new byte[4096];
+                    try
+                    {
+                        while (true)
+                        {
+                            int read = await stream.ReadAsync(buffer, token);
+                            if (read == 0) return;
+                            await stream.WriteAsync(buffer.AsMemory(0, read), token);
+                        }
+                    }
+                    catch (Exception error) when (error is OperationCanceledException or IOException or SocketException) { }
+                }
+            }, CancellationToken.None);
+        }
+    }
+}

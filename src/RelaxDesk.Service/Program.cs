@@ -4,6 +4,17 @@ using RelaxDesk.Service;
 using RelaxDesk.Session;
 
 if(args is ["--version"]){Console.WriteLine(BuildIdentity.Display);return;}
+if (args is ["--dump-sessions"])
+{
+    try { Console.WriteLine(WindowsSessionTable.Describe(WindowsSessionTable.ReadSnapshot())); }
+    catch (Exception error) { Console.Error.WriteLine($"session_dump_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}"); Environment.ExitCode = 1; }
+    return;
+}
+if (args.Length > 0 && args[0] == "--rdp-loopback-probe")
+{
+    Environment.ExitCode = await RdpLoopbackProbe.Run(args[1..]);
+    return;
+}
 if (args is ["--set-locked-console-access", "--owner-sid", var passwordOwner, "enable-password", "--tls-pin", var passwordPin])
 {
     try

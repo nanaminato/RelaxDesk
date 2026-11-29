@@ -2,6 +2,8 @@
 
 实测基线为 `v0.4.2-roles.20261129-131411.g5e71838`。云端 Windows Server 由 Administrator 通过 MSTSC 开启共享，关掉 MSTSC 后 Viewer 无法连接。重新登录时 Host UI 仍可操作，显示已停止共享、系统服务运行但未连接，以及过期的 IPv4 48200 监听文案。
 
+> 后续工作：控制台附加之外的独立会话路径（由 RelaxDesk 管理本机 RDP 连接）在 [多用户独立会话：RDP Loopback 技术验证](INDEPENDENT-SESSIONS.md) 中给出机制、探针和判据。本文记录的是控制台附加路径的实测与故障证据，不随该方案改变。
+
 ## 源码定位
 
 | 检查 | 基线行为 |

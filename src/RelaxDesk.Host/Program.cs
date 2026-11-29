@@ -19,6 +19,31 @@ string? selectedFileRoot = null,selectedDisplay=null;
 while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--display")
 {if(option=="--file-root")selectedFileRoot=Path.GetFullPath(value);else selectedDisplay=value;args=remaining;}
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
+if (args is ["--session-capability-report", var capabilityReport])
+{
+    try { SessionCapabilityReport.Write(capabilityReport); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+if (args is ["--rdp-session-client", ..])
+{
+    int relayPort = 0, maxSeconds = 900, width = 0, height = 0; string placement = "offscreen"; string? clientLog = null;
+    for (int index = 1; index + 1 < args.Length; index += 2)
+    {
+        switch (args[index])
+        {
+            case "--relay-port": relayPort = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--placement": placement = args[index + 1]; break;
+            case "--log": clientLog = args[index + 1]; break;
+            case "--width": width = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--height": height = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--max-seconds": maxSeconds = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture); break;
+            default: throw new ArgumentException("Unknown RDP session client option " + args[index]);
+        }
+    }
+    Environment.ExitCode = await RdpSessionClient.RunAsync(relayPort, placement, clientLog, width > 0 ? width : null, height > 0 ? height : null, maxSeconds);
+    return;
+}
 if (args is ["--locked-console-transport-contract"])
 {
     try { await LockedConsoleTransportContract.Run(); }

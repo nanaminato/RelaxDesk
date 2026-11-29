@@ -12,6 +12,10 @@ if (args is ["--clipboard-recovery-tls"])
 }
 if (args is ["--worker-restart"]) { Console.WriteLine($"PASS {WorkerRestartChecks.Run()} worker restart checks"); return; }
 if (args is ["--host-listen"]) { await HostListenChecks.Run(); return; }
+if (args is ["--session-attachment"]) { await SessionAttachmentChecks.Run(); return; }
+if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
+await SessionAttachmentChecks.Run();
+await LoopbackRelayChecks.Run();
 int count = await SessionAdmissionChecks.Run();
 Console.WriteLine($"PASS {count} session admission checks");
 void Check(bool result) { if (!result) throw new Exception($"Test {count + 1} failed"); count++; }

@@ -17,7 +17,7 @@ Android 目前为实验性连接端：已进行真机连接及性能测试，仍
 
 ## 后续重点
 
-无人值守、Worker 授权及云服务器复测按照 [无人值守与云服务器实现及验收](UNATTENDED-ACCESS.md) 推进。
+无人值守、Worker 授权及云服务器复测按照 [无人值守与云服务器实现及验收](UNATTENDED-ACCESS.md) 推进。多用户独立会话（不依赖活动控制台）按 [多用户独立会话：RDP Loopback 技术验证](INDEPENDENT-SESSIONS.md) 推进：先取得目标 Windows Server 的探针证据，再进入 SessionProvider 架构改造。
 
 1. 用同版本双机和固定负载完成真实桌面、输入、声音、剪贴板及文件测试。
 2. 分开测量 Host 编码、发送背压、接收突发与显示延迟，避免由阶段耗时推断端到端性能。
