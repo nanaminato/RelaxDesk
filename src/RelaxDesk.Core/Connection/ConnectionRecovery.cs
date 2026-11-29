@@ -32,7 +32,10 @@ public static class ConnectionRecovery
     public static readonly TimeSpan RecoveryWindow = TimeSpan.FromSeconds(120);
     public static bool CanRetryDesktop(Exception error, bool recoveringDesktop) =>
         error is RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionDisconnected or SessionEndReason.WindowsLocked } ||
-        recoveringDesktop && error is HostAdmissionException { Reason: "admission-desktop-unavailable-v5" };
+        // A disconnected session is re-attached by the Host over a few seconds.
+        // Treat the admission rejection as transient inside the bounded recovery
+        // window instead of ending the connection on the first attempt.
+        error is HostAdmissionException { Reason: "admission-desktop-unavailable-v5" };
     public static bool IsTransient(Exception error)
     {
         while (error is AggregateException aggregate && aggregate.InnerExceptions.Count == 1) error = aggregate.InnerExceptions[0];

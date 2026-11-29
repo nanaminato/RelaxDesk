@@ -85,6 +85,7 @@ internal sealed partial class HostWindow
                     var current = ReadServiceDesktop();
                     if (current.Denial == "session-not-active" && await SessionRdpAttach.EnsureAsync(ct))
                         current = ReadServiceDesktop();
+                    if (current.Denial is null) SessionRdpAttach.RecordDisplaySize();
                     current.EnsureBrokerLeaseAllowedFrom(original);
                     if (agent.Completion.IsCompleted) { await agent.Completion; throw new IOException("Agent lease completed"); }
                     await Task.Delay(250, ct);

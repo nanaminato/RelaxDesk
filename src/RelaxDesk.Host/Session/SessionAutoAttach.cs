@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json;
 using RelaxDesk.Core;
 using RelaxDesk.Session;
@@ -46,7 +46,7 @@ static class SessionAutoAttach
     }
 
     static string ConfigPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "rdp-attach.json");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "rdp-host-attach.json");
     static string LogPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "rdp-attach.log");
 
@@ -169,3 +169,4 @@ static class SessionAutoAttach
         };
     }
 }
+

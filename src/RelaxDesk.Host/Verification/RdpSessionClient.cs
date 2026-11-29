@@ -116,7 +116,7 @@ static class RdpSessionClient
             string mstsc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "mstsc.exe");
             if (!File.Exists(mstsc)) throw new FileNotFoundException("mstsc.exe is missing", mstsc);
             if (system && credentialFile is not null) StoreCredential(session, credentialFile, log);
-            string arguments = useRdpFile ? $"\"{rdpFile}\"" : $"/v:127.0.0.1:{relayPort}";
+            string arguments = useRdpFile ? $"\"{rdpFile}\"" : $"/v:127.0.0.1:{relayPort}" + (width is > 0 && height is > 0 ? $" /w:{width} /h:{height}" : "");
             string? desktopPath = desktop == 0 ? null : @"winsta0\" + desktopName;
             mstscPid = system
                 ? SessionUserProcess.Start(session, mstsc, arguments, desktopPath)

@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Diagnostics;
 using System.Text.Json;
 using RelaxDesk.Core;
@@ -41,8 +41,14 @@ internal static class SessionRdpAttach
         }
     }
 
-    static string ConfigPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "rdp-attach.json");
+    /// <summary>
+    /// Machine-scope policy written by an administrator. It must name this
+    /// Windows user; a user-writable file cannot authorize an attach.
+    /// </summary>
+    static string PolicyPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RelaxDesk", "rdp", "attach-policy.json");
+    static string SizePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "rdp-attach-size.json");
     static string LogPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "rdp-attach.log");
 
@@ -50,14 +56,51 @@ internal static class SessionRdpAttach
     {
         try
         {
-            if (!File.Exists(ConfigPath)) return false;
-            using var document = JsonDocument.Parse(File.ReadAllBytes(ConfigPath), new JsonDocumentOptions { MaxDepth = 4 });
-            return document.RootElement.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True;
+            if (!File.Exists(PolicyPath)) return false;
+            using var document = JsonDocument.Parse(File.ReadAllBytes(PolicyPath), new JsonDocumentOptions { MaxDepth = 4 });
+            if (!document.RootElement.TryGetProperty("enabled", out var enabled) || enabled.ValueKind != JsonValueKind.True) return false;
+            if (!document.RootElement.TryGetProperty("ownerSid", out var owner) || owner.GetString() is not { Length: > 0 } expected) return false;
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return string.Equals(identity.User?.Value, expected, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
         {
             return false;
         }
+    }
+
+    static long nextSizeSample;
+
+    /// <summary>
+    /// Keeps the last usable desktop size so the next attach restores it
+    /// instead of falling back to the RDP default.
+    /// </summary>
+    internal static void RecordDisplaySize()
+    {
+        long now = Environment.TickCount64;
+        if (now < Interlocked.Read(ref nextSizeSample)) return;
+        Interlocked.Exchange(ref nextSizeSample, now + 5000);
+        try
+        {
+            using var desktop = new Desktop();
+            if (desktop.Width is < 640 or > 7680 || desktop.Height is < 480 or > 4320) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(SizePath)!);
+            File.WriteAllText(SizePath, JsonSerializer.Serialize(new { width = desktop.Width, height = desktop.Height }));
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException) { }
+    }
+
+    static (int Width, int Height)? ReadDisplaySize()
+    {
+        try
+        {
+            if (!File.Exists(SizePath)) return null;
+            using var document = JsonDocument.Parse(File.ReadAllBytes(SizePath));
+            if (!document.RootElement.TryGetProperty("width", out var width) || !width.TryGetInt32(out int w) ||
+                !document.RootElement.TryGetProperty("height", out var height) || !height.TryGetInt32(out int h)) return null;
+            return w is >= 640 and <= 7680 && h is >= 480 and <= 4320 ? (w, h) : null;
+        }
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>Attaches the current session when it is disconnected. Idempotent.</summary>
@@ -105,6 +148,13 @@ internal static class SessionRdpAttach
                     "--rdp-session-client", "--relay-port", relay.ListenPort.ToString(),
                     "--placement", "hidden", "--log", LogPath, "--max-seconds", "86400"
                 }) start.ArgumentList.Add(argument);
+                if (ReadDisplaySize() is { } size)
+                {
+                    start.ArgumentList.Add("--width");
+                    start.ArgumentList.Add(size.Width.ToString());
+                    start.ArgumentList.Add("--height");
+                    start.ArgumentList.Add(size.Height.ToString());
+                }
                 client = Process.Start(start) ?? throw new IOException("Session attach helper did not start");
                 Record($"session_attach_started session={session} rdp_port={port} client_pid={client.Id}");
                 var clock = Stopwatch.StartNew();
