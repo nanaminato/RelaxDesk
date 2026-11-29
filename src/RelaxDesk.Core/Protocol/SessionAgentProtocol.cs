@@ -14,7 +14,7 @@ public static class SessionAgentProtocol
     public static bool Identifier(string? value)=>value is {Length:32}&&value.All(char.IsAsciiHexDigit);
     public static void Validate(SessionAgentPacket packet)
     {
-        if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove"))throw new InvalidDataException("Invalid session-agent packet");
+        if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove" or "locked-console-sas"))throw new InvalidDataException("Invalid session-agent packet");
     }
     public static async Task Write(Stream stream,SessionAgentPacket packet,CancellationToken ct)
     {
@@ -50,11 +50,13 @@ public sealed class SessionAgentLease
     public string Id{get;}
     public Task Revoked=>revoked.Task;
     public SessionAgentPacket Approval=>new("registered",Nonce,Lease:Id);
-    public SessionAgentPacket Accept(SessionAgentPacket packet)
+    public SessionAgentPacket Accept(SessionAgentPacket packet, Action? secureAttention = null)
     {
         lock(sync)
         {
-            if(revoked.Task.IsCompleted||sequence==long.MaxValue||packet!=new SessionAgentPacket("heartbeat",Nonce,sequence+1,Id))throw new InvalidDataException("Stale or unauthorized session-agent heartbeat");
+            string kind = secureAttention is not null && packet.Kind == "locked-console-sas" ? packet.Kind : "heartbeat";
+            if(revoked.Task.IsCompleted||sequence==long.MaxValue||packet!=new SessionAgentPacket(kind,Nonce,sequence+1,Id))throw new InvalidDataException("Stale or unauthorized session-agent heartbeat");
+            if (kind == "locked-console-sas") secureAttention!();
             sequence++;return new("alive",Nonce,sequence,Id);
         }
     }

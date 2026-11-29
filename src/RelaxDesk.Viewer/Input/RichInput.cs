@@ -81,6 +81,11 @@ public sealed partial class ViewerWindow
         else if (image.IsVisible) image.Focus();
     }
     void SendRich(RemoteInput input) => SendRich(input, discardOnBacklog: false);
+    bool lockedConsoleInput;
+    void SendSecureAttention()
+    {
+        if (lockedConsoleInput) SendRich(new("sas"));
+    }
     void SendPointerMove(int x, int y) => Send(0, false, x, y, discardOnBacklog: true);
 
     void SendRich(RemoteInput input, bool discardOnBacklog)
@@ -164,5 +169,5 @@ public sealed partial class ViewerWindow
         if(number==0)return;if(inputVersion==2)SendRich(new("button",Button:number,Up:up));else if(number<=2)Send(number==1?256:257,up);
     }
     void ResetInputState()
-    {inputAuthorized=false;inputVersion=0;richHeld.ReleaseAll();heldInputs.ReleaseAll();CloseTextInput();}
+    {inputAuthorized=false;inputVersion=0;lockedConsoleInput=false;sessionToolbar?.SetSecureAttention(null);richHeld.ReleaseAll();heldInputs.ReleaseAll();CloseTextInput();}
 }

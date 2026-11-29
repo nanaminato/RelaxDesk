@@ -113,7 +113,7 @@ internal static class VideoHostSession
         }
 
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, LockedConsoleSas: lockedConsole && !synthetic), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
         if (datagrams is not null)
@@ -500,6 +500,14 @@ internal static class VideoHostSession
                         if (desktopPause.IsPaused) return;
                         void Inject()
                         {
+                            if (packet.Input?.Kind == "sas")
+                            {
+                                if (elevated?.LockedConsole == true &&
+                                    Volatile.Read(ref desktopBinding) is { } sasBinding &&
+                                    sasBinding.DisplayGeneration == packet.DisplayGeneration)
+                                    _ = elevated.RequestSecureAttention(sasBinding.Epoch);
+                                return;
+                            }
                             if (synthetic && elevated is null)
                             {
                                 HostSessionLog.Write($"test_display_input generation={packet.DisplayGeneration}");

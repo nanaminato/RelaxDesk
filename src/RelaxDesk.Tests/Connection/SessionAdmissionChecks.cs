@@ -145,7 +145,8 @@ internal static class SessionAdmissionChecks
                         [new("one", new(0,0,2,2), 0,96,96,true,false,new string('A',64))], ["one","all"], "one", 1);
                     await Wire.Write(ssl, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"],
                         InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
-                        VideoVersion: VideoSettingsProtocol.Version, VideoSettings: VideoSettingsProtocol.Default), ct);
+                        VideoVersion: VideoSettingsProtocol.Version, VideoSettings: VideoSettingsProtocol.Default,
+                        LockedConsoleSas: true), ct);
                     using var mediaSocket = await listener.AcceptTcpClientAsync(ct);
                     using var media = new SslStream(mediaSocket.GetStream());
                     await media.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct);
@@ -180,7 +181,8 @@ internal static class SessionAdmissionChecks
                     deviceCredential: credential, confirmTakeover: _ => { prompted++; return Task.FromResult(mode == "confirm"); });
                 if (mode != "locked-console-active") throw new IOException("Fixture must not authorize a desktop");
                 Check(viewer.Features.Length == 0 && viewer.Data is null && viewer.ClipboardData is null &&
-                    viewer.AudioData is null && viewer.Media is not null, "locked console opens only the authorized media channel");
+                    viewer.AudioData is null && viewer.Media is not null && viewer.SupportsLockedConsoleSas,
+                    "locked console opens only the authorized media channel and negotiates SAS");
                 Check(await RunLockedConsoleViewer(viewer, ct), "same locked console TLS session carries new desktop and input after unlock");
             }
             catch (HostAdmissionException error) when (mode is "confirm" or "cancel" or "rate-limit")

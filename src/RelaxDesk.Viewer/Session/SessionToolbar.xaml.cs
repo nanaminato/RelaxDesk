@@ -157,6 +157,12 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     internal MenuItem TextInputAction=>textInput;
     Action? openTextInput;
     public void SetTextInput(Action? open){openTextInput=open;textInput.IsEnabled=open is not null;}
+    Action? sendSecureAttention;
+    internal void SetSecureAttention(Action? send)
+    {
+        sendSecureAttention = send;
+        secureAttention.Visibility = send is null ? Visibility.Collapsed : Visibility.Visible;
+    }
     public SessionToolbar(Window owner, Action toggle, Action disconnect, Action<RemoteShortcut>? shortcut = null,Action? releaseInput=null, ConnectionBarPreferences? preferences=null)
     {
         this.owner = owner;
@@ -179,6 +185,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         DisconnectButton.Click += (_, _) => disconnect();
 
         textInput.Click += (_, _) => { ShortcutMenu.IsOpen = false; openTextInput?.Invoke(); };
+        secureAttention.Click += (_, _) => { ShortcutMenu.IsOpen = false; sendSecureAttention?.Invoke(); };
         foreach (var item in remoteKeys.Items.OfType<MenuItem>())
         {
             var action = (RemoteShortcut)item.Tag;

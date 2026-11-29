@@ -176,6 +176,7 @@ public sealed class SessionClient : IDisposable
     public bool H264Only { get; init; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
+    public bool SupportsLockedConsoleSas { get; private set; }
     public int RequestedInputVersion {get;init;}=InputProtocol.Version;
     public int InputVersion {get;private set;}
     public int RequestedDisplayVersion {get;init;}=DisplayProtocol.TopologyVersion;
@@ -333,6 +334,9 @@ public sealed class SessionClient : IDisposable
             throw new FullControlInputUnavailableException();
         if (approval.Kind != FullControlProtocol.Approved || approval.Text is null || approval.Capabilities is not { Length: > 0 }) throw new AuthenticationException("Host approval/capabilities missing");
         FullControlProtocol.RequireCurrent(approval, lockedConsole);
+        if (approval.LockedConsoleSas && !lockedConsole)
+            throw new AuthenticationException("Unsolicited locked console secure attention");
+        SupportsLockedConsoleSas = approval.LockedConsoleSas;
         if (H264Only && approval.Capabilities is not ["h264"])
             throw new InvalidDataException("Host did not accept the H.264-only codec offer");
         if (approval.DeviceCredential is { } issued)

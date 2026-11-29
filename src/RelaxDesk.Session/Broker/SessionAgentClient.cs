@@ -11,10 +11,17 @@ public sealed class SessionAgentClient:IAsyncDisposable
     readonly Task running;
     int healthy=1;
     int disposed;
+    int secureAttentionPending;
+    bool lockedConsole;
     SessionAgentClient(NamedPipeClientStream pipe,string nonce,string lease){this.pipe=pipe;this.nonce=nonce;this.lease=lease;running=Run();}
     public bool Healthy=>Volatile.Read(ref healthy)!=0;
     public Task Completion=>running;
     public int? InputWorkerPid { get; private init; }
+    internal void RequestSecureAttention()
+    {
+        if (!lockedConsole || !Healthy) throw new IOException("Locked console service lease unavailable");
+        Interlocked.Exchange(ref secureAttentionPending, 1);
+    }
     public static async Task<SessionAgentClient> ConnectLockedConsoleInput(Guid grant, string deviceKey, string tlsFingerprint,
         Func<byte[], CancellationToken, Task<byte[]>> prove, Func<string> selectDisplay, CancellationToken ct)
     {
@@ -26,7 +33,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
         {
             string nonce = grant.ToString("N");
             await ProveLockedConsoleDevice(pipe, nonce, deviceKey, tlsFingerprint, prove, token);
-            return await RequestInput(pipe, nonce, selectDisplay(), token);
+            return await RequestInput(pipe, nonce, selectDisplay(), token, lockedConsole: true);
         }
         catch { pipe.Dispose(); throw; }
     }
@@ -60,14 +67,14 @@ public sealed class SessionAgentClient:IAsyncDisposable
         }
         catch { pipe.Dispose(); throw; }
     }
-    static async Task<SessionAgentClient> RequestInput(NamedPipeClientStream pipe, string nonce, string display, CancellationToken ct)
+    static async Task<SessionAgentClient> RequestInput(NamedPipeClientStream pipe, string nonce, string display, CancellationToken ct, bool lockedConsole = false)
     {
         await Wire.Write(pipe, new("service-input-display-v1", Text: display), ct);
         var response = await SessionAgentProtocol.Read(pipe, ct);
         if (!SessionAgentProtocol.Identifier(response.Lease) || response.Sequence is <= 0 or > int.MaxValue ||
             response != new SessionAgentPacket("input-started", nonce, response.Sequence, response.Lease))
             throw new IOException("Service input launch rejected; update/repair the system service.");
-        return new(pipe, nonce, response.Lease!) { InputWorkerPid = (int)response.Sequence };
+        return new(pipe, nonce, response.Lease!) { InputWorkerPid = (int)response.Sequence, lockedConsole = lockedConsole };
     }
     public static Task<SessionAgentClient> Connect(CancellationToken ct)=>ConnectInternal(LocalAgentPipe.Name,null,ct);
     public static Task<SessionAgentClient> ConnectTest(string name,int expectedPid,CancellationToken ct)
@@ -99,7 +106,8 @@ public sealed class SessionAgentClient:IAsyncDisposable
                 await Task.Delay(SessionAgentProtocol.HeartbeatInterval,stop.Token);
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
                 if(sequence==long.MaxValue)throw new IOException("Agent sequence exhausted");
-                await SessionAgentProtocol.Write(pipe,new("heartbeat",nonce,++sequence,lease),deadline.Token);
+                string kind = Interlocked.Exchange(ref secureAttentionPending, 0) == 0 ? "heartbeat" : "locked-console-sas";
+                await SessionAgentProtocol.Write(pipe,new(kind,nonce,++sequence,lease),deadline.Token);
                 var response=await SessionAgentProtocol.Read(pipe,deadline.Token);
                 if(response==new SessionAgentPacket("stopped",nonce,Lease:lease))throw new IOException("Broker ended the agent lease");
                 if(response!=new SessionAgentPacket("alive",nonce,sequence,lease))throw new IOException("Invalid broker heartbeat acknowledgement");

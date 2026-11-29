@@ -134,13 +134,30 @@ public sealed class SessionBrokerServer
                 lease=registry.Acquire(peer.Identity,registration);
                 await Write(lease.Approval,ct);
             }diagnostic($"agent_registered session={peer.Identity.SessionId} pid={peer.Identity.ProcessId}");
+            long lastSecureAttention = 0;
+            void SecureAttention()
+            {
+                long now = Environment.TickCount64;
+                if (lastSecureAttention != 0 && now - lastSecureAttention < 2000) return;
+                lastSecureAttention = now;
+                try
+                {
+                    bool submitted = LockedConsoleRecovery.TrySendSecureAttention(pipe, peer);
+                    diagnostic($"locked_console_sas session={peer.Identity.SessionId} submitted={submitted}");
+                }
+                catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or System.ComponentModel.Win32Exception)
+                {
+                    diagnostic($"locked_console_sas_unavailable session={peer.Identity.SessionId} hresult=0x{error.HResult:X8}");
+                }
+            }
             while(true)
             {
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
                 var reading=SessionAgentProtocol.Read(pipe,deadline.Token);
                 if(await Task.WhenAny(reading,lease.Revoked)==lease.Revoked)
                 {await deadline.CancelAsync();try{await reading;}catch(OperationCanceledException){}break;}
-                var packet=await reading;peer.EnsureActive();checkLockedConsole?.Invoke();await Write(lease.Accept(packet),ct);
+                var packet=await reading;peer.EnsureActive();checkLockedConsole?.Invoke();
+                await Write(lease.Accept(packet, lockedConsole ? SecureAttention : null),ct);
             }
         }
         catch(Exception error){diagnostic($"agent_ended session={lease?.Identity.SessionId} input_lease={inputLease} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");}

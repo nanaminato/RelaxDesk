@@ -35,6 +35,8 @@ Broker 验证通过后，从 Windows 获取原会话登录账户和当前控制�
 
 锁屏 Worker 租约必须承接同一条完成挑战的本机管道。Broker 在启动和每次心跳时重查机器授权与控制台会话，并从受保护的部署中启动 Worker。Worker 只认该活动控制台的锁屏范围。Host 用原 TLS 连接承接 Worker 的画面和输入。锁屏会话不授予剪贴板、文件和音频功能。解锁后同一连接可继续传送普通桌面，功能范围维持到连接结束。Windows 是否要求安全注意序列仍按目标机器的现有策略执行。
 
+锁屏连接呈现画面后，Viewer 工具栏可显式请求 `Ctrl+Alt+Del`。请求经过当前输入代次和锁屏 Broker 租约，Broker 确认同账户控制台仍锁定才调用 Windows 的 `SendSAS`。Windows 根据现有系统策略决定是否处理，该 API 不返回实际送达状态。 [Microsoft SendSAS 文档](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas)
+
 锁屏 Worker 的首帧探测允许锁屏画面或桌面切换状态。Host 丢弃探测帧，等待 Viewer 确认实际呈现的显示代次后才接受输入。解锁过渡会清除旧输入代次。Broker 等到旧 Worker 确认退出才释放该会话的 Worker 槽位，退出无法确认时会记录并保留槽位。
 
 Host 转发输入时会携带该 Viewer 显示代次对应的 Worker 代次。输入在等待本机管道写锁期间过期时直接丢弃。若 Worker 在写入后切换桌面，Worker 仍会用自己的当前代次拒绝旧输入。

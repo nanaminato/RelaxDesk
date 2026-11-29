@@ -24,6 +24,15 @@ internal static class SessionAgentChecks
         Reject(()=>first.Accept(heartbeat with{Sequence=3}));Reject(()=>registry.Acquire(who,registration));registry.Release(first);
         var next=registry.Acquire(who,registration);Check(next.Id!=first.Id);registry.Release(first);Check(!next.Revoked.IsCompleted);
         Check(next.Accept(new("heartbeat",nonce,1,next.Id)).Sequence==1);
+        var sas = new SessionAgentPacket("locked-console-sas", nonce, 2, next.Id);
+        int requested = 0;
+        Reject(() => next.Accept(sas));
+        Reject(() => next.Accept(sas with { Lease = other }, () => requested++));
+        Check(next.Accept(sas, () => requested++) == new SessionAgentPacket("alive", nonce, 2, next.Id) && requested == 1);
+        Reject(() => next.Accept(sas, () => requested++));
+        registry.Invalidate(who.SessionId);
+        Reject(() => next.Accept(sas with { Sequence = 3 }, () => requested++));
+        Check(requested == 1 && InputProtocol.Valid(new("sas")) && !InputProtocol.Valid(new("sas", VirtualKey: 46)));
         registry.Release(next);
         var leases=Enumerable.Range(1,4).Select(i=>registry.Acquire(who with{SessionId=(uint)i},registration)).ToArray();
         Reject(()=>registry.Acquire(who with{SessionId=5},registration));registry.Stop();Check(leases.All(item=>item.Revoked.IsCompleted));

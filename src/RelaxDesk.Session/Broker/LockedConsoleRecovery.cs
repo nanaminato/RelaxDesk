@@ -15,6 +15,8 @@ internal static class LockedConsoleRecovery
     static extern void WTSFreeMemory(nint value);
     [DllImport("wtsapi32.dll", EntryPoint = "WTSConnectSessionW", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool ConnectSession(uint source, uint destination, string password, bool wait);
+    [DllImport("sas.dll")]
+    static extern void SendSAS(bool asUser);
 
     static readonly SemaphoreSlim recoveryGate = new(1);
     internal enum Action { AlreadyAttached, Attach }
@@ -119,6 +121,32 @@ internal static class LockedConsoleRecovery
                 bytes is < 2 or > 1024 || bytes % 2 != 0 || Marshal.ReadInt16(value, (int)bytes - 2) != 0)
                 return null;
             return bytes != 2 || Marshal.ReadInt16(value) != 0;
+        }
+        finally { if (value != 0) WTSFreeMemory(value); }
+    }
+
+    internal static bool TrySendSecureAttention(NamedPipeServerStream pipe, AuthenticatedAgent peer)
+    {
+        uint session = peer.Identity.SessionId;
+        if (InteractiveSessionLauncher.ReadConsoleSessionId() != session || ReadOwner(session) != peer.Identity.User ||
+            !IsLocked(session))
+            return false;
+        pipe.RunAsClient(() =>
+        {
+            LocalAgentPipe.RequireOrdinaryImpersonation(peer.Identity.User);
+            SendSAS(true);
+        });
+        return true;
+    }
+
+    static bool IsLocked(uint session)
+    {
+        nint value = 0;
+        try
+        {
+            return QuerySession(0, session, 25, out value, out uint bytes) && value != 0 && bytes >= 20 &&
+                Marshal.ReadInt32(value) == 1 && unchecked((uint)Marshal.ReadInt32(value, 8)) == session &&
+                Marshal.ReadInt32(value, 12) == 0 && Marshal.ReadInt32(value, 16) == 0;
         }
         finally { if (value != 0) WTSFreeMemory(value); }
     }

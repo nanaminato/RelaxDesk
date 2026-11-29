@@ -348,6 +348,7 @@ public sealed partial class ViewerWindow : Window
             established=true;connectedAt=Stopwatch.GetTimestamp();onConnected();
             token.Clear();
             var permissionGate = new AccessGate(); permissionGate.Approve(connection.Features); sessionPermissions = permissionGate; inputVersion=connection.InputVersion;inputAuthorized=true;
+            lockedConsoleInput = connection.SupportsLockedConsoleSas;
             StartDisplaySession(connection);
             BeginVideoSettings(connection);
             controlTraffic = new(connection.Control, leaveOpen: true);
