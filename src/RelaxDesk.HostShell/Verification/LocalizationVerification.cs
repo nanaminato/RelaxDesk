@@ -21,11 +21,17 @@ internal sealed partial class HostWindow
                 Directory.CreateDirectory(output);window.ShowPage(true);
                 using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 while(!window.DisplayEnumerationFinished)await Task.Delay(20,timeout.Token);
+                const string sessionId = "0123456789abcdef0123456789abcdef";
+                window.Changed(new("approved", SessionId: sessionId));
+                window.Changed(new("streaming", SessionId: sessionId));
+                Check(window.displayedSessionId == sessionId);
+                Check(window.detail.Text == manager.Get("Ui.HostWindow.Text180"));
                 foreach(string code in new[]{"en","ja","fr","es","zh-CN"})
                 {
                     manager.SetLanguage(code,persist:false);
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     Check(window.Title==manager.Get("Host.WindowTitle"));
+                    Check(window.detail.Text==manager.Get("Ui.HostWindow.Text180"));
                     Check(window.PageTitle.Text==manager.Get("Host.PageTitleSettings"));
                     Check(Equals(window.serviceSettings.InstallService.Content,manager.Get("Ui.ServiceSettingsView.Text173")));
                     Check(Equals(window.trustedDeviceSettings.Forget.Content,manager.Get("Ui.HostTrustedDevices.Text245")));

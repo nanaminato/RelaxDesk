@@ -57,6 +57,16 @@ $installers = "build/installers-$rev-$stamp"
 .\scripts\test-exe-installers.ps1 -InstallerDirectory $installers -OutputDirectory "build/installer-test-$rev-$stamp" -RunUserIntegration -SkipMachineServicePreview
 ```
 
+## C# 专用安装器预研
+
+状态为待排期。现阶段发布继续使用上面的 Inno Setup 流程。
+
+第一轮拟新增一个 C# 安装器项目，复用 `package-roles.ps1` 生成的 Host 和 Viewer ZIP，分别嵌入对应的 ZIP、SHA-256、角色、版本和 Git 提交号，发布为两个自包含的 Windows x64 EXE。安装器先校验内嵌 ZIP，再解压到当前用户安装目录下的临时目录，检查路径越界、重复条目和包内文件哈希。校验完成后放入版本目录，创建桌面和开始菜单快捷方式。检测到已有 Inno 安装时，提示用户并退出。
+
+第一轮验收是在干净的 Windows 测试账号中，用同一提交的 ZIP 生成两个 EXE，分别完成首次安装并通过快捷方式启动 Host 和 Viewer。记录构建命令、产物 SHA-256 和实测结果。
+
+正式接替前再实现并验证同角色并发安装保护、文件占用处理、升级中断恢复、卸载和旧 Inno 版本迁移。卸载按安装收据清理并保留配置、设备信任和日志。还需补齐“已安装的应用”条目、Viewer 的 Win+R `rdesk` 命令及多语言支持，并在 Windows 10/11 Home 验证安装、升级和卸载。系统服务仍由 Host 管理。
+
 ## 发行限制
 
 当前仍为实验版，代码签名、SmartScreen、不同 Home 设备和真实服务部署需分别确认，不把安装器自动化当作完整发行验收。旧候选包路径、哈希和逐次安装记录已移除；历史版本可从 Git 历史追溯。

@@ -98,7 +98,7 @@ internal sealed class HostProcess
                     string? address=data.RootElement.TryGetProperty("address",out var endpoint)?endpoint.GetString():null;
                     string? id=data.RootElement.TryGetProperty("sessionId",out var identity)?identity.GetString():null;
                     string[] features=data.RootElement.TryGetProperty("features",out var offered)&&offered.ValueKind==JsonValueKind.Array?offered.EnumerateArray().Select(feature=>feature.GetString()!).ToArray():[];
-                    if(type is "approval-request" or "native-approval-request" or "locked-console-approved")
+                    if(type is "approval-request" or "native-approval-request" or "locked-console-approved" or "approved")
                     {
                         if(id is not {Length:32}||!id.All(char.IsAsciiHexDigit))throw new IOException("Host request identity missing");
                         SessionId=id;

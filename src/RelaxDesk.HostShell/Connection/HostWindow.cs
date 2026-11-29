@@ -310,7 +310,6 @@ internal sealed partial class HostWindow:Window
             { LocalizedText.Bind(trustNotice,"Text","Ui.HostWindow.Text336"); }
             if (displayedSessionId != id || revokedDuringRun.Contains(fingerprint)) return;
         }
-        activeInput = accepted;
         await Host.Decide(accepted,id,newDevice);
         if (displayedSessionId != id) return;
         CloseRequest();
@@ -430,13 +429,22 @@ internal sealed partial class HostWindow:Window
                 CloseRequest();
                 break;
             case "approved":
-                if (nativeApproval && displayedSessionId == change.SessionId)
+                if (change.SessionId is null) break;
+                if (displayedSessionId != change.SessionId)
                 {
-                    activeInput = true;
+                    displayedSessionId = change.SessionId;
+                    fullControlRequest = nativeApproval = false;
                 }
+                activeInput = true;
+                desktopNotice = null;
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text355");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text199");CloseRequest();break;
             case "denied":CloseRequest();LocalizedText.Bind(state,"Text","Ui.HostWindow.Text218");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text373");break;
-            case "streaming":LocalizedText.Bind(state,"Text","Ui.HostWindow.Text345");LocalizedText.Bind(detail,"Text",()=>fullControlRequest?Strings.Get("Ui.HostWindow.Text411"):activeInput?Strings.Get("Ui.HostWindow.Text180"):Strings.Get("Ui.HostWindow.Text503"));break;
+            case "streaming" when displayedSessionId is not null && displayedSessionId == change.SessionId:
+                LocalizedText.Bind(state,"Text","Ui.HostWindow.Text345");
+                LocalizedText.Bind(detail,"Text",activeInput
+                    ? fullControlRequest ? "Ui.HostWindow.Text411" : "Ui.HostWindow.Text180"
+                    : "Ui.HostWindow.Text503");
+                break;
             case "color":
                 try
                 {
