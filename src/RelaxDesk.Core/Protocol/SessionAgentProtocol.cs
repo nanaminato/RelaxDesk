@@ -14,7 +14,7 @@ public static class SessionAgentProtocol
     public static bool Identifier(string? value)=>value is {Length:32}&&value.All(char.IsAsciiHexDigit);
     public static void Validate(SessionAgentPacket packet)
     {
-        if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove" or "locked-console-sas"))throw new InvalidDataException("Invalid session-agent packet");
+        if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove" or "locked-console-sas" or "rdp-attach-authorize" or "rdp-attach-authorized-v1" or "rdp-attach-denied-v1"))throw new InvalidDataException("Invalid session-agent packet");
     }
     public static async Task Write(Stream stream,SessionAgentPacket packet,CancellationToken ct)
     {
