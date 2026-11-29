@@ -47,29 +47,26 @@ MSTSC 关闭
 
 ## 4. 契约验证
 
-环境：Windows 11 Home 26200（不是目标 Server 2022）、.NET SDK `11.0.100`。本机另安装了 `RelaxDeskBroker`，但契约使用独立的 `--pipe-contract-server` 进程，未修改已安装服务。C++ 原生模块由 MSVC 19.51（VS 18 BuildTools）以 CMake/Ninja 构建；本机默认的 Visual Studio CMake 生成器无法识别该工具链，因此 `scripts/verify.ps1` 使用已构建的 `build/native/Release` 并加 `-SkipBuild`。托管构建使用仓库固定的 SDK 11.0.100。
+环境：Windows 11 Home 26200（不是目标 Server 2022）、.NET SDK `11.0.100`。本机另安装了 `RelaxDeskBroker`，但契约使用独立的 `--pipe-contract-server` 进程，未修改已安装服务。C++ 原生模块由 MSVC 19.51（VS 18 BuildTools）构建。本机默认的 Visual Studio CMake 生成器无法识别该工具链；`scripts/build-native.ps1` 捕获这个预期失败，并自动用同一工具链的 Ninja 重试，把 DLL/probe 放到 `build/native/Release`。托管构建仍使用仓库固定的 .NET SDK 11.0.100。
 
 ```powershell
 dotnet --version
 # 11.0.100
 
-# 原生模块：在 vcvars64.bat 环境中用 Ninja（本机唯一可用的 C++ 工具链）
-# cmd /c "call "<VS>\VC\Auxiliary\Build\vcvars64.bat" && cmake -S src/RelaxDesk.Native -B build/native-ninja -G Ninja -DCMAKE_BUILD_TYPE=Release"
-cmake --build build/native-ninja --config Release --parallel
+# 原生 + 托管构建 + 默认契约；build-native 内部自动选择可用的生成器
+.\scripts\verify.ps1
+# VERIFY_DEFAULT_EXIT=0
 
-dotnet build RelaxDesk.sln -c Release -p:RelaxDeskNativePath=build/native/Release/RelaxDesk.Native.dll
-# 0 warnings, 0 errors
-
-# 本机是远程/非交互桌面，显式跳过需要前台窗口的键盘契约和需要物理 GPU 空闲
-# 时序的 render-test/GPU smoke；其余 WPF 契约全部执行。
-.\scripts\verify.ps1 -Wpf -SkipInteractiveInput -SkipPhysicalGraphics -SkipBuild -NativeBuildDirectory build/native
+# 包含 WPF/HostShell 契约；键盘前台和物理 GPU 空闲测试按环境显式跳过
+.\scripts\verify.ps1 -Wpf -SkipInteractiveInput -SkipPhysicalGraphics
 # VERIFY_EXIT=0
 ```
 
-本轮结果（以 `build/verify-wpf.log` 为准）：
+本轮结果（以 `build/verify-default.log`、`build/verify-wpf.log` 为准）：
 
 | 检查 | 结果 |
 | --- | --- |
+| 默认 `scripts/verify.ps1`（非 WPF） | `VERIFY_DEFAULT_EXIT=0` |
 | 托管 Release 构建 | 0 警告、0 错误 |
 | 核心/协议/TLS/本地化 | `PASS 14832` |
 | Session attachment 规划 | `PASS 27` |
@@ -84,7 +81,7 @@ dotnet build RelaxDesk.sln -c Release -p:RelaxDeskNativePath=build/native/Releas
 | 键盘前台契约 | `SKIP`（显式 `-SkipInteractiveInput`；本会话没有可置前台的交互桌面） |
 | 物理 GPU `render-test`/`gpu-*` | `SKIP`（显式 `-SkipPhysicalGraphics`；本机 VM 的 GPU idle 时序不满足；不属于 attach 路径） |
 
-不跳过时会先在 keyboard focus（无法置前台）和 `gpu-idle`（`gpu_draw_submit_p50_ms=660.44`、1 帧）失败；两者都是环境/物理测试，不是本轮改动引入的回归。
+不跳过 WPF 时会先在 keyboard focus（无法置前台）和 `gpu-idle`（`gpu_draw_submit_p50_ms=660.44`、1 帧）失败；两者都是环境/物理测试，不是本轮改动引入的回归。默认 `scripts/verify.ps1`（不含 WPF）不需要这些跳过。
 
 新增 `RdpAttachVerification` 使用真实 Host 进程、真实 TLS/媒体和真实跨进程测试 Broker，只把 WTS 快照、RDP 客户端和 Broker 授权替换为可控替身，验证：
 
