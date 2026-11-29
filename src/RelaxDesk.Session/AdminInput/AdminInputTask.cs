@@ -127,13 +127,39 @@ internal sealed class AdminInputTask : IAdminInputTaskRegistration
 
     internal static bool HasExpectedPermissions(string sddl, string owner)
     {
-        const AccessControlSections sections = AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access;
-        string actual = new RawSecurityDescriptor(sddl).GetSddlForm(sections);
-        // Task Scheduler expands generic rights to file masks on registration
-        // and can set the auto-inherited flag on the protected DACL.
-        string explicitRules = $"(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;{owner})";
-        return actual == new RawSecurityDescriptor(SecurityDescriptor(owner)).GetSddlForm(sections) ||
-            actual == "O:BAG:BAD:P" + explicitRules || actual == "O:BAG:BAD:PAI" + explicitRules;
+        const uint full = 0x001F01FF, read = 0x00120089, write = 0x00120116, execute = 0x001200A0;
+        var actual = new RawSecurityDescriptor(sddl);
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var user = new SecurityIdentifier(owner);
+        const ControlFlags required = ControlFlags.DiscretionaryAclPresent | ControlFlags.DiscretionaryAclProtected;
+        const ControlFlags allowed = required | ControlFlags.DiscretionaryAclAutoInherited |
+            ControlFlags.DiscretionaryAclAutoInheritRequired | ControlFlags.SelfRelative;
+        if (actual.Owner != admins || actual.Group != admins || (actual.ControlFlags & required) != required ||
+            (actual.ControlFlags & ~allowed) != 0 || actual.DiscretionaryAcl is not { Count: 3 } acl)
+            return false;
+
+        // Scheduler can expand generic rights per ACE and reorder explicit
+        // allows. Check the exact trustees and effective masks instead of SDDL text.
+        var seen = new HashSet<SecurityIdentifier>();
+        foreach (GenericAce entry in acl)
+        {
+            if (entry is not CommonAce { AceQualifier: AceQualifier.AccessAllowed, AceFlags: AceFlags.None, IsCallback: false } ace ||
+                !seen.Add(ace.SecurityIdentifier))
+                return false;
+            uint raw = unchecked((uint)ace.AccessMask);
+            uint mask = raw & 0x0FFFFFFF;
+            if ((raw & 0x10000000) != 0) mask |= full;
+            if ((raw & 0x20000000) != 0) mask |= execute;
+            if ((raw & 0x40000000) != 0) mask |= write;
+            if ((raw & 0x80000000) != 0) mask |= read;
+            if (ace.SecurityIdentifier == system || ace.SecurityIdentifier == admins)
+            {
+                if (mask != full) return false;
+            }
+            else if (ace.SecurityIdentifier != user || mask != (read | execute)) return false;
+        }
+        return seen.Contains(system) && seen.Contains(admins) && seen.Contains(user);
     }
 
     internal static bool HasRegisteredOwner(string taskXml, string owner)

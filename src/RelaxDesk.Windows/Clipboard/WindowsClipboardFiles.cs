@@ -95,6 +95,16 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
         ReadFileBaseline(formats);
         return fileClipboardVersion;
     },ct);
+    public bool UsesVirtualFiles => remoteFilePull is not null;
+
+    public Task<bool> PrepareVirtualFiles(ClipboardFiles files, long expectedVersion, CancellationToken ct)
+        => ScheduleFileCommand(formats =>
+        {
+            var snapshot = ReadFileBaseline(formats);
+            return remoteFilePull is not null && expectedVersion == fileClipboardVersion &&
+                PublishVirtualFiles(files, snapshot.Version, out _);
+        }, ct);
+
     public Task<bool> PrepareFiles(ClipboardFiles files,long expectedVersion,CancellationToken ct)
     {
         if(clipboardFileRoot is null||!ClipboardFiles.Valid(files))throw new InvalidDataException("Clipboard file scope unavailable");

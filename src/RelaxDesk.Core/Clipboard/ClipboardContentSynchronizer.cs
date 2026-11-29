@@ -38,7 +38,20 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
     {
         if(pollMilliseconds is <10 or >1000)throw new ArgumentOutOfRangeException(nameof(pollMilliseconds));
         this.gate=gate;this.diagnostic=diagnostic??(_=>{});stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        worker=Task.Factory.StartNew(()=>Run(create,send,pollMilliseconds,discardOutgoing),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+        if (OperatingSystem.IsWindows())
+        {
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() =>
+            {
+                try { Run(create, send, pollMilliseconds, discardOutgoing); }
+                finally { finished.TrySetResult(); }
+            }) { IsBackground = true, Name = "RelaxDesk clipboard" };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            worker = finished.Task;
+        }
+        else
+            worker=Task.Factory.StartNew(()=>Run(create,send,pollMilliseconds,discardOutgoing),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
     }
     public bool Receive(ClipboardContentUpdate update)
     {

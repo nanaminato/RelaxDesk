@@ -13,6 +13,7 @@ public sealed class SessionClient : IDisposable
     public event Action<string>? ConnectionStepChanged;
     readonly TcpClient control = new() { NoDelay = true };
     readonly TcpClient media = new() { NoDelay = true };
+    readonly TcpClient clipboardPull = new() { NoDelay = true };
     readonly TcpClient clipboard = new() { NoDelay = true };
     readonly TcpClient data = new() { NoDelay = true };
     readonly TcpClient audio=new(){NoDelay=true};
@@ -83,6 +84,8 @@ public sealed class SessionClient : IDisposable
             throw;
         }
     }
+    public bool RequestClipboardPull { get; init; }
+    public SslStream? ClipboardPullData { get; private set; }
     public bool RequestClipboardRecovery { get; init; }
     public bool SupportsClipboardRecovery { get; private set; }
     string? clipboardHost;
@@ -259,6 +262,7 @@ public sealed class SessionClient : IDisposable
                 Capabilities: H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
                 DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, Network:requestedNetwork,
+                ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
                 DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? ""), ct);
@@ -360,6 +364,11 @@ public sealed class SessionClient : IDisposable
         if (approval.ClipboardRecovery is not null && (approval.ClipboardRecovery != true || !RequestClipboardRecovery || !richClipboard))
             throw new AuthenticationException("Unexpected clipboard recovery capability");
         SupportsClipboardRecovery = approval.ClipboardRecovery == true;
+        if (approval.ClipboardPull is { } pullTicket &&
+            (!RequestClipboardPull || !Features.Contains(SessionCapabilities.ClipboardFiles) ||
+             pullTicket.Length != 64 || !pullTicket.All(char.IsAsciiHexDigit) ||
+             new[] { approval.Text, approval.DataTicket, approval.ClipboardTicket, approval.AudioTicket, approval.QuicTicket }.Contains(pullTicket)))
+            throw new AuthenticationException("Invalid clipboard pull binding ticket");
         clipboardHost = host;
         clipboardPort = port;
 
@@ -420,6 +429,13 @@ public sealed class SessionClient : IDisposable
             await Wire.Write(ClipboardData,new("clipboard-v2",Text:approval.ClipboardTicket),ct);
             if((await Wire.Read(ClipboardData,ct,8*1024))!=new Packet("clipboard-approved-v2"))throw new AuthenticationException("Clipboard data channel rejected");
         }
+        if (approval.ClipboardPull is { } reverseTicket)
+        {
+            ClipboardPullData = await Open(clipboardPull);
+            await Wire.Write(ClipboardPullData, new("clipboard-pull-v1", Text: reverseTicket), ct);
+            if (await Wire.Read(ClipboardPullData, ct, 8192) != new Packet("clipboard-pull-approved-v1"))
+                throw new AuthenticationException("Clipboard pull binding rejected");
+        }
         if(sound)
         {
             using var audioAttach=CancellationTokenSource.CreateLinkedTokenSource(ct);audioAttach.CancelAfter(TimeSpan.FromSeconds(5));
@@ -434,5 +450,5 @@ public sealed class SessionClient : IDisposable
         }
         PhaseChanged?.Invoke(ConnectionPhase.Connected);
     }
-    public void Dispose() { CloseVideo(); control.Dispose(); media.Dispose(); data.Dispose(); clipboard.Dispose();audio.Dispose();AudioData?.Dispose(); ClipboardData?.Dispose(); Control?.Dispose(); Media?.Dispose(); Data?.Dispose(); }
+    public void Dispose() { CloseVideo(); control.Dispose(); media.Dispose(); data.Dispose(); clipboard.Dispose();clipboardPull.Dispose();ClipboardPullData?.Dispose();audio.Dispose();AudioData?.Dispose(); ClipboardData?.Dispose(); Control?.Dispose(); Media?.Dispose(); Data?.Dispose(); }
 }

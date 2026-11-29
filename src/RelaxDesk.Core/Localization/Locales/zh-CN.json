@@ -91,6 +91,7 @@
     "Host.ConnectionInfo": "连接信息",
     "Host.ConnectionInfoHint": "在控制端输入以下 IP 和端口",
     "Host.LocalLanIp": "本机局域网 IP",
+    "Host.DllInitializationFailed": "共享进程未能完成 Windows 初始化（0xC0000142）。",
     "Host.StartSharing": "开始共享",
     "Host.StopSharing": "停止共享",
     "Host.ConfigureLogin": "设置登录信息",

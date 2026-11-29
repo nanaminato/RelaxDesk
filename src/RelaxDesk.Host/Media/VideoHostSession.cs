@@ -68,6 +68,9 @@ internal static class VideoHostSession
         var ticket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var dataTicket = fileRoot is null ? null : new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var clipboardTicket=SessionCapabilities.RichClipboard(features)?new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15)):null;
+        var clipboardPullTicket = hello.ClipboardPull == "v1" && clipboardSources is not null
+            ? new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15)) : null;
+        using var clipboardPullSlot = clipboardPullTicket is null ? null : attachments?.Register("clipboard-pull-v1", clipboardPullTicket);
         var audioTicket=features.Contains(SessionCapabilities.SystemAudio)?new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15)):null;
         using var mediaSlot = attachments?.Register("media-v2", ticket);
         using var dataSlot = dataTicket is null ? null : attachments?.Register("data-v2", dataTicket);
@@ -90,7 +93,7 @@ internal static class VideoHostSession
         }
 
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
         if (datagrams is not null)
@@ -168,6 +171,15 @@ internal static class VideoHostSession
                 throw new AuthenticationException("Clipboard binding rejected");
             await Wire.Write(clipboardData!, new("clipboard-approved-v2"), attach.Token);
         }
+        using var clipboardPullConnection = clipboardPullTicket is null ? null : await Attach(clipboardPullSlot, 8192, attach.Token);
+        if (clipboardPullConnection is not null)
+        {
+            var binding = clipboardPullConnection.First;
+            if (binding != new Packet("clipboard-pull-v1", Text: binding.Text) ||
+                !clipboardPullTicket!.Consume(binding.Text, DateTimeOffset.UtcNow))
+                throw new AuthenticationException("Clipboard pull binding rejected");
+            await Wire.Write(clipboardPullConnection.Stream, new("clipboard-pull-approved-v1"), attach.Token);
+        }
         IncomingConnection? audioConnection = null;
         if (audioTicket is not null)
         {
@@ -227,11 +239,19 @@ internal static class VideoHostSession
                 if(!session.IsCancellationRequested)try{await WriteControl(new("component-unavailable-v5",Features:[SessionCapabilities.SystemAudio]));}catch(Exception e){HostSessionLog.Write($"audio_notification_failed error_type={e.GetType().Name}");}
             }
         });
+        await using var clipboardPullClient = clipboardPullConnection is null ? null :
+            new FileTransferClient(clipboardPullConnection.Stream, session.Token, maximumBytesPerSecond: 20 * 1024 * 1024);
+        var remoteFiles = clipboardPullClient is null ? null :
+            new ClipboardFilePull(clipboardPullClient, gate, session.Token, HostSessionLog.Write);
         var clipboardReady=new TaskCompletionSource<IFileClipboardPublisher?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var fileSession = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         var fileWorker = dataTraffic is null ? Task.CompletedTask : Task.Run(async () =>
         {
-            try { await new FileTransferServer(fileRoot!, gate,resumeFiles?fileResumes:null,()=>!stop.IsCancellationRequested,token=>clipboardReady.Task.WaitAsync(token),clipboardSources).Run(dataTraffic, fileSession.Token); }
+            try { var server = remoteFiles is not null
+                    ? new FileTransferServer(null, gate, fileSources: clipboardSources)
+                    : new FileTransferServer(fileRoot, gate, resumeFiles ? fileResumes : null,
+                        () => !stop.IsCancellationRequested, token => clipboardReady.Task.WaitAsync(token), clipboardSources);
+                await server.Run(dataTraffic, fileSession.Token); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException)
             {
                 gate.RevokeFeature(SessionCapabilities.FileTransfer);
@@ -249,7 +269,7 @@ internal static class VideoHostSession
         {
             try
             {
-                IContentClipboard provider=synthetic?new TestContentClipboard(backend=="test-clipboard-rich-failure",fileRoot,backend=="test-clipboard-files"):new WindowsTextClipboard(fileRoot,fileSources:clipboardSources);
+                IContentClipboard provider=synthetic?new TestContentClipboard(backend=="test-clipboard-rich-failure",fileRoot,backend=="test-clipboard-files"):new WindowsTextClipboard(fileRoot,fileSources:clipboardSources, remoteFilePull:remoteFiles);
                 clipboardReady.TrySetResult(provider as IFileClipboardPublisher);return provider;
             }
             catch{clipboardReady.TrySetResult(null);throw;}
@@ -273,7 +293,7 @@ internal static class VideoHostSession
             return new TrafficAccountingStream(incoming.Stream, sharedCounters: clipboardCounters);
         }
         await using var richClipboard=new ClipboardContentSession(clipboardTraffic??throw new InvalidDataException("Current clipboard channel missing"),
-            CreateRichClipboard,gate,clipboardLifetime.Token,HostSessionLog.Write,receiveFiles:false,
+            CreateRichClipboard,gate,clipboardLifetime.Token,HostSessionLog.Write,pollMilliseconds: remoteFiles is null ? 250 : 20, receiveFiles:remoteFiles is not null,
             reattach:clipboardRecovery?ReattachClipboard:null);
         var clipboardSender = Task.Run(async () =>
         {

@@ -74,7 +74,11 @@ public sealed partial class ViewerWindow
                     long baseline=await local.ClipboardVersion(ct);
                     var files=await client.ReadClipboardOffer(offerId,ct);
                     if(automaticClipboardCopy is {IsCompleted:false})continue;
-                    EnqueueClipboardCopy(gate,ct,(flow,token)=>flow.Download(files,ClipboardStagingDirectory(),token,baseline),offerId);
+                    if (local is WindowsTextClipboard { UsesVirtualFiles: true } virtualClipboard)
+                    {
+                        if (await virtualClipboard.PrepareVirtualFiles(files, baseline, ct)) lastClipboardOffer = offerId;
+                    }
+                    else EnqueueClipboardCopy(gate,ct,(flow,token)=>flow.Download(files,ClipboardStagingDirectory(),token,baseline),offerId);
                 }
                 catch(IOException error)when(client.Active&&!ct.IsCancellationRequested)
                 {
@@ -110,7 +114,10 @@ public sealed partial class ViewerWindow
             catch(Exception error) when(error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException or ObjectDisposedException or OperationCanceledException)
             {
                 if(!current.IsCancellationRequested)SetFileClipboardStatus(Strings.Get("Ui.FileClipboardInput.Text263"));
-                ViewerSessionLog.Record("file-clipboard-copy",error);
+                string operation = error is TransferRejectedException rejected
+                    ? $"file-clipboard-copy rejection={rejected.Code}"
+                    : "file-clipboard-copy";
+                ViewerSessionLog.Record(operation,error);
             }
             finally{activeClipboardCopy=null;}
         }

@@ -159,7 +159,10 @@ internal static class RestrictedHostLaunch
             {
                 Startup = new()
                 {
-                    Size = Marshal.SizeOf<StartupInfoEx>(), Desktop = @"winsta0\default", Flags = 0x100,
+                    // The caller has already passed the active Default desktop
+                    // check. Inherit its station and desktop rather than asking
+                    // Windows to open a named desktop with the filtered token.
+                    Size = Marshal.SizeOf<StartupInfoEx>(), Flags = 0x100,
                     Input = handles[0], Output = handles[1], Error = handles[2]
                 },
                 Attributes = attributes

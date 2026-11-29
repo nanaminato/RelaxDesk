@@ -8,12 +8,18 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     ClipboardContentSession? richClipboardSession;
+    Task? clipboardPullServer;
     ChannelWriter<Packet> StartRichClipboard(SessionClient connection,System.IO.Stream traffic,TrafficAccountingCounters counters,AccessGate gate,CancellationToken ct)
     {
         if(connection.ClipboardData is null)throw new System.IO.InvalidDataException("Current session requires the clipboard channel");
         if(fileClipboardVerificationFactory is not null&&(!System.Net.IPAddress.TryParse(host.Text,out var testAddress)||!System.Net.IPAddress.IsLoopback(testAddress)))throw new System.IO.InvalidDataException("Clipboard test provider is loopback-only");
         fileClipboardLifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var ready=new TaskCompletionSource<ILocalFileClipboard?>(TaskCreationOptions.RunContinuationsAsynchronously);localFileClipboard=ready;
+        var sources = connection.ClipboardPullData is null ? null : new ClipboardFileSources();
+        var pull = sources is null ? null : new ClipboardFilePull(fileClient!, gate, fileClipboardLifetime.Token,
+            message => ViewerSessionLog.Record(message));
+        if (sources is not null)
+            clipboardPullServer = ServeClipboardPull(connection.ClipboardPullData!, sources, gate, fileClipboardLifetime.Token);
         IContentClipboard Create()
         {
             try
@@ -25,7 +31,8 @@ public sealed partial class ViewerWindow
                     QueueClipboardCopy(gate,ct,(flow,token)=>flow.Download(files,ClipboardStagingDirectory(),token,version),
                         ClipboardFiles.IsOfferId(root)?root:null);
                 }
-                IContentClipboard provider=fileClipboardVerificationFactory is not null?fileClipboardVerificationFactory(local,Remote):new WindowsTextClipboard(localFilesChanged:local,remoteFilesReceived:Remote);
+                IContentClipboard provider=fileClipboardVerificationFactory is not null?fileClipboardVerificationFactory(local,Remote):new WindowsTextClipboard(fileSources: sources, localFilesChanged: sources is null ? local : null,
+                    remoteFilesReceived: sources is null ? Remote : null, remoteFilePull: pull);
                 ready.TrySetResult(provider as ILocalFileClipboard);return provider;
             }
             catch{ready.TrySetResult(null);throw;}
@@ -41,7 +48,7 @@ public sealed partial class ViewerWindow
             return new TrafficAccountingStream(stream,sharedCounters:counters);
         }
         var active=new ClipboardContentSession(traffic,Create,gate,ct,message=>ViewerSessionLog.Record(message),
-            reattach:connection.SupportsClipboardRecovery?Reattach:null);
+            pollMilliseconds: pull is null ? 250 : 20, reattach:connection.SupportsClipboardRecovery?Reattach:null);
         richClipboardSession=active;
         clipboardOfferPolling=PollClipboardOffers(active,gate,fileClipboardLifetime.Token);
         _=active.Completion.ContinueWith(_=>Dispatcher.BeginInvoke(()=>
@@ -51,5 +58,24 @@ public sealed partial class ViewerWindow
         }),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return offers.Writer;
     }
-    async Task EndRichClipboard(){await EndFileClipboard();var previous=richClipboardSession;richClipboardSession=null;if(previous is not null)await previous.DisposeAsync();}
+    static async Task ServeClipboardPull(System.IO.Stream stream, ClipboardFileSources sources, AccessGate gate, CancellationToken ct)
+    {
+        using var close = ct.Register(stream.Dispose);
+        try { await new FileTransferServer(null, gate, fileSources: sources).Run(stream, ct).ConfigureAwait(false); }
+        catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (!ct.IsCancellationRequested) ViewerSessionLog.Record("clipboard-pull-server", error);
+        }
+        finally { sources.Clear(); }
+    }
+
+    async Task EndRichClipboard()
+    {
+        await EndFileClipboard();
+        var previous = richClipboardSession;
+        richClipboardSession = null;
+        if (previous is not null) await previous.DisposeAsync();
+        if (clipboardPullServer is { } worker) await worker;
+        clipboardPullServer = null;
+    }
 }

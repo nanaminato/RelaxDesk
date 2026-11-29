@@ -43,6 +43,12 @@ if(args is ["--windows-file-clipboard"] or ["--windows-file-clipboard", "--repla
     catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
     return;
 }
+if (args is ["--clipboard-pull", var pullFixtures])
+{
+    try { await RelaxDesk.Windows.ClipboardPullVerification.Run(pullFixtures); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if(args is["--file-clipboard-contracts",var fileClipboardFixtures]){try{await RelaxDesk.Windows.FileClipboardContracts.Run(fileClipboardFixtures);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--clipboard-image-contracts"]){try{RelaxDesk.Windows.ClipboardImageContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--input-contracts"]){RelaxDesk.Windows.InputContracts.Run();return;}

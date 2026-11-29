@@ -31,16 +31,12 @@
   - 文本、HTML 和规范化后的 PNG 使用内容联判，标记丢失时仍可识别内容相同的回显。
 - 新增诊断 `clipboard_rich_echo`（仅版本号）和原有 `clipboard_rich_collision`（本地版本 + 排队的远端修订号），不记录路径或剪贴板内容。
 
-## 当前仍是“复制后完整传输”而非 OLE 延迟呈现
+## 双向按需文件粘贴
 
-现有实现仍是：本地复制 → 后台分块上传/下载到暂存目录 → 完成后写入原生 `CF_HDROP`。它满足“无需专用传输窗口、无需选择方向、资源管理器 Ctrl+C/Ctrl+V”的入口体验，但大文件复制后必须等传输完成才能粘贴，且复制后立即粘贴可能早于发布。要完全达到 MSTSC 的“复制只同步清单、粘贴按需拉取”，需要 Windows 原生 OLE 虚拟文件剪贴板：
-
-- `IDataObject` 暴露 `FileGroupDescriptorW`，每个文件索引通过 `FileContents` + `IStream` 延迟返回内容；
-- 文件内容请求必须绑定会话快照 ID、文件索引、长度和摘要，断线/撤权立即释放；
-- 现有已认证文件通道只支持 Viewer 发起的 list/upload/download，Host 若要按需拉取 Viewer 文件，需要新增反向请求/响应帧或复用剪贴板 TLS 流的双向帧；
-- 该实现需要 Explorer 真实粘贴和 COM 生命周期测试，不能用协议契约测试替代。
-
-本次没有把上述 OLE 能力标记为完成；下一步应作为独立里程碑实现并只用真实 Explorer 验收。当前修复解决的是同一架构下已复现的状态覆盖和回环根因。
+- 两端均支持此功能且会话授权文件剪贴板时，在任意一端用资源管理器复制文件或目录，只同步选择清单。接收端通过 OLE 提供 `FileGroupDescriptorW` 和 `FileContents`。枚举格式、读取清单、查询文件大小和打开流都不传输文件内容。
+- 第一次读取某个文件的内容时，接收端通过已绑定的文件 TLS 通道拉取该文件。文件分块写入本地临时文件，长度和 SHA-256 验证通过后由 OLE 流交给 Windows。临时文件随流生命周期清理，会话取消时也会关闭已打开的临时文件。
+- Host 请求 Viewer 文件使用单独的一次性 TLS 绑定票据。两个方向都只能读取当前会话中对端主动复制的选择。与旧版本连接时使用原有的预传输流程。
+- 诊断 `clipboard_paste_start` 和 `clipboard_paste_complete` 记录字节数和耗时，不记录路径。富剪贴板通道恢复过程中，Viewer 查询 Host 的备援清单也使用按需发布。Viewer 到 Host 的新清单等待富剪贴板通道恢复。
 
 ## 自动化入口
 
@@ -51,6 +47,7 @@ dotnet run --project src/RelaxDesk.Tests -- --clipboard-content
 dotnet run --project src/RelaxDesk.Tests -- --clipboard-files
 dotnet run --project src/RelaxDesk.Tests -- --clipboard-recovery-tls
 dotnet run --project src/RelaxDesk.Smoke -- --file-clipboard-contracts clipboard-test-fixtures
+dotnet run --project src/RelaxDesk.Smoke -- --clipboard-pull clipboard-test-fixtures
 dotnet run --project src/RelaxDesk.Smoke -- --windows-file-clipboard --replace-current-clipboard
 dotnet run --project src/RelaxDesk.Smoke -- --clipboard-image-contracts
 ```
@@ -76,6 +73,7 @@ dotnet run --project src/RelaxDesk.Smoke -- --clipboard-image-contracts
 | --- | --- |
 | 单文件、多文件和目录 | 混选普通文件、零字节文件、嵌套目录、空目录及中文／日文名称，交叉测试 Ctrl+C/Ctrl+V 和右键。目标名称、空目录、文件数量和 SHA-256 一致。 |
 | 快速与重复粘贴 | 复制后立即粘贴，再在两个不同目标目录重复粘贴。记录第一次是否缺失、是否粘贴了旧内容，以及第二次是否重新传输。 |
+| 80 MiB 按需粘贴 | 两端各准备一个 80 MiB 文件，先按 Ctrl+C，等待 5 秒。记录对端“粘贴”变为可用的时间，并验证等待期间文件内容传输计数保持不变。对端按 Ctrl+V 后应开始传输，完成后比较长度和 SHA-256。交换源端与目标端，再用右键菜单重复。可用 `clipboard_paste_start` 和 `clipboard_paste_complete` 对照操作时间。 |
 | 交替复制和焦点 | 两边交替复制不同内容，Tab 或 Alt+Tab 切换、最小化后恢复 Viewer，检查两端顺序和目标文件。窗口恢复不应产生新的 `clipboard_rich_echo` 之外的上传/下载。 |
 | 格式竞争 | 先复制文件，再复制文本、HTML、图片，再复制原来文件。检查旧文件没有覆盖较新的格式，连续复制同样的文本应合并。 |
 | 传输中再次复制 | 开始粘贴大型目录，传输中复制另一份同名且内容不同的文件。记录旧传输是否完成或取消，任何完成的文件必须匹配对应源哈希；已开始的目录列表不应因新复制而失败。 |
@@ -98,6 +96,10 @@ Get-ChildItem -LiteralPath $root -Force -Recurse |
 ```
 
 ## 当前验证状态
+
+- `--clipboard-pull` 验证 Windows Shell 格式枚举、虚拟文件描述符和原生 COM `IStream::Read`。双向各读取 80 MiB，要求首次读取前文件内容计数为零，读取后字节数和 SHA-256 匹配。该检查使用本机 TCP 回环与 OLE 数据对象，不会改写系统剪贴板。
+
+- `--file-clipboard-contracts` 增加 80 MiB 单文件的双向 TCP 回环校验，分别比较内容字节计数和 SHA-256，并输出传输耗时。该检查使用剪贴板替身，覆盖现有暂存传输路径。Viewer 文件复制失败日志会保留 `rejection` 协议错误码，例如 `clipboard-changed` 或 `disk-full`，日志不含文件路径。
 
 - 本次通过 118 项富剪贴板、37 项文件剪贴板核心契约、36 项 Windows 文件传输契约和 29 项 WIC 图片契约。
 - 本次原生剪贴板测试无法在执行环境运行，Windows 返回 `thread-desktop-unsupported`。完整核心套件与独立 TLS 恢复用例在当前执行环境的会话证书准备阶段受阻。TCP 换连回归覆盖心跳、首次失败重试、双向内容恢复和撤权。真实 Explorer 双机验收和性能测试仍待在目标机器执行。

@@ -10,6 +10,7 @@ if (args is ["--clipboard-recovery-tls"])
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
     return;
 }
+if (args is ["--worker-restart"]) { Console.WriteLine($"PASS {WorkerRestartChecks.Run()} worker restart checks"); return; }
 int count = await SessionAdmissionChecks.Run();
 Console.WriteLine($"PASS {count} session admission checks");
 void Check(bool result) { if (!result) throw new Exception($"Test {count + 1} failed"); count++; }

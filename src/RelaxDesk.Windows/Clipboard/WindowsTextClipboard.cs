@@ -4,7 +4,7 @@ using RelaxDesk.Core;
 namespace RelaxDesk.Windows;
 
 // The legacy interface uses CF_UNICODETEXT; the rich interface is in the
-// WindowsContentClipboard partial. No delayed rendering or OLE/UI dependency.
+// WindowsContentClipboard partial. Virtual files use OLE on the rich clipboard STA.
 // All Win32 calls stay on the synchronizer thread; ownership uses a real HWND.
 public sealed partial class WindowsTextClipboard : ITextClipboard
 {
@@ -41,8 +41,9 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
     [DllImport("kernel32.dll")] static extern nint GlobalFree(nint memory);
     public WindowsTextClipboard(WindowsFileRoot? fileRoot=null,Action<ClipboardFiles?>? receiveFileOffer=null,
         ClipboardFileSources? fileSources=null, Action<LocalClipboardFiles>? localFilesChanged=null,
-        Action<ClipboardFiles, long>? remoteFilesReceived=null)
+        Action<ClipboardFiles, long>? remoteFilesReceived=null, ClipboardFilePull? remoteFilePull=null)
     {
+        this.remoteFilePull = remoteFilePull;
         clipboardFileRoot=fileRoot;fileOffer=receiveFileOffer;
         this.fileSources=fileSources;this.localFilesChanged=localFilesChanged;this.remoteFilesReceived=remoteFilesReceived;
         // A stalled delayed-rendering owner cannot accumulate one native thread
@@ -52,8 +53,9 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
         {
             window = CreateWindowEx(0, "STATIC", "RelaxDesk clipboard worker", 0, 0, 0, 0, 0, -3, 0, 0, 0);
             if (window == 0) throw new IOException("Clipboard worker window unavailable");
+            if (remoteFilePull is not null) VirtualFileClipboard.Initialize();
         }
-        catch { Interlocked.Exchange(ref activeWorker, 0); throw; }
+        catch { if (window != 0) DestroyWindow(window); Interlocked.Exchange(ref activeWorker, 0); throw; }
     }
     void Verify()
     {
@@ -116,9 +118,18 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
     public void Dispose()
     {
         if (window == 0) return; Verify();
-        ClearPublishedFiles();
-        fileSources?.Clear();
-        if (!DestroyWindow(window)) throw new IOException("Clipboard worker window destruction failed");
-        window = 0; cached = null;richCached=null;CancelFileCommand(); Interlocked.Exchange(ref activeWorker, 0);
+        try
+        {
+            ClearVirtualFiles();
+            ClearPublishedFiles();
+        }
+        finally
+        {
+            fileSources?.Clear();
+            if (remoteFilePull is not null) VirtualFileClipboard.OleUninitialize();
+            bool destroyed = DestroyWindow(window);
+            window = 0; cached = null; richCached = null; CancelFileCommand(); Interlocked.Exchange(ref activeWorker, 0);
+            if (!destroyed) throw new IOException("Clipboard worker window destruction failed");
+        }
     }
 }

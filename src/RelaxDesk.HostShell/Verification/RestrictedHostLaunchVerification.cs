@@ -17,7 +17,7 @@ internal static class RestrictedHostLaunchVerification
         try
         {
             var start = new ProcessStartInfo(Path.GetFullPath(executable));
-            start.ArgumentList.Add("--input-token-diagnose");
+            start.ArgumentList.Add("--restricted-host-desktop-diagnose");
             var launch = RestrictedHostLaunch.Start(start);
             using var child = launch.Process;
             using var input = launch.Input;
@@ -40,7 +40,7 @@ internal static class RestrictedHostLaunchVerification
                 !observed.Contains("ordinary_input_token=allowed", StringComparison.Ordinal) ||
                 !observed.Split('\n').Any(line => line.TrimEnd() == $"input_token_session={current.SessionId}"))
                 throw new IOException("Restricted Host did not use an ordinary token in the caller's session.");
-            log.WriteLine("PASS: same logon session, ordinary Host token, and redirected output.");
+            log.WriteLine("PASS: same Windows session, active Default desktop, ordinary Host token, and redirected output.");
             return 0;
         }
         catch (Exception error)

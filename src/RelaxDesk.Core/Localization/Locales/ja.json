@@ -91,6 +91,7 @@
     "Host.ConnectionInfo": "接続情報",
     "Host.ConnectionInfoHint": "Viewer に以下の IP とポートを入力してください",
     "Host.LocalLanIp": "ローカル LAN IP",
+    "Host.DllInitializationFailed": "共有プロセスの Windows 初期化に失敗しました (0xC0000142)。",
     "Host.StartSharing": "共有を開始",
     "Host.StopSharing": "共有を停止",
     "Host.ConfigureLogin": "ログイン情報を設定",

@@ -404,7 +404,10 @@ internal sealed partial class HostWindow:Window
                 }
                 catch(JsonException){}break;
             case "session-ended":CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
-            case "ended":case "stopped":displayedSessionId=null;if(state.Text!=Strings.Get("Ui.HostWindow.Text218"))LocalizedText.Bind(state,"Text",()=>kind=="stopped"?Strings.Get("Ui.HostWindow.Text198"):Strings.Get("Ui.HostWindow.Text089"));CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);break;
+            case "ended":case "stopped":displayedSessionId=null;if(state.Text!=Strings.Get("Ui.HostWindow.Text218"))LocalizedText.Bind(state,"Text",()=>kind=="stopped"?Strings.Get("Ui.HostWindow.Text198"):Strings.Get("Ui.HostWindow.Text089"));CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);
+                if(kind=="ended"&&change.ExitCode==WorkerRestartBudget.DllInitializationFailed)
+                    LocalizedText.Bind(detail,"Text","Host.DllInitializationFailed");
+                break;
         }
         UpdateConnectedDeviceTrust();
         UpdateServiceControls();

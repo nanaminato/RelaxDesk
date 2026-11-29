@@ -9,7 +9,34 @@ namespace RelaxDesk.Windows;
 public sealed partial class WindowsTextClipboard:IContentClipboard
 {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterClipboardFormat(string name);
+    readonly ClipboardFilePull? remoteFilePull;
+    VirtualFileClipboard? virtualFiles;
     uint pngFormat,htmlFormat,markerFormat;
+
+    void ClearVirtualFiles()
+    {
+        var previous = virtualFiles;
+        virtualFiles = null;
+        previous?.Invalidate();
+    }
+
+    bool PublishVirtualFiles(ClipboardFiles files, long expectedVersion, out long writtenVersion)
+    {
+        writtenVersion = expectedVersion;
+        if (!ClipboardFilePull.ValidOffer(files)) throw new InvalidDataException("Invalid remote file selection");
+        if (GetClipboardSequenceNumber() != expectedVersion) return false;
+        var next = new VirtualFileClipboard(remoteFilePull!, files);
+        next.Publish();
+        ClearVirtualFiles();
+        virtualFiles = next;
+        writtenVersion = GetClipboardSequenceNumber();
+        observedFilePaths = null;
+        fileSources?.ClearLatest();
+        TrackClipboard(writtenVersion, null);
+        cached = null;
+        richCached = null;
+        return true;
+    }
     ClipboardContentSnapshot? richCached;
     ClipboardFormats cachedFormats;
     string? publishedMarker;
@@ -81,6 +108,17 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     {
         snapshot=new(0,null);if(!formats.Any)return true;
         PumpMessages();Desktop.EnsureInteractiveDesktop();uint sequence=GetClipboardSequenceNumber();if(sequence==0)return false;
+        if (virtualFiles is not null)
+        {
+            if (formats.Files && virtualFiles.Current)
+            {
+                TrackClipboard(sequence, "virtual-files");
+                snapshot = new(sequence, null, Echo: true);
+                return true;
+            }
+            ClearVirtualFiles();
+            sequence = GetClipboardSequenceNumber();
+        }
         if(richCached?.Version==sequence&&cachedFormats==formats){snapshot=richCached;return true;}
         if(!TryOpenClipboard())return false;
         try
@@ -180,6 +218,8 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     {
         Verify();Desktop.EnsureInteractiveDesktop();writtenVersion=expectedVersion;
         if(!ClipboardContentRules.Valid(content))throw new InvalidDataException("Invalid clipboard content");
+        if (content.Files is not null && remoteFilePull is not null)
+            return PublishVirtualFiles(content.Files, expectedVersion, out writtenVersion);
         if(content.Files is not null&&clipboardFileRoot is null)
         {
             if(fileOffer is null&&remoteFilesReceived is null)throw new IOException("File clipboard receiver not configured");
@@ -225,6 +265,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             // open returns a version that is about to change, which made the next
             // poll treat this write as a fresh local copy and re-sent it.
             writtenVersion=GetClipboardSequenceNumber();
+            ClearVirtualFiles();
             fileSources?.ClearLatest();
             publishedMarker=prepared.Count==0?null:marker;
             publishedText=content.Text is not null;publishedTextDigest=content.Text is null?"":TextDigest(content.Text);

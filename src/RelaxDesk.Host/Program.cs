@@ -45,11 +45,12 @@ if (args is ["--deployment-info"])
     }));
     return;
 }
-if (args is ["--input-token-diagnose"])
+if (args is ["--input-token-diagnose" or "--restricted-host-desktop-diagnose"])
 {
     try
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
+        if (args[0] == "--restricted-host-desktop-diagnose") WindowsSessionAccess.EnsureAllowed();
         Console.WriteLine("ordinary_input_token=allowed");
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         Console.WriteLine($"input_token_session={process.SessionId}");

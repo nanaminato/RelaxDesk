@@ -91,6 +91,7 @@
     "Host.ConnectionInfo": "Informations de connexion",
     "Host.ConnectionInfoHint": "Saisissez l'IP et le port ci-dessous dans le Viewer",
     "Host.LocalLanIp": "IP LAN locale",
+    "Host.DllInitializationFailed": "Le processus de partage a échoué pendant son initialisation Windows (0xC0000142).",
     "Host.StartSharing": "Démarrer le partage",
     "Host.StopSharing": "Arrêter le partage",
     "Host.ConfigureLogin": "Configurer les identifiants de connexion",

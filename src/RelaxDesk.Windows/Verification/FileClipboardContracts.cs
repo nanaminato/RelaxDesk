@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
@@ -97,7 +98,7 @@ public static class FileClipboardContracts
         var offer=sources.Describe([source]);
         var listener=new TcpListener(IPAddress.Loopback,0);
         listener.Start();
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
         CancellationToken ct=timeout.Token;
         using var viewer=new TcpClient();
         using var server=await Connect();
@@ -157,6 +158,39 @@ public static class FileClipboardContracts
             await flow.Download(recovered,destination,ct,local.Version);
             if(local.Published!=2||File.ReadAllText(local.Paths.Single())!=File.ReadAllText(file))
                 throw new IOException("File copied after rich clipboard EOF did not publish matching bytes");
+
+            const int largeSize = 80 * 1024 * 1024;
+            string largeFile = Path.Combine(source, "clipboard-80MiB.bin");
+            byte[] block = RandomNumberGenerator.GetBytes(1024 * 1024);
+            using (var output = File.Create(largeFile))
+                for (int written = 0; written < largeSize; written += block.Length)
+                    output.Write(block);
+
+            static byte[] HashFile(string path)
+            {
+                using var input = File.OpenRead(path);
+                return SHA256.HashData(input);
+            }
+            byte[] expectedHash = HashFile(largeFile);
+            local.Paths = [largeFile];
+            local.Version++;
+            long uploadedBefore = client.UploadedBytes, downloadedBefore = client.DownloadedBytes;
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            await flow.Upload(new(local.Version, [largeFile]), ct);
+            var uploadElapsed = elapsed.Elapsed;
+            if (client.UploadedBytes - uploadedBefore != largeSize ||
+                !HashFile(root.ResolveClipboard(publisher.Files!).Single()).SequenceEqual(expectedHash))
+                throw new IOException("80 MiB clipboard upload did not preserve the file");
+
+            var largeOffer = sources.Describe([largeFile]);
+            elapsed.Restart();
+            await flow.Download(largeOffer, destination, ct, local.Version);
+            var downloadElapsed = elapsed.Elapsed;
+            if (client.DownloadedBytes - downloadedBefore != largeSize ||
+                !HashFile(local.Paths.Single()).SequenceEqual(expectedHash))
+                throw new IOException("80 MiB clipboard download did not preserve the file");
+            Console.WriteLine($"PASS 80 MiB clipboard file SHA-256 on TCP loopback: upload {uploadElapsed.TotalSeconds:F2}s, download {downloadElapsed.TotalSeconds:F2}s");
+
             string[] many=Enumerable.Range(0,TransferLimits.ListPage+1)
                 .Select(index=>Path.Combine(source,$"page-{index}.txt")).ToArray();
             foreach(string path in many)File.WriteAllBytes(path,[]);

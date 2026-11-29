@@ -5,11 +5,12 @@ namespace RelaxDesk.Windows;
 
 // One independently authorized operation at a time. Resumable resources remain
 // inside the process-local, bounded store; a new grant is mandatory to reattach.
-public sealed class FileTransferServer(WindowsFileRoot root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null)
+public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null)
 {
     sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
     public async Task Run(Stream data, CancellationToken ct)
     {
+        if (root is null && fileSources is null) throw new InvalidOperationException("Missing clipboard sources");
         IncomingTransferFile? upload = null; FileTransferResumeStore.Entry? retained = null; string? activeId = null;
         var clipboardStages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool interrupted = false;
@@ -61,6 +62,7 @@ public sealed class FileTransferServer(WindowsFileRoot root, AccessGate gate, Fi
         }
         void AuthorizeClipboardStage(string path, bool createStage = false)
         {
+            if (root is null) throw new UnauthorizedAccessException("Clipboard pull is read-only");
             if (fileSources is null) return;
             AuthorizeClipboardSource();
             int separator = path.IndexOf('/');
@@ -92,7 +94,7 @@ public sealed class FileTransferServer(WindowsFileRoot root, AccessGate gate, Fi
                     retained = request.ResumeToken is null ? await resumes!.Begin(request.Path!, 0, false, true) : await resumes!.Resume(request.ResumeToken, request.Path!, 0, false, true);
                     activeId = request.Id;
                 }
-                else legacySource = root.OpenRead(request.Path!);
+                else legacySource = root!.OpenRead(request.Path!);
                 var source = retained?.Source ?? legacySource!; long length = source.Stream.Length;
                 long offset = request.ResumeToken is null ? 0 : request.Offset;
                 if (offset > length || retained is not null && offset > retained.SentBytes) throw new TransferRejectedException("resume-unavailable");
@@ -150,7 +152,7 @@ public sealed class FileTransferServer(WindowsFileRoot root, AccessGate gate, Fi
                                 var publisher=await clipboardPublisher(deadline.Token)??throw new UnauthorizedAccessException("Clipboard provider unavailable");
                                 if(!gate.Allows(SessionCapabilities.ClipboardFiles))throw new UnauthorizedAccessException("Clipboard grant revoked");
                                 if(message.Kind=="clipboard-get")await Send(new("clipboard-version",message.Id,Offset:await publisher.ClipboardVersion(deadline.Token)));
-                                else{foreach(string path in message.Clipboard!.Paths)AuthorizeClipboardStage(path);_=root.ResolveClipboard(message.Clipboard);if(!await publisher.PrepareFiles(message.Clipboard,message.Offset,deadline.Token))throw new TransferRejectedException("clipboard-changed");await Send(new("result",message.Id));}
+                                else{foreach(string path in message.Clipboard!.Paths)AuthorizeClipboardStage(path);_=root!.ResolveClipboard(message.Clipboard);if(!await publisher.PrepareFiles(message.Clipboard,message.Offset,deadline.Token))throw new TransferRejectedException("clipboard-changed");await Send(new("result",message.Id));}
                             }
                             catch(OperationCanceledException)when(!ct.IsCancellationRequested){throw new TransferRejectedException("busy");}
                             break;
@@ -167,12 +169,12 @@ public sealed class FileTransferServer(WindowsFileRoot root, AccessGate gate, Fi
                             bool offered = IsClipboardSource(message.Path!);
                             if (offered) AuthorizeClipboardSource();
                             else if (fileSources is not null) throw new UnauthorizedAccessException("Listing requires a copied file selection");
-                            var entries = offered ? fileSources!.List(message.Path!, checked((int)message.Offset)) : root.List(message.Path!, checked((int)message.Offset));
+                            var entries = offered ? fileSources!.List(message.Path!, checked((int)message.Offset)) : root!.List(message.Path!, checked((int)message.Offset));
                             await Send(new("entries", message.Id, Offset: message.Offset, Entries: entries)); break;
                         case "mkdir" when upload is null && retained is null:
                             bool createStage = fileSources is not null && !message.Path!.Contains('/');
                             AuthorizeClipboardStage(message.Path!, createStage);
-                            if (!createStage) root.CreateDirectory(message.Path!);
+                            if (!createStage) root!.CreateDirectory(message.Path!);
                             await Send(new("result", message.Id)); break;
                         case "forget" when upload is null && retained is null && resumes is not null:
                             await resumes.Forget(message.ResumeToken!); await Send(new("result", message.Id)); break;
@@ -183,7 +185,7 @@ public sealed class FileTransferServer(WindowsFileRoot root, AccessGate gate, Fi
                                 retained = message.ResumeToken is null ? await resumes!.Begin(message.Path!, message.Length, message.Overwrite, false) : await resumes!.Resume(message.ResumeToken, message.Path!, message.Length, message.Overwrite, false);
                                 upload = retained.Upload;
                             }
-                            else upload = root.CreateUpload(message.Path!, message.Length, message.Overwrite);
+                            else upload = root!.CreateUpload(message.Path!, message.Length, message.Overwrite);
                             activeId = message.Id;
                             await Send(new("ready", message.Id, Length: message.Length, Offset: retained?.Committed == true ? retained.Length : upload!.ReceivedBytes,
                                 ResumeToken: retained?.Token, Hash: retained is null ? null : retained.Committed ? retained.FinalHash : upload!.PrefixHash, Completed: retained?.Committed == true)); break;

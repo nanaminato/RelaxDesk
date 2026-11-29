@@ -24,6 +24,8 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
             {
                 Check(ct);var jobs=queue.Snapshot().Where(job=>selected.Contains(job.Id)).ToArray();
                 if(jobs.Length!=ids.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text087"));
+                var rejected = jobs.FirstOrDefault(job => job.RejectionCode is not null);
+                if (rejected?.RejectionCode is { } code) throw new TransferRejectedException(code);
                 if(jobs.Any(job=>job.State is TransferJobState.Failed or TransferJobState.Cancelled or TransferJobState.Skipped or TransferJobState.Interrupted or TransferJobState.Retried))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text270"));
                 if(jobs.All(job=>job.State==TransferJobState.Completed))return jobs;
                 await Task.Delay(50,ct);

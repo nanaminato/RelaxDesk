@@ -11,6 +11,7 @@ public sealed record TransferJobSnapshot(Guid Id, string Name, string Direction,
     TransferJobState State, long CompletedBytes, long TotalBytes, double BytesPerSecond, double? RemainingSeconds, string? Error, long ResumedFrom = 0,string? LocalRelativePath=null)
 {
     public bool IsDownload { get; init; }
+    internal string? RejectionCode { get; init; }
     public override string ToString() => $"TransferJob id={Id} state={State} (paths redacted)";
 }
 
@@ -30,6 +31,7 @@ public sealed class FileTransferQueue : IAsyncDisposable
         public double Speed; public double? Eta;
         public TransferJobState State;
         public string? Error;
+        public string? RejectionCode;
         public TransferControl Control = new();
         public required CancellationTokenSource Stop;
         public TaskCompletionSource<FileCollisionChoice>? Collision;
@@ -54,7 +56,7 @@ public sealed class FileTransferQueue : IAsyncDisposable
     {
         lock (sync) return jobs.Select(Copy).ToArray();
     }
-    static TransferJobSnapshot Copy(Job job) => new(job.Id, job.Directory ? Path.GetFileName(job.RemotePath) + "/" : Path.GetFileName(job.RemotePath), job.Download ? Strings.Get("Ui.ClipboardTransfer.Text072") : Strings.Get("Ui.FileTransferQueue.Text066"), job.RemotePath, job.LocalFolder, job.State, job.Completed, job.Total, job.State == TransferJobState.Paused ? 0 : job.Speed, job.Eta, job.Error, job.ResumedFrom,job.LocalPath) { IsDownload=job.Download };
+    static TransferJobSnapshot Copy(Job job) => new(job.Id, job.Directory ? Path.GetFileName(job.RemotePath) + "/" : Path.GetFileName(job.RemotePath), job.Download ? Strings.Get("Ui.ClipboardTransfer.Text072") : Strings.Get("Ui.FileTransferQueue.Text066"), job.RemotePath, job.LocalFolder, job.State, job.Completed, job.Total, job.State == TransferJobState.Paused ? 0 : job.Speed, job.Eta, job.Error, job.ResumedFrom,job.LocalPath) { IsDownload=job.Download, RejectionCode=job.RejectionCode };
     public TransferQueueStatus Status()
     {
         lock (sync)
@@ -245,7 +247,7 @@ public sealed class FileTransferQueue : IAsyncDisposable
             while (true)
             {
                 await available.WaitAsync(stop.Token); Job job; lock (sync) job = pending.Dequeue();
-                TransferJobState end = TransferJobState.Completed; string? error = null;
+                TransferJobState end = TransferJobState.Completed; string? error = null, rejectionCode = null;
                 try
                 {
                     job.Stop.Token.ThrowIfCancellationRequested(); Update(job, value => value.State = job.Control.Paused ? TransferJobState.Paused : TransferJobState.Running);
@@ -292,13 +294,14 @@ public sealed class FileTransferQueue : IAsyncDisposable
                 catch (OperationCanceledException) { end = TransferJobState.Cancelled; }
                 catch (Exception failure)
                 {
+                    rejectionCode = (failure as TransferRejectedException)?.Code;
                     end = TransferJobState.Failed; error = failure is TransferRejectedException rejected ? rejected.Code switch { "disk-full" => Strings.Get("Ui.FileTransferQueue.Text392"), "access-denied" => Strings.Get("Ui.FileTransferQueue.Text327"), "invalid-data" => Strings.Get("Ui.FileTransferQueue.Text249"), "source-changed" => Strings.Get("Ui.FileTransferQueue.Text379"), "busy" => Strings.Get("Ui.FileTransferQueue.Text428"), _ => Strings.Get("Ui.FileTransferQueue.Text252") } : failure is InvalidDataException ? Strings.Get("Ui.FileTransferQueue.Text249") : failure is IOException ? Strings.Get("Ui.FileTransferQueue.Text251") : failure.GetType().Name;
                 }
                 finally { job.Stop.Dispose(); }
                 lock (sync) if (end is TransferJobState.Completed or TransferJobState.Skipped || job.UserCancelled || !client.SupportsResume || end == TransferJobState.Failed && client.Active) job.EligibleForRecovery = false;
                 if (!job.EligibleForRecovery) await ReleaseResources(job);
                 else if (end is TransferJobState.Failed or TransferJobState.Cancelled) end = TransferJobState.Interrupted;
-                Update(job, value => { value.State = end; value.Error = error ?? value.Error; value.Speed = 0; value.Collision = null; });
+                Update(job, value => { value.State = end; value.Error = error ?? value.Error; value.RejectionCode = rejectionCode; value.Speed = 0; value.Collision = null; });
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

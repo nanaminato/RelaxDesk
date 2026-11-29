@@ -69,6 +69,11 @@ internal static class ServiceSetupSmoke
         Check(!AdminInputTask.HasRegisteredOwner(taskStart + userId + userId + taskEnd, own));
         string taskAcl = $"O:BAG:BAD:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;{own})";
         Check(AdminInputTask.HasExpectedPermissions(taskAcl, own));
+        Check(AdminInputTask.HasExpectedPermissions($"O:BAG:BAD:P(A;;GRGX;;;{own})(A;;GA;;;BA)(A;;FA;;;SY)", own));
+        Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("(A;;FA;;;SY)", "(A;ID;FA;;;SY)"), own));
+        Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("(A;;FA;;;SY)", "(A;;FA;;;BA)"), own));
+        Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("O:BA", "O:SY"), own));
+        Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("D:PAI", "D:AI"), own));
         Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("0x1200a9", "FA"), own));
         Check(!AdminInputTask.HasExpectedPermissions(taskAcl + "(A;;GR;;;WD)", own));
         async Task Reject(Func<Task> action){bool rejected=false;try{await action();}catch(Exception error)when(error is IOException or InvalidDataException or SecurityException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException){rejected=true;}Check(rejected);}
