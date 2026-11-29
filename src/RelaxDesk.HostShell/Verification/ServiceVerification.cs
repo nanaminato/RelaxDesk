@@ -14,6 +14,10 @@ internal static class ServiceVerification
     public static void Run(Application app,string host,string service)
     {
         var window=new HostWindow(Path.GetFullPath(host)){ShowActivated=false};
+        var previousPolicy=SessionRdpAttach.PolicyEnabled;
+        // This contract drives a synthetic session id; never let a machine
+        // install with unattended access enabled start a real RDP client.
+        SessionRdpAttach.PolicyEnabled=static()=>false;
         window.Loaded+=async(_,_)=>
         {
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(45));int checks=0;
@@ -120,7 +124,7 @@ internal static class ServiceVerification
                 Console.WriteLine($"PASS {checks} WPF service-agent/Host/TLS checks: opt-in, fresh Viewer consent, listener survives lease loss and recovers on the same desktop, explicit stop clears listener; console broker and simulated WTS only");
             }
             catch(Exception error){Console.Error.WriteLine(error);foreach(var line in window.Host.Snapshot())Console.Error.WriteLine(line);Environment.ExitCode=1;}
-            finally{await window.DisconnectService();await window.StopSharing();window.Close();}
+            finally{await window.DisconnectService();await window.StopSharing();SessionRdpAttach.PolicyEnabled=previousPolicy;window.Close();}
         };
         app.Run(window);
     }

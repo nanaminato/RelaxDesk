@@ -77,11 +77,13 @@ internal sealed partial class HostWindow
     {
         while (!ct.IsCancellationRequested && generation == serviceGeneration)
         {
+            string reason = "broker-lease-ended";
             try
             {
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
+                    SessionRdpAttach.Maintain();
                     var current = ReadServiceDesktop();
                     if (current.Denial == "session-not-active" && await SessionRdpAttach.EnsureAsync(ct))
                         current = ReadServiceDesktop();
@@ -94,7 +96,7 @@ internal sealed partial class HostWindow
             catch (Exception error)
             {
                 if (ct.IsCancellationRequested || generation != serviceGeneration) return;
-                string reason = error is WindowsSessionUnavailableException desktop ? desktop.Reason : "broker-lease-ended";
+                reason = error is WindowsSessionUnavailableException desktop ? desktop.Reason : "broker-lease-ended";
                 Host.RecordLifecycle($"service_lease_ended source={reason} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
             }
 
@@ -106,8 +108,15 @@ internal sealed partial class HostWindow
             {
                 CloseRequest();
                 var currentDesktop = ReadServiceDesktop();
-                if (currentDesktop.SessionChangeFrom(original) is null &&
-                    (currentDesktop.ConnectionState == 4 || currentDesktop.Locked == true))
+                // The attach can complete before this cleanup runs. In that case
+                // the session is active again, but the Viewer still needs the
+                // Windows-disconnected reason so it can enter its bounded retry
+                // instead of treating the lease loss as a generic host stop.
+                // A physical console change is never recoverable this way.
+                bool windowsTransition = currentDesktop.SessionChangeFrom(original) is null &&
+                    (reason is "session-not-active" or "session-locked" or "session-disconnected" ||
+                     currentDesktop.ConnectionState == 4 || currentDesktop.Locked == true || SessionRdpAttach.IsAttached);
+                if (windowsTransition)
                     await Host.DisconnectForWindowsSessionChange();
                 else
                     await Host.Disconnect();
@@ -117,6 +126,7 @@ internal sealed partial class HostWindow
                 while (Host.Running && !closing)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    SessionRdpAttach.Maintain();
                     var current = ReadServiceDesktop();
                     if (current.SessionChangeFrom(original) is "physical-console-session-changed") return;
                     if (current.Denial == "session-not-active" && await SessionRdpAttach.EnsureAsync(ct))
@@ -160,6 +170,7 @@ internal sealed partial class HostWindow
         if(serviceConnectingOperation is {} connecting)try{await connecting;}catch(Exception){}
         if(serviceObserver is {} observing)try{await observing;}catch(Exception){}
         var agent=serviceAgent;serviceAgent=null;if(agent is not null)await agent.DisposeAsync();
+        SessionRdpAttach.Stop(suppress: false);
         serviceWatch?.Dispose();serviceWatch=null;serviceObserver=null;UpdateServiceControls();
     }
 }

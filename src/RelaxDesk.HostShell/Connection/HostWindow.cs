@@ -246,6 +246,7 @@ internal sealed partial class HostWindow:Window
                 restartBudget = new();
                 restartBackend = backend;
                 sharingRequested = true;
+                SessionRdpAttach.Allow();
                 Host.RecordLifecycle("sharing_intent enabled=true source=user");
             }
             if(address is not null)ip.Text=address;if(number.HasValue)port.Text=number.Value.ToString();if(!int.TryParse(port.Text,out int selected))throw new ArgumentException(Strings.Get("Ui.HostWindow.Text398"));ip.IsEnabled=port.IsEnabled=start.IsEnabled=false;SetDisplayConfigurationEnabled(false);LocalizedText.Bind(state,"Text","Ui.HostWindow.Text350");await Host.Start(application,ip.Text.Trim(),selected,backend,selectedFileRoot,SelectedDisplay,loginVerifierForTests,ServiceRequired);}
@@ -317,6 +318,7 @@ internal sealed partial class HostWindow:Window
         stoppingSharing = true;
         sharingRequested = false;
         Host.RecordLifecycle("sharing_intent enabled=false source=stop");
+        SessionRdpAttach.Stop(suppress: true);
         CloseRequest();
         CancelRecovery();
         UpdateServiceControls();

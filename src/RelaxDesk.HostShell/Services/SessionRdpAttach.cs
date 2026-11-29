@@ -13,60 +13,123 @@ namespace RelaxDesk.HostShell;
 /// executable running as a helper process in this session, on a private desktop,
 /// so it never appears in the captured desktop image.
 ///
-/// Only enabled by the explicit per-user configuration file; one attachment at
-/// a time, with a cooldown so a retry cannot accumulate clients.
+/// Authorization is the machine-scope "unattended lock-screen access" record
+/// written by the elevated service setup. The installed LocalSystem broker
+/// re-checks the authenticated session, console ownership and that same record
+/// before this class starts a client, so no user-writable file can authorize an
+/// attach.
+///
+/// One attachment at a time, with a cooldown so a retry cannot accumulate
+/// clients. Explicit stop suppresses re-attachment until sharing starts again;
+/// revoking the machine policy releases a live attachment on the next check.
 /// </summary>
 internal static class SessionRdpAttach
 {
     static readonly SemaphoreSlim gate = new(1);
     static Attachment? current;
-    static long cooldownUntil;
+    static long cooldownUntil, nextPolicyCheck;
+    static int suppressed;
 
-    sealed class Attachment(LoopbackTcpRelay relay, Process client)
+    /// <summary>Test seams. Production defaults read and control the real session.</summary>
+    internal static Func<WindowsSessionSnapshot> ReadSession { get; set; } = WindowsSessionAccess.Read;
+    internal static Func<bool> PolicyEnabled { get; set; } = MachinePolicyEnabled;
+    internal static Func<uint, CancellationToken, Task<bool>> Authorize { get; set; } = SessionAgentClient.AuthorizeRdpAttach;
+    internal static Func<int?> ReadRdpPort { get; set; } = WindowsSessionTable.ReadRdpListenerPort;
+    internal static Func<string?> ResolveClient { get; set; } = ResolveHostClient;
+    internal static Func<uint, int, string, CancellationToken, Task<Attachment?>> StartClient { get; set; } = StartProductionClient;
+
+    internal sealed class Attachment(Func<bool> alive, Action release) : IDisposable
     {
+        int disposed;
+
         public bool Alive
         {
             get
             {
-                try { return relay.IsListening && !client.HasExited; }
-                catch (InvalidOperationException) { return false; }
+                try { return Volatile.Read(ref disposed) == 0 && alive(); }
+                catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException) { return false; }
             }
         }
 
         public void Dispose()
         {
-            try { if (!client.HasExited) client.Kill(entireProcessTree: true); } catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
-            client.Dispose();
-            _ = relay.DisposeAsync();
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            try { release(); }
+            catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException or System.ComponentModel.Win32Exception or NotSupportedException) { }
         }
     }
 
-    /// <summary>
-    /// Machine-scope policy written by an administrator. It must name this
-    /// Windows user; a user-writable file cannot authorize an attach.
-    /// </summary>
-    static string PolicyPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RelaxDesk", "rdp", "attach-policy.json");
     static string SizePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "rdp-attach-size.json");
     static string LogPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "rdp-attach.log");
 
-    internal static bool Enabled()
+    static bool MachinePolicyEnabled()
     {
         try
         {
-            if (!File.Exists(PolicyPath)) return false;
-            using var document = JsonDocument.Parse(File.ReadAllBytes(PolicyPath), new JsonDocumentOptions { MaxDepth = 4 });
-            if (!document.RootElement.TryGetProperty("enabled", out var enabled) || enabled.ValueKind != JsonValueKind.True) return false;
-            if (!document.RootElement.TryGetProperty("ownerSid", out var owner) || owner.GetString() is not { Length: > 0 } expected) return false;
             using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-            return string.Equals(identity.User?.Value, expected, StringComparison.OrdinalIgnoreCase);
+            return identity.User is { } owner && ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(owner.Value);
         }
-        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException or
+            System.Security.SecurityException or InvalidDataException or ArgumentException)
         {
             return false;
         }
+    }
+
+    static bool Enabled() => PolicyEnabled();
+
+    /// <summary>True while this shell holds a loopback attachment.</summary>
+    internal static bool IsAttached => Volatile.Read(ref current) is not null;
+
+    /// <summary>Clears the explicit-stop suppression when the user starts sharing.</summary>
+    internal static void Allow() => Volatile.Write(ref suppressed, 0);
+
+    /// <summary>
+    /// Stops any live attachment. <paramref name="suppress"/> is true for an
+    /// explicit Stop Sharing so the coordination loop cannot immediately attach
+    /// the same session again.
+    /// </summary>
+    internal static void Stop(bool suppress)
+    {
+        if (suppress) Volatile.Write(ref suppressed, 1);
+        Release(suppress ? "session_attach_stopped" : "session_attach_released");
+    }
+
+    static void Release(string reason)
+    {
+        var existing = Interlocked.Exchange(ref current, null);
+        if (existing is null) return;
+        existing.Dispose();
+        Record(reason);
+    }
+
+    /// <summary>Releases a live helper after the machine policy was revoked.</summary>
+    internal static void Revoke() => Release("session_attach_revoked");
+
+    /// <summary>Clears held state between contracts without touching production policy.</summary>
+    internal static void ResetForTests()
+    {
+        Release("session_attach_reset");
+        Volatile.Write(ref suppressed, 0);
+        Volatile.Write(ref cooldownUntil, 0);
+        Interlocked.Exchange(ref nextPolicyCheck, 0);
+    }
+
+    /// <summary>
+    /// Periodically re-checks the machine policy while an attachment is held so
+    /// an explicit revoke tears the helper down instead of leaving the session
+    /// attached indefinitely.
+    /// </summary>
+    internal static void Maintain()
+    {
+        if (Volatile.Read(ref current) is null) return;
+        long now = Environment.TickCount64;
+        if (now < Interlocked.Read(ref nextPolicyCheck)) return;
+        Interlocked.Exchange(ref nextPolicyCheck, now + 10000);
+        if (Volatile.Read(ref suppressed) == 0 && Enabled()) return;
+        Release("session_attach_revoked");
     }
 
     static long nextSizeSample;
@@ -106,12 +169,26 @@ internal static class SessionRdpAttach
     /// <summary>Attaches the current session when it is disconnected. Idempotent.</summary>
     internal static async Task<bool> EnsureAsync(CancellationToken ct)
     {
-        var snapshot = WindowsSessionAccess.Read();
+        var snapshot = ReadSession();
         if (snapshot.Denial is null) return true;
         if (snapshot.Denial != "session-not-active") return false;
-        if (!Enabled() || snapshot.SessionId is not { } session || session == snapshot.ConsoleSessionId) return false;
+        if (Volatile.Read(ref suppressed) != 0)
+        {
+            RecordState("session_attach_suppressed");
+            return false;
+        }
+        if (!Enabled())
+        {
+            RecordState("session_attach_disabled");
+            return false;
+        }
+        if (snapshot.SessionId is not { } session || session == snapshot.ConsoleSessionId)
+        {
+            RecordState($"session_attach_refused session={snapshot.SessionId} console={snapshot.ConsoleSessionId}");
+            return false;
+        }
         bool authorized;
-        try { authorized = await SessionAgentClient.AuthorizeRdpAttach(session, ct); }
+        try { authorized = await Authorize(session, ct); }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             Record("session_attach_broker_unavailable type=" + error.GetType().Name);
@@ -125,66 +202,65 @@ internal static class SessionRdpAttach
         await gate.WaitAsync(ct);
         try
         {
+            if (Volatile.Read(ref suppressed) != 0)
+            {
+                RecordState("session_attach_suppressed");
+                return false;
+            }
             if (current is { } existing)
             {
-                if (existing.Alive && WindowsSessionAccess.Read().Denial is null) return true;
+                if (existing.Alive && ReadSession().Denial is null) return true;
                 existing.Dispose();
                 current = null;
             }
-            if (WindowsSessionAccess.Read().Denial is null) return true;
+            if (ReadSession().Denial is null) return true;
             if (Environment.TickCount64 < Volatile.Read(ref cooldownUntil))
             {
                 Record("session_attach_cooldown");
                 return false;
             }
-            string? host = ResolveHostClient();
-            int? port = WindowsSessionTable.ReadRdpListenerPort();
+            string? host = ResolveClient();
+            int? port = ReadRdpPort();
             if (host is null || port is not (> 0 and <= 65535))
             {
                 Record("session_attach_unavailable host=" + (host ?? "missing"));
                 return false;
             }
-            var relay = LoopbackTcpRelay.Start(port.Value);
-            Process? client = null;
+            Attachment? attachment = null;
             bool attached = false;
             try
             {
-                var start = new ProcessStartInfo(host)
+                attachment = await StartClient(session, port.Value, host, ct);
+                if (attachment is null)
                 {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WorkingDirectory = Path.GetDirectoryName(host)!
-                };
-                foreach (string argument in new[]
-                {
-                    "--rdp-session-client", "--relay-port", relay.ListenPort.ToString(),
-                    "--placement", "hidden", "--log", LogPath, "--max-seconds", "86400"
-                }) start.ArgumentList.Add(argument);
-                if (ReadDisplaySize() is { } size)
-                {
-                    start.ArgumentList.Add("--width");
-                    start.ArgumentList.Add(size.Width.ToString());
-                    start.ArgumentList.Add("--height");
-                    start.ArgumentList.Add(size.Height.ToString());
+                    Record($"session_attach_unavailable session={session} reason=client-start");
+                    return false;
                 }
-                client = Process.Start(start) ?? throw new IOException("Session attach helper did not start");
-                Record($"session_attach_started session={session} rdp_port={port} client_pid={client.Id}");
                 var clock = Stopwatch.StartNew();
                 while (clock.Elapsed < TimeSpan.FromSeconds(25))
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (client.HasExited) break;
-                    var now = WindowsSessionAccess.Read();
+                    if (Volatile.Read(ref suppressed) != 0)
+                    {
+                        RecordState("session_attach_suppressed");
+                        break;
+                    }
+                    if (!attachment.Alive)
+                    {
+                        Record("session_attach_client_exited");
+                        break;
+                    }
+                    var now = ReadSession();
                     if (now.Denial is null && now.SessionId == session)
                     {
-                        current = new Attachment(relay, client);
+                        current = attachment;
                         attached = true;
                         Record($"session_attach_ready session={session} elapsed_ms={clock.ElapsedMilliseconds}");
                         return true;
                     }
                     await Task.Delay(400, ct);
                 }
-                Record($"session_attach_timeout session={session} denial={WindowsSessionAccess.Read().Denial}");
+                Record($"session_attach_timeout session={session} denial={ReadSession().Denial}");
                 return false;
             }
             catch (Exception error) when (error is not OperationCanceledException)
@@ -196,14 +272,59 @@ internal static class SessionRdpAttach
             {
                 if (!attached)
                 {
-                    try { if (client is { HasExited: false }) client.Kill(entireProcessTree: true); } catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-                    client?.Dispose();
-                    await relay.DisposeAsync();
+                    attachment?.Dispose();
                     Volatile.Write(ref cooldownUntil, Environment.TickCount64 + 20000);
                 }
             }
         }
         finally { gate.Release(); }
+    }
+
+    static Task<Attachment?> StartProductionClient(uint session, int port, string host, CancellationToken ct)
+    {
+        var relay = LoopbackTcpRelay.Start(port);
+        Process? client = null;
+        try
+        {
+            var start = new ProcessStartInfo(host)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = Path.GetDirectoryName(host)!
+            };
+            foreach (string argument in new[]
+            {
+                "--rdp-session-client", "--relay-port", relay.ListenPort.ToString(),
+                "--placement", "hidden", "--log", LogPath, "--max-seconds", "86400"
+            }) start.ArgumentList.Add(argument);
+            if (ReadDisplaySize() is { } size)
+            {
+                start.ArgumentList.Add("--width");
+                start.ArgumentList.Add(size.Width.ToString());
+                start.ArgumentList.Add("--height");
+                start.ArgumentList.Add(size.Height.ToString());
+            }
+            client = Process.Start(start) ?? throw new IOException("Session attach helper did not start");
+            var process = client;
+            Record($"session_attach_started session={session} rdp_port={port} client_pid={process.Id}");
+            return Task.FromResult<Attachment?>(new Attachment(
+                () => relay.IsListening && !process.HasExited,
+                () =>
+                {
+                    try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                    catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+                    process.Dispose();
+                    _ = relay.DisposeAsync();
+                }));
+        }
+        catch
+        {
+            try { if (client is { HasExited: false }) client.Kill(entireProcessTree: true); }
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+            client?.Dispose();
+            _ = relay.DisposeAsync();
+            throw;
+        }
     }
 
     static string? ResolveHostClient()
@@ -224,4 +345,13 @@ internal static class SessionRdpAttach
     internal static Action<string>? Log { get; set; }
 
     static void Record(string message) => Log?.Invoke(message);
+
+    static long nextStateLog;
+    static void RecordState(string message)
+    {
+        long now = Environment.TickCount64;
+        if (now < Interlocked.Read(ref nextStateLog)) return;
+        Interlocked.Exchange(ref nextStateLog, now + 10000);
+        Record(message);
+    }
 }

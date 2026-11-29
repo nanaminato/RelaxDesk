@@ -111,6 +111,7 @@ internal sealed partial class HostWindow
         try
         {
             int code = await SetupBackend.SetLockedConsoleAccess(application, device, pin, password: enable && password);
+            if (code == 0 && !enable) SessionRdpAttach.Revoke();
             LocalizedText.Bind(serviceSetupNotice, "Text", code == 0 ?
                 (enable ? (password ? "Host.LockedAccess.Password" : "Host.LockedAccess.On") : "Host.LockedAccess.Off") : "Host.LockedAccess.Failed");
         }

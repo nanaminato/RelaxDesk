@@ -26,7 +26,7 @@ public sealed partial class ViewerWindow
             try
             {
                 if (window.errorDetails.Visibility != Visibility.Collapsed) throw new IOException("Error panel visible without failure");
-                string secret = "private-fixture-token-clipboard-input";
+                string secret = "private-fixture-token clipboard input!";
                 window.host.Text = secret; window.token.Password = secret; window.fingerprint.Text = secret; window.invitation.Text = secret;
                 await window.ConnectVideo();
                 if (window.connectionError?.Stage != "configuration" || window.connectionRun is not null || window.errorReport.Text.Contains(secret)) throw new IOException("Configuration diagnostic missing or disclosed fields");

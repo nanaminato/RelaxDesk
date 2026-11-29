@@ -59,7 +59,7 @@ internal static class ServiceSetupSmoke
         var acl=new DirectorySecurity();acl.SetOwner(identity.User);acl.SetAccessRuleProtection(true,false);
         foreach(string sid in new[]{own,ServiceFilePolicy.SystemSid,ServiceFilePolicy.AdminsSid})acl.AddAccessRule(new(new SecurityIdentifier(sid),FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         Directory.CreateDirectory(parent);new DirectoryInfo(fixture).Create(acl);
-        int count=0;void Check(bool good){if(!good)throw new IOException($"Machine setup contract {count+1} failed");count++;}
+        int count=0;void Check(bool good,[System.Runtime.CompilerServices.CallerLineNumber]int line=0){if(!good)throw new IOException($"Machine setup contract {count+1} failed at line {line}");count++;}
         const string taskStart = "<Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><Principals><Principal>";
         const string taskEnd = "</Principal></Principals></Task>";
         string userId = $"<UserId>{own}</UserId>";
@@ -76,8 +76,8 @@ internal static class ServiceSetupSmoke
         Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("D:PAI", "D:AI"), own));
         Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("0x1200a9", "FA"), own));
         Check(!AdminInputTask.HasExpectedPermissions(taskAcl + "(A;;GR;;;WD)", own));
-        async Task Reject(Func<Task> action){bool rejected=false;try{await action();}catch(Exception error)when(error is IOException or InvalidDataException or SecurityException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException){rejected=true;}Check(rejected);}
-        void RejectPolicy(Action action){bool rejected=false;try{action();}catch(Exception error)when(error is SecurityException or InvalidDataException){rejected=true;}Check(rejected);}
+        async Task Reject(Func<Task> action,[System.Runtime.CompilerServices.CallerLineNumber]int line=0){bool rejected=false;try{await action();}catch(Exception error)when(error is IOException or InvalidDataException or SecurityException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException){rejected=true;}Check(rejected,line);}
+        void RejectPolicy(Action action,[System.Runtime.CompilerServices.CallerLineNumber]int line=0){bool rejected=false;try{action();}catch(Exception error)when(error is SecurityException or InvalidDataException){rejected=true;}Check(rejected,line);}
         string serviceFolder=Path.GetDirectoryName(Path.GetFullPath(application))!;
         string Payload(string name,string version)
         {
@@ -228,7 +228,7 @@ internal static class ServiceSetupSmoke
         }
         catch (IOException error)
         {
-            Check(error.Message.Contains("Windows 服务已删除") && services.Writes==before && files.ReadState()!.PendingDelete);
+            Check(error.Message.Contains("Windows service was deleted", StringComparison.OrdinalIgnoreCase) && services.Writes==before && files.ReadState()!.PendingDelete);
         }
         var removed=await setup.Uninstall(own,false,CancellationToken.None);Check(removed.Changed&&!removed.RetainedFiles&&!Directory.Exists(files.Root)&&services.Current is null);
         await setup.Install(first,own,null,false,false,CancellationToken.None);var retainedState=files.ReadState()!;string active=files.ReleasePath(retainedState.Current);

@@ -234,6 +234,7 @@ public sealed partial class ViewerWindow : Window
         using var repaintSignal = new AutoResetEvent(false);
         pointerPresentationChanged = visible => { cpu.SetPointerVisible(visible); repaintSignal.Set(); };
         int receivedFrames = 0; bool budgetComplete = false;
+        int firstFrameLogged = 0;
         var pipelineFailures = new FirstSessionFailure(); lastPipelineFailure = null;
         var pipelineFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Failed(string worker, string stage, Exception error)
@@ -251,6 +252,8 @@ public sealed partial class ViewerWindow : Window
         void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null)
         {
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
+            if (connectedAt != 0 && Interlocked.Exchange(ref firstFrameLogged, 1) == 0)
+                ViewerSessionLog.Record($"first-frame after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} width={frame.Width} height={frame.Height} transport={transport ?? connection.Video.TransportName}");
             metrics.Frame(0); double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;
             int count = Interlocked.Increment(ref smokeFrames);
             void Update()

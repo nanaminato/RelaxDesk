@@ -374,6 +374,13 @@ internal static class SessionBrokerSmoke
                 await SessionAgentProtocol.Write(proof, new("locked-console-prove", Guid.NewGuid().ToString("N")), deadline.Token);
                 Check(await proof.ReadAsync(new byte[1], deadline.Token) == 0);
             }
+            using (var attach = await LocalAgentPipe.Connect(name, deadline.Token))
+            {
+                // A console/test broker is not the installed LocalSystem broker,
+                // so it must refuse the loopback attach authorization verb.
+                await SessionAgentProtocol.Write(attach, new("rdp-attach-authorize", Guid.NewGuid().ToString("N"), Process.GetCurrentProcess().SessionId), deadline.Token);
+                Check(await attach.ReadAsync(new byte[1], deadline.Token) == 0);
+            }
             using(var raw=await LocalAgentPipe.Connect(name,deadline.Token))
             {
                 LocalAgentPipe.AuthenticateServer(raw,child.Id);string nonce=Guid.NewGuid().ToString("N");

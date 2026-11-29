@@ -26,11 +26,21 @@ internal sealed class HostProcess
     public event Action<HostEvent>? Changed;
     public event Action<string>? Diagnostic;
     public readonly List<string> Lines = [];
+    readonly List<string> lifecycleLines = [];
     public string[] Snapshot(){lock(Lines)return Lines.ToArray();}
+    internal string[] LifecycleSnapshot(){lock(lifecycleLines)return lifecycleLines.ToArray();}
     public Task Finished => completion ?? Task.CompletedTask;
     readonly DiagnosticFileLog lifecycle = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "host-shell.log"));
-    internal void RecordLifecycle(string message) => lifecycle.TryWrite($"shell_pid={Environment.ProcessId} generation={Generation} {message}");
+    internal void RecordLifecycle(string message)
+    {
+        lifecycle.TryWrite($"shell_pid={Environment.ProcessId} generation={Generation} {message}");
+        lock (lifecycleLines)
+        {
+            if (lifecycleLines.Count >= 400) lifecycleLines.RemoveAt(0);
+            lifecycleLines.Add(message);
+        }
+    }
     internal ValueTask CloseLog() => lifecycle.DisposeAsync();
     public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,RelaxDesk.Core.PasswordVerifier? testVerifier=null,bool serviceInput=false)
     {

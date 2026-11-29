@@ -35,7 +35,12 @@ public static class ConnectionRecovery
         // A disconnected session is re-attached by the Host over a few seconds.
         // Treat the admission rejection as transient inside the bounded recovery
         // window instead of ending the connection on the first attempt.
-        error is HostAdmissionException { Reason: "admission-desktop-unavailable-v5" };
+        error is HostAdmissionException { Reason: "admission-desktop-unavailable-v5" or "admission-pending-v5" } ||
+        // The previous media session can still be releasing input while the
+        // Viewer's automatic reconnect arrives. Only a Viewer that is already
+        // crossing a Windows desktop transition may wait out that short
+        // occupied window; a fresh connection keeps failing fast on busy.
+        recoveringDesktop && error is HostAdmissionException { Reason: "admission-busy-v5" };
     public static bool IsTransient(Exception error)
     {
         while (error is AggregateException aggregate && aggregate.InnerExceptions.Count == 1) error = aggregate.InnerExceptions[0];

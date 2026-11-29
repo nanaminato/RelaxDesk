@@ -478,6 +478,7 @@ internal static class VideoHostSession
         bool elevatedInputForwarded = false;
         int ignoredDisplayInputs=0;
         bool ordinaryInputBlocked = false;
+        int firstInputApplied = 0;
         DesktopBinding? desktopBinding = elevated?.Desktop is { } initialDesktop
             ? new(initialDesktop.Epoch, displays!.Switch.Generation) : null;
         var input = Task.Run(async () =>
@@ -550,6 +551,8 @@ internal static class VideoHostSession
                             {
                                 bool accepted = packet.Input is { } rich ? inputDesktop!.TryInjectOrdinary(rich) :
                                     inputDesktop!.TryInjectOrdinaryLegacy(packet.Code,packet.Up,packet.X,packet.Y);
+                                if (accepted && Interlocked.Exchange(ref firstInputApplied, 1) == 0)
+                                    HostSessionLog.Write("input_first_applied");
                                 bool blocked = !accepted;
                                 if (blocked != ordinaryInputBlocked)
                                 {

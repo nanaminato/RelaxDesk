@@ -41,7 +41,9 @@ internal static class SessionUnavailableSmoke
             if (expectPause && await SessionControl.Read(client.Control, deadline.Token) != new Packet("desktop-paused-v2"))
                 throw new IOException("Expected desktop pause before expiry");
             var terminal = await SessionControl.Read(client.Control, deadline.Token);
-            while (physicalLock && terminal.Kind == "pong-v2")
+            // Optional audio/file/clipboard notices may precede the terminal
+            // session end; they are not the authorization outcome under test.
+            while (terminal.Kind == "component-unavailable-v5" || physicalLock && terminal.Kind == "pong-v2")
                 terminal = await SessionControl.Read(client.Control, deadline.Token);
             async Task SendHeartbeats()
             {
@@ -51,7 +53,7 @@ internal static class SessionUnavailableSmoke
                 while (await timer.WaitForNextTickAsync(deadline.Token))
                     await Wire.Write(client.Control, new Packet("ping-v2", ++sequence), deadline.Token);
             }
-            if(!ConnectionRecovery.IsExplicitEnd(terminal)||terminal.EndReason!=expectedReason||ConnectionRecovery.IsTransient(new RemoteSessionEndedException(terminal.EndReason)))throw new IOException($"Session loss did not terminate authorization with {expectedReason}");
+            if(!ConnectionRecovery.IsExplicitEnd(terminal)||terminal.EndReason!=expectedReason||ConnectionRecovery.IsTransient(new RemoteSessionEndedException(terminal.EndReason)))throw new IOException($"Session loss did not terminate authorization with {expectedReason}: kind={terminal.Kind} reason={terminal.EndReason} text={terminal.Text}");
             await host.WaitForExitAsync(deadline.Token);await media;string output=await logs;
             bool detectedBySessionWatch = output.Contains("worker=windows-session", StringComparison.Ordinal);
             bool detectedDuringCapture = physicalLock && output.Contains("session_end worker=capture-encode", StringComparison.Ordinal) &&

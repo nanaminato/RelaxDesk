@@ -1,4 +1,4 @@
-﻿param([switch]$Graphics, [switch]$Wpf, [switch]$Capture, [switch]$SkipBuild, [string]$NativeBuildDirectory = 'build/native', [string]$PackageRoot = '', [string]$ArtifactsDirectory = '', [switch]$SkipInteractiveInput, [switch]$SkipPhysicalGraphics,[switch]$LargeFiles, [switch]$Quic)
+param([switch]$Graphics, [switch]$Wpf, [switch]$Capture, [switch]$SkipBuild, [string]$NativeBuildDirectory = 'build/native', [string]$PackageRoot = '', [string]$ArtifactsDirectory = '', [switch]$SkipInteractiveInput, [switch]$SkipPhysicalGraphics,[switch]$LargeFiles, [switch]$Quic)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if ($PackageRoot) { $root = [IO.Path]::GetFullPath($PackageRoot); $SkipBuild = $true }
@@ -163,6 +163,8 @@ try {
         if($LASTEXITCODE){throw 'First approval/recognized device full capability contracts failed'}
         Run-App $shell --service-contracts $hostDll $serviceDll
         if($LASTEXITCODE){throw 'Service coordination failed'}
+        Run-App $shell --rdp-attach-contracts $hostDll $serviceDll
+        if($LASTEXITCODE){throw 'RDP attach coordination failed'}
         Run-App $shell --recovery-contracts $hostDll
         if($LASTEXITCODE){throw 'Worker recovery failed'}
         Run-App $viewer --audio-session-contracts $hostDll
