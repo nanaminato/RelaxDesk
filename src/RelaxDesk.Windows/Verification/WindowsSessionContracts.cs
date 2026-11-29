@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
 
@@ -24,6 +25,27 @@ public static class WindowsSessionContracts
         systemSecure.EnsureAllowed();
         ServiceDesktopWorker.EnsureCaptureAllowed(systemSecure with { Locked = false }); Check(true);
         var consent = systemSecure with { Locked = false };
+        var lockedConsole = systemSecure with { Locked = true, ConsoleSessionId = 1 };
+        Check(ServiceDesktopWorker.AuthorizedDesktop(lockedConsole, 1) == ServiceInputDesktop.LockedConsole);
+        Check(ServiceDesktopWorker.AuthorizedDesktop(lockedConsole with { ThreadDesktop = "Default" }, 1) == ServiceInputDesktop.LockedConsole);
+        Check(ServiceDesktopWorker.AuthorizedDesktop(consent, null) == ServiceInputDesktop.UacConsent);
+        Check(ServiceDesktopWorker.AuthorizedDesktop(active, null) == ServiceInputDesktop.UserDesktop);
+        foreach (var (snapshot, scope) in new (WindowsSessionSnapshot, uint?)[]
+        {
+            (lockedConsole, null),
+            (lockedConsole, 2),
+            (lockedConsole with { SessionId = 2 }, 1),
+            (lockedConsole with { ConsoleSessionId = 2 }, 1),
+            (lockedConsole with { ConnectionState = 4 }, 1),
+            (lockedConsole with { Locked = null }, 1),
+            (lockedConsole with { AllowSecureDesktop = false }, 1),
+            (lockedConsole with { InputDesktop = "Default" }, 1),
+            (lockedConsole with { ThreadDesktop = "Other" }, 1),
+        })
+        {
+            try { _ = ServiceDesktopWorker.AuthorizedDesktop(snapshot, scope); throw new IOException("Invalid scope entered locked console"); }
+            catch (WindowsSessionUnavailableException) { Check(true); }
+        }
         Check(!ServiceDesktopWorker.ConsentCaptureEnded(consent, () => true));
         Check(ServiceDesktopWorker.ConsentCaptureEnded(consent, () => false));
         Check(ServiceDesktopWorker.ConsentCaptureEnded(consent with { InputDesktop = "Default" }, () => throw new InvalidOperationException()));
