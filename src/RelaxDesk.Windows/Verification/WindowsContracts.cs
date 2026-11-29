@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using RelaxDesk.Core;
 namespace RelaxDesk.Windows;
 
 public static class WindowsContracts
@@ -61,6 +62,44 @@ public static class WindowsContracts
         foreach (var invalid in new[] { metadata with { PointerPitch = 1 }, metadata with { PointerType = 3 }, metadata with { PointerShape = [1] }, metadata with { PointerType = 4, PointerShape = [0, 0, 0, 128] } })
         { try { PointerCompositor.Validate(invalid); throw new Exception("Malformed pointer accepted"); } catch (InvalidDataException) { count++; } }
         try { CaptureMetadataCodec.Decode(new byte[63]); throw new Exception("Short metadata accepted"); } catch (InvalidDataException) { count++; }
+
+        // PointerSyncTracker deduplication, multi-monitor visibility, UAC HostManaged, and fallback contracts.
+        bool globalVisible = true;
+        var tracker = new PointerSyncTracker(() => globalVisible);
+        byte[] arrowBytes = new byte[16 * 16 * 4];
+        for (int i = 0; i < arrowBytes.Length; i += 4) { arrowBytes[i] = 20; arrowBytes[i + 1] = 40; arrowBytes[i + 2] = 60; arrowBytes[i + 3] = 255; }
+        var dxgiArrow = new CaptureMetadata(10, 1, [], [], 50, 60, true, 2, 16, 16, 64, 0, 0, arrowBytes);
+        var firstEmit = tracker.Observe(dxgiArrow, 1, isDxgi: true);
+        Check(firstEmit is { Mode: RemoteCursorMode.Shape, Width: 16, Height: 16, DisplayGeneration: 1 });
+        // Moving coordinates (PointerX/PointerY) or cloning identical shape bytes must not re-send.
+        Check(tracker.Observe(dxgiArrow with { PointerX = 300, PointerY = 400 }, 1, isDxgi: true) is null);
+        Check(tracker.Observe(dxgiArrow with { PointerX = 310, PointerY = 420, PointerShape = (byte[])arrowBytes.Clone() }, 1, isDxgi: true) is null);
+        // Hotspot change (e.g. Arrow -> Hand with different hotspot) emits immediately.
+        Check(tracker.Observe(dxgiArrow with { HotspotX = 6 }, 1, isDxgi: true) is { Mode: RemoteCursorMode.Shape, HotspotX: 6 });
+        // Off-monitor DXGI PointerVisible=false while global cursor is visible must NOT hide Viewer cursor.
+        Check(tracker.Observe(dxgiArrow with { PointerVisible = false, HotspotX = 6 }, 1, isDxgi: true) is null);
+        // Explicit global cursor hide (ShowCursor(FALSE)) emits Hidden once.
+        globalVisible = false;
+        Check(tracker.Observe(dxgiArrow with { PointerVisible = false, HotspotX = 6 }, 1, isDxgi: true) is { Mode: RemoteCursorMode.Hidden, DisplayGeneration: 1 });
+        Check(tracker.Observe(dxgiArrow with { PointerVisible = false, HotspotX = 6 }, 1, isDxgi: true) is null);
+        // Re-showing same shape re-emits Shape.
+        globalVisible = true;
+        Check(tracker.Observe(dxgiArrow with { HotspotX = 6 }, 1, isDxgi: true) is { Mode: RemoteCursorMode.Shape, HotspotX: 6 });
+        // Oversized or malformed cursor safely falls back to Default arrow without throwing.
+        Check(tracker.Observe(new(10, 1, [], [], 0, 0, true, 2, 512, 512, 2048, 0, 0, new byte[512 * 512 * 4]), 1, isDxgi: true) is { Mode: RemoteCursorMode.Default });
+        Check(tracker.Observe(new(10, 1, [], [], 0, 0, true, 2, 512, 512, 2048, 0, 0, new byte[512 * 512 * 4]), 1, isDxgi: true) is null);
+        // UAC secure desktop HostManagedPointer transitions cleanly and returns to Default/Shape.
+        Check(tracker.Observe(dxgiArrow with { PointerVisible = false, PointerType = CaptureMetadata.HostManagedPointer, PointerShape = [] }, 2, isDxgi: false) is { Mode: RemoteCursorMode.HostManaged, DisplayGeneration: 2 });
+        Check(tracker.Observe(dxgiArrow with { PointerVisible = false, PointerType = CaptureMetadata.HostManagedPointer, PointerShape = [] }, 2, isDxgi: false) is null);
+        Check(tracker.ResetToDefault(2) is { Mode: RemoteCursorMode.Default, DisplayGeneration: 2 });
+        Check(tracker.ResetToDefault(2) is null);
+        tracker.Invalidate();
+        Check(tracker.ResetToDefault(3) is { Mode: RemoteCursorMode.Default, DisplayGeneration: 3 });
+        // StripMetadata removes shape payload while preserving HostManagedPointer and desktop geometry.
+        var stripped = PointerSyncTracker.StripMetadata(dxgiArrow);
+        Check(stripped.PointerShape.Length == 0 && !stripped.PointerVisible && stripped.PointerType == 0 && stripped.PointerX == 50 && stripped.PointerY == 60);
+        var strippedManaged = PointerSyncTracker.StripMetadata(dxgiArrow with { PointerType = CaptureMetadata.HostManagedPointer });
+        Check(strippedManaged.PointerType == CaptureMetadata.HostManagedPointer && strippedManaged.PointerShape.Length == 0);
         Console.WriteLine($"PASS {count} native ABI/metadata/pointer contracts; no capture or input");
     }
 }

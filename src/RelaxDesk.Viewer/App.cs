@@ -75,6 +75,7 @@ public sealed class App : Application
             else if(args is ["--localization-contracts",var languageOutput])ViewerWindow.VerifyLocalization(app,languageOutput);
             else if(args is ["--automatic-quality-contracts",var qualityFixtures])ViewerWindow.VerifyAutomaticQuality(app,qualityFixtures);
             else if(args is ["--pointer-contracts"])ViewerWindow.VerifyPointerPresentation(app);
+            else if(args is ["--pointer-sync-contracts",var pointerSyncHost])ViewerWindow.VerifyPointerSync(app,pointerSyncHost);
             else if(args is ["--remote-pointer-probe",var pointerAddress,var pointerPort,var pointerUser,var pointerOutput,"gpu" or "cpu"])ViewerWindow.VerifyRemotePointer(app,pointerAddress,int.Parse(pointerPort),pointerUser,pointerOutput,args[^1]=="gpu");
             else if(args is ["--video-settings-contracts",var settingsHost,var settingsMode])ViewerWindow.VerifyVideoSettings(app,settingsHost,settingsMode);
             else if(args is ["--topology-race-contracts",var raceHost])ViewerWindow.VerifyDisplaySession(app,raceHost,initializationRace:true);
@@ -110,6 +111,7 @@ public sealed partial class ViewerWindow : Window
     readonly OutgoingControlQueue outgoing = new(256);
     CancellationTokenSource? session; long sequence;
     Action<MediaFrame>? pointerFrameForVerification;
+    bool requestPointerSyncForVerification = true;
     readonly ViewerSmokeSettings? smoke;
     int smokeFrames;
     public ViewerWindow(ViewerSmokeSettings? smoke = null)
@@ -219,7 +221,7 @@ public sealed partial class ViewerWindow : Window
                 throw new IOException("Injected initial UDP connection failure");
             return WindowsQuicDatagrams.Connect(endpoint, certificate);
         }
-        using var connection = new SessionClient { RequestedFeatures = target.Features,RequestPointerCompression=true,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,Network=target.Network,OpenDeviceKey=target.FullControl ? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var connection = new SessionClient { RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,Network=target.Network,OpenDeviceKey=target.FullControl ? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
         var decoded = new LatestQueue<(DecodedMedia Frame, string? Transport)>(1); var cpu = new CpuBitmapRenderer(image);
@@ -394,6 +396,8 @@ public sealed partial class ViewerWindow : Window
                 image.Visibility=Visibility.Visible;LocalizedText.Bind(status,"Text",()=>Strings.Get("Viewer.GpuUnavailable")+e.Message);
             }
         }
+        BeginRemotePointerSync(connection.SupportsPointerSync, cpu);
+        RefreshPointerPresentation();
         FocusRemoteSurface();
 
             void ObserveQueue(Packet packet, double elapsed) => metrics.Add(packet.Kind is "input" or "input-v2" ? "input_queue" : "control_queue", elapsed);
@@ -439,6 +443,40 @@ public sealed partial class ViewerWindow : Window
                         continue;
                     }
                     if(packet.Kind=="video-settings-state-v2"){ReceiveVideoSettings(packet,cancellation.Token);continue;}
+                    if (packet.Kind == PointerProtocol.UpdateKind)
+                    {
+                        if (!connection.SupportsPointerSync || !PointerProtocol.ValidPacket(packet, connection.DisplayVersion != 0))
+                            throw new InvalidDataException("Unnegotiated or malformed pointer update");
+                        var pointerUpdate = packet.Pointer!;
+                        byte[] rawShape = [];
+                        if (pointerUpdate.Mode == RemoteCursorMode.Shape)
+                        {
+                            try { rawShape = PointerProtocol.ExpandShape(pointerUpdate, connection.DisplayVersion != 0); }
+                            catch (InvalidDataException error)
+                            {
+                                if (smoke is null) ViewerSessionLog.Record("remote-cursor-decode-fallback", error);
+                                pointerUpdate = new RemotePointerUpdate(RemoteCursorMode.Default, DisplayGeneration: pointerUpdate.DisplayGeneration);
+                            }
+                        }
+                        pointerUpdateForVerification?.Invoke(pointerUpdate);
+                        _ = Dispatcher.BeginInvoke(() =>
+                        {
+                            if (ReferenceEquals(session, cancellation) && !cancellation.IsCancellationRequested)
+                                ApplySyncedPointerOnUi(pointerUpdate, rawShape);
+                        }, System.Windows.Threading.DispatcherPriority.Send);
+                        continue;
+                    }
+                    if (packet == new Packet("desktop-paused-v2"))
+                    {
+                        _ = Dispatcher.BeginInvoke(() =>
+                        {
+                            if (!ReferenceEquals(session, cancellation) || cancellation.IsCancellationRequested) return;
+                            ReleaseHeldInputs();
+                            ResetSyncedPointerToDefault();
+                        });
+                        continue;
+                    }
+                    if (packet == new Packet("desktop-resumed-v2")) continue;
                     if(packet.Kind is "display-state-v2" or "display-topology-v2")
                     {
                         if(displaySession is null||packet.DisplayState is null||packet!=new Packet(packet.Kind,DisplayState:packet.DisplayState))throw new InvalidDataException("Unnegotiated or malformed display update");
@@ -452,6 +490,7 @@ public sealed partial class ViewerWindow : Window
                             displaySession.Receive(packet.DisplayState);
                             _ = Dispatcher.BeginInvoke(()=>{
                                 if(!ReferenceEquals(session,cancellation)||cancellation.IsCancellationRequested||displaySession?.Generation!=packet.DisplayState.Generation)return;
+                                RefreshRemoteCursorDpi();
                                 if(connection.DisplayVersion==DisplayProtocol.TopologyVersion)ApplyDisplayTopology(packet.DisplayState,cpu);
                                 else{RefreshDisplayMenu();if(!outgoing.TryWrite(new("keyframe-v2",++sequence)))cancellation.Cancel();}
                             });
@@ -514,7 +553,7 @@ public sealed partial class ViewerWindow : Window
                     if (lost && retries++ < 2) { Diagnostic("GPU device lost; recreating decoder and swapchain"); decoder = new(KeyFrame, Diagnostic); generation = -1; KeyFrame(); return; }
                     if (smoke?.RequireGpu == true) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
                     gpu = false; decoder = new(KeyFrame, Diagnostic, preferHardware: false); KeyFrame();
-                    Dispatcher.BeginInvoke(() => { if(!ReferenceEquals(session,cancellation)||cancellation.IsCancellationRequested)return; gpuViewportActive=false;if (nativeView is not null) nativeView.Visibility = Visibility.Collapsed; image.Visibility = Visibility.Visible; FocusRemoteSurface(); LocalizedText.Bind(status,"Text",()=>Strings.Get("Viewer.CpuFallback") + error.Message); });
+                    Dispatcher.BeginInvoke(() => { if(!ReferenceEquals(session,cancellation)||cancellation.IsCancellationRequested)return; gpuViewportActive=false;if (nativeView is not null) nativeView.Visibility = Visibility.Collapsed; image.Visibility = Visibility.Visible; RefreshPointerPresentation(); FocusRemoteSurface(); LocalizedText.Bind(status,"Text",()=>Strings.Get("Viewer.CpuFallback") + error.Message); });
                 }
                 try
                 {
@@ -580,7 +619,8 @@ public sealed partial class ViewerWindow : Window
                                 CollectRenderState();
                                 if (shown)
                                 {
-                                    nativeView.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), surface.Metadata);
+                                    if (!connection.SupportsPointerSync)
+                                        nativeView.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), surface.Metadata);
                                     Presented(true, frame, surface.DecodeMilliseconds,drawnViewport,transport);
                                 }
                                 else Interlocked.Increment(ref skipped);
@@ -628,7 +668,7 @@ public sealed partial class ViewerWindow : Window
         catch (Exception e) { attemptError=e; if (smoke is null) ViewerSessionLog.Record("connection-error", e); if(e is not RemoteSessionEndedException)ShowConnectionError(e,lastPipelineFailure?.Stage??attemptStage); LocalizedText.Bind(status,"Text",()=>Strings.Get("Ui.App.Text484") + e.Message + Strings.Get("Ui.App.Text062")); }
         finally
         {
-            heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); cpu.Clear(); image.Visibility = Visibility.Visible;
+            heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
             restoreFullScreen=fullScreen;
             if(established)retryFeatures=SessionCapabilities.All;
             long viewerFileTx = fileClient?.UploadedBytes ?? 0, viewerFileRx = fileClient?.DownloadedBytes ?? 0;

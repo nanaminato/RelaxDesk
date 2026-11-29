@@ -130,6 +130,8 @@ public sealed class SessionClient : IDisposable
     public string[] Capabilities { get; private set; } = [];
     public Func<ECDsa>? OpenDeviceKey { get; init; }
     public bool RequestPointerCompression { get; init; }
+    public bool RequestPointerSync { get; init; }
+    public bool SupportsPointerSync { get; private set; }
     public bool RequestQuicRecovery { get; init; }
     public Action? MissingVideoTailDetected { get; set; }
     public bool SupportsQuicRecovery { get; private set; }
@@ -259,7 +261,7 @@ public sealed class SessionClient : IDisposable
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,
                 Data: secret, Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token), ReconnectOnly: reconnectOnly,
-                Capabilities: H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null,
+                Capabilities: H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
                 DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, Network:requestedNetwork,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
@@ -364,6 +366,9 @@ public sealed class SessionClient : IDisposable
         if (approval.ClipboardRecovery is not null && (approval.ClipboardRecovery != true || !RequestClipboardRecovery || !richClipboard))
             throw new AuthenticationException("Unexpected clipboard recovery capability");
         SupportsClipboardRecovery = approval.ClipboardRecovery == true;
+        if (approval.Pointer is not null || approval.PointerSync is not null && (approval.PointerSync != true || !RequestPointerSync))
+            throw new AuthenticationException("Unexpected pointer sync capability");
+        SupportsPointerSync = approval.PointerSync == true;
         if (approval.ClipboardPull is { } pullTicket &&
             (!RequestClipboardPull || !Features.Contains(SessionCapabilities.ClipboardFiles) ||
              pullTicket.Length != 64 || !pullTicket.All(char.IsAsciiHexDigit) ||

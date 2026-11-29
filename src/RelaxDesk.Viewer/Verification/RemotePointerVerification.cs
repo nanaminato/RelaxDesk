@@ -27,19 +27,33 @@ public sealed partial class ViewerWindow
         window.networkMode.SelectedIndex = 1;
         int frames = 0;
         var shapes = new Dictionary<string, object>();
+        void RecordShape(CaptureMetadata pointer)
+        {
+            PointerCompositor.Validate(pointer);
+            if (pointer.PointerShape.Length == 0) return;
+            lock (shapes)
+            {
+                if (shapes.Count >= 32) return;
+                string key = Convert.ToHexString(SHA256.HashData(pointer.PointerShape));
+                if (shapes.ContainsKey(key)) return;
+                int index = shapes.Count;
+                // Strip desktop timing/geometry and normalize the cursor origin.
+                var cursorOnly = pointer with { Timestamp = 0, DirtyRectangles = [], MoveRectangles = [], PointerX = 0, PointerY = 0 };
+                File.WriteAllBytes(Path.Combine(output, $"pointer-{index}.bin"), CaptureMetadataCodec.Encode(cursorOnly));
+                shapes.Add(key, new { index, pointer.PointerType, pointer.PointerWidth, pointer.PointerHeight, pointer.PointerPitch, bytes = pointer.PointerShape.Length, sha256 = key });
+            }
+        }
+        window.pointerUpdateForVerification = update =>
+        {
+            if (update.Mode != RemoteCursorMode.Shape) return;
+            byte[] raw = PointerProtocol.ExpandShape(update, displayVersion: true);
+            RecordShape(new CaptureMetadata(0, 0, [], [], 0, 0, true, update.PointerType, (uint)update.Width, (uint)update.Height, (uint)update.Pitch, update.HotspotX, update.HotspotY, raw));
+        };
         window.pointerFrameForVerification = frame =>
         {
             var pointer = CaptureMetadataCodec.Decode(frame.Metadata);
-            PointerCompositor.Validate(pointer);
             Interlocked.Increment(ref frames);
-            if (pointer.PointerShape.Length == 0 || shapes.Count >= 32) return;
-            string key = Convert.ToHexString(SHA256.HashData(pointer.PointerShape));
-            if (shapes.ContainsKey(key)) return;
-            int index = shapes.Count;
-            // Strip desktop timing/geometry and normalize the cursor origin.
-            var cursorOnly = pointer with { Timestamp = 0, DirtyRectangles = [], MoveRectangles = [], PointerX = 0, PointerY = 0 };
-            File.WriteAllBytes(Path.Combine(output, $"pointer-{index}.bin"), CaptureMetadataCodec.Encode(cursorOnly));
-            shapes.Add(key, new { index, pointer.PointerType, pointer.PointerWidth, pointer.PointerHeight, pointer.PointerPitch, bytes = pointer.PointerShape.Length, sha256 = key });
+            RecordShape(pointer);
         };
         window.Loaded += async (_, _) =>
         {
@@ -65,6 +79,7 @@ public sealed partial class ViewerWindow
                 window.StopConnection();
                 if (running is not null) await running;
                 window.pointerFrameForVerification = null;
+                window.pointerUpdateForVerification = null;
                 window.Close(); app.Shutdown(Environment.ExitCode);
             }
         };

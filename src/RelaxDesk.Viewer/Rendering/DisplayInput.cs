@@ -18,11 +18,13 @@ public sealed partial class ViewerWindow
         ReleaseHeldInputs();CloseTextInput();ResetViewportPan();
         if(state.Unavailable)
         {
+            ResetSyncedPointerToDefault();
             displayDeadline?.Stop();cpu.Clear();EndViewport();if(nativeView is not null)nativeView.Visibility=Visibility.Collapsed;
             displayUnavailable.Visibility=Visibility.Visible;LocalizedText.Bind(status,"Text","Ui.DisplayInput.Text188");
         }
         else
         {
+            RefreshRemoteCursorDpi();
             displayUnavailable.Visibility=Visibility.Collapsed;if(gpuViewportActive&&nativeView is not null)nativeView.Visibility=Visibility.Visible;
             if(!displaySession.Ready)StartDisplayDeadline();else displayDeadline?.Stop();LocalizedText.Bind(status,"Text","Ui.DisplayInput.Text189");
             if(!outgoing.TryWrite(new("display-configured-v2",++sequence,DisplayGeneration:state.Generation)))session?.Cancel();
@@ -52,7 +54,7 @@ public sealed partial class ViewerWindow
     {
         if(displaySession?.CanSelect!=true||session is null||session.IsCancellationRequested)return;
         if(id==displaySession.Snapshot.Selected){RefreshDisplayMenu();return;}
-        ReleaseHeldInputs();CloseTextInput();ResetViewportPan();long generation=displaySession.Begin(id);
+        ReleaseHeldInputs();CloseTextInput();ResetViewportPan();ResetSyncedPointerToDefault();long generation=displaySession.Begin(id);
         if(!outgoing.TryWrite(new("display-select-v2",++sequence,DisplayId:id,DisplayGeneration:generation))){session.Cancel();return;}
         StartDisplayDeadline();RefreshDisplayMenu();LocalizedText.Bind(status,"Text","Ui.DisplayInput.Text349");
     }

@@ -103,6 +103,8 @@ internal static class HostConnection
             throw new AuthenticationException("Invalid clipboard recovery capability");
         if (hello.PointerBrotli is not null && hello.PointerBrotli != true)
             throw new AuthenticationException("Invalid pointer compression request");
+        if (hello.Pointer is not null || hello.PointerSync is not null && hello.PointerSync != true)
+            throw new AuthenticationException("Invalid pointer sync request");
         return requestedFeatures;
     }
 

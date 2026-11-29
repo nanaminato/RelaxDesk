@@ -123,6 +123,7 @@ using (var unrelated = System.Security.Cryptography.ECDsa.Create(System.Security
     Check(!modeGate.AcceptControl(new Packet("ping-v2", 3, DeviceKey: DeviceIdentity.Export(device))));
 }
 count += await InputChecks.Run();
+count += await PointerChecks.Run(includeTls: args is not ["--core"]);
 count += await MediaChecks.Run();
 var adaptive = new QuicBitrateController();
 foreach (int ceiling in new[] { 128_000, 256_000, 512_000, 800_000, 1_000_000, 4_000_000 })

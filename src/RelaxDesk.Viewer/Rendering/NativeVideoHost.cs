@@ -22,6 +22,9 @@ public sealed class NativeVideoHost : HwndHost
     sealed record VideoSize(int Width,int Height);
     VideoSize? videoSize;
     volatile bool hostPointer;
+    RemoteCursorMode syncedCursorMode = RemoteCursorMode.Default;
+    nint syncedCursorHandle;
+    bool usingSyncedCursor;
     RemoteSystemCursor? systemCursor;
     CaptureMetadata? systemCursorShape;
     bool systemCursorVisible;
@@ -67,6 +70,8 @@ public sealed class NativeVideoHost : HwndHost
     }
     protected override void DestroyWindowCore(HandleRef hwnd)
     {
+        if (usingSyncedCursor && syncedCursorHandle != 0 && GetCursor() == syncedCursorHandle) SetCursor(arrowCursor);
+        usingSyncedCursor = false; syncedCursorMode = RemoteCursorMode.Default; syncedCursorHandle = 0;
         ClearSystemCursor(); systemCursorShape = null; cursorMetadata = null; systemCursorVisible = false; hostPointer = false;
         if (keyboardAttached) { ComponentDispatcher.ThreadFilterMessage -= FilterKeyboard; keyboardAttached = false; }
         keyboardOwned = false;
@@ -118,7 +123,7 @@ public sealed class NativeVideoHost : HwndHost
                 {
                     RemoteSystemCursor next;
                     try { next = new RemoteSystemCursor(pointer); }
-                    catch (Exception error) when (error is System.IO.IOException or ArgumentException)
+                    catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or ArgumentException)
                     {
                         ViewerSessionLog.Record("remote-cursor-create", error);
                         ClearSystemCursor(); systemCursorShape = null;
@@ -142,6 +147,31 @@ public sealed class NativeVideoHost : HwndHost
         });
     }
 
+    internal void SetSyncedCursor(bool active, RemoteCursorMode mode = RemoteCursorMode.Default, nint cursorHandle = 0)
+    {
+        nint previousHandle = syncedCursorHandle;
+        usingSyncedCursor = active;
+        syncedCursorMode = active ? mode : RemoteCursorMode.Default;
+        syncedCursorHandle = active && mode == RemoteCursorMode.Shape ? cursorHandle : 0;
+        if (active)
+        {
+            ClearSystemCursor();
+            systemCursorShape = null;
+            cursorMetadata = null;
+            systemCursorVisible = false;
+            hostPointer = false;
+        }
+        nint child = Handle;
+        if (child != 0 && GetCursorPos(out var point) && (WindowFromPoint(point) == child || GetCapture() == child))
+            UpdateCursor(child, point);
+        else if (previousHandle != 0 && previousHandle != syncedCursorHandle && GetCursor() == previousHandle)
+            SetCursor(arrowCursor);
+    }
+
+    internal nint ActiveCursorHandleForTest => usingSyncedCursor ? syncedCursorHandle : (systemCursor?.Handle ?? 0);
+    internal RemoteCursorMode ActiveCursorModeForTest => usingSyncedCursor ? syncedCursorMode :
+        (hostPointer ? (systemCursorVisible ? RemoteCursorMode.Shape : RemoteCursorMode.HostManaged) : RemoteCursorMode.Default);
+
     void ClearSystemCursor()
     {
         if (systemCursor is null) return;
@@ -151,11 +181,24 @@ public sealed class NativeVideoHost : HwndHost
 
     void UpdateCursor(nint hwnd, Point point)
     {
-        bool showHost = hostPointer && GetForegroundWindow() == GetAncestor(hwnd, 2) &&
+        bool overRemote = GetForegroundWindow() == GetAncestor(hwnd, 2) &&
             LocalPointerOverlay?.Invoke(point.X, point.Y) != true &&
             ScreenToClient(hwnd, ref point) && GetClientRect(hwnd, out var bounds) &&
             TryPosition(point.X, point.Y, bounds.Right, bounds.Bottom, false, out _, out _);
-        nint desired = showHost ? (systemCursorVisible ? systemCursor?.Handle ?? 0 : 0) : arrowCursor;
+        nint desired;
+        if (usingSyncedCursor)
+        {
+            desired = !overRemote ? arrowCursor : syncedCursorMode switch
+            {
+                RemoteCursorMode.Shape => syncedCursorHandle != 0 ? syncedCursorHandle : arrowCursor,
+                RemoteCursorMode.Hidden or RemoteCursorMode.HostManaged => 0,
+                _ => arrowCursor
+            };
+        }
+        else
+        {
+            desired = hostPointer && overRemote ? (systemCursorVisible ? systemCursor?.Handle ?? 0 : 0) : arrowCursor;
+        }
         if (GetCursor() != desired) SetCursor(desired);
     }
     bool SendRichPosition(nint hwnd,nint packed,bool dragging,bool screen=false,bool standaloneMove=false)

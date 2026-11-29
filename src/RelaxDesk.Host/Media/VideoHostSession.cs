@@ -93,7 +93,8 @@ internal static class VideoHostSession
         }
 
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value), stop);
+        bool pointerSync = hello.PointerSync == true;
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
         if (datagrams is not null)
@@ -558,11 +559,22 @@ internal static class VideoHostSession
                 }
             }
         }, session.Token);
+        var pointerQueue = pointerSync ? new LatestQueue<Packet>(8) : null;
+        var pointerSender = pointerQueue is null ? Task.Delay(Timeout.Infinite, session.Token) : Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                    await WriteControl(await pointerQueue.Read(session.Token));
+            }
+            catch (ChannelClosedException) when (session.IsCancellationRequested) { }
+        }, session.Token);
         var producer = Task.Factory.StartNew(() => Produce(queue, backend, capabilities, () => Interlocked.Exchange(ref forceKeyFrame, 0) != 0,
             (stage, frames, error) => { if (!session.IsCancellationRequested) failures.Record("capture-encode", stage, frames, error); }, session.Token,displaySelection,displays,(state,topology)=>WriteControl(new(topology?"display-topology-v2":"display-state-v2",DisplayState:state)).GetAwaiter().GetResult(),ReleaseDisplayInput,audioTicket is not null,video,state=>WriteControl(new("video-settings-state-v2",VideoVersion:VideoSettingsProtocol.Version,VideoSettings:state)).GetAwaiter().GetResult(),
                 ceiling => (Volatile.Read(ref activeRecovered)?.Adaptation ??
                     (Volatile.Read(ref fallbackRequested) == 0 ? adaptation : null))?.Target(ceiling) ?? ceiling,desktopPause,hello.PointerBrotli == true,elevated?.Desktop,
-                (epoch,generation)=>Volatile.Write(ref desktopBinding,new(epoch,generation))),
+                (epoch,generation)=>Volatile.Write(ref desktopBinding,new(epoch,generation)),
+                pointerQueue is null ? null : update => pointerQueue.Write(PointerProtocol.Encode(update, displayVersion != 0))),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
@@ -660,6 +672,7 @@ internal static class VideoHostSession
         Task observedInput = Observe(input, "control-read", failures, session.Token);
         Task observedSender = Observe(sender, "media-send", failures, session.Token);
         Task observedProducer = Observe(producer, "capture-encode", failures, session.Token);
+        Task observedPointer = Observe(pointerSender, "pointer-send", failures, session.Token);
         Task observedClipboard = Observe(clipboardSender, "clipboard-send", failures, session.Token);
         var sessionClock=Stopwatch.StartNew();
         WindowsSessionSnapshot TransitionSnapshot()
@@ -692,7 +705,7 @@ internal static class VideoHostSession
         Task quicRecovery = Observe(WatchQuicRecovery(), "udp-recovery", failures, session.Token);
         Task simulatedTransition = Observe(SimulateLocalElevation(), "local-desktop-transition", failures, session.Token);
         if (lease is not null) admission!.MarkReady(lease);
-        Task first = await Task.WhenAny(observedInput, observedSender, observedProducer, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition);
+        Task first = await Task.WhenAny(observedInput, observedSender, observedProducer, observedPointer, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition);
         if (lease is not null) admission!.MarkStopping(lease);
         string worker = failures.First?.Worker ?? (first == observedInput ? "control-read" : first == observedSender ? "media-send" : "capture-encode");
         var failure = failures.First;
@@ -746,7 +759,7 @@ internal static class VideoHostSession
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
-        session.Cancel(); controlSocket.Close(); mediaSocket?.Close(); dataSocket?.Close(); clipboardSocket?.Close();audioSocket?.Close();richClipboard?.Stop(); queue.Complete();
+        session.Cancel(); controlSocket.Close(); mediaSocket?.Close(); dataSocket?.Close(); clipboardSocket?.Close();audioSocket?.Close();richClipboard?.Stop(); pointerQueue?.Complete(); queue.Complete();
         try
         {
             if (desktopEnd is not null && failure?.Error is not WindowsSessionUnavailableException)
@@ -756,7 +769,7 @@ internal static class VideoHostSession
         }
         finally
         {
-            try { await Task.WhenAll(observedInput, observedSender, observedProducer, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition); } catch (Exception) { /* Causal failure is reported above; join all workers. */ }
+            try { await Task.WhenAll(observedInput, observedSender, observedProducer, observedPointer, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition); } catch (Exception) { /* Causal failure is reported above; join all workers. */ }
             try { await fileWorker; } catch (Exception error) { HostSessionLog.Write($"file_worker_shutdown error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
             await audioWorker;
             HostSessionLog.Write($"channel_traffic control_rx={controlTraffic.ReadBytes} control_tx={controlTraffic.WrittenBytes} video_tx={Interlocked.Read(ref mediaSentBytes)} file_rx={dataTraffic?.ReadBytes ?? 0} file_tx={dataTraffic?.WrittenBytes ?? 0} clipboard_rx={clipboardTraffic?.ReadBytes ?? 0} clipboard_tx={clipboardTraffic?.WrittenBytes ?? 0} audio_tx={audioTraffic?.WrittenBytes ?? 0}");
@@ -793,11 +806,17 @@ internal static class VideoHostSession
         catch (Exception error) { if (!ct.IsCancellationRequested) failures.Record(worker, worker, 0, error); throw; }
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<VideoSettings>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<VideoSettings>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate>? pointerUpdated=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int attemptedBitrate = 0;
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
+        bool pointerSync = pointerUpdated is not null;
+        int syntheticPointerStep = 0;
+        long nextSyntheticPointerMs = 0;
+        var pointerTracker = pointerSync ? new PointerSyncTracker(() => backend == "test-pointer-sync" ? syntheticPointerStep != 9 : PointerSyncTracker.QueryGlobalCursorShowing()) : null;
+        long CurrentDisplayGeneration() => displays?.Version is > 0 ? displays.Switch.Generation : 0;
+        void EmitPointer(RemotePointerUpdate? update) { if (update is not null) pointerUpdated!(update); }
         ICaptureBackend? capture = null; H264Encoder? encoder = null;
         var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderWidth = 0, encoderHeight = 0;
         var recovery = new PipelineRecovery();
@@ -828,6 +847,7 @@ internal static class VideoHostSession
                     capture?.Dispose(); capture = null;
                     encoder?.Dispose(); encoder = null;
                     forceNextKeyFrame = true;
+                    EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
                     desktopPause.CaptureParked();
                     ct.WaitHandle.WaitOne(25);
                     continue;
@@ -844,8 +864,10 @@ internal static class VideoHostSession
                             var observed = displays!.CurrentTopology(); displays.Observe(observed, releaseInput);
                             if (displays.NeedsRefresh)
                             {
+                                pointerTracker?.Invalidate();
                                 var refreshed = displays.Refresh(observed); displaySelection = displays.Active;
                                 displayChanged(refreshed, true);
+                                if (refreshed.Unavailable) EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
                             }
                             if (displaySelection is null) { ct.WaitHandle.WaitOne(250); continue; }
                         }
@@ -867,12 +889,15 @@ internal static class VideoHostSession
                             // rejected until the Viewer actually presents the new desktop.
                             encoder?.Dispose(); encoder = null; capture?.Dispose(); capture = null;
                             forceNextKeyFrame = true; codec = preferredCodec;
+                            pointerTracker?.Invalidate();
                             displays!.Invalidate(releaseInput);
                             var renewed = displays.Refresh(displays.Switch.Snapshot.Displays);
                             displaySelection = displays.Active;
                             desktopEpoch = serviceFrame.Epoch;
                             desktopChanged!(desktopEpoch, renewed.Generation);
                             displayChanged(renewed, true);
+                            if (serviceFrame.Kind != ServiceDesktopKind.Secure)
+                                EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
                             HostSessionLog.Write($"service_desktop_transition epoch={desktopEpoch} display_generation={renewed.Generation} kind={serviceFrame.Kind}");
                             continue;
                         }
@@ -889,15 +914,21 @@ internal static class VideoHostSession
                         if(displays.NeedsRefresh)
                         {
                             stage="display-topology";encoder?.Dispose();encoder=null;capture?.Dispose();capture=null;
+                            pointerTracker?.Invalidate();
                             var refreshed=displays.Refresh(observed);displaySelection=displays.Active;forceNextKeyFrame=true;
-                            displayChanged(refreshed,true);HostSessionLog.Write($"display_topology generation={refreshed.Generation} unavailable={refreshed.Unavailable} allowed={refreshed.Allowed.Length}");
+                            displayChanged(refreshed,true);
+                            if (refreshed.Unavailable) EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
+                            HostSessionLog.Write($"display_topology generation={refreshed.Generation} unavailable={refreshed.Unavailable} allowed={refreshed.Allowed.Length}");
                         }
                     }
                     if(displays?.Switch.Pending is{} requestedDisplay)
                     {
                         stage="display-switch";encoder?.Dispose();encoder=null;capture?.Dispose();capture=null;
+                        pointerTracker?.Invalidate();
                         var changed=displays.Commit(requestedDisplay);if(changed is null)continue;displaySelection=displays.Active;forceNextKeyFrame=true;
-                        displayChanged(changed,false);HostSessionLog.Write($"display_switch generation={changed.Generation} selected={changed.Selected}");
+                        displayChanged(changed,false);
+                        EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
+                        HostSessionLog.Write($"display_switch generation={changed.Generation} selected={changed.Selected}");
                         if (serviceDesktop is not null)
                         {
                             if (serviceFrame?.Pixels is { Length: > 0 } oldPixels) System.Security.Cryptography.CryptographicOperations.ZeroMemory(oldPixels);
@@ -905,14 +936,18 @@ internal static class VideoHostSession
                             serviceSecure = serviceFrame.Kind == ServiceDesktopKind.Secure;
                         }
                     }
-                    if(displays?.Switch.Unavailable==true){ct.WaitHandle.WaitOne(250);continue;}
+                    if(displays?.Switch.Unavailable==true){EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));ct.WaitHandle.WaitOne(250);continue;}
                     if(displays is not null&&!displays.Switch.Configured){ct.WaitHandle.WaitOne(50);continue;}
                     if(video?.Pending is{} desired&&desired!=activeVideo)
                     {stage="video-settings-apply";encoder?.Dispose();encoder=null;activeVideo=desired;forceNextKeyFrame=true;videoKeyAttempts=0;}
                     int desiredBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
                     int effectiveFps = QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, desiredBitrate);
                     if (serviceSecure) effectiveFps = Math.Min(effectiveFps, 30);
-                    if (!pacedServiceSecure) { if(ct.WaitHandle.WaitOne(pacer.Delay(effectiveFps)))break;pacer.Started(); }
+                    if (!pacedServiceSecure)
+                    {
+                        var delay = pacer.Delay(effectiveFps);
+                        if (delay > TimeSpan.Zero && ct.WaitHandle.WaitOne(delay)) break;
+                    }
                     stage="capture-init";
                     if(backend=="test-topology-init-race"&&sequence>=4&&!injectedTopologyRace&&displays?.Switch.Ready==true){injectedTopologyRace=true;throw new ExternalException("Injected output disappeared during initialization",unchecked((int)0x887A0002));}
                     stage = "capture-init"; capture ??= synthetic || serviceSecure ? null : CreateCapture(backend,displaySelection);
@@ -930,8 +965,15 @@ internal static class VideoHostSession
                     if (oversizedTest) { testWidth = 2560; testHeight = 1440; }
                     bool forceRequested=requestedKeyFrame();bool refresh=forceRequested||forceNextKeyFrame||video?.Pending is not null||queue.Dropped!=previousDrops;
                     bool isStaticSettle = false;
+                    if (backend == "test-pointer-sync" && clock.ElapsedMilliseconds >= nextSyntheticPointerMs && syntheticPointerStep < SyntheticPointerStepCount && (sequence > 0 || syntheticPointerStep == 0))
+                    {
+                        syntheticPointerStep++;
+                        nextSyntheticPointerMs = clock.ElapsedMilliseconds + 35;
+                        var syntheticPointer = SyntheticPointerMetadata(syntheticPointerStep);
+                        EmitPointer(pointerTracker?.Observe(syntheticPointer, CurrentDisplayGeneration(), isDxgi: true));
+                    }
                     var frame = serviceSecure ? new CapturedFrame(serviceFrame!.Width,serviceFrame.Height,serviceFrame.Pixels,
-                        new(Stopwatch.GetTimestamp(),1,[],[],serviceFrame.PointerX-displaySelection!.Bounds.X,serviceFrame.PointerY-displaySelection.Bounds.Y,false,0,0,0,0,0,0,[])) : synthetic ? backend is ("test-video-settings-static" or "test-desktop-pause")&&sequence>0?(refresh?staticFrame:null):new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)), new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, [])) : CaptureFrameRefresh.Read(capture!,refresh);
+                        new(Stopwatch.GetTimestamp(),1,[],[],serviceFrame.PointerX-displaySelection!.Bounds.X,serviceFrame.PointerY-displaySelection.Bounds.Y,false,CaptureMetadata.HostManagedPointer,0,0,0,0,0,[])) : synthetic ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&sequence>0?(refresh?staticFrame:null):new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)), backend == "test-pointer-sync" ? SyntheticPointerMetadata(1) : new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, [])) : CaptureFrameRefresh.Read(capture!,refresh);
                     if (frame is null && !synthetic && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 && codec == MediaCodec.H264 && encoder is not null && capture?.CachedFrame() is { } settleFrame)
                     {
                         frame = settleFrame;
@@ -939,7 +981,7 @@ internal static class VideoHostSession
                         isStaticSettle = true;
                     }
                     if (oversizedTest && frame?.Bgra is { } pixels) new Random(1).NextBytes(pixels);
-                    if(backend is ("test-video-settings-static" or "test-desktop-pause")&&frame is not null)staticFrame=frame;
+                    if(backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&frame is not null)staticFrame=frame;
                     double captureMs = serviceSecure ? serviceCaptureMs : Stopwatch.GetElapsedTime(captureStarted).TotalMilliseconds;
                     if (frame is null)
                     {
@@ -948,6 +990,8 @@ internal static class VideoHostSession
                         if (synthetic || capture is GdiCaptureBackend) ct.WaitHandle.WaitOne(10);
                         continue;
                     }
+                    if (!synthetic && !isStaticSettle)
+                        EmitPointer(pointerTracker?.Observe(frame.Metadata, CurrentDisplayGeneration(), capture is DxgiCaptureBackend));
                     bool hasDesktopChange = !synthetic && !serviceSecure && !isStaticSettle && capture is not null;
                     if (capture is DxgiCaptureBackend && !isStaticSettle)
                     {
@@ -986,7 +1030,10 @@ internal static class VideoHostSession
                                 break;
                             }
                         }
+                        if (pointerSync && changeKind == CaptureChangeKind.PointerOnly && !refresh && sequence > 0 && pendingStaticSettleFrames == 0)
+                            continue;
                     }
+                    if (!pacedServiceSecure) pacer.Started();
                     if (capture is DxgiCaptureBackend dxgi && clock.ElapsedMilliseconds >= colorPoll)
                     {
                         colorPoll = clock.ElapsedMilliseconds + 1000; string status = dxgi.ColorStatus;
@@ -1054,7 +1101,8 @@ internal static class VideoHostSession
                     }
                     encodeMetrics.Frame(encoded.Data.Length);
                     stage = "frame-metadata";
-                    byte[] wireMetadata = pointerEncoder?.Encode(frame.Metadata) ?? CaptureMetadataCodec.Encode(frame.Metadata);
+                    var frameMetadata = pointerSync ? PointerSyncTracker.StripMetadata(frame.Metadata) : frame.Metadata;
+                    byte[] wireMetadata = pointerEncoder?.Encode(frameMetadata) ?? CaptureMetadataCodec.Encode(frameMetadata);
                     if (capture is DxgiCaptureBackend)
                         dxgiWirePointerBytes += BinaryPrimitives.ReadInt32LittleEndian(wireMetadata.AsSpan(12));
                     var packet = new MediaFrame(codec, ++sequence, encoded.Timestamp, frame.Width, frame.Height, encoded.KeyFrame, encoder?.Hardware == true,
@@ -1067,6 +1115,7 @@ internal static class VideoHostSession
                     error.Reason is "input-desktop-unavailable" or "input-desktop-unsupported" && !ct.IsCancellationRequested)
                 {
                     capture?.Dispose(); capture = null; encoder?.Dispose(); encoder = null;
+                    EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
                     forceNextKeyFrame = true; ct.WaitHandle.WaitOne(25);
                 }
                 catch(DisplayTopologyChangedException changed)when(displays?.TopologyEnabled==true&&!ct.IsCancellationRequested)
@@ -1076,7 +1125,9 @@ internal static class VideoHostSession
                     if(!recovery.TryBegin(stage,sequence,error))throw;
                     HostSessionLog.Write($"topology_capture_retry attempt={recovery.Attempts} hresult=0x{error.HResult:X8}");
                     displays.Invalidate(releaseInput);var oldEncoder=encoder;encoder=null;var oldCapture=capture;capture=null;
-                    try{oldEncoder?.Dispose();}finally{oldCapture?.Dispose();}forceNextKeyFrame=true;if(ct.WaitHandle.WaitOne(250))break;
+                    try{oldEncoder?.Dispose();}finally{oldCapture?.Dispose();}
+                    EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
+                    forceNextKeyFrame=true;if(ct.WaitHandle.WaitOne(250))break;
                 }
                 catch (ExternalException e) when ((PipelineRecovery.IsDeviceLoss(e) || (WindowsDesktopSwitch.IsLocalSystemProcess && e.HResult == unchecked((int)0x80070005))) && !ct.IsCancellationRequested)
                 {
@@ -1088,6 +1139,7 @@ internal static class VideoHostSession
                     var oldCapture = capture; capture = null;
                     try { oldEncoder?.Dispose(); }
                     finally { oldCapture?.Dispose(); }
+                    EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
                     forceNextKeyFrame = true;
                     if (ct.WaitHandle.WaitOne(250)) break;
                 }
@@ -1144,5 +1196,64 @@ internal static class VideoHostSession
         { Console.WriteLine($"DXGI unsupported: {e.Message}; using GDI compatibility fallback"); return new GdiCaptureBackend(selection); }
         catch (Exception e) when (backend == "auto" && e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
         { Console.WriteLine($"DXGI native module unavailable: {e.Message}; using GDI compatibility fallback"); return new GdiCaptureBackend(selection); }
+    }
+
+    const int SyntheticPointerStepCount = 11;
+    static CaptureMetadata SyntheticPointerMetadata(int step)
+    {
+        static byte[] ColorShape(byte seed, bool transparent = false)
+        {
+            byte[] pixels = new byte[16 * 16 * 4];
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++)
+                {
+                    int at = (y * 16 + x) * 4;
+                    pixels[at] = (byte)(seed + x * 7);
+                    pixels[at + 1] = (byte)(seed + y * 9);
+                    pixels[at + 2] = (byte)(seed + (x + y) * 5);
+                    pixels[at + 3] = transparent ? (byte)0 : (x < 10 && y < 12 ? (byte)(x == 9 ? 128 : 255) : (byte)0);
+                }
+            return pixels;
+        }
+        static byte[] MonochromeIbeam()
+        {
+            byte[] mask = new byte[2 * 32];
+            for (int y = 0; y < 16; y++)
+            {
+                mask[y * 2] = 0xFF;
+                mask[y * 2 + 1] = 0xFF;
+            }
+            for (int y = 2; y < 14; y++)
+                mask[(16 + y) * 2 + 1] |= 0x80; // AND=1, XOR=1 reverse-video stem at x=8
+            return mask;
+        }
+        static byte[] MaskedShape()
+        {
+            byte[] pixels = new byte[16 * 16 * 4];
+            for (int i = 0; i < 16 * 16; i++)
+            {
+                int at = i * 4, x = i % 16, y = i / 16;
+                if (x == 8 || y == 8) { pixels[at] = pixels[at + 1] = pixels[at + 2] = 255; pixels[at + 3] = 255; }
+                else if (x is 7 or 9 && y == 8) { pixels[at] = 20; pixels[at + 1] = 40; pixels[at + 2] = 220; pixels[at + 3] = 0; }
+                else { pixels[at] = pixels[at + 1] = pixels[at + 2] = 0; pixels[at + 3] = 255; }
+            }
+            return pixels;
+        }
+
+        byte[] arrow = ColorShape(10);
+        return step switch
+        {
+            1 => new(1, 0, [], [], 20, 30, true, 2, 16, 16, 64, 0, 0, arrow),
+            2 => new(1, 0, [], [], 240, 180, true, 2, 16, 16, 64, 0, 0, arrow), // Position-only move: must not re-send
+            3 => new(1, 0, [], [], 40, 50, true, 2, 16, 16, 64, 5, 0, ColorShape(35)), // Hand
+            4 => new(1, 0, [], [], 60, 70, true, 1, 16, 32, 2, 8, 8, MonochromeIbeam()), // Monochrome I-Beam
+            5 => new(1, 0, [], [], 80, 90, true, 4, 16, 16, 64, 8, 8, MaskedShape()), // Masked color
+            6 => new(1, 0, [], [], 90, 95, true, 2, 16, 16, 64, 8, 7, ColorShape(60)), // Resize
+            7 => new(1, 0, [], [], 95, 95, true, 2, 16, 16, 64, 8, 8, ColorShape(85)), // Move
+            8 => new(1, 0, [], [], 100, 100, true, 2, 16, 16, 64, 7, 7, ColorShape(110)), // Forbidden / No
+            9 => new(1, 0, [], [], 100, 100, false, 2, 16, 16, 64, 7, 7, ColorShape(110)), // Explicitly hidden
+            10 => new(1, 0, [], [], 110, 110, true, 2, 16, 16, 64, 3, 4, ColorShape(140, transparent: true)), // All-zero alpha
+            _ => new(1, 0, [], [], 120, 120, true, 2, 512, 512, 2048, 0, 0, new byte[512 * 512 * 4]) // Oversized -> Default fallback
+        };
     }
 }
