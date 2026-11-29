@@ -1,26 +1,37 @@
-namespace RelaxDesk.Windows;
+﻿namespace RelaxDesk.Windows;
 
-public sealed class DiagnosticLogSetting(string path)
+public sealed class DiagnosticLogSetting(string path, bool defaultEnabled = false)
 {
-    public static DiagnosticLogSetting Host { get; } = ForRole("host");
-    public static DiagnosticLogSetting Viewer { get; } = ForRole("viewer");
+    public static DiagnosticLogSetting Host { get; } = ForRole("host", true);
+    public static DiagnosticLogSetting Viewer { get; } = ForRole("viewer", false);
 
-    static DiagnosticLogSetting ForRole(string role) => new(Path.Combine(
+    static DiagnosticLogSetting ForRole(string role, bool defaultEnabled) => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "RelaxDesk", "preferences", role + "-diagnostic-logging"));
+        "RelaxDesk", "preferences", role + "-diagnostic-logging"), defaultEnabled);
 
-    public bool Enabled => File.Exists(path);
+    string DisabledPath => path + ".off";
+
+    // The Host logs by default so field failures are diagnosable; an explicit
+    // "off" marker is the only way to disable it.
+    public bool Enabled => File.Exists(path) || defaultEnabled && !File.Exists(DisabledPath);
 
     public void SetEnabled(bool enabled)
     {
+        string directory = Path.GetDirectoryName(path)!;
         if (enabled)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using var marker = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write);
+            Directory.CreateDirectory(directory);
+            using (new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write)) { }
+            if (File.Exists(DisabledPath)) File.Delete(DisabledPath);
         }
         else
         {
-            if (Directory.Exists(Path.GetDirectoryName(path))) File.Delete(path);
+            if (File.Exists(path)) File.Delete(path);
+            if (defaultEnabled)
+            {
+                Directory.CreateDirectory(directory);
+                using (new FileStream(DisabledPath, FileMode.OpenOrCreate, FileAccess.Write)) { }
+            }
         }
     }
 }

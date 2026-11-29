@@ -104,6 +104,25 @@ public sealed class SessionAgentClient:IAsyncDisposable
         finally { pipe.Dispose(); }
     }
 
+    /// <summary>Asks the broker to disconnect this session's current RDP client.</summary>
+    public static async Task<bool> TakeoverSession(uint session, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, deadline.Token);
+        try
+        {
+            LocalAgentPipe.AuthenticateServer(pipe);
+            string nonce = Guid.NewGuid().ToString("N");
+            await SessionAgentProtocol.Write(pipe, new("rdp-takeover", nonce, session), deadline.Token);
+            var response = await SessionAgentProtocol.Read(pipe, deadline.Token);
+            if (response == new SessionAgentPacket("rdp-takeover-ok-v1", nonce, session)) return true;
+            if (response == new SessionAgentPacket("rdp-takeover-denied-v1", nonce, session)) return false;
+            throw new IOException("Broker rejected RDP takeover request");
+        }
+        finally { pipe.Dispose(); }
+    }
+
     public static Task<SessionAgentClient> Connect(CancellationToken ct)=>ConnectInternal(LocalAgentPipe.Name,null,ct);
     public static Task<SessionAgentClient> ConnectTest(string name,int expectedPid,CancellationToken ct)
     {

@@ -31,6 +31,10 @@ public static class WindowsSessionTable
     static extern bool QuerySession(nint server, uint session, int infoClass, out nint value, out uint bytes);
     [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(nint value);
     [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(uint session, out nint token);
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSDisconnectSession(nint server, uint session, bool wait);
+
+    /// <summary>Disconnects the session's current RDP client (the account keeps running).</summary>
+    public static bool DisconnectSession(uint session) => WTSDisconnectSession(0, session, false);
     [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(nint handle);
 

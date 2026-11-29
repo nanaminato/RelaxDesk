@@ -34,6 +34,7 @@ internal static class SessionRdpAttach
     internal static Func<WindowsSessionSnapshot> ReadSession { get; set; } = WindowsSessionAccess.Read;
     internal static Func<bool> PolicyEnabled { get; set; } = MachinePolicyEnabled;
     internal static Func<uint, CancellationToken, Task<bool>> Authorize { get; set; } = SessionAgentClient.AuthorizeRdpAttach;
+    internal static Func<uint, CancellationToken, Task<bool>> Takeover { get; set; } = SessionAgentClient.TakeoverSession;
     internal static Func<int?> ReadRdpPort { get; set; } = WindowsSessionTable.ReadRdpListenerPort;
     internal static Func<string?> ResolveClient { get; set; } = ResolveHostClient;
     internal static Func<uint, int, string, CancellationToken, Task<Attachment?>> StartClient { get; set; } = StartProductionClient;
@@ -166,12 +167,26 @@ internal static class SessionRdpAttach
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
 
+    static long disconnectedSince;
+
     /// <summary>Attaches the current session when it is disconnected. Idempotent.</summary>
     internal static async Task<bool> EnsureAsync(CancellationToken ct)
     {
         var snapshot = ReadSession();
-        if (snapshot.Denial is null) return true;
-        if (snapshot.Denial != "session-not-active") return false;
+        if (snapshot.Denial is null)
+        {
+            Interlocked.Exchange(ref disconnectedSince, 0);
+            return true;
+        }
+        // A locked, still-connected session (an external mstsc sitting at the
+        // logon screen) can only be served after an authorized takeover. The
+        // broker disconnects that client; the ordinary attach path then runs.
+        bool takeover = snapshot.Denial == "session-locked" && Enabled();
+        if (snapshot.Denial != "session-not-active" && !takeover)
+        {
+            Interlocked.Exchange(ref disconnectedSince, 0);
+            return false;
+        }
         if (Volatile.Read(ref suppressed) != 0)
         {
             RecordState("session_attach_suppressed");
@@ -186,6 +201,40 @@ internal static class SessionRdpAttach
         {
             RecordState($"session_attach_refused session={snapshot.SessionId} console={snapshot.ConsoleSessionId}");
             return false;
+        }
+        if (takeover)
+        {
+            try
+            {
+                if (!await Takeover(session, ct))
+                {
+                    RecordState("session_attach_takeover_denied");
+                    return false;
+                }
+                RecordState($"session_attach_takeover_ok session={session}");
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                Record("session_attach_takeover_failed type=" + error.GetType().Name);
+                return false;
+            }
+            var wait = Stopwatch.StartNew();
+            while (wait.Elapsed < TimeSpan.FromSeconds(10) && ReadSession().Denial != "session-not-active")
+                await Task.Delay(250, ct);
+            Interlocked.Exchange(ref disconnectedSince, 0);
+        }
+        else
+        {
+            // Do not race a user's mstsc reconnect: require the session to stay
+            // disconnected for a short interval before taking it over.
+            long now = Environment.TickCount64;
+            long since = Interlocked.Read(ref disconnectedSince);
+            if (since == 0)
+            {
+                Interlocked.Exchange(ref disconnectedSince, now);
+                return false;
+            }
+            if (now - since < 2500) return false;
         }
         bool authorized;
         try { authorized = await Authorize(session, ct); }

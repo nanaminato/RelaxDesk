@@ -96,6 +96,21 @@ public sealed class SessionBrokerServer
             SessionAgentPacket registration;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct))
             {deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);registration=await SessionAgentProtocol.Read(pipe,deadline.Token);}
+            if (registration.Kind == "rdp-takeover")
+            {
+                if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
+                    throw new System.Security.SecurityException("RDP takeover requires the installed LocalSystem broker");
+                using var requester = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: true);
+                requester.EnsureSession(allowDisconnected: true);
+                bool allowed = registration.Sequence == requester.Identity.SessionId &&
+                    requester.Identity.SessionId != InteractiveSessionLauncher.ReadConsoleSessionId() &&
+                    ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(requester.Identity.User);
+                bool disconnected = allowed && WindowsSessionTable.DisconnectSession(requester.Identity.SessionId);
+                diagnostic($"rdp_takeover session={requester.Identity.SessionId} allowed={allowed} disconnected={disconnected}");
+                await Write(new(allowed && disconnected ? "rdp-takeover-ok-v1" : "rdp-takeover-denied-v1",
+                    registration.Nonce, registration.Sequence), ct);
+                return;
+            }
             bool lockedConsole = registration == new SessionAgentPacket("locked-console-prove", registration.Nonce);
             if (registration.Kind == "rdp-attach-authorize")
             {
