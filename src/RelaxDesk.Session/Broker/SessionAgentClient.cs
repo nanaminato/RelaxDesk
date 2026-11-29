@@ -22,8 +22,30 @@ public sealed class SessionAgentClient:IAsyncDisposable
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
         var token = deadline.Token;
         using var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, token);
+        await ProveLockedConsoleDevice(pipe, Guid.NewGuid().ToString("N"), deviceKey, tlsFingerprint, prove, token);
+    }
+
+    public static async Task<SessionAgentClient> ConnectLockedConsoleInput(Guid grant, string deviceKey, string tlsFingerprint,
+        Func<byte[], CancellationToken, Task<byte[]>> prove, Func<string> selectDisplay, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(16));
+        var token = deadline.Token;
+        var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, token);
+        try
+        {
+            string nonce = grant.ToString("N");
+            await ProveLockedConsoleDevice(pipe, nonce, deviceKey, tlsFingerprint, prove, token);
+            return await RequestInput(pipe, nonce, selectDisplay(), token);
+        }
+        catch { pipe.Dispose(); throw; }
+    }
+
+    static async Task ProveLockedConsoleDevice(NamedPipeClientStream pipe, string registrationNonce, string deviceKey,
+        string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken token)
+    {
         LocalAgentPipe.AuthenticateServer(pipe);
-        await SessionAgentProtocol.Write(pipe, new("locked-console-prove", Guid.NewGuid().ToString("N")), token);
+        await SessionAgentProtocol.Write(pipe, new("locked-console-prove", registrationNonce), token);
         await Wire.Write(pipe, new("locked-console-profile-v1", Text: tlsFingerprint, DeviceKey: deviceKey), token);
         var challenge = await Wire.Read(pipe, token, 2048);
         if (challenge.Data is not { Length: 32 } nonce || challenge != new Packet(FullControlProtocol.LockedConsoleChallenge, Data: nonce))
@@ -44,14 +66,18 @@ public sealed class SessionAgentClient:IAsyncDisposable
             LocalAgentPipe.AuthenticateServer(pipe);
             string nonce = request.Grant.ToString("N");
             await SessionAgentProtocol.Write(pipe, new("input-register", nonce), deadline.Token);
-            await Wire.Write(pipe, new("service-input-display-v1", Text: request.Display), deadline.Token);
-            var response = await SessionAgentProtocol.Read(pipe, deadline.Token);
-            if (!SessionAgentProtocol.Identifier(response.Lease) || response.Sequence is <= 0 or > int.MaxValue ||
-                response != new SessionAgentPacket("input-started", nonce, response.Sequence, response.Lease))
-                throw new IOException("Service input launch rejected; update/repair the system service.");
-            return new(pipe, nonce, response.Lease!) { InputWorkerPid = (int)response.Sequence };
+            return await RequestInput(pipe, nonce, request.Display, deadline.Token);
         }
         catch { pipe.Dispose(); throw; }
+    }
+    static async Task<SessionAgentClient> RequestInput(NamedPipeClientStream pipe, string nonce, string display, CancellationToken ct)
+    {
+        await Wire.Write(pipe, new("service-input-display-v1", Text: display), ct);
+        var response = await SessionAgentProtocol.Read(pipe, ct);
+        if (!SessionAgentProtocol.Identifier(response.Lease) || response.Sequence is <= 0 or > int.MaxValue ||
+            response != new SessionAgentPacket("input-started", nonce, response.Sequence, response.Lease))
+            throw new IOException("Service input launch rejected; update/repair the system service.");
+        return new(pipe, nonce, response.Lease!) { InputWorkerPid = (int)response.Sequence };
     }
     public static Task<SessionAgentClient> Connect(CancellationToken ct)=>ConnectInternal(LocalAgentPipe.Name,null,ct);
     public static Task<SessionAgentClient> ConnectTest(string name,int expectedPid,CancellationToken ct)

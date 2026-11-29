@@ -30,6 +30,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
 
     public Task Completion => heartbeat;
     public ServiceDesktopConnection? Desktop { get; internal set; }
+    public bool LockedConsole { get; internal set; }
     internal void FailDesktop() => Close();
 
     public static async Task<AdminInputConnection> Accept(NamedPipeServerStream server, Guid grant,

@@ -96,17 +96,16 @@ public sealed class SessionBrokerServer
             SessionAgentPacket registration;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct))
             {deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);registration=await SessionAgentProtocol.Read(pipe,deadline.Token);}
-            if (registration.Kind == "locked-console-prove")
+            bool lockedConsole = registration == new SessionAgentPacket("locked-console-prove", registration.Nonce);
+            if (lockedConsole && (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem()))
+                throw new System.Security.SecurityException("Locked console proof requires the installed LocalSystem broker");
+            using var peer=LocalAgentPipe.AuthenticateClient(pipe,approvedUser,allowDisconnected:lockedConsole);
+            System.Action? checkLockedConsole = null;
+            if (lockedConsole)
             {
-                if (registration != new SessionAgentPacket("locked-console-prove", registration.Nonce) ||
-                    name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
-                    throw new System.Security.SecurityException("Locked console proof requires the installed LocalSystem broker");
-                using var requester = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: true);
-                await VerifyLockedConsoleDevice(pipe, requester, ct);
-                return;
+                checkLockedConsole = await VerifyLockedConsoleDevice(pipe, peer, ct);
             }
-            using var peer=LocalAgentPipe.AuthenticateClient(pipe,approvedUser);
-            inputLease = registration == new SessionAgentPacket("input-register", registration.Nonce);
+            inputLease = lockedConsole || registration == new SessionAgentPacket("input-register", registration.Nonce);
             if (inputLease)
             {
                 if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
@@ -122,8 +121,10 @@ public sealed class SessionBrokerServer
                 string executable = ServiceDeploymentTrust.ResolveElevatedInput(approvedUser);
                 var request = new AdminInputLaunchRequest(Guid.ParseExact(registration.Nonce, "N"), peer.Identity.ProcessId, approvedUser, display.Text!);
                 peer.EnsureActive();
+                checkLockedConsole?.Invoke();
                 uint pid = InteractiveSessionLauncher.LaunchInConsoleSession(executable,
-                    "--service-input " + string.Join(" ", request.Arguments().Select(QuoteArgument)), peer.Identity.SessionId);
+                    (lockedConsole ? "--locked-console-input " : "--service-input ") +
+                    string.Join(" ", request.Arguments().Select(QuoteArgument)), peer.Identity.SessionId);
                 inputWorker = System.Diagnostics.Process.GetProcessById(checked((int)pid));
                 await Write(new("input-started", lease.Nonce, pid, lease.Id), ct);
                 diagnostic($"service_input_started session={peer.Identity.SessionId} coordinator_pid={peer.Identity.ProcessId} worker_pid={pid}");
@@ -139,7 +140,7 @@ public sealed class SessionBrokerServer
                 var reading=SessionAgentProtocol.Read(pipe,deadline.Token);
                 if(await Task.WhenAny(reading,lease.Revoked)==lease.Revoked)
                 {await deadline.CancelAsync();try{await reading;}catch(OperationCanceledException){}break;}
-                var packet=await reading;peer.EnsureActive();await Write(lease.Accept(packet),ct);
+                var packet=await reading;peer.EnsureActive();checkLockedConsole?.Invoke();await Write(lease.Accept(packet),ct);
             }
         }
         catch(Exception error){diagnostic($"agent_ended session={lease?.Identity.SessionId} input_lease={inputLease} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");}
@@ -171,7 +172,7 @@ public sealed class SessionBrokerServer
         {using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(2));await SessionAgentProtocol.Write(pipe,packet,deadline.Token);}
     }
 
-    async Task VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct)
+    async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
@@ -208,6 +209,13 @@ public sealed class SessionBrokerServer
             }
         }
         diagnostic($"locked_console_session_recovered session={requester.Identity.SessionId}");
+        void CheckLease()
+        {
+            if (InteractiveSessionLauncher.ActiveConsoleSessionId() != requester.Identity.SessionId || !Trusted(fingerprint))
+                throw new System.Security.SecurityException("Locked console lease was revoked or lost its console");
+        }
+        CheckLease();
         await Wire.Write(pipe, new("locked-console-device-verified-v1"), token);
+        return CheckLease;
     }
 }

@@ -9,11 +9,19 @@ public sealed class AdminInputDeploymentException(Exception cause) : IOException
 
 public static class AdminInputLauncher
 {
-    public static async Task<AdminInputConnection> StartService(Guid grant, string display, CancellationToken cancellation)
+    public static Task<AdminInputConnection> StartService(Guid grant, string display, CancellationToken cancellation)
+        => StartService(grant, () => display, null, cancellation);
+
+    public static Task<AdminInputConnection> StartLockedConsole(Guid grant, Func<string> selectDisplay,
+        string deviceKey, string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, CancellationToken cancellation)
+        => StartService(grant, selectDisplay, (choose, token) => SessionAgentClient.ConnectLockedConsoleInput(
+            grant, deviceKey, tlsFingerprint, prove, choose, token), cancellation);
+
+    static async Task<AdminInputConnection> StartService(Guid grant, Func<string> selectDisplay,
+        Func<Func<string>, CancellationToken, Task<SessionAgentClient>>? connectLockedConsole, CancellationToken cancellation)
     {
         using var ownerIdentity = WindowsIdentity.GetCurrent();
         string owner = ownerIdentity.User?.Value ?? throw new IOException("Interactive owner SID unavailable");
-        var request = new AdminInputLaunchRequest(grant, Environment.ProcessId, owner, display);
         string executable = ServiceDeploymentTrust.ResolveElevatedInput(owner);
         var server = LocalAgentPipe.CreateAdminServer(grant, owner);
         System.IO.Pipes.NamedPipeServerStream? desktopServer = null;
@@ -24,11 +32,16 @@ public static class AdminInputLauncher
             desktopServer = LocalAgentPipe.CreateDesktopServer(grant, owner);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(TimeSpan.FromSeconds(20));
-            lease = await SessionAgentClient.ConnectInput(request, deadline.Token);
+            string? display = null;
+            string ChooseDisplay() => display ??= selectDisplay();
+            lease = connectLockedConsole is null
+                ? await SessionAgentClient.ConnectInput(new(grant, Environment.ProcessId, owner, ChooseDisplay()), deadline.Token)
+                : await connectLockedConsole(ChooseDisplay, deadline.Token);
             input = await AdminInputConnection.Accept(server, grant, lease.InputWorkerPid, deadline.Token,
                 executable, systemWorker: true);
             input.Desktop = await ServiceDesktopConnection.Accept(desktopServer, grant, lease.InputWorkerPid!.Value,
-                executable, display, input.FailDesktop, deadline.Token);
+                executable, ChooseDisplay(), input.FailDesktop, deadline.Token);
+            input.LockedConsole = connectLockedConsole is not null;
             input.BindServiceLease(lease);
             lease = null;
             return input;
