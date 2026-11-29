@@ -65,6 +65,9 @@ internal static class SessionRdpAttach
     static string LogPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "rdp-attach.log");
 
+    static string YieldPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "rdp-yield.json");
+
     static bool MachinePolicyEnabled()
     {
         try
@@ -130,6 +133,12 @@ internal static class SessionRdpAttach
         // An external mstsc took the session over; yield instead of fighting.
         if (!held.Alive)
         {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(YieldPath)!);
+                File.WriteAllText(YieldPath, DateTimeOffset.UtcNow.ToString("O"));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             Release("session_attach_yielded");
             return;
         }

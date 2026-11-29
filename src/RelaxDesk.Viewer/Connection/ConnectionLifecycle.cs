@@ -95,6 +95,7 @@ public sealed partial class ViewerWindow
                         HostAdmissionException { Reason: "admission-rate-limited-v5" } => Strings.Get("Admission.RateLimited"),
                         HostAdmissionException { Reason: "admission-stale-v5" } => Strings.Get("Admission.Stale"),
                         HostAdmissionException { Reason: "admission-desktop-unavailable-v5" } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
+                        HostAdmissionException { Reason: "admission-rdp-taken-over-v1" } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
                         HostAdmissionException { Reason: FullControlProtocol.LockedConsoleUnsupported } => Strings.Get("Host.ConsoleAttachUnsupported"),
                         HostAdmissionException { Reason: FullControlProtocol.LockedConsoleOccupied } => Strings.Get("Host.ConsoleOccupied"),
                         HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Admission.Cancelled"),

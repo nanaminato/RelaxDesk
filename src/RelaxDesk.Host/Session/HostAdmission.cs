@@ -232,6 +232,15 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     WindowsSessionTable.ReadClientAddress(ownedSession) is { Length: > 0 } external &&
                     external != "127.0.0.1")
                 {
+                    if (RecentlyYieldedToExternalRdp())
+                    {
+                        // The shell just yielded to this mstsc. Do not take the
+                        // session back; end the request without an automatic
+                        // reconnect loop.
+                        HostSessionLog.Write($"rdp_takeover_yielded session={ownedSession} client={external}");
+                        await Status(tls, "admission-rdp-taken-over-v1", lifetime.Token);
+                        return;
+                    }
                     HostSessionLog.Write($"rdp_takeover_admission session={ownedSession} client={external}");
                     try
                     {
@@ -424,6 +433,19 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             HostSessionLog.Write($"locked_console_device_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}");
             return null;
         }
+    }
+
+    static bool RecentlyYieldedToExternalRdp()
+    {
+        try
+        {
+            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "RelaxDesk", "rdp-yield.json");
+            if (!File.Exists(path)) return false;
+            return DateTimeOffset.TryParse(File.ReadAllText(path).Trim(), out var at) &&
+                DateTimeOffset.UtcNow - at < TimeSpan.FromMinutes(2);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
     async Task<bool> Known(string device)
