@@ -916,7 +916,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                         : "";
                 }
                 hudText.Text = activeSession.VideoSettingsStatus + "\n" + activeSession.Telemetry.FormatHud() +
-                    $"\nPointer {viewport.CursorNormalizedX},{viewport.CursorNormalizedY}" + trafficHudLine;
+                    $"\n{AndroidStrings.Get("pointer_hud")} {viewport.CursorNormalizedX},{viewport.CursorNormalizedY}" + trafficHudLine;
             }
             ScheduleHudTick(activeSession, !sampleTraffic);
         }, 500);

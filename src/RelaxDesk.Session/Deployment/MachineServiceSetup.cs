@@ -159,11 +159,11 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
     static void EnsureInstallable(ServiceInstallState? state, ServiceRegistration? registration)
     {
         if (registration?.PendingDelete == true)
-            throw new IOException("Windows 服务仍在等待删除。关闭服务管理窗口，再到「服务设置」执行卸载。");
+            throw new IOException("The Windows service is still pending deletion. Close the Services window, then uninstall the service from Service settings.");
         if (state?.PendingDelete != true) return;
         throw new IOException(registration is null
-            ? "Windows 服务已删除，但上一次卸载留下了部署记录。请到「服务设置」执行「卸载服务（管理员）」完成清理，再启用服务。"
-            : "上一次服务卸载尚未完成。请到「服务设置」再次卸载，再启用服务。");
+            ? "The Windows service was deleted, but the previous uninstall left deployment records behind. Uninstall the service (administrator) from Service settings to finish cleanup, then enable the service again."
+            : "The previous service uninstall has not finished. Uninstall the service again from Service settings, then enable the service again.");
     }
     internal Task<ServiceSetupResult> Uninstall(string owner,bool whatIf,CancellationToken ct)=>
         Task.Run(()=>UninstallCore(owner,whatIf,ct),ct);

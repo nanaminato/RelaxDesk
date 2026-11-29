@@ -4,12 +4,11 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
-packs = {
-    path.stem: json.loads(path.read_text(encoding="utf-8"))["strings"]
-    for path in (root / "src/RelaxDesk.Core/Localization/Locales").glob("*.json")
-}
+languages = {"en", "zh-CN", "ja", "fr", "es"}
+desktop_locales = root / "src/RelaxDesk.Core/Localization/Locales"
+packs = {path.stem: json.loads(path.read_text(encoding="utf-8"))["strings"] for path in desktop_locales.glob("*.json")}
 keys = set(packs["en"])
-assert set(packs) == {"en", "zh-CN", "ja", "fr", "es"}
+assert set(packs) == languages
 for code, entries in packs.items():
     assert set(entries) == keys, f"Resource keys differ: {code}"
     for key, text in entries.items():
@@ -17,27 +16,118 @@ for code, entries in packs.items():
         slots = lambda value: sorted(re.findall(r"(?<!\{)\{\d+(?:,[^:}]+)?(?::[^}]+)?\}", value))
         assert slots(text) == slots(packs["en"][key]), (code, key, "format placeholders")
 
-areas = ["RelaxDesk.Viewer", "RelaxDesk.HostShell", "RelaxDesk.Windows", "RelaxDesk.Core", "RelaxDesk.Service", "RelaxDesk.ElevatedInput", "SharedUI"]
+# UI source trees that must never embed CJK copy. Benchmark sample text and
+# verification fixtures are deliberate content, not product copy.
+areas = [
+    "RelaxDesk.Viewer", "RelaxDesk.HostShell", "RelaxDesk.Windows", "RelaxDesk.Core",
+    "RelaxDesk.Service", "RelaxDesk.ElevatedInput", "SharedUI", "RelaxDesk.Host",
+    "RelaxDesk.Session",
+]
 files = 0
 for area in areas:
     for path in (root / "src" / area).rglob("*"):
-        if path.suffix not in {".cs", ".xaml"} or "obj" in path.parts or "Verification" in path.parts:
+        if path.suffix not in {".cs", ".xaml"} or any(part in path.parts for part in ("obj", "bin", "Verification", "Localization")):
             continue
-        if "Localization" in path.parts:
+        if path.name == "OfficeTextQuality.cs":
             continue
         source = path.read_text(encoding="utf-8-sig")
         files += 1
         for number, line in enumerate(source.splitlines(), 1):
-            if not re.search(r"[\u4e00-\u9fff]", line):
-                continue
-            # Fixed multilingual sample content is a codec benchmark input, not UI copy.
-            if path.name == "OfficeTextQuality.cs" and "editor_0123456789" in line:
-                continue
-            raise AssertionError(f"Unlocalized CJK text: {path.relative_to(root)}:{number}")
-        references = re.findall(r'\{ui:Loc ([\w.-]+)\}|Strings\.(?:Get|Format)\("([\w.-]+)"', source)
+            if re.search(r"[\u4e00-\u9fff]", line):
+                raise AssertionError(f"Unlocalized CJK text: {path.relative_to(root)}:{number}")
+        references = re.findall(r'\{ui:Loc ([\w.-]+)\}|Strings\.(?:Get|Format)\("([\w.-]+)"\s*(?:,|\))', source)
         for pair in references:
             key = pair[0] or pair[1]
             assert key in keys, (path, "missing resource", key)
-assert "实际提交帧率与媒体流量见连接统计" not in (root / "src/RelaxDesk.Viewer/Session/SessionToolbar.xaml.cs").read_text(encoding="utf-8")
-assert "码率是目标参数；更高目标通常增加带宽" not in (root / "src/RelaxDesk.Viewer/Session/SessionToolbar.xaml.cs").read_text(encoding="utf-8")
-print(f"PASS localization audit: {files} source files, {len(keys)} messages in five languages; no unlocalized CJK UI text or missing literal resource keys")
+
+# Clipboard paste copy is composed from a shared key prefix; verify every
+# suffix used by its local helper rather than letting the prefix hide typos.
+paste_source = (root / "src/RelaxDesk.Viewer/Clipboard/ClipboardPasteWindow.cs").read_text(encoding="utf-8-sig")
+for suffix in set(re.findall(r'\bText\("([A-Za-z][\w]*)"\)', paste_source)):
+    assert f"Ui.ClipboardPaste.{suffix}" in keys, ("ClipboardPasteWindow.cs", "missing resource", suffix)
+
+# XAML may keep the brand and universal protocol/unit labels inline; every
+# other visible literal must come from the resource packs.
+xaml_allowed = {"RelaxDesk", "TCP", "UDP"}
+xaml_unit = re.compile(r"^\d+ (?:MiB|KiB)/s$")
+for path in (root / "src").rglob("*.xaml"):
+    if any(part in path.parts for part in ("obj", "bin", "Verification")):
+        continue
+    source = path.read_text(encoding="utf-8-sig")
+    for number, line in enumerate(source.splitlines(), 1):
+        for value in re.findall(r'\b(?:Text|Content|Header|ToolTip|Description)="([^"{]+)"', line):
+            value = value.strip()
+            if not re.search(r"[A-Za-z]", value) or value.startswith("&#"):
+                continue
+            assert value in xaml_allowed or xaml_unit.match(value), (
+                f"Hardcoded XAML text: {path.relative_to(root)}:{number}: {value}")
+
+# Android uses the same five independent JSON packs and runtime lookups.
+android = root / "src/RelaxDesk.Android"
+android_packs = {
+    path.stem: json.loads(path.read_text(encoding="utf-8"))
+    for path in (android / "Assets/Locales").glob("*.json")
+}
+android_keys = set(android_packs["en"])
+assert set(android_packs) == languages
+for code, entries in android_packs.items():
+    assert set(entries) == android_keys, f"Android resource keys differ: {code}"
+    for key, text in entries.items():
+        assert text.strip(), (code, key)
+        slots = lambda value: sorted(re.findall(r"\{\d+(?:,[^:}]+)?(?::[^}]+)?\}", value))
+        assert slots(text) == slots(android_packs["en"][key]), (code, key, "format placeholders")
+
+android_files = 0
+for path in android.rglob("*.cs"):
+    if any(part in path.parts for part in ("obj", "bin", "Localization")):
+        continue
+    source = path.read_text(encoding="utf-8-sig")
+    android_files += 1
+    for number, line in enumerate(source.splitlines(), 1):
+        if re.search(r"[\u4e00-\u9fff]", line):
+            raise AssertionError(f"Unlocalized Android CJK text: {path.relative_to(root)}:{number}")
+        for call in re.finditer(r"AndroidStrings\.(?:Get|Format)\(([^;\n]*?)\)", line):
+            for key in re.findall(r'"([\w.]+)"', call.group(1)):
+                assert key in android_keys, (path.relative_to(root), "missing Android resource", key)
+
+android_literals_allowed = {"RelaxDesk", "⋮", "‹", "1:1", "🔊", "PC"}
+for path in (android / "Resources/layout").glob("*.xml"):
+    source = path.read_text(encoding="utf-8-sig")
+    for number, line in enumerate(source.splitlines(), 1):
+        if re.search(r"[\u4e00-\u9fff]", line):
+            raise AssertionError(f"Unlocalized Android layout text: {path.relative_to(root)}:{number}")
+        for value in re.findall(r'android:text="([^"]*)"', line):
+            assert value in android_literals_allowed, (
+                f"Hardcoded Android layout text: {path.relative_to(root)}:{number}: {value}")
+
+# The Inno Setup installer keeps translations in [CustomMessages]; no CJK copy
+# may remain in tasks, run entries, or installer code outside that section.
+installer = root / "packaging/installer/RelaxDesk.iss"
+installer_lines = installer.read_text(encoding="utf-8-sig").splitlines()
+section = None
+messages = {}
+for number, line in enumerate(installer_lines, 1):
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        section = stripped
+        continue
+    if section == "[CustomMessages]":
+        match = re.match(r"^(\w+)\.(\w+)=(.*)$", stripped)
+        if match:
+            messages.setdefault(match.group(2), {})[match.group(1)] = match.group(3)
+    elif re.search(r"[\u4e00-\u9fff]", line):
+        raise AssertionError(f"Unlocalized installer text: {installer.relative_to(root)}:{number}")
+installer_languages = {"english", "chinesesimplified", "japanese", "french", "spanish"}
+assert messages, "Installer custom messages are missing"
+for key, translations in messages.items():
+    assert set(translations) == installer_languages, (key, "installer languages", sorted(translations))
+    for code, text in translations.items():
+        assert text.strip(), (key, code)
+        slots = lambda value: sorted(re.findall(r"%\d+", value))
+        assert slots(text) == slots(translations["english"]), (key, code, "installer placeholders")
+
+print(
+    f"PASS localization audit: {files} desktop and {android_files} Android source files, "
+    f"{len(keys)} desktop and {len(android_keys)} Android messages in five languages, "
+    f"{len(messages)} installer messages in five languages; no unlocalized UI text or missing literal resource keys"
+)

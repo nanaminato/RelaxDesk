@@ -29,8 +29,8 @@ if (args is ["--version"]) { Console.WriteLine(BuildIdentity.Display); return; }
 if (args.Length == 0)
 {
     Console.WriteLine("RelaxDesk Host " + BuildIdentity.Display);
-    Console.Write("监听 IP（0.0.0.0 监听所有 IPv4 接口，:: 监听所有 IPv6 接口）: "); string localIp = Console.ReadLine()?.Trim() ?? "";
-    Console.Write("端口 [48200]: "); string localPort = Console.ReadLine()?.Trim() ?? "";
+    Console.Write("Listen address (0.0.0.0 = all IPv4 interfaces, :: = all IPv6 interfaces): "); string localIp = Console.ReadLine()?.Trim() ?? "";
+    Console.Write("Port [48200]: "); string localPort = Console.ReadLine()?.Trim() ?? "";
     args = [localIp, string.IsNullOrEmpty(localPort) ? "48200" : localPort, "dxgi"];
 }
 if (args is ["--deployment-info"])
@@ -197,13 +197,13 @@ if (syntheticBackend && shellMode && Environment.GetEnvironmentVariable("RELAXDE
 }
 if (!syntheticBackend && verifier is null)
 {
-    Console.Error.WriteLine("请先在受控端设置用户名和密码。");
+    Console.Error.WriteLine("Set a Host user name and password in the Host window before starting sharing.");
     Environment.ExitCode = 2;
     return;
 }
 if (!syntheticBackend && !shellMode)
 {
-    Console.Error.WriteLine("请从受控端窗口启动密码共享，以便首次授权设备。");
+    Console.Error.WriteLine("Start password sharing from the Host window so the first device can be approved.");
     Environment.ExitCode = 2;
     return;
 }

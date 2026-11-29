@@ -101,5 +101,6 @@
   "display_fill": "填充（裁剪）",
   "display_pixels": "视频原始像素 1:1",
   "display_pixels_tip": "一个视频像素对应一个屏幕像素；降采样视频不代表主机原始分辨率。",
-  "touchpad_sensitivity": "触控板灵敏度"
+  "touchpad_sensitivity": "触控板灵敏度",
+  "pointer_hud": "指针"
 }

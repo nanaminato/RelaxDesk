@@ -101,5 +101,6 @@
   "display_fill": "Remplir (rogner)",
   "display_pixels": "Pixels vidéo 1:1",
   "display_pixels_tip": "Un pixel vidéo par pixel écran ; une vidéo réduite ne représente pas la résolution native de l’hôte.",
-  "touchpad_sensitivity": "Sensibilité du pavé tactile"
+  "touchpad_sensitivity": "Sensibilité du pavé tactile",
+  "pointer_hud": "Pointeur"
 }

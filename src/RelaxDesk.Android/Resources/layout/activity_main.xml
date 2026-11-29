@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/main_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -38,13 +39,13 @@
         android:minWidth="0dp"
         android:maxLines="1"
         android:ellipsize="end"
-        android:text="+ Add PC"
         android:textSize="13sp"
         android:textAllCaps="false"
         android:textColor="#FFFFFFFF"
         android:background="@drawable/bg_pill_blue"
         android:paddingLeft="14dp"
-        android:paddingRight="14dp" />
+        android:paddingRight="14dp"
+        tools:text="+ Add PC" />
 
     <Button
         android:id="@+id/btn_more_menu"
@@ -89,13 +90,13 @@
             android:id="@+id/txt_section_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Saved Windows PCs"
             android:textSize="13sp"
             android:textColor="#FFA0AAB9"
             android:paddingLeft="20dp"
             android:paddingTop="16dp"
             android:paddingRight="20dp"
-            android:paddingBottom="8dp" />
+            android:paddingBottom="8dp"
+            tools:text="Saved Windows PCs" />
 
         <LinearLayout
             android:id="@+id/pc_list_container"

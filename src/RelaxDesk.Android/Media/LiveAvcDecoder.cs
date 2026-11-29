@@ -130,7 +130,7 @@ internal sealed class LiveAvcDecoder : IDisposable
             .Where(info => !info.IsEncoder && info.IsHardwareAccelerated &&
                            info.GetSupportedTypes()!.Contains(Mime, StringComparer.OrdinalIgnoreCase))
             .FirstOrDefault(info => info.GetCapabilitiesForType(Mime)?.VideoCapabilities?.IsSizeSupported(width, height) == true)
-            ?? throw new NotSupportedException($"没有适用于 {width}x{height} 的硬件 H.264 解码器");
+            ?? throw new NotSupportedException($"No hardware H.264 decoder supports {width}x{height}");
 
         using var format = MediaFormat.CreateVideoFormat(Mime, width, height);
         format.SetInteger(MediaFormat.KeyMaxInputSize, Math.Max(2 * 1024 * 1024, width * height));

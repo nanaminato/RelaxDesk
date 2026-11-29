@@ -101,5 +101,6 @@
   "display_fill": "Rellenar (recortar)",
   "display_pixels": "Píxeles de vídeo 1:1",
   "display_pixels_tip": "Un píxel de vídeo por píxel de pantalla; el vídeo reducido no equivale a la resolución nativa del host.",
-  "touchpad_sensitivity": "Sensibilidad del panel táctil"
+  "touchpad_sensitivity": "Sensibilidad del panel táctil",
+  "pointer_hud": "Puntero"
 }

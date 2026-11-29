@@ -101,5 +101,6 @@
   "display_fill": "Fill (crop)",
   "display_pixels": "Video pixels 1:1",
   "display_pixels_tip": "One video pixel per display pixel; downsampled video is not host-native resolution.",
-  "touchpad_sensitivity": "Touchpad sensitivity"
+  "touchpad_sensitivity": "Touchpad sensitivity",
+  "pointer_hud": "Pointer"
 }

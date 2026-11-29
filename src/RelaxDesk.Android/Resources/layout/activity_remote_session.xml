@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/session_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -82,13 +83,13 @@
             android:layout_height="34dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
-            android:text="Video"
             android:textSize="12sp"
             android:textAllCaps="false"
             android:textColor="#FFFFFFFF"
             android:background="@drawable/bg_pill_dark"
             android:paddingLeft="10dp"
-            android:paddingRight="10dp" />
+            android:paddingRight="10dp"
+            tools:text="Video" />
 
         <Button
             android:id="@+id/btn_mode"
@@ -96,13 +97,13 @@
             android:layout_height="34dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
-            android:text="Touchpad"
             android:textSize="12sp"
             android:textAllCaps="false"
             android:textColor="#FFFFFFFF"
             android:background="@drawable/bg_pill_dark"
             android:paddingLeft="10dp"
-            android:paddingRight="10dp" />
+            android:paddingRight="10dp"
+            tools:text="Touchpad" />
 
         <Button
             android:id="@+id/btn_keys_toggle"
@@ -110,13 +111,13 @@
             android:layout_height="34dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
-            android:text="Keys"
             android:textSize="12sp"
             android:textAllCaps="false"
             android:textColor="#FFFFFFFF"
             android:background="@drawable/bg_pill_dark"
             android:paddingLeft="10dp"
-            android:paddingRight="10dp" />
+            android:paddingRight="10dp"
+            tools:text="Keys" />
 
         <Button
             android:id="@+id/btn_reset_zoom"
@@ -152,13 +153,13 @@
             android:layout_height="34dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
-            android:text="Stats"
             android:textSize="12sp"
             android:textAllCaps="false"
             android:textColor="#FFFFFFFF"
             android:background="@drawable/bg_pill_dark"
             android:paddingLeft="10dp"
-            android:paddingRight="10dp" />
+            android:paddingRight="10dp"
+            tools:text="Stats" />
 
         <Button
             android:id="@+id/btn_disconnect"
@@ -166,13 +167,13 @@
             android:layout_height="34dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
-            android:text="Disconnect"
             android:textSize="12sp"
             android:textAllCaps="false"
             android:textColor="#FFFFFFFF"
             android:background="@drawable/bg_pill_red"
             android:paddingLeft="10dp"
-            android:paddingRight="10dp" />
+            android:paddingRight="10dp"
+            tools:text="Disconnect" />
       </LinearLayout>
     </HorizontalScrollView>
   </LinearLayout>
@@ -277,9 +278,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Remember password"
                 android:textSize="13sp"
-                android:textColor="#FFD0D7E2" />
+                android:textColor="#FFD0D7E2"
+                tools:text="Remember password" />
 
           </LinearLayout>
 
@@ -294,11 +295,11 @@
                 android:layout_width="0dp"
                 android:layout_height="40dp"
                 android:layout_weight="1"
-                android:text="Back"
                 android:textSize="13sp"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFFFF"
-                android:background="@drawable/bg_pill_dark" />
+                android:background="@drawable/bg_pill_dark"
+                tools:text="Back" />
 
             <Button
                 android:id="@+id/btn_connect"
@@ -306,11 +307,11 @@
                 android:layout_height="40dp"
                 android:layout_weight="2"
                 android:layout_marginLeft="10dp"
-                android:text="Connect"
                 android:textSize="13sp"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFFFF"
-                android:background="@drawable/bg_pill_blue" />
+                android:background="@drawable/bg_pill_blue"
+                tools:text="Connect" />
           </LinearLayout>
         </LinearLayout>
       </LinearLayout>

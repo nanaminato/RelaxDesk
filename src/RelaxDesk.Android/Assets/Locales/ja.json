@@ -101,5 +101,6 @@
   "display_fill": "画面を埋める（切り抜き）",
   "display_pixels": "映像ピクセル 1:1",
   "display_pixels_tip": "映像の1ピクセルを画面の1ピクセルで表示。縮小映像はホストの元の解像度ではありません。",
-  "touchpad_sensitivity": "タッチパッド感度"
+  "touchpad_sensitivity": "タッチパッド感度",
+  "pointer_hud": "ポインター"
 }

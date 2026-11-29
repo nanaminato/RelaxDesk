@@ -33,7 +33,7 @@ internal static class SurfaceProbe
         var candidate = list.GetCodecInfos()!.Where(info => !info.IsEncoder && info.IsHardwareAccelerated &&
             info.GetSupportedTypes()!.Contains(Mime, StringComparer.OrdinalIgnoreCase))
             .FirstOrDefault(info => info.GetCapabilitiesForType(Mime)?.VideoCapabilities?.IsSizeSupported(first.Width, first.Height) == true)
-            ?? throw new NotSupportedException("没有适用于此分辨率的硬件 AVC 解码器");
+            ?? throw new NotSupportedException("No hardware AVC decoder supports this resolution");
         using var format = MediaFormat.CreateVideoFormat(Mime, first.Width, first.Height);
         format.SetInteger(MediaFormat.KeyMaxInputSize, 2 * 1024 * 1024);
         using var sps = Java.Nio.ByteBuffer.Wrap(sequence)!;
@@ -112,8 +112,8 @@ internal static class SurfaceProbe
             {
                 ct.ThrowIfCancellationRequested();
                 if (!Drain(5000)) continue;
-                if (submitted != expected) throw new InvalidDataException($"解码输出帧数不符：{submitted}/{expected}");
-                return $"{candidate.Name}：向 Surface 提交 {submitted} 帧，首帧提交 {firstOutput} ms（不是上屏延迟）";
+                if (submitted != expected) throw new InvalidDataException($"Decoded output frame count mismatch: {submitted}/{expected}");
+                return $"{candidate.Name}: submitted {submitted} frames to Surface, first frame submitted at {firstOutput} ms (not presentation latency)";
             }
             throw new TimeoutException("Timed out waiting for decoder EOS");
         }

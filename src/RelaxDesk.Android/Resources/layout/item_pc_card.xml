@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/card_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -58,11 +59,11 @@
       android:minWidth="0dp"
       android:maxLines="1"
       android:ellipsize="end"
-      android:text="Edit"
       android:textSize="13sp"
       android:textAllCaps="false"
       android:textColor="#FFFFFFFF"
       android:background="@drawable/bg_pill_dark"
       android:paddingLeft="12dp"
-      android:paddingRight="12dp" />
+      android:paddingRight="12dp"
+      tools:text="Edit" />
 </LinearLayout>
