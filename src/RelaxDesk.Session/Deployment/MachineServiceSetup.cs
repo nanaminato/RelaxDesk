@@ -30,10 +30,40 @@ public static class MachineServiceSetup
         account.Equals(@"NT AUTHORITY\LocalService", StringComparison.OrdinalIgnoreCase);
     public static Task<ServiceSetupResult> Install(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct)=>new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),()=>WindowsServiceRegistrationStore.Administrator,inputTasks:new AdminInputTask()).Install(package,owner,automatic,start,whatIf,ct);
     public static Task<ServiceSetupResult> Uninstall(string owner,bool whatIf,CancellationToken ct)=>new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),()=>WindowsServiceRegistrationStore.Administrator,inputTasks:new AdminInputTask()).Uninstall(owner,whatIf,ct);
+    public static void SetLockedConsoleAccess(string owner, bool enabled) =>
+        new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),
+            ()=>WindowsServiceRegistrationStore.Administrator).SetLockedConsoleAccess(owner, enabled);
 }
 
 internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRegistrationStore services,Func<bool> administrator,Action<string>? checkpoint=null,IAdminInputTaskRegistration? inputTasks=null)
 {
+    internal void SetLockedConsoleAccess(string owner, bool enabled)
+    {
+        DemandAdmin();
+        owner = LocalAgentPipe.CanonicalUser(owner);
+        using var mutex = Lock();
+        try
+        {
+            var state = files.ReadState() ?? throw new IOException("Owned machine service installation not found");
+            Preflight(state, owner);
+            var registration = services.Read() ?? throw new IOException("Broker service is not installed");
+            ValidateRegistration(registration, state);
+            if (!state.Ready || state.PendingDelete)
+                throw new IOException("Broker deployment is not ready");
+            if (!registration.Command.Equals(Command(files,state.Current,owner),StringComparison.OrdinalIgnoreCase))
+                throw new SecurityException("Broker registration does not match the current release");
+            if (enabled)
+            {
+                if (!(registration.Account.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase) ||
+                      registration.Account.Equals(@"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase)))
+                    throw new SecurityException("Locked console access requires the LocalSystem broker");
+                _ = ServiceDeploymentTrust.ResolveElevatedInput(files, owner);
+            }
+            if (state.LockedConsoleEnabled != enabled)
+                files.WriteState(state with { LockedConsoleEnabled = enabled });
+        }
+        finally { mutex.ReleaseMutex(); }
+    }
     void Point(string name)=>checkpoint?.Invoke(name);
     static string Command(ServiceFilePolicy files,string release,string owner)=>"\""+Path.Combine(files.ReleasePath(release),"RelaxDesk.Service.exe")+"\" --service --owner-sid "+LocalAgentPipe.CanonicalUser(owner);
     string WorkerPath(ServiceRelease release) => Path.Combine(files.ReleasePath(release.Id), "ElevatedInput", "RelaxDesk.ElevatedInput.exe");
@@ -102,7 +132,8 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
                 if(before is null){touched=true;services.Create(Command(files,release.Id,owner),owner);}
                 var current=services.Read()??throw new IOException("Service registration missing");ValidateRegistration(current,staged);
                 touched=true;services.Configure(current,Command(files,release.Id,owner),startup);Point("after-configure");
-                var ready=staged with{Current=release.Id,Ready=true};files.WriteState(ready);Point("after-commit");
+                var ready=staged with{Current=release.Id,Ready=true,
+                    LockedConsoleEnabled=includesWorker && previous?.LockedConsoleEnabled==true};files.WriteState(ready);Point("after-commit");
                 if(start||wasRunning){var configured=services.Read()??throw new IOException("Service registration missing");ValidateRegistration(configured,ready);services.Start(configured,ct).GetAwaiter().GetResult();}
                 // Publish parent inspection only after the service update and an optional start have succeeded.
                 if (includesWorker && !files.Fixture) files.AllowOwnerParentInspection(owner);

@@ -13,7 +13,8 @@ namespace RelaxDesk.Session;
 
 internal sealed record ServiceFileEntry(string Path,string Sha256,long Bytes);
 internal sealed record ServiceRelease(string Id,string Version,ServiceFileEntry[] Files);
-internal sealed record ServiceInstallState(int Format,string Owner,string Current,ServiceRelease[] Releases,bool Ready,bool PendingDelete=false);
+internal sealed record ServiceInstallState(int Format,string Owner,string Current,ServiceRelease[] Releases,bool Ready,bool PendingDelete=false,
+    bool LockedConsoleEnabled=false);
 
 internal sealed class ServiceFilePolicy
 {
@@ -246,6 +247,13 @@ public static class ServiceDeploymentTrust
 
     public static string ResolveElevatedInput(string owner) =>
         ResolveElevatedInput(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner);
+
+    public static bool IsLockedConsoleAccessEnabled(string owner) =>
+        IsLockedConsoleAccessEnabled(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner);
+
+    internal static bool IsLockedConsoleAccessEnabled(ServiceFilePolicy files, string owner) =>
+        files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true } state &&
+        state.Owner == LocalAgentPipe.CanonicalUser(owner);
 
     internal static string ResolveElevatedInput(ServiceFilePolicy files, string owner)
     {

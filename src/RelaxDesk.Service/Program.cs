@@ -4,6 +4,21 @@ using RelaxDesk.Service;
 using RelaxDesk.Session;
 
 if(args is ["--version"]){Console.WriteLine(BuildIdentity.Display);return;}
+if (args is ["--set-locked-console-access", "--owner-sid", var accessOwner, var setting] &&
+    setting is "enable" or "disable")
+{
+    try
+    {
+        MachineServiceSetup.SetLockedConsoleAccess(accessOwner, setting == "enable");
+        Console.WriteLine($"locked_console_policy={setting}");
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"locked_console_policy_failed type={error.GetType().Name} reason={error.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if(args.Length>0&&args[0] is "--install-service" or "--uninstall-service")
 {
     try{await SetupCommands.Run(args);}
