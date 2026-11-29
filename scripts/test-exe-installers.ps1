@@ -87,7 +87,7 @@ try {
     Check ($installers.Count -eq 2) 'Expected two independent EXE installers'
     foreach($item in $installers){
         $role=if($item.role -eq 'host'){'Host'}elseif($item.role -eq 'viewer'){'Viewer'}else{throw 'Unknown installer role'}
-        $title=if($role -eq 'Host'){'RelaxDesk 被控端'}else{'RelaxDesk 连接端'}
+        $title=if($role -eq 'Host'){'RelaxDesk Host'}else{'RelaxDesk Viewer'}
         $entry=if($role -eq 'Host'){'HostUi\RelaxDesk.HostShell.exe'}else{'Viewer\RelaxDesk.Viewer.exe'}
         $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\RelaxDesk.'+$role+'_is1'
         $registration='HKCU:\Software\RelaxDesk\Installations\'+$role
@@ -161,7 +161,7 @@ try {
     }
     Install $hostRole 'reject-second-install-root' (Join-Path $output 'second-host-root') $false
     Check ((Get-ItemProperty $hostRole.registration).Root -ieq $hostRole.root) 'Existing Host installation was taken over'
-    $restorePath=Join-Path (Join-Path $viewerRole.root $viewerRole.release) '使用说明.txt';$restoreBytes=[IO.File]::ReadAllBytes($restorePath)
+    $restorePath=Join-Path (Join-Path $viewerRole.root $viewerRole.release) 'README.txt';$restoreBytes=[IO.File]::ReadAllBytes($restorePath)
     [IO.File]::WriteAllText($restorePath,'operator changed this file')
     Install $viewerRole 'reject-modified-update' $viewerRole.root $false
     Uninstall $viewerRole 'reject-modified-uninstall' $false

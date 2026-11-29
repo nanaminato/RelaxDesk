@@ -1,0 +1,17 @@
+RelaxDesk Host (Windows x64, experimental)
+
+1. Extract the whole ZIP into a new local folder and double-click "Start-RelaxDesk-Host.cmd". You do not need .NET or developer tools. Do not copy only the EXE.
+2. Open "Connection" > "Login settings" (from the login overview), then save a user name and password. Use 6-64 characters for the user name and 8-128 for the password. Choose a listening address and start sharing. You may explicitly select `0.0.0.0` to listen on every IPv4 interface or `::` for every IPv6 interface. In the Viewer, enter the actual IP address and port that can reach this server.
+3. On the first connection, the Viewer must verify the TLS fingerprint shown in "Login settings". After the password succeeds, check the device fingerprint in the approval window on the Host and approve it. Once approved, the Host provides clipboard and audio according to the Viewer's requests.
+4. Afterwards, the same device can connect directly with a valid password, including unattended reconnects after a network interruption. Revoke devices under "Trusted devices". Changing the password clears existing device approvals.
+
+After approval, files can be copied and pasted in both directions. Select files in File Explorer, copy them, and paste when the other side is ready. Remote file operations follow the permissions of the currently signed-in Windows account. Keep the normal desktop signed in and unlocked for unattended sharing. Normal mode cannot control administrator windows; after enabling and connecting the system service, an approved connection can operate administrator windows on the normal desktop through the protected elevated input helper. When a Windows UAC prompt appears during an authorized connection, service mode can relay the secure desktop and accept matching mouse/keyboard input on the new desktop. Normal mode alone cannot operate the secure desktop. Lock-screen sign-in, unknown secure desktops and unverifiable states are outside this authorization.
+
+Revoking trust ends that device's active connection. "Disconnect this session" ends only the current session; "Stop sharing" closes the listener.
+
+The connecting side uses the separate RelaxDesk-Viewer-win-x64.zip. Use the Host and Viewer from the same release together.
+
+This package contains only the Host, window and service maintenance components, not the Viewer or development acceptance tools. It is currently a portable runtime package; the "Connection" page shows the system service state. Click "Set up system service" to open the service overview, then open the window to enable or manage the service. After upgrading this build, stop sharing, run "Update/repair" in Service settings, then enable/connect the system service and start sharing again; installing a new Host app alone does not update an older machine service. When elevated input succeeds, host.log records input_route=service-system-worker; startup failure rejects the connection instead of silently downgrading. The integrity manifest is SHA256SUMS.json, the version is in package.json, and third-party notices are under ThirdParty.
+
+The software is not code-signed. Real Windows Home dual-PC testing, service deployment, input, audio and graphics behavior still require validation on the target machines.
+If you encounter a problem, record both versions, the action and the time, and check %LOCALAPPDATA%\RelaxDesk\logs. Review logs for privacy before sharing; never send passwords, private keys or private screen/input/clipboard content.
