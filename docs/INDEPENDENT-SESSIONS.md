@@ -162,6 +162,15 @@ Viewer ──TLS──> Host（运行在 Administrator 会话 4，捕获/编码/
 
 仍未解决的架构约束：HostShell 的协调租约在 Viewer 准入期间每 250 ms 检查会话；Host 内附加的约 1.2 秒过渡里会话为 `Disconnected`，HostShell 会按旧逻辑结束当前 Viewer 授权（Viewer 显示“Host 已拒绝”）。正式版需要让 HostShell 在租约判定前触发/容忍附加。当前运行的是临时 SYSTEM 守护进程（`--rdp-attach-watch`，私有桌面客户端），会持续保持会话 `Active`；它不随重启自动恢复，`C:\ProgramData\RelaxDesk\rdp\watch.enabled` 为开关。
 
+**2026-11-29 收敛结果**：HostShell 已改为在租约判定前附加（`SessionRdpAttach`，私有桌面、以自身 Host 可执行文件为 helper），实机结果 `shell_session_attach_started → ready`（1.2 s）后 Viewer 正常（`input_route`、`capture_display 1280×800`、`admin_input_first_forwarded`），控制台会话未变。
+
+已知时序与遗留项：
+
+- 关闭 mstsc 后会经历“断开 → 附加 → Broker 租约重建”约 2–4 秒；期间发起 Viewer 连接会被拒绝，需在 `service_lease_recovered` 之后重试。
+- Host 内钩子与 HostShell 目前共用一个 `rdp-attach.json` 开关，存在两个附加者同时动作的可能；下一步应拆成两个独立配置（HostShell 专用开关），Host 内钩子只在无 HostShell 的部署里启用。
+- 守护进程的开机自启任务已注册（`RelaxDeskRdpAttachWatch`，SYSTEM/ONSTART），但脚本先检查 `watch.enabled`，默认不运行；HostShell 路径验证通过后它保持禁用。
+- 分辨率仍为 RDP 默认 1280×800（应用会重排），原尺寸记录/恢复未实现。
+
 ```powershell
 dotnet build RelaxDesk.sln -c Release
 dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --session-attachment

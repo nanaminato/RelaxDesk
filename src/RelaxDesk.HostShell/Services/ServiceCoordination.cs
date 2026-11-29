@@ -24,6 +24,7 @@ internal sealed partial class HostWindow
     void ConfigureServiceSettings()
     {
         ConfigureServiceSetup();
+        SessionRdpAttach.Log = message => Host.RecordLifecycle("shell_" + message);
         connectService.Click+=async(_,_)=>await ConnectService();
         useService.Checked+=(_,_)=>{if(!ServiceReady)LocalizedText.Bind(serviceStatus,"Text","Ui.ServiceCoordination.Text316");UpdateServiceControls();};
         useService.Unchecked+=async(_,_)=>{if(Host.Running){useService.IsChecked=true;return;}await DisconnectService();LocalizedText.Bind(serviceStatus,"Text","Ui.ServiceCoordination.Text222");UpdateServiceControls();};
@@ -55,6 +56,8 @@ internal sealed partial class HostWindow
         try
         {
             var original = ReadServiceDesktop();
+            if (original.Denial == "session-not-active" && await SessionRdpAttach.EnsureAsync(serviceAttempt.Token))
+                original = ReadServiceDesktop();
             original.EnsureAllowed();
             candidate=await connect(serviceAttempt.Token);
             var current = ReadServiceDesktop();
@@ -80,6 +83,8 @@ internal sealed partial class HostWindow
                 {
                     ct.ThrowIfCancellationRequested();
                     var current = ReadServiceDesktop();
+                    if (current.Denial == "session-not-active" && await SessionRdpAttach.EnsureAsync(ct))
+                        current = ReadServiceDesktop();
                     current.EnsureBrokerLeaseAllowedFrom(original);
                     if (agent.Completion.IsCompleted) { await agent.Completion; throw new IOException("Agent lease completed"); }
                     await Task.Delay(250, ct);
@@ -113,6 +118,8 @@ internal sealed partial class HostWindow
                     await Task.Delay(TimeSpan.FromSeconds(2), ct);
                     var current = ReadServiceDesktop();
                     if (current.SessionChangeFrom(original) is "physical-console-session-changed") return;
+                    if (current.Denial == "session-not-active" && await SessionRdpAttach.EnsureAsync(ct))
+                        current = ReadServiceDesktop();
                     if (current.Denial is not null || !Host.Running) continue;
                     SessionAgentClient? candidate = null;
                     try
