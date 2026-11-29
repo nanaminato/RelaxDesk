@@ -34,6 +34,12 @@ Viewer 可展开安全错误详情，复制阶段、类型、HRESULT 和本地�
 - Viewer 的 `receive`、`apply`、`fallback` 和 `ignore` 分别记录收到、应用、回退和忽略的状态。`visibility` 表示远程光标显示区域是否激活。
 - 对照 `display_generation`、`mode`、`shape_id`、尺寸和热点。形状 ID 是传输字节的摘要，日志只记录摘要和字节数。旧版视频内嵌光标只记录协商路径。
 
+### 排查多行 PowerShell 粘贴
+
+在一端复制命令后，先在另一端粘贴到记事本，确认管道符、引号和换行完整。再在两端分别粘贴到 PowerShell，确认命令进入输入区，并按 Enter 执行。如果只在一端失败，记录 PowerShell 版本、终端名称、粘贴方式和完整报错。
+
+`$env:LOCALAPPDATA` 取执行命令的机器和用户的路径。两端日志文件与命中行可能不同。用 `Test-Path "$env:LOCALAPPDATA\RelaxDesk\logs"` 确认当前用户的日志目录是否存在。
+
 报错请包含：两端版本、OS、CPU/GPU/驱动、分辨率/DPI/HDR、网络与传输模式、复现步骤及脱敏错误详情。性能问题附实际统计窗口，区别目标 FPS 与收到/提交 FPS。
 
 发送前检查隐私，不上传密码、私钥、设备凭证、会话票据、业务截图、完整输入或剪贴板内容。不要把未经检查的抓包载荷作为普通问题附件。

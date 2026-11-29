@@ -81,6 +81,13 @@ static class ClipboardContentChecks
 
     static async Task CheckRecovery(Action<bool> check)
     {
+        const string powerShellPipeline = """
+            Get-ChildItem "$env:LOCALAPPDATA\RelaxDesk\logs" -Filter *.log |
+              Select-String 'backend=|capture_fallback|capture_compatibility|dxgi_changes|remote-cursor-create-fallback' |
+              Select-Object -Last 20
+            """;
+        string lfPipeline = powerShellPipeline.ReplaceLineEndings("\n");
+        string crlfPipeline = powerShellPipeline.ReplaceLineEndings("\r\n") + "\r\n";
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ct=timeout.Token;
         var (hostSocket,viewerSocket)=await ConnectPair(ct);
@@ -111,20 +118,28 @@ static class ClipboardContentChecks
         await Until(()=>host.Reads>=2&&viewer.Reads>=2);
         while(firstHostTraffic.WrittenBytes==0)await Task.Delay(20,ct);
         check(firstHostTraffic.WrittenBytes==4&&viewer.Writes==0);
-        host.Copy(new(Text:"before disconnect"));
+        host.Copy(new(Text:lfPipeline));
         await Until(()=>viewer.Writes==1);
+        viewer.TryRead(new(true,false,false,false),out var viewerPaste);
+        check(string.Equals(viewerPaste.Content?.Text,lfPipeline,StringComparison.Ordinal));
         firstHost.Client.Shutdown(SocketShutdown.Both);
         check(await left.FileFallback.WaitAsync(ct)&&await right.FileFallback.WaitAsync(ct));
         check(left.FileFallbackActive&&right.FileFallbackActive);
         int reads=host.Reads;
-        host.Copy(new(Text:"copied while offline"));
+        host.Copy(new(Text:crlfPipeline));
         await Until(()=>host.Reads>=reads+2);
         await Until(()=>hostLog.Any(entry=>entry.Contains("clipboard_rich_recovery_retry")));
         allowAttach.SetResult();
         await Until(()=>viewer.Writes==2);
+        viewer.TryRead(new(true,false,false,false),out viewerPaste);
+        check(string.Equals(viewerPaste.Content?.Text,crlfPipeline,StringComparison.Ordinal));
+        viewer.Copy(new(Text:lfPipeline));
+        await Until(()=>host.Writes==1);
+        host.TryRead(new(true,false,false,false),out var hostPaste);
+        check(string.Equals(hostPaste.Content?.Text,lfPipeline,StringComparison.Ordinal));
         byte[] recoveredImage=Png(70);
         viewer.Copy(new(Html:"<b>recovered HTML</b>",Png:recoveredImage));
-        await Until(()=>host.Writes==1);
+        await Until(()=>host.Writes==2);
         host.TryRead(new(true,true,true,true),out var after);
         if(after.Content?.Html!="<b>recovered HTML</b>"||after.Content.Png?.SequenceEqual(recoveredImage)!=true)
             throw new IOException($"Unexpected recovered fixture clipboard text={after.Content?.Text} html={after.Content?.Html} imageBytes={after.Content?.Png?.Length}");

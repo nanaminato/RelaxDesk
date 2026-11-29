@@ -195,7 +195,7 @@ public sealed partial class ViewerWindow
         catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or OverflowException)
         {
             ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "fallback", update,
-                "reason=cursor_create effective_mode=Default", error);
+                "event=remote-cursor-create-fallback reason=cursor_create effective_mode=Default", error);
             var old = activeRemoteCursor;
             activeRemoteCursor = null;
             currentPointerUpdate = new(RemoteCursorMode.Default, DisplayGeneration: update.DisplayGeneration);
