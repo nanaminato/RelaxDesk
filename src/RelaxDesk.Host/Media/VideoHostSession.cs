@@ -504,6 +504,13 @@ internal static class VideoHostSession
                             }
                             if (elevated is not null)
                             {
+                                long inputEpoch = 0;
+                                if (elevated.Desktop is not null)
+                                {
+                                    var binding = Volatile.Read(ref desktopBinding);
+                                    if (binding is null || binding.DisplayGeneration != packet.DisplayGeneration) return;
+                                    inputEpoch = binding.Epoch;
+                                }
                                 var device = (displays?.Active ?? displaySelection)?.Device;
                                 try
                                 {
@@ -512,7 +519,8 @@ internal static class VideoHostSession
                                         elevated.SelectDisplay(device, session.Token).GetAwaiter().GetResult();
                                         elevatedDisplay = device;
                                     }
-                                    elevated.Send(packet.Input ?? throw new InvalidDataException("Administrator input requires rich input"), session.Token).GetAwaiter().GetResult();
+                                    if (!elevated.Send(packet.Input ?? throw new InvalidDataException("Administrator input requires rich input"),
+                                        session.Token, inputEpoch).GetAwaiter().GetResult()) return;
                                 }
                                 catch (Exception error) when (!session.IsCancellationRequested && error is IOException or ObjectDisposedException or OperationCanceledException)
                                 {

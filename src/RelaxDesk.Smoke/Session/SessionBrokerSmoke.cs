@@ -448,15 +448,35 @@ internal static class SessionBrokerSmoke
         Task responses = Respond();
         using var connection = await ServiceDesktopConnection.Initialize(server, grant, display,
             () => throw new IOException("Lock screen transport failed"), true, token);
+        using var user = WindowsIdentity.GetCurrent();
+        using var inputServer = LocalAgentPipe.CreateAdminServer(grant, user.User!.Value);
+        var received = new List<long>();
+        async Task ServeInput()
+        {
+            using var inputPeer = await LocalAgentPipe.ConnectAdmin(grant, token);
+            await Wire.Write(inputPeer, new(AdminInputChannel.Ready, Origin: grant.ToString("N")), token);
+            await AdminInputChannel.Run(inputPeer, grant, _ => throw new IOException("Unbound input reached the worker"),
+                () => {}, token, injectBound: (_, epoch) => received.Add(epoch));
+        }
+        Task inputWorker = ServeInput();
+        await using var input = await AdminInputConnection.Accept(inputServer, grant, Environment.ProcessId, token);
+        input.Desktop = connection;
         check(connection.Epoch == 1 && connection.InputEpoch == 0);
+        check(!await input.Send(new("move"), token, 1));
         var secure = await connection.Capture(display, token);
         check(secure.Kind == ServiceDesktopKind.Secure && connection.TryConfirmDisplayed(secure.Epoch) && connection.InputEpoch == 1);
+        check(await input.Send(new("move"), token, 1));
         var transition = await connection.Capture(display, token);
         check(transition.Kind == ServiceDesktopKind.Transition && connection.InputEpoch == 0 &&
             !connection.TryConfirmDisplayed(1) && !connection.TryConfirmDisplayed(2));
+        check(!await input.Send(new("move"), token, 1) && !await input.Send(new("move"), token, 2));
         var unlocked = await connection.Capture(display, token);
         check(unlocked.Kind == ServiceDesktopKind.Default && connection.InputEpoch == 0 &&
             !connection.TryConfirmDisplayed(1) && connection.TryConfirmDisplayed(2) && connection.InputEpoch == 2);
+        check(!await input.Send(new("move"), token, 1) && await input.Send(new("move"), token, 2));
+        await input.End(token);
+        await inputWorker;
+        check(received.SequenceEqual([1L, 2L]));
         await responses;
     }
 }
