@@ -1,6 +1,6 @@
 # Android 连接端
 
-更新：2026-11-28。Android 连接端仍为实验版本，应用标识为 `com.relaxdesk.viewer.probe`，显示名称为 RelaxDesk Media Probe。源码最低 Android API 为 29，不代表所有 API 29 设备均已验证。已有 SM-X510、SM-S9380 真机观察。
+更新：2026-11-29。Android 连接端仍为实验版本，应用标识为 `com.relaxdesk.viewer.probe`，显示名称为 RelaxDesk Media Probe。启动器使用与 Viewer 一致的显示器加箭头图标，包含各密度位图、圆形图标和 Android 8+ 自适应图标；界面支持简体中文、英语、日语、法语和西班牙语。源码最低 Android API 为 29，不代表所有 API 29 设备均已验证。已有 SM-X510、SM-S9380 真机观察。
 
 ## 连接与操作
 
