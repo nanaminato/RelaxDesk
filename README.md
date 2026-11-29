@@ -116,7 +116,7 @@ dotnet run --project src/RelaxDesk.Tests -c Release
 - **用户与部署**
   - [公网与异地远程访问配置指南](docs/REMOTE-ACCESS.zh-CN.md)
   - [被控端使用说明](packaging/roles/HOST.zh-CN.md) / [连接端使用说明](packaging/roles/VIEWER.zh-CN.md)
-  - [独立 EXE 安装包说明](docs/EXE-INSTALLERS.md) / [系统服务设置 UI](docs/SERVICE-SETUP-UI.md)
+  - [独立 EXE 安装包说明](docs/EXE-INSTALLERS.md) / [从源码构建 EXE 安装包](docs/EXE-INSTALLERS.md#从源码构建-exe-安装包) / [系统服务设置 UI](docs/SERVICE-SETUP-UI.md)
   - [近期性能实测与限制](benchmarks/README.md)
   - [弱网与 MSTSC 对比测试指南](docs/WEAK-NETWORK-TESTING.md)
 - **架构与项目说明**

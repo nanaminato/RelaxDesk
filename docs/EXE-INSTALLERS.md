@@ -22,6 +22,41 @@ Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe`
 
 在 Windows“应用和功能”中按角色卸载。不再使用系统服务时，先在 Host 中明确卸载服务，再卸载 Host 应用；卸载普通应用不会代替机器级服务维护。
 
+## 从源码构建 EXE 安装包
+
+在 Windows x64 构建机的 PowerShell 中，从仓库根目录执行。准备 README 所列的 .NET SDK 和 C++20 工具链。两个打包脚本都要求当前提交已提交且工作区干净（`git status --short` 无输出）。便携包和安装器必须基于同一个提交。
+
+### 准备 Inno Setup 7.1.1
+
+打包前先找本机已有的 Inno Setup 7.1.1。可以用 `Get-Command ISCC.exe -ErrorAction SilentlyContinue` 查 PATH，再查看上次打包使用的目录、`C:\Program Files\Inno Setup 7` 或自定义工具目录，例如 `C:\Tools\Inno Setup 7`。找到符合下述校验要求的目录后，直接传给 `-CompilerDirectory`。同一台构建机可以重复使用这份安装，打包脚本每次都会校验编译器。
+
+本机找不到符合要求的编译器时，再从 [Inno Setup 官方下载页](https://jrsoftware.org/inno-setup/downloads) 获取 7.1.1 x64，或从 [官方 7.1.1 发布页](https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1) 的 Assets 选择 `innosetup-7.1.1-x64.exe`。直链返回 404 时，从发布页重新找到该资源。下载后先按[官方验签说明](https://jrsoftware.org/inno-setup/downloads/verify)核对发布者和签名，再安装到构建机上的指定目录。[CI 工作流](../.github/workflows/session-admission-preview.yml)包含固定下载 SHA-256、验签和便携安装的完整示例。
+
+将 `$compiler` 设为同时包含 `ISCC.exe` 和 `license.txt` 的目录。打包脚本会检查 `ISCC.exe --version` 为 `7.1.1`，且其 Authenticode 签名状态为 `Valid`、签名主体匹配 `Pyrsys B.V.`。如果当前环境无法获取通过校验的编译器，可以单独生成便携 ZIP，并说明 EXE 打包卡在编译器获取或验签。
+
+### 生成 Host 和 Viewer
+
+```powershell
+$compiler = 'C:\Tools\Inno Setup 7' # 替换为实际目录
+$rev = git rev-parse --short HEAD
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$roles = "build/roles-$rev-$stamp"
+$installers = "build/installers-$rev-$stamp"
+
+.\scripts\package-roles.ps1 -OutputDirectory $roles
+.\scripts\package-exe-installers.ps1 -RoleDirectory $roles -CompilerDirectory $compiler -OutputDirectory $installers
+```
+
+第一步生成两个自包含便携 ZIP 和对应的 `.sha256` 文件。已有同一提交的两个 ZIP 和校验文件时，可以把 `$roles` 指向该目录并直接做第二步。两个输出路径都必须是 `build/` 下尚不存在的目录。打包失败后重试时使用新的输出路径。
+
+第二步生成 `RelaxDesk-Host-Setup-x64.exe`、`RelaxDesk-Viewer-Setup-x64.exe`、各自的 `.sha256` 文件和 `installers.json`。交付时用 `installers.json` 核对版本、源码提交和 SHA-256。编译器的签名与产物的签名是两回事，当前脚本生成的 EXE 标记为 `UNSIGNED_EXPERIMENTAL`。
+
+仅验证编译时，在第二条命令加 `-CheckOnly`，此时输出 `compile-check.json`。要验证安装、升级和卸载，可在专用测试账号下用 PowerShell 7 执行下列命令。测试会操作当前用户的应用条目、快捷方式和 Viewer 的 Win+R 命令，结果写入测试目录的 `result.json`。
+
+```powershell
+.\scripts\test-exe-installers.ps1 -InstallerDirectory $installers -OutputDirectory "build/installer-test-$rev-$stamp" -RunUserIntegration -SkipMachineServicePreview
+```
+
 ## 发行限制
 
 当前仍为实验版，代码签名、SmartScreen、不同 Home 设备和真实服务部署需分别确认，不把安装器自动化当作完整发行验收。旧候选包路径、哈希和逐次安装记录已移除；历史版本可从 Git 历史追溯。
