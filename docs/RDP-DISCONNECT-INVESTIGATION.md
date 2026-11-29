@@ -74,3 +74,16 @@ WPF 契约使用回环 TCP/TLS、本机测试 Broker、模拟 Windows 会话状�
 2. **Windows 会话及安全桌面。** 需要用 WTS 事件关联机器授权、目标会话和显示代次，分别验证锁屏、Winlogon 与 UAC。切换前释放旧输入、终止旧 Worker，使用 Windows 原生登录校验并要求新的输入绑定。当前 Worker 的授权覆盖普通桌面和特定 UAC 条件。登录前、锁屏解锁和注销后 Worker 尚待实现并进行真实设备验证。
 3. **显示与 Headless。** 保留已有 DXGI/WGC/GDI 和显示切换机制。下一步在真实无显示输出和 RDP 输出重新枚举条件下验证捕获及输入暂停，测量恢复时间，再决定是否评估独立可选的 IddCx 驱动及其签名与部署。
 4. **实机验收。** 使用 Windows 11 Home 实体机、Windows Server 本地设备或虚拟机、无实体显示器的云 Windows Server。分别覆盖锁屏、注销、冷启动、UAC、MSTSC 生命周期、显示变化、会话隔离、服务升级恢复与卸载。记录各路径的可达性、恢复时间和端到端延迟。
+
+## 2026-11-29 源码修复（`b419960` 之后）
+
+在 `a3e2890` 拆分附加配置、`4298779` 要求 Broker 审批、`f94911d` 放行协议动作之后，对照当前源码发现首个实际失败点：HostShell 读取的 `%ProgramData%\RelaxDesk\rdp\attach-policy.json` 没有写入者，而 UI 授权写入的是 `%ProgramFiles%\RelaxDesk\Broker\broker-install.json` 的 `LockedConsoleEnabled`/`Owner`。结果附加不会启动，Viewer 只能看到桌面不可用。
+
+同一轮修复的时序问题：
+
+- 附加可能先于 HostShell 的租约清理完成；旧清理看到会话已 `Active` 会走普通 `DISCONNECT`，丢失 `WindowsSessionDisconnected`。现在按失败原因、当前桌面和 `SessionRdpAttach.IsAttached` 判断 Windows 会话转换。
+- 自动重连携带 `reconnectOnly=true`；旧会话释放期间 Host 返回 `admission-pending-v5`/`admission-busy-v5`，旧 Viewer 只把 `admission-desktop-unavailable-v5` 当可重试。现在 `admission-pending-v5` 始终在 5 次/120 秒窗口内重试，`admission-busy-v5` 仅在 Viewer 已进入桌面恢复后重试。
+- `StopSharing` 和撤销机器授权现在释放 loopback helper；停止后抑制再附加。
+- 新增 `--rdp-attach-contracts`：真实 Host 进程、TLS/媒体和跨进程测试 Broker，合成 WTS/RDP 客户端；覆盖 Viewer 已连接时断开、附加先于租约重建、新 Viewer、停止抑制和撤销释放。
+
+本轮契约通过，但**没有新的 Server 2022 实机证据**。实机复现步骤、证据字段、预期日志和缺失证据见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。

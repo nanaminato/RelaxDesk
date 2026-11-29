@@ -1,6 +1,6 @@
 # 多用户独立会话：RDP Loopback 技术验证
 
-更新：2026-11-29。状态：**Phase 1（技术验证）实现完成，目标 Windows Server 尚未执行**。本文记录机制定位、Windows 事实、验证工具、判据与剩余风险，以及 Phase 2 的架构边界。模拟与单元测试不能代替本文列出的实机结论。
+更新：2026-11-29。状态：**Phase 1（技术验证）实现完成；HostShell loopback 附加 pilot 已接入，本轮修复授权来源、断开→附加→租约重建时序和停止/撤销释放。目标 Windows Server 2022 的实机复测仍待执行。** 本文记录机制定位、Windows 事实、验证工具、判据与剩余风险，以及 Phase 2 的架构边界。模拟与单元测试不能代替本文列出的实机结论。本文混有不同提交的记录：第 9 节的 192.168.1.3 观测来自早前提交，不等于 `b419960` 之后的复测；本轮结果见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。
 
 ## 1. 要解决的问题
 
@@ -160,23 +160,31 @@ Viewer ──TLS──> Host（运行在 Administrator 会话 4，捕获/编码/
 4. 普通用户不能把私有桌面的 owner 设为 SYSTEM；应以当前用户为 owner 再显式授权。
 5. 可见桌面承载 mstsc 会产生**自引用镜像**；必须放在私有桌面，且证书提示要由切换到该桌面的线程处理。
 
-仍未解决的架构约束：HostShell 的协调租约在 Viewer 准入期间每 250 ms 检查会话；Host 内附加的约 1.2 秒过渡里会话为 `Disconnected`，HostShell 会按旧逻辑结束当前 Viewer 授权（Viewer 显示“Host 已拒绝”）。正式版需要让 HostShell 在租约判定前触发/容忍附加。当前运行的是临时 SYSTEM 守护进程（`--rdp-attach-watch`，私有桌面客户端），会持续保持会话 `Active`；它不随重启自动恢复，`C:\ProgramData\RelaxDesk\rdp\watch.enabled` 为开关。
+早前版本的架构约束：HostShell 的协调租约每 250 ms 检查会话；Host 内附加的约 1.2 秒过渡里会话为 `Disconnected`，HostShell 会按旧逻辑结束当前 Viewer 授权。该约束已由 HostShell 在租约判定前附加（`SessionRdpAttach`，私有桌面、以自身 Host 可执行文件为 helper）解决；本轮再修掉附加授权来源、清理原因和 Viewer 重试窗口。临时 SYSTEM 守护进程（`--rdp-attach-watch`）仍保留为无 HostShell 部署的回退，不随重启自动恢复，`C:\ProgramData\RelaxDesk\rdp\watch.enabled` 为开关。
 
-**2026-11-29 收敛结果**：HostShell 已改为在租约判定前附加（`SessionRdpAttach`，私有桌面、以自身 Host 可执行文件为 helper），实机结果 `shell_session_attach_started → ready`（1.2 s）后 Viewer 正常（`input_route`、`capture_display 1280×800`、`admin_input_first_forwarded`），控制台会话未变。
+早前实测（不是本轮 `b419960` 后的复测）：`shell_session_attach_started → ready`（1.2 s）后 Viewer 正常（`input_route`、`capture_display 1280×800`、`admin_input_first_forwarded`），控制台会话未变。
 
-已知时序与遗留项：
+已知时序与遗留项（对照 `a3e2890`、`4298779`、`f94911d` 和当前源码）：
 
-- 关闭 mstsc 后会经历“断开 → 附加 → Broker 租约重建”约 2–4 秒；期间发起 Viewer 连接会被拒绝，需在 `service_lease_recovered` 之后重试。
-- Host 内钩子与 HostShell 目前共用一个 `rdp-attach.json` 开关，存在两个附加者同时动作的可能；下一步应拆成两个独立配置（HostShell 专用开关），Host 内钩子只在无 HostShell 的部署里启用。
-- 守护进程的开机自启任务已注册（`RelaxDeskRdpAttachWatch`，SYSTEM/ONSTART），但脚本先检查 `watch.enabled`，默认不运行；HostShell 路径验证通过后它保持禁用。
-- 分辨率仍为 RDP 默认 1280×800（应用会重排），原尺寸记录/恢复未实现。
+| 遗留项 | 当前状态 |
+| --- | --- |
+| 关闭 mstsc 后“断开 → 附加 → Broker 租约重建”约 2–4 秒，期间 Viewer 被拒绝 | **已按源码修复**：`ConnectionRecovery` 允许 `admission-pending-v5`，并在 Viewer 已进入桌面恢复时允许 `admission-busy-v5`；`ServiceCoordination` 即使附加先完成也发送 `WINDOWS_SESSION_DISCONNECTED`，使 Viewer 进入 5 次/120 秒有界重试。契约见 `--rdp-attach-contracts`；实机窗口未测。 |
+| Host 内钩子与 HostShell 共用 `rdp-attach.json`，可能两个附加者同时动作 | **已拆分**。Host 内钩子使用 `%LOCALAPPDATA%\RelaxDesk\rdp-host-attach.json`（仅无 HostShell 的便携/手动部署；仓库没有自动写入者）；HostShell 不再依赖无写入者的 `attach-policy.json`，而是用 Broker 安装记录中的机器锁屏授权做预检，并由 LocalSystem Broker 的 `rdp-attach-authorize` 复核。 |
+| 守护进程开机自启任务 `RelaxDeskRdpAttachWatch` 默认不运行 | **保持禁用**。HostShell 路径验证通过后不需要它；`--rdp-attach-watch` 仅作为无 HostShell 部署的回退，仍以 `C:\ProgramData\RelaxDesk\rdp\watch.enabled` 为开关。 |
+| 分辨率仍为 RDP 默认 1280×800，原尺寸未记录/恢复 | **已实现**：`SessionRdpAttach.RecordDisplaySize` 保存最近可用尺寸，附加时传 `--width/--height`。需要在目标机核对应用是否仍重排。 |
+| 实机附加结论 | 早前提交在 192.168.1.3 得到 `Disconnected → Active`、控制台不变和 Viewer 端到端结果；`b419960` 后的本轮**没有**目标机登录，只有契约验证。 |
+| Phase 2 `SessionProvider` 改造 | 未开始；在目标机通过本文第 5 节判据前不接入 Host 准入与 Broker 路由。 |
 
 ```powershell
 dotnet build RelaxDesk.sln -c Release
 dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --session-attachment
 dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --loopback-relay
+dotnet src/RelaxDesk.HostShell/bin/Release/net11.0-windows/RelaxDesk.HostShell.dll --rdp-attach-contracts `
+  src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll `
+  src/RelaxDesk.Service/bin/Release/net11.0-windows/RelaxDesk.Service.dll
 ```
 
 - `--session-attachment`：27 项规划/校验用例（策略、SID、会话状态、控制台、重复会话、RDP 监听、附加后不变量）。
 - `--loopback-relay`：16 项中继与 `.rdp` 生成用例（仅回环、字节转发、端口拒绝、第二轮重连）。
-- 探针本身需要在目标 Windows Server 上以 LocalSystem 运行，本轮未执行，因此**没有任何实机附加结论**。
+- `--rdp-attach-contracts`：15 项 HostShell/Host/TLS/跨进程 Broker 契约，覆盖 Viewer 已连接时断开、附加先于租约重建、新 Viewer、停止抑制和撤销释放（合成 RDP 客户端/WTS，不注入真实输入）。
+- 探针本身仍需要在目标 Windows Server 上以 LocalSystem 运行；本轮没有目标机登录，因此**没有新的实机附加结论**。早前提交的 192.168.1.3 结果仍见第 9 节，但不能当作当前提交的复测。

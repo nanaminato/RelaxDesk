@@ -14,6 +14,7 @@
 ## 安全与排障
 
 - [认证、设备信任与会话接管](SESSION-ADMISSION.md)
+- [无人值守与 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)
 - [键盘、输入法与鼠标](INPUT.md)
 - [故障排查与日志](DIAGNOSTICS.md)
 
