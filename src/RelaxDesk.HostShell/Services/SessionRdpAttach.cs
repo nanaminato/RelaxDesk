@@ -332,9 +332,12 @@ internal static class SessionRdpAttach
                     {
                         attachment.StopAccepting();
                         // A newly owned attachment supersedes an earlier external yield.
-                        try { File.Delete(YieldPath); }
-                        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                        { Record("session_attach_yield_clear_failed type=" + error.GetType().Name); }
+                        if (direct)
+                        {
+                            try { File.Delete(YieldPath); }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                            { Record("session_attach_yield_clear_failed type=" + error.GetType().Name); }
+                        }
                         Volatile.Write(ref cooldownUntil, 0);
                         current = attachment;
                         attached = true;
