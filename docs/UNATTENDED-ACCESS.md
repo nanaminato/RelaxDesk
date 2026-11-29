@@ -63,6 +63,8 @@ Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 
 
 ## MSTSC 云服务器验收
 
+新版 Viewer 在已建立的密码认证会话收到 Windows 锁屏或原会话断开通知后，会用已验证的 TLS 指纹和原设备凭据发起有界重连。重连重新经过 Host 准入及 Broker 锁屏授权。明确停止共享、被其他 Viewer 取代或 Windows 明确拒绝控制台附加时结束恢复。
+
 1. 安装版本匹配的 Host 和 Viewer。在 Host 的服务设置中更新或修复 Broker，连接服务并开始共享。通过现有 RelaxDesk 用户名、密码和本机批准，将测试 Viewer 登记为受信任设备。复制 Host 登录设置里的 TLS 证书指纹和受信任设备列表里对应的 Viewer 设备指纹。
 2. 从同一 Windows 账户打开管理员 PowerShell。使用 Host 应用包内的服务维护程序启用指定设备。以下变量使用刚复制的指纹，保留前导零并使用大写十六进制。
 

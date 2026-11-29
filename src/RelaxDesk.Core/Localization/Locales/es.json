@@ -471,7 +471,7 @@
     "Ui.HostWindow.Text458": "Solicitud de  {0}",
     "Ui.SessionToolbar.Text459": "Introduzca un porcentaje entero entre 25 y 400",
     "Ui.PasswordLogin.Text460": "Introduzca un usuario de {0} a {1} caracteres.",
-    "Ui.ConnectionLifecycle.Text461": "Introduzca IP y puerto remotos válidos.",
+    "Ui.ConnectionLifecycle.Text461": "Introduzca un nombre de host o una dirección IP remota y un puerto válidos.",
     "Ui.ConnectionLifecycle.Text462": "Introduzca usuario y contraseña de {0} a {1} caracteres.",
     "Ui.FileTransferQueue.Text463": "Seleccione archivos o carpetas; no se admite subir unidades completas",
     "Ui.HostProcess.Text464": "Seleccione IP y puerto locales válidos",

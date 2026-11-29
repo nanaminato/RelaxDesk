@@ -471,7 +471,7 @@
     "Ui.HostWindow.Text458": "Request from  {0}",
     "Ui.SessionToolbar.Text459": "Enter a whole-number percentage from 25 to 400",
     "Ui.PasswordLogin.Text460": "Enter a username of {0}–{1} characters.",
-    "Ui.ConnectionLifecycle.Text461": "Enter a valid remote IP address and port.",
+    "Ui.ConnectionLifecycle.Text461": "Enter a valid remote hostname or IP address and port.",
     "Ui.ConnectionLifecycle.Text462": "Enter a username and a password of {0}–{1} characters.",
     "Ui.FileTransferQueue.Text463": "Select files or folders; entire drives cannot be uploaded",
     "Ui.HostProcess.Text464": "Select a valid local IP address and port",

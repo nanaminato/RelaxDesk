@@ -26,8 +26,7 @@ public sealed record ViewerPreferences
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1));
         if (LoginNames is null || LoginNames.Length > 20 || LoginNames.Any(entry => entry is null ||
-            !System.Net.IPEndPoint.TryParse(entry.Endpoint, out var endpoint) || endpoint.Port is < 1 or > 65535 ||
-            endpoint.ToString() != entry.Endpoint || !PasswordVerifier.ValidUserName(entry.UserName)) ||
+            !ConnectionHistory.IsCanonicalEndpoint(entry.Endpoint) || !PasswordVerifier.ValidUserName(entry.UserName)) ||
             LoginNames.Select(entry => entry.Endpoint).Distinct(StringComparer.Ordinal).Count() != LoginNames.Length)
             throw new InvalidDataException("Invalid remembered login names");
     }

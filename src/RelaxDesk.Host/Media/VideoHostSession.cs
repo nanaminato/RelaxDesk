@@ -741,6 +741,12 @@ internal static class VideoHostSession
             var currentDesktop = WindowsSessionAccess.Read();
             desktopEnd = currentDesktop.SessionChangeFrom(originalDesktop) ?? currentDesktop.Denial;
         }
+        if (desktopEnd == "session-not-active" && originalDesktop is not null)
+        {
+            var currentDesktop = WindowsSessionAccess.Read();
+            if (currentDesktop.ConnectionState == 4 && currentDesktop.SessionChangeFrom(originalDesktop) is null)
+                desktopEnd = "session-disconnected";
+        }
         HostSessionLog.Write($"session_end worker={worker} stage={failure?.Stage ?? "shutdown"} completed_frames={failure?.CompletedFrames ?? 0} state={first.Status} error_type={failure?.Error.GetType().Name ?? "none"} hresult=0x{failure?.Error.HResult ?? 0:X8} reason={failure?.Error.Message ?? "worker completed/cancelled"}");
         // Stop file I/O before closing the shared grants so transport loss can
         // suspend a resumable transfer instead of looking like a file denial.
@@ -771,6 +777,7 @@ internal static class VideoHostSession
                     var reason = lease?.Replacement.IsCancellationRequested == true ? SessionEndReason.ReplacedByViewer : desktopEnd switch
                     {
                         "session-locked" => SessionEndReason.WindowsLocked,
+                        "session-disconnected" => SessionEndReason.WindowsSessionDisconnected,
                         "physical-console-session-changed" => SessionEndReason.WindowsSessionChanged,
                         "input-desktop-unavailable" or "input-desktop-unsupported" or "thread-desktop-unsupported" or
                             "expected-desktop-transition-expired" => SessionEndReason.WindowsDesktopUnavailable,

@@ -35,12 +35,10 @@ public sealed partial class ViewerWindow
     {
         if (connectionRun is not null) return;
         ClearConnectionError();
-        if (!IPAddress.TryParse(host.Text.Trim(), out var address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ||
-            address.IsIPv4MappedToIPv6 && address.MapToIPv4().Equals(IPAddress.Any) ||
-            !int.TryParse(port.Text, out int number) || number is < 1 or > 65535)
+        if (!int.TryParse(port.Text, out int number) || !ConnectionHistory.TryEndpoint(host.Text.Trim(), number, out var endpoint))
         { LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text461"); ShowConnectionError(new FormatException("Invalid endpoint"), "configuration"); return; }
-        var target = new ConnectionTarget(address.ToString(), number, pinnedConnection.IsChecked == true, fingerprint.Text, token.Password, RequestedFeatures(), fullScreen || startFullScreen.IsChecked == true,DisplayProtocol.TopologyVersion,networkMode.SelectedIndex switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto }, fullControl);
-        if (!App.VerificationMode || !IPAddress.IsLoopback(address) || loginName.Text.Length != 0)
+        var target = new ConnectionTarget(endpoint.Address, number, pinnedConnection.IsChecked == true, fingerprint.Text, token.Password, RequestedFeatures(), fullScreen || startFullScreen.IsChecked == true,DisplayProtocol.TopologyVersion,networkMode.SelectedIndex switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto }, fullControl);
+        if (!App.VerificationMode || !(IPAddress.TryParse(endpoint.Address, out var address) && IPAddress.IsLoopback(address)) || loginName.Text.Length != 0)
         {
             string name = loginName.Text.Trim();
             if (!PasswordVerifier.ValidUserName(name) || !PasswordVerifier.ValidPasswordLength(target.Token.Length))
@@ -48,7 +46,7 @@ public sealed partial class ViewerWindow
                 LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text462",PasswordVerifier.MinimumPasswordLength,PasswordVerifier.MaximumPasswordLength);
                 return;
             }
-            target = target with { UserName = name, Pin = RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(new IPEndPoint(address, number).ToString()) ?? "", FullControl = true };
+            target = target with { UserName = name, Pin = RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(endpoint.ToString()) ?? "", FullControl = true };
             token.Clear();
         }
         if (smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
@@ -57,6 +55,7 @@ public sealed partial class ViewerWindow
         connectionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         connect.IsEnabled = connectionCard.IsEnabled = false; disconnect.IsEnabled = true;
         string? approvedPin = null; int retry = 0;
+        bool recoveringDesktop = false;
         Stopwatch? outage = null;
         using var recoveryBudget = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         try
@@ -79,13 +78,14 @@ public sealed partial class ViewerWindow
                     approvedPin = result.Pin;
                     target = target with { Token = target.UserName is null ? "" : target.Token, Pin = approvedPin, Features = result.Features, FullScreen = result.FullScreen };
                     // Briefly successful handshakes must not permit endless reconnect loops.
-                    if (result.Stable) { retry = 0; outage = null; }
+                    if (result.Stable) { retry = 0; outage = null; recoveringDesktop = false; }
                 }
                 if (lifetime.IsCancellationRequested) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
                 if (recoveryBudget.IsCancellationRequested)
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text433"); break; }
                 if (result.Error is null) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
-                if (approvedPin is null || !PipelineAllowsReconnect || !ConnectionRecovery.IsTransient(result.Error) || (smoke is not null && !smoke.ReconnectTest))
+                bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);
+                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || ConnectionRecovery.IsTransient(result.Error)) || (smoke is not null && !smoke.ReconnectTest))
                 {
                     SetConnectionPhase(result.Error is RemoteSessionEndedException ? ConnectionPhase.Disconnected : ConnectionPhase.Failed);
                     LocalizedText.Bind(status,"Text",()=>result.Error switch
@@ -109,6 +109,7 @@ public sealed partial class ViewerWindow
                         RemoteSessionEndedException { Reason: SessionEndReason.WindowsDesktopUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text038"),
                         RemoteSessionEndedException { Reason: SessionEndReason.InputWorkerUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text037"),
                         RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text035"),
+                        RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionDisconnected } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
                         RemoteSessionEndedException => Strings.Get("Ui.ConnectionLifecycle.Text029"),
                         System.Security.Authentication.AuthenticationException => Strings.Get("Ui.ConnectionLifecycle.Text296"),
                         InvalidDataException => Strings.Get("Ui.ConnectionLifecycle.Text088"),
@@ -118,6 +119,7 @@ public sealed partial class ViewerWindow
                     break;
                 }
                 if (outage is null) outage = Stopwatch.StartNew();
+                recoveringDesktop |= retryDesktop;
                 var delay = ConnectionRecovery.Delay(++retry, outage.Elapsed, Random.Shared.NextDouble());
                 if (delay is null || recoveryBudget.IsCancellationRequested)
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text434"); break; }

@@ -471,7 +471,7 @@
     "Ui.HostWindow.Text458": "接続元  {0}",
     "Ui.SessionToolbar.Text459": "25～400の整数の割合を入力してください",
     "Ui.PasswordLogin.Text460": "ユーザー名は{0}～{1}文字で入力してください。",
-    "Ui.ConnectionLifecycle.Text461": "有効な遠隔IPアドレスとポートを入力してください。",
+    "Ui.ConnectionLifecycle.Text461": "有効なリモートホスト名またはIPアドレスとポートを入力してください。",
     "Ui.ConnectionLifecycle.Text462": "ユーザー名と{0}～{1}文字のパスワードを入力してください。",
     "Ui.FileTransferQueue.Text463": "ファイルやフォルダーを選んでください。ドライブ全体は送信できません",
     "Ui.HostProcess.Text464": "有効なローカルIPアドレスとポートを選んでください",

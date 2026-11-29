@@ -34,9 +34,9 @@ public sealed partial class ViewerWindow
         ConfigureConnectionHistory();
         resetPin.Click += (_, _) =>
         {
-            if (!System.Net.IPAddress.TryParse(host.Text.Trim(), out var address) || !int.TryParse(port.Text, out int number) || number is < 1 or > 65535) return;
+            if (CurrentCredentialEndpoint() is not { } endpoint) return;
             if (MessageBox.Show(this, Strings.Get("Ui.ViewerWindow.Text376"), Strings.Get("Ui.ViewerWindow.Text378"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
-            try { PasswordLoginSettings.SaveServerPin(new System.Net.IPEndPoint(address, number).ToString(), null); }
+            try { PasswordLoginSettings.SaveServerPin(endpoint, null); }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException) { LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text289"); }
         };
         ConfigureSavedCredentials();

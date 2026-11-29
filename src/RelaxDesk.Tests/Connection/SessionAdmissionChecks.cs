@@ -178,7 +178,7 @@ internal static class SessionAdmissionChecks
             int prompted = 0;
             try
             {
-                await viewer.ConnectWithPassword("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, pin,
+                await viewer.ConnectWithPassword("localhost", ((IPEndPoint)listener.LocalEndpoint).Port, pin,
                     "tester", "fixture-password", (_, _) => Task.FromResult(false), ct, reconnectOnly: mode == "reconnect",
                     deviceCredential: credential, confirmTakeover: _ => { prompted++; return Task.FromResult(mode == "confirm"); });
                 if (mode != "locked-console-active") throw new IOException("Fixture must not authorize a desktop");

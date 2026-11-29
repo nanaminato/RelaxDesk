@@ -1,6 +1,6 @@
 using RelaxDesk.SharedUI;
 using System.ComponentModel;
-using System.Net;
+using RelaxDesk.Core;
 using System.Windows;
 using System.Windows.Controls;
 using RelaxDesk.Windows;
@@ -12,9 +12,7 @@ public sealed partial class ViewerWindow
     ViewerCredentialStore? credentialStore;
     bool loadingCredential;
     string? credentialEndpoint;
-    string? CurrentCredentialEndpoint() => IPAddress.TryParse(host.Text.Trim(), out var ip) &&
-        int.TryParse(port.Text, out int number) && number is >= 1 and <= 65535
-            ? new IPEndPoint(ip, number).ToString() : null;
+    string? CurrentCredentialEndpoint() => int.TryParse(port.Text, out int number) && ConnectionHistory.TryEndpoint(host.Text.Trim(), number, out var endpoint) ? endpoint.ToString() : null;
 
     void ConfigureSavedCredentials()
     {
@@ -61,7 +59,7 @@ public sealed partial class ViewerWindow
     void SaveConnectedCredential(ConnectionTarget target, bool remember)
     {
         if (target.UserName is null) return;
-        string endpoint = new IPEndPoint(IPAddress.Parse(target.Host), target.Port).ToString();
+        string endpoint = new ConnectionEndpoint(target.Host, target.Port).ToString();
         preferences = preferences with { LoginNames = [new(endpoint, target.UserName), .. preferences.LoginNames.Where(entry => entry.Endpoint != endpoint).Take(19)] };
         SavePreferences();
         if (credentialStore is null) return;

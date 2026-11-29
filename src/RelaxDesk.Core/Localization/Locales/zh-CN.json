@@ -471,7 +471,7 @@
     "Ui.HostWindow.Text458": "请求来源  {0}",
     "Ui.SessionToolbar.Text459": "请输入 25–400 之间的整数百分比",
     "Ui.PasswordLogin.Text460": "请输入 {0} 至 {1} 个字符的用户名。",
-    "Ui.ConnectionLifecycle.Text461": "请输入有效的远程 IP 和端口。",
+    "Ui.ConnectionLifecycle.Text461": "请输入有效的远程域名或 IP 地址，以及端口。",
     "Ui.ConnectionLifecycle.Text462": "请输入用户名和 {0} 至 {1} 个字符的密码。",
     "Ui.FileTransferQueue.Text463": "请选择文件或文件夹，不能上传整个驱动器",
     "Ui.HostProcess.Text464": "请选择有效的本机 IP 和端口",

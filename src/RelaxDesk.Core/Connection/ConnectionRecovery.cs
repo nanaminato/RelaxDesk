@@ -20,7 +20,7 @@ public sealed class UdpMediaUnavailableException(UdpMediaFailure reason, Excepti
 {
     public UdpMediaFailure Reason { get; } = reason;
 }
-public enum SessionEndReason { WindowsSessionUnavailable = 1, WindowsLocked = 2, WindowsSessionChanged = 3, WindowsDesktopUnavailable = 4, InputWorkerUnavailable = 5, ReplacedByViewer = 6 }
+public enum SessionEndReason { WindowsSessionUnavailable = 1, WindowsLocked = 2, WindowsSessionChanged = 3, WindowsDesktopUnavailable = 4, InputWorkerUnavailable = 5, ReplacedByViewer = 6, WindowsSessionDisconnected = 7 }
 public sealed class RemoteSessionEndedException(SessionEndReason? reason = null) : IOException("Host explicitly ended this session")
 {
     public SessionEndReason? Reason { get; } = reason;
@@ -30,6 +30,9 @@ public static class ConnectionRecovery
 {
     public const int MaximumRetries = 5;
     public static readonly TimeSpan RecoveryWindow = TimeSpan.FromSeconds(120);
+    public static bool CanRetryDesktop(Exception error, bool recoveringDesktop) =>
+        error is RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionDisconnected or SessionEndReason.WindowsLocked } ||
+        recoveringDesktop && error is HostAdmissionException { Reason: "admission-desktop-unavailable-v5" };
     public static bool IsTransient(Exception error)
     {
         while (error is AggregateException aggregate && aggregate.InnerExceptions.Count == 1) error = aggregate.InnerExceptions[0];
