@@ -287,6 +287,18 @@ public sealed class SessionClient : IDisposable
             ConnectionStepChanged?.Invoke("host-approval");
             approval = await Wire.Read(Control, ct);
         }
+        if (approval.Kind == FullControlProtocol.LockedConsoleChallenge)
+        {
+            if (userName is null || !deviceChallenged || deviceKey is null ||
+                approval.Data is not { Length: 32 } challenge ||
+                approval != new Packet(FullControlProtocol.LockedConsoleChallenge, Data: challenge))
+                throw new AuthenticationException("Invalid locked console device challenge");
+            using var proofDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            proofDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+            var proof = DeviceIdentity.SignLockedConsole(deviceKey, challenge, VerifiedFingerprint);
+            await Wire.Write(Control, new(FullControlProtocol.LockedConsoleProof, Data: proof), proofDeadline.Token);
+            approval = await Wire.Read(Control, ct);
+        }
         if (approval.Kind == "takeover-offer-v5")
         {
             if (userName is null || !deviceChallenged || reconnectOnly || confirmTakeover is null ||

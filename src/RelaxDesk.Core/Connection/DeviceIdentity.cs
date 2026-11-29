@@ -30,19 +30,25 @@ public static class DeviceIdentity
     public static string Fingerprint(ECDsa key) => Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo()));
 
     public static byte[] Sign(ECDsa key, byte[] challenge, string tlsFingerprint) =>
-        key.SignData(Transcript(challenge, tlsFingerprint), HashAlgorithmName.SHA256,
+        key.SignData(Transcript(challenge, tlsFingerprint, "RelaxDesk Work device proof v1\0"u8), HashAlgorithmName.SHA256,
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
     public static bool Verify(ECDsa key, byte[] challenge, string tlsFingerprint, byte[] signature) =>
-        signature.Length == 64 && key.VerifyData(Transcript(challenge, tlsFingerprint), signature,
+        signature.Length == 64 && key.VerifyData(Transcript(challenge, tlsFingerprint, "RelaxDesk Work device proof v1\0"u8), signature,
             HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
-    static byte[] Transcript(byte[] challenge, string tlsFingerprint)
+    public static byte[] SignLockedConsole(ECDsa key, byte[] challenge, string tlsFingerprint) =>
+        key.SignData(Transcript(challenge, tlsFingerprint, "RelaxDesk locked console proof v1\0"u8), HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
+    public static bool VerifyLockedConsole(ECDsa key, byte[] challenge, string tlsFingerprint, byte[] signature) =>
+        signature.Length == 64 && key.VerifyData(Transcript(challenge, tlsFingerprint, "RelaxDesk locked console proof v1\0"u8), signature,
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
+    static byte[] Transcript(byte[] challenge, string tlsFingerprint, ReadOnlySpan<byte> domain)
     {
         if (challenge.Length != 32 || tlsFingerprint.Length != 64 || !tlsFingerprint.All(char.IsAsciiHexDigit))
             throw new CryptographicException("Invalid device challenge");
-        // Keep the existing transcript domain for the v2 wire protocol.
-        ReadOnlySpan<byte> domain = "RelaxDesk Work device proof v1\0"u8;
         byte[] bytes = new byte[domain.Length + 64];
         domain.CopyTo(bytes);
         challenge.CopyTo(bytes, domain.Length);

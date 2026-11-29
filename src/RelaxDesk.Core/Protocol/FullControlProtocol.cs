@@ -10,6 +10,8 @@ public static class FullControlProtocol
     public const string InputUnavailable = "full-control-input-unavailable-v5";
     public const string DeviceChallenge = "device-challenge-v5";
     public const string DeviceProof = "device-proof-v5";
+    public const string LockedConsoleChallenge = "locked-console-challenge-v1";
+    public const string LockedConsoleProof = "locked-console-proof-v1";
 
     public static void RequireCurrent(Packet packet)
     {

@@ -29,4 +29,6 @@
 
 机器级锁屏授权写入 Broker 的受保护安装记录，默认为关闭。管理员可从完整 Host 程序包运行 `RelaxDesk.Service.exe --set-locked-console-access --owner-sid <已安装 Broker 的账户 SID> enable` 或用 `disable` 撤销。启用要求安装记录、当前服务注册和已验证的 LocalSystem Worker 部署全部一致。安装升级保留原账户的授权，移除 Worker 的升级清除该授权。该设置目前用于验证配置路径，生产 Broker 尚未将它用于签发 Viewer 的锁屏租约。
 
+锁屏设备证明复用 Viewer 现有设备密钥，另用单独的签名域绑定 Broker 单次随机数与当前 TLS 证书。Broker 验证证明时同时核对本机请求的 SID、会话和 PID，并查询设备是否仍受信任。该证明是锁屏授权的一个条件，现有密码检查和机器授权仍独立执行。
+
 生产 HostShell 现使用现有的自动采集模式，先尝试 DXGI。若初始化返回设备不支持或找不到输出，或原生采集模块加载失败，改用 GDI 并写入 `capture_fallback`。显式 DXGI 模式仍可用于隔离诊断。此次改动针对云端早先观测到的 `D3D11CreateDevice hardware: 0x887A0004`。它保留原会话检查，已断开且锁定的会话仍会在采集开始前被拒绝。

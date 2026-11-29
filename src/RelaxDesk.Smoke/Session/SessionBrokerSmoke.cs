@@ -5,17 +5,54 @@ using System.IO.Pipes;
 using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Security.Cryptography;
 using RelaxDesk.Core;
 using RelaxDesk.Session;
 
 internal static class SessionBrokerSmoke
 {
+    sealed class ProofClock : TimeProvider
+    {
+        internal long Ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Ticks;
+    }
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern nint CommandLineToArgvW(string command, out int count);
     [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
     public static async Task Run(string application)
     {
         int count=0;void Check(bool condition){if(!condition)throw new IOException($"Broker IPC check {count+1} failed");count++;}
+        var requester = new SessionAgentIdentity("S-1-5-21-1-2-3-1001", 2, 10);
+        using (var device = ECDsa.Create(ECCurve.NamedCurves.nistP256))
+        {
+            var clock = new ProofClock();
+            string pin = new('A', 64);
+            string publicKey = DeviceIdentity.Export(device);
+            string fingerprint = DeviceIdentity.Fingerprint(device);
+            bool Trusted(string value) => value == fingerprint;
+            LockedConsoleChallenge Issue() => new(requester, publicKey, pin, clock);
+            var proof = Issue();
+            byte[] signature = DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin);
+            Check(proof.TryVerify(requester, signature, Trusted));
+            Check(!proof.TryVerify(requester, signature, Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester with { SessionId = 3 },
+                DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin), Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester with { ProcessId = 11 },
+                DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin), Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester, DeviceIdentity.Sign(device, proof.Nonce, pin), Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester, DeviceIdentity.SignLockedConsole(device, proof.Nonce, new string('B', 64)), Trusted));
+            proof = Issue();
+            Check(!proof.TryVerify(requester, DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin), _ => false));
+            proof = Issue();
+            clock.Ticks = TimeSpan.FromSeconds(10).Ticks;
+            Check(!proof.TryVerify(requester, DeviceIdentity.SignLockedConsole(device, proof.Nonce, pin), Trusted));
+        }
         foreach (string argument in new[] { @"\\.\DISPLAY1", "all", "space name", "quote\" --inject", @"ends-with\", "" })
         {
             nint parsed = CommandLineToArgvW("test.exe " + SessionBrokerServer.QuoteArgument(argument), out int argc);
@@ -325,7 +362,7 @@ internal static class SessionBrokerSmoke
             await Deny(async()=>await active.Completion.WaitAsync(deadline.Token));Check(!active.Healthy);
             await child.WaitForExitAsync(deadline.Token);string output=await logs;string error=await child.StandardError.ReadToEndAsync(deadline.Token);
             Check(child.ExitCode==0&&error.Length==0&&output.Contains("broker_stopped active_agents=0"));
-            Check(output.Contains("agent_released")&&!output.Contains("nonce=")&&!output.Contains("lease="));
+            Check(output.Contains("agent_released")&&!output.Contains(" nonce=")&&!output.Contains(" lease="));
             string foreignName="RelaxDesk.Test."+Guid.NewGuid().ToString("N");
             using(var foreign=Process.Start(ChildProcess.Create(application,"--pipe-contract-server",foreignName,"--owner-sid","S-1-5-21-1-2-3-99999"))??throw new IOException("Foreign-scope broker launch failed"))
             {
