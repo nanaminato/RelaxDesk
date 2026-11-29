@@ -304,7 +304,11 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         try
         {
             using var user = WindowsIdentity.GetCurrent();
-            if (user.User is not { } sid || !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(sid.Value)) return null;
+            if (user.User is not { } sid || !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(sid.Value))
+            {
+                HostSessionLog.Write("locked_console_admission_blocked reason=machine-policy-disabled");
+                return null;
+            }
             if (display is not (null or "all") && lockedDisplayIdentity is null)
             {
                 HostSessionLog.Write("locked_console_display_scope_unavailable");

@@ -147,7 +147,7 @@ internal static class HostConnection
         var availableFeatures=lockedWorker is null ? SessionCapabilities.All : [];
         await VideoHostSession.Run(listener, client, tls, identity, hello, backend, stop,
             availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,credential,
-            lockedDisplay: lockedDisplay);
+            lockedDisplay: lockedDisplay, shellSession: shell);
     }
 
     internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey, CancellationToken stop)

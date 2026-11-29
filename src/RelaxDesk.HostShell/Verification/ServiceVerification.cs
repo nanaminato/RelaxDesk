@@ -47,7 +47,10 @@ internal static class ServiceVerification
                             await window.Decide(true);await connecting;Check((await viewer.Video.Read(deadline.Token)).Data.Length>0);
                             if (abrupt) broker.Kill(true);
                             else currentDesktop = desktop with { ConnectionState = 4 };
-                            while (!ConnectionRecovery.IsExplicitEnd(await SessionControl.Read(viewer.Control, deadline.Token))) { }
+                            Packet ended;
+                            do { ended = await SessionControl.Read(viewer.Control, deadline.Token); }
+                            while (!ConnectionRecovery.IsExplicitEnd(ended));
+                            if (!abrupt) Check(ended.EndReason == SessionEndReason.WindowsSessionDisconnected);
                             await Until(()=>!window.ServiceReady && window.Status=="等待连接");
                             Check(window.ServiceRequired && window.Host.Running && window.Host.ListeningEndpoint?.Port == port);
                             using var socket = new TcpClient();

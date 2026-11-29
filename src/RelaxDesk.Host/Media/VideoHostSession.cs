@@ -28,7 +28,7 @@ internal static class VideoHostSession
     public static async Task Run(TcpListener listener, TcpClient controlSocket, SslStream control, HostMediaIdentity identity,
         Packet hello, string backend, CancellationToken stop, string[]? grantedFeatures = null, string? selectedFileRoot = null, FileTransferResumeStore? fileResumes=null,string? selectedDisplay=null,AdminInputConnection? elevated=null,string? shellSessionId=null, AttachmentRouter? attachments=null,
         SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null, string? credential=null,
-        WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null)
+        WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null)
     {
         var certificate = identity.Certificate;
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
@@ -774,7 +774,9 @@ internal static class VideoHostSession
                 await controlWrite.WaitAsync(terminal.Token);
                 try
                 {
-                    var reason = lease?.Replacement.IsCancellationRequested == true ? SessionEndReason.ReplacedByViewer : desktopEnd switch
+                    var reason = lease?.Replacement.IsCancellationRequested == true ? SessionEndReason.ReplacedByViewer :
+                        shellSession?.WindowsDisconnected == true && desktopEnd is (null or "session-not-active" or "session-disconnected" or "session-locked")
+                            ? SessionEndReason.WindowsSessionDisconnected : desktopEnd switch
                     {
                         "session-locked" => SessionEndReason.WindowsLocked,
                         "session-disconnected" => SessionEndReason.WindowsSessionDisconnected,

@@ -99,7 +99,12 @@ internal sealed partial class HostWindow
             try
             {
                 CloseRequest();
-                await Host.Disconnect();
+                var currentDesktop = ReadServiceDesktop();
+                if (currentDesktop.SessionChangeFrom(original) is null &&
+                    (currentDesktop.ConnectionState == 4 || currentDesktop.Locked == true))
+                    await Host.DisconnectForWindowsSessionChange();
+                else
+                    await Host.Disconnect();
                 await agent.DisposeAsync();
                 // The protected input lease is acquired separately by the Host
                 // for each approved Viewer. Keep TCP/TLS bound while it is unavailable.

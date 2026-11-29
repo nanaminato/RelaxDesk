@@ -151,6 +151,7 @@ internal sealed class HostProcess
     public Task RevokeDevice(string fingerprint) =>
         process is { } child ? Send(child, "REVOKE " + fingerprint) : Task.CompletedTask;
     public Task Disconnect(string? expectedSessionId=null)=>SessionCommand("DISCONNECT",expectedSessionId);
+    public Task DisconnectForWindowsSessionChange() => SessionCommand("WINDOWS_SESSION_DISCONNECTED", null);
     Task SessionCommand(string command,string? expectedSessionId)
     {
         var child=process;string? id=expectedSessionId??SessionId;

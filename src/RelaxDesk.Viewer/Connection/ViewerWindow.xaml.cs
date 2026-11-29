@@ -36,7 +36,7 @@ public sealed partial class ViewerWindow
         {
             if (CurrentCredentialEndpoint() is not { } endpoint) return;
             if (MessageBox.Show(this, Strings.Get("Ui.ViewerWindow.Text376"), Strings.Get("Ui.ViewerWindow.Text378"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
-            try { PasswordLoginSettings.SaveServerPin(endpoint, null); }
+            try { PasswordLoginSettings.ClearServerTrust(endpoint); }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException) { LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text289"); }
         };
         ConfigureSavedCredentials();
