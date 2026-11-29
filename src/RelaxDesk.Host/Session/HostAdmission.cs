@@ -242,7 +242,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                 reason = "display-unavailable";
             }
         }
-        HostSessionLog.Write($"desktop_admission_blocked session={snapshot.SessionId} wts_state={snapshot.ConnectionState} locked={snapshot.Locked} desktop_open_error={snapshot.InputDesktopOpenError} reason={reason}");
+        HostSessionLog.Write($"desktop_admission_blocked session={snapshot.SessionId} console_session={snapshot.ConsoleSessionId} wts_state={snapshot.ConnectionState} locked={snapshot.Locked} active_locked_console={snapshot.IsActiveLockedConsole} desktop_open_error={snapshot.InputDesktopOpenError} reason={reason}");
         ShellBridge.Emit("desktop-unavailable", desktopReason: reason);
         await Status(tls, "admission-desktop-unavailable-v5", ct);
         return false;

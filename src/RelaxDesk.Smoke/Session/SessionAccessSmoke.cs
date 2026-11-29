@@ -5,11 +5,13 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Security.Cryptography;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 internal static class SessionAccessSmoke
 {
     public static async Task Run(string hostPath)
     {
+        VerifyLockedConsoleClassification();
         var validationClock = Stopwatch.StartNew();
         try
         {
@@ -31,6 +33,26 @@ internal static class SessionAccessSmoke
         await Verify(hostPath, proveDevice: true, denied: false, workerLoss: true);
         Console.WriteLine("PASS retired in-session elevation request terminates the connection");
         Console.WriteLine("PASS password authentication denies missing device identity; verified-device loopback fixture still requires local approval; no physical input or UAC tested");
+    }
+
+    static void VerifyLockedConsoleClassification()
+    {
+        var lockedConsole = new WindowsSessionSnapshot(2, 0, true, "Default", "Winlogon", Locked: true, ConsoleSessionId: 2);
+        WindowsSessionSnapshot[] unavailable =
+        [
+            lockedConsole with { ConnectionState = 4, ConsoleSessionId = 1 },
+            lockedConsole with { ConnectionState = 4 },
+            lockedConsole with { ConsoleSessionId = 1 },
+            lockedConsole with { ConsoleSessionId = uint.MaxValue },
+            lockedConsole with { SessionId = 0, ConsoleSessionId = 0 },
+            lockedConsole with { Locked = null },
+            lockedConsole with { Locked = false },
+            lockedConsole with { VisibleWindowStation = null }
+        ];
+        if (!lockedConsole.IsActiveLockedConsole || lockedConsole.Denial != "session-locked" ||
+            unavailable.Any(snapshot => snapshot.IsActiveLockedConsole))
+            throw new IOException("Locked console classification did not preserve the ordinary desktop access gate");
+        Console.WriteLine("PASS active locked console classification and fail-closed ordinary access");
     }
 
     static async Task RejectMissingDevice(string hostPath)
@@ -227,9 +249,10 @@ internal static class SessionAccessSmoke
                     await host.StandardInput.WriteLineAsync($"DISCONNECT {id}");
                     await host.StandardInput.FlushAsync();
                 }
-                var terminal = await SessionControl.Read(viewer.Control, timeout.Token);
-                if (!ConnectionRecovery.IsExplicitEnd(terminal) ||
-                    terminal.EndReason != (loseWorker ? SessionEndReason.InputWorkerUnavailable : (SessionEndReason?)null))
+                Packet terminal;
+                do { terminal = await SessionControl.Read(viewer.Control, timeout.Token); }
+                while (!ConnectionRecovery.IsExplicitEnd(terminal));
+                if (terminal.EndReason != (loseWorker ? SessionEndReason.InputWorkerUnavailable : (SessionEndReason?)null))
                     throw new IOException("Input worker end did not send the expected terminal reason");
                 await ReadEvent("session-ended");
                 if (!inputRouted || !inputReleased || workerFailed != loseWorker)
