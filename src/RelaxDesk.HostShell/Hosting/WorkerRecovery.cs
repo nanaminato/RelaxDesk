@@ -10,7 +10,7 @@ internal sealed partial class HostWindow
     CancellationTokenSource? restartWait;
     WorkerRestartBudget? restartBudget;
     WindowsSessionSnapshot? restartOrigin;
-    string restartBackend="dxgi";
+    string restartBackend="auto";
     HostEvent? deferredExit;
     internal Func<WindowsSessionSnapshot> ReadRecoveryDesktop { get; set; } = WindowsSessionAccess.Read;
     internal bool RestartPending=>restartWait is not null;

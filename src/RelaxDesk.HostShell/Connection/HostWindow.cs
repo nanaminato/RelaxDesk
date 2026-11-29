@@ -228,7 +228,7 @@ internal sealed partial class HostWindow:Window
             string address => Strings.Format("Ui.HostWindow.Text052",address.Contains(':') ? $"[{address}]" : address,Host.ListeningEndpoint!.Port),
             null => ""
         }));
-    internal async Task StartSharing(string? address=null,int? number=null,string backend="dxgi",bool recovering=false)
+    internal async Task StartSharing(string? address=null,int? number=null,string backend="auto",bool recovering=false)
     {
         if(ServiceSetupBusy || savingLogin || checkingInputDeployment || Host.Running)return;
         if(!recovering){if(RestartPending)return;desktopNotice=null;hostTokenDenied=false;}

@@ -1141,8 +1141,8 @@ internal static class VideoHostSession
         if (backend == "gdi"||selection?.RequiresGdi==true){if(selection?.RequiresGdi==true)Console.WriteLine("capture_compatibility reason=rotated-or-all-displays path=gdi cpu_readback=True hdr_precision=system-sdr");return new GdiCaptureBackend(selection); }
         try { return new DxgiCaptureBackend(selection?.Device, reusePointerShape: true); }
         catch (ExternalException e) when (backend == "auto" && e.HResult is unchecked((int)0x887A0004) or unchecked((int)0x887A0002))
-        { Console.WriteLine($"DXGI unsupported: {e.Message}; using GDI compatibility fallback"); return new GdiCaptureBackend(selection); }
+        { HostSessionLog.Write($"capture_fallback from=dxgi to=gdi hresult=0x{e.HResult:X8}"); return new GdiCaptureBackend(selection); }
         catch (Exception e) when (backend == "auto" && e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
-        { Console.WriteLine($"DXGI native module unavailable: {e.Message}; using GDI compatibility fallback"); return new GdiCaptureBackend(selection); }
+        { HostSessionLog.Write($"capture_fallback from=dxgi to=gdi error_type={e.GetType().Name} hresult=0x{e.HResult:X8}"); return new GdiCaptureBackend(selection); }
     }
 }
