@@ -18,7 +18,7 @@ namespace RelaxDesk.Service;
 static class RdpLoopbackProbe
 {
     sealed record Options(uint Session, string? OwnerSid, string? HostExe, string Placement, int TimeoutSeconds,
-        bool DryRun, bool SkipCapabilities, bool KeepAlive);
+        bool DryRun, bool SkipCapabilities, bool KeepAlive, string? CredentialFile);
 
     public static async Task<int> Run(string[] arguments)
     {
@@ -88,7 +88,9 @@ static class RdpLoopbackProbe
         try
         {
             string clientArguments = $"--rdp-session-client --relay-port {relay.ListenPort} --placement {options.Placement} " +
-                $"--log \"{clientLog}\" --max-seconds {Math.Max(30, options.TimeoutSeconds * 4)}";
+                $"--log \"{clientLog}\" --max-seconds {Math.Max(30, options.TimeoutSeconds * 4)}" +
+                (options.CredentialFile is null ? "" : $" --credential-file \"{options.CredentialFile}\"");
+            if (options.CredentialFile is not null) Console.WriteLine("probe_credential provisioning=windows-credential-manager (contents never logged)");
             helperPid = checked((int)InteractiveSessionLauncher.LaunchInConsoleSession(host, clientArguments, options.Session));
             Console.WriteLine($"probe_client_launched pid={helperPid} session={options.Session}");
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -373,7 +375,7 @@ static class RdpLoopbackProbe
 
     static Options Parse(string[] arguments)
     {
-        uint session = 0; string? owner = null, host = null, placement = "offscreen";
+        uint session = 0; string? owner = null, host = null, placement = "offscreen", credentialFile = null;
         int timeout = 30; bool dry = false, skip = false, keep = false;
         for (int index = 0; index < arguments.Length; index++)
         {
@@ -387,6 +389,7 @@ static class RdpLoopbackProbe
                 case "--dry-run": dry = true; break;
                 case "--skip-capabilities": skip = true; break;
                 case "--keep-alive": keep = true; break;
+                case "--credential-file": credentialFile = arguments[++index]; break;
                 case "--transcript": index++; break;
                 default: throw new ArgumentException("Unknown option " + arguments[index]);
             }
@@ -394,6 +397,6 @@ static class RdpLoopbackProbe
         if (session == 0) throw new ArgumentException("--session <id> is required");
         if (placement is not ("offscreen" or "hidden")) throw new ArgumentException("--placement must be offscreen or hidden");
         if (timeout is < 5 or > 300) throw new ArgumentException("--timeout must be 5..300 seconds");
-        return new(session, owner, host, placement, timeout, dry, skip, keep);
+        return new(session, owner, host, placement, timeout, dry, skip, keep, credentialFile);
     }
 }

@@ -15,6 +15,12 @@ if (args.Length > 0 && args[0] == "--rdp-loopback-probe")
     Environment.ExitCode = await RdpLoopbackProbe.Run(args[1..]);
     return;
 }
+if (args.Length > 0 && args[0] == "--rdp-attach-watch")
+{
+    try { Environment.ExitCode = await RdpAttachWatch.Run(args[1..]); }
+    catch (Exception error) { Console.Error.WriteLine($"attach_watch_failed type={error.GetType().Name} message={error.Message}"); Environment.ExitCode = 1; }
+    return;
+}
 if (args is ["--set-locked-console-access", "--owner-sid", var passwordOwner, "enable-password", "--tls-pin", var passwordPin])
 {
     try

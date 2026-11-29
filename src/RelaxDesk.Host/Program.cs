@@ -27,21 +27,24 @@ if (args is ["--session-capability-report", var capabilityReport])
 }
 if (args is ["--rdp-session-client", ..])
 {
-    int relayPort = 0, maxSeconds = 900, width = 0, height = 0; string placement = "offscreen"; string? clientLog = null;
-    for (int index = 1; index + 1 < args.Length; index += 2)
+    int relayPort = 0, maxSeconds = 900, width = 0, height = 0; string placement = "offscreen"; string? clientLog = null, credentialFile = null;
+    bool useRdpFile = false;
+    for (int index = 1; index < args.Length; index++)
     {
         switch (args[index])
         {
-            case "--relay-port": relayPort = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture); break;
-            case "--placement": placement = args[index + 1]; break;
-            case "--log": clientLog = args[index + 1]; break;
-            case "--width": width = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture); break;
-            case "--height": height = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture); break;
-            case "--max-seconds": maxSeconds = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--rdp-file": useRdpFile = true; break;
+            case "--relay-port": relayPort = int.Parse(args[++index], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--placement": placement = args[++index]; break;
+            case "--log": clientLog = args[++index]; break;
+            case "--credential-file": credentialFile = args[++index]; break;
+            case "--width": width = int.Parse(args[++index], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--height": height = int.Parse(args[++index], System.Globalization.CultureInfo.InvariantCulture); break;
+            case "--max-seconds": maxSeconds = int.Parse(args[++index], System.Globalization.CultureInfo.InvariantCulture); break;
             default: throw new ArgumentException("Unknown RDP session client option " + args[index]);
         }
     }
-    Environment.ExitCode = await RdpSessionClient.RunAsync(relayPort, placement, clientLog, width > 0 ? width : null, height > 0 ? height : null, maxSeconds);
+    Environment.ExitCode = await RdpSessionClient.RunAsync(relayPort, placement, clientLog, width > 0 ? width : null, height > 0 ? height : null, maxSeconds, useRdpFile, credentialFile);
     return;
 }
 if (args is ["--locked-console-transport-contract"])

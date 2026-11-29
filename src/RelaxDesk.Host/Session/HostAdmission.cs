@@ -208,6 +208,22 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             try
             {
                 var snapshot = WindowsSessionAccess.Read();
+                // A disconnected session has no display; re-attach it through the
+                // local RDP loopback before the console-bound lock-screen handler
+                // can claim the request. The lock-screen path only applies to the
+                // physical console.
+                if (!replacing && snapshot.Denial == "session-not-active")
+                {
+                    HostSessionLog.Write($"rdp_attach_admission session={snapshot.SessionId} console={snapshot.ConsoleSessionId}");
+                    try
+                    {
+                        if (await SessionAutoAttach.EnsureAsync(lifetime.Token)) snapshot = WindowsSessionAccess.Read();
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        HostSessionLog.Write($"rdp_attach_admission_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+                    }
+                }
                 (AdminInputConnection Worker, WindowsDisplaySelection Display)? locked = null;
                 bool passwordAccess = false;
                 bool serviceInputEnabled = Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") == "1";
@@ -252,7 +268,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                         lockedDisplay: authorized.Display);
                     return;
                 }
-                if (!await CheckDesktop(tls, decision.Token)) return;
+                if (!await CheckDesktop(tls, decision.Token, allowAttach: true)) return;
                 // The shell remains responsible for the first approval. A
                 // replacement may only use current trust and must never prompt.
                 var approval = passwordAccess && scope.BindTrustedDevice(device) ? "APPROVE" :
@@ -296,10 +312,12 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         }
     }
 
-    async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct)
+    async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct, bool allowAttach = false)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         var snapshot = WindowsSessionAccess.Read();
+        if (allowAttach && snapshot.Denial == "session-not-active" && await SessionAutoAttach.EnsureAsync(ct))
+            snapshot = WindowsSessionAccess.Read();
         string? reason = snapshot.Denial;
         if (reason is null)
         {
