@@ -199,7 +199,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         ShortcutMenu.Opened += (_, _) => releaseInput?.Invoke();
         statistics.Click += (_, _) => { ShortcutMenu.IsOpen = false; openStatistics?.Invoke(); };
         ShortcutsButton.Click += (_, _) => OpenSessionMenu();
-        ShortcutMenu.Closed += (_, _) => keepUntil = DateTime.UtcNow.AddSeconds(1);
+        ShortcutMenu.Closed += (_, _) => { keepUntil = DateTime.UtcNow.AddSeconds(1); MenuClosed?.Invoke(); };
         dragRegion.MouseLeftButtonDown += (_, e) =>
         {
             if (GetCursorPos(out var point)) BeginDrag(point.X);
@@ -295,6 +295,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
     internal void Poll() => Tick(null, EventArgs.Empty);
     internal Action? PointerRegionChanged;
+    internal Action? MenuClosed;
     void Tick(object? sender, EventArgs e)
     {
         try { UpdatePointerRegion(); }

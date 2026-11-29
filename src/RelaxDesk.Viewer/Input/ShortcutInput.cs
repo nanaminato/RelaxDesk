@@ -14,7 +14,7 @@ public sealed partial class ViewerWindow
         Dispatcher.BeginInvoke(() =>
         {
             if (session is null || session.IsCancellationRequested || !IsActive) return;
-            if (nativeView is not null) nativeView.FocusInput(); else image.Focus();
+            if (nativeView is { Visibility: System.Windows.Visibility.Visible }) nativeView.FocusInput(); else image.Focus();
         });
     }
 }

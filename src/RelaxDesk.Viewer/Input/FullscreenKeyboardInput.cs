@@ -58,7 +58,7 @@ public sealed partial class ViewerWindow
         smoke is null && inputAuthorized && viewportInputReady &&
         session is { IsCancellationRequested: false } &&
         (displaySession is null || displaySession.Ready) &&
-        (nativeView is not null ? nativeView.OwnsKeyboard : image.IsVisible && image.IsKeyboardFocusWithin);
+        (nativeView is { Visibility: Visibility.Visible } ? nativeView.OwnsKeyboard : image.IsVisible && image.IsKeyboardFocusWithin);
 
     nint RouteFullscreenKeyboard(int code, nint message, nint data)
     {

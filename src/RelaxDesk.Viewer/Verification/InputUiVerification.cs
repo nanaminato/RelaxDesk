@@ -36,6 +36,45 @@ public sealed partial class ViewerWindow
                 Check(window.richHeld.Count==1);Check(window.outgoing.TryRead(out var button)&&button!.Input is{Button:5,Up:false});Check(window.outgoing.TryRead(out button)&&button!.Input is{Button:5,Up:true});
                 window.ReleaseHeldInputs();Check(window.richHeld.Count==0);Check(window.outgoing.TryRead(out key)&&key!.Input is{VirtualKey:0xA3,ScanCode:29,Extended:true,Up:true});
                 window.SendRich(new("wheel",WheelX:-7,WheelY:19));Check(window.outgoing.TryRead(out var wheel)&&wheel!.Input is{WheelX:-7,WheelY:19});
+                // Pointer modifier synchronization: pre-held Ctrl/Shift/Alt must be forwarded
+                // before clicks/wheels without duplicating already-held modifiers, and temporary
+                // sync (when focus cannot be owned) must release in reverse order.
+                var localModifiers = new HashSet<int> { 0xA0, 0xA2 };
+                window.LocalKeyDownOverride = localModifiers.Contains;
+                try
+                {
+                    var keepCleanup = window.PreparePointerModifiers(keepHeld: true);
+                    Check(keepCleanup is null && window.richHeld.IsKeyHeld(0xA0) && window.richHeld.IsKeyHeld(0xA2));
+                    Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA0, ScanCode: 0x2A, Extended: false, Up: false });
+                    Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA2, ScanCode: 0x1D, Extended: false, Up: false });
+                    // Already held modifiers must not emit duplicate key-downs.
+                    Check(window.PreparePointerModifiers(keepHeld: true) is null && window.outgoing.Depth == 0);
+                    // Adding a new modifier while unfocused wraps only the newly synced modifier.
+                    localModifiers.Add(0xA5);
+                    var tempCleanup = window.PreparePointerModifiers(keepHeld: false);
+                    Check(tempCleanup is not null && window.richHeld.IsKeyHeld(0xA5));
+                    Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA5, ScanCode: 0x38, Extended: true, Up: false });
+                    tempCleanup!();
+                    Check(!window.richHeld.IsKeyHeld(0xA5) && window.richHeld.IsKeyHeld(0xA0) && window.richHeld.IsKeyHeld(0xA2));
+                    Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA5, ScanCode: 0x38, Extended: true, Up: true });
+                    window.ReleaseHeldInputs();
+                    while (window.outgoing.TryRead(out _)) { }
+                    // Legacy input version temporary modifier sync & release.
+                    window.inputVersion = 0;
+                    localModifiers.Clear();
+                    localModifiers.Add(0xA1);
+                    localModifiers.Add(0xA4);
+                    var legacyCleanup = window.PreparePointerModifiers(keepHeld: false);
+                    Check(legacyCleanup is not null && window.heldInputs.Contains(0xA1) && window.heldInputs.Contains(0xA4));
+                    Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA1 && !key.Up);
+                    Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA4 && !key.Up);
+                    legacyCleanup!();
+                    Check(!window.heldInputs.Contains(0xA1) && !window.heldInputs.Contains(0xA4));
+                    Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA4 && key.Up);
+                    Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA1 && key.Up);
+                    window.inputVersion = InputProtocol.Version;
+                }
+                finally { window.LocalKeyDownOverride = null; }
                 window.Send(0,false,17,21);window.Send(0,false,29,32);window.Send(256,false);window.Send(0,false,44,55);
                 Check(window.outgoing.Depth==3);Check(window.outgoing.TryRead(out var move)&&move!.Input is{Kind:"move",X:29,Y:32});Check(window.outgoing.TryRead(out button)&&button!.Input is{Button:1,Up:false});Check(window.outgoing.TryRead(out move)&&move!.Input is{Kind:"move",X:44,Y:55});
                 window.ResetInputState();Check(!window.inputAuthorized&&window.inputVersion==0&&window.richHeld.Count==0);

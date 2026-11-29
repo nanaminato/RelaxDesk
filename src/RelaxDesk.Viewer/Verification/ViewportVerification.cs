@@ -55,6 +55,9 @@ public sealed partial class ViewerWindow
                     window.SendBitmapWheel(center, -30);
                     Check(window.outgoing.TryRead(out var move) && move?.Input is { Kind:"move", X:>32000 and <33500, Y:>32000 and <33500 });
                     Check(window.outgoing.TryRead(out var wheel) && wheel?.Input is { Kind:"wheel", WheelY:-30 } && wheel.Sequence > move!.Sequence);
+                    window.SendBitmapWheel(center, 0, 15);
+                    Check(window.outgoing.TryRead(out move) && move?.Input is { Kind:"move", X:>32000 and <33500, Y:>32000 and <33500 });
+                    Check(window.outgoing.TryRead(out wheel) && wheel?.Input is { Kind:"wheel", WheelX:15, WheelY:0 } && wheel.Sequence > move!.Sequence);
                     window.ResetInputState();
                     window.session = null;
                 }

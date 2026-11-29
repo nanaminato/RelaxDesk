@@ -106,7 +106,11 @@ internal static class KeyboardFocusVerification
                 Check(local.Text=="local unchanged","Remote keystrokes must not edit local textbox");
                 var character=new MSG { hwnd=viewport.Handle,message=0x102,wParam='中' };
                 int count=packets.Count;Check(ComponentDispatcher.RaiseThreadMessage(ref character)&&packets.Count==count,"Local char must be consumed without duplicate text forwarding");
-                var rich=new List<RemoteInput>();viewport.RichInput=rich.Add;viewport.SetVideoSize(640,360);
+                var rich=new List<RemoteInput>();var richHeld=new PressedRemoteInputs();
+                void SendRich(RemoteInput input){rich.Add(input);richHeld.Update(input);}
+                int richFocusLosses=0;
+                viewport.RichInput=SendRich;viewport.SetVideoSize(640,360);
+                viewport.InputFocusLost=()=>{richFocusLosses++;foreach(var release in richHeld.ReleaseAll())SendRich(release);foreach(int key in held.ReleaseAll())Send(key,true,0,0);};
                 var raw=new MSG{hwnd=viewport.Handle,message=0x100,wParam=0x11,lParam=(nint)((29L<<16)|(1L<<24)|(1L<<30)|65)};
                 Check(ComponentDispatcher.RaiseThreadMessage(ref raw),"Rich raw key consumed");
                 Check(rich.Count==3&&rich.All(key=>key is{VirtualKey:0xA3,ScanCode:29,Extended:true,Repeat:true})&&rich.Sum(key=>key.RepeatCount)==65,"Rich scan/extended/repeat metadata preserved exactly once");
@@ -114,16 +118,34 @@ internal static class KeyboardFocusVerification
                 int richBefore = rich.Count;
                 SendMessage(viewport.Handle, 0x200, 0, point);
                 Check(standaloneMoves == 2 && rich.Count == richBefore, "Rich standalone motion uses its independent queue path");
+                // Clicking while holding Ctrl/Shift/Alt must preserve focus and held modifiers (mstsc Ctrl+Click / Shift+Click / Alt+Click).
+                var shiftDown = new MSG { hwnd = viewport.Handle, message = 0x100, wParam = 0x10, lParam = (nint)((0x2AL << 16) | 1) };
+                var altDown = new MSG { hwnd = viewport.Handle, message = 0x104, wParam = 0x12, lParam = (nint)((0x38L << 16) | 1) };
+                Check(ComponentDispatcher.RaiseThreadMessage(ref shiftDown) && ComponentDispatcher.RaiseThreadMessage(ref altDown), "Shift and Alt press captured before clicks");
+                int focusLossesBeforeClicks = richFocusLosses;
                 foreach(var (down,up,parameter,button) in new[]{(0x201,0x202,0,1),(0x204,0x205,0,2),(0x207,0x208,0,3),(0x20B,0x20C,1<<16,4),(0x20B,0x20C,2<<16,5)})
                 {
                     int before=rich.Count;SendMessage(viewport.Handle,down,parameter,point);
+                    Check(richFocusLosses==focusLossesBeforeClicks&&richHeld.IsKeyHeld(0xA3)&&richHeld.IsKeyHeld(0xA0)&&richHeld.IsKeyHeld(0xA4),"Mouse button down must not drop focus or release held modifiers");
                     Check(rich.Count==before+2&&rich[^2].Kind=="move"&&rich[^1] is{Kind:"button",Up:false}&&rich[^1].Button==button,"Pointer position precedes each button down");
                     SendMessage(viewport.Handle,up,parameter,point);Check(rich[^1] is{Kind:"button",Up:true}&&rich[^1].Button==button,"All five buttons release");
                 }
+                // Multi-button chord (Left held while Right clicks) must preserve Left button.
+                SendMessage(viewport.Handle, 0x201, 1, point);
+                int beforeChordRight = rich.Count;
+                SendMessage(viewport.Handle, 0x204, 3, point);
+                Check(richFocusLosses == focusLossesBeforeClicks && rich.Count == beforeChordRight + 2 && rich[^1] is { Kind: "button", Button: 2, Up: false }, "Second button down preserves first held button");
+                SendMessage(viewport.Handle, 0x205, 1, point);
+                SendMessage(viewport.Handle, 0x202, 0, point);
+                Check(rich[^2] is { Kind: "button", Button: 2, Up: true } && rich[^1] is { Kind: "button", Button: 1, Up: true }, "Chorded buttons release independently");
                 var screen=viewport.PointToScreen(new Point(100,100));nint screenPoint=(nint)(((long)(ushort)(short)screen.Y<<16)|(ushort)(short)screen.X);
-                SendMessage(viewport.Handle,0x20A,(nint)(17<<16),screenPoint);Check(rich[^1] is{Kind:"wheel",WheelY:17},"Precision vertical delta");
-                SendMessage(viewport.Handle,0x20E,(nint)(-7<<16),screenPoint);Check(rich[^1] is{Kind:"wheel",WheelX:-7},"Precision horizontal delta");
+                SendMessage(viewport.Handle,0x20A,(nint)(17<<16),screenPoint);Check(rich[^1] is{Kind:"wheel",WheelY:17}&&richHeld.IsKeyHeld(0xA3)&&richHeld.IsKeyHeld(0xA0)&&richHeld.IsKeyHeld(0xA4),"Precision vertical delta preserves held modifiers");
+                SendMessage(viewport.Handle,0x20E,(nint)(-7<<16),screenPoint);Check(rich[^1] is{Kind:"wheel",WheelX:-7}&&richHeld.IsKeyHeld(0xA3)&&richHeld.IsKeyHeld(0xA0)&&richHeld.IsKeyHeld(0xA4),"Precision horizontal delta preserves held modifiers");
                 local.Focus();int richCount=rich.Count;_ = ComponentDispatcher.RaiseThreadMessage(ref raw);Check(rich.Count==richCount,"Rich native keys rejected outside native focus");
+                // Foreground wheel over remote surface still routes even when local control had focus.
+                int beforeUnfocusedWheel = rich.Count;
+                SendMessage(viewport.Handle, 0x20A, (nint)(120 << 16), screenPoint);
+                Check(rich.Count == beforeUnfocusedWheel + 2 && rich[^1] is { Kind: "wheel", WheelY: 120 } && GetFocus() == viewport.Handle, "Foreground wheel over remote surface forwards and focuses surface");
                 viewport.RichInput=null;viewport.FocusInput();
                 Key(0x11);local.Focus();
                 Check(packets[^1].Code==0xA2&&packets[^1].Up,"Focus loss releases held modifier");

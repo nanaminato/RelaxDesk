@@ -3,6 +3,7 @@ namespace RelaxDesk.Core;
 public sealed class PressedInputs
 {
     readonly List<int> held = [];
+    public bool Contains(int code) => held.Contains(code);
     public void Update(int code, bool up)
     {
         if (code is <= 0 or >= 258) return;

@@ -10,9 +10,14 @@ using RelaxDesk.Windows;
 
 namespace RelaxDesk.HostShell;
 
-// Launch the ordinary Host in the existing local Administrator logon session.
+// Launch the ordinary Host in an elevated Windows Administrator logon session.
 internal static class RestrictedHostLaunch
 {
+    const int TokenOwnerInfo = 4;
+    const int TokenDefaultDaclInfo = 6;
+    const int TokenIntegrityLevelInfo = 25;
+    const int TokenLogonSidInfo = 28;
+
     [StructLayout(LayoutKind.Sequential)]
     struct SidAttributes { public nint Sid; public uint Attributes; }
 
@@ -38,7 +43,21 @@ internal static class RestrictedHostLaunch
         out SafeAccessTokenHandle token);
 
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool SetTokenInformation(SafeAccessTokenHandle token, int kind, ref SidAttributes value, int length);
+    static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, nint buffer, uint length, out uint returned);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool SetTokenInformation(SafeAccessTokenHandle token, int kind, nint value, int length);
+
+    [DllImport("advapi32.dll", EntryPoint = "ConvertSidToStringSidW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool ConvertSidToStringSid(nint sid, out nint text);
+
+    [DllImport("advapi32.dll", EntryPoint = "ConvertStringSecurityDescriptorToSecurityDescriptorW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out nint descriptor, out uint bytes);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetSecurityDescriptorDacl(nint descriptor, out bool present, out nint dacl, out bool defaulted);
+
+    [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool InitializeProcThreadAttributeList(nint list, int count, int flags, ref nuint bytes);
@@ -63,15 +82,27 @@ internal static class RestrictedHostLaunch
     public static bool Required()
     {
         var token = WindowsInputPrivilege.ReadProcessToken();
-        if (!token.Elevated || token.UiAccess || token.IntegrityRid != 0x3000) return false;
         using var identity = WindowsIdentity.GetCurrent();
-        return IsLocalAdministrator(identity.User?.Value, identity.Name, Environment.MachineName);
+        return ShouldLaunchRestricted(token, identity.User?.Value,
+            new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator));
     }
 
-    internal static bool IsLocalAdministrator(string? sid, string name, string machine) =>
-        sid is not null && sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) &&
-        sid.EndsWith("-500", StringComparison.Ordinal) &&
-        name.StartsWith(machine + "\\", StringComparison.OrdinalIgnoreCase);
+    internal static bool ShouldLaunchRestricted(WindowsInputToken token, string? sid, bool inAdministrators) =>
+        token.Elevated && !token.UiAccess && token.IntegrityRid == 0x3000 &&
+        inAdministrators && IsInteractiveUserSid(sid);
+
+    internal static bool IsInteractiveUserSid(string? sid) =>
+        sid is not null && sid.StartsWith("S-1-5-21-", StringComparison.Ordinal);
+
+    internal static string BuildDefaultDaclSddl(string ownerSid, string? logonSid)
+    {
+        if (!IsInteractiveUserSid(ownerSid))
+            throw new IOException("Restricted sharing requires an interactive user SID.");
+        if (logonSid is not null && !logonSid.StartsWith("S-1-5-5-", StringComparison.Ordinal))
+            throw new IOException("Unexpected Windows logon SID.");
+        string logonAce = logonSid is null ? "" : $"(A;;GRGX;;;{logonSid})";
+        return $"D:(A;;GA;;;{ownerSid})(A;;GA;;;SY)(A;;GA;;;BA){logonAce}";
+    }
 
     // Preserve groups used by the interactive desktop and the current logon.
     // Administrative and site-specific group grants are deny-only in the child.
@@ -88,37 +119,105 @@ internal static class RestrictedHostLaunch
         return address;
     }
 
+    static string? SidToString(nint sid)
+    {
+        if (sid == 0 || !ConvertSidToStringSid(sid, out nint text)) return null;
+        try { return Marshal.PtrToStringUni(text); }
+        finally { LocalFree(text); }
+    }
+
+    static string? ReadLogonSid(SafeAccessTokenHandle token)
+    {
+        _ = GetTokenInformation(token, TokenLogonSidInfo, 0, 0, out uint needed);
+        if (needed == 0 || needed > 4096) return null;
+        nint buffer = Marshal.AllocHGlobal((int)needed);
+        try
+        {
+            if (!GetTokenInformation(token, TokenLogonSidInfo, buffer, needed, out _)) return null;
+            if (Marshal.ReadInt32(buffer) < 1) return null;
+            return SidToString(Marshal.ReadIntPtr(buffer, IntPtr.Size));
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    static string? ReadTokenOwnerSid(SafeAccessTokenHandle token)
+    {
+        _ = GetTokenInformation(token, TokenOwnerInfo, 0, 0, out uint needed);
+        if (needed < (uint)IntPtr.Size || needed > 4096) return null;
+        nint buffer = Marshal.AllocHGlobal((int)needed);
+        try
+        {
+            if (!GetTokenInformation(token, TokenOwnerInfo, buffer, needed, out _)) return null;
+            return SidToString(Marshal.ReadIntPtr(buffer));
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     static SafeAccessTokenHandle RestrictedToken()
     {
         using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query | TokenAccessLevels.Duplicate |
             TokenAccessLevels.AssignPrimary | TokenAccessLevels.AdjustDefault | TokenAccessLevels.Impersonate);
+        if (identity.User is not { } owner || !IsInteractiveUserSid(owner.Value))
+            throw new IOException("Could not identify the interactive Windows user for restricted sharing.");
         var groups = identity.Groups ?? throw new IOException("Could not read the current Windows logon groups.");
         var disabled = new List<SidAttributes>();
         SafeAccessTokenHandle? token = null;
-        nint medium = 0;
+        nint ownerSid = 0, ownerBuffer = 0, daclDescriptor = 0, daclBuffer = 0, integrityBuffer = 0;
         try
         {
+            string? logonSid = ReadLogonSid(identity.AccessToken);
             foreach (SecurityIdentifier sid in groups)
                 if (!StandardGroup(sid.Value)) disabled.Add(new() { Sid = CopySid(sid) });
             const uint disableMaximumPrivileges = 1;
             Check(CreateRestrictedToken(identity.AccessToken, disableMaximumPrivileges, disabled.Count, disabled.ToArray(),
                 0, 0, 0, 0, out token));
+
+            // Elevated Administrator tokens default to TokenOwner=BUILTIN\Administrators
+            // and a TokenDefaultDacl without the user SID. Once BA is deny-only, the
+            // child fails DLL initialization (0xC0000142) unless owner and default DACL
+            // are updated to the user's own SID.
+            ownerSid = CopySid(owner);
+            ownerBuffer = Marshal.AllocHGlobal(IntPtr.Size);
+            Marshal.WriteIntPtr(ownerBuffer, ownerSid);
+            Check(SetTokenInformation(token, TokenOwnerInfo, ownerBuffer, IntPtr.Size));
+
+            string defaultDaclSddl = BuildDefaultDaclSddl(owner.Value, logonSid);
+            Check(ConvertStringSecurityDescriptorToSecurityDescriptor(defaultDaclSddl, 1, out daclDescriptor, out _));
+            Check(GetSecurityDescriptorDacl(daclDescriptor, out bool present, out nint dacl, out _));
+            if (!present || dacl == 0)
+                throw new IOException("Could not build the restricted sharing default DACL.");
+            daclBuffer = Marshal.AllocHGlobal(IntPtr.Size);
+            Marshal.WriteIntPtr(daclBuffer, dacl);
+            Check(SetTokenInformation(token, TokenDefaultDaclInfo, daclBuffer, IntPtr.Size));
+
             var sidMedium = new SecurityIdentifier("S-1-16-8192");
-            medium = CopySid(sidMedium);
-            var label = new SidAttributes { Sid = medium, Attributes = 0x20 };
-            Check(SetTokenInformation(token, 25, ref label, Marshal.SizeOf<SidAttributes>() + sidMedium.BinaryLength));
+            var mediumBytes = new byte[sidMedium.BinaryLength];
+            sidMedium.GetBinaryForm(mediumBytes, 0);
+            int headerSize = Marshal.SizeOf<SidAttributes>();
+            int totalIntegritySize = headerSize + mediumBytes.Length;
+            integrityBuffer = Marshal.AllocHGlobal(totalIntegritySize);
+            nint sidDestination = integrityBuffer + headerSize;
+            Marshal.Copy(mediumBytes, 0, sidDestination, mediumBytes.Length);
+            Marshal.StructureToPtr(new SidAttributes { Sid = sidDestination, Attributes = 0x20 }, integrityBuffer, false);
+            Check(SetTokenInformation(token, TokenIntegrityLevelInfo, integrityBuffer, totalIntegritySize));
+
             WindowsInputPrivilege.EnsureOrdinaryToken(token);
             using var restrictedIdentity = new WindowsIdentity(token.DangerousGetHandle());
-            if (identity.User is not { } owner || restrictedIdentity.User is not { } actual || !owner.Equals(actual) ||
+            if (restrictedIdentity.User is not { } actual || !owner.Equals(actual) ||
+                ReadTokenOwnerSid(token) != owner.Value ||
                 new WindowsPrincipal(restrictedIdentity).IsInRole(WindowsBuiltInRole.Administrator))
-                throw new IOException("The restricted sharing token has an unexpected user or administrator group.");
+                throw new IOException("The restricted sharing token has an unexpected user, owner, or administrator group.");
             return token;
         }
         catch { token?.Dispose(); throw; }
         finally
         {
             foreach (var entry in disabled) Marshal.FreeHGlobal(entry.Sid);
-            Marshal.FreeHGlobal(medium);
+            if (ownerSid != 0) Marshal.FreeHGlobal(ownerSid);
+            if (ownerBuffer != 0) Marshal.FreeHGlobal(ownerBuffer);
+            if (daclBuffer != 0) Marshal.FreeHGlobal(daclBuffer);
+            if (daclDescriptor != 0) LocalFree(daclDescriptor);
+            if (integrityBuffer != 0) Marshal.FreeHGlobal(integrityBuffer);
         }
     }
 
@@ -127,12 +226,14 @@ internal static class RestrictedHostLaunch
         if (!succeeded) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    public static Child Start(ProcessStartInfo start)
+    public static Child Start(ProcessStartInfo start) => Start(start, requireInteractiveDesktop: true);
+
+    internal static Child Start(ProcessStartInfo start, bool requireInteractiveDesktop)
     {
         if (!Required() || !Path.IsPathFullyQualified(start.FileName) ||
             !Path.GetFileName(start.FileName).Equals("RelaxDesk.Host.exe", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Restricted sharing requires the installed RelaxDesk Host executable.");
-        WindowsSessionAccess.EnsureAllowed();
+        if (requireInteractiveDesktop) WindowsSessionAccess.EnsureAllowed();
         using var token = RestrictedToken();
         var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
         AnonymousPipeServerStream? output = null, error = null;
@@ -167,7 +268,9 @@ internal static class RestrictedHostLaunch
                 },
                 Attributes = attributes
             };
-            string variables = string.Join('\0', start.Environment.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            string variables = string.Join('\0', start.Environment
+                .Where(pair => pair.Value is not null)
+                .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
                 .Select(pair => $"{pair.Key}={pair.Value}")) + "\0";
             environment = Marshal.StringToHGlobalUni(variables);
             string command = string.Join(" ", start.ArgumentList.Prepend(start.FileName).Select(Quote));
@@ -179,6 +282,9 @@ internal static class RestrictedHostLaunch
             output.DisposeLocalCopyOfClientHandle();
             error.DisposeLocalCopyOfClientHandle();
             process = Process.GetProcessById(child.ProcessId);
+            // Open and retain the Win32 process handle while the child is still
+            // suspended so fast exit cannot race with WaitForExit/ExitCode.
+            _ = process.SafeHandle;
             var launched = new Child(process, new StreamWriter(input, new UTF8Encoding(false)) { AutoFlush = true },
                 new StreamReader(output, Console.OutputEncoding), new StreamReader(error, Console.OutputEncoding));
             Check(ResumeThread(child.Thread) != uint.MaxValue);

@@ -11,6 +11,75 @@ public sealed partial class ViewerWindow
     bool inputAuthorized;
     long droppedPointerMoves;
     readonly PressedRemoteInputs richHeld=new();
+    internal Func<int, bool>? LocalKeyDownOverride;
+    static readonly (int VirtualKey, int ScanCode, bool Extended)[] PointerModifiers =
+    [
+        (0xA0, 0x2A, false), // Left Shift
+        (0xA1, 0x36, false), // Right Shift
+        (0xA2, 0x1D, false), // Left Ctrl
+        (0xA3, 0x1D, true),  // Right Ctrl
+        (0xA4, 0x38, false), // Left Alt
+        (0xA5, 0x38, true),  // Right Alt
+    ];
+    bool IsLocalKeyDown(int virtualKey) =>
+        LocalKeyDownOverride is { } probe ? probe(virtualKey) : (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+    internal Action? PreparePointerModifiers(bool keepHeld)
+    {
+        if (smoke is not null || !inputAuthorized || !viewportInputReady || session is null || session.IsCancellationRequested)
+            return null;
+        if (displaySession is not null && !displaySession.Ready)
+            return null;
+        if (!IsActive && LocalKeyDownOverride is null)
+            return null;
+
+        List<RemoteInput>? temporaryRich = null;
+        List<int>? temporaryLegacy = null;
+        foreach (var (vk, scan, extended) in PointerModifiers)
+        {
+            if (!IsLocalKeyDown(vk)) continue;
+            if (inputVersion == InputProtocol.Version)
+            {
+                if (richHeld.IsKeyHeld(vk)) continue;
+                var down = new RemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: extended, Up: false);
+                SendRich(down);
+                if (!keepHeld && richHeld.IsKeyHeld(vk))
+                {
+                    temporaryRich ??= [];
+                    temporaryRich.Add(down with { Up = true });
+                }
+            }
+            else
+            {
+                if (heldInputs.Contains(vk)) continue;
+                Send(vk, false);
+                if (!keepHeld && heldInputs.Contains(vk))
+                {
+                    temporaryLegacy ??= [];
+                    temporaryLegacy.Add(vk);
+                }
+            }
+        }
+        if (temporaryRich is not null)
+            return () =>
+            {
+                for (int i = temporaryRich.Count - 1; i >= 0; i--)
+                    SendRich(temporaryRich[i]);
+            };
+        if (temporaryLegacy is not null)
+            return () =>
+            {
+                for (int i = temporaryLegacy.Count - 1; i >= 0; i--)
+                    Send(temporaryLegacy[i], true);
+            };
+        return null;
+    }
+    void FocusRemoteSurface()
+    {
+        if (!desktopView || previewing || smoke is not null || !IsActive || WindowState == WindowState.Minimized) return;
+        if (session is null || session.IsCancellationRequested || sessionToolbar?.ShortcutMenu.IsOpen == true) return;
+        if (nativeView is { Visibility: Visibility.Visible }) nativeView.FocusInput();
+        else if (image.IsVisible) image.Focus();
+    }
     void SendRich(RemoteInput input) => SendRich(input, discardOnBacklog: false);
     void SendPointerMove(int x, int y) => Send(0, false, x, y, discardOnBacklog: true);
 
@@ -55,8 +124,13 @@ public sealed partial class ViewerWindow
         image.MouseMove+=(_,e)=>{if(IsActive)BitmapPosition(e.GetPosition(videoPanel),Mouse.Captured==image,standaloneMove:true);};
         image.MouseDown+=(_,e)=>
         {
-            if(!IsActive||!BitmapPosition(e.GetPosition(videoPanel),false))return;
-            image.Focus();Mouse.Capture(image);SendPointerButton(e.ChangedButton,false);e.Handled=true;
+            bool dragging = Mouse.Captured == image;
+            if(!IsActive||!BitmapPosition(e.GetPosition(videoPanel),dragging))return;
+            if(!image.IsKeyboardFocusWithin)image.Focus();
+            var cleanup = PreparePointerModifiers(image.IsKeyboardFocusWithin);
+            try { Mouse.Capture(image);SendPointerButton(e.ChangedButton,false); }
+            finally { cleanup?.Invoke(); }
+            e.Handled=true;
         };
         image.MouseUp+=(_,e)=>
         {
@@ -71,11 +145,18 @@ public sealed partial class ViewerWindow
             e.Handled = true;
         };
     }
-    void SendBitmapWheel(Point point, int delta)
+    bool SendBitmapWheel(Point point, int delta, int horizontalDelta = 0)
     {
-        if (delta == 0 || !BitmapPosition(point, dragging:false)) return;
-        if (inputVersion == InputProtocol.Version) SendRich(new("wheel", WheelY:delta));
-        else Send(delta > 0 ? 258 : 259, false);
+        if ((delta == 0 && horizontalDelta == 0) || !BitmapPosition(point, dragging: Mouse.Captured == image)) return false;
+        if (IsActive && !image.IsKeyboardFocusWithin) image.Focus();
+        var cleanup = PreparePointerModifiers(IsActive && image.IsKeyboardFocusWithin);
+        try
+        {
+            if (inputVersion == InputProtocol.Version) SendRich(new("wheel", WheelX: horizontalDelta, WheelY: delta));
+            else if (delta != 0) Send(delta > 0 ? 258 : 259, false);
+        }
+        finally { cleanup?.Invoke(); }
+        return true;
     }
     void SendPointerButton(MouseButton button,bool up)
     {

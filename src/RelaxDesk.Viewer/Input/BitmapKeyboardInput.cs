@@ -31,8 +31,19 @@ public sealed partial class ViewerWindow
     void FilterBitmapKeyboard(ref MSG message, ref bool handled)
     {
         if (!handled && HandleConnectionKeys(message, Keyboard.Modifiers)) { handled = true; return; }
-        if (handled || !IsActive || !image.IsVisible || !image.IsKeyboardFocusWithin || session is null || session.IsCancellationRequested || message.hwnd != new WindowInteropHelper(this).Handle) return;
-        if(message.message==0x20E&&inputVersion==2){int delta=(short)((long)message.wParam>>16);if(delta!=0)SendRich(new("wheel",WheelX:delta));handled=true;return;}
+        if (handled || !IsActive || !image.IsVisible || session is null || session.IsCancellationRequested || message.hwnd != new WindowInteropHelper(this).Handle) return;
+        if (message.message == 0x20E && inputVersion == InputProtocol.Version)
+        {
+            int delta = (short)((long)message.wParam >> 16);
+            if (delta != 0 && PresentationSource.FromVisual(videoPanel) is not null)
+            {
+                int sx = (short)((long)message.lParam & 65535);
+                int sy = (short)((long)message.lParam >> 16);
+                if (SendBitmapWheel(videoPanel.PointFromScreen(new Point(sx, sy)), 0, delta)) handled = true;
+            }
+            return;
+        }
+        if (!image.IsKeyboardFocusWithin) return;
         if (message.message is 0x100 or 0x101 or 0x104 or 0x105)
         {
             int code = (int)message.wParam;

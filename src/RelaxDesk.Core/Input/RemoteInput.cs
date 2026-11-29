@@ -41,6 +41,9 @@ public static class InputProtocol
         int scan=(int)((flags>>16)&255);bool extended=(flags&(1L<<24))!=0;key=ResolveKey(key,scan,extended);
         // Pause has an E1 sequence, not the ordinary E0 + make-code encoding.
         if(key==0x13){scan=0;extended=false;}
+        // Windows WH_KEYBOARD_LL sets LLKHF_EXTENDED on Right Shift (0xA1 / scan 0x36),
+        // whereas WM_KEYDOWN and SendInput treat scan 0x36 as non-extended.
+        if(key==0xA1)extended=false;
         int count=up?1:Math.Max(1,(int)(flags&65535));if(count>MaximumMessageRepeats)throw new InvalidDataException("Keyboard repeat backlog exceeds bound");
         var result=new List<RemoteInput>();bool repeat=!up&&(flags&(1L<<30))!=0;
         while(count>0){int part=Math.Min(count,MaximumRepeat);var input=new RemoteInput("key",VirtualKey:key,ScanCode:scan,Extended:extended,Up:up,RepeatCount:part,Repeat:repeat);if(!Valid(input))return [];result.Add(input);count-=part;repeat=true;}
@@ -55,6 +58,7 @@ public sealed class PressedRemoteInputs
     readonly List<RemoteInput> held=[];
     static bool Same(RemoteInput a,RemoteInput b)=>a.Kind==b.Kind&&(a.Kind=="button"?a.Button==b.Button:a.ScanCode!=0&&b.ScanCode!=0?a.ScanCode==b.ScanCode&&a.Extended==b.Extended:a.ScanCode==b.ScanCode&&a.VirtualKey==b.VirtualKey&&a.Extended==b.Extended);
     public int Count=>held.Count;
+    public bool IsKeyHeld(int virtualKey)=>held.Any(input=>input.Kind=="key"&&input.VirtualKey==virtualKey);
     public void Update(RemoteInput input)
     {
         if(input.Kind=="release"){held.Clear();return;}if(input.Kind is not ("key" or "button"))return;

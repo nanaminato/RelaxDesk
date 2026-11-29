@@ -13,6 +13,7 @@ public sealed class NativeVideoHost : HwndHost
     public Action? InputBacklogExceeded;
     public Action? InputFocusLost;
     public Action? InputCaptureLost;
+    public Func<bool, Action?>? PreparePointerAction;
     public Func<int, int, bool>? LocalPointerOverlay;
     public Action? RenderInvalidated;
     public Action? PointerRegionChanged;
@@ -29,7 +30,7 @@ public sealed class NativeVideoHost : HwndHost
     ViewportOptions viewport=new();
     public void SetViewport(ViewportOptions options){if(!options.Valid)throw new ArgumentException("Invalid viewport");Volatile.Write(ref viewport,options);RenderInvalidated?.Invoke();}
     nint previousIme;
-    bool keyboardAttached, keyboardOwned, mouseTracking;
+    bool keyboardAttached, keyboardOwned, focusingKeyboard, mouseTracking;
     Action<string[]>? filesDropped;
     [DllImport("shell32.dll")] static extern void DragAcceptFiles(nint hwnd,bool accept);
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern uint DragQueryFile(nint drop,uint index,System.Text.StringBuilder? path,uint characters);
@@ -74,9 +75,19 @@ public sealed class NativeVideoHost : HwndHost
     }
     void FocusRemoteKeyboard()
     {
-        Keyboard.Focus(this);
-        SetFocus(Handle);
-        keyboardOwned = GetFocus() == Handle;
+        // Calling Keyboard.Focus(this) when the child HWND already owns focus moves
+        // Win32 focus back to the parent WPF window (WM_KILLFOCUS), which would
+        // spuriously release held modifier keys (Ctrl/Shift/Alt) and mouse buttons
+        // right before a click or multi-button chord.
+        if (Handle == 0 || OwnsKeyboard) return;
+        focusingKeyboard = true;
+        try
+        {
+            Keyboard.Focus(this);
+            SetFocus(Handle);
+            keyboardOwned = GetFocus() == Handle;
+        }
+        finally { focusingKeyboard = false; }
     }
     internal void FocusInput() => FocusRemoteKeyboard();
     internal bool OwnsKeyboard => Handle != 0 && keyboardOwned && GetFocus() == Handle;
@@ -175,11 +186,17 @@ public sealed class NativeVideoHost : HwndHost
     {
         if(message is <0x200 or >0x20E)return false;
         if(GetForegroundWindow()!=GetAncestor(hwnd,2))return true;
-        if(message==0x200){SendRichPosition(hwnd,lParam,GetCapture()==hwnd&&pointerButtons.Count>0,standaloneMove:true);return true;}
+        bool dragging = GetCapture()==hwnd&&pointerButtons.Count>0;
+        if(message==0x200){SendRichPosition(hwnd,lParam,dragging,standaloneMove:true);return true;}
         if(message is 0x20A or 0x20E)
         {
-            if(GetFocus()!=hwnd||!SendRichPosition(hwnd,lParam,false,true))return true;
-            int delta=(short)((long)wParam>>16);if(delta!=0)RichInput?.Invoke(message==0x20A?new("wheel",WheelY:delta):new("wheel",WheelX:delta));return true;
+            int delta=(short)((long)wParam>>16);
+            if(delta==0||!SendRichPosition(hwnd,lParam,dragging,true))return true;
+            FocusRemoteKeyboard();
+            var cleanup = PreparePointerAction?.Invoke(OwnsKeyboard);
+            try { RichInput?.Invoke(message==0x20A?new("wheel",WheelY:delta):new("wheel",WheelX:delta)); }
+            finally { cleanup?.Invoke(); }
+            return true;
         }
         int button=message switch{0x201 or 0x202 or 0x203=>1,0x204 or 0x205 or 0x206=>2,0x207 or 0x208 or 0x209=>3,0x20B or 0x20C or 0x20D=>3+(int)(((long)wParam>>16)&65535),_=>0};
         if(button is <1 or >5)return true;
@@ -192,8 +209,11 @@ public sealed class NativeVideoHost : HwndHost
         }
         else
         {
-            if(!SendRichPosition(hwnd,lParam,false))return true;
-            FocusRemoteKeyboard();SetCapture(hwnd);pointerButtons.Add(button);RichInput?.Invoke(new("button",Button:button));
+            if(!SendRichPosition(hwnd,lParam,dragging))return true;
+            FocusRemoteKeyboard();
+            var cleanup = PreparePointerAction?.Invoke(OwnsKeyboard);
+            try { SetCapture(hwnd);pointerButtons.Add(button);RichInput?.Invoke(new("button",Button:button)); }
+            finally { cleanup?.Invoke(); }
         }
         return true;
     }
@@ -254,8 +274,8 @@ public sealed class NativeVideoHost : HwndHost
             handled = true;
             return 1;
         }
-        const int MouseMove = 0x200, LeftDown = 0x201, LeftUp = 0x202, RightDown = 0x204, RightUp = 0x205, Wheel = 0x20A;
-        if (message == 0x8) { keyboardOwned = false; InputFocusLost?.Invoke(); }
+        const int MouseMove = 0x200, LeftDown = 0x201, LeftUp = 0x202, LeftDouble = 0x203, RightDown = 0x204, RightUp = 0x205, RightDouble = 0x206, Wheel = 0x20A;
+        if (message == 0x8) { keyboardOwned = false; if (!focusingKeyboard) InputFocusLost?.Invoke(); }
         if (message == 0x7) keyboardOwned = true;
         if (message == 0x215) { pointerButtons.Clear();InputCaptureLost?.Invoke(); }
         if (message is 0x5 or 0xF or 0x18 or 0x2E0) RenderInvalidated?.Invoke();
@@ -276,14 +296,37 @@ public sealed class NativeVideoHost : HwndHost
             handled = true;
             return 0;
         }
+        bool legacyDragging = GetCapture() == hwnd && pointerButtons.Count > 0;
         if (message == MouseMove)
         {
-            SendLegacyPosition(hwnd,lParam,GetCapture()==hwnd,standaloneMove:true);
+            SendLegacyPosition(hwnd,lParam,legacyDragging,standaloneMove:true);
             handled = true;
         }
-        else if (message is LeftDown or RightDown) { if(SendLegacyPosition(hwnd,lParam,false)){FocusRemoteKeyboard();SetCapture(hwnd);pointerButtons.Add(message==LeftDown?1:2);Input?.Invoke(message == LeftDown ? 256 : 257, false, 0, 0);}handled = true; }
+        else if (message is LeftDown or LeftDouble or RightDown or RightDouble)
+        {
+            if (SendLegacyPosition(hwnd, lParam, legacyDragging))
+            {
+                bool left = message is LeftDown or LeftDouble;
+                FocusRemoteKeyboard();
+                var cleanup = PreparePointerAction?.Invoke(OwnsKeyboard);
+                try { SetCapture(hwnd); pointerButtons.Add(left ? 1 : 2); Input?.Invoke(left ? 256 : 257, false, 0, 0); }
+                finally { cleanup?.Invoke(); }
+            }
+            handled = true;
+        }
         else if (message is LeftUp or RightUp) { if(pointerButtons.Remove(message==LeftUp?1:2)){SendLegacyPosition(hwnd,lParam,true);Input?.Invoke(message == LeftUp ? 256 : 257, true, 0, 0);}if(pointerButtons.Count==0&&GetCapture()==hwnd)ReleaseCapture();handled = true; }
-        else if (message == Wheel) { if(SendLegacyPosition(hwnd,lParam,false,true))Input?.Invoke((short)(((long)wParam >> 16) & 0xffff) > 0 ? 258 : 259, false, 0, 0); handled = true; }
+        else if (message == Wheel)
+        {
+            int delta = (short)(((long)wParam >> 16) & 0xffff);
+            if (delta != 0 && SendLegacyPosition(hwnd, lParam, legacyDragging, true))
+            {
+                FocusRemoteKeyboard();
+                var cleanup = PreparePointerAction?.Invoke(OwnsKeyboard);
+                try { Input?.Invoke(delta > 0 ? 258 : 259, false, 0, 0); }
+                finally { cleanup?.Invoke(); }
+            }
+            handled = true;
+        }
         else if (message is 0x100 or 0x101 or 0x104 or 0x105 or 0x102 or 0x103 or 0x106 or 0x107 or 0x286) handled = RouteKeyboard(new MSG { hwnd = hwnd,message = message,wParam = wParam,lParam = lParam });
         // HwndHost enforces layout geometry on WM_WINDOWPOSCHANGING and clears
         // its HWND on WM_NCDESTROY. Skipping the base loses both contracts.

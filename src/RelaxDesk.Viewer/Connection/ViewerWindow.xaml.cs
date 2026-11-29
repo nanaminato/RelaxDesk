@@ -156,7 +156,11 @@ public sealed partial class ViewerWindow
         }
         desktopView = connected;
         SetPointerPresentation(false);
-        if (sessionToolbar is not null) sessionToolbar.PointerRegionChanged = RefreshPointerPresentation;
+        if (sessionToolbar is not null)
+        {
+            sessionToolbar.PointerRegionChanged = RefreshPointerPresentation;
+            sessionToolbar.MenuClosed = () => Dispatcher.BeginInvoke(FocusRemoteSurface);
+        }
         renderPanel.Background = connected ? Brushes.Black : Background;
         UpdateViewTitle();
         if (connected) { invitation.Clear(); token.Clear(); }
@@ -191,5 +195,6 @@ public sealed partial class ViewerWindow
         ReleaseHeldInputs();
         SetFullScreenPresentation(!fullScreen);
         sessionToolbar?.SetFullScreen(fullScreen);
+        Dispatcher.BeginInvoke(FocusRemoteSurface);
     }
 }

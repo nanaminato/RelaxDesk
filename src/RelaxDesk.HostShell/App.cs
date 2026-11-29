@@ -9,6 +9,12 @@ public sealed class App:Application
         if(args is ["--version"]){Console.WriteLine(BuildIdentity.Version);return;}
         if(args is ["--uac-consent-request"]){Environment.ExitCode=UacConsentTrigger.Request();return;}
         if(args is ["--uac-consent-trigger",var triggerOutput]){Environment.ExitCode=UacConsentTrigger.Trigger(triggerOutput);return;}
+        if(args is ["--restricted-host-contracts",var restrictedContractHost])
+        {
+            try { Environment.ExitCode=RestrictedHostLaunchVerification.RunContracts(restrictedContractHost); }
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args is ["--restricted-host-launch-probe",var restrictedHost,var restrictedOutput])
         {
             Environment.ExitCode=RestrictedHostLaunchVerification.Run(restrictedHost,restrictedOutput);
