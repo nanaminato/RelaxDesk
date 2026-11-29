@@ -34,6 +34,7 @@ function Resolve-ServiceExe {
     }
     $candidates = @(
         (Join-Path $PSScriptRoot 'RelaxDesk.Service.exe'),
+        (Join-Path $PSScriptRoot 'Service\RelaxDesk.Service.exe'),
         (Join-Path (Get-Location) 'RelaxDesk.Service.exe'),
         (Join-Path $PSScriptRoot '..\src\RelaxDesk.Service\bin\Release\net11.0-windows\RelaxDesk.Service.exe')
     )
@@ -51,6 +52,7 @@ function Resolve-HostExe($service) {
     $directory = Split-Path -Parent $service
     foreach ($candidate in @(
         (Join-Path $directory 'RelaxDesk.Host.exe'),
+        (Join-Path $PSScriptRoot 'Host\RelaxDesk.Host.exe'),
         (Join-Path $PSScriptRoot 'RelaxDesk.Host.exe'),
         (Join-Path $PSScriptRoot '..\src\RelaxDesk.Host\bin\Release\net11.0-windows\RelaxDesk.Host.exe'))) {
         if (Test-Path -LiteralPath $candidate) { return (Resolve-Path -LiteralPath $candidate).Path }
