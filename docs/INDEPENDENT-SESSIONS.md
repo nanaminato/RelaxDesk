@@ -37,6 +37,8 @@ HostShell 让 Windows 自行完成切换。确认本轮回环连接接回后，�
 
 Release 构建零警告、零错误。自动测试通过 54 项准入检查和 17 项跨进程附加协调检查，以及默认核心测试集。以上实测时间衡量会话过渡，未测量 Viewer 渲染延迟或 Windows Home 性能。
 
+归属判定回归使用 `6f95d17` 同源 Host、Broker 和 Viewer。手机 mstsc 接回会话 4 后，Host 发出 `ExternalRdpTookOver`，HostShell 记录让出。再次接管并结束回环 helper 后，HostShell 记录 `session_attach_helper_failed`，没有留下让出标记，约 20.6 秒后新的 helper 就绪并重建租约。该轮发现旧 helper 的 mstsc 子进程仍存活，后续在创建客户端时加入 Windows Job Object，绑定两者的生命周期。
+
 更新：2026-11-29。状态：**Phase 1（技术验证）实现完成；HostShell loopback 附加 pilot 已接入，本轮修复授权来源、断开→附加→租约重建时序和停止/撤销释放。目标 Windows Server 2022 的实机复测仍待执行。** 本文记录机制定位、Windows 事实、验证工具、判据与剩余风险，以及 Phase 2 的架构边界。模拟与单元测试不能代替本文列出的实机结论。本文混有不同提交的记录：第 9 节的 192.168.1.3 观测来自早前提交，不等于 `b419960` 之后的复测；本轮结果见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。
 
 ## 1. 要解决的问题

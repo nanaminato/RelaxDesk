@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 using RelaxDesk.Core;
 using RelaxDesk.Session;
 
@@ -42,6 +43,8 @@ static class RdpSessionClient
         bool inheritHandles, uint creationFlags, nint environment, string? currentDirectory,
         ref StartupInfo startup, out ProcessInformation process);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(nint handle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(nint thread);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(nint process, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
     [DllImport("kernel32.dll")] static extern nint GetCurrentProcess();
     [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out nint environment, nint token, bool inherit);
@@ -100,6 +103,7 @@ static class RdpSessionClient
         int mstscPid = 0;
         try
         {
+            using var job = system ? null : RdpClientLifetime.Create();
             Directory.CreateDirectory(directory);
             if (useRdpFile)
             {
@@ -120,7 +124,7 @@ static class RdpSessionClient
             string? desktopPath = desktop == 0 ? null : @"winsta0\" + desktopName;
             mstscPid = system
                 ? SessionUserProcess.Start(session, mstsc, arguments, desktopPath)
-                : Start(mstsc, arguments, desktopPath, placement == "offscreen");
+                : Start(mstsc, arguments, desktopPath, placement == "offscreen", job!);
             Log(log, $"client_started pid={mstscPid} placement={placement} session={session} relay_port={relayPort} system={system}");
             if (desktop != 0)
             {
@@ -434,7 +438,7 @@ static class RdpSessionClient
         Log(log, "client_window_missing");
     }
 
-    static int Start(string application, string arguments, string? desktop, bool show)
+    static int Start(string application, string arguments, string? desktop, bool show, SafeFileHandle job)
     {
         nint token = 0, environment = 0;
         try
@@ -445,12 +449,22 @@ static class RdpSessionClient
                 Size = (uint)Marshal.SizeOf<StartupInfo>(), Desktop = desktop, Flags = 1, ShowWindow = show ? (ushort)4 : (ushort)0
             };
             string command = "\"" + application + "\" " + arguments;
-            if (!CreateProcess(application, command, 0, 0, false, CreateUnicodeEnvironment | CreateNewProcessGroup,
+            const uint createSuspended = 0x00000004;
+            if (!CreateProcess(application, command, 0, 0, false, CreateUnicodeEnvironment | CreateNewProcessGroup | createSuspended,
                     environment, Path.GetDirectoryName(application), ref startup, out var info))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
-            if (info.Thread != 0) CloseHandle(info.Thread);
-            if (info.Process != 0) CloseHandle(info.Process);
-            return checked((int)info.ProcessId);
+            try
+            {
+                // Assign before resuming so the client cannot outlive its helper.
+                if (!RdpClientLifetime.AssignProcessToJobObject(job, info.Process) || ResumeThread(info.Thread) == uint.MaxValue)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    TerminateProcess(info.Process, 1);
+                    throw new Win32Exception(error, "Could not start the contained loopback RDP client");
+                }
+                return checked((int)info.ProcessId);
+            }
+            finally { CloseHandle(info.Thread); CloseHandle(info.Process); }
         }
         finally
         {
