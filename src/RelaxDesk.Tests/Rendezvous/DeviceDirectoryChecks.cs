@@ -1,4 +1,6 @@
 using System.Net;
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Net.Http.Json;
 using System.Net.Security;
 using System.Net.WebSockets;
@@ -91,10 +93,11 @@ internal static class DeviceDirectoryChecks
         string database = Path.Combine(folder, "directory.db");
         var time = new ManualTime();
 
-        WebApplication CreateServer() => DirectoryServer.Create(
+        WebApplication CreateServer(long channelQuota = 16L * 1024 * 1024 * 1024) => DirectoryServer.Create(
             ["--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
              "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
-             "--Logging:LogLevel:Default", "Warning"], time);
+             "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
+             channelQuota.ToString(System.Globalization.CultureInfo.InvariantCulture)], time);
 
         SocketsHttpHandler HandlerFor(X509Certificate2 trusted) => new()
         {
@@ -255,13 +258,29 @@ internal static class DeviceDirectoryChecks
             "A random ID collision retries without overwriting the existing owner");
         Console.WriteLine($"PASS {checks} device directory contracts over HTTPS and SQLite");
 
-        await using (var relayServer = CreateServer())
+        var outcomes = new ConcurrentDictionary<string, long>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, observer) =>
+        {
+            if (instrument.Name == "relaxdesk.relay.channel_events") observer.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+        {
+            if (tags.Length == 1 && tags[0] is { Key: "outcome", Value: string outcome })
+                outcomes.AddOrUpdate(outcome, count, (_, before) => before + count);
+        });
+        listener.Start();
+        await using (var relayServer = hostPath is null ? CreateServer(131072) : CreateServer())
         {
             await relayServer.StartAsync(ct);
             var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
-            await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct, ice);
+            await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct, ice, verifyQuota: hostPath is null);
             await relayServer.StopAsync(ct);
         }
+        if (outcomes.GetValueOrDefault("paired") < 2 || outcomes.GetValueOrDefault("unauthorized") < 1 ||
+            hostPath is null && outcomes.GetValueOrDefault("quota") != 1)
+            throw new IOException("Relay did not publish expected bounded channel outcomes");
+        Console.WriteLine("PASS Relay channel outcome metrics for paired and rejected channels and quota exhaustion when enabled");
 
         using var replacementKey = RSA.Create(2048);
         var replacementRequest = new CertificateRequest("CN=localhost", replacementKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);

@@ -61,7 +61,7 @@ internal static class DeviceRelayChecks
     }
 
     public static async Task Run(DeviceDirectorySettings settings, Func<SocketsHttpHandler> handler,
-        string? hostPath, string folder, CancellationToken ct, IceRelayFixture? ice = null)
+        string? hostPath, string folder, CancellationToken ct, IceRelayFixture? ice = null, bool verifyQuota = false)
     {
         const string credentials = "a=ice-ufrag:Test\r\na=ice-pwd:0123456789abcdefghijkl\r\n";
         string? filtered = IceVideoProtocol.FilterDescription(credentials +
@@ -117,6 +117,26 @@ internal static class DeviceRelayChecks
         await endToEndViewer.WriteAsync(new byte[] { 42 }, ct);
         if (await endToEndHost.ReadAsync(loaded.AsMemory(0, 1), ct) != 1 || loaded[0] != 42)
             throw new IOException("Control traffic stalled while an independent file channel was open");
+        if (verifyQuota)
+        {
+            byte[] block = new byte[DeviceRelayProtocol.BufferSize];
+            for (int i = 0; i < 8; i++)
+            {
+                await fileViewer.SendAsync(block.AsMemory(), WebSocketMessageType.Binary, true, ct);
+                if ((await fileHost.ReceiveAsync(block.AsMemory(), ct)).Count != block.Length)
+                    throw new IOException("Relay closed the file channel below its quota");
+            }
+            await fileViewer.SendAsync(new byte[] { 1 }.AsMemory(), WebSocketMessageType.Binary, true, ct);
+            try
+            {
+                if ((await fileHost.ReceiveAsync(block.AsMemory(), ct)).MessageType != WebSocketMessageType.Close)
+                    throw new IOException("Relay forwarded a byte beyond the file channel quota");
+            }
+            catch (WebSocketException) { }
+            await endToEndViewer.WriteAsync(new byte[] { 43 }, ct);
+            await endToEndHost.ReadExactlyAsync(loaded.AsMemory(0, 1), ct);
+            if (loaded[0] != 43) throw new IOException("File quota affected the control channel");
+        }
         viewer.Dispose();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));

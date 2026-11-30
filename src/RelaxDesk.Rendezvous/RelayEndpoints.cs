@@ -12,6 +12,9 @@ internal static class RelayEndpoints
     static readonly Meter Meter = new("RelaxDesk.Relay");
     static readonly Counter<long> ForwardedBytes = Meter.CreateCounter<long>("relaxdesk.relay.forwarded_bytes", "By");
     static readonly UpDownCounter<long> ActiveTunnels = Meter.CreateUpDownCounter<long>("relaxdesk.relay.active_tunnels");
+    static readonly Counter<long> ChannelEvents = Meter.CreateCounter<long>("relaxdesk.relay.channel_events");
+
+    static void RecordEvent(string outcome) => ChannelEvents.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
 
     public static void Map(WebApplication app)
     {
@@ -71,9 +74,14 @@ internal static class RelayEndpoints
         string? token = Ticket(context);
         if (token is null || ChannelKind(context) is not { } kind ||
             !long.TryParse(context.Request.Headers[DeviceRelayProtocol.SequenceHeader].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long sequence))
-        { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+        {
+            RecordEvent("unauthorized");
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
         if (relay.StartTunnel(token, kind, sequence, context.Request.Headers[DeviceRelayProtocol.ProofHeader], out bool atCapacity) is not { } tunnel)
         {
+            RecordEvent(atCapacity ? "capacity" : "unauthorized");
             context.Response.StatusCode = atCapacity ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status401Unauthorized;
             return;
         }
@@ -83,11 +91,13 @@ internal static class RelayEndpoints
         {
             using var client = await context.WebSockets.AcceptWebSocketAsync();
             var host = await tunnel.HostSocket.Task.WaitAsync(TimeSpan.FromSeconds(12), lifetime.Token);
+            RecordEvent("paired");
             ActiveTunnels.Add(1);
             try { await Copy(client, host, limits, lifetime); }
             finally { ActiveTunnels.Add(-1); }
         }
-        catch (Exception error) when (IsDisconnect(error) || error is TimeoutException) { }
+        catch (TimeoutException) { RecordEvent("pair_timeout"); }
+        catch (Exception error) when (IsDisconnect(error)) { }
         finally { relay.FinishTunnel(token, tunnel); }
     }
 
@@ -112,7 +122,12 @@ internal static class RelayEndpoints
                 if (result.MessageType == WebSocketMessageType.Close) return;
                 if (result.MessageType != WebSocketMessageType.Binary) throw new IOException("Invalid relay frame");
                 if (result.Count == 0) continue;
-                if (Interlocked.Add(ref bytes, result.Count) > limits.ChannelByteLimit) throw new IOException("Relay channel quota exceeded");
+                long total = Interlocked.Add(ref bytes, result.Count);
+                if (total > limits.ChannelByteLimit)
+                {
+                    if (total - result.Count <= limits.ChannelByteLimit) RecordEvent("quota");
+                    throw new IOException("Relay channel quota exceeded");
+                }
                 lifetime.CancelAfter(limits.Idle);
                 double elapsed = sentAt.Elapsed.TotalSeconds;
                 // Allow a short burst, then pace each direction on its dedicated tunnel.
