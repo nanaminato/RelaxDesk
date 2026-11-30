@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件通道已接入 QUIC 可靠流。其余 QUIC 业务通道、Android 原生运行和跨 NAT 验收待完成。
+状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件、剪贴板和音频已接入 QUIC 可靠流。QUIC 控制通道、Android 原生运行和跨 NAT 验收待完成。
 
 ### 阶段 A 实现与验证
 
@@ -88,9 +88,9 @@ dotnet build src/RelaxDesk.Android -p:RuntimeIdentifier=android-arm64 -p:SkipPro
 
 `dotnet run --project src/RelaxDesk.Tests -c Release -- --quic-streams` 用真实证书固定 QUIC 连接测试控制流、Host 附件路由上的内层 TLS 文件流和连接重建。测试对 16 MiB 文件流施加背压，并核对不同类型的外层 QUIC 流不能消耗文件附件票据。上节 `--relay-host` 还验证实际 Relay 文件上传期间的 pong 和出口中断后的 reconnect-only TCP 会话。
 
-Windows Viewer 可在 ICE 视频的 QUIC 连接上建立独立文件流。文件流使用内层 TLS，并在已授权的控制通道上确认选路后才发送一次性文件附件票据。可靠流建立失败时从 TCP/TLS 附件通道启动文件传输，设备 ID 经中转时该通道走 Relay。控制、剪贴板和音频目前沿用 TCP/TLS。已启动的文件传输遇到 QUIC 中断会失败，重连可以建立新附件通道，文件偏移续传仍待实现。
+Windows Viewer 可在视频的 QUIC 连接上为文件、剪贴板（含反向文件请求）和音频建立独立可靠流。每条流在内层 TLS 中绑定各自的附件票据，先通过已授权的控制通道确认选路，再提交票据。单条流建立失败时使用 TCP/TLS 附件通道，设备 ID 经中转时走 Relay。控制通道继续使用 TCP/TLS。连接建立后的 QUIC 中断会关闭这些 QUIC 附件，需通过对应的通道恢复机制或重连重建附件。
 
-原生检查暂停同一 QUIC 连接上的文件流读取，同时验证控制 pong 和视频数据报仍能到达。上节 `--relay-host-ice` 还覆盖生产 QUIC 文件流与 Relay 控制并发、文件流建立失败时的 TCP 回退，以及切断 ICE 路径后的同会话 Relay 视频回退。
+原生检查暂停同一 QUIC 连接上的文件流读取，同时验证控制 pong 和视频数据报仍能到达。上节 `--relay-host-ice` 还覆盖生产 QUIC 文件流与 Relay 控制并发、QUIC 音频和剪贴板、可靠流建立失败时的 TCP 回退，以及切断 ICE 路径后的同会话 Relay 视频回退。
 
 ```powershell
 ./scripts/build-native.ps1 -BuildDirectory build/phase-e-native-streams

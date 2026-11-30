@@ -13,15 +13,17 @@ public interface IQuicReliableStreams
 
 // Commit the carrier on the authenticated control channel before exposing the
 // existing file ticket. An unsuccessful probe leaves that ticket available to TCP.
-public static class QuicFileAttachment
+public static class QuicAttachment
 {
     const string Choice = "quic-file-choice-v1";
     const string Selected = "quic-file-selected-v1";
     static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(2);
 
     public static async Task<SslStream?> Select(Stream control, bool host,
-        Func<CancellationToken, Task<SslStream>> open, CancellationToken cancellation)
+        Func<CancellationToken, Task<SslStream>> open, CancellationToken cancellation, string? attachmentKind = null)
     {
+        string choice = attachmentKind is null ? Choice : "quic-attachment-choice-v1/" + attachmentKind;
+        string selection = attachmentKind is null ? Selected : "quic-attachment-selected-v1/" + attachmentKind;
         SslStream? stream = null;
         try
         {
@@ -36,13 +38,13 @@ public static class QuicFileAttachment
             bool selected;
             if (host)
             {
-                selected = ReadChoice(await Wire.Read(control, cancellation, 2048), Choice) && stream is not null;
-                await Wire.Write(control, new(Selected, Code: selected ? 1 : 0), cancellation);
+                selected = ReadChoice(await Wire.Read(control, cancellation, 2048), choice) && stream is not null;
+                await Wire.Write(control, new(selection, Code: selected ? 1 : 0), cancellation);
             }
             else
             {
-                await Wire.Write(control, new(Choice, Code: stream is null ? 0 : 1), cancellation);
-                selected = ReadChoice(await Wire.Read(control, cancellation, 2048), Selected);
+                await Wire.Write(control, new(choice, Code: stream is null ? 0 : 1), cancellation);
+                selected = ReadChoice(await Wire.Read(control, cancellation, 2048), selection);
                 if (selected && stream is null) throw new AuthenticationException("Host selected unavailable QUIC file stream");
             }
             if (!selected) return null;

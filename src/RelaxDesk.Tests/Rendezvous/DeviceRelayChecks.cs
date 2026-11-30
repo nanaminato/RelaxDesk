@@ -201,7 +201,7 @@ internal static class DeviceRelayChecks
             using var transport = new DeviceRelayTransport(route, handler(), sockets);
             using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
-                OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true,
+                OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true, RequestQuicAttachments = ice?.RequestFile == true,
                 ConnectQuic = ice?.Connect ?? ((_, _) => throw new IOException("Relay attempted unnegotiated UDP")) };
             bool pinConfirmed = false;
             var connecting = viewer.ConnectWithPassword(route.DeviceId, 48200, "", user, password, (presented, _) =>
@@ -216,7 +216,7 @@ internal static class DeviceRelayChecks
             var frame = await viewer.Video.Read(ct);
             if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") ||
                 viewer.UsesIceVideo != (ice?.ExpectUdp == true) || ice is { ExpectUdp: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
-                viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) ||
+                viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All)) throw new IOException("Unexpected video, file carrier, or capabilities");
             await Wire.Write(viewer.Control, new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
@@ -237,10 +237,13 @@ internal static class DeviceRelayChecks
                 Console.WriteLine("PASS loss of the nominated UDP path switches to Relay in the same approved session");
             }
 
-            var audio = await AudioProtocol.Read(viewer.AudioData ?? throw new IOException("Relay audio stream is missing"), ct);
-            if (audio.Data.Length == 0) throw new IOException("Relay audio is empty");
+            var audio = await AudioProtocol.Read(viewer.AudioData ?? throw new IOException("Audio stream is missing"), ct);
+            if (audio.Data.Length == 0) throw new IOException("Audio is empty");
             var clipboard = await ClipboardContentWire.Read(viewer.ClipboardData!, ct);
-            if (clipboard.Update.Content.Files is null) throw new IOException("Host clipboard offer did not traverse Relay");
+            if (clipboard.Update.Content.Files is null) throw new IOException("Host clipboard offer was missing");
+            if (ice?.RequestFile == true) Console.WriteLine(viewer.AudioUsesQuic
+                ? "PASS production QUIC audio and clipboard alongside video"
+                : "PASS audio and clipboard attach through Relay when QUIC stream open fails");
             await using (var files = new FileTransferClient(viewer.Data!, ct, maximumBytesPerSecond: 512 * 1024))
             {
                 byte[] payload = RandomNumberGenerator.GetBytes(1024 * 1024);

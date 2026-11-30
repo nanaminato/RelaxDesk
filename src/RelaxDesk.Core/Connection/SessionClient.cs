@@ -137,6 +137,9 @@ public sealed class SessionClient : IDisposable
     public bool SupportsPointerSync { get; private set; }
     public bool RequestQuicRecovery { get; init; }
     public bool RequestQuicFile { get; init; }
+    public bool RequestQuicAttachments { get; init; }
+    public bool ClipboardUsesQuic { get; private set; }
+    public bool AudioUsesQuic { get; private set; }
     public bool FileUsesQuic { get; private set; }
     public Action? MissingVideoTailDetected { get; set; }
     public bool SupportsQuicRecovery { get; private set; }
@@ -292,6 +295,7 @@ public sealed class SessionClient : IDisposable
         bool requestQuicRecovery = RequestQuicRecovery && !requestIce && requestedNetwork == NetworkMode.Auto;
         bool requestQuicFile = RequestQuicFile && requestedNetwork is not null &&
             requestedFeatures.Contains(SessionCapabilities.FileTransfer);
+        bool requestQuicAttachments = RequestQuicAttachments && requestedNetwork is not null;
         ConnectionStepChanged?.Invoke("certificate-confirmation");
         if (confirmFirstContact && !await confirmServer!(expected, ct))
         {
@@ -317,7 +321,7 @@ public sealed class SessionClient : IDisposable
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
-                QuicFile: requestQuicFile ? true : null,
+                QuicFile: requestQuicFile ? true : null, QuicAttachments: requestQuicAttachments ? true : null,
                 DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? "",
                 RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly), ct);
         }
@@ -449,7 +453,7 @@ public sealed class SessionClient : IDisposable
             throw new AuthenticationException("Invalid QUIC media offer");
         if (approval.QuicRecovery is not null && (approval.QuicRecovery != true || !requestQuicRecovery))
             throw new AuthenticationException("Unsolicited or invalid QUIC recovery capability");
-        if (approval.QuicFile is not null ||
+        if (approval.QuicFile is not null || approval.QuicAttachments is not null ||
             approval.IceVideo is not null && (approval.IceVideo != true || !requestIce || approval.QuicPort == 0))
             throw new AuthenticationException("Invalid ICE video offer");
         SupportsQuicRecovery = approval.QuicRecovery == true;
@@ -467,7 +471,7 @@ public sealed class SessionClient : IDisposable
         clipboardHost = host;
         clipboardPort = port;
 
-        bool tryQuicFile = false;
+        bool tryQuicFile = false, tryQuicAttachments = false;
         if (approval.QuicPort != 0)
         {
             int budget = 0;
@@ -491,9 +495,12 @@ public sealed class SessionClient : IDisposable
                 var selection = await Wire.Read(Control, ct, 2048);
                 if (selection.QuicFile is not null &&
                     (selection.QuicFile != true || !requestQuicFile || budget == 0 || lockedConsole) ||
-                    selection != new Packet("quic-media-selected-v2", Width: budget, QuicFile: selection.QuicFile))
+                    selection.QuicAttachments is not null &&
+                    (selection.QuicAttachments != true || !requestQuicAttachments || budget == 0 || lockedConsole) ||
+                    selection != new Packet("quic-media-selected-v2", Width: budget, QuicFile: selection.QuicFile, QuicAttachments: selection.QuicAttachments))
                     throw new AuthenticationException("Host media selection disagrees with Viewer");
                 tryQuicFile = selection.QuicFile == true;
+                tryQuicAttachments = selection.QuicAttachments == true;
                 if (candidate is not null)
                 {
                     quic = candidate;
@@ -520,17 +527,19 @@ public sealed class SessionClient : IDisposable
                 ? new AutoFallbackVideoChannel(standby ? Video : null, tcpVideo, Media, CloseQuic, reason => VideoFallback = reason, SupportsQuicRecovery)
                 : tcpVideo;
         }
+        Task<SslStream?> SelectQuicAttachment(SessionStreamKind kind, string name, string? attachmentKind = null) =>
+            QuicAttachment.Select(Control, host: false, async deadline =>
+            {
+                if (quic is not IQuicReliableStreams streams) throw new IOException("QUIC reliable streams unavailable");
+                var carrier = await streams.OpenReliableStream(deadline);
+                return await Open(kind, name, deadline: deadline, reliableStream: carrier);
+            }, ct, attachmentKind);
         if (Features.Contains(SessionCapabilities.FileTransfer))
         {
             if (approval.DataTicket is null) throw new AuthenticationException("File data binding ticket missing");
             if (tryQuicFile)
             {
-                Data = await QuicFileAttachment.Select(Control, host: false, async deadline =>
-                {
-                    if (quic is not IQuicReliableStreams streams) throw new IOException("QUIC reliable streams unavailable");
-                    var carrier = await streams.OpenReliableStream(deadline);
-                    return await Open(SessionStreamKind.File, "file", deadline: deadline, reliableStream: carrier);
-                }, ct);
+                Data = await SelectQuicAttachment(SessionStreamKind.File, "file");
                 FileUsesQuic = Data is not null;
             }
             Data ??= await Open(SessionStreamKind.File, "file");
@@ -540,28 +549,33 @@ public sealed class SessionClient : IDisposable
         else if (approval.DataTicket is not null) throw new AuthenticationException("Unrequested file data ticket");
         if(richClipboard)
         {
-            ClipboardData=await Open(SessionStreamKind.Clipboard, "clipboard");
+            ClipboardData = tryQuicAttachments ? await SelectQuicAttachment(SessionStreamKind.Clipboard, "clipboard", "clipboard") : null;
+            ClipboardUsesQuic = ClipboardData is not null;
+            ClipboardData ??= await Open(SessionStreamKind.Clipboard, "clipboard");
             await Wire.Write(ClipboardData,new("clipboard-v2",Text:approval.ClipboardTicket),ct);
             if((await Wire.Read(ClipboardData,ct,8*1024))!=new Packet("clipboard-approved-v2"))throw new AuthenticationException("Clipboard data channel rejected");
         }
         if (approval.ClipboardPull is { } reverseTicket)
         {
-            ClipboardPullData = await Open(SessionStreamKind.ClipboardPull, "clipboard-pull");
+            ClipboardPullData = (tryQuicAttachments ? await SelectQuicAttachment(SessionStreamKind.ClipboardPull, "clipboard-pull", "clipboard-pull") : null)
+                ?? await Open(SessionStreamKind.ClipboardPull, "clipboard-pull");
             await Wire.Write(ClipboardPullData, new("clipboard-pull-v1", Text: reverseTicket), ct);
             if (await Wire.Read(ClipboardPullData, ct, 8192) != new Packet("clipboard-pull-approved-v1"))
                 throw new AuthenticationException("Clipboard pull binding rejected");
         }
         if(sound)
         {
+            if (tryQuicAttachments) AudioData = await SelectQuicAttachment(SessionStreamKind.Audio, "audio", "audio");
+            AudioUsesQuic = AudioData is not null;
             using var audioAttach=CancellationTokenSource.CreateLinkedTokenSource(ct);audioAttach.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
-                AudioData=await Open(SessionStreamKind.Audio, "audio", deadline:audioAttach.Token);
+                AudioData ??= await Open(SessionStreamKind.Audio, "audio", deadline:audioAttach.Token);
                 await Wire.Write(AudioData,new("audio-v2",Text:approval.AudioTicket),audioAttach.Token);
                 if(await Wire.Read(AudioData,audioAttach.Token,8*1024)!=new Packet("audio-approved-v2"))throw new AuthenticationException("Audio binding rejected");
             }
             catch(Exception e)when(!ct.IsCancellationRequested&&e is IOException or AuthenticationException or OperationCanceledException or SocketException)
-            {AudioData?.Dispose();AudioData=null;AudioFailure=e.GetType().Name;}
+            {AudioData?.Dispose();AudioData=null;AudioUsesQuic=false;AudioFailure=e.GetType().Name;}
         }
         PhaseChanged?.Invoke(ConnectionPhase.Connected);
     }

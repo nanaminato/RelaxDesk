@@ -126,7 +126,7 @@ internal static class VideoHostSession
         await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
-        bool tryQuicFile = false;
+        bool tryQuicFile = false, tryQuicAttachments = false;
         if (offerQuic)
         {
             bool direct = iceVideo is null || await IceVideoProtocol.Exchange(control, iceVideo, attach.Token);
@@ -160,13 +160,18 @@ internal static class VideoHostSession
                 await binding;
             }
             if (quicBudget == 0) { datagrams!.Dispose(); iceVideo?.Dispose(); }
-            if (quicBudget != 0 && dataTicket is not null && hello.QuicFile == true)
+            if (quicBudget != 0 && (hello.QuicFile == true && dataTicket is not null || hello.QuicAttachments == true))
             {
-                try { datagrams!.EnableReliableStreams(); tryQuicFile = true; }
+                try
+                {
+                    datagrams!.EnableReliableStreams();
+                    tryQuicFile = hello.QuicFile == true && dataTicket is not null;
+                    tryQuicAttachments = hello.QuicAttachments == true;
+                }
                 catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
                 { HostSessionLog.Write($"quic_file_unavailable type={error.GetType().Name}"); }
             }
-            await Wire.Write(control, new("quic-media-selected-v2", Width: quicBudget, QuicFile: tryQuicFile ? true : null), attach.Token);
+            await Wire.Write(control, new("quic-media-selected-v2", Width: quicBudget, QuicFile: tryQuicFile ? true : null, QuicAttachments: tryQuicAttachments ? true : null), attach.Token);
         }
         else if (hello.Network == NetworkMode.Udp) return;
 
@@ -188,7 +193,7 @@ internal static class VideoHostSession
         IVideoFrameChannel? standbyVideo = (quicBudget != 0 || hello.QuicRecovery == true) && media is not null
             ? new TcpTlsVideoChannel(media, displayVersion != 0, video is not null) : null;
         HostSessionLog.Write($"media_transport={videoChannel.TransportName}");
-        using var quicFile = !tryQuicFile ? null : await QuicFileAttachment.Select(control, host: true, async deadline =>
+        Task<SslStream?> SelectQuicAttachment(string? kind = null) => QuicAttachment.Select(control, host: true, async deadline =>
         {
             var carrier = await datagrams!.AcceptReliableStream(deadline);
             var tls = new SslStream(carrier);
@@ -201,10 +206,15 @@ internal static class VideoHostSession
                 return tls;
             }
             catch { tls.Dispose(); throw; }
-        }, attach.Token);
-        using var dataConnection = quicFile is not null
-            ? new IncomingConnection(null, quicFile, await Wire.Read(quicFile, attach.Token, 8192))
-            : dataTicket is null ? null : await Attach(dataSlot, 8192, attach.Token);
+        }, attach.Token, kind);
+        async Task<IncomingConnection> ReadAttachment(SslStream? quicStream, AttachmentRouter.Slot? slot, CancellationToken cancellation)
+        {
+            if (quicStream is null) return await Attach(slot, 8192, cancellation);
+            try { return new IncomingConnection(null, quicStream, await Wire.Read(quicStream, cancellation, 8192)); }
+            catch { quicStream.Dispose(); throw; }
+        }
+        using var dataConnection = dataTicket is null ? null :
+            await ReadAttachment(tryQuicFile ? await SelectQuicAttachment() : null, dataSlot, attach.Token);
         var data = dataConnection?.Stream;
         if (dataConnection is not null)
         {
@@ -214,7 +224,7 @@ internal static class VideoHostSession
                 throw new AuthenticationException("File data binding rejected");
             await Wire.Write(data!, new("data-approved-v2"), attach.Token);
         }
-        using var clipboardConnection = clipboardTicket is null ? null : await Attach(clipboardSlot, 8192, attach.Token);
+        using var clipboardConnection = clipboardTicket is null ? null : await ReadAttachment(tryQuicAttachments ? await SelectQuicAttachment("clipboard") : null, clipboardSlot, attach.Token);
         var clipboardData = clipboardConnection?.Stream;
         if (clipboardConnection is not null)
         {
@@ -223,7 +233,7 @@ internal static class VideoHostSession
                 throw new AuthenticationException("Clipboard binding rejected");
             await Wire.Write(clipboardData!, new("clipboard-approved-v2"), attach.Token);
         }
-        using var clipboardPullConnection = clipboardPullTicket is null ? null : await Attach(clipboardPullSlot, 8192, attach.Token);
+        using var clipboardPullConnection = clipboardPullTicket is null ? null : await ReadAttachment(tryQuicAttachments ? await SelectQuicAttachment("clipboard-pull") : null, clipboardPullSlot, attach.Token);
         if (clipboardPullConnection is not null)
         {
             var binding = clipboardPullConnection.First;
@@ -235,11 +245,12 @@ internal static class VideoHostSession
         IncomingConnection? audioConnection = null;
         if (audioTicket is not null)
         {
+            var quicAudio = tryQuicAttachments ? await SelectQuicAttachment("audio") : null;
             using var audioAttach = CancellationTokenSource.CreateLinkedTokenSource(stop);
             audioAttach.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
-                audioConnection = await Attach(audioSlot, 8192, audioAttach.Token);
+                audioConnection = await ReadAttachment(quicAudio, audioSlot, audioAttach.Token);
                 var binding = audioConnection.First;
                 if (binding != new Packet("audio-v2", Text: binding.Text) || !audioTicket.Consume(binding.Text, DateTimeOffset.UtcNow))
                     throw new AuthenticationException("Audio binding rejected");

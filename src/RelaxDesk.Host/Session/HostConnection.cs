@@ -102,6 +102,8 @@ internal static class HostConnection
         if (hello.QuicFile is not null && (hello.QuicFile != true ||
             hello.Network is not (NetworkMode.Auto or NetworkMode.Udp) || !requestedFeatures.Contains(SessionCapabilities.FileTransfer)))
             throw new AuthenticationException("Invalid QUIC file capability");
+        if (hello.QuicAttachments is not null && (hello.QuicAttachments != true || hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)))
+            throw new AuthenticationException("Invalid QUIC attachment capability");
         if (hello.ClipboardPull is not null && (hello.ClipboardPull != "v1" || !requestedFeatures.Contains(SessionCapabilities.ClipboardFiles)))
             throw new AuthenticationException("Invalid clipboard pull capability");
         if (hello.ClipboardRecovery is not null && (hello.ClipboardRecovery != true || !SessionCapabilities.RichClipboard(requestedFeatures)))
