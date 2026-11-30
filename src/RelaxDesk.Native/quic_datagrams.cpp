@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include "quic_reliable_stream.h"
 
 namespace {
 constexpr char Protocol[] = "relaxdesk-video-datagram-v2";
@@ -40,9 +41,18 @@ struct Endpoint {
     size_t start{}, queued{};
     uint64_t queueDrops{}, receivedDatagrams{};
     std::atomic<unsigned> sending{};
+    bool acceptsStreams{};
+    std::array<std::unique_ptr<rd::ReliableStream>, 8> incomingStreams{};
 
     ~Endpoint() {
         if (api) {
+            decltype(incomingStreams) pending;
+            {
+                std::lock_guard lock(mutex);
+                acceptsStreams = false;
+                pending = std::move(incomingStreams);
+            }
+            for (auto& stream : pending) stream.reset();
             if (listener) api->ListenerClose(listener);
             if (auto peer = connection.load()) api->ConnectionClose(peer);
             if (configuration) api->ConfigurationClose(configuration);
@@ -99,6 +109,19 @@ QUIC_STATUS QUIC_API onConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
         std::memcpy(slot.bytes.data(), datagram->Buffer, slot.length);
         break;
     }
+    case QUIC_CONNECTION_EVENT_PEER_STREAM_STARTED: {
+        auto& peer = event->PEER_STREAM_STARTED;
+        for (auto& pending : self.incomingStreams) {
+            if (!self.acceptsStreams || !self.connected || (peer.Flags & QUIC_STREAM_OPEN_FLAG_UNIDIRECTIONAL)) break;
+            if (pending) continue;
+            pending.reset(new (std::nothrow) rd::ReliableStream(self.api));
+            if (!pending) break;
+            pending->handle = peer.Stream;
+            self.api->SetCallbackHandler(peer.Stream, reinterpret_cast<void*>(rd::ReliableStream::Callback), pending.get());
+            return QUIC_STATUS_SUCCESS;
+        }
+        return QUIC_STATUS_ABORTED;
+    }
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
         if (!self.failure) self.failure = event->SHUTDOWN_INITIATED_BY_TRANSPORT.Status;
         break;
@@ -145,6 +168,10 @@ HRESULT configure(Endpoint& self, const wchar_t* dll, PCCERT_CONTEXT certificate
     settings.IdleTimeoutMs = 8000;
     settings.IsSet.KeepAliveIntervalMs = TRUE;
     settings.KeepAliveIntervalMs = 1500;
+    settings.IsSet.StreamRecvWindowDefault = TRUE;
+    settings.StreamRecvWindowDefault = 64 * 1024;
+    settings.IsSet.SendBufferingEnabled = TRUE;
+    settings.SendBufferingEnabled = FALSE;
     result = self.api->ConfigurationOpen(self.registration, &alpn, 1, &settings, sizeof(settings), nullptr, &self.configuration);
     if (FAILED(result)) return result;
     QUIC_CREDENTIAL_CONFIG credentials{};
@@ -301,3 +328,57 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_statistics_v2(Endpoint* self, P
 }
 
 extern "C" __declspec(dllexport) void rd_quic_close(Endpoint* self) { delete self; }
+
+extern "C" __declspec(dllexport) void rd_quic_stop(Endpoint* self) {
+    if (auto connection = self->connection.load())
+        self->api->ConnectionShutdown(connection, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 0);
+}
+
+extern "C" __declspec(dllexport) HRESULT rd_quic_enable_streams(Endpoint* self) {
+    HQUIC connection;
+    {
+        std::lock_guard lock(self->mutex);
+        if (!self->connected || self->failure || !(connection = self->connection.load())) return E_FAIL;
+        self->acceptsStreams = true;
+    }
+    QUIC_SETTINGS settings{};
+    settings.IsSet.PeerBidiStreamCount = TRUE;
+    settings.PeerBidiStreamCount = static_cast<uint16_t>(self->incomingStreams.size());
+    return self->api->SetParam(connection, QUIC_PARAM_CONN_SETTINGS, sizeof(settings), &settings);
+}
+
+extern "C" __declspec(dllexport) HRESULT rd_quic_stream_accept(Endpoint* self, rd::ReliableStream** result) {
+    *result = nullptr;
+    std::lock_guard lock(self->mutex);
+    if (self->failure) return self->failure;
+    for (auto& pending : self->incomingStreams)
+        if (pending) { *result = pending.release(); return S_OK; }
+    return Retry;
+}
+
+extern "C" __declspec(dllexport) HRESULT rd_quic_stream_open(Endpoint* self, rd::ReliableStream** result) {
+    *result = nullptr;
+    HQUIC connection;
+    {
+        std::lock_guard lock(self->mutex);
+        if (!self->connected || self->failure || !(connection = self->connection.load())) return E_FAIL;
+    }
+    auto stream = std::unique_ptr<rd::ReliableStream>(new (std::nothrow) rd::ReliableStream(self->api));
+    if (!stream) return E_OUTOFMEMORY;
+    auto status = self->api->StreamOpen(connection, QUIC_STREAM_OPEN_FLAG_NONE, rd::ReliableStream::Callback, stream.get(), &stream->handle);
+    if (QUIC_FAILED(status)) return status;
+    status = self->api->StreamStart(stream->handle, QUIC_STREAM_START_FLAG_IMMEDIATE);
+    if (QUIC_FAILED(status)) return status;
+    *result = stream.release();
+    return S_OK;
+}
+
+extern "C" __declspec(dllexport) int rd_quic_stream_read(rd::ReliableStream* stream, uint8_t* data, uint32_t capacity) {
+    return stream->Read(data, capacity);
+}
+
+extern "C" __declspec(dllexport) int rd_quic_stream_write(rd::ReliableStream* stream, const uint8_t* data, uint32_t length) {
+    return stream->Write(data, length);
+}
+
+extern "C" __declspec(dllexport) void rd_quic_stream_close(rd::ReliableStream* stream) { delete stream; }

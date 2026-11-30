@@ -18,6 +18,7 @@ if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return;
 if (args is ["--quic-streams"]) { await QuicStreamChecks.Run(); return; }
 if (args is ["--relay-host", var relayHostPath]) { await DeviceDirectoryChecks.Run(relayHostPath); return; }
 #if WINDOWS
+if (args is ["--native-quic-streams"]) { await WindowsNativeQuicStreams.Run(); return; }
 if (args is ["--relay-host-ice", var iceHostPath])
 {
     await WindowsIceRelayChecks.Run(iceHostPath);

@@ -8,7 +8,7 @@ namespace RelaxDesk.Windows;
 
 public enum QuicTlsProvider { Schannel, OpenSsl }
 
-public sealed class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStatistics
+public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStatistics
 {
     const string Library = "RelaxDesk.Native.dll";
     const int Retry = unchecked((int)0x800704D5);
@@ -157,5 +157,10 @@ public sealed class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStatistics
         };
     }
 
-    public void Dispose() => handle.Dispose();
+    public void Dispose()
+    {
+        try { if (!handle.IsClosed) StopEndpoint(handle); }
+        catch (Exception error) when (error is ObjectDisposedException or EntryPointNotFoundException) { }
+        finally { handle.Dispose(); }
+    }
 }

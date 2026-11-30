@@ -88,6 +88,14 @@ dotnet build src/RelaxDesk.Android -p:RuntimeIdentifier=android-arm64 -p:SkipPro
 
 `dotnet run --project src/RelaxDesk.Tests -c Release -- --quic-streams` 用真实证书固定 QUIC 连接测试控制流、Host 附件路由上的内层 TLS 文件流和连接重建。测试对 16 MiB 文件流施加背压，并核对不同类型的外层 QUIC 流不能消耗文件附件票据。上节 `--relay-host` 还验证实际 Relay 文件上传期间的 pong 和出口中断后的 reconnect-only TCP 会话。生产路径现阶段继续在原有独立 TLS 连接上承载可靠业务通道，尚未将它们切换到同一 QUIC 连接。
 
+Windows 原生 MsQuic 适配器已能在同一条固定证书连接上承载 DATAGRAM 和多个双向可靠流。原生检查暂停文件流读取，同时验证控制 pong 和视频数据报仍能到达。Host 只有在显式启用流接收后才接收对端可靠流。应用层仍需把通道协商及授权绑定接到该适配器。
+
+```powershell
+./scripts/build-native.ps1 -BuildDirectory build/phase-e-native-streams
+$dll = (Resolve-Path build/phase-e-native-streams/Release/RelaxDesk.Native.dll).Path
+dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true "-p:RelaxDeskNativePath=$dll" -- --native-quic-streams
+```
+
 ## 1. 产品目标与边界
 无需账号即可使用设备 ID 连接；保留 IP/域名、LAN、Tailscale/frp 兼容及完全离线模式。官方协调服务与自建服务可选，初期不要求商业账号体系。P2P 不设人为画质/帧率付费限制；中转可配置资源配额，不承诺无限免费流量。以低延迟、真实画面和低端平板稳定 1080p30 为验收目标而非现有能力承诺，不做插帧。保持现有 Windows 会话、UAC、授权边界，不把网络可达等同于桌面可控。
 

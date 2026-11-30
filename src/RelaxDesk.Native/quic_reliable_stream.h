@@ -1,0 +1,106 @@
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <mutex>
+#include <new>
+#include <vector>
+
+namespace rd {
+constexpr uint32_t StreamWriteLimit = 16 * 1024;
+
+struct StreamSendBuffer {
+    QUIC_BUFFER buffer{};
+    uint8_t bytes[StreamWriteLimit];
+};
+
+struct ReliableStream {
+    const QUIC_API_TABLE* api;
+    HQUIC handle{};
+    std::mutex gate;
+    std::vector<QUIC_BUFFER> buffers;
+    uint32_t count{}, index{}, offset{};
+    uint64_t remaining{}, indicated{};
+    bool eof{}, failed{};
+    std::atomic<bool> sending{};
+
+    explicit ReliableStream(const QUIC_API_TABLE* api) : api(api) {}
+    ~ReliableStream() { if (handle) api->StreamClose(handle); }
+
+    static QUIC_STATUS QUIC_API Callback(HQUIC, void* context, QUIC_STREAM_EVENT* event) {
+        auto& stream = *static_cast<ReliableStream*>(context);
+        if (event->Type == QUIC_STREAM_EVENT_SEND_COMPLETE) {
+            delete static_cast<StreamSendBuffer*>(event->SEND_COMPLETE.ClientContext);
+            stream.sending = false;
+            return QUIC_STATUS_SUCCESS;
+        }
+        std::lock_guard lock(stream.gate);
+        switch (event->Type) {
+        case QUIC_STREAM_EVENT_RECEIVE:
+            if (event->RECEIVE.Flags & QUIC_RECEIVE_FLAG_FIN) stream.eof = true;
+            if (!event->RECEIVE.TotalBufferLength) break;
+            // Single receive indication: MsQuic owns these buffers until the
+            // consumer has drained them and calls StreamReceiveComplete.
+            try { stream.buffers.assign(event->RECEIVE.Buffers, event->RECEIVE.Buffers + event->RECEIVE.BufferCount); }
+            catch (const std::bad_alloc&) { stream.failed = true; return QUIC_STATUS_OUT_OF_MEMORY; }
+            stream.count = event->RECEIVE.BufferCount;
+            stream.index = stream.offset = 0;
+            stream.remaining = stream.indicated = event->RECEIVE.TotalBufferLength;
+            return QUIC_STATUS_PENDING;
+        case QUIC_STREAM_EVENT_PEER_SEND_SHUTDOWN:
+            stream.eof = true;
+            break;
+        case QUIC_STREAM_EVENT_PEER_SEND_ABORTED:
+        case QUIC_STREAM_EVENT_PEER_RECEIVE_ABORTED:
+            stream.failed = true;
+            break;
+        case QUIC_STREAM_EVENT_SHUTDOWN_COMPLETE:
+            if (event->SHUTDOWN_COMPLETE.ConnectionShutdown) stream.failed = true;
+            break;
+        default: break;
+        }
+        return QUIC_STATUS_SUCCESS;
+    }
+
+    // Positive means bytes read; zero means pending; -1 failure; -2 EOF.
+    int Read(uint8_t* output, uint32_t capacity) {
+        uint32_t written = 0;
+        uint64_t complete = 0;
+        {
+            std::lock_guard lock(gate);
+            if (failed) return -1;
+            if (!remaining) return eof ? -2 : 0;
+            while (index < count && written < capacity && remaining) {
+                const auto& part = buffers[index];
+                uint32_t amount = (std::min)(capacity - written, part.Length - offset);
+                std::memcpy(output + written, part.Buffer + offset, amount);
+                remaining -= amount;
+                written += amount;
+                offset += amount;
+                if (offset == part.Length) { ++index; offset = 0; }
+            }
+            if (!remaining) { complete = indicated; buffers.clear(); }
+        }
+        if (complete) api->StreamReceiveComplete(handle, complete);
+        return static_cast<int>(written);
+    }
+
+    int Write(const uint8_t* input, uint32_t length) {
+        if (!length || length > StreamWriteLimit) return -1;
+        {
+            std::lock_guard lock(gate);
+            if (failed) return -1;
+        }
+        if (sending.exchange(true)) return 0;
+        auto* send = new (std::nothrow) StreamSendBuffer;
+        if (!send) { sending = false; return -1; }
+        std::memcpy(send->bytes, input, length);
+        send->buffer = {length, send->bytes};
+        if (QUIC_SUCCEEDED(api->StreamSend(handle, &send->buffer, 1, QUIC_SEND_FLAG_NONE, send))) return 1;
+        delete send;
+        sending = false;
+        return -1;
+    }
+};
+}
