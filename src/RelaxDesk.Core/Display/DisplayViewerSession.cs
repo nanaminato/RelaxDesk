@@ -49,7 +49,7 @@ public sealed class DisplayViewerSession
             state=update;pending=null;ready=false;
         }
     }
-    public bool AcceptFrame(MediaFrame frame)
+    public bool AcceptFrame(MediaFrame frame, int? maximumHeight = null)
     {
         lock(sync)
         {
@@ -58,7 +58,11 @@ public sealed class DisplayViewerSession
             {if(authorization is not null||pending is not null&&frame.DisplayGeneration==state.Generation+1)return false;throw new InvalidDataException("Unsolicited media display generation");}
             if(pending is not null||state.Unavailable)return false;
             var bounds=DisplayTopology.Select(state.Displays,state.Selected);
-            if(frame.Width!=bounds.Width||frame.Height!=bounds.Height)throw new InvalidDataException("Media does not match selected display geometry");return true;
+            var expected = maximumHeight is null ? (bounds.Width, bounds.Height) :
+                VideoSettingsProtocol.EncodedSize(bounds.Width, bounds.Height, maximumHeight);
+            if ((frame.Width, frame.Height) != expected)
+                throw new InvalidDataException("Media does not match selected display geometry");
+            return true;
         }
     }
     public bool Presented(long generation)

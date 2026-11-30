@@ -404,7 +404,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (rxCount <= 3 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Info("RelaxDesk", $"Rx frame #{rxCount}: seq={frame.Sequence} codec={frame.Codec} {frame.Width}x{frame.Height} key={frame.KeyFrame} bytes={frame.Data.Length} dGen={frame.DisplayGeneration} vGen={frame.VideoGeneration}");
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
-            if (!displaySession.AcceptFrame(frame) || !videoSettings!.Accept(frame))
+            if (!videoSettings!.Accept(frame, out int? maximumHeight) || !displaySession.AcceptFrame(frame, maximumHeight))
             {
                 if (rxCount <= 5 && DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Warn("RelaxDesk", $"DisplaySession rejected frame #{rxCount} dGen={frame.DisplayGeneration}");

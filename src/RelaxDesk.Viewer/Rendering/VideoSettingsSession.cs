@@ -11,7 +11,12 @@ public sealed partial class ViewerWindow
     void BeginVideoSettings(SessionClient connection)
     {videoSettingsSession=connection.VideoVersion==VideoSettingsProtocol.Version?new(connection.VideoSettings!):null;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=true;automaticQuality=new();}
     void EndVideoSettings(){videoSettingsSession=null;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=false;automaticQuality=new();}
-    bool AcceptVideoFrame(MediaFrame frame)=>videoSettingsSession?.Accept(frame)??true;
+    bool AcceptVideoFrame(MediaFrame frame)
+    {
+        int? maximumHeight = null;
+        if (videoSettingsSession is { } settings && !settings.Accept(frame, out maximumHeight)) return false;
+        return displaySession?.AcceptFrame(frame, maximumHeight) ?? true;
+    }
     void VideoSettingsPresented(MediaFrame frame)
     {
         videoSettingsSession?.Presented(frame);settingsCodec=frame.Codec;

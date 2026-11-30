@@ -39,6 +39,22 @@ internal static class VideoSettingsChecks
         Reject(()=>viewer.Receive(host.Current));Reject(()=>host.Request(host.Current with{FramesPerSecond=30}));clock.Advance(1000);Check(viewer.Ready);
         request=viewer.Request(144,100_000_000);host.Request(request);host.Commit(host.Pending!);viewer.Receive(host.Current);Check(viewer.Pending&&!viewer.Accept(Frame(2)));viewer.Presented(Frame(3));Check(!viewer.Pending&&!viewer.Ready);clock.Advance(1000);Check(viewer.Ready);
         Reject(()=>host.Request(initial));Reject(()=>viewer.Accept(Frame(4)));Check(!viewer.Accept(Frame(1)));
+        var scaledViewer = new ViewerVideoSettings(initial, clock);
+        scaledViewer.Presented(Frame(1));
+        scaledViewer.Request(30, 8_000_000, 1080);
+        Check(scaledViewer.Accept(Frame(1), out var originalCap) && originalCap is null);
+        Check(scaledViewer.Accept(Frame(2), out var pendingCap) && pendingCap == 1080);
+        var scalingDisplay = new DisplayViewerSession(new(
+            [new("screen", new(-3840, 0, 3840, 2160), 0, 144, 144, true, false)], ["screen"], "screen", 1));
+        var reducedFrame = Frame(2) with { DisplayGeneration = 1, Width = 1920, Height = 1080 };
+        Check(scalingDisplay.AcceptFrame(reducedFrame, pendingCap));
+        Reject(() => scalingDisplay.AcceptFrame(reducedFrame));
+        Reject(() => scalingDisplay.AcceptFrame(reducedFrame with { Width = 1918 }, pendingCap));
+        Check(scalingDisplay.Snapshot.Displays[0].Bounds == new DisplayBounds(-3840, 0, 3840, 2160));
+        scaledViewer.Presented(Frame(2));
+        Check(!scaledViewer.Accept(Frame(1), out _));
+        scaledViewer.Receive(initial with { Generation = 2, MaximumHeight = 1080 });
+        Check(scaledViewer.Accept(Frame(2), out var acceptedCap) && acceptedCap == 1080);
         var pacer=new VideoFramePacer(clock);Check(pacer.Delay(30)==TimeSpan.Zero);pacer.Started();Check(pacer.Delay(30)==TimeSpan.FromMilliseconds(34));clock.Advance(10);Check(pacer.Delay(30)==TimeSpan.FromMilliseconds(24));clock.Advance(24);Check(pacer.Delay(30)==TimeSpan.Zero);pacer.Started();Check(pacer.Delay(60)==TimeSpan.FromMilliseconds(17));clock.Advance(100);Check(pacer.Delay(60)==TimeSpan.Zero&&pacer.Delay(5)==TimeSpan.FromMilliseconds(100));Reject(()=>pacer.Delay(4));Reject(()=>pacer.Delay(145));pacer.Started();Check(pacer.Delay(120)==TimeSpan.FromMilliseconds(9)&&pacer.Delay(144)==TimeSpan.FromMilliseconds(7));
         using var bytes=new MemoryStream();await MediaProtocol.Write(bytes,Frame(3) with{DisplayGeneration=2});bytes.Position=0;var read=await MediaProtocol.Read(bytes,displayGeneration:true,videoGeneration:true);Check(read.VideoGeneration==3&&read.DisplayGeneration==2);
         foreach((bool display,bool video) in new[]{(false,true),(true,false),(false,false)}){bytes.Position=0;bool rejected=false;try{await MediaProtocol.Read(bytes,displayGeneration:display,videoGeneration:video);}catch(InvalidDataException){rejected=true;}Check(rejected);}

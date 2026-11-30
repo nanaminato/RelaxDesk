@@ -265,7 +265,6 @@ public sealed partial class ViewerWindow : Window
                 try
                 {
                 InjectPipelineFault("viewer-update");
-                if(displaySession is not null&&!displaySession.AcceptFrame(frame))return;
                 if(!AcceptVideoFrame(frame))return;
                 SetViewportVideoSize(frame.Width,frame.Height);if(gpu&&drawnViewport is not null)ViewportDrawn(drawnViewport);
                 LocalizedText.Bind(status,"Text","Viewer.StatusConnectedFormat",frame.Width,frame.Height,Strings.Get(gpu ? "Viewer.DisplayModeGpu" : "Viewer.DisplayModeCompat"));
@@ -300,7 +299,6 @@ public sealed partial class ViewerWindow : Window
             {
             if (!decoded.TryRead(out var submission)) return;
             var frame = submission.Frame;
-            if(displaySession is not null&&!displaySession.AcceptFrame(frame.Frame))return;
             if(!AcceptVideoFrame(frame.Frame)){Interlocked.Increment(ref skipped);return;}
             InjectPipelineFault("cpu-submit");
             metrics.Add("render_submit", cpu.Submit(frame));if(!viewportInputReady)ApplyViewport(); metrics.Add("decode", frame.DecodeMilliseconds);
@@ -605,7 +603,7 @@ public sealed partial class ViewerWindow : Window
                             {
                                 stage = "gpu-present";
                                 var idleViewport=CurrentViewport;
-                                if (AcceptVideoFrame(retained.Frame)&&(displaySession is null||displaySession.AcceptFrame(retained.Frame))&&renderer.Present(retained.Surface, retained.Frame.Metadata,idleViewport,showPointer:remotePointerVisible,systemPointer:true))
+                                if (AcceptVideoFrame(retained.Frame)&&renderer.Present(retained.Surface, retained.Frame.Metadata,idleViewport,showPointer:remotePointerVisible,systemPointer:true))
                                 {
                                     Interlocked.Increment(ref idleRepaints);_ = Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)ViewportDrawn(idleViewport);});
                                 }
@@ -623,7 +621,6 @@ public sealed partial class ViewerWindow : Window
                         int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
                         Interlocked.Add(ref videoReceivedBytes, frameBytes); metrics.Traffic(frameBytes);
                         metrics.Add("capture",frame.CaptureMicroseconds/1000d);metrics.Add("encode",frame.EncodeMicroseconds/1000d);
-                        if(displaySession is not null&&!displaySession.AcceptFrame(frame))continue;
                         if(!AcceptVideoFrame(frame)){Interlocked.Increment(ref skipped);continue;}
                         string capability = frame.Codec == MediaCodec.H264 ? "h264" : "deflate";
                         if (!connection.Capabilities.Contains(capability)) throw new InvalidDataException("Unnegotiated codec");

@@ -61,12 +61,13 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
     public VideoSettings Current{get{lock(sync)return current;}}
     public bool Pending{get{lock(sync)return pending is not null;}}
     public bool Ready{get{lock(sync)return current.Generation<1_000_000&&pending is null&&initialPresented&&(lastAck is null||clock.GetElapsedTime(lastAck.Value)>=TimeSpan.FromSeconds(1));}}
-    public VideoSettings Request(int fps,int bitrate)
+    public VideoSettings Request(int fps,int bitrate) => Request(fps, bitrate, Current.MaximumHeight);
+    public VideoSettings Request(int fps,int bitrate,int? maximumHeight)
     {
         lock(sync)
         {
             if(!Ready)throw new InvalidOperationException("Video settings not ready");
-            var request=VideoSettingsProtocol.Validate(new(fps,bitrate,current.Generation));
+            var request=VideoSettingsProtocol.Validate(new(fps,bitrate,current.Generation,maximumHeight));
             if(request==current||current.Generation==1_000_000)throw new InvalidOperationException("Video settings unchanged or exhausted");
             pending=request with{Generation=current.Generation+1};acknowledged=presented=false;return request;
         }
@@ -79,12 +80,16 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
             current=state;acknowledged=true;lastAck=clock.GetTimestamp();Finish();
         }
     }
-    public bool Accept(MediaFrame frame)
+    public bool Accept(MediaFrame frame) => Accept(frame, out _);
+    public bool Accept(MediaFrame frame, out int? maximumHeight)
     {
         lock(sync)
         {
             if(frame.VideoGeneration>Math.Max(current.Generation,pending?.Generation??0))throw new InvalidDataException("Unrequested video generation");
-            return frame.VideoGeneration>=lastPresented&&(frame.VideoGeneration==current.Generation||pending?.Generation==frame.VideoGeneration);
+            var settings = pending?.Generation == frame.VideoGeneration ? pending :
+                current.Generation == frame.VideoGeneration ? current : null;
+            maximumHeight = settings?.MaximumHeight;
+            return frame.VideoGeneration>=lastPresented && settings is not null;
         }
     }
     public void Presented(MediaFrame frame)

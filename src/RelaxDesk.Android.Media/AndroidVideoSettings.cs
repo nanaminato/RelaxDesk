@@ -30,6 +30,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync) { desired = value; automatic = new(); restore = true; Pump(); }
     }
     public bool Accept(MediaFrame frame) { lock (sync) return model.Accept(frame); }
+    public bool Accept(MediaFrame frame, out int? maximumHeight) { lock (sync) return model.Accept(frame, out maximumHeight); }
     public void Presented(MediaFrame frame) { lock (sync) { model.Presented(frame); } }
     public void Receive(Packet packet)
     {
