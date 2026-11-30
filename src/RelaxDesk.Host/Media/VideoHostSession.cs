@@ -269,6 +269,12 @@ internal static class VideoHostSession
         if (attachments is null) listener.Stop();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
+        void RetireInitialVideoPath()
+        {
+            if (quicControl is not null) return;
+            datagrams?.Dispose();
+            iceVideo?.Dispose();
+        }
         var controlTraffic = new TrafficAccountingStream(quicControl ?? control, leaveOpen: true);
         var dataTraffic = data is null ? null : new TrafficAccountingStream(data);
         var clipboardCounters = new TrafficAccountingCounters();
@@ -726,8 +732,7 @@ internal static class VideoHostSession
                             continue;
                         }
                         usingStandby = true;
-                        datagrams?.Dispose();
-                        iceVideo?.Dispose();
+                        RetireInitialVideoPath();
                     }
                     var timer = Stopwatch.StartNew();
                     try
@@ -750,8 +755,7 @@ internal static class VideoHostSession
                         // The length check runs before any UDP fragment is sent.
                         usingStandby = true;
                         await standbyVideo.Write(frame, deadline.Token);
-                        datagrams?.Dispose();
-                        iceVideo?.Dispose();
+                        RetireInitialVideoPath();
                     }
                     metrics.Add("send", timer.Elapsed.TotalMilliseconds); metrics.Add("capture", frame.CaptureMicroseconds / 1000d); metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
                     double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;

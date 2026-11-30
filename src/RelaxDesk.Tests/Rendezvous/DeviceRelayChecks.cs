@@ -289,6 +289,17 @@ internal static class DeviceRelayChecks
                     ? "PASS production QUIC file upload with concurrent " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control pong and video"
                     : "PASS Relay control pong within one second during a paced file upload");
             }
+            if (viewer.ControlUsesQuic)
+            {
+                using var fallback = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                fallback.CancelAfter(TimeSpan.FromSeconds(8));
+                await Wire.Write(viewer.Media!, new Packet("media-fallback-v2"), fallback.Token);
+                do { await viewer.Video.Read(fallback.Token); }
+                while (viewer.Video.TransportName == "UDP");
+                await Wire.Write(viewer.Control, new Packet("ping-v2", 5), fallback.Token);
+                while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 5 }) { }
+                Console.WriteLine("PASS video-only TCP fallback keeps the healthy QUIC control stream responsive");
+            }
             await CutUdpAndRecover();
             await StopBridge();
             viewer.Dispose();

@@ -530,7 +530,7 @@ public sealed class SessionClient : IDisposable
             if ((await Wire.Read(Media, ct)).Kind != "media-approved-v2") throw new AuthenticationException("Media channel rejected");
             var tcpVideo = new TcpTlsVideoChannel(Media, DisplayVersion != 0, VideoVersion != 0);
             Video = standby || SupportsQuicRecovery
-                ? new AutoFallbackVideoChannel(standby ? Video : null, tcpVideo, Media, CloseQuic, reason => VideoFallback = reason, SupportsQuicRecovery)
+                ? new AutoFallbackVideoChannel(standby ? Video : null, tcpVideo, Media, () => { if (!ControlUsesQuic) CloseQuic(); }, reason => VideoFallback = reason, SupportsQuicRecovery)
                 : tcpVideo;
         }
         Task<SslStream?> SelectQuicAttachment(SessionStreamKind kind, string name, string? attachmentKind = null) =>
