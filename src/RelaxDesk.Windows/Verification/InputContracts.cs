@@ -5,6 +5,10 @@ namespace RelaxDesk.Windows;
 
 public static class InputContracts
 {
+    public static WindowsInputSession CreateLoopbackSession() => new(
+        batch => checked((uint)batch.Length), () => { },
+        () => new(new(0, 0, 1920, 1080), new(0, 0, 1920, 1080)));
+
     public static void Run()
     {
         int count=0;

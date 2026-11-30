@@ -158,7 +158,7 @@ internal static class DeviceRelayChecks
         var errors = process.StandardError.ReadToEndAsync();
         CancellationTokenSource? bridgeStop = null;
         Task? bridge = null;
-        bool inputReachedHost = false, inputCleanupReached = false;
+        bool inputReachedHost = false, heldInputsReleased = false;
         try
         {
             string fingerprint = (await Event("listening")).GetProperty("serverFingerprint").GetString()!;
@@ -308,6 +308,10 @@ internal static class DeviceRelayChecks
                 await Wire.Write(viewer.Control, new Packet("ping-v2", 5), fallback.Token);
                 while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 5 }) { }
                 Console.WriteLine("PASS video-only TCP fallback keeps the healthy QUIC control stream responsive");
+                await Wire.Write(viewer.Control, InputProtocol.Encode(new("key", VirtualKey: 65, ScanCode: 30), 6, frame.DisplayGeneration), fallback.Token);
+                await Wire.Write(viewer.Control, InputProtocol.Encode(new("button", Button: 1), 7, frame.DisplayGeneration), fallback.Token);
+                await Wire.Write(viewer.Control, new Packet("ping-v2", 8), fallback.Token);
+                while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 8 }) { }
             }
             await using var resume = new TransferResumeState();
             byte[]? interruptedPayload = viewer.ControlUsesQuic ? RandomNumberGenerator.GetBytes(6 * 1024 * 1024) : null;
@@ -337,8 +341,11 @@ internal static class DeviceRelayChecks
             viewer.Dispose();
             await Event("session-ended");
             if (!inputReachedHost) throw new IOException("Synthetic Host did not accept the remote input through Relay");
-            if (ice?.ExpectQuicControl == true && !inputCleanupReached)
-                throw new IOException("Host did not reach input cleanup before reconnecting");
+            if (ice?.ExpectQuicControl == true)
+            {
+                if (!heldInputsReleased) throw new IOException("Host did not release the held key and button before reconnecting");
+                Console.WriteLine("PASS Host released held keyboard and mouse input before Relay reconnect");
+            }
             await Event("listening");
             await StartBridge();
             using (var newTransport = new DeviceRelayTransport(route, handler(), sockets))
@@ -402,7 +409,7 @@ internal static class DeviceRelayChecks
             while (await process.StandardOutput.ReadLineAsync(ct) is { } line)
             {
                 if (line.Contains("test_display_input generation=", StringComparison.Ordinal)) inputReachedHost = true;
-                if (line.Contains("input_release_attempted=True", StringComparison.Ordinal)) inputCleanupReached = true;
+                if (line.Contains("test_input_cleanup before=2 after=0", StringComparison.Ordinal)) heldInputsReleased = true;
                 if (!line.StartsWith("RD_EVENT ", StringComparison.Ordinal)) continue;
                 using var json = JsonDocument.Parse(line[9..]);
                 string? actual = json.RootElement.GetProperty("type").GetString();

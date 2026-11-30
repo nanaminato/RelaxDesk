@@ -516,7 +516,8 @@ internal static class VideoHostSession
         }
         var failures = new FirstSessionFailure();
         if(displaySelection is not null)HostSessionLog.Write($"capture_display device={displaySelection.Device} x={displaySelection.Bounds.X} y={displaySelection.Bounds.Y} width={displaySelection.Bounds.Width} height={displaySelection.Bounds.Height} compatibility_gdi={displaySelection.RequiresGdi}");
-        using var inputDesktop = synthetic || elevated is not null ? null : new WindowsInputSession(()=>displays?.Active??displaySelection!);
+        using var inputDesktop = elevated is not null ? null :
+            synthetic ? InputContracts.CreateLoopbackSession() : new WindowsInputSession(() => displays?.Active ?? displaySelection!);
         string? elevatedDisplay = displaySelection?.Device;
         void ReleaseDisplayInput()
         {
@@ -561,6 +562,8 @@ internal static class VideoHostSession
                             }
                             if (synthetic && elevated is null)
                             {
+                                if (packet.Input is { } fixtureInput) inputDesktop!.Inject(fixtureInput);
+                                else inputDesktop!.InjectLegacy(packet.Code, packet.Up, packet.X, packet.Y);
                                 HostSessionLog.Write($"test_display_input generation={packet.DisplayGeneration}");
                                 return;
                             }
@@ -920,7 +923,13 @@ internal static class VideoHostSession
             HostSessionLog.Write($"channel_traffic control_rx={controlTraffic.ReadBytes} control_tx={controlTraffic.WrittenBytes} video_tx={Interlocked.Read(ref mediaSentBytes)} file_rx={dataTraffic?.ReadBytes ?? 0} file_tx={dataTraffic?.WrittenBytes ?? 0} clipboard_rx={clipboardTraffic?.ReadBytes ?? 0} clipboard_tx={clipboardTraffic?.WrittenBytes ?? 0} audio_tx={audioTraffic?.WrittenBytes ?? 0}");
             if(fileResumes is not null&&(stop.IsCancellationRequested||inputWorkerFailed||failure?.Error is WindowsSessionUnavailableException))await fileResumes.Clear();
             gate.Revoke();
-            try { inputDesktop?.ReleaseAll(); }
+            try
+            {
+                int heldBeforeRelease = synthetic ? inputDesktop?.HeldCount ?? 0 : 0;
+                inputDesktop?.ReleaseAll();
+                if (synthetic && heldBeforeRelease != 0)
+                    HostSessionLog.Write($"test_input_cleanup before={heldBeforeRelease} after={inputDesktop!.HeldCount}");
+            }
             catch (IOException error)
             {
                 inputReleaseError ??= error;
