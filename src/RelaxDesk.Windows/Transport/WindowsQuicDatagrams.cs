@@ -8,7 +8,7 @@ namespace RelaxDesk.Windows;
 
 public enum QuicTlsProvider { Schannel, OpenSsl }
 
-public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStatistics
+public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStatistics, IQuicReliableStreams
 {
     const string Library = "RelaxDesk.Native.dll";
     const int Retry = unchecked((int)0x800704D5);

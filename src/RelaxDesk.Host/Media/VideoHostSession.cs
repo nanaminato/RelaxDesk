@@ -126,6 +126,7 @@ internal static class VideoHostSession
         await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
+        bool tryQuicFile = false;
         if (offerQuic)
         {
             bool direct = iceVideo is null || await IceVideoProtocol.Exchange(control, iceVideo, attach.Token);
@@ -159,7 +160,13 @@ internal static class VideoHostSession
                 await binding;
             }
             if (quicBudget == 0) { datagrams!.Dispose(); iceVideo?.Dispose(); }
-            await Wire.Write(control, new("quic-media-selected-v2", Width: quicBudget), attach.Token);
+            if (quicBudget != 0 && dataTicket is not null && hello.QuicFile == true)
+            {
+                try { datagrams!.EnableReliableStreams(); tryQuicFile = true; }
+                catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
+                { HostSessionLog.Write($"quic_file_unavailable type={error.GetType().Name}"); }
+            }
+            await Wire.Write(control, new("quic-media-selected-v2", Width: quicBudget, QuicFile: tryQuicFile ? true : null), attach.Token);
         }
         else if (hello.Network == NetworkMode.Udp) return;
 
@@ -181,7 +188,23 @@ internal static class VideoHostSession
         IVideoFrameChannel? standbyVideo = (quicBudget != 0 || hello.QuicRecovery == true) && media is not null
             ? new TcpTlsVideoChannel(media, displayVersion != 0, video is not null) : null;
         HostSessionLog.Write($"media_transport={videoChannel.TransportName}");
-        using var dataConnection = dataTicket is null ? null : await Attach(dataSlot, 8192, attach.Token);
+        using var quicFile = !tryQuicFile ? null : await QuicFileAttachment.Select(control, host: true, async deadline =>
+        {
+            var carrier = await datagrams!.AcceptReliableStream(deadline);
+            var tls = new SslStream(carrier);
+            try
+            {
+                await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = certificate, EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+                }, deadline);
+                return tls;
+            }
+            catch { tls.Dispose(); throw; }
+        }, attach.Token);
+        using var dataConnection = quicFile is not null
+            ? new IncomingConnection(null, quicFile, await Wire.Read(quicFile, attach.Token, 8192))
+            : dataTicket is null ? null : await Attach(dataSlot, 8192, attach.Token);
         var data = dataConnection?.Stream;
         if (dataConnection is not null)
         {

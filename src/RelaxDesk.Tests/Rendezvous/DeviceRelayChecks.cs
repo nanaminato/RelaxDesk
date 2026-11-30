@@ -11,7 +11,7 @@ using System.Text.Json;
 using RelaxDesk.Core;
 
 internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoint, X509Certificate2, IQuicDatagrams> Connect,
-    bool ExpectUdp, Action? CutUdp = null);
+    bool ExpectUdp, Action? CutUdp = null, bool RequestFile = false, bool ExpectQuicFile = false);
 
 internal static class DeviceRelayChecks
 {
@@ -201,7 +201,8 @@ internal static class DeviceRelayChecks
             using var transport = new DeviceRelayTransport(route, handler(), sockets);
             using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
-                OpenIceVideo = ice?.Open, ConnectQuic = ice?.Connect ?? ((_, _) => throw new IOException("Relay attempted unnegotiated UDP")) };
+                OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true,
+                ConnectQuic = ice?.Connect ?? ((_, _) => throw new IOException("Relay attempted unnegotiated UDP")) };
             bool pinConfirmed = false;
             var connecting = viewer.ConnectWithPassword(route.DeviceId, 48200, "", user, password, (presented, _) =>
             {
@@ -215,13 +216,15 @@ internal static class DeviceRelayChecks
             var frame = await viewer.Video.Read(ct);
             if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") ||
                 viewer.UsesIceVideo != (ice?.ExpectUdp == true) || ice is { ExpectUdp: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
-                !viewer.Features.SequenceEqual(SessionCapabilities.All)) throw new IOException("Relay media or approved capabilities missing");
+                viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) ||
+                !viewer.Features.SequenceEqual(SessionCapabilities.All)) throw new IOException("Unexpected video, file carrier, or capabilities");
             await Wire.Write(viewer.Control, new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, new Packet("ping-v2", 3), ct);
             while ((await Wire.Read(viewer.Control, ct)).Kind != "pong-v2") { }
-            if (ice?.CutUdp is { } cutUdp)
+            async Task CutUdpAndRecover()
             {
+                if (ice?.CutUdp is not { } cutUdp) return;
                 cutUdp();
                 using var fallback = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 fallback.CancelAfter(TimeSpan.FromSeconds(25));
@@ -252,12 +255,17 @@ internal static class DeviceRelayChecks
                 controlDeadline.CancelAfter(TimeSpan.FromSeconds(1));
                 await Wire.Write(viewer.Control, new Packet("ping-v2", 4), controlDeadline.Token);
                 while ((await Wire.Read(viewer.Control, controlDeadline.Token)) is not { Kind: "pong-v2", Sequence: 4 }) { }
+                if (viewer.FileUsesQuic && (await viewer.Video.Read(controlDeadline.Token)).Data.Length == 0)
+                    throw new IOException("Video did not deliver a frame during the QUIC upload");
                 if (transferring.IsCompleted) throw new IOException("Control was checked only after the file completed");
                 await transferring;
                 if (!(await File.ReadAllBytesAsync(Path.Combine(root, "uploaded.bin"), ct)).SequenceEqual(payload))
                     throw new IOException("Relay file payload changed");
-                Console.WriteLine("PASS Relay control pong within one second during a paced file upload");
+                Console.WriteLine(viewer.FileUsesQuic
+                    ? "PASS production QUIC file upload with concurrent Relay control pong and video"
+                    : "PASS Relay control pong within one second during a paced file upload");
             }
+            await CutUdpAndRecover();
             await StopBridge();
             viewer.Dispose();
             await Event("session-ended");
@@ -286,7 +294,7 @@ internal static class DeviceRelayChecks
             if (process.ExitCode != 0) throw new IOException(await errors);
             Console.WriteLine("PASS real synthetic Windows Host through device ID and Relay: first approval, password/device proof, inner TLS, video, input, file, clipboard, audio, disconnect");
             if (ice is not null) Console.WriteLine(ice.ExpectUdp
-                ? "PASS ICE-nominated peer carries certificate-pinned QUIC video; remaining channels use Relay"
+                ? "PASS ICE-nominated peer carries certificate-pinned QUIC video with Relay control"
                 : "PASS ICE nomination timeout falls back to Relay video within the same approved session");
         }
         finally

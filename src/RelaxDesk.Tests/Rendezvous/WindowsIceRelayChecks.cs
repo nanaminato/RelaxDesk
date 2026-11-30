@@ -13,7 +13,10 @@ internal static class WindowsIceRelayChecks
         await CheckStun();
         LibjuiceIceVideoPath? active = null;
         await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
-            true, () => active!.Dispose()));
+            true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true));
+        await DeviceDirectoryChecks.Run(hostPath, new(() => LibjuiceIceVideoPath.TryOpen(),
+            (endpoint, certificate) => new FileUnavailable(WindowsQuicDatagrams.Connect(endpoint, certificate)),
+            true, RequestFile: true));
         await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen() ??
             throw new IOException("ICE agent missing")), WindowsQuicDatagrams.Connect, false));
     }
@@ -55,6 +58,17 @@ internal static class WindowsIceRelayChecks
             return false;
         }
         public void Dispose() => path.Dispose();
+    }
+
+    sealed class FileUnavailable(IQuicDatagrams datagrams) : IQuicDatagrams, IQuicReliableStreams
+    {
+        public Task<int> WaitForBudget(CancellationToken cancellation) => datagrams.WaitForBudget(cancellation);
+        public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) => datagrams.SendAsync(data, cancellation);
+        public ValueTask<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken cancellation) => datagrams.ReceiveAsync(cancellation);
+        public void EnableReliableStreams() => throw new NotSupportedException();
+        public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation) => throw new NotSupportedException();
+        public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation) => throw new IOException("Injected QUIC file open failure");
+        public void Dispose() => datagrams.Dispose();
     }
 }
 #endif

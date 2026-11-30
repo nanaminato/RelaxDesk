@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Host 附件路由已通过 QUIC 可靠流互通测试。生产 QUIC 多通道、Android 原生运行和跨 NAT 验收待完成。
+状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件通道已接入 QUIC 可靠流。其余 QUIC 业务通道、Android 原生运行和跨 NAT 验收待完成。
 
 ### 阶段 A 实现与验证
 
@@ -86,9 +86,11 @@ bash scripts/build-android-quic.sh arm64-v8a
 dotnet build src/RelaxDesk.Android -p:RuntimeIdentifier=android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskMobileNativeDir="$PWD/build/android-native"
 ```
 
-`dotnet run --project src/RelaxDesk.Tests -c Release -- --quic-streams` 用真实证书固定 QUIC 连接测试控制流、Host 附件路由上的内层 TLS 文件流和连接重建。测试对 16 MiB 文件流施加背压，并核对不同类型的外层 QUIC 流不能消耗文件附件票据。上节 `--relay-host` 还验证实际 Relay 文件上传期间的 pong 和出口中断后的 reconnect-only TCP 会话。生产路径现阶段继续在原有独立 TLS 连接上承载可靠业务通道，尚未将它们切换到同一 QUIC 连接。
+`dotnet run --project src/RelaxDesk.Tests -c Release -- --quic-streams` 用真实证书固定 QUIC 连接测试控制流、Host 附件路由上的内层 TLS 文件流和连接重建。测试对 16 MiB 文件流施加背压，并核对不同类型的外层 QUIC 流不能消耗文件附件票据。上节 `--relay-host` 还验证实际 Relay 文件上传期间的 pong 和出口中断后的 reconnect-only TCP 会话。
 
-Windows 原生 MsQuic 适配器已能在同一条固定证书连接上承载 DATAGRAM 和多个双向可靠流。原生检查暂停文件流读取，同时验证控制 pong 和视频数据报仍能到达。Host 只有在显式启用流接收后才接收对端可靠流。应用层仍需把通道协商及授权绑定接到该适配器。
+Windows Viewer 可在 ICE 视频的 QUIC 连接上建立独立文件流。文件流使用内层 TLS，并在已授权的控制通道上确认选路后才发送一次性文件附件票据。可靠流建立失败时从 TCP/TLS 附件通道启动文件传输，设备 ID 经中转时该通道走 Relay。控制、剪贴板和音频目前沿用 TCP/TLS。已启动的文件传输遇到 QUIC 中断会失败，重连可以建立新附件通道，文件偏移续传仍待实现。
+
+原生检查暂停同一 QUIC 连接上的文件流读取，同时验证控制 pong 和视频数据报仍能到达。上节 `--relay-host-ice` 还覆盖生产 QUIC 文件流与 Relay 控制并发、文件流建立失败时的 TCP 回退，以及切断 ICE 路径后的同会话 Relay 视频回退。
 
 ```powershell
 ./scripts/build-native.ps1 -BuildDirectory build/phase-e-native-streams

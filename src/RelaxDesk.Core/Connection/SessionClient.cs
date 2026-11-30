@@ -136,6 +136,8 @@ public sealed class SessionClient : IDisposable
     public bool RequestPointerSync { get; init; }
     public bool SupportsPointerSync { get; private set; }
     public bool RequestQuicRecovery { get; init; }
+    public bool RequestQuicFile { get; init; }
+    public bool FileUsesQuic { get; private set; }
     public Action? MissingVideoTailDetected { get; set; }
     public bool SupportsQuicRecovery { get; private set; }
     long lastQuicRecoveryAttempt;
@@ -234,11 +236,13 @@ public sealed class SessionClient : IDisposable
         string expected = fingerprint.Replace(" ", "").Replace(":", "").ToUpperInvariant();
         bool confirmFirstContact = userName is not null && expected.Length == 0;
         if ((!approvalOnly || expected.Length != 0) && (expected.Length != 64 || !expected.All(Uri.IsHexDigit))) throw new AuthenticationException("Trusted SHA256 fingerprint required");
-        async Task<SslStream> Open(SessionStreamKind kind, string channel, bool firstContact = false, CancellationToken? deadline = null)
+        async Task<SslStream> Open(SessionStreamKind kind, string channel, bool firstContact = false,
+            CancellationToken? deadline = null, Stream? reliableStream = null)
         {
             var token=deadline??ct;
-            ConnectionStepChanged?.Invoke(channel + "-tcp");
-            var connection = await ActiveTransport.OpenAsync(host, port, kind, token);
+            ConnectionStepChanged?.Invoke(channel + (reliableStream is null ? "-tcp" : "-quic"));
+            var connection = reliableStream is null
+                ? await ActiveTransport.OpenAsync(host, port, kind, token) : new SessionStream(reliableStream);
             var stream = new SslStream(connection.Stream, false, (_, cert, _, _) =>
             {
                 if (cert is null) return false;
@@ -286,6 +290,8 @@ public sealed class SessionClient : IDisposable
         if (Network == NetworkMode.Udp && requestedNetwork is null)
             throw new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable);
         bool requestQuicRecovery = RequestQuicRecovery && !requestIce && requestedNetwork == NetworkMode.Auto;
+        bool requestQuicFile = RequestQuicFile && requestedNetwork is not null &&
+            requestedFeatures.Contains(SessionCapabilities.FileTransfer);
         ConnectionStepChanged?.Invoke("certificate-confirmation");
         if (confirmFirstContact && !await confirmServer!(expected, ct))
         {
@@ -311,6 +317,7 @@ public sealed class SessionClient : IDisposable
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
+                QuicFile: requestQuicFile ? true : null,
                 DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? "",
                 RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly), ct);
         }
@@ -442,7 +449,8 @@ public sealed class SessionClient : IDisposable
             throw new AuthenticationException("Invalid QUIC media offer");
         if (approval.QuicRecovery is not null && (approval.QuicRecovery != true || !requestQuicRecovery))
             throw new AuthenticationException("Unsolicited or invalid QUIC recovery capability");
-        if (approval.IceVideo is not null && (approval.IceVideo != true || !requestIce || approval.QuicPort == 0))
+        if (approval.QuicFile is not null ||
+            approval.IceVideo is not null && (approval.IceVideo != true || !requestIce || approval.QuicPort == 0))
             throw new AuthenticationException("Invalid ICE video offer");
         SupportsQuicRecovery = approval.QuicRecovery == true;
         if (approval.ClipboardRecovery is not null && (approval.ClipboardRecovery != true || !RequestClipboardRecovery || !richClipboard))
@@ -459,6 +467,7 @@ public sealed class SessionClient : IDisposable
         clipboardHost = host;
         clipboardPort = port;
 
+        bool tryQuicFile = false;
         if (approval.QuicPort != 0)
         {
             int budget = 0;
@@ -479,8 +488,12 @@ public sealed class SessionClient : IDisposable
             try
             {
                 await Wire.Write(Control, new("quic-media-choice-v2", Width: budget), ct);
-                if (await Wire.Read(Control, ct, 2048) != new Packet("quic-media-selected-v2", Width: budget))
+                var selection = await Wire.Read(Control, ct, 2048);
+                if (selection.QuicFile is not null &&
+                    (selection.QuicFile != true || !requestQuicFile || budget == 0 || lockedConsole) ||
+                    selection != new Packet("quic-media-selected-v2", Width: budget, QuicFile: selection.QuicFile))
                     throw new AuthenticationException("Host media selection disagrees with Viewer");
+                tryQuicFile = selection.QuicFile == true;
                 if (candidate is not null)
                 {
                     quic = candidate;
@@ -510,7 +523,17 @@ public sealed class SessionClient : IDisposable
         if (Features.Contains(SessionCapabilities.FileTransfer))
         {
             if (approval.DataTicket is null) throw new AuthenticationException("File data binding ticket missing");
-            Data = await Open(SessionStreamKind.File, "file");
+            if (tryQuicFile)
+            {
+                Data = await QuicFileAttachment.Select(Control, host: false, async deadline =>
+                {
+                    if (quic is not IQuicReliableStreams streams) throw new IOException("QUIC reliable streams unavailable");
+                    var carrier = await streams.OpenReliableStream(deadline);
+                    return await Open(SessionStreamKind.File, "file", deadline: deadline, reliableStream: carrier);
+                }, ct);
+                FileUsesQuic = Data is not null;
+            }
+            Data ??= await Open(SessionStreamKind.File, "file");
             await Wire.Write(Data, new("data-v2", Text: approval.DataTicket), ct);
             if ((await Wire.Read(Data, ct, 8 * 1024)).Kind != "data-approved-v2") throw new AuthenticationException("File data channel rejected");
         }
