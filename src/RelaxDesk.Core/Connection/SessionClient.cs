@@ -489,20 +489,20 @@ public sealed class SessionClient : IDisposable
             throw new AuthenticationException("Unexpected direct TCP capability");
         using var directTcpStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var directTcp = approval.DirectTcp == true
-            ? ProbeDirectTcp(await DirectTcpCandidates.Receive(Control, ct)) : Task.FromResult<SslStream?>(null);
+            ? ProbeDirectTcp(await DirectTcpCandidates.Receive(Control, ct)) : Task.FromResult<DirectTcpCandidates.VerifiedPath?>(null);
 
-        async Task<SslStream?> ProbeDirectTcp(System.Net.IPEndPoint[] endpoints)
+        async Task<DirectTcpCandidates.VerifiedPath?> ProbeDirectTcp(System.Net.IPEndPoint[] endpoints)
         {
-            SslStream? stream;
-            try { stream = await DirectTcpCandidates.Probe(endpoints, expected, directTcpStop.Token); }
+            DirectTcpCandidates.VerifiedPath? path;
+            try { path = await DirectTcpCandidates.Probe(endpoints, expected, directTcpStop.Token); }
             catch (OperationCanceledException) when (directTcpStop.IsCancellationRequested) { return null; }
-            if (stream is null) return null;
+            if (path is null) return null;
             lock (ownedStreams)
             {
-                if (disposed) { stream.Dispose(); return null; }
-                ownedStreams.Add(stream);
+                if (disposed) { path.Stream.Dispose(); return null; }
+                ownedStreams.Add(path.Stream);
             }
-            return stream;
+            return path;
         }
 
         bool tryQuicFile = false, tryQuicAttachments = false, tryQuicControl = false;
@@ -525,6 +525,14 @@ public sealed class SessionClient : IDisposable
 
             try
             {
+                if (candidate is IQuicPathStatistics statistics && await directTcp is { } tcp &&
+                    DirectTcpCandidates.PreferTcp(tcp.ConnectRtt, statistics.ReadPathStatistics()))
+                {
+                    candidate.Dispose();
+                    candidate = null;
+                    budget = 0;
+                    VideoFallback = "direct-tcp-lower-rtt";
+                }
                 await Wire.Write(Control, new("quic-media-choice-v2", Width: budget), ct);
                 var selection = await Wire.Read(Control, ct, 2048);
                 if (selection.QuicFile is not null &&
@@ -556,7 +564,7 @@ public sealed class SessionClient : IDisposable
         if (quic is null || Network == NetworkMode.Auto)
         {
             bool standby = quic is not null;
-            var directMedia = await directTcp;
+            var directMedia = (await directTcp)?.Stream;
             if (standby) directMedia?.Dispose();
             UsesDirectTcpVideo = !standby && directMedia is not null;
             Media = (standby ? null : directMedia) ?? await Open(SessionStreamKind.Video, "media");

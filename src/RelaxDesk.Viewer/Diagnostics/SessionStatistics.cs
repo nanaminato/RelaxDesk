@@ -31,6 +31,7 @@ internal sealed partial class SessionStatisticsWindow:Window
         "udp-local-unavailable" => Strings.Get("Ui.SessionStatistics.Text517"),
         "udp-not-offered" => Strings.Get("Ui.SessionStatistics.Text510"),
         "udp-attach-failed" => Strings.Get("Ui.SessionStatistics.Text514"),
+        "direct-tcp-lower-rtt" => Strings.Get("Ui.SessionStatistics.DirectTcpLowerRtt"),
         "udp-datagrams-silent" => Strings.Get("Ui.SessionStatistics.Text513"),
         "udp-interrupted" => Strings.Get("Ui.SessionStatistics.Text512"),
         "udp-host-fallback" => Strings.Get("Ui.SessionStatistics.Text511"),

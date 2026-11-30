@@ -527,6 +527,7 @@
     "Ui.SessionStatistics.Text512": "（UDP中断によりフォールバック）",
     "Ui.SessionStatistics.Text513": "（UDP映像タイムアウトによりフォールバック）",
     "Ui.SessionStatistics.Text514": "（UDP接続失敗によりフォールバック）",
+    "Ui.SessionStatistics.DirectTcpLowerRtt": "（遅延が小さい直接 TCP を選択）",
     "Ui.SessionStatistics.Text515": "（TCPにフォールバック・理由不明）",
     "Ui.SessionStatistics.Text516": "（継続的UDP損失によりフォールバック）",
     "Ui.SessionStatistics.Text517": "（ローカルUDP利用不可）",

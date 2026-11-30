@@ -527,6 +527,7 @@
     "Ui.SessionStatistics.Text512": "(repli après interruption UDP)",
     "Ui.SessionStatistics.Text513": "(repli après expiration vidéo UDP)",
     "Ui.SessionStatistics.Text514": "(repli après échec d’attachement UDP)",
+    "Ui.SessionStatistics.DirectTcpLowerRtt": "(TCP direct sélectionné pour sa latence plus faible)",
     "Ui.SessionStatistics.Text515": "(repli TCP ; raison inconnue)",
     "Ui.SessionStatistics.Text516": "(repli après pertes UDP persistantes)",
     "Ui.SessionStatistics.Text517": "(UDP local indisponible)",

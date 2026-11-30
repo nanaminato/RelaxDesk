@@ -527,6 +527,7 @@
     "Ui.SessionStatistics.Text512": "(alternativa tras interrupción UDP)",
     "Ui.SessionStatistics.Text513": "(alternativa tras espera agotada de vídeo UDP)",
     "Ui.SessionStatistics.Text514": "(alternativa tras fallo de asociación UDP)",
+    "Ui.SessionStatistics.DirectTcpLowerRtt": "(TCP directo elegido por su menor latencia)",
     "Ui.SessionStatistics.Text515": "(se usó TCP; motivo desconocido)",
     "Ui.SessionStatistics.Text516": "(alternativa tras pérdidas UDP persistentes)",
     "Ui.SessionStatistics.Text517": "(UDP local no disponible)",

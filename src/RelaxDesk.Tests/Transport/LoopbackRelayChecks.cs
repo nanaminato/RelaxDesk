@@ -64,17 +64,18 @@ static class LoopbackRelayChecks
 
             string pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
             Task wrong = Serve(impostor, wrongCertificate, 17);
-            using (var rejected = await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint], pin, directDeadline.Token))
+            using (var rejected = (await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint], pin, directDeadline.Token))?.Stream)
                 Check(rejected is null, "Unpinned direct candidate prevented Relay fallback");
             await wrong;
 
             wrong = Serve(impostor, wrongCertificate, 17);
             Task right = Serve(correct, certificate, 42);
-            using (var pinned = await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint, .. configured], pin, directDeadline.Token))
+            var chosen = await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint, .. configured], pin, directDeadline.Token);
+            using (var pinned = chosen?.Stream)
             {
                 byte[] marker = new byte[1];
                 if (pinned is not null) await pinned.ReadExactlyAsync(marker, directDeadline.Token);
-                Check(marker[0] == 42, "Direct candidate race selected a server without the approved Host certificate");
+                Check(marker[0] == 42 && chosen!.ConnectRtt > TimeSpan.Zero, "Direct candidate race lost the approved Host certificate or TCP timing");
             }
             await Task.WhenAll(wrong, right);
 
@@ -90,6 +91,12 @@ static class LoopbackRelayChecks
                 catch (Exception error) when (marker == 17 && error is IOException or System.Security.Authentication.AuthenticationException) { }
             }
         }
+
+        var tcpRtt = TimeSpan.FromMilliseconds(5);
+        Check(DirectTcpCandidates.PreferTcp(tcpRtt, new(50_000, 0, 0, 0, 0)) &&
+            !DirectTcpCandidates.PreferTcp(tcpRtt, new(9_000, 0, 0, 0, 0)) &&
+            !DirectTcpCandidates.PreferTcp(tcpRtt, new(0, 0, 0, 0, 0)) &&
+            !DirectTcpCandidates.PreferTcp(tcpRtt, null), "Video path ranking did not account for missing or close RTT measurements");
 
         await using var relay = LoopbackTcpRelay.Start(echoPort);
         Check(relay.IsListening && relay.ListenPort is > 0 and <= 65535, "relay did not bind a loopback port");

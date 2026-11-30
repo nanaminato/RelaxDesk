@@ -527,6 +527,7 @@
     "Ui.SessionStatistics.Text512": "(fallback after UDP interruption)",
     "Ui.SessionStatistics.Text513": "(fallback after UDP video timeout)",
     "Ui.SessionStatistics.Text514": "(fallback after UDP attachment failure)",
+    "Ui.SessionStatistics.DirectTcpLowerRtt": "(direct TCP selected for lower latency)",
     "Ui.SessionStatistics.Text515": "(fell back to TCP; unknown reason)",
     "Ui.SessionStatistics.Text516": "(fallback after sustained UDP loss)",
     "Ui.SessionStatistics.Text517": "(local UDP unavailable)",

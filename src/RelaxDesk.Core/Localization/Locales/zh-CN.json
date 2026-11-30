@@ -527,6 +527,7 @@
     "Ui.SessionStatistics.Text512": "（UDP 中断后回退）",
     "Ui.SessionStatistics.Text513": "（UDP 媒体超时后回退）",
     "Ui.SessionStatistics.Text514": "（UDP 附接失败后回退）",
+    "Ui.SessionStatistics.DirectTcpLowerRtt": "（直连 TCP 延迟更低）",
     "Ui.SessionStatistics.Text515": "（已回退到 TCP，原因未识别）",
     "Ui.SessionStatistics.Text516": "（持续 UDP 丢包后回退）",
     "Ui.SessionStatistics.Text517": "（本机 UDP 不可用）",

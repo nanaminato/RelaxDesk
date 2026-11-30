@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Security;
@@ -76,7 +77,16 @@ public static class DirectTcpCandidates
         _ => false
     };
 
-    internal static async Task<SslStream?> Probe(IPEndPoint[] endpoints, string fingerprint, CancellationToken cancellation)
+    internal sealed record VerifiedPath(SslStream Stream, TimeSpan ConnectRtt);
+
+    internal static bool PreferTcp(TimeSpan tcpRtt, QuicPathStatistics? quic)
+    {
+        if (quic is not { RttMicroseconds: > 0 } path || tcpRtt <= TimeSpan.Zero) return false;
+        double difference = path.RttMicroseconds - tcpRtt.TotalMicroseconds;
+        return difference >= Math.Max(10_000, path.RttMicroseconds / 4d);
+    }
+
+    internal static async Task<VerifiedPath?> Probe(IPEndPoint[] endpoints, string fingerprint, CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromMilliseconds(900));
@@ -90,7 +100,7 @@ public static class DirectTcpCandidates
                 if (await completed is { } verified)
                 {
                     if (!cancellation.IsCancellationRequested) return verified;
-                    verified.Dispose();
+                    verified.Stream.Dispose();
                     break;
                 }
             }
@@ -100,23 +110,25 @@ public static class DirectTcpCandidates
         finally
         {
             await deadline.CancelAsync();
-            foreach (var attempt in attempts) (await attempt)?.Dispose();
+            foreach (var attempt in attempts) (await attempt)?.Stream.Dispose();
         }
 
-        async Task<SslStream?> DialPinned(IPEndPoint endpoint)
+        async Task<VerifiedPath?> DialPinned(IPEndPoint endpoint)
         {
             var socket = new TcpClient(endpoint.AddressFamily) { NoDelay = true };
             SslStream? tls = null;
             try
             {
+                long started = Stopwatch.GetTimestamp();
                 await socket.ConnectAsync(endpoint, deadline.Token);
+                TimeSpan rtt = Stopwatch.GetElapsedTime(started);
                 tls = new SslStream(socket.GetStream(), false, (_, certificate, _, _) =>
                     certificate?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint);
                 await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                 {
                     TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
                 }, deadline.Token);
-                return tls;
+                return new(tls, rtt);
             }
             catch (Exception error) when (error is SocketException or IOException or AuthenticationException or OperationCanceledException)
             {
