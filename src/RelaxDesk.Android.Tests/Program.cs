@@ -1,6 +1,12 @@
 using RelaxDesk.Mobile.Media;
 using RelaxDesk.Core;
 
+if (args is ["--mobile-quic-loopback", var peer, var certificate, var privateKey])
+{
+    await MobileQuicLoopback.Run(peer, certificate, privateKey);
+    return;
+}
+
 if (args is ["--serve-probe", var syntheticAsset])
 {
     await AndroidProbeFixtureHost.Run(syntheticAsset);

@@ -88,6 +88,7 @@ template <class Operation> int Poll(Operation operation) {
 }
 
 int main(int argc, char** argv) {
+    bool serve = argc == 4 && std::strcmp(argv[3], "--serve") == 0;
     if (argc != 4) return 2;
     Server server;
     QUIC_BUFFER alpn{sizeof(Protocol) - 1, reinterpret_cast<uint8_t*>(const_cast<char*>(Protocol))};
@@ -115,6 +116,12 @@ int main(int argc, char** argv) {
         !check(server.api->ListenerStart(server.listener, &alpn, 1, &address), "start listener")) return 3;
     uint32_t size = sizeof(address);
     if (QUIC_FAILED(server.api->GetParam(server.listener, QUIC_PARAM_LISTENER_LOCAL_ADDRESS, &size, &address))) return 4;
+    if (serve) {
+        std::cout << QuicAddrGetPort(&address) << std::endl;
+        std::string stop;
+        std::getline(std::cin, stop);
+        return 0;
+    }
     std::ifstream file(argv[3], std::ios::binary);
     std::vector<uint8_t> pin((std::istreambuf_iterator<char>(file)), {});
     if (pin.empty()) return 5;
