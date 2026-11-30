@@ -71,6 +71,8 @@
     "Viewer.FrameRateLimit": "Frame rate",
     "Viewer.StatisticsShareCopy": "Copy redacted report",
     "Viewer.StatisticsShareCopied": "Redacted report copied",
+    "Viewer.VideoResolution": "Video resolution",
+    "Viewer.OriginalResolution": "Original",
     "Viewer.VideoBitrate": "Video bitrate",
     "Viewer.AutomaticQuality": "Auto-adjust connection quality",
     "Viewer.AutomaticQualityTip": "Adjust frame rate and bitrate within the limits above.",

@@ -71,6 +71,8 @@
     "Viewer.FrameRateLimit": "Fotogramas",
     "Viewer.StatisticsShareCopy": "Copiar informe anonimizado",
     "Viewer.StatisticsShareCopied": "Informe anonimizado copiado",
+    "Viewer.VideoResolution": "Resolución de vídeo",
+    "Viewer.OriginalResolution": "Original",
     "Viewer.VideoBitrate": "Tasa de vídeo",
     "Viewer.AutomaticQuality": "Ajustar la calidad automáticamente",
     "Viewer.AutomaticQualityTip": "Ajusta fotogramas y tasa dentro de los límites anteriores.",

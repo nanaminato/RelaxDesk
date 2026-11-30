@@ -71,6 +71,8 @@
     "Viewer.FrameRateLimit": "Fréquence",
     "Viewer.StatisticsShareCopy": "Copier le rapport anonymisé",
     "Viewer.StatisticsShareCopied": "Rapport anonymisé copié",
+    "Viewer.VideoResolution": "Résolution vidéo",
+    "Viewer.OriginalResolution": "Originale",
     "Viewer.VideoBitrate": "Débit vidéo",
     "Viewer.AutomaticQuality": "Ajuster automatiquement la qualité",
     "Viewer.AutomaticQualityTip": "Ajuste la fréquence et le débit dans les limites ci-dessus.",

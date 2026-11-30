@@ -61,6 +61,17 @@ public sealed partial class ViewerWindow
                 await window.preferencesOperation;
                 Check(store.Load() is { FramesPerSecond:60, Bitrate:6_000_000, AutomaticVideoQuality:false });
                 Check(window.autoConnectionQuality.IsChecked == false && Equals(window.videoFrameRate.SelectedValue,60));
+                window.allowVideoScaling = true;
+                window.videoSettingsSession = new(VideoSettingsProtocol.Default, clock);
+                window.videoSettingsSession.Presented(Frame(1));
+                window.videoMenuState = null;
+                window.RefreshVideoSettingsMenu();
+                var resolution = (MenuItem)window.sessionToolbar.VideoSettingsAction.Items[2];
+                resolution.Items.OfType<MenuItem>().Single(item => Equals(item.Header,"720p"))
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Check(window.outgoing.TryRead(out command) && command?.VideoSettings is { MaximumHeight: 720, Generation: 1 });
+                await window.preferencesOperation;
+                Check(store.Load() is { VideoMaximumHeight: 720, AutomaticVideoQuality: false });
                 window.videoSettingsSession = null;
                 window.autoConnectionQuality.IsChecked = true;
                 window.ObserveAutomaticVideoQuality(Sample(20,2000)); Check(window.outgoing.Depth == 0); // Older Host.

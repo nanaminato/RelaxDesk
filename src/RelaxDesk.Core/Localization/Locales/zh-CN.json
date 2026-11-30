@@ -71,6 +71,8 @@
     "Viewer.FrameRateLimit": "帧率上限",
     "Viewer.StatisticsShareCopy": "复制脱敏报告",
     "Viewer.StatisticsShareCopied": "已复制脱敏报告",
+    "Viewer.VideoResolution": "视频分辨率",
+    "Viewer.OriginalResolution": "原始分辨率",
     "Viewer.VideoBitrate": "视频码率",
     "Viewer.AutomaticQuality": "自动检测连接质量",
     "Viewer.AutomaticQualityTip": "自动调整帧率与码率，以上设置作为上限。",

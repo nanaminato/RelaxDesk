@@ -26,7 +26,8 @@ public sealed partial class ViewerWindow
             restoreVideoPreferences=false;
             var target = preferences.AutomaticVideoQuality
                 ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation, allowVideoScaling)
-                : new VideoSettings(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation);
+                : new VideoSettings(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation,
+                    allowVideoScaling ? preferences.VideoMaximumHeight : null);
             RequestVideoSettings(target.FramesPerSecond, settingsCodec == MediaCodec.H264 ? target.Bitrate : model.Current.Bitrate, target.MaximumHeight);
         }
         RefreshVideoSettingsMenu();
@@ -36,7 +37,8 @@ public sealed partial class ViewerWindow
         if(sessionToolbar is null)return;
         var model=videoSettingsSession;var state=(model?.Current,model?.Pending??false,model?.Ready??false,settingsCodec,preferences.AutomaticVideoQuality);
         if(videoMenuState==state)return;videoMenuState=state;
-        sessionToolbar.SetVideoSettings(state.Item1,state.Item3,state.Item2,settingsCodec==MediaCodec.H264,ChangeVideoSettings,preferences.AutomaticVideoQuality,SetAutomaticVideoQuality);
+        sessionToolbar.SetVideoSettings(state.Item1,state.Item3,state.Item2,settingsCodec==MediaCodec.H264,ChangeVideoSettings,
+            preferences.AutomaticVideoQuality,SetAutomaticVideoQuality, allowVideoScaling ? ChangeVideoResolution : null);
     }
     internal void ChangeVideoSettings(int fps,int bitrate)
     {
@@ -47,7 +49,16 @@ public sealed partial class ViewerWindow
         preferences = preferences with { FramesPerSecond=fps, Bitrate=settingsCodec==MediaCodec.H264?bitrate:preferences.Bitrate, AutomaticVideoQuality=false };
         automaticQuality = new(); videoMenuState = null;
         ApplyVideoPreferenceValues(); SavePreferences();
-        RequestVideoSettings(fps, bitrate);
+        RequestVideoSettings(fps, bitrate, allowVideoScaling ? preferences.VideoMaximumHeight : null);
+    }
+    void ChangeVideoResolution(int? maximumHeight)
+    {
+        if (!allowVideoScaling || videoSettingsSession is not { Ready: true } model || session is null || session.IsCancellationRequested) return;
+        VideoSettingsProtocol.Validate(model.Current with { MaximumHeight = maximumHeight });
+        preferences = preferences with { VideoMaximumHeight = maximumHeight, AutomaticVideoQuality = false };
+        automaticQuality = new(); videoMenuState = null;
+        ApplyVideoPreferenceValues(); SavePreferences();
+        RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, maximumHeight);
     }
     void RequestVideoSettings(int fps,int bitrate,int? maximumHeight=null)
     {
@@ -73,7 +84,8 @@ public sealed partial class ViewerWindow
             restoreVideoPreferences=false;
             var target=preferences.AutomaticVideoQuality
                 ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond,preferences.Bitrate,model.Current.Generation,allowVideoScaling)
-                : new VideoSettings(preferences.FramesPerSecond,preferences.Bitrate,model.Current.Generation);
+                : new VideoSettings(preferences.FramesPerSecond,preferences.Bitrate,model.Current.Generation,
+                    allowVideoScaling ? preferences.VideoMaximumHeight : null);
             RequestVideoSettings(target.FramesPerSecond,codec==MediaCodec.H264?target.Bitrate:model.Current.Bitrate,target.MaximumHeight);
         }
         RefreshVideoSettingsMenu();
