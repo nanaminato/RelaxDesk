@@ -6,11 +6,12 @@ public sealed partial class ViewerWindow
 {
     ViewerVideoSettings? videoSettingsSession;MediaCodec? settingsCodec;
     bool restoreVideoPreferences;
+    bool allowVideoScaling;
     AutomaticVideoQuality automaticQuality = new();
     (VideoSettings? State,bool Pending,bool Ready,MediaCodec? Codec,bool Automatic)? videoMenuState;
     void BeginVideoSettings(SessionClient connection)
-    {videoSettingsSession=connection.VideoVersion==VideoSettingsProtocol.Version?new(connection.VideoSettings!):null;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=true;automaticQuality=new();}
-    void EndVideoSettings(){videoSettingsSession=null;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=false;automaticQuality=new();}
+    {videoSettingsSession=connection.VideoVersion==VideoSettingsProtocol.Version?new(connection.VideoSettings!):null;allowVideoScaling=connection.SupportsVideoScaling;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=true;automaticQuality=new();}
+    void EndVideoSettings(){videoSettingsSession=null;allowVideoScaling=false;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=false;automaticQuality=new();}
     bool AcceptVideoFrame(MediaFrame frame)
     {
         int? maximumHeight = null;
@@ -24,9 +25,9 @@ public sealed partial class ViewerWindow
         {
             restoreVideoPreferences=false;
             var target = preferences.AutomaticVideoQuality
-                ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation)
+                ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation, allowVideoScaling)
                 : new VideoSettings(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation);
-            RequestVideoSettings(target.FramesPerSecond, settingsCodec == MediaCodec.H264 ? target.Bitrate : model.Current.Bitrate);
+            RequestVideoSettings(target.FramesPerSecond, settingsCodec == MediaCodec.H264 ? target.Bitrate : model.Current.Bitrate, target.MaximumHeight);
         }
         RefreshVideoSettingsMenu();
     }
@@ -48,13 +49,13 @@ public sealed partial class ViewerWindow
         ApplyVideoPreferenceValues(); SavePreferences();
         RequestVideoSettings(fps, bitrate);
     }
-    void RequestVideoSettings(int fps,int bitrate)
+    void RequestVideoSettings(int fps,int bitrate,int? maximumHeight=null)
     {
         var model=videoSettingsSession;if(model is null||!model.Ready||session is null||session.IsCancellationRequested)return;
         if(settingsCodec!=MediaCodec.H264)bitrate=model.Current.Bitrate;
-        if(fps!=model.Current.FramesPerSecond||bitrate!=model.Current.Bitrate)
+        if(fps!=model.Current.FramesPerSecond||bitrate!=model.Current.Bitrate||maximumHeight!=model.Current.MaximumHeight)
         {
-            var request=model.Request(fps,bitrate);
+            var request=model.Request(fps,bitrate,maximumHeight);
             if(!outgoing.TryWrite(new("video-settings-v2",++sequence,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:request)))session.Cancel();
         }
         fileClient?.SetLinkRateCeiling(preferences.AutomaticVideoQuality ? FileTransferClient.LinkRateForVideoBitrate(bitrate) : 0);
@@ -71,17 +72,17 @@ public sealed partial class ViewerWindow
         {
             restoreVideoPreferences=false;
             var target=preferences.AutomaticVideoQuality
-                ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond,preferences.Bitrate,model.Current.Generation)
+                ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond,preferences.Bitrate,model.Current.Generation,allowVideoScaling)
                 : new VideoSettings(preferences.FramesPerSecond,preferences.Bitrate,model.Current.Generation);
-            RequestVideoSettings(target.FramesPerSecond,codec==MediaCodec.H264?target.Bitrate:model.Current.Bitrate);
+            RequestVideoSettings(target.FramesPerSecond,codec==MediaCodec.H264?target.Bitrate:model.Current.Bitrate,target.MaximumHeight);
         }
         RefreshVideoSettingsMenu();
     }
     void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
     {
         if(!preferences.AutomaticVideoQuality||restoreVideoPreferences||videoSettingsSession is not { Ready:true } model||settingsCodec is null)return;
-        var target=automaticQuality.Observe(sample,model.Current,preferences.FramesPerSecond,preferences.Bitrate);
-        if(target is not null)RequestVideoSettings(target.FramesPerSecond,target.Bitrate);
+        var target=automaticQuality.Observe(sample,model.Current,preferences.FramesPerSecond,preferences.Bitrate,allowVideoScaling);
+        if(target is not null)RequestVideoSettings(target.FramesPerSecond,target.Bitrate,target.MaximumHeight);
     }
     void ReceiveVideoSettings(Packet packet,CancellationToken ct)
     {

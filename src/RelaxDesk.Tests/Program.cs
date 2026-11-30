@@ -15,7 +15,7 @@ if (args is ["--host-listen"]) { await HostListenChecks.Run(); return; }
 if (args is ["--session-attachment"]) { await SessionAttachmentChecks.Run(); return; }
 if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
 if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return; }
-if (args is ["--video-settings"]) { Console.WriteLine($"PASS {await VideoSettingsChecks.Run()} video settings checks"); return; }
+if (args is ["--video-settings"]) { Console.WriteLine($"PASS {await VideoSettingsChecks.Run() + AutomaticVideoQualityChecks.Run()} video settings and automatic quality checks"); return; }
 if (args is ["--quic-streams"]) { await QuicStreamChecks.Run(); return; }
 if (args is ["--relay-host", var relayHostPath]) { await DeviceDirectoryChecks.Run(relayHostPath); return; }
 #if WINDOWS

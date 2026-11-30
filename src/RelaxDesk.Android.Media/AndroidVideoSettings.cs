@@ -14,7 +14,7 @@ public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitra
 // Serializes UI changes, protocol acknowledgements and decoder presentation.
 // A desired change waits for presentation + acknowledgement + protocol cooldown.
 public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPreferences preferences,
-    Action<Packet> send, TimeProvider? clock = null)
+    Action<Packet> send, TimeProvider? clock = null, bool allowScaling = false)
 {
     readonly object sync = new();
     readonly ViewerVideoSettings model = new(initial, clock);
@@ -48,7 +48,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         {
             if (!restore || !model.Ready) return;
             var target = desired.Automatic
-                ? AutomaticVideoQuality.Initial(desired.FramesPerSecond, desired.Bitrate, model.Current.Generation)
+                ? AutomaticVideoQuality.Initial(desired.FramesPerSecond, desired.Bitrate, model.Current.Generation, allowScaling)
                 : new VideoSettings(desired.FramesPerSecond, desired.Bitrate, model.Current.Generation);
             Request(target);
             restore = false;
@@ -59,14 +59,14 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync)
         {
             if (!desired.Automatic || restore || !model.Ready) return;
-            var target = automatic.Observe(sample, model.Current, desired.FramesPerSecond, desired.Bitrate);
+            var target = automatic.Observe(sample, model.Current, desired.FramesPerSecond, desired.Bitrate, allowScaling);
             if (target is not null) Request(target);
         }
     }
     void Request(VideoSettings target)
     {
-        if (target.FramesPerSecond == model.Current.FramesPerSecond && target.Bitrate == model.Current.Bitrate) return;
+        if (target == model.Current) return;
         send(new Packet("video-settings-v2", VideoVersion: VideoSettingsProtocol.Version,
-            VideoSettings: model.Request(target.FramesPerSecond, target.Bitrate)));
+            VideoSettings: model.Request(target.FramesPerSecond, target.Bitrate, target.MaximumHeight)));
     }
 }

@@ -51,6 +51,21 @@ internal static class AutomaticVideoQualityChecks
         Check(policy.Observe(Sample(0), current, 31, 8_500_000) is null); // Reset counters.
         Check(policy.Observe(Sample(1) with { Seconds = 1 }, current, 31, 8_500_000) is null);
         Check(policy.Observe(Sample(10), current, 31, 8_500_000) is null); // Suspend.
+        var scaled = AutomaticVideoQuality.Initial(60, 16_000_000, 1, allowScaling: true);
+        Check(scaled.MaximumHeight == 1080);
+        Check(AutomaticVideoQuality.Initial(30, 4_000_000, 1, allowScaling: true).MaximumHeight == 720);
+        policy = new();
+        _ = policy.Observe(Sample(0), scaled, 60, 16_000_000, allowScaling: true);
+        _ = policy.Observe(Sample(1, 150), scaled, 60, 16_000_000, allowScaling: true);
+        var scaledLower = policy.Observe(Sample(2, 150), scaled, 60, 16_000_000, allowScaling: true);
+        Check(scaledLower is { FramesPerSecond: 22, Bitrate: 6_000_000, MaximumHeight: 1080 });
+        _ = policy.Observe(Sample(3, 150), scaledLower!, 60, 16_000_000, allowScaling: true);
+        var scaledLowest = policy.Observe(Sample(4, 150), scaledLower!, 60, 16_000_000, allowScaling: true);
+        Check(scaledLowest is { FramesPerSecond: 16, Bitrate: 4_500_000, MaximumHeight: 720 });
+        for (int i = 5; i < 10; i++)
+            Check(policy.Observe(Sample(i), scaledLowest!, 60, 16_000_000, allowScaling: true) is null);
+        Check(policy.Observe(Sample(10), scaledLowest!, 60, 16_000_000, allowScaling: true) is
+            { FramesPerSecond: 21, Bitrate: 5_625_000, MaximumHeight: 1080 });
         return checks;
     }
 }

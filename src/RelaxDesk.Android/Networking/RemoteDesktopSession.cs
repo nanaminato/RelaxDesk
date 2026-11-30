@@ -160,6 +160,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             OpenIceVideo = datagrams && relay is not null ? () => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) : null,
             H264Only = true,
             RequestPointerSync = true,
+            RequestVideoScaling = true,
             RequestPointerCompression = true,
             RequestFileResume = false,
             OpenDeviceKey = openKey
@@ -220,7 +221,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         lock (videoSettingsLock)
         videoSettings = client.VideoVersion == VideoSettingsProtocol.Version && client.VideoSettings is { } initialVideo
             ? new AndroidVideoSettings(initialVideo, videoPreferences,
-                packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); })
+                packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); }, allowScaling: client.SupportsVideoScaling)
             : throw new InvalidDataException("Host does not support video settings");
         videoQueue = new BoundedAvcQueue(
             // 6 compressed frames absorb measured Wi-Fi/TCP arrival bursts; the

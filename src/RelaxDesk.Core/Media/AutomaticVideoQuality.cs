@@ -10,10 +10,15 @@ public sealed class AutomaticVideoQuality
     double minimumRtt = double.MaxValue, lastChange = double.NegativeInfinity;
     int badWindows, healthyWindows;
 
-    public static VideoSettings Initial(int fpsCeiling, int bitrateCeiling, int generation) =>
-        VideoSettingsProtocol.Validate(new(Math.Min(30, fpsCeiling), Math.Min(8_000_000, bitrateCeiling), generation));
+    public static VideoSettings Initial(int fpsCeiling, int bitrateCeiling, int generation, bool allowScaling = false)
+    {
+        int bitrate = Math.Min(8_000_000, bitrateCeiling);
+        return VideoSettingsProtocol.Validate(new(Math.Min(30, fpsCeiling), bitrate, generation,
+            allowScaling ? HeightForBitrate(bitrate) : null));
+    }
 
-    public VideoSettings? Observe(ConnectionQualitySample sample, VideoSettings current, int fpsCeiling, int bitrateCeiling)
+    public VideoSettings? Observe(ConnectionQualitySample sample, VideoSettings current, int fpsCeiling, int bitrateCeiling,
+        bool allowScaling = false)
     {
         VideoSettingsProtocol.Validate(current);
         VideoSettingsProtocol.Validate(new(fpsCeiling, bitrateCeiling, current.Generation));
@@ -58,8 +63,18 @@ public sealed class AutomaticVideoQuality
         else return null;
         fps = Math.Min(fps, fpsCeiling); bitrate = Math.Min(bitrate, bitrateCeiling);
         badWindows = healthyWindows = 0;
-        if (fps == current.FramesPerSecond && bitrate == current.Bitrate) return null;
+        var target = new VideoSettings(fps, bitrate, current.Generation, allowScaling ? HeightForBitrate(bitrate) : null);
+        if (target == current) return null;
         lastChange = sample.Seconds;
-        return new(fps, bitrate, current.Generation);
+        return target;
     }
+
+    static int? HeightForBitrate(int bitrate) => bitrate switch
+    {
+        < 5_000_000 => 720,
+        < 12_000_000 => 1080,
+        < 20_000_000 => 1440,
+        < 35_000_000 => 2160,
+        _ => null
+    };
 }

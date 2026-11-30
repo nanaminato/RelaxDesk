@@ -69,6 +69,16 @@ internal static class AndroidVideoSettingsTests
         settings.Observe(new(25, 150, 500, 6000, 0, 1, HostQueue: new(1, 20)));
         settings.Observe(new(30, 150, 600, 7000, 0, 1, HostQueue: new(1, 40)));
         Check(sent.Count == 1 && sent[0].VideoSettings == new VideoSettings(22, 6_000_000, 1));
+        sent.Clear();
+        settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true), sent.Add, clock, allowScaling: true);
+        settings.Presented(Frame(1));
+        settings.Pump();
+        Check(sent.Single().VideoSettings == new VideoSettings(30, 8_000_000, 1, 1080));
+        settings.Receive(new("video-settings-state-v2", VideoVersion: 1, VideoSettings: new(30, 8_000_000, 2, 1080)));
+        settings.Presented(Frame(2));
+        clock.Seconds++;
+        settings.Configure(new(30, 8_000_000, false));
+        Check(sent.Count == 2 && sent[^1].VideoSettings == new VideoSettings(30, 8_000_000, 2));
         return checks;
     }
 }
