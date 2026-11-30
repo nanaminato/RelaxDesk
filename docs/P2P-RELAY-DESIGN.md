@@ -108,6 +108,8 @@ Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DAT
 
 新版原生库在接收首个已验证数据报后提供 MsQuic RTT 和收发计数。统计接口为可选导出，旧版 ABI 1/2 缺少接口时继续使用原有 QUIC 优先策略。共用原生代码的 Linux 回环验证真实 RTT、证书拒绝、关闭及托管互操作，并用旧版 ABI 2 验证缺少统计接口时视频、可靠流及 TCP 回退仍可用。
 
+ARM64 发布构建已重新编译并打包含 RTT 导出的 `librelaxdesk_quic_client.so` 和 `libjuice.so`，确认 APK 内两库的 SHA-256 与构建产物一致。APK 通过 v3 签名检查、`zipalign -c -P 16 4` 及全部 11 个 ARM64 库的 ELF LOAD/RELRO 检查。工具分布在 Windows 和 Linux 时，可在 Windows 检查签名和 ZIP 对齐，再在 Linux 用 `scripts/check-android-apk-pages.py <同一APK> --elf-only` 验证 ELF。ARM64 运行时加载和真实网络仍待实机验收。
+
 Android 默认网络被替换或失去时，仅对已出画且持有验证指纹的会话执行有上限的重连。旧网络迟到的丢失通知和同一次尝试中的重复通知不会发起额外重连。设备 ID 会话在这次恢复中优先走 TCP Relay，继续使用原设备证明和 Host 指纹。Host 明确结束或撤销会话时退出，窗口不会因切网重新请求授权。单次直连 TCP 拨号最多等待 8 秒，超时可在恢复窗口内重试。
 
 在 Linux x64 构建机上安装 Android NDK、CMake、Ninja、Perl 和 Make，设置 `ANDROID_NDK_HOME` 后运行。脚本将固定版本的 MsQuic 和 libjuice 及其许可证准备到 APK 的可选目录。已用官方 NDK r30 生成 AArch64 原生库。可移植适配器已用 Linux MsQuic 验证同 ALPN 的数据报、可靠流读写和 EOF，以及证书替换拒绝，Android x86_64 原生运行已在模拟器验证，ARM64 实机仍待验收。 Linux 上另可运行 `RelaxDesk.Android.Tests --mobile-quic-loopback <原生探针路径> <PEM 证书> <PEM 私钥> <probe.rdm2>`。将由同一源码编译的 `librelaxdesk_quic_client.so` 和 MsQuic 依赖放入动态库搜索路径，该测试会通过移动版 C# 绑定检查真实数据报、视频关键帧分片与重组、Android 解码准入、优先级可靠流和关闭行为。使用 `scripts/generate-android-probe.sh` 生成 AVC 探针文件。 同一探针可用于 `dotnet run --project src/RelaxDesk.Android.Tests -c Release -- src/RelaxDesk.Android/Assets/probe.rdm2 --idle`，覆盖固定证书的 TCP 会话、控制和视频关闭顺序、首帧取消，以及空闲控制心跳。

@@ -7,11 +7,15 @@ from tempfile import TemporaryDirectory
 import zipfile
 
 if len(sys.argv) != 3:
-    raise SystemExit("Usage: python3 scripts/check-android-apk-pages.py APK ZIPALIGN")
+    raise SystemExit("Usage: python3 scripts/check-android-apk-pages.py APK ZIPALIGN|--elf-only")
 apk, zipalign = sys.argv[1:]
 page = 16 * 1024
-aligned = subprocess.run([zipalign, "-c", "-P", "16", "-v", "4", apk], check=False)
-good = aligned.returncode == 0
+if zipalign == "--elf-only":
+    print("ELF checks only; run zipalign separately against the same APK")
+    good = True
+else:
+    aligned = subprocess.run([zipalign, "-c", "-P", "16", "-v", "4", apk], check=False)
+    good = aligned.returncode == 0
 with open(apk, "rb") as source:
     print("SHA256:", hashlib.file_digest(source, "sha256").hexdigest())
 with TemporaryDirectory() as directory, zipfile.ZipFile(apk) as package:
