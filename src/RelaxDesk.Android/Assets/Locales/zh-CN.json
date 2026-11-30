@@ -106,6 +106,8 @@
   "video_settings": "画质",
   "video_current": "当前目标：",
   "video_fps": "帧率上限",
+  "video_resolution": "视频分辨率",
+  "video_resolution_original": "原始分辨率",
   "video_bitrate": "视频目标码率",
   "video_auto": "自动调节画质",
   "video_tip": "自动模式将在上限内根据网络状况动态调节。",

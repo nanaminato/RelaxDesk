@@ -55,6 +55,7 @@ internal sealed class RemoteDesktopSession : IDisposable
     readonly object videoSettingsLock = new();
     AndroidVideoSettings? videoSettings;
     AndroidVideoPreferences videoPreferences = new();
+    public bool SupportsVideoScaling { get; private set; }
     long mediaBytes;
     readonly Stopwatch qualityClock = Stopwatch.StartNew();
     public string VideoSettingsStatus => videoSettings is { } settings
@@ -202,6 +203,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
 
         SupportsSecureAttention = client.SupportsLockedConsoleSas;
+        SupportsVideoScaling = client.SupportsVideoScaling;
         if (!string.IsNullOrEmpty(client.VerifiedFingerprint))
             onFingerprintVerified?.Invoke(client.VerifiedFingerprint);
 

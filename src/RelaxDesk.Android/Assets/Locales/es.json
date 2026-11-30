@@ -106,6 +106,8 @@
   "video_settings": "Vídeo",
   "video_current": "Objetivo actual:",
   "video_fps": "Límite de fotogramas",
+  "video_resolution": "Resolución de vídeo",
+  "video_resolution_original": "Original",
   "video_bitrate": "Tasa de vídeo objetivo",
   "video_auto": "Calidad automática",
   "video_tip": "El modo automático se ajusta según la red dentro de estos límites.",

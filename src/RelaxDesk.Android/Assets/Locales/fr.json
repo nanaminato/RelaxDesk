@@ -106,6 +106,8 @@
   "video_settings": "Vidéo",
   "video_current": "Cible actuelle :",
   "video_fps": "Limite de fréquence",
+  "video_resolution": "Résolution vidéo",
+  "video_resolution_original": "Originale",
   "video_bitrate": "Débit vidéo cible",
   "video_auto": "Qualité automatique",
   "video_tip": "Le mode auto ajuste selon le réseau dans ces limites.",

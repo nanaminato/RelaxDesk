@@ -106,6 +106,8 @@
   "video_settings": "画質",
   "video_current": "現在の目標：",
   "video_fps": "フレームレート上限",
+  "video_resolution": "映像の解像度",
+  "video_resolution_original": "元の解像度",
   "video_bitrate": "映像目標ビットレート",
   "video_auto": "画質を自動調整",
   "video_tip": "自動モードは上限内で通信状況に応じて調整します。",

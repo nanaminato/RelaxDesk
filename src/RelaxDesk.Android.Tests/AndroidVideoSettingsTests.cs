@@ -79,6 +79,18 @@ internal static class AndroidVideoSettingsTests
         clock.Seconds++;
         settings.Configure(new(30, 8_000_000, false));
         Check(sent.Count == 2 && sent[^1].VideoSettings == new VideoSettings(30, 8_000_000, 2));
+        sent.Clear();
+        var manual = new AndroidVideoPreferences(30, 8_000_000, MaximumHeight: 720);
+        settings = new(VideoSettingsProtocol.Default, manual, sent.Add, clock, allowScaling: true);
+        settings.Presented(Frame(1));
+        settings.Pump();
+        Check(sent.Single().VideoSettings is { MaximumHeight: 720 });
+        sent.Clear();
+        settings = new(VideoSettingsProtocol.Default, manual, sent.Add, clock);
+        settings.Presented(Frame(1));
+        settings.Pump();
+        Check(sent.Count == 0); // Older Host receives no scaling request.
+        Reject(() => (manual with { MaximumHeight = 900 }).Validate());
         return checks;
     }
 }

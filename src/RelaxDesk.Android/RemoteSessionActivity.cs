@@ -110,7 +110,12 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         AndroidTheme.Init(this);
         using (var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private))
         {
-            try { videoPreferences = new AndroidVideoPreferences(prefs!.GetInt("fps", 30), prefs.GetInt("bitrate", 8_000_000), prefs.GetBoolean("automatic", false)).Validate(); }
+            try
+            {
+                int maximumHeight = prefs!.GetInt("maximum_height", 0);
+                videoPreferences = new AndroidVideoPreferences(prefs.GetInt("fps", 30), prefs.GetInt("bitrate", 8_000_000),
+                    prefs.GetBoolean("automatic", false), maximumHeight == 0 ? null : maximumHeight).Validate();
+            }
             catch (InvalidDataException) { videoPreferences = new(); }
         }
         using (var prefs = GetSharedPreferences("relaxdesk_input_v1", global::Android.Content.FileCreationMode.Private))
@@ -1033,7 +1038,27 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         bitrate.SetSelection(Math.Max(0, Array.IndexOf(bitrates, videoPreferences.Bitrate)));
         layout.AddView(bitrate);
 
+        int?[] heights = [null, 2160, 1440, 1080, 720];
+        Spinner? resolution = null;
+        if (session?.SupportsVideoScaling == true)
+        {
+            var resolutionLabel = new TextView(dialogCtx) { Text = AndroidStrings.Get("video_resolution") };
+            resolutionLabel.SetTextColor(p.PrimaryText);
+            resolutionLabel.SetPadding(0, Dp(8), 0, 0);
+            layout.AddView(resolutionLabel);
+            resolution = CreateSettingsSpinner(dialogCtx, heights.Select(height => height switch
+            {
+                null => AndroidStrings.Get("video_resolution_original"),
+                2160 => "4K",
+                _ => $"{height}p"
+            }).ToArray());
+            resolution.SetSelection(Array.IndexOf(heights, videoPreferences.MaximumHeight));
+            resolution.Enabled = !videoPreferences.Automatic;
+            layout.AddView(resolution);
+        }
         var automatic = new CheckBox(dialogCtx) { Text = AndroidStrings.Get("video_auto"), Checked = videoPreferences.Automatic };
+        if (resolution is { } resolutionPicker)
+            automatic.CheckedChange += (_, _) => resolutionPicker.Enabled = !automatic.Checked;
         automatic.SetTextColor(p.PrimaryText);
         automatic.ButtonTintList = ColorStateList.ValueOf(p.AccentBg);
         layout.AddView(automatic);
@@ -1051,12 +1076,14 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .SetPositiveButton(AndroidStrings.Get("video_apply"), (_, _) =>
             {
-                videoPreferences = new(rates[fps.SelectedItemPosition], bitrates[bitrate.SelectedItemPosition], automatic.Checked);
+                int? maximumHeight = resolution is null ? videoPreferences.MaximumHeight : heights[resolution.SelectedItemPosition];
+                videoPreferences = new(rates[fps.SelectedItemPosition], bitrates[bitrate.SelectedItemPosition], automatic.Checked, maximumHeight);
                 using var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private);
                 using var editor = prefs!.Edit();
                 editor!.PutInt("fps", videoPreferences.FramesPerSecond);
                 editor.PutInt("bitrate", videoPreferences.Bitrate);
                 editor.PutBoolean("automatic", videoPreferences.Automatic);
+                editor.PutInt("maximum_height", videoPreferences.MaximumHeight ?? 0);
                 editor.Apply();
                 session?.ConfigureVideo(videoPreferences);
             })!.Show();

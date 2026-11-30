@@ -106,6 +106,8 @@
   "video_settings": "Video",
   "video_current": "Current target:",
   "video_fps": "Frame rate limit",
+  "video_resolution": "Video resolution",
+  "video_resolution_original": "Original",
   "video_bitrate": "Target video bitrate",
   "video_auto": "Automatic quality",
   "video_tip": "Auto mode adjusts within these limits based on network conditions.",

@@ -2,11 +2,12 @@ using RelaxDesk.Core;
 
 namespace RelaxDesk.Mobile.Media;
 
-public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitrate = 8_000_000, bool Automatic = false)
+public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitrate = 8_000_000, bool Automatic = false,
+    int? MaximumHeight = null)
 {
     public AndroidVideoPreferences Validate()
     {
-        VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1));
+        VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, MaximumHeight));
         return this;
     }
 }
@@ -49,7 +50,8 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             if (!restore || !model.Ready) return;
             var target = desired.Automatic
                 ? AutomaticVideoQuality.Initial(desired.FramesPerSecond, desired.Bitrate, model.Current.Generation, allowScaling)
-                : new VideoSettings(desired.FramesPerSecond, desired.Bitrate, model.Current.Generation);
+                : new VideoSettings(desired.FramesPerSecond, desired.Bitrate, model.Current.Generation,
+                    allowScaling ? desired.MaximumHeight : null);
             Request(target);
             restore = false;
         }
