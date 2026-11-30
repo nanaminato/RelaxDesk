@@ -15,6 +15,13 @@ if (args is ["--host-listen"]) { await HostListenChecks.Run(); return; }
 if (args is ["--session-attachment"]) { await SessionAttachmentChecks.Run(); return; }
 if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
 if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return; }
+if (args is ["--relay-soak", var soakSeconds])
+{
+    if (!int.TryParse(soakSeconds, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) || seconds is < 1 or > 1800)
+        throw new ArgumentException("--relay-soak requires a duration of 1–1800 seconds");
+    await DeviceDirectoryChecks.Run(soakDuration: TimeSpan.FromSeconds(seconds));
+    return;
+}
 if (args is ["--video-settings"]) { Console.WriteLine($"PASS {await VideoSettingsChecks.Run() + AutomaticVideoQualityChecks.Run()} video settings and automatic quality checks"); return; }
 if (args is ["--quic-streams"]) { await QuicStreamChecks.Run(); return; }
 if (args is ["--relay-host", var relayHostPath]) { await DeviceDirectoryChecks.Run(relayHostPath); return; }

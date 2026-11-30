@@ -1,5 +1,6 @@
 using System.Net;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net.Http.Json;
 using System.Net.Security;
@@ -16,11 +17,11 @@ internal static class DeviceDirectoryChecks
 {
     const string Route = "/v1/directory";
 
-    public static async Task Run(string? hostPath = null, IceRelayFixture? ice = null)
+    public static async Task Run(string? hostPath = null, IceRelayFixture? ice = null, TimeSpan? soakDuration = null)
     {
         CheckRelayCapacity();
         var folder = Directory.CreateTempSubdirectory("relaxdesk-directory-");
-        try { await RunChecks(folder.FullName, hostPath, ice); }
+        try { await RunChecks(folder.FullName, hostPath, ice, soakDuration); }
         finally { folder.Delete(recursive: true); }
     }
 
@@ -61,9 +62,9 @@ internal static class DeviceDirectoryChecks
         Console.WriteLine("PASS configurable Relay Host and session capacity with cleanup");
     }
 
-    static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice)
+    static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice, TimeSpan? soakDuration)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(80));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(80) + (soakDuration ?? TimeSpan.Zero));
         var ct = deadline.Token;
         int checks = 0;
         void Check(bool condition, string contract)
@@ -93,15 +94,15 @@ internal static class DeviceDirectoryChecks
         string database = Path.Combine(folder, "directory.db");
         var time = new ManualTime();
 
-        WebApplication CreateServer(long channelQuota = 16L * 1024 * 1024 * 1024) => DirectoryServer.Create(
+        WebApplication CreateServer(bool verifyQuota = false, bool soak = false) => DirectoryServer.Create(
             ["--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
              "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
              "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
-             channelQuota.ToString(System.Globalization.CultureInfo.InvariantCulture),
-             "--Relay:PairTimeoutSeconds", channelQuota == 131072 ? "1" : "12",
-             "--Relay:IdleSeconds", channelQuota == 131072 ? "30" : "3600",
-             "--Relay:MaxSessions", channelQuota == 131072 ? "3" : "128",
-             "--Relay:MaxPendingChannels", channelQuota == 131072 ? "1" : "256"], time);
+             verifyQuota ? "131072" : "17179869184",
+             "--Relay:PairTimeoutSeconds", verifyQuota ? "1" : "12",
+             "--Relay:IdleSeconds", verifyQuota ? "30" : "3600",
+             "--Relay:MaxSessions", verifyQuota || soak ? "3" : "128",
+             "--Relay:MaxPendingChannels", verifyQuota ? "1" : "256"], time);
 
         SocketsHttpHandler HandlerFor(X509Certificate2 trusted) => new()
         {
@@ -264,34 +265,45 @@ internal static class DeviceDirectoryChecks
 
         var outcomes = new ConcurrentDictionary<string, long>();
         long activeTunnels = 0;
+        long forwardedBytes = 0;
         var activeSamples = new ConcurrentQueue<long>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, observer) =>
         {
-            if (instrument.Name is "relaxdesk.relay.channel_events" or "relaxdesk.relay.active_tunnels")
+            if (instrument.Name is "relaxdesk.relay.channel_events" or "relaxdesk.relay.active_tunnels" or "relaxdesk.relay.forwarded_bytes")
                 observer.EnableMeasurementEvents(instrument);
         };
         listener.SetMeasurementEventCallback<long>((instrument, count, tags, _) =>
         {
             if (instrument.Name == "relaxdesk.relay.active_tunnels")
                 activeSamples.Enqueue(Interlocked.Add(ref activeTunnels, count));
+            else if (instrument.Name == "relaxdesk.relay.forwarded_bytes") Interlocked.Add(ref forwardedBytes, count);
             else if (tags.Length == 1 && tags[0] is { Key: "outcome", Value: string outcome })
                 outcomes.AddOrUpdate(outcome, count, (_, before) => before + count);
         });
         listener.Start();
-        await using (var relayServer = hostPath is null ? CreateServer(131072) : CreateServer())
+        bool verifyQuota = hostPath is null && soakDuration is null;
+        await using (var relayServer = CreateServer(verifyQuota, soak: soakDuration.HasValue))
         {
             await relayServer.StartAsync(ct);
             var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
-            await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct, ice, verifyQuota: hostPath is null);
+            var elapsed = Stopwatch.StartNew();
+            await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct, ice, verifyQuota, soakDuration);
             await relayServer.StopAsync(ct);
+            if (soakDuration.HasValue)
+                Console.WriteLine($"Relay forwarded {forwardedBytes:N0} bytes in {elapsed.Elapsed.TotalSeconds:F1}s ({forwardedBytes / elapsed.Elapsed.TotalSeconds / 1024:F1} KiB/s)");
         }
         if (outcomes.GetValueOrDefault("paired") < 2 || outcomes.GetValueOrDefault("unauthorized") < 1 ||
-            hostPath is null && (outcomes.GetValueOrDefault("quota") != 1 || outcomes.GetValueOrDefault("pair_timeout") != 1 ||
+            verifyQuota && (outcomes.GetValueOrDefault("quota") != 1 || outcomes.GetValueOrDefault("pair_timeout") != 1 ||
                 outcomes.GetValueOrDefault("idle_timeout") != 1))
             throw new IOException("Relay did not publish expected bounded channel outcomes");
         if (Interlocked.Read(ref activeTunnels) != 0 || !activeSamples.Any(count => count >= (hostPath is null ? 3 : 2)))
             throw new IOException("Relay active tunnel metric missed concurrent tunnels or did not drain after shutdown");
+        if (soakDuration.HasValue)
+        {
+            Console.WriteLine("PASS Relay soak drained active tunnels at shutdown");
+            return;
+        }
         Console.WriteLine(hostPath is null
             ? "PASS Relay channel outcome metrics for pairing, rejection, quota, pairing timeout and idle timeout"
             : "PASS Relay channel outcome metrics for pairing and rejection");
