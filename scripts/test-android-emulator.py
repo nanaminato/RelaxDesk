@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Install and exercise the actual Android UI on a disposable emulator."""
 import argparse
+import base64
+import hashlib
 import json
 import os
+import queue
 import re
+import secrets
+import socket
 import subprocess
+import threading
 import time
 import tempfile
 from pathlib import Path
@@ -17,7 +23,8 @@ def run(*args: str, timeout: int = 30) -> str:
     return subprocess.check_output(args, encoding="utf-8", timeout=timeout).strip()
 
 
-def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None, api: int = 37) -> None:
+def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None,
+          api: int = 37, quic_host: str | None = None) -> None:
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -52,6 +59,9 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 for n in root.iter("node"):
                     if predicate(n.attrib) and n.get("enabled") != "false":
                         return n.attrib
+                    if n.get("resource-id") == "com.android.systemui:id/ok":
+                        tap(n.attrib)
+                        break
                     if (n.get("text") or "").startswith("设备密钥自检未通过"):
                         raise RuntimeError(n.attrib["text"])
             except (subprocess.SubprocessError, ET.ParseError):
@@ -60,7 +70,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
         raise TimeoutError(f"Expected UI state not found: {label}")
 
     def node(text: str) -> dict:
-        return wait_node(lambda n: n.get("text") == text, text)
+        return wait_node(lambda n: (n.get("text") or "").casefold() == text.casefold(), text)
 
     def tap(view: dict) -> None:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", view["bounds"]))
@@ -82,6 +92,99 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             device("shell", "input", "text", value)
         except subprocess.SubprocessError:
             raise RuntimeError(f"Could not enter fixture value in {label}") from None
+
+    def app_quic() -> None:
+        if api != 36:
+            raise ValueError("The full session QUIC fixture currently uses API 36")
+        diagnostics()
+        enable_log = labels["diag_enable_logging"]
+        toggle = wait_node(lambda n: n.get("text") in (enable_log, labels["diag_disable_logging"]), "Diagnostic logging")
+        if toggle["text"] == enable_log:
+            tap(toggle)
+        else:
+            device("shell", "input", "keyevent", "KEYCODE_BACK")
+        user = "emulator-fixture"
+        password = secrets.token_hex(16)
+        salt = secrets.token_bytes(32)
+        verifier = json.dumps({
+            "UserName": user,
+            "Salt": base64.b64encode(salt).decode("ascii"),
+            "Hash": base64.b64encode(hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)).decode("ascii"),
+        })
+        with tempfile.TemporaryDirectory() as root:
+            with socket.socket() as reservation:
+                reservation.bind(("127.0.0.1", 0))
+                port = str(reservation.getsockname()[1])
+            process = subprocess.Popen(
+                ["dotnet", quic_host, "--shell", "--file-root", root, "127.0.0.1", port, "test-software"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                env={**os.environ, "RELAXDESK_TEST_PASSWORD_VERIFIER": verifier})
+            events = queue.Queue()
+
+            def read_host() -> None:
+                for line in process.stdout:
+                    if line.startswith("RD_EVENT "):
+                        events.put(json.loads(line[9:]))
+
+            reader = threading.Thread(target=read_host, daemon=True)
+            reader.start()
+
+            def host_event(kind: str) -> dict:
+                end = time.monotonic() + 45
+                while time.monotonic() < end:
+                    event = events.get(timeout=max(0.01, end - time.monotonic()))
+                    if event["type"] == kind:
+                        return event
+                raise TimeoutError(f"Missing host event {kind}")
+
+            def approve(request: dict) -> None:
+                process.stdin.write(f"APPROVE {request['sessionId']}\n")
+                process.stdin.flush()
+
+            def by_id(name: str) -> dict:
+                return wait_node(lambda n: (n.get("resource-id") or "").endswith("/" + name), name)
+
+            try:
+                pin = host_event("listening")["serverFingerprint"]
+                tap(by_id("btn_add_pc"))
+                name = "PhaseE" + port
+                fields = [("hint_name", name), ("hint_host", "10.0.2.2"), ("hint_port", port), ("hint_user", user)]
+                for key, value in fields:
+                    view = wait_node(lambda n: n.get("class") == "android.widget.EditText" and n.get("hint") == labels[key],
+                                     labels[key])
+                    tap(view)
+                    if key == "hint_port":
+                        device("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+                        device("shell", "input", "keyevent", *["KEYCODE_DEL"] * 5)
+                    device("shell", "input", "text", value)
+                tap(node(labels["save"]))
+                tap(node(name))
+                tap(by_id("input_password"))
+                device("shell", "input", "text", password)
+                device("logcat", "-c")
+                tap(by_id("btn_connect"))
+                wait_node(lambda n: pin in (n.get("text") or "").replace(":", "").upper(), "Host fingerprint")
+                tap(node(labels["cert_trust"]))
+                approve(host_event("approval-request"))
+                end = time.monotonic() + 25
+                while time.monotonic() < end:
+                    logs = device("logcat", "-d", "-s", "RelaxDesk:I")
+                    if "transport=UDP, control_transport=QUIC" in logs:
+                        print("PASS emulator App negotiated QUIC video and control", flush=True)
+                        return
+                    time.sleep(1)
+                raise TimeoutError("Android App did not report QUIC video and control")
+            finally:
+                device("shell", "am", "force-stop", PACKAGE)
+                if process.poll() is None:
+                    process.stdin.write("STOP\n")
+                    process.stdin.flush()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
 
     def app_lan() -> None:
         def permission(allow: bool) -> None:
@@ -193,7 +296,9 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
     language = "zh-CN" if more.get("content-desc") == "更多选项" else "en"
     locale = Path(__file__).resolve().parent.parent / "src/RelaxDesk.Android/Assets/Locales" / f"{language}.json"
     labels = json.loads(locale.read_text(encoding="utf-8"))
-    if fixture:
+    if quic_host:
+        app_quic()
+    elif fixture:
         app_lan()
     else:
         diagnostics()
@@ -210,5 +315,6 @@ if __name__ == "__main__":
     parser.add_argument("--aapt", required=True)
     parser.add_argument("--api", type=int, choices=(36, 37), default=37)
     parser.add_argument("--fixture", nargs=2, metavar=("TEST_DLL", "SYNTHETIC_RDM2"))
+    parser.add_argument("--quic-host", metavar="HOST_DLL")
     args = parser.parse_args()
-    smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api)
+    smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host)

@@ -210,7 +210,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         client.Data?.Dispose();
         var initialDisplay = client.DisplayState ?? throw new InvalidDataException("Missing approved display.");
         if (DiagnosticLogPreference.Enabled)
-            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}, transport={client.Video.TransportName}, ice={client.UsesIceVideo}");
+            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}, transport={client.Video.TransportName}, control_transport={(client.ControlUsesQuic ? "QUIC" : "TCP/TLS")}, ice={client.UsesIceVideo}");
         var displaySession = new AndroidDisplaySession(initialDisplay, client.DisplayVersion == DisplayProtocol.TopologyVersion,
             packet => { if (!controlQueue.TryWrite(packet)) throw new IOException("Control queue full"); });
 
