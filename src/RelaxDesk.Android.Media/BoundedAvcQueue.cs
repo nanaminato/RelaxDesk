@@ -16,7 +16,8 @@ public enum VideoDropReason
 public readonly record struct QueuedVideoFrame(
     MediaFrame Frame,
     FrameAction Action,
-    long EnqueuedTimestamp);
+    long EnqueuedTimestamp,
+    long RecoveryGeneration = 0);
 
 /// <summary>
 /// Bounded, low-latency, dependency-aware H.264 frame queue.
@@ -42,6 +43,7 @@ public sealed class BoundedAvcQueue
     long droppedAwaitingKey;
     long droppedStale;
     long enqueuedCount;
+    long recoveryGeneration;
 
     public BoundedAvcQueue(
         int capacity = 2,
@@ -69,6 +71,7 @@ public sealed class BoundedAvcQueue
     public long DroppedStale => Interlocked.Read(ref droppedStale);
     public long TotalDropped => DroppedOverflow + DroppedAwaitingKeyFrame + DroppedStale + DroppedExpired;
     public long EnqueuedCount => Interlocked.Read(ref enqueuedCount);
+    public bool IsCurrent(QueuedVideoFrame frame) => frame.RecoveryGeneration == Volatile.Read(ref recoveryGeneration);
 
     /// <summary>
     /// Resets continuity (e.g. after Surface recreation or decoder error) and
@@ -79,6 +82,7 @@ public sealed class BoundedAvcQueue
         bool notify = false;
         lock (gateLock)
         {
+            Interlocked.Increment(ref recoveryGeneration);
             if (queue.Count > 0)
             {
                 Interlocked.Add(ref droppedOverflow, queue.Count);
@@ -178,7 +182,7 @@ public sealed class BoundedAvcQueue
                 goto Done;
             }
 
-            queue.Enqueue(new QueuedVideoFrame(frame, action, clock.GetTimestamp()));
+            queue.Enqueue(new QueuedVideoFrame(frame, action, clock.GetTimestamp(), recoveryGeneration));
             Interlocked.Increment(ref enqueuedCount);
             signal.Release();
             return true;

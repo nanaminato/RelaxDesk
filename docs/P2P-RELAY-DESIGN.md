@@ -75,7 +75,7 @@ dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true --
 
 ### 阶段 E Android 和 QUIC 多流
 
-Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时丢弃旧传输的待解码画面并等待关键帧。 Android 原生库 ABI 2 可在同一 QUIC 连接上建立音频可靠流，沿用内层 TLS 和音频附件票据。可靠流建立失败时音频使用 TCP/TLS，设备 ID 中转时走 Relay。ABI 1 仍可承载 QUIC 视频。
+Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时清空旧传输的排队画面，提交解码前检查恢复代次，并等待可重新初始化解码器的关键帧。 Android 原生库 ABI 2 可在同一 QUIC 连接上建立音频可靠流，沿用内层 TLS 和音频附件票据。可靠流建立失败时音频使用 TCP/TLS，设备 ID 中转时走 Relay。ABI 1 仍可承载 QUIC 视频。
 
 Android 默认网络被替换或失去时，仅对已出画且持有验证指纹的会话执行有上限的重连。旧网络迟到的丢失通知和同一次尝试中的重复通知不会发起额外重连。设备 ID 会话在这次恢复中优先走 TCP Relay，继续使用原设备证明和 Host 指纹。Host 明确结束或撤销会话时退出，窗口不会因切网重新请求授权。
 

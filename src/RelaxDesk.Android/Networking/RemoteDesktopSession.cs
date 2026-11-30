@@ -436,9 +436,12 @@ internal sealed class RemoteDesktopSession : IDisposable
             var item = await pending.ConfigureAwait(false);
             if (item is null) break;
             telemetry.RecordQueueDepth(videoQueue!.Depth);
-            long processStarted = Stopwatch.GetTimestamp();
-            decoder?.ProcessFrame(item.Value, ct);
-            diagnostics.Add("decode_call", Stopwatch.GetElapsedTime(processStarted).TotalMilliseconds);
+            if (videoQueue.IsCurrent(item.Value))
+            {
+                long processStarted = Stopwatch.GetTimestamp();
+                decoder?.ProcessFrame(item.Value, ct);
+                diagnostics.Add("decode_call", Stopwatch.GetElapsedTime(processStarted).TotalMilliseconds);
+            }
             pending = videoQueue!.DequeueAsync(ct).AsTask();
         }
     }

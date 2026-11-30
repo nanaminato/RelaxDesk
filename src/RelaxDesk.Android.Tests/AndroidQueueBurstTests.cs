@@ -22,6 +22,15 @@ internal static class AndroidQueueBurstTests
         for(int n=1;n<=6;n++) Check(queue.TryEnqueue(Frame(n,n==1),out _),"A bounded burst must not destroy continuity");
         for(int n=1;n<=6;n++) Check(queue.TryDequeue(out var item)&&item.Frame.Sequence==n,"Decode burst in order without skipping dependencies");
         Check(requests==0 && queue.TotalDropped==0,"No IDR storm for a short burst");
+        var switched = new BoundedAvcQueue(clock: clock);
+        Check(switched.TryEnqueue(Frame(1, true), out _) && switched.TryEnqueue(Frame(2), out _), "Queue test frames before fallback");
+        var dequeued = await switched.DequeueAsync(default) ?? throw new IOException("Missing pending frame");
+        Check(switched.IsCurrent(dequeued), "Dequeued frame belongs to the current path");
+        switched.RequestRecovery();
+        Check(!switched.IsCurrent(dequeued) && switched.Depth == 0, "Fallback invalidates pending and queued frames from the previous path");
+        Check(!switched.TryEnqueue(Frame(3), out _) && switched.TryEnqueue(Frame(4, true), out _), "Fallback waits for an IDR");
+        var replacement = await switched.DequeueAsync(default) ?? throw new IOException("Missing fallback keyframe");
+        Check(switched.IsCurrent(replacement) && replacement.Action == FrameAction.Reconfigure, "Fallback keyframe reconfigures the decoder");
         queue.TryEnqueue(Frame(7,true),out _);queue.TryEnqueue(Frame(8),out _);
         clock.Milliseconds=50;
         Check(!queue.TryDequeue(out _),"Never submit a dependency chain resident for 50 ms");
