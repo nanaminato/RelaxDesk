@@ -12,6 +12,7 @@ internal static class WindowsIceRelayChecks
         if (!LibjuiceIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
         await CheckStun();
         await CheckHostCandidates();
+        await CheckIpv6();
         LibjuiceIceVideoPath? active = null;
         await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
             true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true));
@@ -22,6 +23,32 @@ internal static class WindowsIceRelayChecks
             true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true, RequestControl: true, ExpectQuicControl: true));
         await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen() ??
             throw new IOException("ICE agent missing")), WindowsQuicDatagrams.Connect, false));
+    }
+
+    static async Task CheckIpv6()
+    {
+        if (!Socket.OSSupportsIPv6) throw new IOException("IPv6 is required for the Windows ICE acceptance test");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sender = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var first = new LibjuiceIceVideoPath((IPEndPoint)sender.Client.LocalEndPoint!, null, 3478, "::1");
+        using var second = new LibjuiceIceVideoPath((IPEndPoint)receiver.Client.LocalEndPoint!, null, 3478, "::1");
+        var descriptions = await Task.WhenAll(first.Gather(deadline.Token), second.Gather(deadline.Token));
+        string Filter(string? description)
+        {
+            string? filtered = IceVideoProtocol.FilterDescription(description);
+            if (filtered is null || !filtered.Contains(" ::1 ", StringComparison.Ordinal))
+                throw new IOException("ICE did not advertise the bound IPv6 candidate");
+            return filtered;
+        }
+        var nominated = await Task.WhenAll(first.Nominate(Filter(descriptions[1]), deadline.Token),
+            second.Nominate(Filter(descriptions[0]), deadline.Token));
+        if (!nominated.All(value => value)) throw new IOException("ICE did not nominate the IPv6 pair");
+        byte[] marker = [41, 67, 89];
+        await sender.SendAsync(marker.AsMemory(), first.LocalProxy, deadline.Token);
+        if (!(await receiver.ReceiveAsync(deadline.Token)).Buffer.AsSpan().SequenceEqual(marker))
+            throw new IOException("ICE IPv6 candidate pair did not preserve UDP payload");
+        Console.WriteLine("PASS IPv6 ICE candidate pair forwards datagrams between the transport bridges");
     }
 
     static async Task CheckHostCandidates()
