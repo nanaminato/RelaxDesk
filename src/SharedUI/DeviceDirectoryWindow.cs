@@ -1,0 +1,154 @@
+using System.IO;
+using System.Net.Http;
+using System.Security;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using RelaxDesk.Core;
+
+namespace RelaxDesk.SharedUI;
+
+internal sealed partial class DeviceDirectoryWindow : Window
+{
+    readonly CheckBox enabled = new();
+    readonly TextBox origin = new() { MaxLength = 256 };
+    readonly TextBox namespaceId = new() { MaxLength = 40 };
+    readonly TextBox deviceId = new() { MaxLength = 9 };
+    readonly TextBox fingerprint = new() { IsReadOnly = true, Visibility = Visibility.Collapsed };
+    readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
+    readonly Button lookup, save;
+    readonly Action<DeviceDirectorySettings?> writeSettings;
+    readonly Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>> lookupDevice;
+    readonly Action<DeviceDirectorySettings?>? saved;
+    CancellationTokenSource? query;
+
+    internal DeviceDirectoryWindow(Window owner, Action<DeviceDirectorySettings?> writeSettings, DeviceDirectorySettings? current,
+        bool viewer, Action<DeviceDirectorySettings?>? saved = null,
+        Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>>? lookupDevice = null)
+    {
+        Owner = owner;
+        this.writeSettings = writeSettings;
+        this.saved = saved;
+        this.lookupDevice = lookupDevice ?? LookupOnServer;
+        LocalizedText.Bind(this, nameof(Title), "Directory.Title");
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Width = 510;
+        SizeToContent = SizeToContent.Height;
+        ResizeMode = ResizeMode.NoResize;
+        FontFamily = owner.FontFamily;
+        FontSize = owner.FontSize;
+        var content = new StackPanel { Margin = new(20) };
+        Content = content;
+        enabled.IsChecked = current is not null;
+        LocalizedText.Bind(enabled, nameof(Content), "Directory.UseServer");
+        content.Children.Add(enabled);
+        origin.Text = current?.Origin.AbsoluteUri ?? "";
+        namespaceId.Text = current?.ServerId.ToString("D") ?? "";
+        Field(content, origin, "Directory.Origin");
+        Field(content, namespaceId, "Directory.ServerId");
+        lookup = ActionButton("Directory.Lookup");
+        if (viewer)
+        {
+            Field(content, deviceId, "Directory.DeviceId");
+            content.Children.Add(lookup);
+            content.Children.Add(fingerprint);
+        }
+        content.Children.Add(status);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        save = ActionButton("Directory.Save");
+        var cancel = ActionButton("Common.Cancel");
+        cancel.IsCancel = true;
+        actions.Children.Add(save);
+        actions.Children.Add(cancel);
+        content.Children.Add(actions);
+
+        enabled.Checked += (_, _) => UpdateControls();
+        enabled.Unchecked += (_, _) => { ResetLookup(); UpdateControls(); };
+        origin.TextChanged += (_, _) => ResetLookup();
+        namespaceId.TextChanged += (_, _) => ResetLookup();
+        deviceId.TextChanged += (_, _) => ResetLookup();
+        lookup.Click += async (_, _) => await Lookup();
+        save.Click += (_, _) => Save();
+        Closed += (_, _) => query?.Cancel();
+        UpdateControls();
+    }
+
+    static void Field(Panel panel, TextBox input, string key)
+    {
+        var label = new Label { Target = input, Margin = new(0, 5, 0, 0) };
+        LocalizedText.Bind(label, nameof(Content), key);
+        panel.Children.Add(label);
+        panel.Children.Add(input);
+    }
+
+    static Button ActionButton(string key) => LocalizedText.Bind(
+        new Button { MinWidth = 90, Padding = new(10, 4, 10, 4), Margin = new(0, 8, 6, 0) }, nameof(Content), key);
+
+    void UpdateControls()
+    {
+        bool idle = query is null;
+        enabled.IsEnabled = save.IsEnabled = idle;
+        origin.IsEnabled = namespaceId.IsEnabled = deviceId.IsEnabled = lookup.IsEnabled = idle && enabled.IsChecked == true;
+    }
+
+    void SetStatus(string key) => LocalizedText.Bind(status, nameof(TextBlock.Text), key);
+
+    void ResetLookup()
+    {
+        status.Text = "";
+        fingerprint.Text = "";
+        fingerprint.Visibility = Visibility.Collapsed;
+    }
+
+    void Save()
+    {
+        var settings = enabled.IsChecked == true ? DeviceDirectorySettings.Parse(origin.Text, namespaceId.Text) : null;
+        if (enabled.IsChecked == true && settings is null) { SetStatus("Directory.InvalidSettings"); return; }
+        try { writeSettings(settings); }
+        catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException)
+        { SetStatus("Directory.SaveFailed"); return; }
+        saved?.Invoke(settings);
+        DialogResult = true;
+    }
+
+    async Task Lookup()
+    {
+        var settings = DeviceDirectorySettings.Parse(origin.Text, namespaceId.Text);
+        if (settings is null) { SetStatus("Directory.InvalidSettings"); return; }
+        string id = deviceId.Text.Trim();
+        if (!DeviceDirectoryProtocol.IsDeviceId(id)) { SetStatus("Directory.InvalidId"); return; }
+        using var cancellation = new CancellationTokenSource();
+        query = cancellation;
+        ResetLookup();
+        SetStatus("Directory.Searching");
+        UpdateControls();
+        try
+        {
+            var entry = await lookupDevice(settings, id, cancellation.Token);
+            if (cancellation.IsCancellationRequested) return;
+            SetStatus(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
+            if (entry is not null)
+            {
+                fingerprint.Text = entry.HostFingerprint;
+                fingerprint.Visibility = Visibility.Visible;
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or AuthenticationException or
+            CryptographicException or JsonException or FormatException or OperationCanceledException)
+        { if (!cancellation.IsCancellationRequested) SetStatus("Directory.Unavailable"); }
+        finally
+        {
+            query = null;
+            if (!cancellation.IsCancellationRequested) UpdateControls();
+        }
+    }
+
+    static async Task<DeviceDirectoryEntry?> LookupOnServer(DeviceDirectorySettings settings, string id, CancellationToken cancellation)
+    {
+        using var client = new DeviceDirectoryClient(settings.Origin, settings.ServerId);
+        return await client.Lookup(id, cancellation);
+    }
+}

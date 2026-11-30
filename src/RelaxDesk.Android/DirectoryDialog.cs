@@ -1,0 +1,116 @@
+using System.IO;
+using System.Net.Http;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Android.App;
+using Android.Content;
+using Android.Text;
+using Android.Widget;
+using RelaxDesk.Core;
+
+namespace RelaxDesk.Mobile;
+
+public sealed partial class MainActivity
+{
+    const string DirectoryPrefs = "relaxdesk_device_directory_v1";
+    AlertDialog? directoryDialog;
+
+    void ShowDirectoryDialog()
+    {
+        if (directoryDialog is not null) return;
+        using var prefs = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
+        var current = DeviceDirectorySettings.Parse(prefs.GetString("origin", "") ?? "", prefs.GetString("server_id", "") ?? "");
+        var builder = AndroidTheme.CreateDialogBuilder(this);
+        var context = builder.Context!;
+        var palette = AndroidTheme.GetPalette(this);
+        var fields = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
+        fields.SetPadding(Dp(20), 0, Dp(20), Dp(12));
+        var enabled = new CheckBox(context) { Text = AndroidStrings.Get("Directory.UseServer"), Checked = current is not null };
+        enabled.SetTextColor(palette.PrimaryText);
+        fields.AddView(enabled);
+        var origin = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Origin"),
+            current?.Origin.AbsoluteUri ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
+        var serverId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.ServerId"), current?.ServerId.ToString("D") ?? "");
+        var deviceId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"), "", InputTypes.ClassNumber);
+        deviceId.SetFilters([new InputFilterLengthFilter(9)]);
+        var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
+        var feedback = new TextView(context);
+        feedback.SetTextColor(palette.PrimaryText);
+        feedback.SetTextIsSelectable(true);
+        fields.AddView(lookup);
+        fields.AddView(feedback);
+        var scroll = new ScrollView(context);
+        scroll.AddView(fields);
+        var dialog = builder.SetTitle(AndroidStrings.Get("Directory.Title"))!
+            .SetView(scroll)!.SetPositiveButton(AndroidStrings.Get("Directory.Save"), (_, _) => { })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!.Create()!;
+        directoryDialog = dialog;
+        CancellationTokenSource? search = null;
+        Button? save = null;
+
+        DeviceDirectorySettings? Read() => DeviceDirectorySettings.Parse(origin.Text ?? "", serverId.Text ?? "");
+        void Refresh()
+        {
+            bool idle = search is null;
+            enabled.Enabled = idle;
+            origin.Enabled = serverId.Enabled = deviceId.Enabled = lookup.Enabled = idle && enabled.Checked;
+            if (save is not null) save.Enabled = idle;
+        }
+        void Notice(string key) => feedback.Text = AndroidStrings.Get(key);
+
+        enabled.CheckedChange += (_, _) => { feedback.Text = ""; Refresh(); };
+        origin.TextChanged += (_, _) => feedback.Text = "";
+        serverId.TextChanged += (_, _) => feedback.Text = "";
+        deviceId.TextChanged += (_, _) => feedback.Text = "";
+        lookup.Click += async (_, _) =>
+        {
+            var settings = Read();
+            if (settings is null) { Notice("Directory.InvalidSettings"); return; }
+            string id = deviceId.Text ?? "";
+            if (!DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
+            using var cancellation = new CancellationTokenSource();
+            search = cancellation;
+            Notice("Directory.Searching");
+            Refresh();
+            try
+            {
+                using var client = new DeviceDirectoryClient(settings.Origin, settings.ServerId);
+                var entry = await client.Lookup(id, cancellation.Token);
+                if (cancellation.IsCancellationRequested) return;
+                Notice(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
+                if (entry is not null) feedback.Text += "\n" + entry.HostFingerprint;
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or AuthenticationException or
+                CryptographicException or JsonException or FormatException or OperationCanceledException)
+            { if (!cancellation.IsCancellationRequested) Notice("Directory.Unavailable"); }
+            finally
+            {
+                search = null;
+                if (!cancellation.IsCancellationRequested) Refresh();
+            }
+        };
+        dialog.DismissEvent += (_, _) => { search?.Cancel(); directoryDialog = null; };
+        dialog.Show();
+        save = dialog.GetButton((int)DialogButtonType.Positive)!;
+        save.Click += (_, _) =>
+        {
+            var settings = enabled.Checked ? Read() : null;
+            if (enabled.Checked && settings is null) { Notice("Directory.InvalidSettings"); return; }
+            using var local = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
+            using var edit = local.Edit()!;
+            edit.PutString("origin", settings?.Origin.AbsoluteUri);
+            edit.PutString("server_id", settings?.ServerId.ToString("D"));
+            if (!edit.Commit()) { Notice("Directory.SaveFailed"); return; }
+            dialog.Dismiss();
+        };
+        Refresh();
+    }
+
+    protected override void OnDestroy()
+    {
+        directoryDialog?.Dismiss();
+        base.OnDestroy();
+    }
+}

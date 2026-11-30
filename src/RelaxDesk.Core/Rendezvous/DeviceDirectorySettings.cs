@@ -1,0 +1,12 @@
+namespace RelaxDesk.Core;
+
+public sealed record DeviceDirectorySettings(Uri Origin, Guid ServerId)
+{
+    public static DeviceDirectorySettings? Parse(string origin, string serverId)
+    {
+        if (!Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+            !Guid.TryParse(serverId.Trim(), out var id) || id == Guid.Empty) return null;
+        return new(uri, id);
+    }
+}

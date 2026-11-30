@@ -29,6 +29,13 @@ internal static class DeviceDirectoryChecks
             if (!condition) throw new InvalidOperationException(contract);
             checks++;
         }
+        string validNamespace = Guid.NewGuid().ToString("D");
+        Check(DeviceDirectorySettings.Parse(" https://directory.example:8443 ", validNamespace)?.Origin.Port == 8443 &&
+            DeviceDirectorySettings.Parse("http://directory.example", validNamespace) is null &&
+            DeviceDirectorySettings.Parse("https://directory.example/path", validNamespace) is null &&
+            DeviceDirectorySettings.Parse("https://user@directory.example", validNamespace) is null &&
+            DeviceDirectorySettings.Parse("https://directory.example", Guid.Empty.ToString()) is null,
+            "Directory settings accept only an HTTPS origin and a valid server namespace");
 
         using var hostKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -157,6 +164,29 @@ internal static class DeviceDirectoryChecks
             Check(await directory.Lookup(otherId, ct) is null, "Restart clears in-memory leases");
             Check((await directory.Register(otherKey, fingerprint, ct))?.DeviceId == otherId, "Restart preserves namespace and ID");
             Check(await directory.Register(hostKey, fingerprint, ct) is null, "Restart preserves revocation");
+            using var presenceStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            List<DeviceDirectoryPresenceState> presence = [];
+            int delayCount = 0;
+            await DeviceDirectoryPresence.Run(directory,
+                () => ECDsa.Create(otherKey.ExportParameters(includePrivateParameters: true)), updatedFingerprint,
+                presence.Add, async (interval, token) =>
+                {
+                    Check(interval == TimeSpan.FromSeconds(30), "Online heartbeat runs every 30 seconds");
+                    switch (++delayCount)
+                    {
+                        case 1: time.Advance(interval); break;
+                        case 2:
+                            Check((await directory.Lookup(otherId, token))?.HostFingerprint == updatedFingerprint,
+                                "A heartbeat preserves the active registration");
+                            time.Advance(DeviceDirectory.LeaseLifetime);
+                            break;
+                        default: presenceStop.Cancel(); break;
+                    }
+                }, presenceStop.Token);
+            Check(presence.SequenceEqual(Enumerable.Repeat(new DeviceDirectoryPresenceState(otherId, true), 3)),
+                "Host automatically registers, heartbeats and re-registers after expiry using a stable ID");
+            time.Advance(DeviceDirectory.LeaseLifetime);
+            Check(await directory.Lookup(otherId, ct) is null, "Stopping publication allows the lease to expire");
             await restarted.StopAsync(ct);
         }
 

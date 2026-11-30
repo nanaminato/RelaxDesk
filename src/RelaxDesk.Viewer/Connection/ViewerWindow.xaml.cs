@@ -20,6 +20,11 @@ public sealed partial class ViewerWindow
     void ConfigureInterface()
     {
         InitializeComponent();
+        openDirectory.Click += (_, _) =>
+        {
+            var preferences = new DirectoryPreferences(host: false);
+            new DeviceDirectoryWindow(this, preferences.Write, preferences.Read(), viewer: true).ShowDialog();
+        };
         optionsButton.Click += (_, _) => SetOptionsExpanded(!optionsExpanded);
         cancelConnection.Click += (_, _) =>
         {

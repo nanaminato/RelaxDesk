@@ -29,6 +29,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="52" />
                     <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Viewbox Width="40" Height="40" VerticalAlignment="Center" HorizontalAlignment="Left">
                     <Grid Width="64" Height="64">
@@ -54,6 +55,8 @@
                                ToolTip="{x:Static core:BuildIdentity.Display}" />
                     <TextBlock Text="{ui:Loc Viewer.WindowTitle}" FontSize="11" Foreground="#64748B" Margin="0,1,0,0" />
                 </StackPanel>
+                <Button x:Name="openDirectory" Grid.Column="2" VerticalAlignment="Center"
+                        Content="{ui:Loc Directory.ViewerEntry}" />
             </Grid>
         </Border>
         <StackPanel x:Name="connectionFooter" DockPanel.Dock="Bottom">

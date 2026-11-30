@@ -23,7 +23,7 @@ namespace RelaxDesk.Mobile;
     Exported = true,
     Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.UiMode)]
-public sealed class MainActivity : Activity
+public sealed partial class MainActivity : Activity
 {
     View root = null!;
     LinearLayout appBar = null!;
@@ -157,7 +157,8 @@ public sealed class MainActivity : Activity
         [
             AndroidStrings.Get("select_language"),
             AndroidStrings.Get("select_theme"),
-            AndroidStrings.Get("diag_title")
+            AndroidStrings.Get("diag_title"),
+            AndroidStrings.Get("Directory.ViewerEntry")
         ];
         AndroidTheme.CreateDialogBuilder(this)
             .SetItems(items, (_, e) =>
@@ -165,6 +166,7 @@ public sealed class MainActivity : Activity
                 if (e.Which == 0) ShowLanguageDialog();
                 else if (e.Which == 1) ShowThemeDialog();
                 else if (e.Which == 2) ShowDiagnosticsMenu();
+                else if (e.Which == 3) ShowDirectoryDialog();
             })!
             .Show();
     }

@@ -127,6 +127,11 @@
                                 <TextBlock x:Name="state" TextWrapping="Wrap" Style="{StaticResource SectionTitle}" FontSize="20" Margin="0" Text="{ui:Loc Host.StateNotSharing}" />
                             </DockPanel>
                             <TextBlock x:Name="detail" Text="{ui:Loc Host.DetailChooseAddress}" Style="{StaticResource Overview}" Margin="20,6,0,0" />
+                            <DockPanel Margin="20,8,0,0">
+                                <Button x:Name="copyDirectoryId" DockPanel.Dock="Right" Visibility="Collapsed"
+                                        Content="{ui:Loc Directory.CopyId}" Margin="8,0,0,0" />
+                                <TextBlock x:Name="directoryStatus" VerticalAlignment="Center" Style="{StaticResource Overview}" />
+                            </DockPanel>
 
                             <Border Style="{StaticResource SubPanel}" Margin="0,16,0,0">
                                 <DockPanel>
@@ -183,6 +188,13 @@
 
                 <!-- Settings Content -->
                 <StackPanel x:Name="SettingsContent" Visibility="Collapsed">
+                    <Border Style="{StaticResource HostCard}">
+                        <DockPanel>
+                            <Button x:Name="openDirectorySettings" DockPanel.Dock="Right" Content="{ui:Loc Common.OpenSettings}"
+                                    AutomationProperties.Name="{ui:Loc Directory.Title}" VerticalAlignment="Center" MinWidth="104" />
+                            <TextBlock Text="{ui:Loc Directory.Title}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
                     <Border Style="{StaticResource HostCard}">
                         <DockPanel>
                             <ComboBox x:Name="languageSelector" DockPanel.Dock="Right" MinWidth="170" VerticalAlignment="Center" Padding="8,6"

@@ -68,6 +68,7 @@ internal sealed partial class HostWindow:Window
         ConfigureSettingsWindow(openDevices, "Host.TrustedDevices", trustedDeviceSettings);
         ConfigureSettingsWindow(openLogs, "Host.DiagnosticsAndLogs", CreateDiagnosticsPanel());
         ConfigureLanguageSelector();
+        ConfigureDirectoryPresence();
 
         connectionNavigation.Click += (_, _) => ShowPage(false);
         settingsNavigation.Click += (_, _) => ShowPage(true);
@@ -317,6 +318,7 @@ internal sealed partial class HostWindow:Window
     }
     internal async Task StopSharing()
     {
+        DirectoryListening(null);
         if (stoppingSharing) return;
         stoppingSharing = true;
         sharingRequested = false;
@@ -343,6 +345,7 @@ internal sealed partial class HostWindow:Window
                 break;
             case "listening":
                 if (Host.ListeningEndpoint is null) break;
+                if (sharingRequested && !stoppingSharing) DirectoryListening(change.ServerFingerprint);
                 CloseRequest();displayedSessionId=null;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text408");detail.Text=ListeningDetail;if(change.ServerFingerprint is {} serverPin)loginFingerprint.Text=serverPin;UpdateLockedAccessControls();break;
             case "desktop-unavailable":
                 if (change.DesktopReason == "host-input-token-denied") hostTokenDenied = true;
@@ -458,7 +461,7 @@ internal sealed partial class HostWindow:Window
                 }
                 catch(JsonException){}break;
             case "session-ended":CloseRequest();displayedSessionId=null;activeInput=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
-            case "ended":case "stopped":displayedSessionId=null;activeInput=false;desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);
+            case "ended":case "stopped":DirectoryListening(null);displayedSessionId=null;activeInput=false;desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);
                 LocalizedText.Bind(detail,"Text","Host.ListenerClosed");
                 if(kind=="ended"&&change.ExitCode==WorkerRestartBudget.DllInitializationFailed)
                     LocalizedText.Bind(detail,"Text","Host.DllInitializationFailed");

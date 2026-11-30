@@ -22,6 +22,7 @@ public sealed class App:Application
         }
         var app=new App();
         if(args is ["--secure-desktop-probe",var secureOutput])SecureDesktopVerification.Run(app,secureOutput);
+        else if (args is ["--directory-ui-contracts"]) RelaxDesk.SharedUI.DeviceDirectoryWindow.Verify(app, new HostWindow(), "openDirectorySettings", viewer: false);
         else if(args is ["--physical-taskbar-input-probe",var taskbarOutput])TaskbarInputVerification.Run(app,taskbarOutput);
         else if(args is ["--physical-input-elevated-target",var elevatedState])PhysicalInputSwitchVerification.RunElevatedTarget(app,elevatedState);
         else if(args is ["--physical-input-elevated-probe",var targetState,var elevatedOutput])PhysicalInputSwitchVerification.RunElevated(app,targetState,elevatedOutput);

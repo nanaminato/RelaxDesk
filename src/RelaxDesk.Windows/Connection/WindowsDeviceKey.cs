@@ -7,29 +7,33 @@ public static class WindowsDeviceKey
     // Keep the existing CNG key so previously enrolled fingerprints stay stable.
     const string Name = "RelaxDesk.WorkIdentity.v1";
 
-    public static ECDsa Open()
+    public static ECDsa Open() => Open(Name);
+
+    public static ECDsa OpenDirectoryHost() => Open("RelaxDesk.DirectoryHostIdentity.v1");
+
+    static ECDsa Open(string name)
     {
         var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
-        using var key = GetKey(provider);
+        using var key = GetKey(name, provider);
         return new ECDsaCng(key);
     }
 
-    static CngKey GetKey(CngProvider provider)
+    static CngKey GetKey(string name, CngProvider provider)
     {
-        if (CngKey.Exists(Name, provider)) return CngKey.Open(Name, provider);
+        if (CngKey.Exists(name, provider)) return CngKey.Open(name, provider);
         try
         {
-            return CngKey.Create(CngAlgorithm.ECDsaP256, Name, new CngKeyCreationParameters
+            return CngKey.Create(CngAlgorithm.ECDsaP256, name, new CngKeyCreationParameters
             {
                 Provider = provider,
                 KeyUsage = CngKeyUsages.Signing,
                 ExportPolicy = CngExportPolicies.None
             });
         }
-        catch (CryptographicException) when (CngKey.Exists(Name, provider))
+        catch (CryptographicException) when (CngKey.Exists(name, provider))
         {
             // Another Viewer instance can create the same user key first.
-            return CngKey.Open(Name, provider);
+            return CngKey.Open(name, provider);
         }
     }
 }

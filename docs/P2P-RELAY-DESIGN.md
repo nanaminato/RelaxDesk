@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A 已接入共享客户端的可靠流抽象。阶段 B 已实现自建 HTTPS 设备目录及共享客户端的注册、心跳、查询和撤销。应用设置与在线状态 UI、WebSocket 信令、透明中转和 ICE 待接入。
+状态：阶段 A 已接入共享客户端的可靠流抽象。阶段 B 已接入自建 HTTPS 设备目录、Host 自动注册与心跳、Windows 和 Android Viewer 按 ID 查询。WebSocket 信令、透明中转、ICE 和实机验收待后续完成。
 
 ### 阶段 A 实现与验证
 
@@ -21,11 +21,15 @@ dotnet run --project src/RelaxDesk.Rendezvous -- --urls 'https://0.0.0.0:8443'
 
 先创建数据库所在的目录。用 `GET /v1/directory` 获取服务器 UUID，并通过可信配置与 HTTPS 地址一起提供给客户端。一个数据库同时由一个进程打开，数据库重建会生成新命名空间。
 
-注册、心跳和撤销分别通过 `POST /v1/directory/challenge` 和 `POST /v1/directory/proof` 完成。P-256 私钥签名绑定服务器 UUID、一次性随机数、操作、公钥及注册时的 Host TLS SHA-256 指纹。挑战 30 秒过期，在线租约 90 秒过期。接入 Host 后可每 30 秒发送一次心跳。进程重启或租约过期后，使用同一私钥重新注册可恢复相同 ID。永久撤销保留旧 ID 和公钥占位，该密钥无法再次注册。
+注册、心跳和撤销分别通过 `POST /v1/directory/challenge` 和 `POST /v1/directory/proof` 完成。P-256 私钥签名绑定服务器 UUID、一次性随机数、操作、公钥及注册时的 Host TLS SHA-256 指纹。挑战 30 秒过期，在线租约 90 秒过期。进程重启或租约过期后，使用同一私钥重新注册可恢复相同 ID。永久撤销保留旧 ID 和公钥占位，该密钥无法再次注册。
 
 `DeviceDirectoryClient` 提供上述操作及 `Lookup`。查询使用 `POST /v1/directory/lookup`，返回所属服务器和在线设备绑定。未知、离线和已撤销 ID 的结果相同。所有接口要求 HTTPS，带请求大小、连接数和请求速率上限。服务端仅保存设备公钥、Host 指纹、ID 和撤销状态，客户端负责保管本地私钥。目录指纹是持有设备密钥者提交的声明，Viewer 后续接入时仍需执行独立的 Host 指纹核对和首次本机批准。
 
-`dotnet run --project src/RelaxDesk.Tests -- --device-directory` 启动回环 HTTPS 服务，使用临时 SQLite 库和可控时钟，覆盖非受信任 HTTPS 证书、伪造、挑战重放与过期、在线超时、撤销、重启及随机 ID 碰撞。目录目前可通过服务 API 和共享客户端使用，现有 Viewer 的 IP／域名直连流程无需配置目录。HostShell/Viewer 设置、Host 私钥存储和定时心跳接入、可用于建立远控会话的路由，以及实机验收待后续完成。
+1. Host 在「设置 → 设备目录」中启用自建服务，填入 HTTPS 地址和 UUID。开始共享后，HostShell 使用独立的当前用户 Windows CNG 非导出密钥注册该 Host 的 TLS 指纹，并每 30 秒续期。共享页显示在线状态，可复制设备 ID。
+2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，可查看在线状态和 Host 指纹。设置可单独保存或关闭。要开始远控，仍使用现有 IP／域名入口并按原流程核对指纹和批准。阶段 C 将接入通过 ID 建立会话的路由。
+3. 停止共享或关闭目录设置会停止心跳，服务端现有在线记录在租约到期后消失。目录不可用时，本地共享及直连继续运行。关闭自建目录设置会恢复仅直连。
+
+`dotnet run --project src/RelaxDesk.Tests -- --device-directory` 启动回环 HTTPS 服务，使用临时 SQLite 库和可控时钟，覆盖伪造、重放、过期、撤销、ID 冲突、自动注册、心跳和恢复。HostShell 与 Viewer 的 `--directory-ui-contracts` 校验 Windows 界面入口、设置验证和查询展示。实机 Windows／Android 和跨网络验收留到后续。
 
 ## 1. 产品目标与边界
 无需账号即可使用设备 ID 连接；保留 IP/域名、LAN、Tailscale/frp 兼容及完全离线模式。官方协调服务与自建服务可选，初期不要求商业账号体系。P2P 不设人为画质/帧率付费限制；中转可配置资源配额，不承诺无限免费流量。以低延迟、真实画面和低端平板稳定 1080p30 为验收目标而非现有能力承诺，不做插帧。保持现有 Windows 会话、UAC、授权边界，不把网络可达等同于桌面可控。
