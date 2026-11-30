@@ -111,7 +111,19 @@ public sealed partial class ViewerWindow
                 }
                 if(mode is not ("deflate" or "automatic"))
                 {
-                    foreach(int bitrate in new[]{40,100,8}){Click(1,$"{bitrate} Mbit/s");await Until(()=>window.videoSettingsSession?.Current.Generation==generation+1&&window.videoSettingsSession.Ready);generation++;if(window.videoSettingsSession!.Current.Bitrate!=bitrate*1_000_000)throw new IOException("Bitrate target not acknowledged");}
+                    foreach (int bitrate in new[] { 500_000, 1_000_000, 40_000_000, 100_000_000, 8_000_000 })
+                    {
+                        if (!window.videoBitrate.Items.OfType<ComboBoxItem>().Any(item => Equals(item.Tag, bitrate)))
+                            throw new IOException("Bitrate preset missing from the pre-connection menu");
+                        var choice = ((MenuItem)toolbar.VideoSettingsAction.Items[1]).Items.OfType<MenuItem>()
+                            .Single(item => Equals(item.Tag, bitrate));
+                        choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        await Until(() => window.videoSettingsSession?.Current.Generation == generation + 1 && window.videoSettingsSession.Ready);
+                        generation++;
+                        if (window.videoSettingsSession!.Current.Bitrate != bitrate ||
+                            window.preferences.Bitrate != bitrate || !Equals(window.videoBitrate.SelectedValue, bitrate))
+                            throw new IOException("Bitrate target not acknowledged and synchronized to preferences");
+                    }
                 }
                 else if(mode=="deflate"){window.ChangeVideoSettings(30,2_000_000);if(window.videoSettingsSession!.Pending)throw new IOException("Deflate accepted irrelevant bitrate action");}
                 if(window.smokeFrames<generation)throw new IOException("Settings stalled media");window.StopConnection();await running;

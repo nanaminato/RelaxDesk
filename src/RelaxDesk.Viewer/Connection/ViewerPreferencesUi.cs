@@ -54,8 +54,8 @@ public sealed partial class ViewerWindow
     {
         foreach (int fps in new[] { 15, 30, 60, 120, 144 })
             videoFrameRate.Items.Add(new ComboBoxItem { Content = $"{fps} FPS",Tag = fps });
-        foreach (int rate in new[] { 2, 8, 20, 40, 60, 100 })
-            videoBitrate.Items.Add(new ComboBoxItem { Content = $"{rate} Mbit/s",Tag = rate * 1_000_000 });
+        foreach (int rate in VideoBitrateChoices.BitsPerSecond)
+            videoBitrate.Items.Add(new ComboBoxItem { Content = VideoBitrateChoices.Label(rate), Tag = rate });
     }
     void ApplyVideoPreferenceValues()
     {
@@ -69,7 +69,7 @@ public sealed partial class ViewerWindow
                 combo.SelectedValue = value;
             }
             Select(videoFrameRate, preferences.FramesPerSecond, $"{preferences.FramesPerSecond} FPS");
-            Select(videoBitrate, preferences.Bitrate, $"{preferences.Bitrate / 1_000_000d:g} Mbit/s");
+            Select(videoBitrate, preferences.Bitrate, VideoBitrateChoices.Label(preferences.Bitrate));
             autoConnectionQuality.IsChecked = preferences.AutomaticVideoQuality;
         }
         finally { loadingPreferences = previousLoading; }
