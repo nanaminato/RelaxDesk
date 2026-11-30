@@ -60,6 +60,8 @@ public sealed class SessionClient : IDisposable
     public Func<IPEndPoint, X509Certificate2, IQuicDatagrams>? ConnectQuic { get; init; }
     public Func<IIceVideoPath?>? OpenIceVideo { get; init; }
     public bool UsesIceVideo => Volatile.Read(ref iceVideo) is not null && Video?.TransportName == "UDP";
+    public bool UsesDirectTcpVideo { get; private set; }
+    public bool RequestDirectTcp { get; init; } = true;
     string? videoFallback;
     public string? VideoFallback
     {
@@ -292,6 +294,7 @@ public sealed class SessionClient : IDisposable
             }
         }
         bool requestIce = initialIce is not null;
+        bool requestDirectTcp = RequestDirectTcp && ActiveTransport is DeviceRelayTransport && Network == NetworkMode.Auto && !reconnectOnly;
         var requestedNetwork = ConnectQuic is not null && (directPeerAddress is not null || requestIce) && Network != NetworkMode.Tcp
             ? Network : (NetworkMode?)null;
         if (Network == NetworkMode.Udp && requestedNetwork is null)
@@ -323,7 +326,7 @@ public sealed class SessionClient : IDisposable
                 Capabilities: H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
                 DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoScaling:RequestVideoScaling ? true : null,
-                Network:requestedNetwork, IceVideo:requestIce ? true : null,
+                Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
@@ -482,6 +485,26 @@ public sealed class SessionClient : IDisposable
         clipboardHost = host;
         clipboardPort = port;
 
+        if (approval.DirectTcp is not null && (approval.DirectTcp != true || !requestDirectTcp))
+            throw new AuthenticationException("Unexpected direct TCP capability");
+        using var directTcpStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var directTcp = approval.DirectTcp == true
+            ? ProbeDirectTcp(await DirectTcpCandidates.Receive(Control, ct)) : Task.FromResult<SslStream?>(null);
+
+        async Task<SslStream?> ProbeDirectTcp(System.Net.IPEndPoint[] endpoints)
+        {
+            SslStream? stream;
+            try { stream = await DirectTcpCandidates.Probe(endpoints, expected, directTcpStop.Token); }
+            catch (OperationCanceledException) when (directTcpStop.IsCancellationRequested) { return null; }
+            if (stream is null) return null;
+            lock (ownedStreams)
+            {
+                if (disposed) { stream.Dispose(); return null; }
+                ownedStreams.Add(stream);
+            }
+            return stream;
+        }
+
         bool tryQuicFile = false, tryQuicAttachments = false, tryQuicControl = false;
         if (approval.QuicPort != 0)
         {
@@ -533,7 +556,10 @@ public sealed class SessionClient : IDisposable
         if (quic is null || Network == NetworkMode.Auto)
         {
             bool standby = quic is not null;
-            Media = await Open(SessionStreamKind.Video, "media");
+            var directMedia = await directTcp;
+            if (standby) directMedia?.Dispose();
+            UsesDirectTcpVideo = !standby && directMedia is not null;
+            Media = (standby ? null : directMedia) ?? await Open(SessionStreamKind.Video, "media");
             await Wire.Write(Media, new Packet("media-v2", Text: approval.Text), ct);
             if ((await Wire.Read(Media, ct)).Kind != "media-approved-v2") throw new AuthenticationException("Media channel rejected");
             var tcpVideo = new TcpTlsVideoChannel(Media, DisplayVersion != 0, VideoVersion != 0);

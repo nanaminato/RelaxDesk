@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using RelaxDesk.Core;
 
 static class LoopbackRelayChecks
@@ -37,6 +39,49 @@ static class LoopbackRelayChecks
         var resolved = await DirectTcpSessionTransport.Instance.OpenAsync("localhost", echoPort, SessionStreamKind.Control, echoStop.Token);
         using (resolved.Stream)
             Check(resolved.DirectPeerAddress?.Equals(IPAddress.Loopback) == true, "Direct transport lost the selected peer address");
+
+        using (var correct = new TcpListener(IPAddress.Loopback, 0))
+        using (var impostor = new TcpListener(IPAddress.Loopback, 0))
+        using (var directDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+        using (var certificate = SessionCertificate.Create())
+        using (var wrongCertificate = SessionCertificate.Create())
+        {
+            correct.Start();
+            impostor.Start();
+            using var offer = new MemoryStream();
+            await DirectTcpCandidates.Send(offer, (IPEndPoint)correct.LocalEndpoint, false, directDeadline.Token);
+            offer.Position = 0;
+            var configured = await DirectTcpCandidates.Receive(offer, directDeadline.Token);
+            Check(configured.SequenceEqual([(IPEndPoint)correct.LocalEndpoint]), "Direct TCP candidate did not round-trip");
+
+            string pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+            Task wrong = Serve(impostor, wrongCertificate, 17);
+            using (var rejected = await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint], pin, directDeadline.Token))
+                Check(rejected is null, "Unpinned direct candidate prevented Relay fallback");
+            await wrong;
+
+            wrong = Serve(impostor, wrongCertificate, 17);
+            Task right = Serve(correct, certificate, 42);
+            using (var pinned = await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint, .. configured], pin, directDeadline.Token))
+            {
+                byte[] marker = new byte[1];
+                if (pinned is not null) await pinned.ReadExactlyAsync(marker, directDeadline.Token);
+                Check(marker[0] == 42, "Direct candidate race selected a server without the approved Host certificate");
+            }
+            await Task.WhenAll(wrong, right);
+
+            async Task Serve(TcpListener listener, System.Security.Cryptography.X509Certificates.X509Certificate2 tlsCertificate, byte marker)
+            {
+                using var peer = await listener.AcceptTcpClientAsync(directDeadline.Token);
+                using var tls = new SslStream(peer.GetStream());
+                try
+                {
+                    await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = tlsCertificate }, directDeadline.Token);
+                    await tls.WriteAsync(new byte[] { marker }, directDeadline.Token);
+                }
+                catch (Exception error) when (marker == 17 && error is IOException or System.Security.Authentication.AuthenticationException) { }
+            }
+        }
 
         await using var relay = LoopbackTcpRelay.Start(echoPort);
         Check(relay.IsListening && relay.ListenPort is > 0 and <= 65535, "relay did not bind a loopback port");

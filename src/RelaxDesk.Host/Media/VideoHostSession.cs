@@ -102,20 +102,32 @@ internal static class VideoHostSession
         using var dataSlot = dataTicket is null ? null : attachments?.Register("data-v2", dataTicket);
         using var clipboardSlot = clipboardTicket is null ? null : attachments?.Register("clipboard-v2", clipboardTicket);
         using var audioSlot = audioTicket is null ? null : attachments?.Register("audio-v2", audioTicket);
+        var listening = (IPEndPoint)listener.LocalEndpoint;
+        bool offerDirectTcp = hello.DirectTcp == true && !lockedConsole && (synthetic || !IPAddress.IsLoopback(listening.Address));
 
         async Task<IncomingConnection> Attach(AttachmentRouter.Slot? slot, int limit, CancellationToken ct)
         {
             if (slot is not null) return await slot.Read(ct);
-            var socket = await listener.AcceptTcpClientAsync(ct);
-            var stream = new SslStream(socket.GetStream(), false);
-            try
+            while (true)
             {
-                socket.NoDelay = true;
-                await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
-                    { ServerCertificate = certificate, EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, ct);
-                return new(socket, stream, await Wire.Read(stream, ct, limit));
+                var socket = await listener.AcceptTcpClientAsync(ct);
+                var stream = new SslStream(socket.GetStream(), false);
+                try
+                {
+                    socket.NoDelay = true;
+                    await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                        { ServerCertificate = certificate, EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, ct);
+                    return new(socket, stream, await Wire.Read(stream, ct, limit));
+                }
+                catch (Exception error) when (offerDirectTcp && !ct.IsCancellationRequested &&
+                    error is IOException or SocketException or AuthenticationException)
+                {
+                    // The sequential fixture listener can dequeue a losing probe before the selected attachment.
+                    stream.Dispose();
+                    socket.Dispose();
+                }
+                catch { stream.Dispose(); socket.Dispose(); throw; }
             }
-            catch { socket.Dispose(); stream.Dispose(); throw; }
         }
 
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
@@ -124,8 +136,10 @@ internal static class VideoHostSession
         string diagnosticSessionId = CursorDiagnostics.SessionId(ticket.Value);
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
+        if (offerDirectTcp)
+            await DirectTcpCandidates.Send(control, listening, listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode, attach.Token);
         int quicBudget = 0;
         bool tryQuicFile = false, tryQuicAttachments = false, tryQuicControl = false;
         if (offerQuic)

@@ -99,6 +99,8 @@ internal static class HostConnection
             throw new AuthenticationException("Invalid QUIC recovery capability");
         if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto || hello.QuicRecovery is not null))
             throw new AuthenticationException("Invalid ICE video capability");
+        if (hello.DirectTcp is not null && (hello.DirectTcp != true || hello.ReconnectOnly || hello.Network is NetworkMode.Tcp or NetworkMode.Udp))
+            throw new AuthenticationException("Invalid direct TCP capability");
         if (hello.QuicFile is not null && (hello.QuicFile != true ||
             hello.Network is not (NetworkMode.Auto or NetworkMode.Udp) || !requestedFeatures.Contains(SessionCapabilities.FileTransfer)))
             throw new AuthenticationException("Invalid QUIC file capability");

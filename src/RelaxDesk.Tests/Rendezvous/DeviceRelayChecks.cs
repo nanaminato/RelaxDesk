@@ -419,6 +419,7 @@ internal static class DeviceRelayChecks
 
             using var transport = new DeviceRelayTransport(route, handler(), sockets);
             using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
+                RequestDirectTcp = ice is not { ExpectUdp: false },
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
                 RequestVideoScaling = ice is null, RequestPointerSync = ice is null,
                 OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true, RequestQuicAttachments = ice?.RequestFile == true, RequestQuicControl = ice?.RequestControl == true,
@@ -432,9 +433,22 @@ internal static class DeviceRelayChecks
             var approval = await Event("approval-request");
             if (connecting.IsCompleted || !pinConfirmed) throw new IOException("Relay session skipped Host approval or fingerprint confirmation");
             await Send("APPROVE " + approval.GetProperty("sessionId").GetString());
-            await connecting;
+            try { await connecting; }
+            catch
+            {
+                using var report = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                try
+                {
+                    while (await process.StandardOutput.ReadLineAsync(report.Token) is { } line)
+                        if (line.StartsWith("udp_", StringComparison.Ordinal) || line.StartsWith("admission_", StringComparison.Ordinal) ||
+                            line.StartsWith("session_", StringComparison.Ordinal) || line.StartsWith("media_transport=", StringComparison.Ordinal))
+                            Console.Error.WriteLine(line);
+                }
+                catch (OperationCanceledException) when (report.IsCancellationRequested) { }
+                throw;
+            }
             var frame = await viewer.Video.Read(ct);
-            if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") ||
+            if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") || viewer.UsesDirectTcpVideo != (ice is null) ||
                 viewer.UsesIceVideo != (ice?.ExpectUdp == true) || ice is { ExpectUdp: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
                 viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All))
@@ -599,7 +613,7 @@ internal static class DeviceRelayChecks
                 while (state.Kind != "video-settings-state-v2");
                 if (state.VideoSettings != request with { Generation = scaledFrame.VideoGeneration })
                     throw new IOException("Resolution change did not acknowledge the scaled video generation");
-                Console.WriteLine("PASS Host scales the encoded frame and retains the display geometry over TCP Relay");
+                Console.WriteLine("PASS Host scales the encoded frame and retains display geometry over direct TCP video with Relay control");
             }
             await StopBridge();
             viewer.Dispose();
