@@ -7,6 +7,13 @@ internal static class VideoSettingsChecks
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}
         void Reject(Action action){bool failed=false;try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or ArgumentOutOfRangeException){failed=true;}Check(failed);}
         var initial=VideoSettingsProtocol.Default;
+        Check(VideoSettingsProtocol.EncodedSize(3840,2160,1080)==(1920,1080));
+        Check(VideoSettingsProtocol.EncodedSize(2160,3840,720)==(720,1280));
+        Check(VideoSettingsProtocol.EncodedSize(3440,1440,1080)==(1920,802));
+        Check(VideoSettingsProtocol.EncodedSize(1280,720,2160)==(1280,720));
+        Reject(()=>VideoSettingsProtocol.Validate(initial with { MaximumHeight = 900 }));
+        var scaled = new Packet("video-settings-v2", 1, VideoVersion: 1, VideoSettings: initial with { MaximumHeight = 1080 });
+        Check(!VideoSettingsProtocol.ValidCommand(scaled) && VideoSettingsProtocol.ValidCommand(scaled, allowScaling: true));
         foreach(int fps in new[]{0,4,145,int.MaxValue})Reject(()=>VideoSettingsProtocol.Validate(initial with{FramesPerSecond=fps}));
         foreach(int bitrate in new[]{0,99999,100000001,int.MaxValue})Reject(()=>VideoSettingsProtocol.Validate(initial with{Bitrate=bitrate}));
         foreach(int gen in new[]{0,-1,1000001})Reject(()=>VideoSettingsProtocol.Validate(initial with{Generation=gen}));
