@@ -73,19 +73,22 @@ internal static class MobileQuicLoopback
                 !AvcAccessUnit.TryGetCodecSpecificData(assembled.Data, out _, out _))
                 throw new IOException("Reassembled AVC keyframe was rejected by the Android decoder gate");
             var resumeFrame = frame with { Sequence = frame.Sequence + 1 };
+            using var pending = await client.OpenReliableStream(ct);
             var receivingStandby = fallback.Read(ct);
+            await server.StandardInput.WriteLineAsync("CUT".AsMemory(), ct);
+            await server.StandardInput.FlushAsync(ct);
+            if (await Wire.Read(sender, ct) != new Packet("media-fallback-v2"))
+                throw new IOException("Lost mobile QUIC path did not request TCP fallback");
             await new TcpTlsVideoChannel(sender, true, true).Write(resumeFrame, ct);
             var recovered = await receivingStandby;
-            if (fallback.TransportName != "TCP/TLS" || fallback.TransportRevision != 1 || fallbackReason is null ||
+            if (fallback.TransportName != "TCP/TLS" || fallback.TransportRevision != 1 || fallbackReason != "udp-interrupted" ||
                 !recovered.KeyFrame || recovered.Sequence != resumeFrame.Sequence || !recovered.Data.SequenceEqual(frame.Data))
                 throw new IOException("Mobile video did not switch to the pinned TCP keyframe");
             Console.WriteLine("PASS mobile QUIC video switches to a pinned TCP keyframe and advances its transport revision");
-            using var pending = await client.OpenReliableStream(ct);
-            client.Dispose();
             try
             {
                 await pending.ReadAtLeastAsync(reply, 1, false, ct);
-                throw new InvalidOperationException("Pending mobile stream survived endpoint shutdown");
+                throw new InvalidOperationException("Pending mobile stream survived peer shutdown");
             }
             catch (IOException) { }
             Console.WriteLine("PASS managed mobile QUIC AVC decoder admission, prioritized reliable stream, EOF and endpoint shutdown");

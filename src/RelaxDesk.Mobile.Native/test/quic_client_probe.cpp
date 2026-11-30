@@ -132,8 +132,11 @@ int main(int argc, char** argv) {
     if (QUIC_FAILED(server.api->GetParam(server.listener, QUIC_PARAM_LISTENER_LOCAL_ADDRESS, &size, &address))) return 4;
     if (serve) {
         std::cout << QuicAddrGetPort(&address) << std::endl;
-        std::string stop;
-        std::getline(std::cin, stop);
+        std::string command;
+        if (std::getline(std::cin, command) && command == "CUT") {
+            server.api->RegistrationShutdown(server.registration, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 0);
+            std::getline(std::cin, command);
+        }
         return 0;
     }
     std::ifstream file(argv[3], std::ios::binary);
