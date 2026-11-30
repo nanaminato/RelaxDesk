@@ -24,7 +24,7 @@ def run(*args: str, timeout: int = 30) -> str:
 
 
 def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None,
-          api: int = 37, quic_host: str | None = None) -> None:
+          api: int = 37, quic_host: str | None = None, switch_network: bool = False) -> None:
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -133,7 +133,10 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             def host_event(kind: str) -> dict:
                 end = time.monotonic() + 45
                 while time.monotonic() < end:
-                    event = events.get(timeout=max(0.01, end - time.monotonic()))
+                    try:
+                        event = events.get(timeout=max(0.01, end - time.monotonic()))
+                    except queue.Empty:
+                        break
                     if event["type"] == kind:
                         return event
                 raise TimeoutError(f"Missing host event {kind}")
@@ -145,6 +148,21 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             def by_id(name: str) -> dict:
                 return wait_node(lambda n: (n.get("resource-id") or "").endswith("/" + name), name)
 
+            def wait_log(predicate, label: str) -> str:
+                end = time.monotonic() + 30
+                while time.monotonic() < end:
+                    logs = device("logcat", "-d", "-s", "RelaxDesk:I")
+                    if predicate(logs):
+                        return logs
+                    time.sleep(1)
+                raise TimeoutError(f"Missing Android milestone: {label}")
+
+            def default_network() -> str | None:
+                state = device("shell", "dumpsys", "connectivity")
+                match = re.search(r"Active default network: (\d+)", state)
+                return match[1] if match else None
+
+            wifi_disabled = False
             try:
                 pin = host_event("listening")["serverFingerprint"]
                 tap(by_id("btn_add_pc"))
@@ -166,17 +184,37 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 tap(by_id("btn_connect"))
                 wait_node(lambda n: pin in (n.get("text") or "").replace(":", "").upper(), "Host fingerprint")
                 tap(node(labels["cert_trust"]))
-                approve(host_event("approval-request"))
-                end = time.monotonic() + 25
-                while time.monotonic() < end:
-                    logs = device("logcat", "-d", "-s", "RelaxDesk:I")
-                    if "transport=UDP, control_transport=QUIC" in logs:
-                        print("PASS emulator App negotiated QUIC video and control", flush=True)
-                        return
-                    time.sleep(1)
-                raise TimeoutError("Android App did not report QUIC video and control")
+                initial = host_event("approval-request")
+                if initial.get("reconnectOnly") or not initial.get("deviceFingerprint"):
+                    raise RuntimeError("Initial App connection did not prove a device identity")
+                approve(initial)
+                wait_log(lambda log: "transport=UDP, control_transport=QUIC" in log and
+                         "first_frame_presented transport=UDP" in log, "QUIC session and first frame")
+                print("PASS emulator App negotiated QUIC video and control and presented the first frame", flush=True)
+                if switch_network:
+                    before = default_network()
+                    if before is None or 'Wifi is connected' not in device("shell", "cmd", "wifi", "status"):
+                        raise RuntimeError("The emulator must begin with Wi-Fi as its default route")
+                    device("shell", "svc", "wifi", "disable")
+                    wifi_disabled = True
+                    wait_log(lambda log: "reconnect_wait attempt=" in log, "system route loss starts recovery")
+                    current = default_network()
+                    if not current or current == before:
+                        raise RuntimeError("The emulator did not switch to another default network")
+                    # Emulator cellular traffic need not reach host loopback. Restore Wi-Fi
+                    # after observing the replacement system route and App recovery.
+                    device("shell", "svc", "wifi", "enable")
+                    wifi_disabled = False
+                    replacement = host_event("approval-request")
+                    if not replacement.get("reconnectOnly") or replacement.get("deviceFingerprint") != initial["deviceFingerprint"]:
+                        raise RuntimeError("The replacement session did not reuse the authenticated device identity")
+                    approve(replacement)
+                    wait_log(lambda log: log.count("first_frame_presented transport=") == 2, "replacement first frame")
+                    print("PASS emulator App changed default network and presented a new frame after reconnect-only authentication", flush=True)
             finally:
                 device("shell", "am", "force-stop", PACKAGE)
+                if wifi_disabled:
+                    device("shell", "svc", "wifi", "enable")
                 if process.poll() is None:
                     process.stdin.write("STOP\n")
                     process.stdin.flush()
@@ -316,5 +354,8 @@ if __name__ == "__main__":
     parser.add_argument("--api", type=int, choices=(36, 37), default=37)
     parser.add_argument("--fixture", nargs=2, metavar=("TEST_DLL", "SYNTHETIC_RDM2"))
     parser.add_argument("--quic-host", metavar="HOST_DLL")
+    parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
     args = parser.parse_args()
-    smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host)
+    if args.switch_network and not args.quic_host:
+        parser.error("--switch-network requires --quic-host")
+    smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network)

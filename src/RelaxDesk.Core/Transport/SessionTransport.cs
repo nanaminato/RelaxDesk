@@ -29,16 +29,24 @@ public interface ISessionTransport
 internal sealed class DirectTcpSessionTransport : ISessionTransport
 {
     internal static readonly DirectTcpSessionTransport Instance = new();
+    static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
 
     public async ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
     {
         var client = new TcpClient { NoDelay = true };
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(ConnectTimeout);
         try
         {
-            await client.ConnectAsync(host, port, cancellation);
+            await client.ConnectAsync(host, port, deadline.Token);
             var address = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
             if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
             return new(client.GetStream(), address);
+        }
+        catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
+        {
+            client.Dispose();
+            throw new IOException("Direct TCP connection timed out", error);
         }
         catch
         {

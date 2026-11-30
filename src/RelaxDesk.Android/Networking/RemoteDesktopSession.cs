@@ -239,7 +239,12 @@ internal sealed class RemoteDesktopSession : IDisposable
                 videoSettings.Presented(frame);
                 displaySession.Presented(frame.DisplayGeneration);
                 Volatile.Write(ref activeDisplayGeneration, displaySession.InputGeneration);
-                if (Interlocked.Exchange(ref presented, 1) == 0) FirstFramePresented?.Invoke();
+                if (Interlocked.Exchange(ref presented, 1) == 0)
+                {
+                    if (DiagnosticLogPreference.Enabled)
+                        global::Android.Util.Log.Info("RelaxDesk", $"first_frame_presented transport={client.Video.TransportName}");
+                    FirstFramePresented?.Invoke();
+                }
             });
             decoder.SetSurface(currentSurface);
         }

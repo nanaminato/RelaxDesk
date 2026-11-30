@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件、剪贴板和音频已接入 QUIC 可靠流。Windows 和 Android 已接入审批后的 QUIC 控制流和 TCP 重连。Android 原生运行和跨 NAT 验收待完成。
+状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件、剪贴板和音频已接入 QUIC 可靠流。Windows 和 Android 已接入审批后的 QUIC 控制流和 TCP 重连。Android x86_64 模拟器已验证原生 QUIC、出画及默认网络切换后的重连。双机、ARM64 实机和跨 NAT 验收待完成。
 
 ### 阶段 A 实现与验证
 
@@ -77,13 +77,19 @@ dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true --
 
 Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时清空旧传输的排队画面，提交解码前检查恢复代次，并等待可重新初始化解码器的关键帧。 Android 原生库 ABI 2 可在同一 QUIC 连接上建立音频可靠流，沿用内层 TLS 和音频附件票据。可靠流建立失败时音频使用 TCP/TLS，设备 ID 中转时走 Relay。ABI 1 仍可承载 QUIC 视频。
 
-Android 默认网络被替换或失去时，仅对已出画且持有验证指纹的会话执行有上限的重连。旧网络迟到的丢失通知和同一次尝试中的重复通知不会发起额外重连。设备 ID 会话在这次恢复中优先走 TCP Relay，继续使用原设备证明和 Host 指纹。Host 明确结束或撤销会话时退出，窗口不会因切网重新请求授权。
+Android 默认网络被替换或失去时，仅对已出画且持有验证指纹的会话执行有上限的重连。旧网络迟到的丢失通知和同一次尝试中的重复通知不会发起额外重连。设备 ID 会话在这次恢复中优先走 TCP Relay，继续使用原设备证明和 Host 指纹。Host 明确结束或撤销会话时退出，窗口不会因切网重新请求授权。单次直连 TCP 拨号最多等待 8 秒，超时可在恢复窗口内重试。
 
-在 Linux x64 构建机上安装 Android NDK、CMake、Ninja、Perl 和 Make，设置 `ANDROID_NDK_HOME` 后运行。脚本将固定版本的 MsQuic 和 libjuice 及其许可证准备到 APK 的可选目录。已用官方 NDK r30 生成 AArch64 原生库。可移植适配器已用 Linux MsQuic 验证同 ALPN 的数据报、可靠流读写和 EOF，以及证书替换拒绝，Android 上的原生运行仍待验收。 Linux 上另可运行 `RelaxDesk.Android.Tests --mobile-quic-loopback <原生探针路径> <PEM 证书> <PEM 私钥> <probe.rdm2>`。将由同一源码编译的 `librelaxdesk_quic_client.so` 和 MsQuic 依赖放入动态库搜索路径，该测试会通过移动版 C# 绑定检查真实数据报、视频关键帧分片与重组、Android 解码准入、优先级可靠流和关闭行为。使用 `scripts/generate-android-probe.sh` 生成 AVC 探针文件。 同一探针可用于 `dotnet run --project src/RelaxDesk.Android.Tests -c Release -- src/RelaxDesk.Android/Assets/probe.rdm2 --idle`，覆盖固定证书的 TCP 会话、控制和视频关闭顺序、首帧取消，以及空闲控制心跳。
+在 Linux x64 构建机上安装 Android NDK、CMake、Ninja、Perl 和 Make，设置 `ANDROID_NDK_HOME` 后运行。脚本将固定版本的 MsQuic 和 libjuice 及其许可证准备到 APK 的可选目录。已用官方 NDK r30 生成 AArch64 原生库。可移植适配器已用 Linux MsQuic 验证同 ALPN 的数据报、可靠流读写和 EOF，以及证书替换拒绝，Android x86_64 原生运行已在模拟器验证，ARM64 实机仍待验收。 Linux 上另可运行 `RelaxDesk.Android.Tests --mobile-quic-loopback <原生探针路径> <PEM 证书> <PEM 私钥> <probe.rdm2>`。将由同一源码编译的 `librelaxdesk_quic_client.so` 和 MsQuic 依赖放入动态库搜索路径，该测试会通过移动版 C# 绑定检查真实数据报、视频关键帧分片与重组、Android 解码准入、优先级可靠流和关闭行为。使用 `scripts/generate-android-probe.sh` 生成 AVC 探针文件。 同一探针可用于 `dotnet run --project src/RelaxDesk.Android.Tests -c Release -- src/RelaxDesk.Android/Assets/probe.rdm2 --idle`，覆盖固定证书的 TCP 会话、控制和视频关闭顺序、首帧取消，以及空闲控制心跳。
 
 ```bash
 bash scripts/build-android-quic.sh arm64-v8a
 dotnet build src/RelaxDesk.Android -p:RuntimeIdentifier=android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskMobileNativeDir="$PWD/build/android-native"
+```
+
+在 Android API 36 x86_64 模拟器上，使用包含 x86_64 原生库的 APK 和包含 Windows 原生库的 Host Release 构建执行。脚本先确认 QUIC 视频和控制已建立并出画，再关闭模拟器 Wi-Fi，观察系统选中另一个默认网络，恢复 Wi-Fi 并验证同设备以仅重连模式恢复出画。设备 ID 的 TCP Relay 回退由下述 Windows 闭环验证。
+
+```powershell
+python scripts/test-android-emulator.py <x64-APK> --api 36 --serial <模拟器序列号> --adb <adb.exe> --aapt <aapt.exe> --quic-host <RelaxDesk.Host.dll> --switch-network
 ```
 
 `dotnet run --project src/RelaxDesk.Tests -c Release -- --quic-streams` 用真实证书固定 QUIC 连接测试控制流、Host 附件路由上的内层 TLS 文件流和连接重建。测试对 16 MiB 文件流施加背压，并核对不同类型的外层 QUIC 流不能消耗文件附件票据。上节 `--relay-host` 还验证实际 Relay 文件上传期间的 pong 和出口中断后的 reconnect-only TCP 会话。
