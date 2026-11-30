@@ -56,11 +56,12 @@ internal static class AndroidQueueBurstTests
         var diagnostics = new AndroidPipelineDiagnostics(clock);
         diagnostics.Received(Frame(1,true),1);clock.Milliseconds+=20;diagnostics.Received(Frame(2),2);
         clock.Milliseconds++;diagnostics.Received(Frame(3),3);
-        diagnostics.Submitted();diagnostics.Output();
+        diagnostics.Submitted();diagnostics.Output(.25);
         for(int n=0;n<2048;n++)diagnostics.Add("test_stage",n);
         diagnostics.Add("test_stage",double.NaN);
         var sample=diagnostics.Snapshot();
         Check(sample.Received==3 && sample.Submitted==1 && sample.Output==1 && sample.PeakQueueDepth==3 && sample.BurstArrivals==1,"Separate receiver, decoder and burst counters");
+        Check(sample.Stages.Single(s=>s.Name=="surface_submit").P95Milliseconds==.25,"Surface submission has its own timing sample");
         var stage=sample.Stages.Single(s=>s.Name=="test_stage");
         Check(stage.Samples==1024 && stage.P50Milliseconds==1535 && stage.P95Milliseconds==1996,"Bounded recent stage percentiles reject invalid values");
         Check(sample.Stages.Single(s=>s.Name=="arrival_excess").P95Milliseconds>3,"Arrival excess compares intervals without synchronizing clock origins");

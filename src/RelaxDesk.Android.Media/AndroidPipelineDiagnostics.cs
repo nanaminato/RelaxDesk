@@ -70,7 +70,14 @@ public sealed class AndroidPipelineDiagnostics
         }
     }
     public void Submitted() { lock (sync) submitted++; }
-    public void Output() { lock (sync) output++; }
+    public void Output(double surfaceSubmitMilliseconds)
+    {
+        lock (sync)
+        {
+            output++;
+            Add("surface_submit", surfaceSubmitMilliseconds);
+        }
+    }
     public void InputWait() { lock (sync) inputWaits++; }
     public void Configured() { lock (sync) configurations++; }
     public void Recovery() { lock (sync) recoveries++; }

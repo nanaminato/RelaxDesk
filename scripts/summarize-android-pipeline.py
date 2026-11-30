@@ -26,16 +26,19 @@ def summarize(path, skip, intervals):
         raise ValueError(f"{path}: missing matching drop telemetry")
     seconds = after["Seconds"] - before["Seconds"]
     received = after["Received"] - before["Received"]
+    submitted = after["Submitted"] - before["Submitted"]
     output = after["Output"] - before["Output"]
     drops = new_perf["TotalDropped"] - old_perf["TotalDropped"]
-    if seconds <= 0 or min(received, output, drops) < 0:
+    if seconds <= 0 or min(received, submitted, output, drops) < 0:
         raise ValueError(f"{path}: invalid or reset counters")
     return {
         "seconds": seconds,
         "received": received,
         "output": output,
         "rxFps": received / seconds,
+        "decoderInputFps": submitted / seconds,
         "outputFps": output / seconds,
+        "surfaceSubmitFps": output / seconds,
         "drops": drops,
         "knownDropPercent": 100 * drops / received if received else None,
         "applicationMbps": (after["EncodedBytes"] - before["EncodedBytes"]) * 8 / seconds / 1e6,

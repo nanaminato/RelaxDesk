@@ -94,7 +94,6 @@ internal sealed class LiveAvcDecoder : IDisposable
 
                 if (decoder is null) return;
 
-                long submitStart = Stopwatch.GetTimestamp();
                 if (!SubmitInputLocked(decoder, frame, ct))
                 {
                     // Decoder input remained stalled; reset and request a fresh IDR.
@@ -105,7 +104,7 @@ internal sealed class LiveAvcDecoder : IDisposable
                 telemetry.RecordSubmitted(queued.EnqueuedTimestamp);
                 diagnostics.Add("receive_to_submit", Stopwatch.GetElapsedTime(queued.EnqueuedTimestamp).TotalMilliseconds);
                 diagnostics.Submitted();
-                DrainOutputLocked(decoder, submitStart);
+                DrainOutputLocked(decoder);
             }
             catch (PlatformCodec.CodecException ex)
             {
@@ -183,7 +182,7 @@ internal sealed class LiveAvcDecoder : IDisposable
             if (index < 0)
             {
                 diagnostics.InputWait();
-                DrainOutputLocked(codec, Stopwatch.GetTimestamp());
+                DrainOutputLocked(codec);
                 continue;
             }
 
@@ -202,7 +201,7 @@ internal sealed class LiveAvcDecoder : IDisposable
         return false;
     }
 
-    void DrainOutputLocked(PlatformCodec codec, long submitStart)
+    void DrainOutputLocked(PlatformCodec codec)
     {
         // Drain all ready output buffers immediately for lowest display latency.
         for (int i = 0; i < 4; i++)
@@ -212,14 +211,17 @@ internal sealed class LiveAvcDecoder : IDisposable
             if (index < 0) break;
 
             bool render = bufferInfo.Size > 0;
+            long outputReady = Stopwatch.GetTimestamp();
             codec.ReleaseOutputBuffer(index, render);
             if (render)
             {
+                long surfaceSubmitted = Stopwatch.GetTimestamp();
                 bool known = submittedAt.Remove(bufferInfo.PresentationTimeUs, out var submitted);
-                double ms = known ? Stopwatch.GetElapsedTime(submitted.Timestamp).TotalMilliseconds : 0;
+                double ms = known ? Stopwatch.GetElapsedTime(submitted.Timestamp, surfaceSubmitted).TotalMilliseconds : 0;
                 telemetry.RecordDecodedAndPresented(ms, activeCodecName);
-                diagnostics.Output();
+                diagnostics.Output(Stopwatch.GetElapsedTime(outputReady, surfaceSubmitted).TotalMilliseconds);
                 if (known) diagnostics.Add("submit_to_output", ms);
+                if (known) diagnostics.Add("decoder_output_ready", Stopwatch.GetElapsedTime(submitted.Timestamp, outputReady).TotalMilliseconds);
                 if (known) onPresented(submitted.Frame);
             }
         }
@@ -230,7 +232,7 @@ internal sealed class LiveAvcDecoder : IDisposable
         lock (surfaceLock)
         {
             if (disposed || decoder is null) return;
-            try { DrainOutputLocked(decoder, Stopwatch.GetTimestamp()); }
+            try { DrainOutputLocked(decoder); }
             catch (PlatformCodec.CodecException)
             {
                 diagnostics.Recovery();

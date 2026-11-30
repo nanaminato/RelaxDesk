@@ -158,6 +158,8 @@ Host 主动建立 TLS WebSocket 信令连接，注册、心跳、断线过期；
 Windows 与 Android Viewer 的自动画质在 Host 确认缩放能力后同步调整编码分辨率、帧率和码率。档位由目标码率决定，仍沿用持续拥塞降档、较长健康窗口升档和冷却间隔。Windows 会话工具栏和 Android 会话画质设置提供原始、4K、1440p、1080p 和 720p 手动档位，并保存手动设置。未协商缩放时隐藏分辨率选择。Host 在同一桌面代次内以新视频代次切换，首帧为关键帧。软件路径也执行缩放，GPU 路径与硬件资源消耗仍需实机验收。
 
 先测后改：采集、编码、发送、接收、解码、Surface 提交/呈现分别计数与 P50/P95 耗时；区分目标 FPS、真实变化帧、重复帧、API 提交与物理呈现，统计 RTT、码率、丢包、队列、CPU/GPU、内存、温度与连接路径。现有 Android MediaCodec/Surface 路径已见于架构文档，审查是否实际硬件解码、是否有额外复制、颜色转换、分配、队列积压及热降频；不重复实现已存在功能。
+
+Android 管线报告的 `decoder_output_ready` 计量 MediaCodec 输入入队至输出可取的耗时，`surface_submit` 单独计量 `ReleaseOutputBuffer` 的 API 耗时。`scripts/summarize-android-pipeline.py` 分别报告 `decoderInputFps` 和 `surfaceSubmitFps`，旧字段 `outputFps` 保留原含义。物理呈现帧率和延迟仍需按固定负载实测。
 Host 编码前 GPU 等比降采样，支持原始/4K/1440p/1080p/720p（能力约束），不改变系统分辨率；保留 DPI、旋转、输入映射、代次屏障。扩展现有 video-settings-v2、AutomaticVideoQuality、QuicBitrateController，联合分辨率/FPS/码率，加入滞回、冷却、用户上限、静态按需更新。低延迟队列丢弃过期画面时遵守解码依赖，必要时请求关键帧。先以 H.264 硬件路径为基线；高级编码、真 HDR、无损混合不作为此阶段前置。
 目标：在记录型号、SoC、系统、网络、码率、编解码器的低端 Android 平板上，以持续运动 1080p30 固定负载测 10 分钟及 30 分钟热稳定；报告真实帧率、帧间隔、掉帧、资源及尾延迟。目标接近持续真实 30 FPS，未达到则报告瓶颈，不以重复帧/插帧冒充；静态画面不强制 30 FPS。与改造前同条件 LAN、P2P、Relay 对照，记录实际呈现测量局限。
 
