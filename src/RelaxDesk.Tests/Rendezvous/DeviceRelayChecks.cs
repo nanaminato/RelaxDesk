@@ -628,6 +628,15 @@ internal static class DeviceRelayChecks
                     ? "PASS Host scales the encoded frame and retains display geometry over TCP Relay video"
                     : "PASS Host scales the encoded frame and retains display geometry over direct TCP video with Relay control");
             }
+            if (viewer.UsesDirectTcpVideo)
+            {
+                var recovery = ConnectionRecovery.EvaluateTransportFailure(new EndOfStreamException("Simulated direct video path loss"),
+                    viewer.VerifiedFingerprint == fingerprint, viewer.RequiresTcpRecovery, recoveringNetwork: false, usesRelay: true);
+                if (recovery is not { Retry: true, ForceTcp: true, RecoveringNetwork: true })
+                    throw new IOException("Direct TCP video loss did not select Relay-only reconnect");
+                replacementNetwork = recovery.ForceTcp ? NetworkMode.Tcp : NetworkMode.Auto;
+                Console.WriteLine("PASS simulated direct TCP video loss selects Relay-only recovery");
+            }
             await StopBridge();
             viewer.Dispose();
             await Event("session-ended");
@@ -652,7 +661,7 @@ internal static class DeviceRelayChecks
                     DeviceIdentity.Fingerprint(viewerKey)) throw new IOException("Recovery changed device identity or allowed fresh approval");
                 await Send("APPROVE " + request.GetProperty("sessionId").GetString());
                 await reconnect;
-                if (recovered.Video.TransportName != "TCP/TLS" || (await recovered.Video.Read(ct)).Data.Length == 0)
+                if (recovered.UsesDirectTcpVideo || recovered.Video.TransportName != "TCP/TLS" || (await recovered.Video.Read(ct)).Data.Length == 0)
                     throw new IOException("Replacement Relay route did not resume video");
                 if (recovered.ControlUsesQuic || recovered.Data is null || recovered.ClipboardData is null || recovered.AudioData is null)
                     throw new IOException("Replacement Relay route did not reattach all permitted channels");

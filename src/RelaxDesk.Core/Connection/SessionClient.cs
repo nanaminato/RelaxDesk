@@ -61,6 +61,7 @@ public sealed class SessionClient : IDisposable
     public Func<IIceVideoPath?>? OpenIceVideo { get; init; }
     public bool UsesIceVideo => Volatile.Read(ref iceVideo) is not null && Video?.TransportName == "UDP";
     public bool UsesDirectTcpVideo { get; private set; }
+    public bool RequiresTcpRecovery => ControlUsesQuic || UsesDirectTcpVideo;
     public bool RequestDirectTcp { get; init; } = true;
     string? videoFallback;
     public string? VideoFallback

@@ -44,15 +44,15 @@ public static class ConnectionRecovery
         // occupied window; a fresh connection keeps failing fast on busy.
         recoveringDesktop && error is HostAdmissionException { Reason: "admission-busy-v5" };
     public static TransportRecovery EvaluateTransportFailure(Exception error, bool hasApprovedPin,
-        bool usedQuicControl, bool recoveringNetwork, bool routeChanged = false, bool usesRelay = false)
+        bool requiresTcpRecovery, bool recoveringNetwork, bool routeChanged = false, bool usesRelay = false)
     {
         if (!hasApprovedPin) return default;
         bool transient = IsTransient(error);
         bool routeRecovery = DefaultNetworkChange.CanRetry(error, routeChanged, hasApprovedPin);
-        bool quicLost = usedQuicControl && transient;
-        bool recovering = recoveringNetwork || routeRecovery || quicLost;
+        bool carrierLost = requiresTcpRecovery && transient;
+        bool recovering = recoveringNetwork || routeRecovery || carrierLost;
         bool retryBusy = recovering && error is HostAdmissionException { Reason: "admission-busy-v5" };
-        return new(transient || routeRecovery || retryBusy, quicLost || routeRecovery && usesRelay, recovering);
+        return new(transient || routeRecovery || retryBusy, carrierLost || routeRecovery && usesRelay, recovering);
     }
 
     public static bool IsTransient(Exception error)

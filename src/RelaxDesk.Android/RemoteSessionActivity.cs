@@ -775,7 +775,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                             }
                         }
                         var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(error, approvedPin is not null,
-                            activeSession.ControlUsesQuic, recoveringNetwork, network?.Changed == true, route is not null);
+                            activeSession.RequiresTcpRecovery, recoveringNetwork, network?.Changed == true, route is not null);
                         recoveringNetwork = transportRecovery.RecoveringNetwork;
                         preferRelayTcp |= transportRecovery.ForceTcp;
                         bool retryDesktop = ConnectionRecovery.CanRetryDesktop(error, recoveringDesktop);

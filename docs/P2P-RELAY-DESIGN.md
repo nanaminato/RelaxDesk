@@ -100,6 +100,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true "-
 
 候选收集最大等待 1 秒。libjuice 报告收集完成时立即交换候选，STUN 未在 650 毫秒内完成时先使用已有候选。提名最大等待 3 秒，QUIC 绑定另有 3 秒上限。提名或绑定失败时使用 Relay 视频。已建立的 UDP 视频失联时切到预先绑定的 Relay 视频流，继续同一授权会话。IPv6、不同 NAT 类型、公网 STUN、网络切换和长时质量需用双机矩阵实测。
 
+已选用直连 TCP 视频的设备 ID 会话遇到传输中断时，Windows 和 Android 使用同一有界恢复策略，按原 Host 指纹和设备证明建立仅重连的 TCP Relay 会话。显式结束和认证失败仍终止重连。合成 Host 回环验证模拟直连故障后的策略选择，并经新的 Relay 会话恢复视频及已授权的业务通道。
+
 ### 阶段 E Android 和 QUIC 多流
 
 Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时清空旧传输的排队画面，提交解码前检查恢复代次，并等待可重新初始化解码器的关键帧。 Android 原生库 ABI 2 可在同一 QUIC 连接上建立音频可靠流，沿用内层 TLS 和音频附件票据。可靠流建立失败时音频使用 TCP/TLS，设备 ID 中转时走 Relay。ABI 1 仍可承载 QUIC 视频。

@@ -49,7 +49,7 @@ internal sealed class RemoteDesktopSession : IDisposable
     public event Action<string>? StatusChanged;
     public event Action? FirstFramePresented;
     int presented;
-    public bool ControlUsesQuic { get; private set; }
+    public bool RequiresTcpRecovery { get; private set; }
     public bool HasPresentedFrame => Volatile.Read(ref presented) != 0;
     public bool SupportsSecureAttention { get; private set; }
     readonly object videoSettingsLock = new();
@@ -207,7 +207,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         if (!string.IsNullOrEmpty(client.VerifiedFingerprint))
             onFingerprintVerified?.Invoke(client.VerifiedFingerprint);
 
-        ControlUsesQuic = client.ControlUsesQuic;
+        RequiresTcpRecovery = client.RequiresTcpRecovery;
         // Close unused clipboard & file data streams; keep AudioData active for native AudioTrack playback.
         client.ClipboardData?.Dispose();
         client.Data?.Dispose();

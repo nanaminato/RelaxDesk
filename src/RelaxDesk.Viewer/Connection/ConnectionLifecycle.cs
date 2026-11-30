@@ -14,7 +14,7 @@ public sealed partial class ViewerWindow
     int connectionGeneration;
     sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
-    sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable, bool ControlUsesQuic);
+    sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable, bool RequiresTcpRecovery);
     void StopConnection() { connectionRun?.Cancel(); session?.Cancel(); }
     void SetConnectionPhase(ConnectionPhase phase)
     {
@@ -91,7 +91,7 @@ public sealed partial class ViewerWindow
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text433"); break; }
                 if (result.Error is null) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
                 var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(result.Error, approvedPin is not null,
-                    result.ControlUsesQuic, recoveringNetwork);
+                    result.RequiresTcpRecovery, recoveringNetwork);
                 recoveringNetwork = transportRecovery.RecoveringNetwork;
                 if (transportRecovery.ForceTcp) target = target with { Network = NetworkMode.Tcp };
                 bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);

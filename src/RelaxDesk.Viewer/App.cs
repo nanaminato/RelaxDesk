@@ -728,6 +728,6 @@ public sealed partial class ViewerWindow : Window
             }
             else Debug.WriteLine("viewer " + report);
         }
-        return new(attemptError,established,connection.VerifiedFingerprint,retryFeatures,restoreFullScreen,established&&receivedFrames>0&&Stopwatch.GetElapsedTime(connectedAt)>=TimeSpan.FromSeconds(30),connection.ControlUsesQuic);
+        return new(attemptError,established,connection.VerifiedFingerprint,retryFeatures,restoreFullScreen,established&&receivedFrames>0&&Stopwatch.GetElapsedTime(connectedAt)>=TimeSpan.FromSeconds(30),connection.RequiresTcpRecovery);
     }
 }
