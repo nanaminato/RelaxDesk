@@ -63,7 +63,7 @@ internal static class DeviceDirectoryChecks
 
     static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(hostPath is null ? 35 : 80));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(80));
         var ct = deadline.Token;
         int checks = 0;
         void Check(bool condition, string contract)
@@ -99,6 +99,7 @@ internal static class DeviceDirectoryChecks
              "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
              channelQuota.ToString(System.Globalization.CultureInfo.InvariantCulture),
              "--Relay:PairTimeoutSeconds", channelQuota == 131072 ? "1" : "12",
+             "--Relay:IdleSeconds", channelQuota == 131072 ? "30" : "3600",
              "--Relay:MaxPendingChannels", channelQuota == 131072 ? "1" : "256"], time);
 
         SocketsHttpHandler HandlerFor(X509Certificate2 trusted) => new()
@@ -280,9 +281,12 @@ internal static class DeviceDirectoryChecks
             await relayServer.StopAsync(ct);
         }
         if (outcomes.GetValueOrDefault("paired") < 2 || outcomes.GetValueOrDefault("unauthorized") < 1 ||
-            hostPath is null && (outcomes.GetValueOrDefault("quota") != 1 || outcomes.GetValueOrDefault("pair_timeout") != 1))
+            hostPath is null && (outcomes.GetValueOrDefault("quota") != 1 || outcomes.GetValueOrDefault("pair_timeout") != 1 ||
+                outcomes.GetValueOrDefault("idle_timeout") != 1))
             throw new IOException("Relay did not publish expected bounded channel outcomes");
-        Console.WriteLine("PASS Relay channel outcome metrics for paired and rejected channels, quota exhaustion and pairing timeout when enabled");
+        Console.WriteLine(hostPath is null
+            ? "PASS Relay channel outcome metrics for pairing, rejection, quota, pairing timeout and idle timeout"
+            : "PASS Relay channel outcome metrics for pairing and rejection");
 
         using var replacementKey = RSA.Create(2048);
         var replacementRequest = new CertificateRequest("CN=localhost", replacementKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);

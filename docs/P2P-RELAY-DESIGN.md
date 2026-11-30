@@ -58,7 +58,7 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 
 可按部署容量调低并发上限。配置项 `Relay__MaxHosts`、`Relay__MaxSessions`、`Relay__MaxSessionsPerHost` 和 `Relay__MaxPendingChannels` 默认分别为 128、128、4 和 256。各项最小值为 1，最大值为各自默认值。Host 信令断开后释放会话和未配对通道名额。通过认证的通道申请在待配对队列满时收到 HTTP 503，客户端可按恢复策略重试。
 
-`relaxdesk.relay.channel_events` 以固定的 `outcome` 统计配对成功、授权拒绝、配对容量耗尽、配对超时和通道配额耗尽。指标不带设备 ID、票据或网络地址。回环测试以 128 KiB 文件通道额度验证达到上限后文件流关闭，控制流保持可用。
+`relaxdesk.relay.channel_events` 以固定的 `outcome` 统计配对成功、授权拒绝、配对容量耗尽、配对超时、通道配额耗尽和空闲超时（`idle_timeout`）。指标不带设备 ID、票据或网络地址。运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --device-directory` 可验证生产 HTTPS/WSS 路径。测试将文件通道额度设为 128 KiB，将空闲超时设为 30 秒，验证文件流达到上限后关闭、无流量的音频通道到期关闭，以及双向 TLS 控制连接仍可传输数据。
 
 `Relay__PairTimeoutSeconds` 默认 12 秒，可设为 1–12 秒。Host 未在期限内连接对应通道时，Relay 关闭等待连接，票据随即失效，并释放待配对名额。回环测试验证超时后新会话可复用名额。
 

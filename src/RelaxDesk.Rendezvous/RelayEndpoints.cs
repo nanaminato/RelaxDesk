@@ -93,7 +93,7 @@ internal static class RelayEndpoints
             var host = await tunnel.HostSocket.Task.WaitAsync(limits.PairTimeout, lifetime.Token);
             RecordEvent("paired");
             ActiveTunnels.Add(1);
-            try { await Copy(client, host, limits, lifetime); }
+            try { await Copy(client, host, limits, lifetime.Token); }
             finally { ActiveTunnels.Add(-1); }
         }
         catch (TimeoutException) { RecordEvent("pair_timeout"); }
@@ -101,10 +101,16 @@ internal static class RelayEndpoints
         finally { relay.FinishTunnel(token, tunnel); }
     }
 
-    static async Task Copy(WebSocket viewer, WebSocket host, RelayLimits limits, CancellationTokenSource lifetime)
+    static async Task Copy(WebSocket viewer, WebSocket host, RelayLimits limits, CancellationToken cancellation)
     {
         long bytes = 0;
-        lifetime.CancelAfter(limits.Idle);
+        using var idle = new CancellationTokenSource(limits.Idle);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation, idle.Token);
+        // Record before canceling the WebSocket reads, which can abort the HTTP request.
+        using var idleOutcome = idle.Token.Register(() =>
+        {
+            if (!cancellation.IsCancellationRequested) RecordEvent("idle_timeout");
+        });
         Task upstream = Pump(viewer, host);
         Task downstream = Pump(host, viewer);
         await Task.WhenAny(upstream, downstream);
@@ -128,7 +134,7 @@ internal static class RelayEndpoints
                     if (total - result.Count <= limits.ChannelByteLimit) RecordEvent("quota");
                     throw new IOException("Relay channel quota exceeded");
                 }
-                lifetime.CancelAfter(limits.Idle);
+                idle.CancelAfter(limits.Idle);
                 double elapsed = sentAt.Elapsed.TotalSeconds;
                 // Allow a short burst, then pace each direction on its dedicated tunnel.
                 nextSend = Math.Max(elapsed - .05, nextSend) + (double)result.Count / limits.BytesPerSecond;

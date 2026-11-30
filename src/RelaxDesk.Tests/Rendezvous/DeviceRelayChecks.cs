@@ -153,6 +153,58 @@ internal static class DeviceRelayChecks
             await endToEndViewer.WriteAsync(new byte[] { 43 }, ct);
             await endToEndHost.ReadExactlyAsync(loaded.AsMemory(0, 1), ct);
             if (loaded[0] != 43) throw new IOException("File quota affected the control channel");
+
+            using var idleViewer = await Open(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Audio);
+            var audio = await ReceiveOffer();
+            using var idleHost = await Open(DeviceRelayProtocol.HostStreamPath, audio.Ticket, audio.Kind);
+            byte[] marker = [44];
+            await idleHost.SendAsync(marker.AsMemory(), WebSocketMessageType.Binary, true, ct);
+            if ((await idleViewer.ReceiveAsync(block.AsMemory(), ct)).Count != 1 || block[0] != marker[0])
+                throw new IOException("Idle test attachment failed to pair");
+
+            using var idleDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            idleDeadline.CancelAfter(TimeSpan.FromSeconds(40));
+            var idleElapsed = Stopwatch.StartNew();
+            Task idleClosed = Task.WhenAll(WaitForIdleClose(idleViewer), WaitForIdleClose(idleHost));
+            // Keep the Host signaling receive loop active so it can process WebSocket keepalive pings.
+            var signalRead = signal.ReceiveAsync(new byte[1024].AsMemory(), idleDeadline.Token).AsTask();
+            try
+            {
+                while (await Task.WhenAny(idleClosed, Task.Delay(TimeSpan.FromSeconds(5), idleDeadline.Token)) != idleClosed)
+                    await ExchangeControlMarker();
+                await idleClosed;
+                if (idleElapsed.Elapsed < TimeSpan.FromSeconds(25))
+                    throw new IOException("Relay closed the idle attachment early");
+                await ExchangeControlMarker();
+                if (signalRead.IsCompleted) throw new IOException("Host signaling ended during idle attachment expiry");
+            }
+            finally
+            {
+                await idleDeadline.CancelAsync();
+                try { await signalRead; }
+                catch (OperationCanceledException) when (idleDeadline.IsCancellationRequested) { }
+            }
+            Console.WriteLine("PASS Relay idle timeout closes an idle attachment while TLS control remains active");
+
+            async Task WaitForIdleClose(ClientWebSocket socket)
+            {
+                try
+                {
+                    if ((await socket.ReceiveAsync(new byte[1].AsMemory(), idleDeadline.Token)).MessageType != WebSocketMessageType.Close)
+                        throw new IOException("Unexpected payload on the idle Relay attachment");
+                }
+                catch (WebSocketException) when (!idleDeadline.IsCancellationRequested) { }
+            }
+
+            async Task ExchangeControlMarker()
+            {
+                await endToEndViewer.WriteAsync(marker.AsMemory(), idleDeadline.Token);
+                await endToEndHost.ReadExactlyAsync(loaded.AsMemory(0, 1), idleDeadline.Token);
+                if (loaded[0] != marker[0]) throw new IOException("Relay changed control data during idle expiry");
+                await endToEndHost.WriteAsync(marker.AsMemory(), idleDeadline.Token);
+                await endToEndViewer.ReadExactlyAsync(loaded.AsMemory(0, 1), idleDeadline.Token);
+                if (loaded[0] != marker[0]) throw new IOException("Relay changed the control echo during idle expiry");
+            }
         }
         viewer.Dispose();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
