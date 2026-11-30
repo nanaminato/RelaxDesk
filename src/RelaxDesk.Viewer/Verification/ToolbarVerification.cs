@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -25,6 +26,8 @@ internal static class ToolbarVerification
     }
     public static void Run(Application app)
     {
+        // This verification asserts Chinese UI labels regardless of the Windows locale.
+        LocalizationManager.Current.SetLanguage("zh-CN", persist: false);
         var window = new ViewerWindow { Topmost = true };
         window.Loaded += async (_, _) =>
         {
