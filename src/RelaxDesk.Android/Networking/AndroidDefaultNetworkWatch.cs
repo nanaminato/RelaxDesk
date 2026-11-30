@@ -41,8 +41,17 @@ internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCa
 
     public override void OnAvailable(Network network)
     {
-        if (Volatile.Read(ref closed) != 0 || !changes.Observe(network.NetworkHandle, presented()) ||
-            Interlocked.Exchange(ref changed, 1) != 0) return;
+        if (Volatile.Read(ref closed) == 0 && changes.Observe(network.NetworkHandle, presented())) RequestRecovery();
+    }
+
+    public override void OnLost(Network network)
+    {
+        if (Volatile.Read(ref closed) == 0 && changes.Lose(network.NetworkHandle, presented())) RequestRecovery();
+    }
+
+    void RequestRecovery()
+    {
+        if (Volatile.Read(ref closed) != 0 || Interlocked.Exchange(ref changed, 1) != 0) return;
         try { attempt.Cancel(); }
         catch (ObjectDisposedException) { }
     }

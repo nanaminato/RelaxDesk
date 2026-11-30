@@ -1,7 +1,7 @@
 namespace RelaxDesk.Core;
 
 // The first observation establishes a baseline. An approved session may rebuild
-// on a later default route, retaining its verified pin and using Relay if present.
+// when that route changes or disappears, retaining its verified pin.
 public sealed class DefaultNetworkChange(long? initial)
 {
     readonly Lock gate = new();
@@ -15,6 +15,16 @@ public sealed class DefaultNetworkChange(long? initial)
             bool changed = current is { } previous && previous != network;
             current = network;
             return changed && hasPresented;
+        }
+    }
+
+    public bool Lose(long network, bool hasPresented)
+    {
+        lock (gate)
+        {
+            if (current != network) return false;
+            current = null;
+            return hasPresented;
         }
     }
 }
