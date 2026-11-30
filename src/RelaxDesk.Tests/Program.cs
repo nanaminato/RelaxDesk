@@ -17,9 +17,7 @@ if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
 if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return; }
 if (args is ["--relay-soak", var soakSeconds])
 {
-    if (!int.TryParse(soakSeconds, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) || seconds is < 1 or > 1800)
-        throw new ArgumentException("--relay-soak requires a duration of 1–1800 seconds");
-    await DeviceDirectoryChecks.Run(soakDuration: TimeSpan.FromSeconds(seconds));
+    await DeviceDirectoryChecks.Run(soakDuration: RelaySoakDuration(soakSeconds));
     return;
 }
 if (args is ["--video-settings"]) { Console.WriteLine($"PASS {await VideoSettingsChecks.Run() + AutomaticVideoQualityChecks.Run()} video settings and automatic quality checks"); return; }
@@ -35,6 +33,17 @@ if (args is ["--relay-host-ice", var iceHostPath])
 #endif
 if (args is ["--relay-container", var relayOrigin, var relayCertificate, var containerHostPath])
 { await DeviceRelayChecks.RunContainer(relayOrigin, relayCertificate, containerHostPath); return; }
+if (args is ["--relay-container-soak", var soakOrigin, var soakCertificate, var containerSeconds])
+{
+    await DeviceRelayChecks.RunContainer(soakOrigin, soakCertificate, hostPath: null, soakDuration: RelaySoakDuration(containerSeconds));
+    return;
+}
+static TimeSpan RelaySoakDuration(string value)
+{
+    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) || seconds is < 1 or > 1800)
+        throw new ArgumentException("Relay soak requires a duration of 1–1800 seconds");
+    return TimeSpan.FromSeconds(seconds);
+}
 await DeviceDirectoryChecks.Run();
 await QuicStreamChecks.Run();
 await SessionAttachmentChecks.Run();

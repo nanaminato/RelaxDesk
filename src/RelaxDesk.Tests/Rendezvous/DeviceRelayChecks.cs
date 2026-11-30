@@ -38,7 +38,7 @@ internal static class DeviceRelayChecks
         public ValueTask DisposeAsync() => received.DisposeAsync();
     }
 
-    public static async Task RunContainer(string origin, string certificate, string hostPath)
+    public static async Task RunContainer(string origin, string certificate, string? hostPath, TimeSpan? soakDuration = null)
     {
         using var cert = X509CertificateLoader.LoadCertificateFromFile(certificate);
         var server = new Uri(origin);
@@ -51,12 +51,12 @@ internal static class DeviceRelayChecks
                 CertificateChainPolicy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { cert } }
             }
         };
-        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(60) + (soakDuration ?? TimeSpan.Zero));
         using var client = new HttpClient(Handler()) { BaseAddress = server };
         var identity = await client.GetFromJsonAsync<DeviceDirectoryServer>("/v1/directory", ct.Token)
             ?? throw new IOException("Container directory unavailable");
         var folder = Directory.CreateTempSubdirectory("relaxdesk-relay-container-");
-        try { await Run(new(server, identity.ServerId), Handler, hostPath, folder.FullName, ct.Token, relayOnly: true); }
+        try { await Run(new(server, identity.ServerId), Handler, hostPath, folder.FullName, ct.Token, soakDuration: soakDuration, relayOnly: true); }
         finally { folder.Delete(recursive: true); }
     }
 
@@ -133,11 +133,19 @@ internal static class DeviceRelayChecks
             using var process = Process.GetCurrentProcess();
             var elapsed = Stopwatch.StartNew();
             TimeSpan nextSample = TimeSpan.Zero;
+            TimeSpan nextHeartbeat = TimeSpan.FromSeconds(30);
             int waves = 0;
+            long validatedPayloadBytes = 0;
             byte[] marker = [45];
             do
             {
-                await VerifyConcurrentGroups();
+                if (elapsed.Elapsed >= nextHeartbeat)
+                {
+                    var lease = await directory.Heartbeat(identity, ct);
+                    if (lease?.DeviceId != deviceId) throw new IOException("Relay soak lost its Host directory lease");
+                    nextHeartbeat = elapsed.Elapsed + TimeSpan.FromSeconds(30);
+                }
+                validatedPayloadBytes += await VerifyConcurrentGroups();
                 // Read on both endpoints to service WebSocket keepalive and verify the original group survives churn.
                 await endToEndViewer.WriteAsync(marker.AsMemory(), ct);
                 await endToEndHost.ReadExactlyAsync(loaded.AsMemory(0, 1), ct);
@@ -155,6 +163,7 @@ internal static class DeviceRelayChecks
             while (elapsed.Elapsed < duration);
             SampleProcess();
             Console.WriteLine($"PASS Relay soak completed {waves} concurrent connect, transfer and disconnect waves");
+            Console.WriteLine($"Relay concurrent payload validated {validatedPayloadBytes:N0} bytes ({validatedPayloadBytes / elapsed.Elapsed.TotalSeconds / 1024:F1} KiB/s)");
             return;
 
             void SampleProcess()
@@ -277,8 +286,10 @@ internal static class DeviceRelayChecks
             return JsonSerializer.Deserialize<DeviceRelayOffer>(buffer.AsSpan(0, frame.Count))!;
         }
 
-        async Task VerifyConcurrentGroups()
+        async Task<long> VerifyConcurrentGroups()
         {
+            const int payloadSize = 8192;
+            int samples = soakDuration.HasValue ? 32 : 4;
             using var firstKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using var secondKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             string firstGroup = await CreateGroup(wire, settings, deviceId, DeviceIdentity.Export(firstKey), ct);
@@ -322,12 +333,12 @@ internal static class DeviceRelayChecks
             await Task.WhenAll(Exchange(secondViewer, secondHost), Exchange(replacementViewer, replacementHost));
             if (soakDuration is null)
                 Console.WriteLine("PASS concurrent HTTPS/WSS Relay groups preserve payloads and recover capacity after one disconnects");
+            return 4L * samples * payloadSize;
 
             async Task Exchange(ClientWebSocket sender, ClientWebSocket receiver)
             {
-                byte[] sent = RandomNumberGenerator.GetBytes(8192);
+                byte[] sent = RandomNumberGenerator.GetBytes(payloadSize);
                 byte[] received = new byte[sent.Length];
-                int samples = soakDuration.HasValue ? 32 : 4;
                 for (int sample = 0; sample < samples; sample++)
                 {
                     await sender.SendAsync(sent.AsMemory(), WebSocketMessageType.Binary, true, ct);
