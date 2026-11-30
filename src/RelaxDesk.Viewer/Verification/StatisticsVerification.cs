@@ -94,7 +94,7 @@ public sealed partial class ViewerWindow
                 panel.ShareReportButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (!panel.ShareReportButton.IsEnabled ||
                     copied is not { } shared || !shared.Contains("媒体传输") || !shared.Contains("控制往返") ||
-                    new[] { "127.0.0.1", "地址：", "登录：", "活动 ID", "本地系统", "采样时间", "连接时间" }.Any(privateField => shared.Contains(privateField)))
+                    new[] { "127.0.0.1", "地址：", "登录方式：", "活动 ID", "本地系统", "采样时间", "连接时间" }.Any(privateField => shared.Contains(privateField)))
                     throw new IOException("The redacted report must retain metrics without connection identifiers");
                 panel.DetailsExpanded = false;
                 if (!panel.IsVisible) throw new IOException("Collapsing details closed the connection dialog");

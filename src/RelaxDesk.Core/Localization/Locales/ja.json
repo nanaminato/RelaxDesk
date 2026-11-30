@@ -2,8 +2,6 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
-    "Viewer.StatisticsShareCopy": "匿名化したレポートをコピー",
-    "Viewer.StatisticsShareCopied": "匿名化したレポートをコピーしました",
     "Admission.HostCleanupFailed": "リモート入力の解除を完了できませんでした",
     "Admission.HostCleanupAction": "ホスト側でキーボードとマウスの状態を確認し、共有を再開してください。",
     "Admission.TakeoverTitle": "接続を引き継ぐ",
@@ -70,6 +68,8 @@
     "Viewer.FileRateDefault": "20 MiB/s（既定）",
     "Viewer.FileRateUnlimited": "制限なし",
     "Viewer.FrameRateLimit": "フレーム上限",
+    "Viewer.StatisticsShareCopy": "匿名化したレポートをコピー",
+    "Viewer.StatisticsShareCopied": "匿名化したレポートをコピーしました",
     "Viewer.VideoBitrate": "ビットレート",
     "Viewer.AutomaticQuality": "接続品質を自動調整",
     "Viewer.AutomaticQualityTip": "上記の上限内でフレームレートとビットレートを調整します。",

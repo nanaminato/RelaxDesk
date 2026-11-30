@@ -2,8 +2,6 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
-    "Viewer.StatisticsShareCopy": "Copiar informe anonimizado",
-    "Viewer.StatisticsShareCopied": "Informe anonimizado copiado",
     "Admission.HostCleanupFailed": "No se completó la limpieza de la entrada remota",
     "Admission.HostCleanupAction": "Comprueba el teclado y el ratón en el equipo local y reinicia la sesión compartida.",
     "Admission.TakeoverTitle": "Tomar el control",
@@ -70,6 +68,8 @@
     "Viewer.FileRateDefault": "20 MiB/s (Predeterminado)",
     "Viewer.FileRateUnlimited": "Sin límite",
     "Viewer.FrameRateLimit": "Fotogramas",
+    "Viewer.StatisticsShareCopy": "Copiar informe anonimizado",
+    "Viewer.StatisticsShareCopied": "Informe anonimizado copiado",
     "Viewer.VideoBitrate": "Tasa de vídeo",
     "Viewer.AutomaticQuality": "Ajustar la calidad automáticamente",
     "Viewer.AutomaticQualityTip": "Ajusta fotogramas y tasa dentro de los límites anteriores.",

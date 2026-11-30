@@ -2,8 +2,6 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
-    "Viewer.StatisticsShareCopy": "复制脱敏报告",
-    "Viewer.StatisticsShareCopied": "已复制脱敏报告",
     "Admission.HostCleanupFailed": "远程输入清理未完成",
     "Admission.HostCleanupAction": "请在本机检查键鼠状态，然后停止并重新启动共享。",
     "Admission.TakeoverTitle": "接管连接",
@@ -70,6 +68,8 @@
     "Viewer.FileRateDefault": "20 MiB/s（默认）",
     "Viewer.FileRateUnlimited": "不限速",
     "Viewer.FrameRateLimit": "帧率上限",
+    "Viewer.StatisticsShareCopy": "复制脱敏报告",
+    "Viewer.StatisticsShareCopied": "已复制脱敏报告",
     "Viewer.VideoBitrate": "视频码率",
     "Viewer.AutomaticQuality": "自动检测连接质量",
     "Viewer.AutomaticQualityTip": "自动调整帧率与码率，以上设置作为上限。",

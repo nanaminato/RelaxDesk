@@ -2,8 +2,6 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
-    "Viewer.StatisticsShareCopy": "Copier le rapport anonymisé",
-    "Viewer.StatisticsShareCopied": "Rapport anonymisé copié",
     "Admission.HostCleanupFailed": "La libération des entrées distantes a échoué",
     "Admission.HostCleanupAction": "Vérifiez le clavier et la souris sur l’hôte, puis arrêtez et relancez le partage.",
     "Admission.TakeoverTitle": "Prendre le contrôle",
@@ -70,6 +68,8 @@
     "Viewer.FileRateDefault": "20 MiB/s (Par défaut)",
     "Viewer.FileRateUnlimited": "Illimité",
     "Viewer.FrameRateLimit": "Fréquence",
+    "Viewer.StatisticsShareCopy": "Copier le rapport anonymisé",
+    "Viewer.StatisticsShareCopied": "Rapport anonymisé copié",
     "Viewer.VideoBitrate": "Débit vidéo",
     "Viewer.AutomaticQuality": "Ajuster automatiquement la qualité",
     "Viewer.AutomaticQualityTip": "Ajuste la fréquence et le débit dans les limites ci-dessus.",
