@@ -49,7 +49,8 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
             }
             if (session is null) throw new IOException("Relay control channel has not been opened");
             var socket = await DeviceRelayProtocol.Open(target.Directory.Origin, DeviceRelayProtocol.ViewerPath,
-                session, deadline.Token, kind, sockets, viewerKey, Interlocked.Increment(ref sequence)).ConfigureAwait(false);
+                session, deadline.Token, kind, sockets, viewerKey, Interlocked.Increment(ref sequence),
+                classifyAuthenticationFailure: true).ConfigureAwait(false);
             return new(new RelaySocketStream(socket));
         }
         catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError ||

@@ -50,9 +50,11 @@ internal static class QuicStreamChecks
     static async Task CheckRelayRecoveryErrors()
     {
         var route = new DeviceRelayTarget(new(new Uri("https://localhost"), Guid.NewGuid()), "123456789", new string('A', 64));
-        async Task Check(Func<HttpResponseMessage> response, bool retry)
+        async Task Check(Func<HttpResponseMessage> response, bool retry, HttpStatusCode? upgradeStatus = null)
         {
-            using var transport = new DeviceRelayTransport(route, new RelayErrorHandler(response), sockets: null);
+            using var upgrade = upgradeStatus is { } status
+                ? new HttpMessageInvoker(new RelayErrorHandler(() => new HttpResponseMessage(status))) : null;
+            using var transport = new DeviceRelayTransport(route, new RelayErrorHandler(response), upgrade);
             try
             {
                 await transport.OpenAsync(route.DeviceId, 48200, SessionStreamKind.Control, CancellationToken.None);
@@ -70,6 +72,13 @@ internal static class QuicStreamChecks
         await Check(() => new HttpResponseMessage(HttpStatusCode.Unauthorized), false);
         await Check(() => new HttpResponseMessage(HttpStatusCode.Forbidden), false);
         await Check(() => throw new HttpRequestException(HttpRequestError.SecureConnectionError), false);
+        HttpResponseMessage Created() => new(HttpStatusCode.OK)
+        {
+            Content = System.Net.Http.Json.JsonContent.Create(new DeviceRelaySession(new string('A', 64)))
+        };
+        await Check(Created, false, HttpStatusCode.Unauthorized);
+        await Check(Created, false, HttpStatusCode.Forbidden);
+        await Check(Created, true, HttpStatusCode.ServiceUnavailable);
         Console.WriteLine("PASS Relay recovery retries network unavailability and stops on authentication failure");
     }
 

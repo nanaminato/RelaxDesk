@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.WebSockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -27,12 +29,14 @@ public static class DeviceRelayProtocol
     public const int BufferSize = 16 * 1024;
 
     internal static async Task<ClientWebSocket> Open(Uri origin, string path, string token, CancellationToken cancellation,
-        SessionStreamKind? kind = null, HttpMessageInvoker? invoker = null, ECDsa? viewerKey = null, long sequence = 0)
+        SessionStreamKind? kind = null, HttpMessageInvoker? invoker = null, ECDsa? viewerKey = null, long sequence = 0,
+        bool classifyAuthenticationFailure = false)
     {
         if (origin.Scheme != Uri.UriSchemeHttps || !DeviceDirectoryProtocol.IsHash(token))
             throw new InvalidDataException("Invalid relay endpoint or ticket");
         var uri = new UriBuilder(new Uri(origin, path)) { Scheme = "wss" }.Uri;
         var socket = new ClientWebSocket();
+        socket.Options.CollectHttpResponseDetails = classifyAuthenticationFailure;
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
         socket.Options.SetRequestHeader(TokenHeader, token);
@@ -47,6 +51,12 @@ public static class DeviceRelayProtocol
         {
             await socket.ConnectAsync(uri, invoker, cancellation).ConfigureAwait(false);
             return socket;
+        }
+        catch (WebSocketException error) when (classifyAuthenticationFailure &&
+            socket.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            socket.Dispose();
+            throw new AuthenticationException("Device relay rejected the channel upgrade", error);
         }
         catch
         {
