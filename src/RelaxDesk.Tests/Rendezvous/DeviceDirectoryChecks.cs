@@ -12,16 +12,16 @@ internal static class DeviceDirectoryChecks
 {
     const string Route = "/v1/directory";
 
-    public static async Task Run()
+    public static async Task Run(string? hostPath = null)
     {
         var folder = Directory.CreateTempSubdirectory("relaxdesk-directory-");
-        try { await Run(folder.FullName); }
+        try { await RunChecks(folder.FullName, hostPath); }
         finally { folder.Delete(recursive: true); }
     }
 
-    static async Task Run(string folder)
+    static async Task RunChecks(string folder, string? hostPath)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(hostPath is null ? 35 : 80));
         var ct = deadline.Token;
         int checks = 0;
         void Check(bool condition, string contract)
@@ -197,6 +197,12 @@ internal static class DeviceDirectoryChecks
         Check(first?.DeviceId == "200000000" && second?.DeviceId == "200000001" && ids.Count == 0,
             "A random ID collision retries without overwriting the existing owner");
         Console.WriteLine($"PASS {checks} device directory contracts over HTTPS and SQLite");
+
+        await using var relayServer = CreateServer();
+        await relayServer.StartAsync(ct);
+        var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
+        await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct);
+        await relayServer.StopAsync(ct);
     }
 
     sealed class ManualTime : TimeProvider

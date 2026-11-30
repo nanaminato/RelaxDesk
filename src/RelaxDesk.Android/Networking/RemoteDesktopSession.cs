@@ -135,7 +135,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         CancellationToken ct,
         Func<CancellationToken, Task<bool>>? confirmTakeover = null,
         Func<CancellationToken, Task<bool>>? confirmRdpTakeover = null,
-        bool reconnectOnly = false)
+        bool reconnectOnly = false,
+        DeviceRelayTarget? relayTarget = null)
     {
         host = host.Trim();
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
@@ -144,8 +145,10 @@ internal sealed class RemoteDesktopSession : IDisposable
         ct.ThrowIfCancellationRequested();
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
+        using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget);
         using var client = new SessionClient
         {
+            Transport = relay,
             Network = NetworkMode.Tcp,
             H264Only = true,
             RequestPointerSync = true,

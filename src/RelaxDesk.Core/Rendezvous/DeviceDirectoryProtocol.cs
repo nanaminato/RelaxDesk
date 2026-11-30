@@ -3,12 +3,12 @@ using System.Text;
 
 namespace RelaxDesk.Core;
 
-public enum DeviceDirectoryOperation { Register, Heartbeat, Revoke }
+public enum DeviceDirectoryOperation { Register, Heartbeat, Revoke, RelayHost }
 
 public sealed record DeviceDirectoryChallengeRequest(DeviceDirectoryOperation Operation, string PublicKey, string? HostFingerprint = null);
 public sealed record DeviceDirectoryChallenge(Guid ServerId, string Nonce);
 public sealed record DeviceDirectoryProof(string Nonce, byte[] Signature);
-public sealed record DeviceDirectoryRegistration(string DeviceId);
+public sealed record DeviceDirectoryRegistration(string DeviceId, string? RelayToken = null);
 public sealed record DeviceDirectoryLookup(string DeviceId);
 public sealed record DeviceDirectoryEntry(string DeviceId, string PublicKey, string HostFingerprint);
 public sealed record DeviceDirectoryLookupResult(Guid ServerId, DeviceDirectoryEntry? Entry);

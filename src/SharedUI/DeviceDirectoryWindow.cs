@@ -18,19 +18,23 @@ internal sealed partial class DeviceDirectoryWindow : Window
     readonly TextBox deviceId = new() { MaxLength = 9 };
     readonly TextBox fingerprint = new() { IsReadOnly = true, Visibility = Visibility.Collapsed };
     readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
-    readonly Button lookup, save;
+    readonly Button lookup, save, connect;
     readonly Action<DeviceDirectorySettings?> writeSettings;
     readonly Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>> lookupDevice;
     readonly Action<DeviceDirectorySettings?>? saved;
+    readonly Action<DeviceRelayTarget>? selected;
+    DeviceRelayTarget? relayTarget;
     CancellationTokenSource? query;
 
     internal DeviceDirectoryWindow(Window owner, Action<DeviceDirectorySettings?> writeSettings, DeviceDirectorySettings? current,
         bool viewer, Action<DeviceDirectorySettings?>? saved = null,
-        Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>>? lookupDevice = null)
+        Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>>? lookupDevice = null,
+        Action<DeviceRelayTarget>? selected = null)
     {
         Owner = owner;
         this.writeSettings = writeSettings;
         this.saved = saved;
+        this.selected = selected;
         this.lookupDevice = lookupDevice ?? LookupOnServer;
         LocalizedText.Bind(this, nameof(Title), "Directory.Title");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -58,6 +62,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
         content.Children.Add(status);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         save = ActionButton("Directory.Save");
+        connect = ActionButton("Directory.ConnectRelay");
+        if (selected is not null) actions.Children.Add(connect);
         var cancel = ActionButton("Common.Cancel");
         cancel.IsCancel = true;
         actions.Children.Add(save);
@@ -71,6 +77,12 @@ internal sealed partial class DeviceDirectoryWindow : Window
         deviceId.TextChanged += (_, _) => ResetLookup();
         lookup.Click += async (_, _) => await Lookup();
         save.Click += (_, _) => Save();
+        connect.Click += (_, _) =>
+        {
+            if (relayTarget is not { } target) return;
+            this.selected?.Invoke(target);
+            DialogResult = true;
+        };
         Closed += (_, _) => query?.Cancel();
         UpdateControls();
     }
@@ -91,6 +103,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         bool idle = query is null;
         enabled.IsEnabled = save.IsEnabled = idle;
         origin.IsEnabled = namespaceId.IsEnabled = deviceId.IsEnabled = lookup.IsEnabled = idle && enabled.IsChecked == true;
+        connect.IsEnabled = idle && relayTarget is not null;
     }
 
     void SetStatus(string key) => LocalizedText.Bind(status, nameof(TextBlock.Text), key);
@@ -98,8 +111,10 @@ internal sealed partial class DeviceDirectoryWindow : Window
     void ResetLookup()
     {
         status.Text = "";
+        relayTarget = null;
         fingerprint.Text = "";
         fingerprint.Visibility = Visibility.Collapsed;
+        UpdateControls();
     }
 
     void Save()
@@ -131,6 +146,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
             SetStatus(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
             if (entry is not null)
             {
+                relayTarget = new(settings, entry.DeviceId, entry.HostFingerprint);
                 fingerprint.Text = entry.HostFingerprint;
                 fingerprint.Visibility = Visibility.Visible;
             }

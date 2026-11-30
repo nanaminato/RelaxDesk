@@ -7,7 +7,7 @@ RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Andr
 | 组件 | 职责 |
 | --- | --- |
 | Core | 协议解析、认证与会话状态、授权、质量控制及诊断模型 |
-| Rendezvous | 独立 HTTPS 设备目录，使用 SQLite 保存设备登记和撤销，使用内存租约记录在线状态 |
+| Rendezvous | HTTPS 设备目录与独立的透明 Relay 通道配对。SQLite 保存设备登记和撤销，在线状态及 Relay 会话在内存中管理 |
 | Host / HostShell | Host 协调网络和会话；HostShell 提供本机设置、明确批准和服务维护入口 |
 | Windows 平台层与 native 模块 | 交互会话检查、采集、输入、剪贴板、音频及图形/编解码互操作 |
 | Windows Viewer | 连接界面、解码与显示、本地输入及桌面资源集成 |

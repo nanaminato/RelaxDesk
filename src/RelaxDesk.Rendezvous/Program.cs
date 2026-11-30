@@ -20,9 +20,11 @@ namespace RelaxDesk.Rendezvous
                 options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
             });
             string databasePath = Path.GetFullPath(builder.Configuration["Directory:Database"] ?? "rendezvous.db");
+            builder.Services.AddSingleton(RelayLimits.Read(builder.Configuration));
             builder.Services.AddSingleton(_ => new DeviceRegistry(databasePath));
+            builder.Services.AddSingleton(_ => new RelayBroker(time ?? TimeProvider.System));
             builder.Services.AddSingleton(services => new DeviceDirectory(services.GetRequiredService<DeviceRegistry>(),
-                time ?? TimeProvider.System));
+                time ?? TimeProvider.System, services.GetRequiredService<RelayBroker>()));
             builder.Services.ConfigureHttpJsonOptions(options =>
                 options.SerializerOptions.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow);
             builder.Services.AddRateLimiter(options =>
@@ -51,6 +53,8 @@ namespace RelaxDesk.Rendezvous
                 await next(context);
             });
             app.UseRateLimiter();
+            RelayEndpoints.Map(app);
+            app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
             app.MapGet("/v1/directory", (DeviceDirectory directory) => new DeviceDirectoryServer(directory.ServerId));
             app.MapPost("/v1/directory/challenge", (DeviceDirectoryChallengeRequest request, DeviceDirectory directory) =>
                 directory.Challenge(request) is { } challenge ? Results.Ok(challenge) : Results.BadRequest());

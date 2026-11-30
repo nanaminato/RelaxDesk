@@ -33,12 +33,13 @@ internal sealed partial class DeviceDirectoryWindow
             string hostFingerprint = new('A', 64);
             var settings = new DeviceDirectorySettings(new Uri("https://directory.example/"), Guid.NewGuid());
             DeviceDirectorySettings? persisted = null;
+            DeviceRelayTarget? selected = null;
             var dialog = new DeviceDirectoryWindow(owner, value => persisted = value, null, viewer,
                 lookupDevice: (configuration, id, _) =>
                 {
                     if (configuration != settings || id != Id) throw new InvalidOperationException("Incorrect lookup target");
                     return Task.FromResult<DeviceDirectoryEntry?>(new(id, "test-key", hostFingerprint));
-                });
+                }, selected: viewer ? value => selected = value : null);
             Exception? failure = null;
             dialog.Loaded += async (_, _) =>
             {
@@ -61,13 +62,15 @@ internal sealed partial class DeviceDirectoryWindow
                         await dialog.Lookup();
                         if (dialog.fingerprint.Text != hostFingerprint || dialog.fingerprint.Visibility != Visibility.Visible)
                             throw new InvalidOperationException("Lookup did not show the fingerprint");
+                        if (!dialog.connect.IsEnabled) throw new InvalidOperationException("Online lookup did not enable Relay");
+                        dialog.connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }
-                    dialog.save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    else dialog.save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
                 catch (Exception error) { failure = error; dialog.Close(); }
             };
-            if (dialog.ShowDialog() != true || persisted != settings)
-                throw new InvalidOperationException("Directory configuration was not saved", failure);
+            if (dialog.ShowDialog() != true || (viewer ? selected != new DeviceRelayTarget(settings, Id, hostFingerprint) : persisted != settings))
+                throw new InvalidOperationException("Directory did not save settings or hand off the selected Relay target", failure);
         }
     }
 }

@@ -222,7 +222,8 @@ public sealed partial class ViewerWindow : Window
                 throw new IOException("Injected initial UDP connection failure");
             return WindowsQuicDatagrams.Connect(endpoint, certificate);
         }
-        using var connection = new SessionClient { RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,Network=target.Network,OpenDeviceKey=target.FullControl ? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var relay = target.Relay is null ? null : new DeviceRelayTransport(target.Relay);
+        using var connection = new SessionClient { Transport = relay, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,Network=target.Network,OpenDeviceKey=target.FullControl ? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
         var decoded = new LatestQueue<(DecodedMedia Frame, string? Transport)>(1); var cpu = new CpuBitmapRenderer(image);
@@ -322,23 +323,25 @@ public sealed partial class ViewerWindow : Window
             {
                 string endpoint = new ConnectionEndpoint(target.Host, target.Port).ToString();
                 string? credential = null;
-                if (!App.VerificationMode)
+                if (!App.VerificationMode && target.Relay is null)
                 {
                     try { credential = PasswordLoginSettings.ReadDeviceCredential(endpoint); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                     { ViewerSessionLog.Record("device-credential-read-failed", error); }
                 }
+                Task<bool> Confirm(string presented, CancellationToken ct) =>
+                    target.Relay is { } route && !route.MatchesFingerprint(presented) ? Task.FromResult(false) : ConfirmPasswordServer(presented, ct);
                 await connection.ConnectWithPassword(target.Host, target.Port, previousPin ?? target.Pin,
-                    target.UserName, target.Token, ConfirmPasswordServer, connecting.Token, reconnectOnly: previousPin is not null,
+                    target.UserName, target.Token, Confirm, connecting.Token, reconnectOnly: previousPin is not null,
                     deviceCredential: credential, confirmTakeover: ConfirmSessionTakeover,
                     confirmRdpTakeover: ct => ConfirmSessionTakeover(ct, "Admission.RdpTakeoverBody"));
-                if (!App.VerificationMode && connection.IssuedDeviceCredential is { } issued)
+                if (!App.VerificationMode && target.Relay is null && connection.IssuedDeviceCredential is { } issued)
                 {
                     try { PasswordLoginSettings.SaveDeviceCredential(endpoint, issued); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                     { ViewerSessionLog.Record("device-credential-save-failed", error); }
                 }
-                if (previousPin is null && target.Pin.Length == 0)
+                if (target.Relay is null && previousPin is null && target.Pin.Length == 0)
                 {
                     try { PasswordLoginSettings.SaveServerPin(new ConnectionEndpoint(target.Host, target.Port).ToString(), connection.VerifiedFingerprint); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -369,7 +372,7 @@ public sealed partial class ViewerWindow : Window
             StartAudio(connection,audioTraffic,permissionGate,cancellation.Token);
             long initialCoalescedMoves = outgoing.CoalescedMoves;
             long initialDroppedPointerMoves = Interlocked.Read(ref droppedPointerMoves);
-            BeginStatistics(()=>new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),connection.Video.TransportName,connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight)),
+            BeginStatistics(()=>new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),relay is null ? connection.Video.TransportName : "Relay / TCP/TLS",connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight)),
                 new(new ConnectionEndpoint(target.Host, target.Port).ToString(), DateTimeOffset.UtcNow,
                     DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                     connection.InputVersion, connection.DisplayVersion, connection.VideoVersion, [.. connection.Features]));

@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A 已接入共享客户端的可靠流抽象。阶段 B 已接入自建 HTTPS 设备目录、Host 自动注册与心跳、Windows 和 Android Viewer 按 ID 查询。WebSocket 信令、透明中转、ICE 和实机验收待后续完成。
+状态：阶段 A 已接入共享客户端的可靠流抽象。阶段 B 已接入设备目录和界面。阶段 C 已接入设备 ID、WSS 信令与透明 TCP 字节中转，双机和跨 NAT 验收待完成。ICE 打洞属于阶段 D。
 
 ### 阶段 A 实现与验证
 
@@ -26,10 +26,35 @@ dotnet run --project src/RelaxDesk.Rendezvous -- --urls 'https://0.0.0.0:8443'
 `DeviceDirectoryClient` 提供上述操作及 `Lookup`。查询使用 `POST /v1/directory/lookup`，返回所属服务器和在线设备绑定。未知、离线和已撤销 ID 的结果相同。所有接口要求 HTTPS，带请求大小、连接数和请求速率上限。服务端仅保存设备公钥、Host 指纹、ID 和撤销状态，客户端负责保管本地私钥。目录指纹是持有设备密钥者提交的声明，Viewer 后续接入时仍需执行独立的 Host 指纹核对和首次本机批准。
 
 1. Host 在「设置 → 设备目录」中启用自建服务，填入 HTTPS 地址和 UUID。开始共享后，HostShell 使用独立的当前用户 Windows CNG 非导出密钥注册该 Host 的 TLS 指纹，并每 30 秒续期。共享页显示在线状态，可复制设备 ID。
-2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，可查看在线状态和 Host 指纹。设置可单独保存或关闭。要开始远控，仍使用现有 IP／域名入口并按原流程核对指纹和批准。阶段 C 将接入通过 ID 建立会话的路由。
+2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，查询在线后点击「通过 Relay 连接」，再输入 Host 用户名和密码。核对 Viewer 对话框和 Host 显示的 TLS 指纹，首次连接在 Host 上批准。设置可单独保存或关闭，IP／域名直连入口仍可用。
 3. 停止共享或关闭目录设置会停止心跳，服务端现有在线记录在租约到期后消失。目录不可用时，本地共享及直连继续运行。关闭自建目录设置会恢复仅直连。
 
 `dotnet run --project src/RelaxDesk.Tests -- --device-directory` 启动回环 HTTPS 服务，使用临时 SQLite 库和可控时钟，覆盖伪造、重放、过期、撤销、ID 冲突、自动注册、心跳和恢复。HostShell 与 Viewer 的 `--directory-ui-contracts` 校验 Windows 界面入口、设置验证和查询展示。实机 Windows／Android 和跨网络验收留到后续。
+
+### 阶段 C 自建 Relay
+
+同一服务端口提供 HTTPS 目录和 WSS 信令／转发。Host 出站建立经过设备私钥授权的信令连接，并为每个通道主动打开数据连接。Host 桥只连接当前共享进程的本地监听地址。Viewer 使用会话临时 P-256 密钥签名通道申请，服务端按设备、会话、角色、通道和序号匹配，Host 侧通道票据一次有效。控制、视频、文件、富剪贴板及恢复、反向文件剪贴板和音频各用独立的可靠字节流。服务端外层 TLS 终止后转发的是内层 Host TLS 密文。密码、设备证明、审批和业务通道绑定仍在内层完成。首次手动 Relay 连接会再次提示核对真实 Host TLS 指纹。Relay 凭据和选中的 ID 不写入直连历史或凭据库。
+
+在仓库根目录构建和运行 Linux 容器。将受客户端信任、匹配域名的 PFX 放在 `/srv/relaxdesk/certs`，并在部署环境中注入其密码。容器使用非 root 的 `app` 用户，需能读取该 PFX。SQLite 命名卷保留服务器 UUID 和设备登记。
+
+```bash
+dotnet publish src/RelaxDesk.Rendezvous -c Release -p:UseAppHost=false -o build/relay-publish
+docker build -f packaging/relay/Dockerfile -t relaxdesk-relay build/relay-publish
+docker run -d --name relaxdesk-relay --restart unless-stopped -p 8443:8443 \
+  --mount type=volume,src=relaxdesk-relay-data,dst=/data \
+  --mount type=bind,src=/srv/relaxdesk/certs,dst=/certs,readonly \
+  -e Kestrel__Certificates__Default__Path=/certs/relay.pfx \
+  -e Kestrel__Certificates__Default__Password relaxdesk-relay
+```
+
+只需对外提供服务的 8443/TCP 或自选 HTTPS 端口。使用反向代理时保留 WebSocket 升级并以 HTTPS 连接服务。健康检查为 `GET /healthz`。指标通过 .NET `RelaxDesk.Relay` Meter 暴露转发字节数与活跃隧道数，无设备标签。默认每通道每方向 8 MiB/s、双向合计 16 GiB、空闲 3600 秒，可用 `Relay__BytesPerSecond`、`Relay__ChannelByteLimit`、`Relay__IdleSeconds` 调整。目录和 Relay 仍按单进程部署。Android 的远控能力沿用 Android Viewer 当前支持的范围。
+
+```powershell
+dotnet build RelaxDesk.sln -c Release
+dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll
+```
+
+上述检查从设备 ID 开始，经本机 HTTPS/WSS 中转到合成 Windows Host，覆盖内层证书替换拒绝、密码和首次批准、画面、合成输入、文件、剪贴板、音频和断开。后续用独立网络上的 Host 和 Viewer 按同一清单验证双机和跨 NAT，记录链路、断网恢复及控制流在文件并发下的尾延迟。
 
 ## 1. 产品目标与边界
 无需账号即可使用设备 ID 连接；保留 IP/域名、LAN、Tailscale/frp 兼容及完全离线模式。官方协调服务与自建服务可选，初期不要求商业账号体系。P2P 不设人为画质/帧率付费限制；中转可配置资源配额，不承诺无限免费流量。以低延迟、真实画面和低端平板稳定 1080p30 为验收目标而非现有能力承诺，不做插帧。保持现有 Windows 会话、UAC、授权边界，不把网络可达等同于桌面可控。

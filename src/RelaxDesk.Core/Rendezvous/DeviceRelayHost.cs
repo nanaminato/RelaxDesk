@@ -1,0 +1,105 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace RelaxDesk.Core;
+
+public static class DeviceRelayHost
+{
+    public static Task Run(DeviceDirectoryClient directory, DeviceDirectorySettings settings, IPEndPoint listener,
+        Func<ECDsa> openKey, CancellationToken cancellation) =>
+        Run(directory, settings, listener, openKey, cancellation, null);
+
+    internal static async Task Run(DeviceDirectoryClient directory, DeviceDirectorySettings settings, IPEndPoint listener,
+        Func<ECDsa> openKey, CancellationToken cancellation, HttpMessageInvoker? sockets)
+    {
+        IPAddress address = listener.Address.Equals(IPAddress.Any) ? IPAddress.Loopback :
+            listener.Address.Equals(IPAddress.IPv6Any) ? IPAddress.IPv6Loopback : listener.Address;
+        var target = new IPEndPoint(address, listener.Port);
+        try
+        {
+            while (!cancellation.IsCancellationRequested)
+            {
+                try
+                {
+                    using var openDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                    openDeadline.CancelAfter(TimeSpan.FromSeconds(25));
+                    using var key = openKey();
+                    var authorization = await directory.AuthorizeRelayHost(key, openDeadline.Token).ConfigureAwait(false);
+                    if (authorization?.RelayToken is { } token)
+                    {
+                        using var signal = await DeviceRelayProtocol.Open(settings.Origin, DeviceRelayProtocol.HostSignalPath,
+                            token, openDeadline.Token, invoker: sockets).ConfigureAwait(false);
+                        await Serve(signal, settings.Origin, target, cancellation, sockets).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception error) when (!cancellation.IsCancellationRequested &&
+                    error is (HttpRequestException or WebSocketException or IOException or InvalidDataException or
+                        CryptographicException or AuthenticationException or JsonException or OperationCanceledException))
+                { }
+                await Task.Delay(TimeSpan.FromSeconds(3), cancellation).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+    }
+
+    static async Task Serve(WebSocket signal, Uri origin, IPEndPoint target, CancellationToken cancellation, HttpMessageInvoker? sockets)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var workers = new List<Task>();
+        var buffer = new byte[1024];
+        try
+        {
+            while (!lifetime.IsCancellationRequested)
+            {
+                int length = 0;
+                ValueWebSocketReceiveResult message;
+                do
+                {
+                    if (length == buffer.Length) throw new InvalidDataException("Relay offer exceeds size bound");
+                    message = await signal.ReceiveAsync(buffer.AsMemory(length), lifetime.Token).ConfigureAwait(false);
+                    if (message.MessageType == WebSocketMessageType.Close) return;
+                    if (message.MessageType != WebSocketMessageType.Text) throw new InvalidDataException("Invalid relay offer frame");
+                    length += message.Count;
+                } while (!message.EndOfMessage);
+                var offer = JsonSerializer.Deserialize<DeviceRelayOffer>(buffer.AsSpan(0, length));
+                if (offer is null || !Enum.IsDefined(offer.Kind) || !DeviceDirectoryProtocol.IsHash(offer.Ticket))
+                    throw new InvalidDataException("Invalid relay offer");
+                workers.RemoveAll(task => task.IsCompletedSuccessfully);
+                if (workers.Count < 32)
+                    workers.Add(Attach(origin, target, offer, lifetime.Token, sockets));
+            }
+        }
+        finally
+        {
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(workers).ConfigureAwait(false);
+        }
+    }
+
+    static async Task Attach(Uri origin, IPEndPoint target, DeviceRelayOffer offer, CancellationToken cancellation, HttpMessageInvoker? sockets)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        try
+        {
+            using var opening = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            opening.CancelAfter(TimeSpan.FromSeconds(10));
+            using var tcp = new TcpClient(target.AddressFamily) { NoDelay = true };
+            await tcp.ConnectAsync(target, opening.Token).ConfigureAwait(false);
+            using var outer = await DeviceRelayProtocol.Open(origin, DeviceRelayProtocol.HostStreamPath,
+                offer.Ticket, opening.Token, offer.Kind, sockets).ConfigureAwait(false);
+            using var relay = new RelaySocketStream(outer);
+            var local = tcp.GetStream();
+            Task toHost = relay.CopyToAsync(local, DeviceRelayProtocol.BufferSize, lifetime.Token);
+            Task toRemote = local.CopyToAsync(relay, DeviceRelayProtocol.BufferSize, lifetime.Token);
+            await Task.WhenAny(toHost, toRemote).ConfigureAwait(false);
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(toHost, toRemote).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or SocketException or WebSocketException or OperationCanceledException)
+        { }
+    }
+}

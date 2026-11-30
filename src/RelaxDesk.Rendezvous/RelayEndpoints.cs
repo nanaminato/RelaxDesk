@@ -1,0 +1,137 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Diagnostics.Metrics;
+using System.Net.WebSockets;
+using System.Text.Json;
+using RelaxDesk.Core;
+
+namespace RelaxDesk.Rendezvous;
+
+internal static class RelayEndpoints
+{
+    static readonly Meter Meter = new("RelaxDesk.Relay");
+    static readonly Counter<long> ForwardedBytes = Meter.CreateCounter<long>("relaxdesk.relay.forwarded_bytes", "By");
+    static readonly UpDownCounter<long> ActiveTunnels = Meter.CreateUpDownCounter<long>("relaxdesk.relay.active_tunnels");
+
+    public static void Map(WebApplication app)
+    {
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(10) });
+        app.MapPost(DeviceRelayProtocol.SessionPath, (DeviceRelayRequest request, DeviceDirectory directory, RelayBroker relay) =>
+            request.ServerId == directory.ServerId && directory.Lookup(request.DeviceId) is not null &&
+            relay.StartSession(request.DeviceId, request.ViewerKey) is { } token
+                ? Results.Ok(new DeviceRelaySession(token)) : Results.NotFound());
+        app.MapGet(DeviceRelayProtocol.HostSignalPath, HostSignal);
+        app.MapGet(DeviceRelayProtocol.HostStreamPath, HostStream);
+        app.MapGet(DeviceRelayProtocol.ViewerPath, Viewer);
+    }
+
+    static async Task HostSignal(HttpContext context, RelayBroker relay)
+    {
+        string? token = Ticket(context);
+        if (token is null || relay.Join(token) is not { } host)
+        { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        try
+        {
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            Task sending = SendOffers();
+            Task receiving = socket.ReceiveAsync(new byte[1].AsMemory(), lifetime.Token).AsTask();
+            await Task.WhenAny(sending, receiving);
+            await lifetime.CancelAsync();
+            await Task.WhenAll(sending, receiving);
+
+            async Task SendOffers()
+            {
+                await foreach (var offer in host.Offers.Reader.ReadAllAsync(lifetime.Token))
+                    await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(offer).AsMemory(), WebSocketMessageType.Text, true, lifetime.Token);
+            }
+        }
+        catch (Exception error) when (IsDisconnect(error)) { }
+        finally { relay.Leave(host); }
+    }
+
+    static async Task HostStream(HttpContext context, RelayBroker relay)
+    {
+        string? token = Ticket(context);
+        if (token is null || ChannelKind(context) is not { } kind || relay.ClaimTunnel(token, kind) is not { } tunnel)
+        { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+
+        try
+        {
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            tunnel.HostSocket.TrySetResult(socket);
+            await tunnel.Done.Task.WaitAsync(context.RequestAborted);
+        }
+        catch (Exception error) when (IsDisconnect(error)) { tunnel.HostSocket.TrySetCanceled(); }
+    }
+
+    static async Task Viewer(HttpContext context, RelayBroker relay, RelayLimits limits)
+    {
+        string? token = Ticket(context);
+        if (token is null || ChannelKind(context) is not { } kind ||
+            !long.TryParse(context.Request.Headers[DeviceRelayProtocol.SequenceHeader].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long sequence) ||
+            relay.StartTunnel(token, kind, sequence, context.Request.Headers[DeviceRelayProtocol.ProofHeader]) is not { } tunnel)
+        { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, tunnel.Group.Lifetime.Token);
+        try
+        {
+            using var client = await context.WebSockets.AcceptWebSocketAsync();
+            var host = await tunnel.HostSocket.Task.WaitAsync(TimeSpan.FromSeconds(12), lifetime.Token);
+            ActiveTunnels.Add(1);
+            try { await Copy(client, host, limits, lifetime); }
+            finally { ActiveTunnels.Add(-1); }
+        }
+        catch (Exception error) when (IsDisconnect(error) || error is TimeoutException) { }
+        finally { relay.FinishTunnel(token, tunnel); }
+    }
+
+    static async Task Copy(WebSocket viewer, WebSocket host, RelayLimits limits, CancellationTokenSource lifetime)
+    {
+        long bytes = 0;
+        lifetime.CancelAfter(limits.Idle);
+        Task upstream = Pump(viewer, host);
+        Task downstream = Pump(host, viewer);
+        await Task.WhenAny(upstream, downstream);
+        await lifetime.CancelAsync();
+        await Task.WhenAll(upstream, downstream);
+
+        async Task Pump(WebSocket from, WebSocket to)
+        {
+            var buffer = new byte[DeviceRelayProtocol.BufferSize];
+            var sentAt = Stopwatch.StartNew();
+            double nextSend = 0;
+            while (!lifetime.IsCancellationRequested)
+            {
+                var result = await from.ReceiveAsync(buffer.AsMemory(), lifetime.Token);
+                if (result.MessageType == WebSocketMessageType.Close) return;
+                if (result.MessageType != WebSocketMessageType.Binary) throw new IOException("Invalid relay frame");
+                if (result.Count == 0) continue;
+                if (Interlocked.Add(ref bytes, result.Count) > limits.ChannelByteLimit) throw new IOException("Relay channel quota exceeded");
+                lifetime.CancelAfter(limits.Idle);
+                double elapsed = sentAt.Elapsed.TotalSeconds;
+                // Allow a short burst, then pace each direction on its dedicated tunnel.
+                nextSend = Math.Max(elapsed - .05, nextSend) + (double)result.Count / limits.BytesPerSecond;
+                if (nextSend > elapsed) await Task.Delay(TimeSpan.FromSeconds(nextSend - elapsed), lifetime.Token);
+                await to.SendAsync(buffer.AsMemory(0, result.Count), WebSocketMessageType.Binary, true, lifetime.Token);
+                ForwardedBytes.Add(result.Count);
+            }
+        }
+    }
+
+    static string? Ticket(HttpContext context)
+    {
+        string? value = context.Request.Headers[DeviceRelayProtocol.TokenHeader];
+        return context.WebSockets.IsWebSocketRequest && DeviceDirectoryProtocol.IsHash(value) ? value : null;
+    }
+
+    static SessionStreamKind? ChannelKind(HttpContext context)
+    {
+        string? value = context.Request.Headers[DeviceRelayProtocol.ChannelHeader];
+        return Enum.TryParse<SessionStreamKind>(value, out var kind) && kind.ToString() == value ? kind : null;
+    }
+
+    static bool IsDisconnect(Exception error) =>
+        error is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException;
+}

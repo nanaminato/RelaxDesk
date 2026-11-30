@@ -40,6 +40,9 @@ public sealed class DeviceDirectoryClient : IDisposable
     public Task<DeviceDirectoryRegistration?> Revoke(ECDsa key, CancellationToken cancellation) =>
         Prove(key, new(DeviceDirectoryOperation.Revoke, DeviceIdentity.Export(key)), cancellation);
 
+    internal Task<DeviceDirectoryRegistration?> AuthorizeRelayHost(ECDsa key, CancellationToken cancellation) =>
+        Prove(key, new(DeviceDirectoryOperation.RelayHost, DeviceIdentity.Export(key)), cancellation);
+
     public async Task<DeviceDirectoryEntry?> Lookup(string deviceId, CancellationToken cancellation)
     {
         if (!DeviceDirectoryProtocol.IsDeviceId(deviceId)) throw new ArgumentException("Invalid device ID", nameof(deviceId));

@@ -31,6 +31,12 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     public const string ExtraHost = "rd_host";
     public const string ExtraPort = "rd_port";
     public const string ExtraUser = "rd_user";
+    internal const string ExtraRelayOrigin = "rd_relay_origin";
+    internal const string ExtraRelayNamespace = "rd_relay_namespace";
+    internal const string ExtraRelayDevice = "rd_relay_device";
+    internal const string ExtraRelayFingerprint = "rd_relay_fingerprint";
+    DeviceRelayTarget? relayTarget;
+    bool invalidRelay;
 
     const string LanPermission = "android.permission.ACCESS_LOCAL_NETWORK";
     const int LanRequest = 32;
@@ -413,6 +419,25 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
     bool PopulateFromIntentOrStore()
     {
+        if (Intent?.GetStringExtra(ExtraRelayOrigin) is { } relayOrigin)
+        {
+            var settings = DeviceDirectorySettings.Parse(relayOrigin, Intent.GetStringExtra(ExtraRelayNamespace) ?? "");
+            string? id = Intent.GetStringExtra(ExtraRelayDevice);
+            string? pin = Intent.GetStringExtra(ExtraRelayFingerprint);
+            if (settings is null || !DeviceDirectoryProtocol.IsDeviceId(id) || !DeviceDirectoryProtocol.IsHash(pin))
+            {
+                invalidRelay = true;
+                statusText.Text = AndroidStrings.Get("Directory.InvalidSettings");
+                return false;
+            }
+            relayTarget = new(settings, id!, pin!);
+            pcName = AndroidStrings.Format("Directory.RelaySelected", id!);
+            hostInput.Text = id;
+            portInput.Text = "48200";
+            hostInput.Enabled = portInput.Enabled = rememberPassCheck.Enabled = false;
+            statusText.Text = pcName;
+            return false;
+        }
         string? intentHost = Intent?.GetStringExtra(ExtraHost);
         if (!string.IsNullOrWhiteSpace(intentHost))
         {
@@ -492,7 +517,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
     void StartConnect(bool useSavedPassword = false)
     {
-        if (!foreground || requestingPermission || session is not null || IsFinishing) return;
+        if (!foreground || requestingPermission || session is not null || IsFinishing || invalidRelay) return;
         string ip = (hostInput.Text ?? "").Trim();
         if (string.IsNullOrWhiteSpace(ip) || !int.TryParse(portInput.Text, out int port) || port is < 1 or > 65535)
         {
@@ -516,7 +541,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             return;
         }
 
-        if (!HasLanPermission())
+        if (relayTarget is null && !HasLanPermission())
         {
             retryAutoAfterPermission = useSavedPassword;
             requestingPermission = true;
@@ -526,6 +551,11 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         }
 
         passInput.Text = "";
+        if (relayTarget is not null)
+        {
+            BeginSessionConnect(ip, port, username, password);
+            return;
+        }
         if (useSavedPassword)
         {
             rememberPassCheck.Checked = true;
@@ -566,6 +596,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
     void LoadSavedPasswordIfAny()
     {
+        if (relayTarget is not null || invalidRelay) return;
         string ip = (hostInput.Text ?? "").Trim();
         string user = (userInput.Text ?? "").Trim();
         if (string.IsNullOrEmpty(ip) || string.IsNullOrEmpty(user) || !int.TryParse(portInput.Text, out int port))
@@ -590,9 +621,11 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         string displayName = string.IsNullOrWhiteSpace(pcName) ? ip : pcName;
         // An Intent/list row may predate a completed certificate confirmation.
         // Resolve trust for the actual endpoint on every attempt.
-        string pinToUse = ConnectionStore.Load(this).FirstOrDefault(e =>
+        var route = relayTarget;
+        string pinToUse = route is not null ? "" : ConnectionStore.Load(this).FirstOrDefault(e =>
             string.Equals(e.Host, ip, StringComparison.OrdinalIgnoreCase) && e.Port == port)?.Fingerprint ?? "";
-        ConnectionStore.SaveOrUpdate(this, new SavedHostEntry(displayName, ip, port, pinToUse, username, DateTime.UtcNow.Ticks));
+        if (route is null)
+            ConnectionStore.SaveOrUpdate(this, new SavedHostEntry(displayName, ip, port, pinToUse, username, DateTime.UtcNow.Ticks));
 
         var cts = new CancellationTokenSource();
         sessionCts = cts;
@@ -701,16 +734,17 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                     {
                         await activeSession.RunAsync(ip, port, approvedPin ?? pinToUse, username, password,
                             AndroidDeviceKey.OpenProbeKey,
-                            recovering ? (_, _) => Task.FromResult(false) : ConfirmServerCertificateAsync,
+                            (pin, token) => recovering || route is not null && !route.MatchesFingerprint(pin)
+                                ? Task.FromResult(false) : ConfirmServerCertificateAsync(pin, token),
                             pin =>
                             {
                                 verified = pin;
-                                if (!recovering)
+                                if (!recovering && route is null)
                                     ConnectionStore.SaveOrUpdate(this,
                                         new SavedHostEntry(displayName, ip, port, pin, username, DateTime.UtcNow.Ticks));
                             }, attempt.Token,
                             recovering ? null : ConfirmSessionTakeoverAsync,
-                            recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering);
+                            recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering, relayTarget: route);
                         break;
                     }
                     catch (Exception error) when (!cts.IsCancellationRequested)
@@ -802,7 +836,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 ShowConnectionProgress(false);
                 if (credentialsRejected)
                 {
-                    PasswordStore.Clear(this, ip, port, username);
+                    if (route is null) PasswordStore.Clear(this, ip, port, username);
                     if (foreground) passInput.RequestFocus();
                 }
                 else if (foreground)

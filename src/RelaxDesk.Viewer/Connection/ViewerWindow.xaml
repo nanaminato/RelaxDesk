@@ -111,7 +111,7 @@
                     <Grid>
                         <Border x:Name="basicConnection">
                             <StackPanel x:Name="signInForm" Margin="20,14,20,8">
-                                <Grid Style="{StaticResource FieldRow}">
+                                <Grid x:Name="directEndpointRow" Style="{StaticResource FieldRow}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" />
                                         <ColumnDefinition />
@@ -128,6 +128,10 @@
                                         <TextBox x:Name="port" Grid.Column="2" Text="48200" />
                                     </Grid>
                                 </Grid>
+                                <DockPanel x:Name="relayEndpointRow" Visibility="Collapsed" Margin="0,0,0,10">
+                                    <Button x:Name="clearRelayTarget" DockPanel.Dock="Right" Content="{ui:Loc Directory.UseDirect}" />
+                                    <TextBlock x:Name="relayEndpointLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                </DockPanel>
                                 <Grid Style="{StaticResource FieldRow}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" />

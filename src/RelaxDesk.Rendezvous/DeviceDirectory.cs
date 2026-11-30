@@ -3,7 +3,7 @@ using RelaxDesk.Core;
 
 namespace RelaxDesk.Rendezvous;
 
-internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time)
+internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time, RelayBroker relay)
 {
     const int MaxChallenges = 4096;
     internal static readonly TimeSpan ChallengeLifetime = TimeSpan.FromSeconds(30);
@@ -61,10 +61,16 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
                 : registry.FindActive(request.PublicKey);
             if (entry is null) return null;
 
+            if (request.Operation == DeviceDirectoryOperation.RelayHost)
+            {
+                return FindLive(entry.DeviceId, now) is not null && relay.Authorize(entry.DeviceId) is { } token
+                    ? new(entry.DeviceId, token) : null;
+            }
             if (request.Operation == DeviceDirectoryOperation.Revoke)
             {
                 registry.Revoke(request.PublicKey);
                 leases.Remove(entry.DeviceId);
+                relay.Revoke(entry.DeviceId);
             }
             else
             {

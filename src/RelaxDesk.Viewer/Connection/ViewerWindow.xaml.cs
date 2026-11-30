@@ -10,7 +10,8 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    string SessionEndpoint => host.Text;
+    DeviceRelayTarget? relayTarget;
+    string SessionEndpoint => relayTarget is { } route ? Strings.Format("Directory.RelaySelected", route.DeviceId) : host.Text;
 
     bool optionsExpanded, desktopView;
     Rect connectionBounds;
@@ -22,9 +23,11 @@ public sealed partial class ViewerWindow
         InitializeComponent();
         openDirectory.Click += (_, _) =>
         {
+            if (connectionRun is not null) return;
             var preferences = new DirectoryPreferences(host: false);
-            new DeviceDirectoryWindow(this, preferences.Write, preferences.Read(), viewer: true).ShowDialog();
+            new DeviceDirectoryWindow(this, preferences.Write, preferences.Read(), viewer: true, selected: SetRelayTarget).ShowDialog();
         };
+        clearRelayTarget.Click += (_, _) => SetRelayTarget(null);
         optionsButton.Click += (_, _) => SetOptionsExpanded(!optionsExpanded);
         cancelConnection.Click += (_, _) =>
         {
@@ -47,6 +50,25 @@ public sealed partial class ViewerWindow
         ConfigureSavedCredentials();
         ConfigurePreferences();
         ConfigureLanguageSelector();
+    }
+
+    void SetRelayTarget(DeviceRelayTarget? target)
+    {
+        relayTarget = target;
+        directEndpointRow.Visibility = target is null ? Visibility.Visible : Visibility.Collapsed;
+        relayEndpointRow.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
+        rememberCredentials.IsEnabled = connectionHistoryPanel.IsEnabled = target is null;
+        if (target is null)
+        {
+            credentialEndpoint = null;
+            LoadSavedCredential(endpointChanged: true);
+            return;
+        }
+        LocalizedText.Bind(relayEndpointLabel, "Text", "Directory.RelaySelected", target.DeviceId);
+        token.Clear();
+        loginName.Clear();
+        rememberCredentials.IsChecked = false;
+        loginName.Focus();
     }
 
     void ConfigureLanguageSelector()

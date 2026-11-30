@@ -1,4 +1,7 @@
 {
+  "Directory.ConnectRelay": "Connexion via Relay",
+  "Directory.UseDirect": "Utiliser l’IP ou le nom d’hôte",
+  "Directory.RelaySelected": "Relay · ID {0}",
   "Directory.Title": "Annuaire des appareils",
   "Directory.UseServer": "Utiliser un annuaire auto-hébergé",
   "Directory.Origin": "Adresse HTTPS du serveur",

@@ -17,7 +17,8 @@ public sealed class SessionClient : IDisposable
     bool disposed;
     int connectionStarted;
     IPAddress? directPeerAddress;
-    public ISessionTransport Transport { get; init; } = DirectTcpSessionTransport.Instance;
+    public ISessionTransport? Transport { get; init; }
+    ISessionTransport ActiveTransport => Transport ?? DirectTcpSessionTransport.Instance;
     public SslStream? AudioData{get;private set;}
     public string? AudioFailure{get;private set;}
     public SslStream Control { get; private set; } = null!;
@@ -104,7 +105,7 @@ public sealed class SessionClient : IDisposable
             !ClipboardRecoveryProtocol.IsOffer(offer, 0)) throw new AuthenticationException("Invalid clipboard recovery offer");
         using var deadline = LinkLifetime(ct);
         deadline.CancelAfter(ClipboardRecoveryProtocol.AttachTimeout);
-        var connection = await Transport.OpenAsync(clipboardHost, clipboardPort, SessionStreamKind.ClipboardRecovery, deadline.Token);
+        var connection = await ActiveTransport.OpenAsync(clipboardHost, clipboardPort, SessionStreamKind.ClipboardRecovery, deadline.Token);
         var tls = new SslStream(connection.Stream, false, (_, cert, _, _) =>
             cert?.GetCertHashString(HashAlgorithmName.SHA256) == VerifiedFingerprint);
         try
@@ -229,7 +230,7 @@ public sealed class SessionClient : IDisposable
         {
             var token=deadline??ct;
             ConnectionStepChanged?.Invoke(channel + "-tcp");
-            var connection = await Transport.OpenAsync(host, port, kind, token);
+            var connection = await ActiveTransport.OpenAsync(host, port, kind, token);
             var stream = new SslStream(connection.Stream, false, (_, cert, _, _) =>
             {
                 if (cert is null) return false;

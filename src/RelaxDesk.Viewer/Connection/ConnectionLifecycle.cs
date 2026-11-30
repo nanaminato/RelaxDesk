@@ -12,7 +12,7 @@ public sealed partial class ViewerWindow
     CancellationTokenSource? connectionRun;
     ConnectionPhase connectionPhase;
     int connectionGeneration;
-    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null)
+    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
     sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable);
     void StopConnection() { connectionRun?.Cancel(); session?.Cancel(); }
@@ -35,10 +35,14 @@ public sealed partial class ViewerWindow
     {
         if (connectionRun is not null) return;
         ClearConnectionError();
-        if (!int.TryParse(port.Text, out int number) || !ConnectionHistory.TryEndpoint(host.Text.Trim(), number, out var endpoint))
+        var relay = relayTarget;
+        ConnectionEndpoint? endpoint;
+        int number;
+        if (relay is not null) { number = 48200; endpoint = new(relay.DeviceId, number); }
+        else if (!int.TryParse(port.Text, out number) || !ConnectionHistory.TryEndpoint(host.Text.Trim(), number, out endpoint))
         { LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text461"); ShowConnectionError(new FormatException("Invalid endpoint"), "configuration"); return; }
         var target = new ConnectionTarget(endpoint.Address, number, pinnedConnection.IsChecked == true, fingerprint.Text, token.Password, RequestedFeatures(), fullScreen || startFullScreen.IsChecked == true,DisplayProtocol.TopologyVersion,networkMode.SelectedIndex switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto }, fullControl);
-        if (!App.VerificationMode || !(IPAddress.TryParse(endpoint.Address, out var address) && IPAddress.IsLoopback(address)) || loginName.Text.Length != 0)
+        if (relay is not null || !App.VerificationMode || !(IPAddress.TryParse(endpoint.Address, out var address) && IPAddress.IsLoopback(address)) || loginName.Text.Length != 0)
         {
             string name = loginName.Text.Trim();
             if (!PasswordVerifier.ValidUserName(name) || !PasswordVerifier.ValidPasswordLength(target.Token.Length))
@@ -46,7 +50,8 @@ public sealed partial class ViewerWindow
                 LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text462",PasswordVerifier.MinimumPasswordLength,PasswordVerifier.MaximumPasswordLength);
                 return;
             }
-            target = target with { UserName = name, Pin = RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(endpoint.ToString()) ?? "", FullControl = true };
+            target = target with { UserName = name, Pin = relay is null ? RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(endpoint.ToString()) ?? "" : "",
+                FullControl = true, Relay = relay, Network = relay is null ? target.Network : NetworkMode.Tcp };
             token.Clear();
         }
         if (smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
@@ -66,7 +71,7 @@ public sealed partial class ViewerWindow
                     retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
                     {
                         recoveryBudget.CancelAfter(Timeout.InfiniteTimeSpan);
-                        QueueConnectionHistory(target.Host, target.Port);
+                        if (target.Relay is null) QueueConnectionHistory(target.Host, target.Port);
                         if (!credentialSaved)
                         {
                             SaveConnectedCredential(target, remember);

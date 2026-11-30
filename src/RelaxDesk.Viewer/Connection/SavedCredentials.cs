@@ -12,7 +12,8 @@ public sealed partial class ViewerWindow
     ViewerCredentialStore? credentialStore;
     bool loadingCredential;
     string? credentialEndpoint;
-    string? CurrentCredentialEndpoint() => int.TryParse(port.Text, out int number) && ConnectionHistory.TryEndpoint(host.Text.Trim(), number, out var endpoint) ? endpoint.ToString() : null;
+    string? CurrentCredentialEndpoint() => relayTarget is null && int.TryParse(port.Text, out int number) &&
+        ConnectionHistory.TryEndpoint(host.Text.Trim(), number, out var endpoint) ? endpoint.ToString() : null;
 
     void ConfigureSavedCredentials()
     {
@@ -40,7 +41,7 @@ public sealed partial class ViewerWindow
 
     void LoadSavedCredential(bool endpointChanged)
     {
-        if (loadingCredential || connectionRun is not null) return;
+        if (loadingCredential || connectionRun is not null || relayTarget is not null) return;
         string? endpoint = CurrentCredentialEndpoint();
         if (endpointChanged && endpoint == credentialEndpoint) return;
         loadingCredential = true;
@@ -58,7 +59,7 @@ public sealed partial class ViewerWindow
     }
     void SaveConnectedCredential(ConnectionTarget target, bool remember)
     {
-        if (target.UserName is null) return;
+        if (target.UserName is null || target.Relay is not null) return;
         string endpoint = new ConnectionEndpoint(target.Host, target.Port).ToString();
         preferences = preferences with { LoginNames = [new(endpoint, target.UserName), .. preferences.LoginNames.Where(entry => entry.Endpoint != endpoint).Take(19)] };
         SavePreferences();

@@ -1,0 +1,255 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using RelaxDesk.Core;
+
+internal static class DeviceRelayChecks
+{
+    public static async Task RunContainer(string origin, string certificate, string hostPath)
+    {
+        using var cert = X509CertificateLoader.LoadCertificateFromFile(certificate);
+        var server = new Uri(origin);
+        if (server.Scheme != Uri.UriSchemeHttps || !IPAddress.TryParse(server.Host, out var address) || !IPAddress.IsLoopback(address))
+            throw new ArgumentException("Container fixture requires loopback HTTPS");
+        SocketsHttpHandler Handler() => new()
+        {
+            AllowAutoRedirect = false, SslOptions = new SslClientAuthenticationOptions
+            {
+                CertificateChainPolicy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { cert } }
+            }
+        };
+        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var client = new HttpClient(Handler()) { BaseAddress = server };
+        var identity = await client.GetFromJsonAsync<DeviceDirectoryServer>("/v1/directory", ct.Token)
+            ?? throw new IOException("Container directory unavailable");
+        var folder = Directory.CreateTempSubdirectory("relaxdesk-relay-container-");
+        try { await Run(new(server, identity.ServerId), Handler, hostPath, folder.FullName, ct.Token); }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    public static async Task Run(DeviceDirectorySettings settings, Func<SocketsHttpHandler> handler,
+        string? hostPath, string folder, CancellationToken ct)
+    {
+        using var sockets = new HttpMessageInvoker(handler());
+        using var wire = new HttpClient(handler()) { BaseAddress = settings.Origin };
+        using var directory = new DeviceDirectoryClient(settings.Origin, settings.ServerId, handler());
+        using var identity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var streamKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var impostor = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string viewerKey = DeviceIdentity.Export(streamKey);
+        long sequence = 0;
+        using var certificate = SessionCertificate.Create();
+        string fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        if (await directory.AuthorizeRelayHost(identity, ct) is not null) throw new IOException("Unregistered key opened relay signaling");
+        string deviceId = (await directory.Register(identity, fingerprint, ct))!.DeviceId;
+        string hostToken = (await directory.AuthorizeRelayHost(identity, ct))!.RelayToken!;
+        using var signal = await Open(DeviceRelayProtocol.HostSignalPath, hostToken);
+        await Reject(DeviceRelayProtocol.HostSignalPath, hostToken);
+        using (var wrong = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath, new DeviceRelayRequest(Guid.NewGuid(), deviceId, viewerKey), ct))
+            if (wrong.StatusCode != HttpStatusCode.NotFound) throw new IOException("Relay accepted the wrong namespace");
+        string group = await CreateGroup(wire, settings, deviceId, viewerKey, ct);
+        await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.File);
+        await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Control, impostor);
+        using var viewer = await Open(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Control);
+        var control = await ReceiveOffer();
+        await Reject(DeviceRelayProtocol.HostStreamPath, control.Ticket, SessionStreamKind.File);
+        using var host = await Open(DeviceRelayProtocol.HostStreamPath, control.Ticket, control.Kind);
+        await Reject(DeviceRelayProtocol.HostStreamPath, control.Ticket, control.Kind);
+        await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Control);
+        using var endToEndViewer = new SslStream(new RelaySocketStream(viewer), false, (_, cert, _, _) =>
+            cert?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint);
+        using var endToEndHost = new SslStream(new RelaySocketStream(host));
+        await Task.WhenAll(
+            endToEndHost.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct),
+            endToEndViewer.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "RelaxDesk" }, ct));
+        byte[] payload = RandomNumberGenerator.GetBytes(96 * 1024);
+        var loaded = new byte[payload.Length];
+        await Task.WhenAll(endToEndViewer.WriteAsync(payload.AsMemory(), ct).AsTask(),
+            endToEndHost.ReadExactlyAsync(loaded.AsMemory(), ct).AsTask());
+        if (!payload.AsSpan().SequenceEqual(loaded)) throw new IOException("Relay changed inner TLS data");
+
+        using var fileViewer = await Open(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.File);
+        var file = await ReceiveOffer();
+        using var fileHost = await Open(DeviceRelayProtocol.HostStreamPath, file.Ticket, file.Kind);
+        if (file.Kind != SessionStreamKind.File) throw new IOException("Relay offer was not bound to its channel");
+        await endToEndViewer.WriteAsync(new byte[] { 42 }, ct);
+        if (await endToEndHost.ReadAsync(loaded.AsMemory(0, 1), ct) != 1 || loaded[0] != 42)
+            throw new IOException("Control traffic stalled while an independent file channel was open");
+        viewer.Dispose();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            if ((await fileViewer.ReceiveAsync(loaded.AsMemory(0, 1), timeout.Token)).MessageType != WebSocketMessageType.Close)
+                throw new IOException("Relay session closure leaked an attachment");
+        }
+        catch (WebSocketException) { }
+        await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Audio);
+        Console.WriteLine("PASS relay namespace, Host proof and one-use grants, session/channel binding, inner TLS, independent file/control and group cleanup");
+
+        if (hostPath is not null) await VerifyRealHost(hostPath, folder, settings, handler, sockets, wire, directory, ct);
+
+        Task<ClientWebSocket> Open(string path, string token, SessionStreamKind? kind = null, ECDsa? key = null) =>
+            DeviceRelayProtocol.Open(settings.Origin, path, token, ct, kind, sockets,
+                path == DeviceRelayProtocol.ViewerPath ? key ?? streamKey : null, Interlocked.Increment(ref sequence));
+        async Task Reject(string path, string token, SessionStreamKind? kind = null, ECDsa? key = null)
+        {
+            try { using var unexpected = await Open(path, token, kind, key); }
+            catch (WebSocketException) { return; }
+            throw new IOException("Relay accepted an invalid or replayed ticket");
+        }
+        async Task<DeviceRelayOffer> ReceiveOffer()
+        {
+            byte[] buffer = new byte[1024];
+            var frame = await signal.ReceiveAsync(buffer.AsMemory(), ct);
+            if (frame.MessageType != WebSocketMessageType.Text || !frame.EndOfMessage) throw new IOException("Missing relay offer");
+            return JsonSerializer.Deserialize<DeviceRelayOffer>(buffer.AsSpan(0, frame.Count))!;
+        }
+    }
+
+    static async Task<string> CreateGroup(HttpClient wire, DeviceDirectorySettings settings, string deviceId, string viewerKey, CancellationToken ct)
+    {
+        using var response = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath, new DeviceRelayRequest(settings.ServerId, deviceId, viewerKey), ct);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<DeviceRelaySession>(ct))!.Token;
+    }
+
+    static async Task VerifyRealHost(string hostPath, string folder, DeviceDirectorySettings settings,
+        Func<SocketsHttpHandler> handler, HttpMessageInvoker sockets, HttpClient wire, DeviceDirectoryClient directory, CancellationToken ct)
+    {
+        using var reservation = new TcpListener(IPAddress.Loopback, 0);
+        reservation.Start();
+        var endpoint = (IPEndPoint)reservation.LocalEndpoint;
+        reservation.Stop();
+        const string user = "relay-fixture";
+        string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        string root = Path.Combine(folder, "host");
+        Directory.CreateDirectory(Path.Combine(root, "host-copy"));
+        await File.WriteAllTextAsync(Path.Combine(root, "host-copy", "remote.txt"), "relay clipboard fixture", ct);
+        var start = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (string arg in new[] { Path.GetFullPath(hostPath), "--shell", "--file-root", root, "127.0.0.1",
+            endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), "test-clipboard-files" }) start.ArgumentList.Add(arg);
+        start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
+        using var process = Process.Start(start) ?? throw new IOException("Could not start synthetic Windows Host");
+        var errors = process.StandardError.ReadToEndAsync();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task? bridge = null;
+        bool inputReachedHost = false;
+        try
+        {
+            string fingerprint = (await Event("listening")).GetProperty("serverFingerprint").GetString()!;
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var viewerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var registration = await directory.Register(key, fingerprint, ct);
+            var lookup = await directory.Lookup(registration!.DeviceId, ct);
+            var route = new DeviceRelayTarget(settings, lookup!.DeviceId, lookup.HostFingerprint);
+            var privateKey = key.ExportParameters(true);
+            bridge = DeviceRelayHost.Run(directory, settings, endpoint, () => ECDsa.Create(privateKey), stop.Token, sockets);
+
+            // Wait for the independently authenticated Host signal before starting inner TLS.
+            for (int attempt = 0; ; attempt++)
+            {
+                using var probe = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
+                    new DeviceRelayRequest(settings.ServerId, route.DeviceId, DeviceIdentity.Export(viewerKey)), ct);
+                if (probe.IsSuccessStatusCode) break;
+                if (attempt == 40) throw new IOException("Host relay bridge did not become available");
+                await Task.Delay(100, ct);
+            }
+
+            var changed = route with { HostFingerprint = new string(fingerprint[0] == 'A' ? 'B' : 'A', 64) };
+            using (var wrongTransport = new DeviceRelayTransport(changed, handler(), sockets))
+            using (var rejected = new SessionClient { Transport = wrongTransport,
+                OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)) })
+            {
+                try
+                {
+                    await rejected.ConnectWithPassword(route.DeviceId, 48200, "", user, password,
+                        (presented, _) => Task.FromResult(changed.MatchesFingerprint(presented)), ct);
+                    throw new InvalidOperationException("A substituted inner Host fingerprint was accepted");
+                }
+                catch (AuthenticationException) { }
+            }
+            await Event("listening", rejectApproval: true);
+
+            using var transport = new DeviceRelayTransport(route, handler(), sockets);
+            using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
+                OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
+                ConnectQuic = (_, _) => throw new IOException("Relay attempted UDP") };
+            bool pinConfirmed = false;
+            var connecting = viewer.ConnectWithPassword(route.DeviceId, 48200, "", user, password, (presented, _) =>
+            {
+                pinConfirmed = route.MatchesFingerprint(presented) && presented == fingerprint;
+                return Task.FromResult(pinConfirmed);
+            }, ct);
+            var approval = await Event("approval-request");
+            if (connecting.IsCompleted || !pinConfirmed) throw new IOException("Relay session skipped Host approval or fingerprint confirmation");
+            await Send("APPROVE " + approval.GetProperty("sessionId").GetString());
+            await connecting;
+            var frame = await viewer.Video.Read(ct);
+            if (frame.Data.Length == 0 || viewer.Video.TransportName != "TCP/TLS" ||
+                !viewer.Features.SequenceEqual(SessionCapabilities.All)) throw new IOException("Relay media or approved capabilities missing");
+            await Wire.Write(viewer.Control, new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
+            await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
+            await Wire.Write(viewer.Control, new Packet("ping-v2", 3), ct);
+            while ((await Wire.Read(viewer.Control, ct)).Kind != "pong-v2") { }
+
+            var audio = await AudioProtocol.Read(viewer.AudioData ?? throw new IOException("Relay audio stream is missing"), ct);
+            if (audio.Data.Length == 0) throw new IOException("Relay audio is empty");
+            var clipboard = await ClipboardContentWire.Read(viewer.ClipboardData!, ct);
+            if (clipboard.Update.Content.Files is null) throw new IOException("Host clipboard offer did not traverse Relay");
+            await using (var files = new FileTransferClient(viewer.Data!, ct))
+            {
+                using var upload = new MemoryStream("relay file fixture"u8.ToArray());
+                await files.Upload("uploaded.txt", upload, false, ct);
+                if (await File.ReadAllTextAsync(Path.Combine(root, "uploaded.txt"), ct) != "relay file fixture")
+                    throw new IOException("Relay file payload changed");
+            }
+            viewer.Dispose();
+            await Event("session-ended");
+            if (!inputReachedHost) throw new IOException("Synthetic Host did not accept the remote input through Relay");
+            await Send("STOP");
+            await process.WaitForExitAsync(ct);
+            if (process.ExitCode != 0) throw new IOException(await errors);
+            Console.WriteLine("PASS real synthetic Windows Host through device ID and Relay: first approval, password/device proof, inner TLS, video, input, file, clipboard, audio, disconnect");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            if (bridge is not null) await bridge;
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            _ = await errors;
+        }
+
+        async Task<JsonElement> Event(string kind, bool rejectApproval = false)
+        {
+            while (await process.StandardOutput.ReadLineAsync(ct) is { } line)
+            {
+                if (line.Contains("test_display_input generation=", StringComparison.Ordinal)) inputReachedHost = true;
+                if (!line.StartsWith("RD_EVENT ", StringComparison.Ordinal)) continue;
+                using var json = JsonDocument.Parse(line[9..]);
+                string? actual = json.RootElement.GetProperty("type").GetString();
+                if (rejectApproval && actual == "approval-request") throw new IOException("Inner certificate mismatch reached Host consent");
+                if (actual == kind) return json.RootElement.Clone();
+            }
+            throw new IOException("Host did not publish the expected fixture event");
+        }
+
+        async Task Send(string command)
+        {
+            await process.StandardInput.WriteLineAsync(command.AsMemory(), ct);
+            await process.StandardInput.FlushAsync(ct);
+        }
+    }
+}

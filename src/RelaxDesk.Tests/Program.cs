@@ -15,6 +15,9 @@ if (args is ["--host-listen"]) { await HostListenChecks.Run(); return; }
 if (args is ["--session-attachment"]) { await SessionAttachmentChecks.Run(); return; }
 if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
 if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return; }
+if (args is ["--relay-host", var relayHostPath]) { await DeviceDirectoryChecks.Run(relayHostPath); return; }
+if (args is ["--relay-container", var relayOrigin, var relayCertificate, var containerHostPath])
+{ await DeviceRelayChecks.RunContainer(relayOrigin, relayCertificate, containerHostPath); return; }
 await DeviceDirectoryChecks.Run();
 await SessionAttachmentChecks.Run();
 await LoopbackRelayChecks.Run();

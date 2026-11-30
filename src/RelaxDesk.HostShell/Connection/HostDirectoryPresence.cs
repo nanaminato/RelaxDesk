@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Net;
 using System.Windows;
 using RelaxDesk.Core;
 using RelaxDesk.SharedUI;
@@ -46,26 +47,31 @@ internal sealed partial class HostWindow
         directoryRun?.Cancel();
         directoryRun = null;
         if (directorySettings is null) { ShowDirectoryState("Directory.DirectOnly"); return; }
-        if (sharingFingerprint is not { } fingerprint) { ShowDirectoryState("Directory.Waiting"); return; }
+        if (sharingFingerprint is not { } fingerprint || Host.ListeningEndpoint is not { } endpoint)
+        { ShowDirectoryState("Directory.Waiting"); return; }
         ShowDirectoryState("Directory.Registering");
         var cancellation = new CancellationTokenSource();
         directoryRun = cancellation;
-        _ = PublishDirectory(directorySettings, fingerprint, cancellation);
+        _ = PublishDirectory(directorySettings, fingerprint, endpoint, cancellation);
     }
 
-    async Task PublishDirectory(DeviceDirectorySettings settings, string fingerprint, CancellationTokenSource cancellation)
+    async Task PublishDirectory(DeviceDirectorySettings settings, string fingerprint, IPEndPoint endpoint, CancellationTokenSource cancellation)
     {
         using (cancellation)
         using (var client = new DeviceDirectoryClient(settings.Origin, settings.ServerId))
         {
             try
             {
-                await DeviceDirectoryPresence.Run(client, WindowsDeviceKey.OpenDirectoryHost, fingerprint, presence =>
+                Task presence = DeviceDirectoryPresence.Run(client, WindowsDeviceKey.OpenDirectoryHost, fingerprint, state =>
                 {
                     if (directoryRun != cancellation || cancellation.IsCancellationRequested) return;
-                    ShowDirectoryState(presence.Online ? "Directory.Online" : "Directory.Unavailable",
-                        presence.Online ? presence.DeviceId : null);
+                    ShowDirectoryState(state.Online ? "Directory.Online" : "Directory.Unavailable",
+                        state.Online ? state.DeviceId : null);
                 }, cancellation.Token);
+                Task relay = DeviceRelayHost.Run(client, settings, endpoint, WindowsDeviceKey.OpenDirectoryHost, cancellation.Token);
+                await Task.WhenAny(presence, relay);
+                await cancellation.CancelAsync();
+                await Task.WhenAll(presence, relay);
             }
             finally
             {

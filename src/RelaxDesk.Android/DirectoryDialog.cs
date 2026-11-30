@@ -35,11 +35,13 @@ public sealed partial class MainActivity
         var deviceId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"), "", InputTypes.ClassNumber);
         deviceId.SetFilters([new InputFilterLengthFilter(9)]);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
+        var connect = new Button(context) { Text = AndroidStrings.Get("Directory.ConnectRelay") };
         var feedback = new TextView(context);
         feedback.SetTextColor(palette.PrimaryText);
         feedback.SetTextIsSelectable(true);
         fields.AddView(lookup);
         fields.AddView(feedback);
+        fields.AddView(connect);
         var scroll = new ScrollView(context);
         scroll.AddView(fields);
         var dialog = builder.SetTitle(AndroidStrings.Get("Directory.Title"))!
@@ -48,6 +50,7 @@ public sealed partial class MainActivity
         directoryDialog = dialog;
         CancellationTokenSource? search = null;
         Button? save = null;
+        DeviceRelayTarget? target = null;
 
         DeviceDirectorySettings? Read() => DeviceDirectorySettings.Parse(origin.Text ?? "", serverId.Text ?? "");
         void Refresh()
@@ -56,13 +59,27 @@ public sealed partial class MainActivity
             enabled.Enabled = idle;
             origin.Enabled = serverId.Enabled = deviceId.Enabled = lookup.Enabled = idle && enabled.Checked;
             if (save is not null) save.Enabled = idle;
+            connect.Enabled = idle && target is not null;
         }
         void Notice(string key) => feedback.Text = AndroidStrings.Get(key);
+        void ResetLookup() { target = null; feedback.Text = ""; Refresh(); }
 
-        enabled.CheckedChange += (_, _) => { feedback.Text = ""; Refresh(); };
-        origin.TextChanged += (_, _) => feedback.Text = "";
-        serverId.TextChanged += (_, _) => feedback.Text = "";
-        deviceId.TextChanged += (_, _) => feedback.Text = "";
+        enabled.CheckedChange += (_, _) => ResetLookup();
+        origin.TextChanged += (_, _) => ResetLookup();
+        serverId.TextChanged += (_, _) => ResetLookup();
+        deviceId.TextChanged += (_, _) => ResetLookup();
+        connect.Click += (_, _) =>
+        {
+            if (target is not { } route || openingSession) return;
+            openingSession = true;
+            var intent = new Intent(this, typeof(RemoteSessionActivity));
+            intent.PutExtra(RemoteSessionActivity.ExtraRelayOrigin, route.Directory.Origin.AbsoluteUri);
+            intent.PutExtra(RemoteSessionActivity.ExtraRelayNamespace, route.Directory.ServerId.ToString("D"));
+            intent.PutExtra(RemoteSessionActivity.ExtraRelayDevice, route.DeviceId);
+            intent.PutExtra(RemoteSessionActivity.ExtraRelayFingerprint, route.HostFingerprint);
+            dialog.Dismiss();
+            StartActivity(intent);
+        };
         lookup.Click += async (_, _) =>
         {
             var settings = Read();
@@ -71,6 +88,7 @@ public sealed partial class MainActivity
             if (!DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
             using var cancellation = new CancellationTokenSource();
             search = cancellation;
+            target = null;
             Notice("Directory.Searching");
             Refresh();
             try
@@ -79,7 +97,11 @@ public sealed partial class MainActivity
                 var entry = await client.Lookup(id, cancellation.Token);
                 if (cancellation.IsCancellationRequested) return;
                 Notice(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
-                if (entry is not null) feedback.Text += "\n" + entry.HostFingerprint;
+                if (entry is not null)
+                {
+                    target = new(settings, entry.DeviceId, entry.HostFingerprint);
+                    feedback.Text += "\n" + entry.HostFingerprint;
+                }
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or AuthenticationException or
