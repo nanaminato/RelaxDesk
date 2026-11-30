@@ -14,7 +14,7 @@ public static class DirectTcpCandidates
     const int Maximum = 8;
 
     public static Task Send(Stream control, IPEndPoint listener, bool dualMode, CancellationToken cancellation,
-        string? mappedEndpoints = null)
+        string? mappedEndpoints = null, IReadOnlyList<IPEndPoint>? discoveredEndpoints = null)
     {
         bool wildcard = listener.Address.Equals(IPAddress.Any) || listener.Address.Equals(IPAddress.IPv6Any);
         IPAddress[] addresses;
@@ -31,7 +31,10 @@ public static class DirectTcpCandidates
 
         var preferred = dualMode ? addresses.GroupBy(address => address.AddressFamily).SelectMany(family => family.Take(Maximum / 2)) : addresses;
         var local = preferred.Concat(addresses).Select(address => new IPEndPoint(address, listener.Port));
-        var endpoints = ParseMappedEndpoints(mappedEndpoints).Concat(local).Distinct().Take(Maximum);
+        var mapped = ParseMappedEndpoints(mappedEndpoints).Concat(discoveredEndpoints ?? [])
+            .Where(endpoint => endpoint.Port != 0 && Usable(endpoint.Address) && !IPAddress.IsLoopback(endpoint.Address))
+            .Distinct().Take(Maximum / 2);
+        var endpoints = mapped.Concat(local).Distinct().Take(Maximum);
         return Wire.Write(control, new(Offer, Text: string.Join('\n', endpoints)), cancellation);
     }
 

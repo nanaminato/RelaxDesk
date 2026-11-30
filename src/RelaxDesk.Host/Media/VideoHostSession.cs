@@ -139,8 +139,12 @@ internal static class VideoHostSession
         await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         if (offerDirectTcp)
-            await DirectTcpCandidates.Send(control, listening, listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode,
-                attach.Token, Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"));
+        {
+            bool dualMode = listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode;
+            var existing = await ExistingTcpMappings.Discover(listening, dualMode, attach.Token);
+            await DirectTcpCandidates.Send(control, listening, dualMode, attach.Token,
+                Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), existing);
+        }
         int quicBudget = 0;
         bool tryQuicFile = false, tryQuicAttachments = false, tryQuicControl = false;
         if (offerQuic)

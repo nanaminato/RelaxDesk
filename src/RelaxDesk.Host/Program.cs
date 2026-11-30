@@ -19,6 +19,18 @@ string? selectedFileRoot = null,selectedDisplay=null;
 while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--display")
 {if(option=="--file-root")selectedFileRoot=Path.GetFullPath(value);else selectedDisplay=value;args=remaining;}
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
+if (args is ["--tcp-mapping-contract"])
+{
+    var valid = new ExistingTcpMappings.Mapping(true, "TCP", "192.168.1.4", 48200, "203.0.113.44", 8443);
+    var selected = ExistingTcpMappings.Select([
+        valid with { InternalClient = "192.168.1.5" }, valid with { InternalPort = 48201 }, valid with { Enabled = false },
+        valid with { Protocol = "UDP" }, valid with { ExternalAddress = "127.0.0.1" }, valid with { ExternalPort = 0 }, valid, valid
+    ], [IPAddress.Parse("192.168.1.4")], 48200);
+    if (!selected.SequenceEqual([IPEndPoint.Parse("203.0.113.44:8443")]))
+        throw new InvalidOperationException("Existing TCP mappings must match the local listening endpoint");
+    Console.WriteLine("PASS existing gateway mapping matches enabled TCP, local address and internal port");
+    return;
+}
 if (args is ["--session-capability-report", var capabilityReport])
 {
     try { SessionCapabilityReport.Write(capabilityReport); }

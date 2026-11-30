@@ -56,10 +56,12 @@ static class LoopbackRelayChecks
 
             using var mappedOffer = new MemoryStream();
             await DirectTcpCandidates.Send(mappedOffer, (IPEndPoint)correct.LocalEndpoint, false, directDeadline.Token,
-                "203.0.113.24:443, [2001:db8::24]:8443, 203.0.113.24:443, 127.0.0.1:1, 224.0.0.1:1, example.test:443");
+                "203.0.113.24:443, [2001:db8::24]:8443, 203.0.113.24:443, 127.0.0.1:1, 224.0.0.1:1, example.test:443",
+                [IPEndPoint.Parse("203.0.113.24:443"), IPEndPoint.Parse("203.0.113.25:9443")]);
             mappedOffer.Position = 0;
             var mapped = await DirectTcpCandidates.Receive(mappedOffer, directDeadline.Token);
-            Check(mapped.SequenceEqual([IPEndPoint.Parse("203.0.113.24:443"), IPEndPoint.Parse("[2001:db8::24]:8443"), .. configured]),
+            Check(mapped.SequenceEqual([IPEndPoint.Parse("203.0.113.24:443"), IPEndPoint.Parse("[2001:db8::24]:8443"),
+                IPEndPoint.Parse("203.0.113.25:9443"), .. configured]),
                 "Mapped TCP endpoints lost external ports, duplicated candidates, or displaced the LAN candidate");
 
             string pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
