@@ -321,9 +321,23 @@ struct encoder_context {
         if(hardware){UINT32 aware=0;check(attributes->GetUINT32(MF_SA_D3D11_AWARE,&aware),"encoder D3D11 aware");if(!aware)check(MF_E_UNSUPPORTED_D3D_TYPE,"encoder lacks D3D11 texture support");
             UINT token=0;check(MFCreateDXGIDeviceManager(&token,&manager),"MFCreateDXGIDeviceManager");check(manager->ResetDevice(capture->graphics.device.Get(),token),"ResetDevice");check(transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,reinterpret_cast<ULONG_PTR>(manager.Get())),"encoder D3D manager");
             check(capture->graphics.device.As(&video),"ID3D11VideoDevice");check(capture->graphics.commands.As(&video_commands),"ID3D11VideoContext");
-            D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc{};desc.InputFrameFormat=D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;desc.InputWidth=desc.OutputWidth=width;desc.InputHeight=desc.OutputHeight=height;desc.InputFrameRate=desc.OutputFrameRate={fps,1};desc.Usage=D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+            D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc{};
+            desc.InputFrameFormat=D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+            desc.InputWidth=desc.OutputWidth=width;
+            desc.InputHeight=desc.OutputHeight=height;
+            if(capture->texture){
+                D3D11_TEXTURE2D_DESC texture{};
+                capture->texture->GetDesc(&texture);
+                desc.InputWidth=texture.Width;
+                desc.InputHeight=texture.Height;
+            }
+            if(desc.InputWidth<width||desc.InputHeight<height)check(E_INVALIDARG,"GPU encoder cannot upscale capture");
+            input_width=desc.InputWidth;
+            input_height=desc.InputHeight;
+            desc.InputFrameRate=desc.OutputFrameRate={fps,1};
+            desc.Usage=D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
             check(video->CreateVideoProcessorEnumerator(&desc,&enumerator),"video processor enumerator");check(video->CreateVideoProcessor(enumerator.Get(),0,&processor),"video processor BGRA to NV12");
-            init_hlsl_color();
+            if(input_width==width&&input_height==height)init_hlsl_color();
             D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT,0};check(capture->graphics.device->CreateQuery(&query,&disjoint),"encode disjoint query");query.Query=D3D11_QUERY_TIMESTAMP;
             for(auto target : {std::addressof(upload_start),std::addressof(upload_end),std::addressof(color_start),std::addressof(color_end)})check(capture->graphics.device->CreateQuery(&query,target->ReleaseAndGetAddressOf()),"encode timestamp query");
         }
@@ -361,9 +375,10 @@ struct encoder_context {
         try{encoded.assign(p,p+n);}catch(...){buffer->Unlock();throw;}check(buffer->Unlock(),"encoded Unlock");UINT32 clean=0;output->GetUINT32(MFSampleExtension_CleanPoint,&clean);*key=clean!=0;check(output->GetSampleTime(output_time),"encoded timestamp");
         *data=encoded.data();*bytes=static_cast<UINT>(encoded.size());timing.pack_ms=elapsed_ms(pack_start);return S_OK;
     }
+    UINT input_width=0,input_height=0;
     ComPtr<IMFSample> gpu_sample(){
         if(!capture||!capture->texture)check(E_UNEXPECTED,"capture before GPU encode");
-        auto setup_start=ticks();D3D11_TEXTURE2D_DESC source{};capture->texture->GetDesc(&source);if(source.Width!=width||source.Height!=height)check(DXGI_ERROR_ACCESS_LOST,"encoder dimensions changed");
+        auto setup_start=ticks();D3D11_TEXTURE2D_DESC source{};capture->texture->GetDesc(&source);if(source.Width!=input_width||source.Height!=input_height)check(DXGI_ERROR_ACCESS_LOST,"encoder capture dimensions changed");
         // New input surface per submitted sample: an asynchronous encoder may retain it after ProcessInput returns.
         D3D11_TEXTURE2D_DESC desc{};desc.Width=width;desc.Height=height;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_NV12;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_RENDER_TARGET;
         ComPtr<ID3D11Texture2D> nv12;check(capture->graphics.device->CreateTexture2D(&desc,nullptr,&nv12),"NV12 input texture");
@@ -424,7 +439,11 @@ struct encoder_context {
             ComPtr<ID3D11VideoProcessorInputView> input;check(video->CreateVideoProcessorInputView(capture->texture.Get(),enumerator.Get(),&in,&input),"BGRA processor input");
             D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC out{};out.ViewDimension=D3D11_VPOV_DIMENSION_TEXTURE2D;
             ComPtr<ID3D11VideoProcessorOutputView> output;check(video->CreateVideoProcessorOutputView(nv12.Get(),enumerator.Get(),&out,&output),"NV12 processor output");
-            RECT area{0,0,static_cast<LONG>(width),static_cast<LONG>(height)};video_commands->VideoProcessorSetStreamSourceRect(processor.Get(),0,TRUE,&area);video_commands->VideoProcessorSetStreamDestRect(processor.Get(),0,TRUE,&area);video_commands->VideoProcessorSetOutputTargetRect(processor.Get(),TRUE,&area);
+            RECT source_area{0,0,static_cast<LONG>(input_width),static_cast<LONG>(input_height)};
+            RECT output_area{0,0,static_cast<LONG>(width),static_cast<LONG>(height)};
+            video_commands->VideoProcessorSetStreamSourceRect(processor.Get(),0,TRUE,&source_area);
+            video_commands->VideoProcessorSetStreamDestRect(processor.Get(),0,TRUE,&output_area);
+            video_commands->VideoProcessorSetOutputTargetRect(processor.Get(),TRUE,&output_area);
             D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb{};rgb.RGB_Range=0;rgb.YCbCr_Matrix=1;rgb.Nominal_Range=2;
             D3D11_VIDEO_PROCESSOR_COLOR_SPACE yuv{};yuv.YCbCr_Matrix=1;yuv.Nominal_Range=1;
             video_commands->VideoProcessorSetStreamColorSpace(processor.Get(),0,&rgb);video_commands->VideoProcessorSetOutputColorSpace(processor.Get(),&yuv);
