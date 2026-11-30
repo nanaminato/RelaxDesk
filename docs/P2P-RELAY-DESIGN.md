@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A 已接入共享客户端的可靠流抽象。设备注册、协调服务、透明中转服务和 ICE 仍待实现。
+状态：阶段 A 已接入共享客户端的可靠流抽象。阶段 B 已实现自建 HTTPS 设备目录及共享客户端的注册、心跳、查询和撤销。应用设置与在线状态 UI、WebSocket 信令、透明中转和 ICE 待接入。
 
 ### 阶段 A 实现与验证
 
@@ -8,6 +8,24 @@
 - Host TLS 证书验证、密码、设备证明、首次本机批准和业务通道绑定继续由会话协议处理。传输提供方只有返回可直达的 Host 地址时，客户端才会协商现有 QUIC 视频及其恢复功能。中转提供方应省略这一地址。
 - 运行 `dotnet run --project src/RelaxDesk.Tests` 检查会话、认证与各传输通道。运行 `dotnet run --project src/RelaxDesk.Tests -- --clipboard-recovery-tls` 检查富剪贴板恢复，包括证书替换拒绝。替代传输测试通过现有仅限回环的 TCP 转发器，验证可替换流和端到端 TLS，跨 NAT 中转需要阶段 C 验证。
 - 性能基线沿用[现有 Android LAN 报告](../benchmarks/2026-11-28-s9380-60fps-drops.md)。后续实机用同一 Host、低端 Android 平板、编解码路径和持续滚动负载，先复测 LAN，再对照 P2P 与 Relay。采集实际变化帧率、接收和解码队列、Surface 提交、丢帧及 CPU/GPU/温度。具体采集入口见[采集方法](BENCHMARK-COLLECTION.md)。Windows/Android 实机回归和低端平板基线待测，阶段 A 的完整退出条件仍待验收。
+
+### 阶段 B 设备目录
+
+自建服务使用 .NET 11 ASP.NET Core 和 SQLite。按单进程部署，备份数据卷可保留服务器命名空间、设备 ID 和撤销状态。以下命令使用 PowerShell，证书应受客户端信任并匹配服务域名。将 `Kestrel__Certificates__Default__Password` 通过部署环境的密钥配置注入服务。
+
+```powershell
+$env:Directory__Database = 'D:/RelaxDeskData/rendezvous.db'
+$env:Kestrel__Certificates__Default__Path = 'D:/RelaxDeskData/directory.pfx'
+dotnet run --project src/RelaxDesk.Rendezvous -- --urls 'https://0.0.0.0:8443'
+```
+
+先创建数据库所在的目录。用 `GET /v1/directory` 获取服务器 UUID，并通过可信配置与 HTTPS 地址一起提供给客户端。一个数据库同时由一个进程打开，数据库重建会生成新命名空间。
+
+注册、心跳和撤销分别通过 `POST /v1/directory/challenge` 和 `POST /v1/directory/proof` 完成。P-256 私钥签名绑定服务器 UUID、一次性随机数、操作、公钥及注册时的 Host TLS SHA-256 指纹。挑战 30 秒过期，在线租约 90 秒过期。接入 Host 后可每 30 秒发送一次心跳。进程重启或租约过期后，使用同一私钥重新注册可恢复相同 ID。永久撤销保留旧 ID 和公钥占位，该密钥无法再次注册。
+
+`DeviceDirectoryClient` 提供上述操作及 `Lookup`。查询使用 `POST /v1/directory/lookup`，返回所属服务器和在线设备绑定。未知、离线和已撤销 ID 的结果相同。所有接口要求 HTTPS，带请求大小、连接数和请求速率上限。服务端仅保存设备公钥、Host 指纹、ID 和撤销状态，客户端负责保管本地私钥。目录指纹是持有设备密钥者提交的声明，Viewer 后续接入时仍需执行独立的 Host 指纹核对和首次本机批准。
+
+`dotnet run --project src/RelaxDesk.Tests -- --device-directory` 启动回环 HTTPS 服务，使用临时 SQLite 库和可控时钟，覆盖非受信任 HTTPS 证书、伪造、挑战重放与过期、在线超时、撤销、重启及随机 ID 碰撞。目录目前可通过服务 API 和共享客户端使用，现有 Viewer 的 IP／域名直连流程无需配置目录。HostShell/Viewer 设置、Host 私钥存储和定时心跳接入、可用于建立远控会话的路由，以及实机验收待后续完成。
 
 ## 1. 产品目标与边界
 无需账号即可使用设备 ID 连接；保留 IP/域名、LAN、Tailscale/frp 兼容及完全离线模式。官方协调服务与自建服务可选，初期不要求商业账号体系。P2P 不设人为画质/帧率付费限制；中转可配置资源配额，不承诺无限免费流量。以低延迟、真实画面和低端平板稳定 1080p30 为验收目标而非现有能力承诺，不做插帧。保持现有 Windows 会话、UAC、授权边界，不把网络可达等同于桌面可控。

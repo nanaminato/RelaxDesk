@@ -14,6 +14,8 @@ if (args is ["--worker-restart"]) { Console.WriteLine($"PASS {WorkerRestartCheck
 if (args is ["--host-listen"]) { await HostListenChecks.Run(); return; }
 if (args is ["--session-attachment"]) { await SessionAttachmentChecks.Run(); return; }
 if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
+if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return; }
+await DeviceDirectoryChecks.Run();
 await SessionAttachmentChecks.Run();
 await LoopbackRelayChecks.Run();
 int count = await SessionAdmissionChecks.Run();

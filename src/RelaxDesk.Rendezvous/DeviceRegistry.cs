@@ -1,0 +1,97 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
+using RelaxDesk.Core;
+
+namespace RelaxDesk.Rendezvous;
+
+internal sealed class DeviceRegistry : IDisposable
+{
+    const int MaxDevices = 100_000;
+    readonly FileStream storeLock;
+    readonly SqliteConnection database;
+    readonly Func<int> nextId;
+
+    public Guid ServerId { get; }
+
+    public DeviceRegistry(string path, Func<int>? nextId = null)
+    {
+        this.nextId = nextId ?? (() => RandomNumberGenerator.GetInt32(100_000_000, 1_000_000_000));
+        storeLock = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        database = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        try
+        {
+            database.Open();
+            Execute("""
+                CREATE TABLE IF NOT EXISTS identity (slot INTEGER PRIMARY KEY CHECK (slot = 1), server_id TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS devices (
+                    id TEXT PRIMARY KEY NOT NULL, public_key TEXT UNIQUE NOT NULL,
+                    host_fingerprint TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
+                );
+                """);
+            Execute("INSERT OR IGNORE INTO identity VALUES (1, $server)", ("$server", Guid.NewGuid().ToString("N")));
+            using var command = Command("SELECT server_id FROM identity WHERE slot = 1");
+            ServerId = Guid.ParseExact((string)command.ExecuteScalar()!, "N");
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    public DeviceDirectoryEntry? Register(string publicKey, string fingerprint)
+    {
+        int updated = Execute("UPDATE devices SET host_fingerprint = $fp WHERE public_key = $key AND revoked = 0",
+            ("$key", publicKey), ("$fp", fingerprint));
+        if (updated == 1) return FindActive(publicKey);
+
+        using (var command = Command("SELECT 1 FROM devices WHERE public_key = $key", ("$key", publicKey)))
+        {
+            if (command.ExecuteScalar() is not null) return null;
+        }
+        using (var command = Command("SELECT COUNT(*) FROM devices"))
+        {
+            if ((long)command.ExecuteScalar()! >= MaxDevices) return null;
+        }
+        for (int attempt = 0; attempt < 32; attempt++)
+        {
+            string id = nextId().ToString(CultureInfo.InvariantCulture);
+            if (Execute("INSERT OR IGNORE INTO devices (id, public_key, host_fingerprint) VALUES ($id, $key, $fp)",
+                ("$id", id), ("$key", publicKey), ("$fp", fingerprint)) == 1)
+                return new(id, publicKey, fingerprint);
+        }
+        return null;
+    }
+
+    public DeviceDirectoryEntry? FindActive(string publicKey)
+    {
+        using var command = Command("SELECT id, host_fingerprint FROM devices WHERE public_key = $key AND revoked = 0",
+            ("$key", publicKey));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? new(reader.GetString(0), publicKey, reader.GetString(1)) : null;
+    }
+
+    public void Revoke(string publicKey) =>
+        Execute("UPDATE devices SET revoked = 1 WHERE public_key = $key", ("$key", publicKey));
+
+    int Execute(string sql, params (string Name, string Value)[] parameters)
+    {
+        using var command = Command(sql, parameters);
+        return command.ExecuteNonQuery();
+    }
+
+    SqliteCommand Command(string sql, params (string Name, string Value)[] parameters)
+    {
+        var command = database.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+        return command;
+    }
+
+    public void Dispose()
+    {
+        database.Dispose();
+        storeLock.Dispose();
+    }
+}

@@ -1,0 +1,88 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+
+namespace RelaxDesk.Core;
+
+public sealed class DeviceDirectoryClient : IDisposable
+{
+    readonly Uri server;
+    readonly Guid expectedServerId;
+    readonly HttpClient http;
+
+    public DeviceDirectoryClient(Uri server, Guid expectedServerId) :
+        this(server, expectedServerId, new SocketsHttpHandler { AllowAutoRedirect = false })
+    {
+    }
+
+    internal DeviceDirectoryClient(Uri server, Guid expectedServerId, HttpMessageHandler handler)
+    {
+        if (!server.IsAbsoluteUri || server.Scheme != Uri.UriSchemeHttps ||
+            server.UserInfo.Length != 0 || server.AbsolutePath != "/" || server.Query.Length != 0 || server.Fragment.Length != 0 ||
+            expectedServerId == Guid.Empty)
+        {
+            handler.Dispose();
+            throw new ArgumentException("An HTTPS origin and a directory server ID are required");
+        }
+
+        this.server = server;
+        this.expectedServerId = expectedServerId;
+        http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+    }
+
+    public Task<DeviceDirectoryRegistration?> Register(ECDsa key, string hostFingerprint, CancellationToken cancellation) =>
+        Prove(key, new(DeviceDirectoryOperation.Register, DeviceIdentity.Export(key), hostFingerprint), cancellation);
+
+    public Task<DeviceDirectoryRegistration?> Heartbeat(ECDsa key, CancellationToken cancellation) =>
+        Prove(key, new(DeviceDirectoryOperation.Heartbeat, DeviceIdentity.Export(key)), cancellation);
+
+    public Task<DeviceDirectoryRegistration?> Revoke(ECDsa key, CancellationToken cancellation) =>
+        Prove(key, new(DeviceDirectoryOperation.Revoke, DeviceIdentity.Export(key)), cancellation);
+
+    public async Task<DeviceDirectoryEntry?> Lookup(string deviceId, CancellationToken cancellation)
+    {
+        if (!DeviceDirectoryProtocol.IsDeviceId(deviceId)) throw new ArgumentException("Invalid device ID", nameof(deviceId));
+        var result = await Send<DeviceDirectoryLookupResult>("v1/directory/lookup", new DeviceDirectoryLookup(deviceId), null, cancellation);
+        VerifyServer(result!.ServerId);
+        var entry = result.Entry;
+        if (entry is null) return null;
+        if (entry.DeviceId != deviceId || !DeviceDirectoryProtocol.IsHash(entry.HostFingerprint) ||
+            string.IsNullOrEmpty(entry.PublicKey)) throw new InvalidDataException("Invalid directory lookup response");
+        using var key = DeviceIdentity.Import(entry.PublicKey);
+        return entry;
+    }
+
+    async Task<DeviceDirectoryRegistration?> Prove(ECDsa key, DeviceDirectoryChallengeRequest request, CancellationToken cancellation)
+    {
+        if (!DeviceDirectoryProtocol.IsChallengeRequest(request)) throw new ArgumentException("Invalid directory proof input");
+        var challenge = await Send<DeviceDirectoryChallenge>("v1/directory/challenge", request, null, cancellation);
+        VerifyServer(challenge!.ServerId);
+        var proof = new DeviceDirectoryProof(challenge.Nonce, DeviceDirectoryProtocol.Sign(key, challenge, request));
+        var registration = await Send<DeviceDirectoryRegistration>("v1/directory/proof", proof, HttpStatusCode.Unauthorized, cancellation);
+        if (registration is not null && !DeviceDirectoryProtocol.IsDeviceId(registration.DeviceId))
+            throw new InvalidDataException("Invalid directory registration response");
+        return registration;
+    }
+
+    void VerifyServer(Guid serverId)
+    {
+        if (serverId != expectedServerId) throw new AuthenticationException("Unexpected directory server ID");
+    }
+
+    async Task<T?> Send<T>(string path, object? payload, HttpStatusCode? missing, CancellationToken cancellation) where T : class
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        using var request = new HttpRequestMessage(payload is null ? HttpMethod.Get : HttpMethod.Post, new Uri(server, path));
+        if (payload is not null) request.Content = JsonContent.Create(payload);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        if (response.StatusCode == missing) return null;
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(4096, deadline.Token);
+        return await response.Content.ReadFromJsonAsync<T>(deadline.Token) ??
+            throw new InvalidDataException("Missing directory result");
+    }
+
+    public void Dispose() => http.Dispose();
+}

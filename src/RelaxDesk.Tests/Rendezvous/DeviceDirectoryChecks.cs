@@ -1,0 +1,179 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Security;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Builder;
+using RelaxDesk.Core;
+using RelaxDesk.Rendezvous;
+
+internal static class DeviceDirectoryChecks
+{
+    const string Route = "/v1/directory";
+
+    public static async Task Run()
+    {
+        var folder = Directory.CreateTempSubdirectory("relaxdesk-directory-");
+        try { await Run(folder.FullName); }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    static async Task Run(string folder)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = deadline.Token;
+        int checks = 0;
+        void Check(bool condition, string contract)
+        {
+            if (!condition) throw new InvalidOperationException(contract);
+            checks++;
+        }
+
+        using var hostKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var certKey = RSA.Create(2048);
+        var certRequest = new CertificateRequest("CN=localhost", certKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddIpAddress(IPAddress.Loopback);
+        certRequest.CertificateExtensions.Add(san.Build());
+        using var cert = certRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+        string certPath = Path.Combine(folder, "directory.pfx");
+        string certPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        File.WriteAllBytes(certPath, cert.Export(X509ContentType.Pfx, certPassword));
+        string database = Path.Combine(folder, "directory.db");
+        var time = new ManualTime();
+
+        WebApplication CreateServer() => DirectoryServer.Create(
+            ["--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
+             "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
+             "--Logging:LogLevel:Default", "Warning"], time);
+
+        SocketsHttpHandler TrustedHandler() => new()
+        {
+            AllowAutoRedirect = false,
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                CertificateChainPolicy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { cert } }
+            }
+        };
+
+        string hostPublicKey = DeviceIdentity.Export(hostKey);
+        string fingerprint = new('A', 64);
+        string updatedFingerprint = new('B', 64);
+        Guid serverId;
+        string hostId, otherId;
+        await using (var server = CreateServer())
+        {
+            await server.StartAsync(ct);
+            var https = new Uri(server.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
+            using var wire = new HttpClient(TrustedHandler()) { BaseAddress = https };
+            serverId = (await wire.GetFromJsonAsync<DeviceDirectoryServer>(Route, ct))!.ServerId;
+            Check(serverId != Guid.Empty, "Persistent server namespace");
+            using var directory = new DeviceDirectoryClient(https, serverId, TrustedHandler());
+            using var wrongNamespace = new DeviceDirectoryClient(https, Guid.NewGuid(), TrustedHandler());
+
+            using (var denied = await wire.GetAsync(new Uri(server.Urls.Single(url => url.StartsWith("http://", StringComparison.Ordinal)) + Route), ct))
+                Check(denied.StatusCode == HttpStatusCode.Forbidden, "Plain HTTP is refused");
+            using (var untrusted = new DeviceDirectoryClient(https, serverId))
+            {
+                try { await untrusted.Lookup("100000000", ct); throw new InvalidOperationException("Untrusted TLS accepted"); }
+                catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError) { checks++; }
+            }
+            try { await wrongNamespace.Register(hostKey, fingerprint, ct); throw new InvalidOperationException("Wrong namespace accepted"); }
+            catch (AuthenticationException) { checks++; }
+
+            var register = new DeviceDirectoryChallengeRequest(DeviceDirectoryOperation.Register, hostPublicKey, fingerprint);
+            async Task<DeviceDirectoryChallenge> Challenge(DeviceDirectoryChallengeRequest request)
+            {
+                using var response = await wire.PostAsJsonAsync(Route + "/challenge", request, ct);
+                response.EnsureSuccessStatusCode();
+                return (await response.Content.ReadFromJsonAsync<DeviceDirectoryChallenge>(ct))!;
+            }
+            async Task<HttpStatusCode> Prove(DeviceDirectoryChallenge challenge, ECDsa signer, DeviceDirectoryChallengeRequest transcript)
+            {
+                using var response = await wire.PostAsJsonAsync(Route + "/proof",
+                    new DeviceDirectoryProof(challenge.Nonce, DeviceDirectoryProtocol.Sign(signer, challenge, transcript)), ct);
+                return response.StatusCode;
+            }
+
+            var forged = await Challenge(register);
+            Check(await Prove(forged, otherKey, register) == HttpStatusCode.Unauthorized, "Different private key cannot register Host");
+            Check(await Prove(forged, hostKey, register) == HttpStatusCode.Unauthorized, "Rejected proof consumes the challenge");
+            var swappedPin = await Challenge(register);
+            Check(await Prove(swappedPin, hostKey, register with { HostFingerprint = updatedFingerprint }) == HttpStatusCode.Unauthorized,
+                "Certificate fingerprint is bound to proof");
+            var swappedNamespace = await Challenge(register);
+            Check(await Prove(swappedNamespace with { ServerId = Guid.NewGuid() }, hostKey, register) == HttpStatusCode.Unauthorized,
+                "Server namespace is bound to proof");
+            var expired = await Challenge(register);
+            time.Advance(DeviceDirectory.ChallengeLifetime);
+            Check(await Prove(expired, hostKey, register) == HttpStatusCode.Unauthorized, "Challenge expires at boundary");
+
+            var fresh = await Challenge(register);
+            Check(await Prove(fresh, hostKey, register) == HttpStatusCode.OK, "Owner can register");
+            Check(await Prove(fresh, hostKey, register) == HttpStatusCode.Unauthorized, "Successful proof cannot be replayed");
+            hostId = (await directory.Register(hostKey, fingerprint, ct))!.DeviceId;
+            otherId = (await directory.Register(otherKey, fingerprint, ct))!.DeviceId;
+            Check(DeviceDirectoryProtocol.IsDeviceId(hostId) && otherId != hostId, "Distinct nine-digit IDs");
+            Check(await directory.Lookup(hostId, ct) == new DeviceDirectoryEntry(hostId, hostPublicKey, fingerprint), "Lookup returns signed binding");
+            try { await wrongNamespace.Lookup(hostId, ct); throw new InvalidOperationException("Wrong lookup namespace accepted"); }
+            catch (AuthenticationException) { checks++; }
+
+            using (var overwrite = await wire.PostAsJsonAsync(Route + "/challenge",
+                new { register.Operation, PublicKey = DeviceIdentity.Export(otherKey), register.HostFingerprint, DeviceId = hostId }, ct))
+                Check(overwrite.StatusCode == HttpStatusCode.BadRequest, "Registration cannot nominate an existing device ID");
+
+            var heartbeat = new DeviceDirectoryChallengeRequest(DeviceDirectoryOperation.Heartbeat, hostPublicKey);
+            var wrongOperation = await Challenge(heartbeat);
+            Check(await Prove(wrongOperation, hostKey, heartbeat with { Operation = DeviceDirectoryOperation.Revoke }) == HttpStatusCode.Unauthorized,
+                "Proof cannot change operation");
+            time.Advance(TimeSpan.FromSeconds(60));
+            Check((await directory.Heartbeat(hostKey, ct))?.DeviceId == hostId, "Owner heartbeat renews lease");
+            time.Advance(TimeSpan.FromSeconds(35));
+            Check(await directory.Lookup(hostId, ct) is not null && await directory.Lookup(otherId, ct) is null,
+                "Heartbeats extend only the owner's lease");
+            Check(await directory.Heartbeat(otherKey, ct) is null, "Expired lease requires registration");
+            Check((await directory.Register(otherKey, fingerprint, ct))?.DeviceId == otherId, "Lease expiry preserves registration");
+
+            var revoke = new DeviceDirectoryChallengeRequest(DeviceDirectoryOperation.Revoke, hostPublicKey);
+            var forgedRevoke = await Challenge(revoke);
+            Check(await Prove(forgedRevoke, otherKey, revoke) == HttpStatusCode.Unauthorized, "Different key cannot revoke device");
+            Check((await directory.Register(hostKey, updatedFingerprint, ct))?.DeviceId == hostId &&
+                (await directory.Lookup(hostId, ct))?.HostFingerprint == updatedFingerprint, "Owner can rotate TLS pin without changing ID");
+            var pendingBeforeRevoke = await Challenge(register);
+            Check((await directory.Revoke(hostKey, ct))?.DeviceId == hostId &&
+                await directory.Lookup(hostId, ct) is null, "Revocation removes online entry");
+            Check(await Prove(pendingBeforeRevoke, hostKey, register) == HttpStatusCode.Unauthorized &&
+                await directory.Heartbeat(hostKey, ct) is null, "Revocation invalidates pending registration and future heartbeats");
+            await server.StopAsync(ct);
+        }
+
+        await using (var restarted = CreateServer())
+        {
+            await restarted.StartAsync(ct);
+            var https = new Uri(restarted.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
+            using var directory = new DeviceDirectoryClient(https, serverId, TrustedHandler());
+            Check(await directory.Lookup(otherId, ct) is null, "Restart clears in-memory leases");
+            Check((await directory.Register(otherKey, fingerprint, ct))?.DeviceId == otherId, "Restart preserves namespace and ID");
+            Check(await directory.Register(hostKey, fingerprint, ct) is null, "Restart preserves revocation");
+            await restarted.StopAsync(ct);
+        }
+
+        var ids = new Queue<int>([200_000_000, 200_000_000, 200_000_001]);
+        using var collision = new DeviceRegistry(Path.Combine(folder, "collision.db"), ids.Dequeue);
+        var first = collision.Register(hostPublicKey, fingerprint);
+        var second = collision.Register(DeviceIdentity.Export(otherKey), fingerprint);
+        Check(first?.DeviceId == "200000000" && second?.DeviceId == "200000001" && ids.Count == 0,
+            "A random ID collision retries without overwriting the existing owner");
+        Console.WriteLine($"PASS {checks} device directory contracts over HTTPS and SQLite");
+    }
+
+    sealed class ManualTime : TimeProvider
+    {
+        long now;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Interlocked.Read(ref now);
+        public void Advance(TimeSpan duration) => Interlocked.Add(ref now, duration.Ticks);
+    }
+}
