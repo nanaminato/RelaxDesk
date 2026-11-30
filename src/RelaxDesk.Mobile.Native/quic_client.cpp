@@ -1,0 +1,174 @@
+#include "msquic.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <vector>
+
+#define RD_EXPORT extern "C" __attribute__((visibility("default")))
+
+namespace {
+constexpr char Protocol[] = "relaxdesk-video-datagram-v2";
+constexpr uint16_t Capacity = 1200;
+constexpr size_t QueueSize = 256;
+struct Packet {
+    uint16_t length{};
+    std::array<uint8_t, Capacity> bytes{};
+};
+struct PendingSend {
+    Packet data;
+    QUIC_BUFFER buffer{};
+};
+struct Endpoint {
+    const QUIC_API_TABLE* api{};
+    HQUIC registration{}, configuration{}, connection{};
+    std::vector<uint8_t> expectedDer;
+    std::mutex gate;
+    bool pinned{}, connected{}, failed{};
+    uint16_t budget{};
+    std::array<Packet, QueueSize> queue{};
+    size_t index{}, size{};
+    std::atomic<size_t> pending{};
+
+    ~Endpoint() {
+        if (!api) return;
+        if (connection) api->ConnectionClose(connection);
+        if (configuration) api->ConfigurationClose(configuration);
+        if (registration) api->RegistrationClose(registration);
+        MsQuicClose(api);
+    }
+};
+
+QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* event) {
+    auto& endpoint = *static_cast<Endpoint*>(context);
+    if (event->Type == QUIC_CONNECTION_EVENT_DATAGRAM_SEND_STATE_CHANGED) {
+        if (QUIC_DATAGRAM_SEND_STATE_IS_FINAL(event->DATAGRAM_SEND_STATE_CHANGED.State)) {
+            delete static_cast<PendingSend*>(event->DATAGRAM_SEND_STATE_CHANGED.ClientContext);
+            --endpoint.pending;
+        }
+        return QUIC_STATUS_SUCCESS;
+    }
+
+    std::lock_guard lock(endpoint.gate);
+    switch (event->Type) {
+    case QUIC_CONNECTION_EVENT_PEER_CERTIFICATE_RECEIVED: {
+        auto* certificate = reinterpret_cast<const QUIC_BUFFER*>(event->PEER_CERTIFICATE_RECEIVED.Certificate);
+        endpoint.pinned = certificate && certificate->Length == endpoint.expectedDer.size() &&
+            std::memcmp(certificate->Buffer, endpoint.expectedDer.data(), certificate->Length) == 0;
+        if (!endpoint.pinned) {
+            endpoint.failed = true;
+            return QUIC_STATUS_BAD_CERTIFICATE;
+        }
+        break;
+    }
+    case QUIC_CONNECTION_EVENT_CONNECTED:
+        endpoint.connected = endpoint.pinned;
+        endpoint.failed = !endpoint.pinned;
+        break;
+    case QUIC_CONNECTION_EVENT_DATAGRAM_STATE_CHANGED:
+        endpoint.budget = event->DATAGRAM_STATE_CHANGED.SendEnabled
+            ? std::min(Capacity, event->DATAGRAM_STATE_CHANGED.MaxSendLength) : 0;
+        break;
+    case QUIC_CONNECTION_EVENT_DATAGRAM_RECEIVED: {
+        auto* received = event->DATAGRAM_RECEIVED.Buffer;
+        if (!endpoint.connected || !received->Length || received->Length > Capacity) break;
+        if (endpoint.size == QueueSize) {
+            endpoint.index = (endpoint.index + 1) % QueueSize;
+            --endpoint.size;
+        }
+        auto& slot = endpoint.queue[(endpoint.index + endpoint.size++) % QueueSize];
+        slot.length = static_cast<uint16_t>(received->Length);
+        std::memcpy(slot.bytes.data(), received->Buffer, slot.length);
+        break;
+    }
+    case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
+    case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
+    case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
+        endpoint.failed = true;
+        break;
+    default: break;
+    }
+    return QUIC_STATUS_SUCCESS;
+}
+}
+
+RD_EXPORT int rd_mobile_quic_abi() { return 1; }
+
+RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint8_t* der, uint32_t length, Endpoint** output) {
+    if (!output) return -1;
+    *output = nullptr;
+    if (!address || !port || !der || length == 0 || length > 16384) return -1;
+    QUIC_ADDR remote{};
+    if (!QuicAddrFromString(address, port, &remote)) return -1;
+    try {
+        auto endpoint = std::make_unique<Endpoint>();
+        endpoint->expectedDer.assign(der, der + length);
+        if (QUIC_FAILED(MsQuicOpen2(&endpoint->api)) ||
+            QUIC_FAILED(endpoint->api->RegistrationOpen(nullptr, &endpoint->registration))) return -1;
+        QUIC_SETTINGS settings{};
+        settings.IsSet.DatagramReceiveEnabled = 1;
+        settings.DatagramReceiveEnabled = 1;
+        settings.IsSet.IdleTimeoutMs = 1;
+        settings.IdleTimeoutMs = 8000;
+        settings.IsSet.KeepAliveIntervalMs = 1;
+        settings.KeepAliveIntervalMs = 1500;
+        QUIC_BUFFER alpn{sizeof(Protocol) - 1, reinterpret_cast<uint8_t*>(const_cast<char*>(Protocol))};
+        if (QUIC_FAILED(endpoint->api->ConfigurationOpen(endpoint->registration, &alpn, 1,
+            &settings, sizeof(settings), nullptr, &endpoint->configuration))) return -1;
+        QUIC_CREDENTIAL_CONFIG credentials{};
+        credentials.Type = QUIC_CREDENTIAL_TYPE_NONE;
+        // The certificate callback must accept the exact certificate from the existing
+        // Host TLS channel. System PKI cannot validate a RelaxDesk private Host certificate.
+        credentials.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION |
+            QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED | QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES;
+        if (QUIC_FAILED(endpoint->api->ConfigurationLoadCredential(endpoint->configuration, &credentials)) ||
+            QUIC_FAILED(endpoint->api->ConnectionOpen(endpoint->registration, OnConnection, endpoint.get(), &endpoint->connection)) ||
+            QUIC_FAILED(endpoint->api->ConnectionStart(endpoint->connection, endpoint->configuration,
+                QuicAddrGetFamily(&remote), address, port))) return -1;
+        *output = endpoint.release();
+        return 0;
+    } catch (const std::bad_alloc&) { return -1; }
+}
+
+RD_EXPORT int rd_mobile_quic_budget(Endpoint* endpoint) {
+    std::lock_guard lock(endpoint->gate);
+    if (endpoint->failed) return -1;
+    return endpoint->connected ? endpoint->budget : 0;
+}
+
+RD_EXPORT int rd_mobile_quic_send(Endpoint* endpoint, const uint8_t* bytes, uint16_t length) {
+    int budget = rd_mobile_quic_budget(endpoint);
+    if (!length || budget < 0 || length > Capacity) return -1;
+    if (budget == 0) return 0;
+    if (length > budget) return -1;
+    if (endpoint->pending.fetch_add(1) >= QueueSize) {
+        --endpoint->pending;
+        return 0;
+    }
+    auto* packet = new (std::nothrow) PendingSend;
+    if (!packet) { --endpoint->pending; return -1; }
+    std::memcpy(packet->data.bytes.data(), bytes, length);
+    packet->buffer = {length, packet->data.bytes.data()};
+    if (QUIC_SUCCEEDED(endpoint->api->DatagramSend(endpoint->connection, &packet->buffer, 1, QUIC_SEND_FLAG_NONE, packet)))
+        return 1;
+    delete packet;
+    --endpoint->pending;
+    return -1;
+}
+
+RD_EXPORT int rd_mobile_quic_receive(Endpoint* endpoint, uint8_t* bytes, uint16_t capacity) {
+    std::lock_guard lock(endpoint->gate);
+    if (endpoint->failed) return -1;
+    if (!endpoint->size) return 0;
+    auto& packet = endpoint->queue[endpoint->index];
+    if (packet.length > capacity) return -1;
+    std::memcpy(bytes, packet.bytes.data(), packet.length);
+    endpoint->index = (endpoint->index + 1) % QueueSize;
+    --endpoint->size;
+    return packet.length;
+}
+
+RD_EXPORT void rd_mobile_quic_close(Endpoint* endpoint) { delete endpoint; }

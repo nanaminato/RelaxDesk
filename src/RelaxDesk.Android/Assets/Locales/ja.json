@@ -2,6 +2,8 @@
   "Directory.ConnectRelay": "Relay 経由で接続",
   "Directory.UseDirect": "IP またはホスト名を使用",
   "Directory.RelaySelected": "Relay · デバイス ID {0}",
+  "Directory.StunHost": "STUN ホスト（任意）",
+  "Directory.InvalidStun": "STUN サーバーのホスト名または IP アドレスを入力してください。",
   "Directory.Title": "デバイスディレクトリ",
   "Directory.UseServer": "セルフホストのディレクトリを使用",
   "Directory.Origin": "HTTPS サーバーアドレス",

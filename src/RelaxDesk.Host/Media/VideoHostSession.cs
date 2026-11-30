@@ -76,11 +76,11 @@ internal static class VideoHostSession
         string? fileScope=resumeFiles?await fileResumes!.Scope():null;
         using var datagrams = OpenDatagrams();
         using var iceVideo = hello.IceVideo == true && datagrams is not null
-            ? WindowsIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, datagrams.Port)) : null;
+            ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, datagrams.Port)) : null;
         WindowsQuicDatagrams? OpenDatagrams()
         {
             if (backend == "test-udp-unavailable" || hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)) return null;
-            if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto || !WindowsIceVideoPath.Available))
+            if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto || !LibjuiceIceVideoPath.Available))
                 return null;
             try { return identity.Listen(hello.IceVideo == true ? IPAddress.Loopback : ((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address); }
             catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))

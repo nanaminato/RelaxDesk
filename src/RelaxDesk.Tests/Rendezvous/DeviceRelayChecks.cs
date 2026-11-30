@@ -156,7 +156,7 @@ internal static class DeviceRelayChecks
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         using var process = Process.Start(start) ?? throw new IOException("Could not start synthetic Windows Host");
         var errors = process.StandardError.ReadToEndAsync();
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        CancellationTokenSource? bridgeStop = null;
         Task? bridge = null;
         bool inputReachedHost = false;
         try
@@ -168,17 +168,20 @@ internal static class DeviceRelayChecks
             var lookup = await directory.Lookup(registration!.DeviceId, ct);
             var route = new DeviceRelayTarget(settings, lookup!.DeviceId, lookup.HostFingerprint);
             var privateKey = key.ExportParameters(true);
-            bridge = DeviceRelayHost.Run(directory, settings, endpoint, () => ECDsa.Create(privateKey), stop.Token, sockets);
-
-            // Wait for the independently authenticated Host signal before starting inner TLS.
-            for (int attempt = 0; ; attempt++)
+            async Task StartBridge()
             {
-                using var probe = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
-                    new DeviceRelayRequest(settings.ServerId, route.DeviceId, DeviceIdentity.Export(viewerKey)), ct);
-                if (probe.IsSuccessStatusCode) break;
-                if (attempt == 40) throw new IOException("Host relay bridge did not become available");
-                await Task.Delay(100, ct);
+                bridgeStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                bridge = DeviceRelayHost.Run(directory, settings, endpoint, () => ECDsa.Create(privateKey), bridgeStop.Token, sockets);
+                for (int attempt = 0; ; attempt++)
+                {
+                    using var probe = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
+                        new DeviceRelayRequest(settings.ServerId, route.DeviceId, DeviceIdentity.Export(viewerKey)), ct);
+                    if (probe.IsSuccessStatusCode) break;
+                    if (attempt == 40) throw new IOException("Host relay bridge did not become available");
+                    await Task.Delay(100, ct);
+                }
             }
+            await StartBridge();
 
             var changed = route with { HostFingerprint = new string(fingerprint[0] == 'A' ? 'B' : 'A', 64) };
             using (var wrongTransport = new DeviceRelayTransport(changed, handler(), sockets))
@@ -235,16 +238,49 @@ internal static class DeviceRelayChecks
             if (audio.Data.Length == 0) throw new IOException("Relay audio is empty");
             var clipboard = await ClipboardContentWire.Read(viewer.ClipboardData!, ct);
             if (clipboard.Update.Content.Files is null) throw new IOException("Host clipboard offer did not traverse Relay");
-            await using (var files = new FileTransferClient(viewer.Data!, ct))
+            await using (var files = new FileTransferClient(viewer.Data!, ct, maximumBytesPerSecond: 512 * 1024))
             {
-                using var upload = new MemoryStream("relay file fixture"u8.ToArray());
-                await files.Upload("uploaded.txt", upload, false, ct);
-                if (await File.ReadAllTextAsync(Path.Combine(root, "uploaded.txt"), ct) != "relay file fixture")
+                byte[] payload = RandomNumberGenerator.GetBytes(1024 * 1024);
+                using var upload = new MemoryStream(payload);
+                var inFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var transferring = files.Upload("uploaded.bin", upload, false, ct, progress: sample =>
+                {
+                    if (sample.Completed > 0) inFlight.TrySetResult();
+                });
+                await inFlight.Task.WaitAsync(ct);
+                using var controlDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                controlDeadline.CancelAfter(TimeSpan.FromSeconds(1));
+                await Wire.Write(viewer.Control, new Packet("ping-v2", 4), controlDeadline.Token);
+                while ((await Wire.Read(viewer.Control, controlDeadline.Token)) is not { Kind: "pong-v2", Sequence: 4 }) { }
+                if (transferring.IsCompleted) throw new IOException("Control was checked only after the file completed");
+                await transferring;
+                if (!(await File.ReadAllBytesAsync(Path.Combine(root, "uploaded.bin"), ct)).SequenceEqual(payload))
                     throw new IOException("Relay file payload changed");
+                Console.WriteLine("PASS Relay control pong within one second during a paced file upload");
             }
+            await StopBridge();
             viewer.Dispose();
             await Event("session-ended");
             if (!inputReachedHost) throw new IOException("Synthetic Host did not accept the remote input through Relay");
+            await Event("listening");
+            await StartBridge();
+            using (var newTransport = new DeviceRelayTransport(route, handler(), sockets))
+            using (var recovered = new SessionClient { Transport = newTransport, Network = NetworkMode.Tcp,
+                OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)) })
+            {
+                var reconnect = recovered.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
+                    (_, _) => throw new IOException("Pinned recovery requested fresh trust"), ct, reconnectOnly: true);
+                var request = await Event("approval-request");
+                // The synthetic fixture supplies the local decision which the production
+                // HostShell derives from its existing trusted-device store.
+                if (!request.GetProperty("reconnectOnly").GetBoolean() || request.GetProperty("deviceFingerprint").GetString() !=
+                    DeviceIdentity.Fingerprint(viewerKey)) throw new IOException("Recovery changed device identity or allowed fresh approval");
+                await Send("APPROVE " + request.GetProperty("sessionId").GetString());
+                await reconnect;
+                if (recovered.Video.TransportName != "TCP/TLS" || (await recovered.Video.Read(ct)).Data.Length == 0)
+                    throw new IOException("Replacement Relay route did not resume video");
+                Console.WriteLine("PASS simulated route loss rebuilds a fresh Relay group with the same pinned Host and reconnect-only device proof");
+            }
             await Send("STOP");
             await process.WaitForExitAsync(ct);
             if (process.ExitCode != 0) throw new IOException(await errors);
@@ -255,11 +291,18 @@ internal static class DeviceRelayChecks
         }
         finally
         {
-            await stop.CancelAsync();
-            if (bridge is not null) await bridge;
+            await StopBridge();
             if (!process.HasExited) process.Kill(entireProcessTree: true);
             await process.WaitForExitAsync();
             _ = await errors;
+        }
+
+        async Task StopBridge()
+        {
+            if (bridgeStop is null) return;
+            await bridgeStop.CancelAsync();
+            try { if (bridge is not null) await bridge; }
+            finally { bridgeStop.Dispose(); bridgeStop = null; bridge = null; }
         }
 
         async Task<JsonElement> Event(string kind, bool rejectApproval = false)

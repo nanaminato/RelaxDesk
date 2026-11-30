@@ -2,6 +2,8 @@
   "Directory.ConnectRelay": "Connect via Relay",
   "Directory.UseDirect": "Use IP or hostname",
   "Directory.RelaySelected": "Relay · Device ID {0}",
+  "Directory.StunHost": "STUN host (optional)",
+  "Directory.InvalidStun": "Enter a hostname or IP address for STUN.",
   "Directory.Title": "Device directory",
   "Directory.UseServer": "Use a self-hosted directory",
   "Directory.Origin": "HTTPS server address",

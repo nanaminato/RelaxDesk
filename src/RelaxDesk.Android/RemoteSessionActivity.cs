@@ -35,7 +35,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     internal const string ExtraRelayNamespace = "rd_relay_namespace";
     internal const string ExtraRelayDevice = "rd_relay_device";
     internal const string ExtraRelayFingerprint = "rd_relay_fingerprint";
+    internal const string ExtraStunHost = "rd_stun_host";
     DeviceRelayTarget? relayTarget;
+    string? relayStunHost;
     bool invalidRelay;
 
     const string LanPermission = "android.permission.ACCESS_LOCAL_NETWORK";
@@ -431,6 +433,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 return false;
             }
             relayTarget = new(settings, id!, pin!);
+            string? stun = Intent.GetStringExtra(ExtraStunHost);
+            if (stun is { Length: > 0 and <= 253 } && System.Uri.CheckHostName(stun) != UriHostNameType.Unknown) relayStunHost = stun;
             pcName = AndroidStrings.Format("Directory.RelaySelected", id!);
             hostInput.Text = id;
             portInput.Text = "48200";
@@ -713,6 +717,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 var outage = new System.Diagnostics.Stopwatch();
                 int retry = 0;
                 bool recoveringDesktop = false;
+                bool recoveringNetwork = false;
+                bool preferRelayTcp = false;
                 while (true)
                 {
                     bool recovering = retry > 0;
@@ -730,6 +736,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                         if (recovering) attempt.CancelAfter(Timeout.InfiniteTimeSpan);
                     };
                     string? verified = null;
+                    var observedSession = activeSession;
+                    using var network = AndroidDefaultNetworkWatch.Start(this, () => observedSession.HasPresentedFrame, attempt);
                     try
                     {
                         await activeSession.RunAsync(ip, port, approvedPin ?? pinToUse, username, password,
@@ -744,7 +752,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                                         new SavedHostEntry(displayName, ip, port, pin, username, DateTime.UtcNow.Ticks));
                             }, attempt.Token,
                             recovering ? null : ConfirmSessionTakeoverAsync,
-                            recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering, relayTarget: route);
+                            recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering, relayTarget: route,
+                            preferTcp: preferRelayTcp, stunHost: relayStunHost);
                         break;
                     }
                     catch (Exception error) when (!cts.IsCancellationRequested)
@@ -757,10 +766,15 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                                 retry = 0;
                                 outage.Reset();
                                 recoveringDesktop = false;
+                                recoveringNetwork = false;
                             }
                         }
+                        bool routeChanged = DefaultNetworkChange.CanRetry(error, network?.Changed == true, approvedPin is not null);
+                        recoveringNetwork |= routeChanged;
+                        if (routeChanged && route is not null) preferRelayTcp = true;
                         bool retryDesktop = ConnectionRecovery.CanRetryDesktop(error, recoveringDesktop);
-                        if (approvedPin is null || !(retryDesktop || ConnectionRecovery.IsTransient(error))) throw;
+                        bool retryBusy = recoveringNetwork && error is HostAdmissionException { Reason: "admission-busy-v5" };
+                        if (approvedPin is null || !(routeChanged || retryDesktop || retryBusy || ConnectionRecovery.IsTransient(error))) throw;
                         if (!outage.IsRunning) outage.Start();
                         recoveringDesktop |= retryDesktop;
                         var delay = ConnectionRecovery.Delay(++retry, outage.Elapsed, Random.Shared.NextDouble());

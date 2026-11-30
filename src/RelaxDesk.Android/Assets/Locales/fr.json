@@ -2,6 +2,8 @@
   "Directory.ConnectRelay": "Connexion via Relay",
   "Directory.UseDirect": "Utiliser l’IP ou le nom d’hôte",
   "Directory.RelaySelected": "Relay · ID {0}",
+  "Directory.StunHost": "Serveur STUN (facultatif)",
+  "Directory.InvalidStun": "Saisissez un nom d’hôte ou une adresse IP pour STUN.",
   "Directory.Title": "Annuaire des appareils",
   "Directory.UseServer": "Utiliser un annuaire auto-hébergé",
   "Directory.Origin": "Adresse HTTPS du serveur",

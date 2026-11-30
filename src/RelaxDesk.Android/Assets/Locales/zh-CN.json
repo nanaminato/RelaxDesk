@@ -2,6 +2,8 @@
   "Directory.ConnectRelay": "通过 Relay 连接",
   "Directory.UseDirect": "使用 IP 或域名",
   "Directory.RelaySelected": "Relay · 设备 ID {0}",
+  "Directory.StunHost": "STUN 主机（可选）",
+  "Directory.InvalidStun": "请输入 STUN 服务的域名或 IP 地址。",
   "Directory.Title": "设备目录",
   "Directory.UseServer": "使用自建目录服务",
   "Directory.Origin": "HTTPS 服务地址",

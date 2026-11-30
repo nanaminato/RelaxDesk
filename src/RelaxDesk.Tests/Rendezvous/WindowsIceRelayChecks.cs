@@ -9,12 +9,12 @@ internal static class WindowsIceRelayChecks
 {
     public static async Task Run(string hostPath)
     {
-        if (!WindowsIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
+        if (!LibjuiceIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
         await CheckStun();
-        WindowsIceVideoPath? active = null;
-        await DeviceDirectoryChecks.Run(hostPath, new(() => active = WindowsIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+        LibjuiceIceVideoPath? active = null;
+        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
             true, () => active!.Dispose()));
-        await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(WindowsIceVideoPath.TryOpen() ??
+        await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen() ??
             throw new IOException("ICE agent missing")), WindowsQuicDatagrams.Connect, false));
     }
 
@@ -23,7 +23,7 @@ internal static class WindowsIceRelayChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         ushort port = (ushort)((IPEndPoint)server.Client.LocalEndPoint!).Port;
-        using var agent = new WindowsIceVideoPath(null, "127.0.0.1", port, "127.0.0.1");
+        using var agent = new LibjuiceIceVideoPath(null, "127.0.0.1", port, "127.0.0.1");
         var description = agent.Gather(deadline.Token);
         var request = await server.ReceiveAsync(deadline.Token);
         if (request.Buffer.Length < 20 || BinaryPrimitives.ReadUInt16BigEndian(request.Buffer) != 1 ||

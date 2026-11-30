@@ -136,7 +136,9 @@ internal sealed class RemoteDesktopSession : IDisposable
         Func<CancellationToken, Task<bool>>? confirmTakeover = null,
         Func<CancellationToken, Task<bool>>? confirmRdpTakeover = null,
         bool reconnectOnly = false,
-        DeviceRelayTarget? relayTarget = null)
+        DeviceRelayTarget? relayTarget = null,
+        bool preferTcp = false,
+        string? stunHost = null)
     {
         host = host.Trim();
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
@@ -146,10 +148,13 @@ internal sealed class RemoteDesktopSession : IDisposable
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget);
+        bool datagrams = !preferTcp && MobileQuicDatagrams.Available;
         using var client = new SessionClient
         {
             Transport = relay,
-            Network = NetworkMode.Tcp,
+            Network = datagrams ? NetworkMode.Auto : NetworkMode.Tcp,
+            ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
+            OpenIceVideo = datagrams && relay is not null ? () => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) : null,
             H264Only = true,
             RequestPointerSync = true,
             RequestPointerCompression = true,
@@ -201,7 +206,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         client.Data?.Dispose();
         var initialDisplay = client.DisplayState ?? throw new InvalidDataException("Missing approved display.");
         if (DiagnosticLogPreference.Enabled)
-            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}");
+            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}, transport={client.Video.TransportName}, ice={client.UsesIceVideo}");
         var displaySession = new AndroidDisplaySession(initialDisplay, client.DisplayVersion == DisplayProtocol.TopologyVersion,
             packet => { if (!controlQueue.TryWrite(packet)) throw new IOException("Control queue full"); });
 
@@ -245,7 +250,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             return Task.CompletedTask;
         }, activeCts.Token);
         var controlReadTask = RunControlReaderAsync(client.Control, displaySession, client.SupportsPointerSync, activeCts.Token);
-        var videoReadTask = RunVideoReaderAsync(client.Video, displaySession, client.SupportsPointerSync, activeCts.Token);
+        var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, activeCts.Token);
         var decodeTask = Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
         Task audioTask = Task.CompletedTask;
         if (client.AudioData is { } audioStream)
@@ -369,13 +374,21 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
     }
 
-    async Task RunVideoReaderAsync(IVideoFrameChannel videoChannel, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
+    async Task RunVideoReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
     {
         int lastW = 0, lastH = 0;
+        int revision = client.VideoTransportRevision;
         long rxCount = 0;
         while (!ct.IsCancellationRequested)
         {
-            var frame = await videoChannel.Read(ct).ConfigureAwait(false);
+            var frame = await client.Video.Read(ct).ConfigureAwait(false);
+            if (revision != client.VideoTransportRevision)
+            {
+                revision = client.VideoTransportRevision;
+                videoQueue?.RequestRecovery();
+                if (DiagnosticLogPreference.Enabled)
+                    global::Android.Util.Log.Info("RelaxDesk", $"video_transport={client.Video.TransportName} fallback={client.VideoFallback}");
+            }
             rxCount++;
             if (rxCount <= 3 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Info("RelaxDesk", $"Rx frame #{rxCount}: seq={frame.Sequence} codec={frame.Codec} {frame.Width}x{frame.Height} key={frame.KeyFrame} bytes={frame.Data.Length} dGen={frame.DisplayGeneration} vGen={frame.VideoGeneration}");

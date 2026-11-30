@@ -38,6 +38,9 @@ internal static class SessionTerminationTests
         var canceled = SessionTermination.Wait(silent.Task, [Task.FromException(eof)], stop.Token);
         stop.Cancel();
         await Expect<OperationCanceledException>(canceled, _ => true);
+        await Expect<RemoteSessionEndedException>(SessionTermination.Wait(
+            Task.FromException(new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer)),
+            [Task.FromException(eof)], stop.Token), e => e.Reason == SessionEndReason.ReplacedByViewer);
         return checks;
     }
 }

@@ -17,9 +17,9 @@ public static class SessionTermination
         // that reader alive briefly; never invent an end reason from an EOF.
         if (first != control && failure is (IOException or SocketException) && failure is not InvalidDataException && !ct.IsCancellationRequested)
             await Task.WhenAny(control, Task.Delay(endGrace ?? TimeSpan.FromMilliseconds(300), ct)).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
         if (control.Exception?.GetBaseException() is RemoteSessionEndedException ended)
             ExceptionDispatchInfo.Capture(ended).Throw();
+        ct.ThrowIfCancellationRequested();
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

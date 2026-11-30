@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A–C 已接入传输抽象、设备目录和自建 Relay。阶段 D 已接入 Windows 的 ICE/STUN UDP 视频和自动 Relay 回退。双机、跨 NAT 和移动端 UDP 验收待完成。
+状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，QUIC 多流已做独立传输验证。Android 原生包、生产 QUIC 多通道与跨 NAT 验收待完成。
 
 ### 阶段 A 实现与验证
 
@@ -71,7 +71,22 @@ dotnet build RelaxDesk.sln -c Release
 dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true -- --relay-host-ice src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll
 ```
 
-候选收集最大等待 1 秒，提名最大等待 3 秒，QUIC 绑定另有 3 秒上限。提名或绑定失败时使用 Relay 视频。已建立的 UDP 视频失联时切到预先绑定的 Relay 视频流，继续同一授权会话。Android Viewer 仍使用 TCP Relay。IPv6、不同 NAT 类型、公网 STUN、网络切换和长时质量需用双机矩阵实测。
+候选收集最大等待 1 秒，提名最大等待 3 秒，QUIC 绑定另有 3 秒上限。提名或绑定失败时使用 Relay 视频。已建立的 UDP 视频失联时切到预先绑定的 Relay 视频流，继续同一授权会话。IPv6、不同 NAT 类型、公网 STUN、网络切换和长时质量需用双机矩阵实测。
+
+### 阶段 E Android 和 QUIC 多流
+
+Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时丢弃旧传输的待解码画面并等待关键帧。
+
+Android 收到默认网络变化后，仅对已出画且持有验证指纹的会话执行有上限的重连。设备 ID 会话在这次恢复中优先走 TCP Relay，继续使用原设备证明和 Host 指纹。Host 明确结束或撤销会话时退出，窗口不会因切网重新请求授权。
+
+在 Linux x64 构建机上安装 Android NDK、CMake、Ninja、Perl 和 Make，设置 `ANDROID_NDK_HOME` 后运行。脚本将固定版本的 MsQuic 和 libjuice 及其许可证准备到 APK 的可选目录。目前 Android 构建环境未配置 NDK，原生 Android 产物及其运行仍待验收。可移植适配器已用 Linux MsQuic 做同 ALPN 的真数据报和证书替换回环。
+
+```bash
+bash scripts/build-android-quic.sh arm64-v8a
+dotnet build src/RelaxDesk.Android -p:RuntimeIdentifier=android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskMobileNativeDir="$PWD/build/android-native"
+```
+
+`dotnet run --project src/RelaxDesk.Tests -c Release -- --quic-streams` 用真实证书固定 QUIC 连接测试控制流和被背压的 16 MiB 文件流，以及连接重建。上节 `--relay-host` 还验证实际 Relay 文件上传期间的 pong 和出口中断后的 reconnect-only TCP 会话。生产路径现阶段继续在原有独立 TLS 连接上承载可靠业务通道，尚未将它们切换到同一 QUIC 连接。
 
 ## 1. 产品目标与边界
 无需账号即可使用设备 ID 连接；保留 IP/域名、LAN、Tailscale/frp 兼容及完全离线模式。官方协调服务与自建服务可选，初期不要求商业账号体系。P2P 不设人为画质/帧率付费限制；中转可配置资源配额，不承诺无限免费流量。以低延迟、真实画面和低端平板稳定 1080p30 为验收目标而非现有能力承诺，不做插帧。保持现有 Windows 会话、UAC、授权边界，不把网络可达等同于桌面可控。

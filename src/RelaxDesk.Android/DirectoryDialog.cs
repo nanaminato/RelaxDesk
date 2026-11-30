@@ -32,6 +32,8 @@ public sealed partial class MainActivity
         var origin = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Origin"),
             current?.Origin.AbsoluteUri ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
         var serverId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.ServerId"), current?.ServerId.ToString("D") ?? "");
+        var stunHost = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.StunHost"),
+            prefs.GetString("stun_host", "") ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
         var deviceId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"), "", InputTypes.ClassNumber);
         deviceId.SetFilters([new InputFilterLengthFilter(9)]);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
@@ -57,26 +59,32 @@ public sealed partial class MainActivity
         {
             bool idle = search is null;
             enabled.Enabled = idle;
-            origin.Enabled = serverId.Enabled = deviceId.Enabled = lookup.Enabled = idle && enabled.Checked;
+            origin.Enabled = serverId.Enabled = stunHost.Enabled = deviceId.Enabled = lookup.Enabled = idle && enabled.Checked;
             if (save is not null) save.Enabled = idle;
             connect.Enabled = idle && target is not null;
         }
         void Notice(string key) => feedback.Text = AndroidStrings.Get(key);
+        string ReadStun() => (stunHost.Text ?? "").Trim();
+        static bool ValidStun(string host) => host.Length == 0 || host.Length <= 253 && Uri.CheckHostName(host) != UriHostNameType.Unknown;
         void ResetLookup() { target = null; feedback.Text = ""; Refresh(); }
 
         enabled.CheckedChange += (_, _) => ResetLookup();
         origin.TextChanged += (_, _) => ResetLookup();
         serverId.TextChanged += (_, _) => ResetLookup();
+        stunHost.TextChanged += (_, _) => ResetLookup();
         deviceId.TextChanged += (_, _) => ResetLookup();
         connect.Click += (_, _) =>
         {
             if (target is not { } route || openingSession) return;
+            string stun = ReadStun();
+            if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
             openingSession = true;
             var intent = new Intent(this, typeof(RemoteSessionActivity));
             intent.PutExtra(RemoteSessionActivity.ExtraRelayOrigin, route.Directory.Origin.AbsoluteUri);
             intent.PutExtra(RemoteSessionActivity.ExtraRelayNamespace, route.Directory.ServerId.ToString("D"));
             intent.PutExtra(RemoteSessionActivity.ExtraRelayDevice, route.DeviceId);
             intent.PutExtra(RemoteSessionActivity.ExtraRelayFingerprint, route.HostFingerprint);
+            if (stun.Length > 0) intent.PutExtra(RemoteSessionActivity.ExtraStunHost, stun);
             dialog.Dismiss();
             StartActivity(intent);
         };
@@ -120,10 +128,13 @@ public sealed partial class MainActivity
         {
             var settings = enabled.Checked ? Read() : null;
             if (enabled.Checked && settings is null) { Notice("Directory.InvalidSettings"); return; }
+            string stun = ReadStun();
+            if (enabled.Checked && !ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
             using var local = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
             using var edit = local.Edit()!;
             edit.PutString("origin", settings?.Origin.AbsoluteUri);
             edit.PutString("server_id", settings?.ServerId.ToString("D"));
+            edit.PutString("stun_host", settings is null || stun.Length == 0 ? null : stun);
             if (!edit.Commit()) { Notice("Directory.SaveFailed"); return; }
             dialog.Dismiss();
         };

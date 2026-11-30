@@ -4,23 +4,23 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Core;
 
 // libjuice owns the public UDP socket. Only opaque QUIC packets traverse ICE,
 // while MsQuic binds to a separate loopback socket and still verifies Host TLS.
-public sealed class WindowsIceVideoPath : IIceVideoPath
+public sealed class LibjuiceIceVideoPath : IIceVideoPath
 {
     const string Library = "RelaxDesk.Libjuice";
     static readonly Lazy<nint> LibraryHandle = new(() =>
     {
-        string path = Environment.GetEnvironmentVariable("RELAXDESK_ICE_LIBRARY") ??
-            Path.Combine(AppContext.BaseDirectory, "juice.dll");
-        return Path.IsPathFullyQualified(path) && NativeLibrary.TryLoad(path, out var handle) ? handle : 0;
+        string? path = Environment.GetEnvironmentVariable("RELAXDESK_ICE_LIBRARY");
+        if (path is null && OperatingSystem.IsWindows()) path = Path.Combine(AppContext.BaseDirectory, "juice.dll");
+        if (path is not null) return Path.IsPathFullyQualified(path) && NativeLibrary.TryLoad(path, out var handle) ? handle : 0;
+        return NativeLibrary.TryLoad("libjuice.so", typeof(LibjuiceIceVideoPath).Assembly, null, out var library) ? library : 0;
     });
 
-    static WindowsIceVideoPath() => NativeLibrary.SetDllImportResolver(typeof(WindowsIceVideoPath).Assembly,
+    static LibjuiceIceVideoPath() => NativeLibrary.SetDllImportResolver(typeof(LibjuiceIceVideoPath).Assembly,
         (name, _, _) => name == Library ? LibraryHandle.Value : 0);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -71,10 +71,10 @@ public sealed class WindowsIceVideoPath : IIceVideoPath
     public IPEndPoint LocalProxy { get; }
     public static bool Available => LibraryHandle.Value != 0;
 
-    public static WindowsIceVideoPath? TryOpen(IPEndPoint? localPeer = null)
+    public static LibjuiceIceVideoPath? TryOpen(IPEndPoint? localPeer = null, string? stunOverride = null)
     {
         if (!Available) return null;
-        string? stun = Environment.GetEnvironmentVariable("RELAXDESK_STUN_HOST");
+        string? stun = stunOverride ?? Environment.GetEnvironmentVariable("RELAXDESK_STUN_HOST");
         ushort port = ushort.TryParse(Environment.GetEnvironmentVariable("RELAXDESK_STUN_PORT"), out ushort configured) && configured > 0
             ? configured : (ushort)3478;
         try { return new(localPeer, stun, port); }
@@ -82,7 +82,7 @@ public sealed class WindowsIceVideoPath : IIceVideoPath
         { return null; }
     }
 
-    public WindowsIceVideoPath(IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null)
+    public LibjuiceIceVideoPath(IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null)
     {
         this.localPeer = localPeer;
         receive = ReceiveFromIce;
