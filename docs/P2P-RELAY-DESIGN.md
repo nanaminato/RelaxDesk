@@ -60,6 +60,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 
 `relaxdesk.relay.channel_events` 以固定的 `outcome` 统计配对成功、授权拒绝、配对容量耗尽、配对超时和通道配额耗尽。指标不带设备 ID、票据或网络地址。回环测试以 128 KiB 文件通道额度验证达到上限后文件流关闭，控制流保持可用。
 
+`Relay__PairTimeoutSeconds` 默认 12 秒，可设为 1–12 秒。Host 未在期限内连接对应通道时，Relay 关闭等待连接，票据随即失效，并释放待配对名额。回环测试验证超时后新会话可复用名额。
+
 更新 HTTPS 证书时，先准备好匹配原域名且受客户端信任的新 PFX，再停止容器、替换挂载目录中的 PFX 并启动容器。PFX 密码变化时用新的环境变量重建容器，继续挂载原 SQLite 数据卷。启动后检查 `/healthz` 和 `/v1/directory`，确认服务器 UUID 保持一致，再检查 Host 重新上线。重启会断开当前中转会话，客户端和 Host 需重新获取票据。自动化覆盖重启后原有设备 ID、撤销记录、旧票据失效，以及替换证书后的 TLS 信任检查。
 
 ### 阶段 D Windows UDP 视频

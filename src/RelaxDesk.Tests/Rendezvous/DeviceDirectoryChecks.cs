@@ -97,7 +97,9 @@ internal static class DeviceDirectoryChecks
             ["--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
              "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
              "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
-             channelQuota.ToString(System.Globalization.CultureInfo.InvariantCulture)], time);
+             channelQuota.ToString(System.Globalization.CultureInfo.InvariantCulture),
+             "--Relay:PairTimeoutSeconds", channelQuota == 131072 ? "1" : "12",
+             "--Relay:MaxPendingChannels", channelQuota == 131072 ? "1" : "256"], time);
 
         SocketsHttpHandler HandlerFor(X509Certificate2 trusted) => new()
         {
@@ -278,9 +280,9 @@ internal static class DeviceDirectoryChecks
             await relayServer.StopAsync(ct);
         }
         if (outcomes.GetValueOrDefault("paired") < 2 || outcomes.GetValueOrDefault("unauthorized") < 1 ||
-            hostPath is null && outcomes.GetValueOrDefault("quota") != 1)
+            hostPath is null && (outcomes.GetValueOrDefault("quota") != 1 || outcomes.GetValueOrDefault("pair_timeout") != 1))
             throw new IOException("Relay did not publish expected bounded channel outcomes");
-        Console.WriteLine("PASS Relay channel outcome metrics for paired and rejected channels and quota exhaustion when enabled");
+        Console.WriteLine("PASS Relay channel outcome metrics for paired and rejected channels, quota exhaustion and pairing timeout when enabled");
 
         using var replacementKey = RSA.Create(2048);
         var replacementRequest = new CertificateRequest("CN=localhost", replacementKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);

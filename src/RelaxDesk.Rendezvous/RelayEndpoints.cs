@@ -90,7 +90,7 @@ internal static class RelayEndpoints
         try
         {
             using var client = await context.WebSockets.AcceptWebSocketAsync();
-            var host = await tunnel.HostSocket.Task.WaitAsync(TimeSpan.FromSeconds(12), lifetime.Token);
+            var host = await tunnel.HostSocket.Task.WaitAsync(limits.PairTimeout, lifetime.Token);
             RecordEvent("paired");
             ActiveTunnels.Add(1);
             try { await Copy(client, host, limits, lifetime); }

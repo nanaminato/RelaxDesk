@@ -87,6 +87,21 @@ internal static class DeviceRelayChecks
         string hostToken = (await directory.AuthorizeRelayHost(identity, ct))!.RelayToken!;
         using var signal = await Open(DeviceRelayProtocol.HostSignalPath, hostToken);
         await Reject(DeviceRelayProtocol.HostSignalPath, hostToken);
+        DeviceRelayOffer? missedOffer = null;
+        if (verifyQuota)
+        {
+            var waiting = await CreateGroup(wire, settings, deviceId, viewerKey, ct);
+            using var waitingSocket = await Open(DeviceRelayProtocol.ViewerPath, waiting, SessionStreamKind.Control);
+            missedOffer = await ReceiveOffer();
+            using var pairDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            pairDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+            try
+            {
+                if ((await waitingSocket.ReceiveAsync(new byte[1].AsMemory(), pairDeadline.Token)).MessageType != WebSocketMessageType.Close)
+                    throw new IOException("Relay did not close an unpaired channel");
+            }
+            catch (WebSocketException) { }
+        }
         using (var wrong = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath, new DeviceRelayRequest(Guid.NewGuid(), deviceId, viewerKey), ct))
             if (wrong.StatusCode != HttpStatusCode.NotFound) throw new IOException("Relay accepted the wrong namespace");
         string group = await CreateGroup(wire, settings, deviceId, viewerKey, ct);
@@ -94,6 +109,8 @@ internal static class DeviceRelayChecks
         await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Control, impostor);
         using var viewer = await Open(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Control);
         var control = await ReceiveOffer();
+        if (missedOffer is not null)
+            await Reject(DeviceRelayProtocol.HostStreamPath, missedOffer.Ticket, missedOffer.Kind);
         await Reject(DeviceRelayProtocol.HostStreamPath, control.Ticket, SessionStreamKind.File);
         using var host = await Open(DeviceRelayProtocol.HostStreamPath, control.Ticket, control.Kind);
         await Reject(DeviceRelayProtocol.HostStreamPath, control.Ticket, control.Kind);
