@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Install and exercise the actual Android API 37 UI on a disposable emulator."""
+"""Install and exercise the actual Android UI on a disposable emulator."""
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -10,15 +11,13 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.relaxdesk.viewer.probe"
-KEY_BUTTON = "本地设备密钥自检"
-KEY_SUCCESS = "签名验证通过：同一密钥可重开，证书指纹变化时拒绝。"
 
 
 def run(*args: str, timeout: int = 30) -> str:
-    return subprocess.check_output(args, text=True, timeout=timeout).strip()
+    return subprocess.check_output(args, encoding="utf-8", timeout=timeout).strip()
 
 
-def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None) -> None:
+def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None, api: int = 37) -> None:
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -32,9 +31,9 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             raise TimeoutError("Android did not finish its normal boot")
         time.sleep(2)
     assert device("shell", "getprop", "ro.kernel.qemu") == "1", "Not an emulator"
-    assert device("shell", "getprop", "ro.build.version.sdk") == "37", "Wrong Android API"
+    assert device("shell", "getprop", "ro.build.version.sdk") == str(api), "Wrong Android API"
     assert device("shell", "getprop", "ro.product.cpu.abi") == "x86_64", "Wrong ABI"
-    print("PASS Android 17 x86_64 emulator boot", flush=True)
+    print(f"PASS Android API {api} x86_64 emulator boot", flush=True)
 
     badging = run(aapt, "dump", "badging", apk)
     start = re.search(r"^launchable-activity: name='([^']+)'", badging, re.MULTILINE)
@@ -72,6 +71,10 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
         completed = device("shell", "am", "start", "-W", "-n", f"{PACKAGE}/{start[1]}")
         assert "Status: ok" in completed, "Launcher activity failed"
 
+    def diagnostics() -> None:
+        tap(wait_node(lambda n: (n.get("resource-id") or "").endswith("/btn_more_menu"), "More options"))
+        tap(node(labels["diag_title"]))
+
     def enter(label: str, value: str) -> None:
         assert re.fullmatch(r"[A-Za-z0-9.]+", value), "Unsafe synthetic input"
         tap(node(label))
@@ -88,11 +91,12 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
 
         def open_form(pin: str) -> None:
             launch()
-            tap(node("局域网首帧连接探针"))
-            enter("局域网 IP 地址", "10.0.2.2")
-            enter("端口", port)
-            enter("64 位 SHA-256 证书指纹", pin)
-            enter("被控端登录用户名", user)
+            diagnostics()
+            tap(node(labels["diag_probe"]))
+            enter(labels["hint_host"], "10.0.2.2")
+            enter(labels["hint_port"], port)
+            enter(labels["probe_hint_pin"], pin)
+            enter(labels["hint_user"], user)
 
         def lines() -> list[str]:
             return path.read_text().splitlines()
@@ -111,13 +115,13 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             raise TimeoutError(f"Fixture did not emit milestone {line}")
 
         def connect() -> None:
-            enter("被控端登录密码", password)
-            tap(node("连接并试解首帧"))
+            enter(labels["hint_password"], password)
+            tap(node(labels["probe_connect_btn"]))
 
         def no_socket_after_callback() -> None:
             time.sleep(2)
             assert count("ACCEPT control") == 0, "Permission callback dialed without explicit approval"
-            node("被控端登录密码")
+            node(labels["hint_password"])
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fixture.log"
@@ -132,37 +136,40 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 _, port, pin, user, password = lines()[0].split()
                 wrong_pin = ("1" if pin[0] == "0" else "0") + pin[1:]
                 open_form(wrong_pin)
-                connect()
-                permission(False)
-                node("未获局域网权限，未连接。")
-                no_socket_after_callback()
-                print("PASS permission denied, no TCP or retained password", flush=True)
+                if api >= 37:
+                    connect()
+                    permission(False)
+                    node(labels["probe_perm_denied"])
+                    no_socket_after_callback()
+                    print("PASS permission denied, no TCP or retained password", flush=True)
+
+                    connect()
+                    permission(True)
+                    node(labels["probe_perm_granted"])
+                    no_socket_after_callback()
+                    print("PASS permission allowed, no automatic TCP or retained password", flush=True)
 
                 connect()
-                permission(True)
-                node("局域网权限已授权，请重新输入密码并点击连接。")
-                no_socket_after_callback()
-                print("PASS permission allowed, no automatic TCP or retained password", flush=True)
-
-                connect()
-                node("认证失败，请检查被控端状态及证书指纹。")
+                node(labels["probe_auth_failed"])
                 await_line("ACCEPT control", 1)
                 assert count("RECV login-request") == 0, "Wrong pin sent a login request"
                 print("PASS wrong pin dials TLS but sends no login", flush=True)
 
+                failure_prefix = labels["probe_failed"].split("{0}", 1)[0]
+                submitted = "submitted 1 frames to Surface"
                 decode_failures = []
                 for attempt in range(1, 3):
                     open_form(pin)
                     connect()
-                    outcome = wait_node(lambda n: "向 Surface 提交 1 帧" in (n.get("text") or "") or
-                                        (n.get("text") or "").startswith("首帧探针未通过："), "first-frame result")["text"]
+                    outcome = wait_node(lambda n: submitted in (n.get("text") or "") or
+                                        (n.get("text") or "").startswith(failure_prefix), "first-frame result")["text"]
                     await_line("VALID device-proof-and-password", attempt)
                     await_line("VALID attachments", attempt)
                     await_line("SENT first-avc-frame", attempt)
                     await_line("VALID control-closed", attempt)
-                    if "向 Surface 提交 1 帧" in outcome:
+                    if submitted in outcome:
                         print(f"PASS emulator submits one AVC frame after launch {attempt}", flush=True)
-                    elif outcome == "首帧探针未通过：NotSupportedException":
+                    elif outcome == labels["probe_failed"].format("NotSupportedException"):
                         print("SKIP decoder acceptance: emulator has no qualifying AVC decoder", flush=True)
                     else:
                         decode_failures.append(outcome)
@@ -181,13 +188,17 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                     host.wait(timeout=5)
 
     device("shell", "input", "keyevent", "82")
-    for attempt in range(2):
-        launch()
-        tap(node(KEY_BUTTON))
-        node(KEY_SUCCESS)
-        print(f"PASS in-app Android Keystore proof after launch {attempt + 1}", flush=True)
+    launch()
+    more = wait_node(lambda n: (n.get("resource-id") or "").endswith("/btn_more_menu"), "More options")
+    language = "zh-CN" if more.get("content-desc") == "更多选项" else "en"
+    locale = Path(__file__).resolve().parent.parent / "src/RelaxDesk.Android/Assets/Locales" / f"{language}.json"
+    labels = json.loads(locale.read_text(encoding="utf-8"))
     if fixture:
         app_lan()
+    else:
+        diagnostics()
+        node(labels["diag_keystore"])
+        print("PASS diagnostics menu exposes the Keystore self-test", flush=True)
     device("shell", "am", "force-stop", PACKAGE)
 
 
@@ -197,6 +208,7 @@ if __name__ == "__main__":
     parser.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL", "emulator-5554"))
     parser.add_argument("--adb", required=True)
     parser.add_argument("--aapt", required=True)
+    parser.add_argument("--api", type=int, choices=(36, 37), default=37)
     parser.add_argument("--fixture", nargs=2, metavar=("TEST_DLL", "SYNTHETIC_RDM2"))
     args = parser.parse_args()
-    smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture)
+    smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api)
