@@ -8,9 +8,9 @@ using RelaxDesk.Mobile.Media;
 
 internal static class MobileQuicLoopback
 {
-    internal static async Task Run(string peer, string certificate, string privateKey, string avcFixture)
+    internal static async Task Run(string peer, string certificate, string privateKey, string avcFixture, bool silentLoss = false)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ct = deadline.Token;
         var options = new ProcessStartInfo(peer)
         {
@@ -37,7 +37,7 @@ internal static class MobileQuicLoopback
                 throw new IOException("Managed mobile QUIC datagram mismatch");
             using var reliable = await client.OpenReliableStream(ct, QuicAttachment.ControlPriority);
             var video = new DatagramVideoChannel(budget, client.SendAsync, client.ReceiveAsync,
-                displayGeneration: true, videoGeneration: true);
+                displayGeneration: true, videoGeneration: true, detectSilence: true);
             await using var fixture = File.OpenRead(avcFixture);
             var frame = await MediaProtocol.Read(fixture, ct, displayGeneration: true, videoGeneration: true);
             if (frame.Data.Length <= budget || frame.Codec != MediaCodec.H264 || !frame.KeyFrame)
@@ -75,16 +75,17 @@ internal static class MobileQuicLoopback
             var resumeFrame = frame with { Sequence = frame.Sequence + 1 };
             using var pending = await client.OpenReliableStream(ct);
             var receivingStandby = fallback.Read(ct);
-            await server.StandardInput.WriteLineAsync("CUT".AsMemory(), ct);
+            await server.StandardInput.WriteLineAsync((silentLoss ? "BLACKHOLE" : "CUT").AsMemory(), ct);
             await server.StandardInput.FlushAsync(ct);
             if (await Wire.Read(sender, ct) != new Packet("media-fallback-v2"))
                 throw new IOException("Lost mobile QUIC path did not request TCP fallback");
             await new TcpTlsVideoChannel(sender, true, true).Write(resumeFrame, ct);
             var recovered = await receivingStandby;
-            if (fallback.TransportName != "TCP/TLS" || fallback.TransportRevision != 1 || fallbackReason != "udp-interrupted" ||
+            var expectedReason = silentLoss ? "udp-datagrams-silent" : "udp-interrupted";
+            if (fallback.TransportName != "TCP/TLS" || fallback.TransportRevision != 1 || fallbackReason != expectedReason ||
                 !recovered.KeyFrame || recovered.Sequence != resumeFrame.Sequence || !recovered.Data.SequenceEqual(frame.Data))
                 throw new IOException("Mobile video did not switch to the pinned TCP keyframe");
-            Console.WriteLine("PASS mobile QUIC video switches to a pinned TCP keyframe and advances its transport revision");
+            Console.WriteLine($"PASS mobile QUIC video switches to a pinned TCP keyframe after {fallbackReason}");
             try
             {
                 await pending.ReadAtLeastAsync(reply, 1, false, ct);

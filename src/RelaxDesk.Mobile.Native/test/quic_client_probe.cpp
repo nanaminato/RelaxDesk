@@ -133,8 +133,9 @@ int main(int argc, char** argv) {
     if (serve) {
         std::cout << QuicAddrGetPort(&address) << std::endl;
         std::string command;
-        if (std::getline(std::cin, command) && command == "CUT") {
-            server.api->RegistrationShutdown(server.registration, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 0);
+        if (std::getline(std::cin, command) && (command == "CUT" || command == "BLACKHOLE")) {
+            server.api->RegistrationShutdown(server.registration, command == "BLACKHOLE"
+                ? QUIC_CONNECTION_SHUTDOWN_FLAG_SILENT : QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 0);
             std::getline(std::cin, command);
         }
         return 0;

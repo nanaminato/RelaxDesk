@@ -4,6 +4,7 @@ using RelaxDesk.Core;
 if (args is ["--mobile-quic-loopback", var peer, var certificate, var privateKey, var avcFixture])
 {
     await MobileQuicLoopback.Run(peer, certificate, privateKey, avcFixture);
+    await MobileQuicLoopback.Run(peer, certificate, privateKey, avcFixture, silentLoss: true);
     return;
 }
 
