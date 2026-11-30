@@ -76,7 +76,7 @@ Windows 本机使用 `--relay-soak 120` 完成 107 轮，121.3 秒内转发 112,
 
 自动模式下，双方支持直连 TCP 时，Host 在已审批的控制连接中提供最多八个监听候选。候选可含 LAN 和 Host 网卡上的公网地址。部署方已有端口映射或透明 TCP 转发时，可在启动 Host 前设置 `RELAXDESK_PUBLIC_TCP_ENDPOINTS`，填写逗号分隔的 IP 和外部端口，例如 `203.0.113.24:443,[2001:db8::24]:8443`。使用实际分配的地址，并将外部端口转到 Host 的监听端口。最多接受四个配置候选，其余位置留给监听地址。
 
-Viewer 并行尝试 TCP/TLS 和 ICE/QUIC，TCP 探测限时 900 毫秒，先完成证书固定校验的连接保留给当前会话。Windows 取得两条路径的测量值时，对比 TCP 建连耗时与 QUIC 报告的 RTT。TCP 至少快 10 毫秒且低 25% 时使用直连 TCP 视频，其他业务保留 Relay。样本缺失或差距较小时优先 QUIC，视频以 Relay 备用。QUIC 未建立时，已验证的 TCP 连接承载视频，直连失败时使用 Relay。密码与设备证明仍只在原控制连接提交。仅 TCP 模式和仅重连模式保留 Relay。自动发现外部 TCP 端口映射和 Android QUIC RTT 遥测仍待实现。
+Viewer 并行尝试 TCP/TLS 和 ICE/QUIC，TCP 探测限时 900 毫秒，先完成证书固定校验的连接保留给当前会话。Windows 与使用新版原生库的 Android 取得两条路径的测量值时，对比 TCP 建连耗时与 QUIC 报告的 RTT。TCP 至少快 10 毫秒且低 25% 时使用直连 TCP 视频，其他业务保留 Relay。样本缺失或差距较小时优先 QUIC，视频以 Relay 备用。QUIC 未建立时，已验证的 TCP 连接承载视频，直连失败时使用 Relay。密码与设备证明仍只在原控制连接提交。仅 TCP 模式和仅重连模式保留 Relay。自动发现外部 TCP 端口映射仍待实现。
 
 在 Windows x64 Host 和 Viewer 上用以下命令构建可选的 `juice.dll`。源码固定在 libjuice v1.7.6，构建目录保留上游许可证。可以把输出加入两个应用各自的可执行文件目录，或在启动进程前设置绝对路径。分发时随 DLL 提供上游许可证与对应源码链接。无 DLL、旧版对端、选择仅 TCP 或 UDP 不通时继续使用 Relay。[libjuice 源码与许可证](https://github.com/paullouisageneau/libjuice/tree/9924b454794e00237192c799b7d07d9c7b00af2e)
 
@@ -95,6 +95,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true "-
 ### 阶段 E Android 和 QUIC 多流
 
 Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时清空旧传输的排队画面，提交解码前检查恢复代次，并等待可重新初始化解码器的关键帧。 Android 原生库 ABI 2 可在同一 QUIC 连接上建立音频可靠流，沿用内层 TLS 和音频附件票据。可靠流建立失败时音频使用 TCP/TLS，设备 ID 中转时走 Relay。ABI 1 仍可承载 QUIC 视频。
+
+新版原生库在接收首个已验证数据报后提供 MsQuic RTT 和收发计数。统计接口为可选导出，旧版 ABI 1/2 缺少接口时继续使用原有 QUIC 优先策略。共用原生代码的 Linux 回环验证真实 RTT、证书拒绝、关闭及托管互操作，并用旧版 ABI 2 验证缺少统计接口时视频、可靠流及 TCP 回退仍可用。
 
 Android 默认网络被替换或失去时，仅对已出画且持有验证指纹的会话执行有上限的重连。旧网络迟到的丢失通知和同一次尝试中的重复通知不会发起额外重连。设备 ID 会话在这次恢复中优先走 TCP Relay，继续使用原设备证明和 Host 指纹。Host 明确结束或撤销会话时退出，窗口不会因切网重新请求授权。单次直连 TCP 拨号最多等待 8 秒，超时可在恢复窗口内重试。
 

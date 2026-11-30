@@ -1,10 +1,12 @@
 using RelaxDesk.Mobile.Media;
 using RelaxDesk.Core;
 
-if (args is ["--mobile-quic-loopback", var peer, var certificate, var privateKey, var avcFixture])
+if (args is ["--mobile-quic-loopback", var peer, var certificate, var privateKey, var avcFixture, .. var options] &&
+    (options.Length == 0 || options is ["--legacy-statistics"]))
 {
-    await MobileQuicLoopback.Run(peer, certificate, privateKey, avcFixture);
-    await MobileQuicLoopback.Run(peer, certificate, privateKey, avcFixture, silentLoss: true);
+    bool expectStatistics = options.Length == 0;
+    await MobileQuicLoopback.Run(peer, certificate, privateKey, avcFixture, expectStatistics);
+    await MobileQuicLoopback.Run(peer, certificate, privateKey, avcFixture, expectStatistics, silentLoss: true);
     return;
 }
 

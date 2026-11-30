@@ -5,7 +5,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace RelaxDesk.Core;
 
-public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams
+public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, IQuicPathStatistics
 {
     const string Library = "relaxdesk_quic_client";
     static readonly Lazy<int> Supported = new(() =>
@@ -35,6 +35,35 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams
     static extern int Receive(Handle handle, [Out] byte[] bytes, ushort capacity);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_close", CallingConvention = CallingConvention.Cdecl)]
     static extern void Close(nint handle);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeStatistics
+    {
+        public uint Rtt, Variation;
+        public ulong Received, Reordered, QueueDrops, Sent, SuspectedLost, SpuriousLost;
+    }
+
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_statistics", CallingConvention = CallingConvention.Cdecl)]
+    static extern int Statistics(Handle handle, out NativeStatistics result);
+
+    static int statisticsUnavailable;
+
+    public QuicPathStatistics? ReadPathStatistics()
+    {
+        if (handle.IsClosed || Volatile.Read(ref statisticsUnavailable) != 0) return null;
+        try
+        {
+            return Statistics(handle, out var result) == 1
+                ? new(result.Rtt, result.Variation, result.Received, result.Reordered, result.QueueDrops,
+                    QuicSendStatistics.FromCounters(result.Sent, result.SuspectedLost, result.SpuriousLost)) : null;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            Volatile.Write(ref statisticsUnavailable, 1);
+            return null;
+        }
+        catch (ObjectDisposedException) { return null; }
+    }
 
     readonly Handle handle;
     readonly byte[] receive = new byte[QuicMediaAttachment.MaxDatagramBytes];

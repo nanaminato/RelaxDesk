@@ -8,7 +8,8 @@ using RelaxDesk.Mobile.Media;
 
 internal static class MobileQuicLoopback
 {
-    internal static async Task Run(string peer, string certificate, string privateKey, string avcFixture, bool silentLoss = false)
+    internal static async Task Run(string peer, string certificate, string privateKey, string avcFixture,
+        bool expectStatistics, bool silentLoss = false)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ct = deadline.Token;
@@ -35,6 +36,12 @@ internal static class MobileQuicLoopback
             await client.SendAsync(bytes, ct);
             if (!(await client.ReceiveAsync(ct)).Span.SequenceEqual(bytes))
                 throw new IOException("Managed mobile QUIC datagram mismatch");
+            var statistics = client.ReadPathStatistics();
+            if (expectStatistics ? statistics is not { RttMicroseconds: > 0, ReceivedPackets: > 0, Send: { SentPackets: > 0 } }
+                : statistics is not null || client.ReadPathStatistics() is not null)
+                throw new IOException("Managed mobile QUIC statistics did not match the native library capabilities");
+            Console.WriteLine(expectStatistics ? "PASS managed mobile QUIC publishes RTT and packet counters" :
+                "PASS older mobile QUIC ABI 2 continues without optional statistics");
             using var reliable = await client.OpenReliableStream(ct, QuicAttachment.ControlPriority);
             var video = new DatagramVideoChannel(budget, client.SendAsync, client.ReceiveAsync,
                 displayGeneration: true, videoGeneration: true, detectSilence: true);

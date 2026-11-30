@@ -32,6 +32,7 @@ struct Endpoint {
     uint16_t budget{};
     std::array<Packet, QueueSize> queue{};
     size_t index{}, size{};
+    uint64_t receivedDatagrams{}, queueDrops{};
     std::atomic<size_t> pending{};
     std::atomic<bool> stopped{};
 
@@ -77,9 +78,11 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
     case QUIC_CONNECTION_EVENT_DATAGRAM_RECEIVED: {
         auto* received = event->DATAGRAM_RECEIVED.Buffer;
         if (!endpoint.connected || !received->Length || received->Length > Capacity) break;
+        ++endpoint.receivedDatagrams;
         if (endpoint.size == QueueSize) {
             endpoint.index = (endpoint.index + 1) % QueueSize;
             --endpoint.size;
+            ++endpoint.queueDrops;
         }
         auto& slot = endpoint.queue[(endpoint.index + endpoint.size++) % QueueSize];
         slot.length = static_cast<uint16_t>(received->Length);
@@ -99,6 +102,29 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
 }
 
 RD_EXPORT int rd_mobile_quic_abi() { return 2; }
+
+struct MobilePathStatistics {
+    uint32_t rtt, variation;
+    uint64_t received, reordered, queueDrops, sent, suspectedLost, spuriousLost;
+};
+
+RD_EXPORT int rd_mobile_quic_statistics(Endpoint* endpoint, MobilePathStatistics* output) {
+    if (!endpoint || !output) return -1;
+    uint64_t drops{};
+    {
+        std::lock_guard lock(endpoint->gate);
+        if (!endpoint->connected || endpoint->failed || !endpoint->receivedDatagrams || endpoint->stopped) return 0;
+        drops = endpoint->queueDrops;
+    }
+    QUIC_STATISTICS_V2 statistics{};
+    uint32_t size = sizeof(statistics);
+    if (QUIC_FAILED(endpoint->api->GetParam(endpoint->connection, QUIC_PARAM_CONN_STATISTICS_V2, &size, &statistics)) ||
+        size < QUIC_STATISTICS_V2_SIZE_1 || !statistics.Rtt) return 0;
+    uint32_t variation = size >= QUIC_STATISTICS_V2_SIZE_4 ? statistics.RttVariance : UINT32_MAX;
+    *output = {statistics.Rtt, variation, statistics.RecvTotalPackets, statistics.RecvReorderedPackets,
+        drops, statistics.SendTotalPackets, statistics.SendSuspectedLostPackets, statistics.SendSpuriousLostPackets};
+    return 1;
+}
 
 RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint8_t* der, uint32_t length, Endpoint** output) {
     if (!output) return -1;

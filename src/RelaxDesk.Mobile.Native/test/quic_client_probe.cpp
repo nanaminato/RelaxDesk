@@ -10,8 +10,13 @@
 #include <vector>
 
 extern "C" {
+struct MobilePathStatistics {
+    uint32_t rtt, variation;
+    uint64_t received, reordered, queueDrops, sent, suspectedLost, spuriousLost;
+};
 int rd_mobile_quic_open(const char*, uint16_t, const uint8_t*, uint32_t, void**);
 int rd_mobile_quic_budget(void*);
+int rd_mobile_quic_statistics(void*, MobilePathStatistics*);
 int rd_mobile_quic_send(void*, const uint8_t*, uint16_t);
 int rd_mobile_quic_receive(void*, uint8_t*, uint16_t);
 void rd_mobile_quic_close(void*);
@@ -157,6 +162,12 @@ int main(int argc, char** argv) {
         rd_mobile_quic_close(client);
         return 8;
     }
+    MobilePathStatistics statistics{};
+    if (Poll([&] { return rd_mobile_quic_statistics(client, &statistics); }) != 1 ||
+        !statistics.rtt || !statistics.received || !statistics.sent || statistics.queueDrops) {
+        rd_mobile_quic_close(client);
+        return 15;
+    }
     void* stream{};
     if (rd_mobile_quic_stream_open(client, &stream) != 0) { rd_mobile_quic_close(client); return 11; }
     int written = rd_mobile_quic_stream_set_priority(stream, UINT16_MAX) == 0
@@ -175,12 +186,14 @@ int main(int argc, char** argv) {
     rd_mobile_quic_stop(client);
     int stopped = Poll([&] { return rd_mobile_quic_stream_read(stream, reply.data(), reply.size()); });
     rd_mobile_quic_stream_close(stream);
+    int stoppedStatistics = rd_mobile_quic_statistics(client, &statistics);
     rd_mobile_quic_close(client);
-    if (stopped != -1) return 14;
+    if (stopped != -1 || stoppedStatistics != 0) return 14;
     pin.back() ^= 0x01;
     if (rd_mobile_quic_open("127.0.0.1", port, pin.data(), static_cast<uint32_t>(pin.size()), &client)) return 9;
     int rejected = Poll([&] { return rd_mobile_quic_budget(client); });
+    int rejectedStatistics = rd_mobile_quic_statistics(client, &statistics);
     rd_mobile_quic_close(client);
-    if (rejected != -1) return 10;
-    std::cout << "PASS portable MsQuic DATAGRAM and reliable stream roundtrip and shutdown; tampered Host certificate rejected\n";
+    if (rejected != -1 || rejectedStatistics != 0) return 10;
+    std::cout << "PASS portable MsQuic DATAGRAM, RTT statistics, reliable stream roundtrip and shutdown; tampered Host certificate rejected\n";
 }
