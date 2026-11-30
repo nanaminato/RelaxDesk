@@ -79,7 +79,7 @@ Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DAT
 
 Android 默认网络被替换或失去时，仅对已出画且持有验证指纹的会话执行有上限的重连。旧网络迟到的丢失通知和同一次尝试中的重复通知不会发起额外重连。设备 ID 会话在这次恢复中优先走 TCP Relay，继续使用原设备证明和 Host 指纹。Host 明确结束或撤销会话时退出，窗口不会因切网重新请求授权。
 
-在 Linux x64 构建机上安装 Android NDK、CMake、Ninja、Perl 和 Make，设置 `ANDROID_NDK_HOME` 后运行。脚本将固定版本的 MsQuic 和 libjuice 及其许可证准备到 APK 的可选目录。已用官方 NDK r30 生成 AArch64 原生库。可移植适配器已用 Linux MsQuic 验证同 ALPN 的数据报、可靠流读写和 EOF，以及证书替换拒绝，Android 上的原生运行仍待验收。 Linux 上另可运行 `RelaxDesk.Android.Tests --mobile-quic-loopback <原生探针路径> <PEM 证书> <PEM 私钥>`。将由同一源码编译的 `librelaxdesk_quic_client.so` 和 MsQuic 依赖放入动态库搜索路径，该测试会通过移动版 C# 绑定检查真实数据报、优先级可靠流和关闭行为。
+在 Linux x64 构建机上安装 Android NDK、CMake、Ninja、Perl 和 Make，设置 `ANDROID_NDK_HOME` 后运行。脚本将固定版本的 MsQuic 和 libjuice 及其许可证准备到 APK 的可选目录。已用官方 NDK r30 生成 AArch64 原生库。可移植适配器已用 Linux MsQuic 验证同 ALPN 的数据报、可靠流读写和 EOF，以及证书替换拒绝，Android 上的原生运行仍待验收。 Linux 上另可运行 `RelaxDesk.Android.Tests --mobile-quic-loopback <原生探针路径> <PEM 证书> <PEM 私钥>`。将由同一源码编译的 `librelaxdesk_quic_client.so` 和 MsQuic 依赖放入动态库搜索路径，该测试会通过移动版 C# 绑定检查真实数据报、视频关键帧分片与重组、优先级可靠流和关闭行为。
 
 ```bash
 bash scripts/build-android-quic.sh arm64-v8a

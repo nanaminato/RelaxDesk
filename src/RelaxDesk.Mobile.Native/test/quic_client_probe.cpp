@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <new>
 #include <thread>
 #include <vector>
 
@@ -25,6 +26,11 @@ namespace {
 constexpr char Protocol[] = "relaxdesk-video-datagram-v2";
 uint8_t data[] = {15, 86, 31, 23};
 QUIC_BUFFER echo{sizeof(data), data};
+
+struct DatagramEcho {
+    QUIC_BUFFER buffer{};
+    std::array<uint8_t, 1200> data{};
+};
 
 struct Server {
     const QUIC_API_TABLE* api{};
@@ -59,8 +65,16 @@ QUIC_STATUS QUIC_API HandleConnection(HQUIC connection, void* context, QUIC_CONN
     auto& server = *static_cast<Server*>(context);
     if (event->Type == QUIC_CONNECTION_EVENT_DATAGRAM_RECEIVED) {
         const auto* received = event->DATAGRAM_RECEIVED.Buffer;
-        if (received->Length == sizeof(data) && std::memcmp(data, received->Buffer, sizeof(data)) == 0)
-            server.api->DatagramSend(connection, &echo, 1, QUIC_SEND_FLAG_NONE, nullptr);
+        auto* response = new (std::nothrow) DatagramEcho;
+        if (!response) return QUIC_STATUS_OUT_OF_MEMORY;
+        if (received->Length > response->data.size()) { delete response; return QUIC_STATUS_INVALID_PARAMETER; }
+        std::memcpy(response->data.data(), received->Buffer, received->Length);
+        response->buffer = {received->Length, response->data.data()};
+        if (QUIC_FAILED(server.api->DatagramSend(connection, &response->buffer, 1, QUIC_SEND_FLAG_NONE, response)))
+            delete response;
+    } else if (event->Type == QUIC_CONNECTION_EVENT_DATAGRAM_SEND_STATE_CHANGED &&
+        QUIC_DATAGRAM_SEND_STATE_IS_FINAL(event->DATAGRAM_SEND_STATE_CHANGED.State)) {
+        delete static_cast<DatagramEcho*>(event->DATAGRAM_SEND_STATE_CHANGED.ClientContext);
     } else if (event->Type == QUIC_CONNECTION_EVENT_PEER_STREAM_STARTED) {
         server.api->SetCallbackHandler(event->PEER_STREAM_STARTED.Stream, reinterpret_cast<void*>(HandleStream), context);
     } else if (event->Type == QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE) {

@@ -28,16 +28,27 @@ internal static class MobileQuicLoopback
             using var pin = X509Certificate2.CreateFromPem(await File.ReadAllTextAsync(certificate, ct));
             using var client = MobileQuicDatagrams.Connect(new(IPAddress.Loopback, port), pin);
             byte[] bytes = [15, 86, 31, 23];
-            if (await client.WaitForBudget(ct) < bytes.Length) throw new IOException("Unexpected mobile QUIC budget");
+            int budget = await client.WaitForBudget(ct);
             await client.SendAsync(bytes, ct);
             if (!(await client.ReceiveAsync(ct)).Span.SequenceEqual(bytes))
                 throw new IOException("Managed mobile QUIC datagram mismatch");
             using var reliable = await client.OpenReliableStream(ct, QuicAttachment.ControlPriority);
+            var video = new DatagramVideoChannel(budget, client.SendAsync, client.ReceiveAsync,
+                displayGeneration: true, videoGeneration: true);
+            byte[] payload = new byte[budget * 4];
+            System.Security.Cryptography.RandomNumberGenerator.Fill(payload);
+            var frame = new MediaFrame(MediaCodec.H264, 1, 0, 640, 360, true, false, 0, 0, [], payload, 2, 3);
+            var receivingFrame = video.Read(ct);
+            await video.Write(frame, ct);
             await reliable.WriteAsync(bytes, ct);
             var reply = new byte[bytes.Length];
             await reliable.ReadExactlyAsync(reply, ct);
             if (!reply.SequenceEqual(bytes) || await reliable.ReadAsync(reply, ct) != 0)
                 throw new IOException("Managed mobile QUIC reliable stream mismatch");
+            var assembled = await receivingFrame;
+            if (!assembled.KeyFrame || assembled.DisplayGeneration != frame.DisplayGeneration ||
+                assembled.VideoGeneration != frame.VideoGeneration || !assembled.Data.SequenceEqual(payload))
+                throw new IOException("Mobile QUIC video frame assembly mismatch");
             using var pending = await client.OpenReliableStream(ct);
             client.Dispose();
             try
@@ -46,7 +57,7 @@ internal static class MobileQuicLoopback
                 throw new InvalidOperationException("Pending mobile stream survived endpoint shutdown");
             }
             catch (IOException) { }
-            Console.WriteLine("PASS managed mobile QUIC datagram, prioritized reliable stream, EOF and endpoint shutdown");
+            Console.WriteLine("PASS managed mobile QUIC multi-datagram video frame, prioritized reliable stream, EOF and endpoint shutdown");
         }
         finally
         {
