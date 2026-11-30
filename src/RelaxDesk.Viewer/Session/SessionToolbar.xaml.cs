@@ -105,8 +105,14 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         videoSettings.IsEnabled=state is not null&&ready;videoSettings.Items.Clear();if(state is null)return;
         var fps=LocalizedText.Bind(new MenuItem{},"Header","Viewer.FrameRateLimit");foreach(int value in new[]{15,30,60,120,144})
         {var item=new MenuItem{Header=$"{value} FPS",IsCheckable=true,IsChecked=state.FramesPerSecond==value,IsEnabled=automatic||state.FramesPerSecond!=value};item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;change(value,state.Bitrate);};fps.Items.Add(item);}videoSettings.Items.Add(fps);
-        var bitrate=LocalizedText.Bind(new MenuItem{Header=h264?Strings.Get("Ui.SessionToolbar.Text024"):Strings.Get("Ui.SessionToolbar.Text441"),IsEnabled=h264},"Header",()=>h264?Strings.Get("Ui.SessionToolbar.Text024"):Strings.Get("Ui.SessionToolbar.Text441"));foreach(int value in new[]{2,8,20,40,60,100})
-        {var item=new MenuItem{Header=$"{value} Mbit/s",IsCheckable=true,IsChecked=state.Bitrate==value*1_000_000,IsEnabled=automatic||state.Bitrate!=value*1_000_000};item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;change(state.FramesPerSecond,value*1_000_000);};bitrate.Items.Add(item);}videoSettings.Items.Add(bitrate);
+        var bitrate=LocalizedText.Bind(new MenuItem{Header=h264?Strings.Get("Ui.SessionToolbar.Text024"):Strings.Get("Ui.SessionToolbar.Text441"),IsEnabled=h264},"Header",()=>h264?Strings.Get("Ui.SessionToolbar.Text024"):Strings.Get("Ui.SessionToolbar.Text441"));foreach (int value in VideoBitrateChoices.BitsPerSecond)
+        {
+            var item = new MenuItem { Header = VideoBitrateChoices.Label(value), Tag = value,
+                IsCheckable = true, IsChecked = state.Bitrate == value, IsEnabled = automatic || state.Bitrate != value };
+            item.Click += (_, _) => { ShortcutMenu.IsOpen = false; change(state.FramesPerSecond, value); };
+            bitrate.Items.Add(item);
+        }
+        videoSettings.Items.Add(bitrate);
         if(setAutomatic is not null)
         {
             var auto=new MenuItem{Header=RelaxDesk.Core.Localization.Strings.Get("Viewer.AutomaticQuality"),IsCheckable=true,IsChecked=automatic};
