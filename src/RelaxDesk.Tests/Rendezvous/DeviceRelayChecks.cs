@@ -224,6 +224,7 @@ internal static class DeviceRelayChecks
             using var transport = new DeviceRelayTransport(route, handler(), sockets);
             using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
+                RequestVideoScaling = ice is null, RequestPointerSync = ice is null,
                 OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true, RequestQuicAttachments = ice?.RequestFile == true, RequestQuicControl = ice?.RequestControl == true,
                 ConnectQuic = ice?.Connect ?? ((_, _) => throw new IOException("Relay attempted unnegotiated UDP")) };
             bool pinConfirmed = false;
@@ -380,6 +381,27 @@ internal static class DeviceRelayChecks
                 catch (IOException) when (resume.Available) { }
             }
             else await CutUdpAndRecover();
+            if (ice is null)
+            {
+                if (!viewer.SupportsVideoScaling || viewer.VideoSettings is not { } current)
+                    throw new IOException("Host did not negotiate scaling for the Relay fixture");
+                var request = current with { MaximumHeight = 720 };
+                await Wire.Write(viewer.Control, new Packet("video-settings-v2", 5,
+                    VideoVersion: VideoSettingsProtocol.Version, VideoSettings: request), ct);
+                MediaFrame scaledFrame;
+                do { scaledFrame = await viewer.Video.Read(ct); }
+                while (scaledFrame.VideoGeneration == current.Generation);
+                var size = VideoSettingsProtocol.EncodedSize(frame.Width, frame.Height, 720);
+                if ((scaledFrame.Width, scaledFrame.Height) != size || size == (frame.Width, frame.Height) ||
+                    !scaledFrame.KeyFrame || scaledFrame.DisplayGeneration != frame.DisplayGeneration)
+                    throw new IOException("Resolution change did not publish a scaled keyframe on the same display");
+                Packet state;
+                do { state = await Wire.Read(viewer.Control, ct); }
+                while (state.Kind != "video-settings-state-v2");
+                if (state.VideoSettings != request with { Generation = scaledFrame.VideoGeneration })
+                    throw new IOException("Resolution change did not acknowledge the scaled video generation");
+                Console.WriteLine("PASS Host scales the encoded frame and retains the display geometry over TCP Relay");
+            }
             await StopBridge();
             viewer.Dispose();
             await Event("session-ended");

@@ -120,10 +120,11 @@ internal static class VideoHostSession
 
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
         bool pointerSync = hello.PointerSync == true;
+        bool videoScaling = hello.VideoScaling == true && video is not null && pointerSync && !lockedConsole;
         string diagnosticSessionId = CursorDiagnostics.SessionId(ticket.Value);
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
         bool tryQuicFile = false, tryQuicAttachments = false, tryQuicControl = false;
@@ -288,7 +289,7 @@ internal static class VideoHostSession
         var audioTraffic = audioData is null ? null : new TrafficAccountingStream(audioData);
         long mediaSentBytes = 0;
         var queue = new LatestQueue<QueuedFrame>(QuicSendStatistics.HostVideoQueueCapacity);
-        var gate = new AccessGate(); gate.Approve(features,hello.InputVersion,displayVersion,hello.VideoVersion);
+        var gate = new AccessGate(); gate.Approve(features,hello.InputVersion,displayVersion,hello.VideoVersion, videoScaling: videoScaling);
         using var controlWrite = new SemaphoreSlim(1);
         async Task WriteControl(Packet packet)
         {
@@ -979,7 +980,7 @@ internal static class VideoHostSession
         void EmitPointer(RemotePointerUpdate? update, string source = "reset")
         { if (update is not null) pointerUpdated!(update, source); }
         ICaptureBackend? capture = null; H264Encoder? encoder = null;
-        var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderWidth = 0, encoderHeight = 0;
+        var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderSourceWidth = 0, encoderSourceHeight = 0;
         var recovery = new PipelineRecovery();
         bool injectedCaptureLoss = false,injectedTopologyRace=false;
         MediaCodec codec = backend is not ("test-deflate" or "test-oversized-udp") && capabilities.Contains("h264") ? MediaCodec.H264 : MediaCodec.DeflateBgra;
@@ -1213,22 +1214,24 @@ internal static class VideoHostSession
                     long timestamp = commonClock?(long)(Stopwatch.GetTimestamp()*(10_000_000d/Stopwatch.Frequency)):(long)(clock.Elapsed.TotalSeconds * 10_000_000);
                     bool force = forceRequested || queue.Dropped != previousDrops || sequence == 0 || forceNextKeyFrame;
                     previousDrops = queue.Dropped; long encodeStarted = Stopwatch.GetTimestamp();
-                    if (encoder is not null && (encoderWidth != frame.Width || encoderHeight != frame.Height)) { encoder.Dispose(); encoder = null; force = true; }
+                    var (encodedWidth, encodedHeight) = VideoSettingsProtocol.EncodedSize(frame.Width, frame.Height, activeVideo.MaximumHeight);
+                    bool scaled = encodedWidth != frame.Width || encodedHeight != frame.Height;
+                    if (encoder is not null && (encoderSourceWidth != frame.Width || encoderSourceHeight != frame.Height)) { encoder.Dispose(); encoder = null; force = true; }
                     stage = "encoder-init";
                     if (encoder is null && codec == MediaCodec.H264)
                     {
-                        try { encoder = new(capture as DxgiCaptureBackend, frame.Width, frame.Height, hardware: !forceSoftware && backend != "test-software" && (synthetic || capture is DxgiCaptureBackend),fps:activeVideo.FramesPerSecond,bitrate:desiredBitrate); }
+                        try { encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: !forceSoftware && backend != "test-software" && (synthetic || capture is DxgiCaptureBackend),fps:activeVideo.FramesPerSecond,bitrate:desiredBitrate); }
                         catch (Exception e) when (!forceSoftware && e is (ExternalException or DllNotFoundException or BadImageFormatException))
                         {
                             Console.WriteLine($"hardware_encoder_unavailable={e.Message}; trying explicit software H264 fallback");
-                            try { encoder = new(null, frame.Width, frame.Height, hardware: false,fps:activeVideo.FramesPerSecond,bitrate:desiredBitrate); }
+                            try { encoder = new(null, encodedWidth, encodedHeight, hardware: false,fps:activeVideo.FramesPerSecond,bitrate:desiredBitrate); }
                             catch (Exception software) when (software is ExternalException or DllNotFoundException or BadImageFormatException)
                             {
                                 if (!capabilities.Contains("deflate")) throw;
                                 Console.WriteLine($"software_encoder_unavailable={software.Message}; codec=deflate"); codec = MediaCodec.DeflateBgra;
                             }
                         }
-                        encoderWidth = frame.Width; encoderHeight = frame.Height; attemptedBitrate = desiredBitrate;
+                        encoderSourceWidth = frame.Width; encoderSourceHeight = frame.Height; attemptedBitrate = desiredBitrate;
                         Console.WriteLine($"backend={capture?.Name ?? "synthetic-test"} codec={codec} hardware_encode={encoder?.Hardware == true} encoder={encoder?.Name ?? "Deflate"}");
                     }
                     if (encoder is not null && desiredBitrate != attemptedBitrate)
@@ -1243,11 +1246,17 @@ internal static class VideoHostSession
                     if (backend == "test-producer-failure" && sequence >= 4) throw new InvalidDataException("Injected producer failure after four frames");
                     if (backend == "test-runtime-fallback" && encoder?.Hardware == true && sequence >= 4) throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
                     if (!serviceSecure && encoder is { Hardware: true } && capture is DxgiCaptureBackend) encoded = encoder.EncodeGpu(timestamp, force);
-                    else if (encoder is not null) encoded = encoder.EncodeBgra(frame.Bgra ?? capture!.ReadPixels(frame), timestamp, force);
                     else
                     {
-                        using var output = new MemoryStream(); using (var zip = new DeflateStream(output, CompressionLevel.Fastest, true)) zip.Write(frame.Bgra ?? capture!.ReadPixels(frame));
-                        encoded = new(output.ToArray(), true, timestamp);
+                        byte[] encodePixels = frame.Bgra ?? capture!.ReadPixels(frame);
+                        if (scaled) encodePixels = BgraDownsampling.Resize(encodePixels, frame.Width, frame.Height, encodedWidth, encodedHeight);
+                        if (encoder is not null) encoded = encoder.EncodeBgra(encodePixels, timestamp, force);
+                        else
+                        {
+                            using var output = new MemoryStream();
+                            using (var zip = new DeflateStream(output, CompressionLevel.Fastest, true)) zip.Write(encodePixels);
+                            encoded = new(output.ToArray(), true, timestamp);
+                        }
                     }
                     if (encoded is null) continue;
                     double encodeMs=Stopwatch.GetElapsedTime(encodeStarted).TotalMilliseconds; // Exclude settings ACK IO/diagnostics from source encode timing.
@@ -1273,10 +1282,11 @@ internal static class VideoHostSession
                     encodeMetrics.Frame(encoded.Data.Length);
                     stage = "frame-metadata";
                     var frameMetadata = pointerSync ? PointerSyncTracker.StripMetadata(frame.Metadata) : frame.Metadata;
+                    if (scaled) frameMetadata = frameMetadata with { DirtyRectangles = [], MoveRectangles = [] };
                     byte[] wireMetadata = pointerEncoder?.Encode(frameMetadata) ?? CaptureMetadataCodec.Encode(frameMetadata);
                     if (capture is DxgiCaptureBackend)
                         dxgiWirePointerBytes += BinaryPrimitives.ReadInt32LittleEndian(wireMetadata.AsSpan(12));
-                    var packet = new MediaFrame(codec, ++sequence, encoded.Timestamp, frame.Width, frame.Height, encoded.KeyFrame, encoder?.Hardware == true,
+                    var packet = new MediaFrame(codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight, encoded.KeyFrame, encoder?.Hardware == true,
                         (long)(captureMs * 1000), (long)(encodeMs * 1000), wireMetadata, encoded.Data,displays?.Switch.Generation??0,video is null?0:activeVideo.Generation);
                     stage = "queue-publish"; queue.Write(new(packet, Stopwatch.GetTimestamp()));
                     if (recovery.FramePublished())
