@@ -56,6 +56,19 @@ internal static class AndroidVideoSettingsTests
         settings.Pump();Check(sent.Count==2 && sent[^1].VideoSettings==new VideoSettings(60,12_000_000,2));
         Reject(()=>settings.Receive(new("video-settings-state-v2",VideoVersion:1,
             VideoSettings:new(60,12_000_000,3),Text:"unexpected")));
+        sent.Clear();
+        settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true), sent.Add, clock);
+        settings.Presented(Frame(1));
+        settings.Pump();
+        settings.Observe(new(0, 10, 1, 1000, 0, 0, HostSend: new(0, 0)));
+        settings.Observe(new(5, 10, 100, 2000, 0, 0, HostSend: new(100, 10)));
+        settings.Observe(new(10, 150, 200, 3000, 0, 1));
+        settings.Observe(new(15, 150, 300, 4000, 0, 1));
+        Check(sent.Count == 0); // UDP loss does not contaminate the TCP baseline.
+        settings.Observe(new(20, 150, 400, 5000, 0, 1, HostQueue: new(1, 0)));
+        settings.Observe(new(25, 150, 500, 6000, 0, 1, HostQueue: new(1, 20)));
+        settings.Observe(new(30, 150, 600, 7000, 0, 1, HostQueue: new(1, 40)));
+        Check(sent.Count == 1 && sent[0].VideoSettings == new VideoSettings(22, 6_000_000, 1));
         return checks;
     }
 }

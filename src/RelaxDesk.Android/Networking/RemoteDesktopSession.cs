@@ -258,7 +258,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             controlQueue.TryWrite(new Packet("ping-v2", Sequence: seq, QueryVideoQueue: true));
             return Task.CompletedTask;
         }, activeCts.Token);
-        var controlReadTask = RunControlReaderAsync(client.Control, displaySession, client.SupportsPointerSync, activeCts.Token);
+        var controlReadTask = RunControlReaderAsync(client, displaySession, client.SupportsPointerSync, activeCts.Token);
         var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, activeCts.Token);
         var decodeTask = Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
         Task audioTask = Task.CompletedTask;
@@ -326,11 +326,11 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
     }
 
-    async Task RunControlReaderAsync(Stream controlStream, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
+    async Task RunControlReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            var packet = await SessionControl.Read(controlStream, ct).ConfigureAwait(false);
+            var packet = await SessionControl.Read(client.Control, ct).ConfigureAwait(false);
             if (ConnectionRecovery.IsExplicitEnd(packet))
                 throw new RemoteSessionEndedException(packet.EndReason);
 
@@ -351,11 +351,13 @@ internal sealed class RemoteDesktopSession : IDisposable
             {
                 if (pendingPings.TryRemove(packet.Sequence, out long sentTs))
                 {
+                    client.ObserveControlPong(packet);
                     double rtt = Stopwatch.GetElapsedTime(sentTs).TotalMilliseconds;
                     telemetry.RecordRtt(rtt);
                     var sample = telemetry.Sample();
                     videoSettings?.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
-                        sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped, 0, packet.VideoQueue));
+                        sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped,
+                        client.VideoTransportRevision, client.HostVideoQueue, client.ReadVideoNetworkStatistics()?.HostSend));
                 }
                 continue;
             }
