@@ -19,6 +19,17 @@ internal static class QuicStreamChecks
             DefaultNetworkChange.CanRetry(new AuthenticationException(), true, true) ||
             DefaultNetworkChange.CanRetry(new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer), true, true))
             throw new IOException("Default-route change did not preserve approved pin or terminal Host decisions");
+        var changed = ConnectionRecovery.EvaluateTransportFailure(new OperationCanceledException(), true, true, false,
+            routeChanged: true, usesRelay: true);
+        var busy = ConnectionRecovery.EvaluateTransportFailure(new HostAdmissionException("admission-busy-v5"), true, false,
+            changed.RecoveringNetwork);
+        var ended = ConnectionRecovery.EvaluateTransportFailure(new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer),
+            true, true, true, routeChanged: true, usesRelay: true);
+        var unapproved = ConnectionRecovery.EvaluateTransportFailure(new IOException(), false, true, false,
+            routeChanged: true, usesRelay: true);
+        if (changed != new TransportRecovery(true, true, true) || busy != new TransportRecovery(true, false, true) ||
+            ended.Retry || ended.ForceTcp || unapproved != default)
+            throw new IOException("Client transport recovery did not preserve TCP fallback, admission or explicit Host termination");
         Console.WriteLine("PASS simulated default-network change requests bounded recovery only after approval");
         if (OperatingSystem.IsWindows() && QuicListener.IsSupported)
             await ProbeStreams();

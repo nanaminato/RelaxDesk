@@ -26,6 +26,8 @@ public sealed class RemoteSessionEndedException(SessionEndReason? reason = null)
     public SessionEndReason? Reason { get; } = reason;
 }
 
+public readonly record struct TransportRecovery(bool Retry, bool ForceTcp, bool RecoveringNetwork);
+
 public static class ConnectionRecovery
 {
     public const int MaximumRetries = 5;
@@ -41,6 +43,18 @@ public static class ConnectionRecovery
         // crossing a Windows desktop transition may wait out that short
         // occupied window; a fresh connection keeps failing fast on busy.
         recoveringDesktop && error is HostAdmissionException { Reason: "admission-busy-v5" };
+    public static TransportRecovery EvaluateTransportFailure(Exception error, bool hasApprovedPin,
+        bool usedQuicControl, bool recoveringNetwork, bool routeChanged = false, bool usesRelay = false)
+    {
+        if (!hasApprovedPin) return default;
+        bool transient = IsTransient(error);
+        bool routeRecovery = DefaultNetworkChange.CanRetry(error, routeChanged, hasApprovedPin);
+        bool quicLost = usedQuicControl && transient;
+        bool recovering = recoveringNetwork || routeRecovery || quicLost;
+        bool retryBusy = recovering && error is HostAdmissionException { Reason: "admission-busy-v5" };
+        return new(transient || routeRecovery || retryBusy, quicLost || routeRecovery && usesRelay, recovering);
+    }
+
     public static bool IsTransient(Exception error)
     {
         while (error is AggregateException aggregate && aggregate.InnerExceptions.Count == 1) error = aggregate.InnerExceptions[0];

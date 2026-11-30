@@ -222,6 +222,7 @@ internal static class DeviceRelayChecks
             await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, new Packet("ping-v2", 3), ct);
             while ((await Wire.Read(viewer.Control, ct)).Kind != "pong-v2") { }
+            NetworkMode replacementNetwork = NetworkMode.Tcp;
             async Task CutUdpAndRecover()
             {
                 if (ice?.CutUdp is not { } cutUdp) return;
@@ -230,7 +231,7 @@ internal static class DeviceRelayChecks
                 {
                     using var loss = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     loss.CancelAfter(TimeSpan.FromSeconds(25));
-                    // Consume standby video so its fallback can also close the failed QUIC endpoint.
+                    // Continue draining standby video while observing QUIC control failure.
                     async Task ReadUntilFallback()
                     {
                         do { await viewer.Video.Read(loss.Token); }
@@ -241,7 +242,14 @@ internal static class DeviceRelayChecks
                     {
                         while (true) await Wire.Read(viewer.Control, loss.Token);
                     }
-                    catch (IOException) when (!loss.IsCancellationRequested) { }
+                    catch (IOException error) when (!loss.IsCancellationRequested)
+                    {
+                        var recovery = ConnectionRecovery.EvaluateTransportFailure(error, viewer.VerifiedFingerprint == fingerprint,
+                            viewer.ControlUsesQuic, recoveringNetwork: false, usesRelay: true);
+                        if (!recovery.Retry || !recovery.ForceTcp || !recovery.RecoveringNetwork)
+                            throw new IOException("Client recovery did not select TCP after losing QUIC control", error);
+                        replacementNetwork = recovery.ForceTcp ? NetworkMode.Tcp : NetworkMode.Auto;
+                    }
                     try { await fallbackVideo; }
                     catch (IOException) when (!loss.IsCancellationRequested) { }
                     Console.WriteLine("PASS loss of the nominated path closes the QUIC control stream");
@@ -310,7 +318,7 @@ internal static class DeviceRelayChecks
             await Event("listening");
             await StartBridge();
             using (var newTransport = new DeviceRelayTransport(route, handler(), sockets))
-            using (var recovered = new SessionClient { Transport = newTransport, Network = NetworkMode.Tcp,
+            using (var recovered = new SessionClient { Transport = newTransport, Network = replacementNetwork,
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)) })
             {
                 var reconnect = recovered.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,

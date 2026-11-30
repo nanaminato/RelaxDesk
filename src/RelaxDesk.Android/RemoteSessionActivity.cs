@@ -769,14 +769,12 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                                 recoveringNetwork = false;
                             }
                         }
-                        bool routeChanged = DefaultNetworkChange.CanRetry(error, network?.Changed == true, approvedPin is not null);
-                        bool transient = ConnectionRecovery.IsTransient(error);
-                        bool quicTransportLost = activeSession.ControlUsesQuic && transient;
-                        recoveringNetwork |= routeChanged || quicTransportLost;
-                        if (routeChanged && route is not null || quicTransportLost) preferRelayTcp = true;
+                        var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(error, approvedPin is not null,
+                            activeSession.ControlUsesQuic, recoveringNetwork, network?.Changed == true, route is not null);
+                        recoveringNetwork = transportRecovery.RecoveringNetwork;
+                        preferRelayTcp |= transportRecovery.ForceTcp;
                         bool retryDesktop = ConnectionRecovery.CanRetryDesktop(error, recoveringDesktop);
-                        bool retryBusy = recoveringNetwork && error is HostAdmissionException { Reason: "admission-busy-v5" };
-                        if (approvedPin is null || !(routeChanged || retryDesktop || retryBusy || transient)) throw;
+                        if (approvedPin is null || !(retryDesktop || transportRecovery.Retry)) throw;
                         if (!outage.IsRunning) outage.Start();
                         recoveringDesktop |= retryDesktop;
                         var delay = ConnectionRecovery.Delay(++retry, outage.Elapsed, Random.Shared.NextDouble());

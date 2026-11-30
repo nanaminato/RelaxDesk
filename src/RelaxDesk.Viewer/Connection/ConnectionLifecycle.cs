@@ -89,15 +89,12 @@ public sealed partial class ViewerWindow
                 if (recoveryBudget.IsCancellationRequested)
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text433"); break; }
                 if (result.Error is null) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
-                bool transient = ConnectionRecovery.IsTransient(result.Error);
-                if (result.ControlUsesQuic && transient)
-                {
-                    recoveringNetwork = true;
-                    target = target with { Network = NetworkMode.Tcp };
-                }
-                bool retryBusy = recoveringNetwork && result.Error is HostAdmissionException { Reason: "admission-busy-v5" };
+                var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(result.Error, approvedPin is not null,
+                    result.ControlUsesQuic, recoveringNetwork);
+                recoveringNetwork = transportRecovery.RecoveringNetwork;
+                if (transportRecovery.ForceTcp) target = target with { Network = NetworkMode.Tcp };
                 bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);
-                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || retryBusy || transient) || (smoke is not null && !smoke.ReconnectTest))
+                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || transportRecovery.Retry) || (smoke is not null && !smoke.ReconnectTest))
                 {
                     SetConnectionPhase(result.Error is RemoteSessionEndedException ? ConnectionPhase.Disconnected : ConnectionPhase.Failed);
                     LocalizedText.Bind(status,"Text",()=>result.Error switch
