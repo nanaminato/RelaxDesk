@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Security;
+using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -95,20 +96,22 @@ internal static class DeviceDirectoryChecks
              "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
              "--Logging:LogLevel:Default", "Warning"], time);
 
-        SocketsHttpHandler TrustedHandler() => new()
+        SocketsHttpHandler HandlerFor(X509Certificate2 trusted) => new()
         {
             AllowAutoRedirect = false,
             SslOptions = new SslClientAuthenticationOptions
             {
-                CertificateChainPolicy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { cert } }
+                CertificateChainPolicy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { trusted } }
             }
         };
+        SocketsHttpHandler TrustedHandler() => HandlerFor(cert);
 
         string hostPublicKey = DeviceIdentity.Export(hostKey);
         string fingerprint = new('A', 64);
         string updatedFingerprint = new('B', 64);
         Guid serverId;
         string hostId, otherId;
+        string previousRelayGrant;
         await using (var server = CreateServer())
         {
             await server.StartAsync(ct);
@@ -192,6 +195,8 @@ internal static class DeviceDirectoryChecks
                 await directory.Lookup(hostId, ct) is null, "Revocation removes online entry");
             Check(await Prove(pendingBeforeRevoke, hostKey, register) == HttpStatusCode.Unauthorized &&
                 await directory.Heartbeat(hostKey, ct) is null, "Revocation invalidates pending registration and future heartbeats");
+            previousRelayGrant = (await directory.AuthorizeRelayHost(otherKey, ct))?.RelayToken
+                ?? throw new IOException("Expected an unused Relay grant before restart");
             await server.StopAsync(ct);
         }
 
@@ -200,9 +205,22 @@ internal static class DeviceDirectoryChecks
             await restarted.StartAsync(ct);
             var https = new Uri(restarted.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
             using var directory = new DeviceDirectoryClient(https, serverId, TrustedHandler());
+            using var sockets = new HttpMessageInvoker(TrustedHandler());
             Check(await directory.Lookup(otherId, ct) is null, "Restart clears in-memory leases");
             Check((await directory.Register(otherKey, fingerprint, ct))?.DeviceId == otherId, "Restart preserves namespace and ID");
             Check(await directory.Register(hostKey, fingerprint, ct) is null, "Restart preserves revocation");
+            try
+            {
+                using var stale = await DeviceRelayProtocol.Open(https, DeviceRelayProtocol.HostSignalPath,
+                    previousRelayGrant, ct, invoker: sockets);
+                throw new InvalidOperationException("Restart accepted an unused Relay grant issued before shutdown");
+            }
+            catch (WebSocketException) { checks++; }
+            string freshGrant = (await directory.AuthorizeRelayHost(otherKey, ct))?.RelayToken
+                ?? throw new IOException("Registered Host could not obtain a fresh Relay grant after restart");
+            using (var signal = await DeviceRelayProtocol.Open(https, DeviceRelayProtocol.HostSignalPath,
+                freshGrant, ct, invoker: sockets))
+                Check(signal.State == WebSocketState.Open, "Host reconnects to Relay after restart with a fresh grant");
             using var presenceStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             List<DeviceDirectoryPresenceState> presence = [];
             int delayCount = 0;
@@ -237,11 +255,30 @@ internal static class DeviceDirectoryChecks
             "A random ID collision retries without overwriting the existing owner");
         Console.WriteLine($"PASS {checks} device directory contracts over HTTPS and SQLite");
 
-        await using var relayServer = CreateServer();
-        await relayServer.StartAsync(ct);
-        var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
-        await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct, ice);
-        await relayServer.StopAsync(ct);
+        await using (var relayServer = CreateServer())
+        {
+            await relayServer.StartAsync(ct);
+            var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
+            await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct, ice);
+            await relayServer.StopAsync(ct);
+        }
+
+        using var replacementKey = RSA.Create(2048);
+        var replacementRequest = new CertificateRequest("CN=localhost", replacementKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        replacementRequest.CertificateExtensions.Add(san.Build());
+        using var replacement = replacementRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+        File.WriteAllBytes(certPath, replacement.Export(X509ContentType.Pfx, certPassword));
+        await using var rotated = CreateServer();
+        await rotated.StartAsync(ct);
+        var rotatedOrigin = new Uri(rotated.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
+        using var oldTrust = new DeviceDirectoryClient(rotatedOrigin, serverId, TrustedHandler());
+        try { await oldTrust.Lookup(otherId, ct); throw new IOException("Old trust accepted a different Relay certificate"); }
+        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError) { }
+        using var newTrust = new DeviceDirectoryClient(rotatedOrigin, serverId, HandlerFor(replacement));
+        if ((await newTrust.Register(otherKey, fingerprint, ct))?.DeviceId != otherId)
+            throw new IOException("Changing Relay TLS certificate unexpectedly changed its namespace or device ID");
+        Console.WriteLine("PASS Relay certificate replacement after restart with retained SQLite device identity");
+        await rotated.StopAsync(ct);
     }
 
     sealed class ManualTime : TimeProvider
