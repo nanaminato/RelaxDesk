@@ -56,6 +56,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 
 上述检查从设备 ID 开始，经本机 HTTPS/WSS 中转到合成 Windows Host，覆盖内层证书替换拒绝、密码和首次批准、画面、合成输入、文件、剪贴板、音频和断开。后续用独立网络上的 Host 和 Viewer 按同一清单验证双机和跨 NAT，记录链路、断网恢复及控制流在文件并发下的尾延迟。
 
+可按部署容量调低并发上限。配置项 `Relay__MaxHosts`、`Relay__MaxSessions`、`Relay__MaxSessionsPerHost` 和 `Relay__MaxPendingChannels` 默认分别为 128、128、4 和 256。各项最小值为 1，最大值为各自默认值。Host 信令断开后释放对应并发名额。
+
 ### 阶段 D Windows UDP 视频
 
 设备 ID 会话在通过 Host 审批后，经端到端 TLS 控制流交换 ICE 描述。libjuice 负责 UDP 候选、STUN 和候选对提名。本机回环桥将 MsQuic 的加密数据报交给 libjuice 实际用于探测的 UDP socket，复用同一个 NAT 映射。QUIC 仍验证已经确认的 Host TLS 证书，沿用一次性视频绑定票据。控制、输入、文件、剪贴板和音频继续走 Relay，Viewer 统计窗口显示混合路径。

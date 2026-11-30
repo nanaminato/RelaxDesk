@@ -22,7 +22,7 @@ namespace RelaxDesk.Rendezvous
             string databasePath = Path.GetFullPath(builder.Configuration["Directory:Database"] ?? "rendezvous.db");
             builder.Services.AddSingleton(RelayLimits.Read(builder.Configuration));
             builder.Services.AddSingleton(_ => new DeviceRegistry(databasePath));
-            builder.Services.AddSingleton(_ => new RelayBroker(time ?? TimeProvider.System));
+            builder.Services.AddSingleton(services => new RelayBroker(time ?? TimeProvider.System, services.GetRequiredService<RelayLimits>()));
             builder.Services.AddSingleton(services => new DeviceDirectory(services.GetRequiredService<DeviceRegistry>(),
                 time ?? TimeProvider.System, services.GetRequiredService<RelayBroker>()));
             builder.Services.ConfigureHttpJsonOptions(options =>

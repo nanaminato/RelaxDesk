@@ -5,7 +5,7 @@ using RelaxDesk.Core;
 
 namespace RelaxDesk.Rendezvous;
 
-internal sealed class RelayBroker(TimeProvider time)
+internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
 {
     internal sealed class Host(string id)
     {
@@ -58,7 +58,7 @@ internal sealed class RelayBroker(TimeProvider time)
             Sweep();
             if (!grants.Remove(token, out var grant)) return null;
             if (hosts.TryGetValue(grant.DeviceId, out var previous)) RemoveHost(previous);
-            if (hosts.Count >= 128) return null;
+            if (hosts.Count >= limits.MaxHosts) return null;
             var host = new Host(grant.DeviceId);
             hosts.Add(host.Id, host);
             return host;
@@ -89,8 +89,8 @@ internal sealed class RelayBroker(TimeProvider time)
         lock (sync)
         {
             Sweep();
-            if (!hosts.TryGetValue(deviceId, out var host) || groups.Count >= 128 ||
-                groups.Values.Count(group => ReferenceEquals(group.Host, host)) >= 4)
+            if (!hosts.TryGetValue(deviceId, out var host) || groups.Count >= limits.MaxSessions ||
+                groups.Values.Count(group => ReferenceEquals(group.Host, host)) >= limits.MaxSessionsPerHost)
                 return null;
             string token = Token();
             groups.Add(token, new(host, time.GetTimestamp(), viewerKey));
@@ -103,7 +103,7 @@ internal sealed class RelayBroker(TimeProvider time)
         lock (sync)
         {
             Sweep();
-            if (pending.Count >= 256 || !groups.TryGetValue(session, out var group) || sequence <= group.LastSequence ||
+            if (pending.Count >= limits.MaxPendingChannels || !groups.TryGetValue(session, out var group) || sequence <= group.LastSequence ||
                 (!group.ControlOpened && kind != SessionStreamKind.Control) || group.Opened.Contains(kind))
                 return null;
             using var viewer = DeviceIdentity.Import(group.ViewerKey);

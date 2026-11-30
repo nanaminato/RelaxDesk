@@ -5,6 +5,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using RelaxDesk.Core;
 using RelaxDesk.Rendezvous;
 
@@ -14,9 +15,36 @@ internal static class DeviceDirectoryChecks
 
     public static async Task Run(string? hostPath = null, IceRelayFixture? ice = null)
     {
+        CheckRelayCapacity();
         var folder = Directory.CreateTempSubdirectory("relaxdesk-directory-");
         try { await RunChecks(folder.FullName, hostPath, ice); }
         finally { folder.Delete(recursive: true); }
+    }
+
+    static void CheckRelayCapacity()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Relay:MaxHosts"] = "3",
+            ["Relay:MaxSessions"] = "2",
+            ["Relay:MaxSessionsPerHost"] = "1",
+            ["Relay:MaxPendingChannels"] = "1"
+        }).Build();
+        var broker = new RelayBroker(TimeProvider.System, RelayLimits.Read(configuration));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string proof = DeviceIdentity.Export(key);
+        RelayBroker.Host? Join(string id) => broker.Join(broker.Authorize(id)!);
+        var first = Join("first") ?? throw new IOException("First Relay Host rejected");
+        var second = Join("second") ?? throw new IOException("Second Relay Host rejected");
+        var third = Join("third") ?? throw new IOException("Third Relay Host rejected");
+        if (Join("fourth") is not null || broker.StartSession(first.Id, proof) is null ||
+            broker.StartSession(first.Id, proof) is not null || broker.StartSession(second.Id, proof) is null ||
+            broker.StartSession(third.Id, proof) is not null)
+            throw new IOException("Relay capacity or per-Host isolation failed");
+        broker.Leave(first);
+        if (Join("fourth") is null) throw new IOException("Relay Host capacity was not released");
+        if (broker.StartSession(third.Id, proof) is null) throw new IOException("Relay session capacity was not released");
+        Console.WriteLine("PASS configurable Relay Host and session capacity with cleanup");
     }
 
     static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice)
