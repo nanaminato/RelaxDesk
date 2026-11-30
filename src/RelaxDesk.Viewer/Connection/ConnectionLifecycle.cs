@@ -14,7 +14,7 @@ public sealed partial class ViewerWindow
     int connectionGeneration;
     sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
-    sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable);
+    sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable, bool ControlUsesQuic);
     void StopConnection() { connectionRun?.Cancel(); session?.Cancel(); }
     void SetConnectionPhase(ConnectionPhase phase)
     {
@@ -60,7 +60,7 @@ public sealed partial class ViewerWindow
         connectionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         connect.IsEnabled = connectionCard.IsEnabled = false; disconnect.IsEnabled = true;
         string? approvedPin = null; int retry = 0;
-        bool recoveringDesktop = false;
+        bool recoveringDesktop = false, recoveringNetwork = false;
         Stopwatch? outage = null;
         using var recoveryBudget = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         try
@@ -83,14 +83,21 @@ public sealed partial class ViewerWindow
                     approvedPin = result.Pin;
                     target = target with { Token = target.UserName is null ? "" : target.Token, Pin = approvedPin, Features = result.Features, FullScreen = result.FullScreen };
                     // Briefly successful handshakes must not permit endless reconnect loops.
-                    if (result.Stable) { retry = 0; outage = null; recoveringDesktop = false; }
+                    if (result.Stable) { retry = 0; outage = null; recoveringDesktop = false; recoveringNetwork = false; }
                 }
                 if (lifetime.IsCancellationRequested) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
                 if (recoveryBudget.IsCancellationRequested)
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text433"); break; }
                 if (result.Error is null) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
+                bool transient = ConnectionRecovery.IsTransient(result.Error);
+                if (result.ControlUsesQuic && transient)
+                {
+                    recoveringNetwork = true;
+                    target = target with { Network = NetworkMode.Tcp };
+                }
+                bool retryBusy = recoveringNetwork && result.Error is HostAdmissionException { Reason: "admission-busy-v5" };
                 bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);
-                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || ConnectionRecovery.IsTransient(result.Error)) || (smoke is not null && !smoke.ReconnectTest))
+                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || retryBusy || transient) || (smoke is not null && !smoke.ReconnectTest))
                 {
                     SetConnectionPhase(result.Error is RemoteSessionEndedException ? ConnectionPhase.Disconnected : ConnectionPhase.Failed);
                     LocalizedText.Bind(status,"Text",()=>result.Error switch

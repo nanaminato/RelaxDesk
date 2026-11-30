@@ -16,7 +16,9 @@ internal static class WindowsIceRelayChecks
             true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true));
         await DeviceDirectoryChecks.Run(hostPath, new(() => LibjuiceIceVideoPath.TryOpen(),
             (endpoint, certificate) => new FileUnavailable(WindowsQuicDatagrams.Connect(endpoint, certificate)),
-            true, RequestFile: true));
+            true, RequestFile: true, RequestControl: true));
+        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+            true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true, RequestControl: true, ExpectQuicControl: true));
         await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen() ??
             throw new IOException("ICE agent missing")), WindowsQuicDatagrams.Connect, false));
     }

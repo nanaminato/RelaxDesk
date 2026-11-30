@@ -126,7 +126,7 @@ internal static class VideoHostSession
         await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
-        bool tryQuicFile = false, tryQuicAttachments = false;
+        bool tryQuicFile = false, tryQuicAttachments = false, tryQuicControl = false;
         if (offerQuic)
         {
             bool direct = iceVideo is null || await IceVideoProtocol.Exchange(control, iceVideo, attach.Token);
@@ -160,18 +160,19 @@ internal static class VideoHostSession
                 await binding;
             }
             if (quicBudget == 0) { datagrams!.Dispose(); iceVideo?.Dispose(); }
-            if (quicBudget != 0 && (hello.QuicFile == true && dataTicket is not null || hello.QuicAttachments == true))
+            if (quicBudget != 0 && (hello.QuicFile == true && dataTicket is not null || hello.QuicAttachments == true || hello.QuicControl == true))
             {
                 try
                 {
                     datagrams!.EnableReliableStreams();
                     tryQuicFile = hello.QuicFile == true && dataTicket is not null;
                     tryQuicAttachments = hello.QuicAttachments == true;
+                    tryQuicControl = hello.QuicControl == true;
                 }
                 catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
                 { HostSessionLog.Write($"quic_file_unavailable type={error.GetType().Name}"); }
             }
-            await Wire.Write(control, new("quic-media-selected-v2", Width: quicBudget, QuicFile: tryQuicFile ? true : null, QuicAttachments: tryQuicAttachments ? true : null), attach.Token);
+            await Wire.Write(control, new("quic-media-selected-v2", Width: quicBudget, QuicFile: tryQuicFile ? true : null, QuicAttachments: tryQuicAttachments ? true : null, QuicControl: tryQuicControl ? true : null), attach.Token);
         }
         else if (hello.Network == NetworkMode.Udp) return;
 
@@ -267,7 +268,8 @@ internal static class VideoHostSession
         var audioData = audioConnection?.Stream;
         if (attachments is null) listener.Stop();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        var controlTraffic = new TrafficAccountingStream(control, leaveOpen: true);
+        using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
+        var controlTraffic = new TrafficAccountingStream(quicControl ?? control, leaveOpen: true);
         var dataTraffic = data is null ? null : new TrafficAccountingStream(data);
         var clipboardCounters = new TrafficAccountingCounters();
         var clipboardTraffic = clipboardData is null ? null : new TrafficAccountingStream(clipboardData, sharedCounters: clipboardCounters);
@@ -897,7 +899,7 @@ internal static class VideoHostSession
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
-        session.Cancel(); controlSocket.Close(); mediaConnection?.Dispose(); dataConnection?.Dispose();
+        session.Cancel(); quicControl?.Dispose(); controlSocket.Close(); mediaConnection?.Dispose(); dataConnection?.Dispose();
         clipboardConnection?.Dispose(); audioConnection?.Dispose(); richClipboard?.Stop(); pointerQueue?.Complete(); queue.Complete();
         try
         {

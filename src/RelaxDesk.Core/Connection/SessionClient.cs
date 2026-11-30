@@ -138,6 +138,8 @@ public sealed class SessionClient : IDisposable
     public bool RequestQuicRecovery { get; init; }
     public bool RequestQuicFile { get; init; }
     public bool RequestQuicAttachments { get; init; }
+    public bool RequestQuicControl { get; init; }
+    public bool ControlUsesQuic { get; private set; }
     public bool ClipboardUsesQuic { get; private set; }
     public bool AudioUsesQuic { get; private set; }
     public bool FileUsesQuic { get; private set; }
@@ -261,7 +263,7 @@ public sealed class SessionClient : IDisposable
                     ownedStreams.Add(stream);
                 }
                 ConnectionStepChanged?.Invoke(channel + "-tls");
-                if (kind == SessionStreamKind.Control)
+                if (kind == SessionStreamKind.Control && reliableStream is null)
                 {
                     directPeerAddress = connection.DirectPeerAddress;
                     PhaseChanged?.Invoke(ConnectionPhase.Authenticating);
@@ -295,6 +297,7 @@ public sealed class SessionClient : IDisposable
         bool requestQuicRecovery = RequestQuicRecovery && !requestIce && requestedNetwork == NetworkMode.Auto;
         bool requestQuicFile = RequestQuicFile && requestedNetwork is not null &&
             requestedFeatures.Contains(SessionCapabilities.FileTransfer);
+        bool requestQuicControl = RequestQuicControl && requestedNetwork == NetworkMode.Auto;
         bool requestQuicAttachments = RequestQuicAttachments && requestedNetwork is not null;
         ConnectionStepChanged?.Invoke("certificate-confirmation");
         if (confirmFirstContact && !await confirmServer!(expected, ct))
@@ -321,7 +324,7 @@ public sealed class SessionClient : IDisposable
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
-                QuicFile: requestQuicFile ? true : null, QuicAttachments: requestQuicAttachments ? true : null,
+                QuicFile: requestQuicFile ? true : null, QuicAttachments: requestQuicAttachments ? true : null, QuicControl: requestQuicControl ? true : null,
                 DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? "",
                 RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly), ct);
         }
@@ -453,7 +456,7 @@ public sealed class SessionClient : IDisposable
             throw new AuthenticationException("Invalid QUIC media offer");
         if (approval.QuicRecovery is not null && (approval.QuicRecovery != true || !requestQuicRecovery))
             throw new AuthenticationException("Unsolicited or invalid QUIC recovery capability");
-        if (approval.QuicFile is not null || approval.QuicAttachments is not null ||
+        if (approval.QuicFile is not null || approval.QuicAttachments is not null || approval.QuicControl is not null ||
             approval.IceVideo is not null && (approval.IceVideo != true || !requestIce || approval.QuicPort == 0))
             throw new AuthenticationException("Invalid ICE video offer");
         SupportsQuicRecovery = approval.QuicRecovery == true;
@@ -471,7 +474,7 @@ public sealed class SessionClient : IDisposable
         clipboardHost = host;
         clipboardPort = port;
 
-        bool tryQuicFile = false, tryQuicAttachments = false;
+        bool tryQuicFile = false, tryQuicAttachments = false, tryQuicControl = false;
         if (approval.QuicPort != 0)
         {
             int budget = 0;
@@ -497,10 +500,13 @@ public sealed class SessionClient : IDisposable
                     (selection.QuicFile != true || !requestQuicFile || budget == 0 || lockedConsole) ||
                     selection.QuicAttachments is not null &&
                     (selection.QuicAttachments != true || !requestQuicAttachments || budget == 0 || lockedConsole) ||
-                    selection != new Packet("quic-media-selected-v2", Width: budget, QuicFile: selection.QuicFile, QuicAttachments: selection.QuicAttachments))
+                    selection.QuicControl is not null && (selection.QuicControl != true || !requestQuicControl || budget == 0 || lockedConsole) ||
+                    selection != new Packet("quic-media-selected-v2", Width: budget, QuicFile: selection.QuicFile,
+                        QuicAttachments: selection.QuicAttachments, QuicControl: selection.QuicControl))
                     throw new AuthenticationException("Host media selection disagrees with Viewer");
                 tryQuicFile = selection.QuicFile == true;
                 tryQuicAttachments = selection.QuicAttachments == true;
+                tryQuicControl = selection.QuicControl == true;
                 if (candidate is not null)
                 {
                     quic = candidate;
@@ -576,6 +582,11 @@ public sealed class SessionClient : IDisposable
             }
             catch(Exception e)when(!ct.IsCancellationRequested&&e is IOException or AuthenticationException or OperationCanceledException or SocketException)
             {AudioData?.Dispose();AudioData=null;AudioUsesQuic=false;AudioFailure=e.GetType().Name;}
+        }
+        if (tryQuicControl && await SelectQuicAttachment(SessionStreamKind.Control, "session-control", "control") is { } quicControl)
+        {
+            Control = quicControl;
+            ControlUsesQuic = true;
         }
         PhaseChanged?.Invoke(ConnectionPhase.Connected);
     }

@@ -12,7 +12,7 @@ public interface IQuicReliableStreams
 }
 
 // Commit the carrier on the authenticated control channel before exposing the
-// existing file ticket. An unsuccessful probe leaves that ticket available to TCP.
+// existing attachment ticket or switching control. Failure keeps TCP available.
 public static class QuicAttachment
 {
     const string Choice = "quic-file-choice-v1";

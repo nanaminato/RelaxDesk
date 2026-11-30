@@ -11,7 +11,7 @@ using System.Text.Json;
 using RelaxDesk.Core;
 
 internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoint, X509Certificate2, IQuicDatagrams> Connect,
-    bool ExpectUdp, Action? CutUdp = null, bool RequestFile = false, bool ExpectQuicFile = false);
+    bool ExpectUdp, Action? CutUdp = null, bool RequestFile = false, bool ExpectQuicFile = false, bool RequestControl = false, bool ExpectQuicControl = false);
 
 internal static class DeviceRelayChecks
 {
@@ -158,7 +158,7 @@ internal static class DeviceRelayChecks
         var errors = process.StandardError.ReadToEndAsync();
         CancellationTokenSource? bridgeStop = null;
         Task? bridge = null;
-        bool inputReachedHost = false;
+        bool inputReachedHost = false, inputCleanupReached = false;
         try
         {
             string fingerprint = (await Event("listening")).GetProperty("serverFingerprint").GetString()!;
@@ -201,7 +201,7 @@ internal static class DeviceRelayChecks
             using var transport = new DeviceRelayTransport(route, handler(), sockets);
             using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
-                OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true, RequestQuicAttachments = ice?.RequestFile == true,
+                OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true, RequestQuicAttachments = ice?.RequestFile == true, RequestQuicControl = ice?.RequestControl == true,
                 ConnectQuic = ice?.Connect ?? ((_, _) => throw new IOException("Relay attempted unnegotiated UDP")) };
             bool pinConfirmed = false;
             var connecting = viewer.ConnectWithPassword(route.DeviceId, 48200, "", user, password, (presented, _) =>
@@ -216,7 +216,7 @@ internal static class DeviceRelayChecks
             var frame = await viewer.Video.Read(ct);
             if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") ||
                 viewer.UsesIceVideo != (ice?.ExpectUdp == true) || ice is { ExpectUdp: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
-                viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
+                viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All)) throw new IOException("Unexpected video, file carrier, or capabilities");
             await Wire.Write(viewer.Control, new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
@@ -226,6 +226,27 @@ internal static class DeviceRelayChecks
             {
                 if (ice?.CutUdp is not { } cutUdp) return;
                 cutUdp();
+                if (viewer.ControlUsesQuic)
+                {
+                    using var loss = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    loss.CancelAfter(TimeSpan.FromSeconds(25));
+                    // Consume standby video so its fallback can also close the failed QUIC endpoint.
+                    async Task ReadUntilFallback()
+                    {
+                        do { await viewer.Video.Read(loss.Token); }
+                        while (viewer.Video.TransportName == "UDP");
+                    }
+                    var fallbackVideo = ReadUntilFallback();
+                    try
+                    {
+                        while (true) await Wire.Read(viewer.Control, loss.Token);
+                    }
+                    catch (IOException) when (!loss.IsCancellationRequested) { }
+                    try { await fallbackVideo; }
+                    catch (IOException) when (!loss.IsCancellationRequested) { }
+                    Console.WriteLine("PASS loss of the nominated path closes the QUIC control stream");
+                    return;
+                }
                 using var fallback = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 fallback.CancelAfter(TimeSpan.FromSeconds(25));
                 MediaFrame recovered;
@@ -265,7 +286,7 @@ internal static class DeviceRelayChecks
                 if (!(await File.ReadAllBytesAsync(Path.Combine(root, "uploaded.bin"), ct)).SequenceEqual(payload))
                     throw new IOException("Relay file payload changed");
                 Console.WriteLine(viewer.FileUsesQuic
-                    ? "PASS production QUIC file upload with concurrent Relay control pong and video"
+                    ? "PASS production QUIC file upload with concurrent " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control pong and video"
                     : "PASS Relay control pong within one second during a paced file upload");
             }
             await CutUdpAndRecover();
@@ -273,6 +294,8 @@ internal static class DeviceRelayChecks
             viewer.Dispose();
             await Event("session-ended");
             if (!inputReachedHost) throw new IOException("Synthetic Host did not accept the remote input through Relay");
+            if (ice?.ExpectQuicControl == true && !inputCleanupReached)
+                throw new IOException("Host did not reach input cleanup before reconnecting");
             await Event("listening");
             await StartBridge();
             using (var newTransport = new DeviceRelayTransport(route, handler(), sockets))
@@ -290,6 +313,10 @@ internal static class DeviceRelayChecks
                 await reconnect;
                 if (recovered.Video.TransportName != "TCP/TLS" || (await recovered.Video.Read(ct)).Data.Length == 0)
                     throw new IOException("Replacement Relay route did not resume video");
+                if (recovered.ControlUsesQuic || recovered.Data is null || recovered.ClipboardData is null || recovered.AudioData is null)
+                    throw new IOException("Replacement Relay route did not reattach all permitted channels");
+                await Wire.Write(recovered.Control, new Packet("ping-v2", 1), ct);
+                while (await Wire.Read(recovered.Control, ct) is not { Kind: "pong-v2", Sequence: 1 }) { }
                 Console.WriteLine("PASS simulated route loss rebuilds a fresh Relay group with the same pinned Host and reconnect-only device proof");
             }
             await Send("STOP");
@@ -297,7 +324,7 @@ internal static class DeviceRelayChecks
             if (process.ExitCode != 0) throw new IOException(await errors);
             Console.WriteLine("PASS real synthetic Windows Host through device ID and Relay: first approval, password/device proof, inner TLS, video, input, file, clipboard, audio, disconnect");
             if (ice is not null) Console.WriteLine(ice.ExpectUdp
-                ? "PASS ICE-nominated peer carries certificate-pinned QUIC video with Relay control"
+                ? "PASS ICE-nominated peer carries certificate-pinned QUIC video with " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control"
                 : "PASS ICE nomination timeout falls back to Relay video within the same approved session");
         }
         finally
@@ -321,6 +348,7 @@ internal static class DeviceRelayChecks
             while (await process.StandardOutput.ReadLineAsync(ct) is { } line)
             {
                 if (line.Contains("test_display_input generation=", StringComparison.Ordinal)) inputReachedHost = true;
+                if (line.Contains("input_release_attempted=True", StringComparison.Ordinal)) inputCleanupReached = true;
                 if (!line.StartsWith("RD_EVENT ", StringComparison.Ordinal)) continue;
                 using var json = JsonDocument.Parse(line[9..]);
                 string? actual = json.RootElement.GetProperty("type").GetString();
