@@ -74,7 +74,9 @@ Windows 本机使用 `--relay-soak 120` 完成 107 轮，121.3 秒内转发 112,
 
 设备 ID 会话在通过 Host 审批后，经端到端 TLS 控制流交换 ICE 描述。libjuice 负责 UDP 候选、STUN 和候选对提名。本机回环桥将 MsQuic 的加密数据报交给 libjuice 实际用于探测的 UDP socket，复用同一个 NAT 映射。QUIC 仍验证已经确认的 Host TLS 证书，沿用一次性视频绑定票据。控制、输入、文件、剪贴板和音频继续走 Relay，Viewer 统计窗口显示混合路径。
 
-自动模式下，双方支持直连 TCP 时，Host 在已审批的控制连接中提供最多八个监听候选。候选可含 LAN 和 Host 网卡上的公网地址。Viewer 并行尝试 TCP/TLS 和 ICE/QUIC，TCP 探测限时 900 毫秒，先完成证书固定校验的连接保留给当前会话。QUIC 视频成功时使用 Relay 作为备用。QUIC 未建立时，已验证的 TCP 连接承载视频，直连失败时使用 Relay。密码与设备证明仍只在原控制连接提交。仅 TCP 模式和仅重连模式保留 Relay。外部端口映射发现和按实测 RTT 跨协议比较仍待实现。
+自动模式下，双方支持直连 TCP 时，Host 在已审批的控制连接中提供最多八个监听候选。候选可含 LAN 和 Host 网卡上的公网地址。部署方已有端口映射或透明 TCP 转发时，可在启动 Host 前设置 `RELAXDESK_PUBLIC_TCP_ENDPOINTS`，填写逗号分隔的 IP 和外部端口，例如 `203.0.113.24:443,[2001:db8::24]:8443`。使用实际分配的地址，并将外部端口转到 Host 的监听端口。最多接受四个配置候选，其余位置留给监听地址。
+
+Viewer 并行尝试 TCP/TLS 和 ICE/QUIC，TCP 探测限时 900 毫秒，先完成证书固定校验的连接保留给当前会话。QUIC 视频成功时使用 Relay 作为备用。QUIC 未建立时，已验证的 TCP 连接承载视频，直连失败时使用 Relay。密码与设备证明仍只在原控制连接提交。仅 TCP 模式和仅重连模式保留 Relay。自动发现外部 TCP 端口映射和按实测 RTT 跨协议比较仍待实现。
 
 在 Windows x64 Host 和 Viewer 上用以下命令构建可选的 `juice.dll`。源码固定在 libjuice v1.7.6，构建目录保留上游许可证。可以把输出加入两个应用各自的可执行文件目录，或在启动进程前设置绝对路径。分发时随 DLL 提供上游许可证与对应源码链接。无 DLL、旧版对端、选择仅 TCP 或 UDP 不通时继续使用 Relay。[libjuice 源码与许可证](https://github.com/paullouisageneau/libjuice/tree/9924b454794e00237192c799b7d07d9c7b00af2e)
 

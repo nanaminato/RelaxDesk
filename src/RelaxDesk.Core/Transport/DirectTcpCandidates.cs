@@ -12,7 +12,8 @@ public static class DirectTcpCandidates
     const string Offer = "direct-tcp-candidates-v1";
     const int Maximum = 8;
 
-    public static Task Send(Stream control, IPEndPoint listener, bool dualMode, CancellationToken cancellation)
+    public static Task Send(Stream control, IPEndPoint listener, bool dualMode, CancellationToken cancellation,
+        string? mappedEndpoints = null)
     {
         bool wildcard = listener.Address.Equals(IPAddress.Any) || listener.Address.Equals(IPAddress.IPv6Any);
         IPAddress[] addresses;
@@ -28,8 +29,22 @@ public static class DirectTcpCandidates
         catch (NetworkInformationException) { addresses = []; }
 
         var preferred = dualMode ? addresses.GroupBy(address => address.AddressFamily).SelectMany(family => family.Take(Maximum / 2)) : addresses;
-        var endpoints = preferred.Concat(addresses).Distinct().Take(Maximum).Select(address => new IPEndPoint(address, listener.Port));
+        var local = preferred.Concat(addresses).Select(address => new IPEndPoint(address, listener.Port));
+        var endpoints = ParseMappedEndpoints(mappedEndpoints).Concat(local).Distinct().Take(Maximum);
         return Wire.Write(control, new(Offer, Text: string.Join('\n', endpoints)), cancellation);
+    }
+
+    static IEnumerable<IPEndPoint> ParseMappedEndpoints(string? value)
+    {
+        if (value is not { Length: > 0 and <= 640 }) yield break;
+        int accepted = 0;
+        var seen = new HashSet<IPEndPoint>();
+        foreach (string field in value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!TryEndpoint(field, out var endpoint) || IPAddress.IsLoopback(endpoint.Address) || !seen.Add(endpoint)) continue;
+            yield return endpoint;
+            if (++accepted == Maximum / 2) yield break;
+        }
     }
 
     public static async Task<IPEndPoint[]> Receive(Stream control, CancellationToken cancellation)
@@ -43,12 +58,15 @@ public static class DirectTcpCandidates
         var endpoints = new HashSet<IPEndPoint>();
         foreach (string field in fields)
         {
-            if (!IPEndPoint.TryParse(field, out var endpoint) || endpoint.Port == 0 || !Usable(endpoint.Address) ||
-                field != endpoint.ToString() || !endpoints.Add(endpoint))
+            if (!TryEndpoint(field, out var endpoint) || !endpoints.Add(endpoint))
                 throw new InvalidDataException("Invalid direct TCP endpoint");
         }
         return [.. endpoints];
     }
+
+    static bool TryEndpoint(string field, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? endpoint) =>
+        IPEndPoint.TryParse(field, out endpoint) && endpoint.Port != 0 && Usable(endpoint.Address) &&
+        field == endpoint.ToString();
 
     static bool Usable(IPAddress address) => address.AddressFamily switch
     {
