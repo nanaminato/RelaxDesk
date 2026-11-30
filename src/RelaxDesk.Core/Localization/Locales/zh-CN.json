@@ -2,6 +2,7 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
+    "Viewer.RefreshRemoteScreen": "刷新远程画面",
     "Admission.HostCleanupFailed": "远程输入清理未完成",
     "Admission.HostCleanupAction": "请在本机检查键鼠状态，然后停止并重新启动共享。",
     "Admission.TakeoverTitle": "接管连接",

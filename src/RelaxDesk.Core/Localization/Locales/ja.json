@@ -2,6 +2,7 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Viewer.RefreshRemoteScreen": "リモート画面を更新",
     "Admission.HostCleanupFailed": "リモート入力の解除を完了できませんでした",
     "Admission.HostCleanupAction": "ホスト側でキーボードとマウスの状態を確認し、共有を再開してください。",
     "Admission.TakeoverTitle": "接続を引き継ぐ",
