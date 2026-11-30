@@ -100,6 +100,8 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams
     static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_write", CallingConvention = CallingConvention.Cdecl)]
     static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_set_priority", CallingConvention = CallingConvention.Cdecl)]
+    static extern int SetStreamPriority(StreamHandle stream, ushort priority);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_close", CallingConvention = CallingConvention.Cdecl)]
     static extern void CloseStream(nint stream);
 
@@ -115,7 +117,7 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams
         }
     }
 
-    public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation)
+    public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation, ushort? priority = null)
     {
         cancellation.ThrowIfCancellationRequested();
         if (!ReliableStreamsAvailable) throw new IOException("Mobile QUIC reliable streams unavailable");
@@ -126,13 +128,25 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams
             if (OpenStream(handle, out nint value) != 0) throw new IOException("Could not open mobile QUIC stream");
             var child = new StreamHandle(handle, value);
             retained = false;
+            try
+            {
+                if (priority is { } streamPriority)
+                {
+                    try
+                    {
+                        if (SetStreamPriority(child, streamPriority) != 0) throw new IOException("Could not set QUIC stream priority");
+                    }
+                    catch (EntryPointNotFoundException) { }
+                }
+            }
+            catch { child.Dispose(); throw; }
             return ValueTask.FromResult<Stream>(new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream));
         }
         finally { if (retained) handle.DangerousRelease(); }
     }
 
     public void EnableReliableStreams() => throw new NotSupportedException();
-    public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation) => throw new NotSupportedException();
+    public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null) => throw new NotSupportedException();
 
     int disposed;
     public void Dispose()

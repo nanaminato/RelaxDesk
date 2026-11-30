@@ -537,7 +537,13 @@ public sealed class SessionClient : IDisposable
             QuicAttachment.Select(Control, host: false, async deadline =>
             {
                 if (quic is not IQuicReliableStreams streams) throw new IOException("QUIC reliable streams unavailable");
-                var carrier = await streams.OpenReliableStream(deadline);
+                ushort? priority = kind switch
+                {
+                    SessionStreamKind.Control => QuicAttachment.ControlPriority,
+                    SessionStreamKind.File or SessionStreamKind.ClipboardPull => QuicAttachment.FilePriority,
+                    _ => null
+                };
+                var carrier = await streams.OpenReliableStream(deadline, priority);
                 return await Open(kind, name, deadline: deadline, reliableStream: carrier);
             }, ct, attachmentKind);
         if (Features.Contains(SessionCapabilities.FileTransfer))

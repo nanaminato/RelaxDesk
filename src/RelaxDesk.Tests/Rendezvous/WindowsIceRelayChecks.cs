@@ -68,8 +68,8 @@ internal static class WindowsIceRelayChecks
         public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) => datagrams.SendAsync(data, cancellation);
         public ValueTask<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken cancellation) => datagrams.ReceiveAsync(cancellation);
         public void EnableReliableStreams() => throw new NotSupportedException();
-        public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation) => throw new NotSupportedException();
-        public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation) => throw new IOException("Injected QUIC file open failure");
+        public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null) => throw new NotSupportedException();
+        public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation, ushort? priority = null) => throw new IOException("Injected QUIC file open failure");
         public void Dispose() => datagrams.Dispose();
     }
 }

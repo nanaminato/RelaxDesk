@@ -210,4 +210,8 @@ RD_EXPORT int rd_mobile_quic_stream_write(rd::ReliableStream* stream, const uint
     return stream->Write(data, length);
 }
 
+RD_EXPORT int rd_mobile_quic_stream_set_priority(rd::ReliableStream* stream, uint16_t priority) {
+    return QUIC_SUCCEEDED(stream->api->SetParam(stream->handle, QUIC_PARAM_STREAM_PRIORITY, sizeof(priority), &priority)) ? 0 : -1;
+}
+
 RD_EXPORT void rd_mobile_quic_stream_close(rd::ReliableStream* stream) { delete stream; }

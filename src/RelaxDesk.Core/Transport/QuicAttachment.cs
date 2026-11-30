@@ -7,14 +7,17 @@ namespace RelaxDesk.Core;
 public interface IQuicReliableStreams
 {
     void EnableReliableStreams();
-    ValueTask<Stream> OpenReliableStream(CancellationToken cancellation);
-    ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation);
+    ValueTask<Stream> OpenReliableStream(CancellationToken cancellation, ushort? priority = null);
+    ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null);
 }
 
 // Commit the carrier on the authenticated control channel before exposing the
 // existing attachment ticket or switching control. Failure keeps TCP available.
 public static class QuicAttachment
 {
+    public const ushort ControlPriority = ushort.MaxValue;
+    public const ushort FilePriority = 0;
+
     const string Choice = "quic-file-choice-v1";
     const string Selected = "quic-file-selected-v1";
     static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(2);

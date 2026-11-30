@@ -18,6 +18,7 @@ void rd_mobile_quic_stop(void*);
 int rd_mobile_quic_stream_open(void*, void**);
 int rd_mobile_quic_stream_read(void*, uint8_t*, uint32_t);
 int rd_mobile_quic_stream_write(void*, const uint8_t*, uint32_t);
+int rd_mobile_quic_stream_set_priority(void*, uint16_t);
 void rd_mobile_quic_stream_close(void*);
 }
 namespace {
@@ -133,7 +134,8 @@ int main(int argc, char** argv) {
     }
     void* stream{};
     if (rd_mobile_quic_stream_open(client, &stream) != 0) { rd_mobile_quic_close(client); return 11; }
-    int written = rd_mobile_quic_stream_write(stream, data, sizeof(data));
+    int written = rd_mobile_quic_stream_set_priority(stream, UINT16_MAX) == 0
+        ? rd_mobile_quic_stream_write(stream, data, sizeof(data)) : -1;
     size_t received = 0;
     while (written == 1 && received < sizeof(data)) {
         int bytes = Poll([&] { return rd_mobile_quic_stream_read(stream, reply.data() + received, sizeof(data) - received); });

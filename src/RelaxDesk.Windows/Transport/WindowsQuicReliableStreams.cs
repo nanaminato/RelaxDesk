@@ -18,15 +18,17 @@ public sealed partial class WindowsQuicDatagrams
     static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
     [DllImport(Library, EntryPoint = "rd_quic_stream_write", CallingConvention = CallingConvention.Cdecl)]
     static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
+    [DllImport(Library, EntryPoint = "rd_quic_stream_set_priority", CallingConvention = CallingConvention.Cdecl)]
+    static extern int SetStreamPriority(StreamHandle stream, ushort priority);
     [DllImport(Library, EntryPoint = "rd_quic_stream_close", CallingConvention = CallingConvention.Cdecl)]
     static extern void CloseStream(nint stream);
 
     public void EnableReliableStreams() => RequireSuccess(EnableStreams(handle), "enable reliable streams");
 
-    public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation) => GetStream(accept: false, cancellation);
-    public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation) => GetStream(accept: true, cancellation);
+    public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation, ushort? priority = null) => GetStream(accept: false, cancellation, priority);
+    public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null) => GetStream(accept: true, cancellation, priority);
 
-    async ValueTask<Stream> GetStream(bool accept, CancellationToken cancellation)
+    async ValueTask<Stream> GetStream(bool accept, CancellationToken cancellation, ushort? priority)
     {
         while (true)
         {
@@ -41,6 +43,18 @@ public sealed partial class WindowsQuicDatagrams
                     RequireSuccess(status, "get reliable stream");
                     var child = new StreamHandle(handle, value);
                     retained = false;
+                    try
+                    {
+                        if (priority is { } streamPriority)
+                        {
+                            try
+                            {
+                                if (SetStreamPriority(child, streamPriority) != 0) throw new IOException("Could not set QUIC stream priority");
+                            }
+                            catch (EntryPointNotFoundException) { }
+                        }
+                    }
+                    catch { child.Dispose(); throw; }
                     return new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream);
                 }
             }

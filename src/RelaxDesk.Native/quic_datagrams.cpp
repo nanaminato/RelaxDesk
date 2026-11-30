@@ -381,4 +381,8 @@ extern "C" __declspec(dllexport) int rd_quic_stream_write(rd::ReliableStream* st
     return stream->Write(data, length);
 }
 
+extern "C" __declspec(dllexport) int rd_quic_stream_set_priority(rd::ReliableStream* stream, uint16_t priority) {
+    return QUIC_SUCCEEDED(stream->api->SetParam(stream->handle, QUIC_PARAM_STREAM_PRIORITY, sizeof(priority), &priority)) ? 0 : -1;
+}
+
 extern "C" __declspec(dllexport) void rd_quic_stream_close(rd::ReliableStream* stream) { delete stream; }

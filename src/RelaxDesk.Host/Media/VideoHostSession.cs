@@ -196,7 +196,13 @@ internal static class VideoHostSession
         HostSessionLog.Write($"media_transport={videoChannel.TransportName}");
         Task<SslStream?> SelectQuicAttachment(string? kind = null) => QuicAttachment.Select(control, host: true, async deadline =>
         {
-            var carrier = await datagrams!.AcceptReliableStream(deadline);
+            ushort? priority = kind switch
+            {
+                "control" => QuicAttachment.ControlPriority,
+                null or "clipboard-pull" => QuicAttachment.FilePriority,
+                _ => null
+            };
+            var carrier = await datagrams!.AcceptReliableStream(deadline, priority);
             var tls = new SslStream(carrier);
             try
             {
