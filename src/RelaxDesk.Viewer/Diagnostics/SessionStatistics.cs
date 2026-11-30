@@ -21,6 +21,8 @@ internal sealed partial class SessionStatisticsWindow:Window
     readonly string localOs = LocalOsDescription();
     public Task Completion{get;private set;}=Task.CompletedTask;
     internal string DisplayText=>ReportText.Text;
+    string? shareReportText;
+    internal Action<string> WriteToClipboard { get; set; } = Clipboard.SetText;
     internal bool DetailsExpanded { get => Details.IsExpanded; set => Details.IsExpanded = value; }
     internal int Updates{get;private set;}
     internal static string FallbackDescription(string? reason) => reason switch
@@ -49,11 +51,17 @@ internal sealed partial class SessionStatisticsWindow:Window
     }
 
     void CopyDetails(object sender, RoutedEventArgs e) => CopyReport();
+    void CopyShareDetails(object sender, RoutedEventArgs e)
+    {
+        if (shareReportText is { } report) CopyReportText(report, "Viewer.StatisticsShareCopied");
+    }
     void CloseDetails(object sender, RoutedEventArgs e) => Close();
 
-    void CopyReport()
+    void CopyReport() => CopyReportText(DisplayText, "Ui.SessionStatistics.Text216");
+
+    void CopyReportText(string report, string successKey)
     {
-        try { Clipboard.SetText(DisplayText); LocalizedText.Bind(CopyStatus,"Text","Ui.SessionStatistics.Text216"); }
+        try { WriteToClipboard(report); LocalizedText.Bind(CopyStatus,"Text",successKey); }
         catch (ExternalException) { LocalizedText.Bind(CopyStatus,"Text","Ui.SessionStatistics.Text138"); }
     }
 
@@ -124,19 +132,26 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string fps = rate is null ? Strings.Get("Ui.SessionStatistics.Text401") : $"{rate.FramesPerSecond:F1}";
                 string traffic = rate is null ? Strings.Get("Ui.SessionStatistics.Text401") : $"{rate.ApplicationMegabitsPerSecond:F3} Mbit/s";
                 string transport = sample.Transport + FallbackDescription(sample.Transport == "TCP/TLS" ? sample.Fallback : null);
+                string mediaSummary = Strings.Format("Ui.SessionStatistics.Text429",transport,rtt,traffic,fps);
+                string videoDetails = Strings.Format("Ui.SessionStatistics.Text384",size,connection.InputVersion,connection.DisplayVersion,connection.VideoVersion) +
+                    Strings.Format("Ui.SessionStatistics.Text130",features);
                 string header =
                     Strings.Format("Ui.SessionStatistics.Text499",DateTimeOffset.UtcNow,connection.ConnectedAt.UtcDateTime) +
                     Strings.Format("Ui.SessionStatistics.Text374",connection.ActivityId,BuildIdentity.Display,RuntimeInformation.ProcessArchitecture,localOs) +
-                    Strings.Format("Ui.SessionStatistics.Text429",transport,rtt,traffic,fps) +
+                    mediaSummary +
                     Strings.Format("Ui.SessionStatistics.Text477",connection.Endpoint,connection.Login) +
-                    Strings.Format("Ui.SessionStatistics.Text384",size,connection.InputVersion,connection.DisplayVersion,connection.VideoVersion) +
-                    Strings.Format("Ui.SessionStatistics.Text130",features);
-                LocalizedText.Bind(ReportText,"Text",()=>header+Strings.Format("Ui.SessionStatistics.Text177",network,sample.Received,pipeline.Frames,sample.GpuFrames,sample.CpuFrames,sample.ControlDepth,sample.CoalescedMoves,sample.DroppedPointerMoves,pipeline.Dropped,pipeline.QueueDepth,(pipeline.Frames+(double)pipeline.Dropped>0?(pipeline.Dropped*100d/(pipeline.Frames+(double)pipeline.Dropped)).ToString("F1")+"%":Strings.Get("Ui.SessionStatistics.Text406")),sample.ReadbackBytes/1048576d,sample.RendererGenerations,(pipeline.CpuPercent is{} cpu?cpu.ToString("F1")+"%":Strings.Get("Ui.SessionStatistics.Text328")),(pipeline.WorkingSetBytes is{} memory?(memory/1048576d).ToString("F1")+" MiB":Strings.Get("Ui.SessionStatistics.Text328")),Format("control_rtt"),Format("input_queue"),Format("control_queue"),Format("capture"),Format("encode"),Format("decode"),Format("render_submit"),Format("gpu_draw_submit"),Format("present_call"),Format("decode_to_render_submit"),Format("frame_interval"),PipelineMetrics.SampleLimit,pipeline.InvalidSamples));
+                    videoDetails;
+                string FormatMetrics()=>Strings.Format("Ui.SessionStatistics.Text177",network,sample.Received,pipeline.Frames,sample.GpuFrames,sample.CpuFrames,sample.ControlDepth,sample.CoalescedMoves,sample.DroppedPointerMoves,pipeline.Dropped,pipeline.QueueDepth,(pipeline.Frames+(double)pipeline.Dropped>0?(pipeline.Dropped*100d/(pipeline.Frames+(double)pipeline.Dropped)).ToString("F1")+"%":Strings.Get("Ui.SessionStatistics.Text406")),sample.ReadbackBytes/1048576d,sample.RendererGenerations,(pipeline.CpuPercent is{} cpu?cpu.ToString("F1")+"%":Strings.Get("Ui.SessionStatistics.Text328")),(pipeline.WorkingSetBytes is{} memory?(memory/1048576d).ToString("F1")+" MiB":Strings.Get("Ui.SessionStatistics.Text328")),Format("control_rtt"),Format("input_queue"),Format("control_queue"),Format("capture"),Format("encode"),Format("decode"),Format("render_submit"),Format("gpu_draw_submit"),Format("present_call"),Format("decode_to_render_submit"),Format("frame_interval"),PipelineMetrics.SampleLimit,pipeline.InvalidSamples);
+                LocalizedText.Bind(ReportText,"Text",()=>header+FormatMetrics());
+                // Build from the metrics, not by removing localized lines from the full report.
+                // No endpoint, login, activity ID, local system description or timestamps.
+                shareReportText = mediaSummary + videoDetails + FormatMetrics();
+                ShareReportButton.IsEnabled = true;
                 Updates++;await Task.Delay(1000,lifetime.Token);
             }
         }
         catch(OperationCanceledException){}
-        catch(Exception e){LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
+        catch(Exception e){shareReportText=null;ShareReportButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
     }
 }
 

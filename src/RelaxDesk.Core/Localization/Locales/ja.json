@@ -2,6 +2,8 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Viewer.StatisticsShareCopy": "匿名化したレポートをコピー",
+    "Viewer.StatisticsShareCopied": "匿名化したレポートをコピーしました",
     "Admission.HostCleanupFailed": "リモート入力の解除を完了できませんでした",
     "Admission.HostCleanupAction": "ホスト側でキーボードとマウスの状態を確認し、共有を再開してください。",
     "Admission.TakeoverTitle": "接続を引き継ぐ",

@@ -2,6 +2,8 @@
   "code": "en",
   "displayName": "English",
   "strings": {
+    "Viewer.StatisticsShareCopy": "Copy redacted report",
+    "Viewer.StatisticsShareCopied": "Redacted report copied",
     "Admission.HostCleanupFailed": "Remote input cleanup did not complete",
     "Admission.HostCleanupAction": "Check the keyboard and mouse locally, then stop and restart sharing.",
     "Admission.TakeoverTitle": "Take over connection",
