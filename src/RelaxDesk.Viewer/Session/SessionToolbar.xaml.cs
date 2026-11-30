@@ -154,6 +154,15 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         var mute=LocalizedText.Bind(new MenuItem{IsCheckable=true,IsChecked=muted},"Header","Ui.SessionToolbar.Text504");mute.Click+=(_,_)=>adjust(volume,!muted);audio.Items.Add(mute);
         foreach(int percent in new[]{0,25,50,75,100}){var item=LocalizedText.Bind(new MenuItem{IsCheckable=true,IsChecked=Math.Abs(volume-percent/100d)<0.001},"Header","Ui.SessionToolbar.Text505",percent);item.Click+=(_,_)=>adjust(percent/100d,muted);audio.Items.Add(item);}
     }
+    internal MenuItem RefreshScreenAction => refreshScreen;
+    Action? requestScreenRefresh;
+
+    internal void SetScreenRefresh(Action? request)
+    {
+        requestScreenRefresh = request;
+        refreshScreen.IsEnabled = request is not null;
+    }
+
     internal MenuItem TextInputAction=>textInput;
     Action? openTextInput;
     public void SetTextInput(Action? open){openTextInput=open;textInput.IsEnabled=open is not null;}
@@ -184,6 +193,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         LocalizedText.Bind(minimize,"ToolTip","Ui.SessionToolbar.Text306");
         DisconnectButton.Click += (_, _) => disconnect();
 
+        refreshScreen.Click += (_, _) => { ShortcutMenu.IsOpen = false; requestScreenRefresh?.Invoke(); };
         textInput.Click += (_, _) => { ShortcutMenu.IsOpen = false; openTextInput?.Invoke(); };
         secureAttention.Click += (_, _) => { ShortcutMenu.IsOpen = false; sendSecureAttention?.Invoke(); };
         foreach (var item in remoteKeys.Items.OfType<MenuItem>())

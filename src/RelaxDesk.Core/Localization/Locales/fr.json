@@ -2,6 +2,7 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
+    "Viewer.RefreshRemoteScreen": "Actualiser l’écran distant",
     "Admission.HostCleanupFailed": "La libération des entrées distantes a échoué",
     "Admission.HostCleanupAction": "Vérifiez le clavier et la souris sur l’hôte, puis arrêtez et relancez le partage.",
     "Admission.TakeoverTitle": "Prendre le contrôle",

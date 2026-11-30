@@ -107,6 +107,7 @@
                 </MenuItem>
                 <MenuItem x:Name="audio" Header="{ui:Loc Ui.SessionToolbar.Text165}" IsEnabled="False" />
                 <MenuItem x:Name="statistics" Header="{ui:Loc Ui.SessionToolbar.Text489}" IsEnabled="False" />
+                <MenuItem x:Name="refreshScreen" Header="{ui:Loc Viewer.RefreshRemoteScreen}" IsEnabled="False" />
                 <MenuItem x:Name="videoSettings" Header="{ui:Loc Ui.SessionToolbar.Text444}" IsEnabled="False" />
             </ContextMenu>
         </Border.Tag>

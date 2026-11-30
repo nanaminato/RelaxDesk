@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -25,6 +26,8 @@ internal static class ToolbarVerification
     }
     public static void Run(Application app)
     {
+        // This verification asserts Chinese UI labels regardless of the Windows locale.
+        LocalizationManager.Current.SetLanguage("zh-CN", persist: false);
         var window = new ViewerWindow { Topmost = true };
         window.Loaded += async (_, _) =>
         {
@@ -134,6 +137,18 @@ internal static class ToolbarVerification
                     bar.FullScreenButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     if (testBar.RemoteKeyItems.OfType<MenuItem>().Any(item => item.Header.ToString()!.Contains("Ctrl+Alt+End")))
                         throw new Exception("Unsupported secure attention sequence should not be listed");
+                    int refreshes = 0;
+                    void ClickRefresh() => testBar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    if (testBar.RefreshScreenAction.IsEnabled) throw new Exception("Offline preview must not offer remote refresh");
+                    ClickRefresh();
+                    testBar.SetScreenRefresh(() => refreshes++);
+                    if (!testBar.RefreshScreenAction.IsEnabled) throw new Exception("Authorized refresh action unavailable");
+                    testBar.ShortcutMenu.IsOpen = true;
+                    ClickRefresh();
+                    if (refreshes != 1 || testBar.ShortcutMenu.IsOpen) throw new Exception("Refresh action failed to dispatch or close menu");
+                    testBar.SetScreenRefresh(null);
+                    ClickRefresh();
+                    if (refreshes != 1 || testBar.RefreshScreenAction.IsEnabled) throw new Exception("Refresh action survived session teardown");
                     int textOpened=0;testBar.SetTextInput(()=>textOpened++);
                     testBar.TextInputAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));testBar.SetTextInput(null);
                     if(textOpened!=1||testBar.TextInputAction.IsEnabled)throw new Exception("Negotiated text action not reset");

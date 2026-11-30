@@ -67,6 +67,24 @@ public sealed partial class ViewerWindow
                     is { ActualWidth: > 0, ActualHeight: > 0 });
                 var rendered = popup ?? throw new IOException("Video settings popup did not render");
                 var image=new RenderTargetBitmap((int)Math.Ceiling(rendered.ActualWidth),(int)Math.Ceiling(rendered.ActualHeight),96,96,System.Windows.Media.PixelFormats.Pbgra32);image.Render(rendered);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));string screenshots=Path.Combine(Environment.CurrentDirectory,"build","video-settings-menu-verification");Directory.CreateDirectory(screenshots);using(var file=File.Create(Path.Combine(screenshots,mode+"-"+Guid.NewGuid().ToString("N")+".png")))png.Save(file);toolbar.ShortcutMenu.IsOpen=false;
+                if (mode == "static")
+                {
+                    int baseline = window.smokeFrames;
+                    var initialSettings = window.videoSettingsSession!.Current;
+                    if (baseline == 0 || !toolbar.RefreshScreenAction.IsEnabled)
+                        throw new IOException("Remote refresh action not ready");
+                    toolbar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    toolbar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    await Until(() => window.smokeFrames > baseline);
+                    await Task.Delay(300, timeout.Token);
+                    if (window.smokeFrames != baseline + 1 || window.videoSettingsSession!.Current != initialSettings)
+                        throw new IOException("Remote refresh should present one new static frame without changing settings");
+
+                    await Task.Delay(1_000, timeout.Token);
+                    toolbar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    await Until(() => window.smokeFrames > baseline + 1);
+                    Console.WriteLine("PASS manual remote refresh through the session menu on a static TLS connection");
+                }
                 if(mode=="audio")await Until(()=>audio?.Writes>0);
                 if(mode=="deflate"&&((MenuItem)window.sessionToolbar.VideoSettingsAction.Items[1]).IsEnabled)throw new IOException("Deflate advertised bitrate effect");
                 int generation=mode=="remember"?2:1;

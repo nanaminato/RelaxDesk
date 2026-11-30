@@ -375,8 +375,25 @@ public sealed partial class ViewerWindow : Window
             toolbarStatisticsSource = () => new(metrics.ReadCounters(), connection.Video.TransportName,
                 connection.VideoTransportRevision, Volatile.Read(ref latestControlRtt));
 
+            void RequestKeyFrame()
+            {
+                if (!ReferenceEquals(session, cancellation) || cancellation.IsCancellationRequested) return;
+                Interlocked.Increment(ref keyframeRequests);
+                if (!outgoing.Writer.TryWrite(new Packet("keyframe-v2", ++sequence))) cancellation.Cancel();
+            }
+
+            long? lastManualRefresh = null;
+            void RequestManualRefresh()
+            {
+                long now = Stopwatch.GetTimestamp();
+                if (lastManualRefresh is long last && Stopwatch.GetElapsedTime(last, now) < TimeSpan.FromSeconds(1)) return;
+                lastManualRefresh = now;
+                RequestKeyFrame();
+            }
+
             LocalizedText.Bind(status,"Text","Viewer.StatusAuthorized");
             ShowConnectedView(true);
+            sessionToolbar?.SetScreenRefresh(RequestManualRefresh);
             if(target.FullScreen&&!fullScreen)ToggleFullScreen();
             if(previousPin is not null)outgoing.TryWrite(new("keyframe-v2",++sequence));
             heartbeat = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -524,7 +541,7 @@ public sealed partial class ViewerWindow : Window
             }, "control-read", "control-read"));
             var receiver = Task.Factory.StartNew(() =>
             {
-                void KeyFrame() { Interlocked.Increment(ref keyframeRequests); Dispatcher.BeginInvoke(() => { if(!ReferenceEquals(session,cancellation)||cancellation.IsCancellationRequested)return; if (!outgoing.Writer.TryWrite(new Packet("keyframe-v2", ++sequence))) cancellation.Cancel(); }); }
+                void KeyFrame() => Dispatcher.BeginInvoke((Action)RequestKeyFrame);
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
                 MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? true); D3D11Renderer? renderer = null;
@@ -679,6 +696,7 @@ public sealed partial class ViewerWindow : Window
         catch (Exception e) { attemptError=e; if (smoke is null) ViewerSessionLog.Record("connection-error", e); if(e is not RemoteSessionEndedException)ShowConnectionError(e,lastPipelineFailure?.Stage??attemptStage); LocalizedText.Bind(status,"Text",()=>Strings.Get("Ui.App.Text484") + e.Message + Strings.Get("Ui.App.Text062")); }
         finally
         {
+            sessionToolbar?.SetScreenRefresh(null);
             heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
             restoreFullScreen=fullScreen;
             if(established)retryFeatures=SessionCapabilities.All;

@@ -2,6 +2,7 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
+    "Viewer.RefreshRemoteScreen": "Actualizar pantalla remota",
     "Admission.HostCleanupFailed": "No se completó la limpieza de la entrada remota",
     "Admission.HostCleanupAction": "Comprueba el teclado y el ratón en el equipo local y reinicia la sesión compartida.",
     "Admission.TakeoverTitle": "Tomar el control",
