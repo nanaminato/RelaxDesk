@@ -12,6 +12,7 @@ public static class DirectTcpCandidates
 {
     const string Offer = "direct-tcp-candidates-v1";
     const int Maximum = 8;
+    static readonly TimeSpan RankingWindow = TimeSpan.FromMilliseconds(40);
 
     public static Task Send(Stream control, IPEndPoint listener, bool dualMode, CancellationToken cancellation,
         string? mappedEndpoints = null, IReadOnlyList<IPEndPoint>? discoveredEndpoints = null)
@@ -93,28 +94,7 @@ public static class DirectTcpCandidates
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromMilliseconds(900));
-        var attempts = endpoints.Select(DialPinned).ToList();
-        try
-        {
-            while (attempts.Count != 0)
-            {
-                var completed = await Task.WhenAny(attempts);
-                attempts.Remove(completed);
-                if (await completed is { } verified)
-                {
-                    if (!cancellation.IsCancellationRequested) return verified;
-                    verified.Stream.Dispose();
-                    break;
-                }
-            }
-            cancellation.ThrowIfCancellationRequested();
-            return null;
-        }
-        finally
-        {
-            await deadline.CancelAsync();
-            foreach (var attempt in attempts) (await attempt)?.Stream.Dispose();
-        }
+        return await RankVerified(endpoints.Select(DialPinned).ToList(), deadline, cancellation);
 
         async Task<VerifiedPath?> DialPinned(IPEndPoint endpoint)
         {
@@ -139,6 +119,41 @@ public static class DirectTcpCandidates
                 socket.Dispose();
                 return null;
             }
+        }
+    }
+
+    internal static async Task<VerifiedPath?> RankVerified(List<Task<VerifiedPath?>> pending,
+        CancellationTokenSource deadline, CancellationToken cancellation)
+    {
+        VerifiedPath? best = null;
+        Task? rankingDeadline = null;
+        bool retained = false;
+        try
+        {
+            while (pending.Count != 0)
+            {
+                var next = Task.WhenAny(pending);
+                if (rankingDeadline is not null && await Task.WhenAny(next, rankingDeadline) != next) break;
+                var completed = await next;
+                pending.Remove(completed);
+                if (await completed is not { } verified) continue;
+                rankingDeadline ??= Task.Delay(RankingWindow, deadline.Token);
+                if (best is null || verified.ConnectRtt < best.ConnectRtt)
+                {
+                    best?.Stream.Dispose();
+                    best = verified;
+                }
+                else verified.Stream.Dispose();
+            }
+            cancellation.ThrowIfCancellationRequested();
+            retained = true;
+            return best;
+        }
+        finally
+        {
+            if (!retained) best?.Stream.Dispose();
+            await deadline.CancelAsync();
+            foreach (var attempt in pending) (await attempt)?.Stream.Dispose();
         }
     }
 }

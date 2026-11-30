@@ -100,6 +100,19 @@ static class LoopbackRelayChecks
             !DirectTcpCandidates.PreferTcp(tcpRtt, new(0, 0, 0, 0, 0)) &&
             !DirectTcpCandidates.PreferTcp(tcpRtt, null), "Video path ranking did not account for missing or close RTT measurements");
 
+        using (var rankDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+        using (var slowTransport = new MemoryStream())
+        using (var fastTransport = new MemoryStream())
+        {
+            var slow = new DirectTcpCandidates.VerifiedPath(new SslStream(slowTransport), TimeSpan.FromMilliseconds(40));
+            var fast = new DirectTcpCandidates.VerifiedPath(new SslStream(fastTransport), tcpRtt);
+            var ranked = await DirectTcpCandidates.RankVerified([Task.FromResult<DirectTcpCandidates.VerifiedPath?>(slow),
+                Task.FromResult<DirectTcpCandidates.VerifiedPath?>(fast)], rankDeadline, default);
+            using var selected = ranked?.Stream;
+            Check(ranked == fast && !slowTransport.CanRead && fastTransport.CanRead,
+                "TCP ranking kept the first verified connection instead of the lower-RTT candidate");
+        }
+
         await using var relay = LoopbackTcpRelay.Start(echoPort);
         Check(relay.IsListening && relay.ListenPort is > 0 and <= 65535, "relay did not bind a loopback port");
         Check(!relay.ListenPort.Equals(echoPort), "relay reused the target port");

@@ -84,7 +84,7 @@ Windows 本机使用 `--relay-soak 120` 完成 107 轮，121.3 秒内转发 112,
 
 Windows Host 也会通过系统 UPnP NAT API 查询网关上已有的启用 TCP 映射，只采用指向本机监听地址和端口的条目。查询最多等待 200 毫秒，配置候选优先，二者合计最多四个。应用只读取映射，路由器配置保持原状。网关未返回映射时仍可使用配置及网卡候选。`dotnet run --project src/RelaxDesk.Host -c Release -- --tcp-mapping-contract` 验证筛选，真实路由器兼容性在跨 NAT 矩阵验收。[Windows UPnP 映射接口](https://learn.microsoft.com/en-us/windows/win32/api/natupnp/nn-natupnp-istaticportmapping)
 
-Viewer 并行尝试 TCP/TLS 和 ICE/QUIC，TCP 探测限时 900 毫秒，先完成证书固定校验的连接保留给当前会话。Windows 与使用新版原生库的 Android 取得两条路径的测量值时，对比 TCP 建连耗时与 QUIC 报告的 RTT。TCP 至少快 10 毫秒且低 25% 时使用直连 TCP 视频，其他业务保留 Relay。样本缺失或差距较小时优先 QUIC，视频以 Relay 备用。QUIC 未建立时，已验证的 TCP 连接承载视频，直连失败时使用 Relay。密码与设备证明仍只在原控制连接提交。仅 TCP 模式和仅重连模式保留 Relay。
+Viewer 并行尝试 TCP/TLS 和 ICE/QUIC。TCP 探测限时 900 毫秒。首个候选通过证书固定校验后，最多再等 40 毫秒，从已通过校验的候选中选取建连耗时最低的连接。Windows 与使用新版原生库的 Android 取得两条路径的测量值时，对比 TCP 建连耗时与 QUIC 报告的 RTT。TCP 至少快 10 毫秒且低 25% 时使用直连 TCP 视频，其他业务保留 Relay。样本缺失或差距较小时优先 QUIC，视频以 Relay 备用。QUIC 未建立时，已验证的 TCP 连接承载视频，直连失败时使用 Relay。密码与设备证明仍只在原控制连接提交。仅 TCP 模式和仅重连模式保留 Relay。
 
 在 Windows x64 Host 和 Viewer 上用以下命令构建可选的 `juice.dll`。源码固定在 libjuice v1.7.6，构建目录保留上游许可证。可以把输出加入两个应用各自的可执行文件目录，或在启动进程前设置绝对路径。分发时随 DLL 提供上游许可证与对应源码链接。无 DLL、旧版对端、选择仅 TCP 或 UDP 不通时继续使用 Relay。[libjuice 源码与许可证](https://github.com/paullouisageneau/libjuice/tree/9924b454794e00237192c799b7d07d9c7b00af2e)
 
