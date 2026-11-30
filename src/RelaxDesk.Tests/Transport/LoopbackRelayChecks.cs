@@ -27,6 +27,16 @@ static class LoopbackRelayChecks
         int echoPort = ((IPEndPoint)echo.LocalEndpoint).Port;
         using var echoStop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var echoServer = Echo(echo, echoStop.Token);
+        if (Socket.OSSupportsIPv6)
+        {
+            using var selected = await DirectTcpSessionTransport.RaceFamilies([[IPAddress.IPv6Loopback], [IPAddress.Loopback]],
+                echoPort, echoStop.Token);
+            Check(((IPEndPoint)selected.Client.RemoteEndPoint!).Address.Equals(IPAddress.Loopback),
+                "IPv4 direct candidate was not selected when IPv6 was unavailable");
+        }
+        var resolved = await DirectTcpSessionTransport.Instance.OpenAsync("localhost", echoPort, SessionStreamKind.Control, echoStop.Token);
+        using (resolved.Stream)
+            Check(resolved.DirectPeerAddress?.Equals(IPAddress.Loopback) == true, "Direct transport lost the selected peer address");
 
         await using var relay = LoopbackTcpRelay.Start(echoPort);
         Check(relay.IsListening && relay.ListenPort is > 0 and <= 65535, "relay did not bind a loopback port");

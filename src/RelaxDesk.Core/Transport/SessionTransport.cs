@@ -30,28 +30,89 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
 {
     internal static readonly DirectTcpSessionTransport Instance = new();
     static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
+    static readonly TimeSpan AlternateFamilyDelay = TimeSpan.FromMilliseconds(200);
 
     public async ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
     {
-        var client = new TcpClient { NoDelay = true };
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(ConnectTimeout);
         try
         {
-            await client.ConnectAsync(host, port, deadline.Token);
+            IPAddress[] addresses = IPAddress.TryParse(host, out var literal) ? [literal] :
+                await Dns.GetHostAddressesAsync(host, deadline.Token).ConfigureAwait(false);
+            if (addresses.Length == 0) throw new SocketException((int)SocketError.HostNotFound);
+            var families = addresses.GroupBy(address => address.AddressFamily).Select(group => group.ToArray()).ToArray();
+            var client = families.Length == 1
+                ? await Dial(families[0], port, deadline.Token).ConfigureAwait(false)
+                : await RaceFamilies(families, port, deadline.Token).ConfigureAwait(false);
             var address = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
             if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
             return new(client.GetStream(), address);
         }
         catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
         {
-            client.Dispose();
             throw new IOException("Direct TCP connection timed out", error);
         }
-        catch
+    }
+
+    internal static async Task<TcpClient> RaceFamilies(IPAddress[][] families, int port, CancellationToken cancellation)
+    {
+        using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var primary = Dial(families[0], port, race.Token);
+        var alternate = DialAlternate();
+        var first = await Task.WhenAny(primary, alternate).ConfigureAwait(false);
+        var second = first == primary ? alternate : primary;
+        Task<TcpClient>? retained = null;
+        try
         {
-            client.Dispose();
-            throw;
+            TcpClient client;
+            var selected = first;
+            try { client = await first.ConfigureAwait(false); }
+            catch (SocketException)
+            {
+                selected = second;
+                client = await second.ConfigureAwait(false);
+            }
+            cancellation.ThrowIfCancellationRequested();
+            retained = selected;
+            return client;
         }
+        finally
+        {
+            race.Cancel();
+            if (retained != primary) await DisposeAttempt(primary).ConfigureAwait(false);
+            if (retained != alternate) await DisposeAttempt(alternate).ConfigureAwait(false);
+        }
+
+        async Task<TcpClient> DialAlternate()
+        {
+            await Task.WhenAny(primary, Task.Delay(AlternateFamilyDelay, race.Token)).ConfigureAwait(false);
+            race.Token.ThrowIfCancellationRequested();
+            return await Dial(families[1], port, race.Token).ConfigureAwait(false);
+        }
+
+        static async Task DisposeAttempt(Task<TcpClient> attempt)
+        {
+            try { (await attempt.ConfigureAwait(false)).Dispose(); }
+            catch (Exception error) when (error is SocketException or OperationCanceledException) { }
+        }
+    }
+
+    static async Task<TcpClient> Dial(IPAddress[] addresses, int port, CancellationToken cancellation)
+    {
+        SocketException? lastFailure = null;
+        foreach (var address in addresses)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var client = new TcpClient(address.AddressFamily) { NoDelay = true };
+            try
+            {
+                await client.ConnectAsync(address, port, cancellation).ConfigureAwait(false);
+                return client;
+            }
+            catch (SocketException error) { client.Dispose(); lastFailure = error; }
+            catch { client.Dispose(); throw; }
+        }
+        throw lastFailure ?? new SocketException((int)SocketError.HostUnreachable);
     }
 }
