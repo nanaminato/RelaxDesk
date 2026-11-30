@@ -5,6 +5,7 @@ using System.Runtime.Versioning;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using RelaxDesk.Core;
+using RelaxDesk.Host;
 
 internal static class QuicStreamChecks
 {
@@ -105,24 +106,56 @@ internal static class QuicStreamChecks
             var expires = DateTimeOffset.UtcNow.AddSeconds(15);
             var controlTicket = new SessionTicket(expires);
             var fileTicket = new SessionTicket(expires);
+            var audioTicket = new SessionTicket(expires);
             var claims = new QuicStreamClaims(new Dictionary<SessionStreamKind, SessionTicket>
             {
                 [SessionStreamKind.Control] = controlTicket,
-                [SessionStreamKind.File] = fileTicket
+                [SessionStreamKind.File] = fileTicket,
+                [SessionStreamKind.Audio] = audioTicket
             });
             await Reject(viewer, host, claims, SessionStreamKind.Control, fileTicket);
             var control = await Open(viewer, host, claims, SessionStreamKind.Control, controlTicket);
             await using var viewerControl = control.Viewer;
             await using var hostControl = control.Host;
             await Reject(viewer, host, claims, SessionStreamKind.Control, controlTicket);
+            var router = new AttachmentRouter();
+            var innerTicket = new SessionTicket(expires);
+            using var attachment = router.Register("data-v2", innerTicket);
+            var audio = await Open(viewer, host, claims, SessionStreamKind.Audio, audioTicket);
+            Task<bool> wrongRoute = router.RouteStream(audio.Host, "audio-v2", certificate, ct);
+            await using (var wrongFile = await Authenticate(audio.Viewer))
+            {
+                await Wire.Write(wrongFile, new("data-v2", Text: innerTicket.Value), ct);
+                if (await wrongRoute) throw new IOException("An audio carrier consumed the file slot");
+            }
             var file = await Open(viewer, host, claims, SessionStreamKind.File, fileTicket);
-            await using var viewerFile = file.Viewer;
-            await using var hostFile = file.Host;
+            Task<bool> routing = router.RouteStream(file.Host, "data-v2", certificate, ct);
+            await using var viewerFile = await Authenticate(file.Viewer);
+
+            async Task<SslStream> Authenticate(QuicStream stream)
+            {
+                var tls = new SslStream(stream);
+                try
+                {
+                    await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                    {
+                        TargetHost = "RelaxDesk",
+                        RemoteCertificateValidationCallback = (_, peer, _, _) => peer is not null &&
+                            CryptographicOperations.FixedTimeEquals(peer.GetCertHash(HashAlgorithmName.SHA256), pin)
+                    }, ct);
+                    return tls;
+                }
+                catch { await tls.DisposeAsync(); throw; }
+            }
+            await Wire.Write(viewerFile, new("data-v2", Text: innerTicket.Value), ct);
+            if (!await routing) throw new IOException("Host rejected the authenticated file carrier");
+            var hostFile = (await attachment.Read(ct)).Stream;
             Task upload = Upload();
             if (await Task.WhenAny(upload, Task.Delay(150, ct)) == upload)
                 throw new IOException("QUIC file stream was not backpressured");
             await Ping(viewerControl, hostControl);
-            await hostFile.CopyToAsync(Stream.Null, ct);
+            byte[] chunk = new byte[64 * 1024];
+            for (int i = 0; i < 256; i++) await hostFile.ReadExactlyAsync(chunk, ct);
             await upload;
             await viewer.CloseAsync(1, ct);
             try
@@ -136,7 +169,6 @@ internal static class QuicStreamChecks
             {
                 var payload = new byte[64 * 1024];
                 for (int i = 0; i < 256; i++) await viewerFile.WriteAsync(payload, ct);
-                viewerFile.CompleteWrites();
             }
         }
 

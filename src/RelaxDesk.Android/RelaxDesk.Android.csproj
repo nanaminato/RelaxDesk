@@ -19,10 +19,10 @@
                           Condition="'$(RelaxDeskMobileNativeDir)' != ''" Abi="x86_64" />
     <AndroidAsset Include="$(RelaxDeskMobileNativeDir)/arm64-v8a/notices/*"
                   Condition="'$(RelaxDeskMobileNativeDir)' != '' and '$(RuntimeIdentifier)' == 'android-arm64'"
-                  Link="Assets/ThirdParty/%(Filename)%(Extension)" />
+                  Link="ThirdParty/%(Filename)%(Extension)" />
     <AndroidAsset Include="$(RelaxDeskMobileNativeDir)/x86_64/notices/*"
                   Condition="'$(RelaxDeskMobileNativeDir)' != '' and '$(RuntimeIdentifier)' == 'android-x64'"
-                  Link="Assets/ThirdParty/%(Filename)%(Extension)" />
+                  Link="ThirdParty/%(Filename)%(Extension)" />
   </ItemGroup>
   <Target Name="RequireProbeAsset" BeforeTargets="PrepareForBuild" Condition="!Exists('Assets/probe.rdm2') and '$(SkipProbeAssetCheck)' != 'true'">
     <Error Text="Generate the synthetic probe asset with scripts/generate-android-probe.sh before building, or pass -p:SkipProbeAssetCheck=true for live-only builds." />

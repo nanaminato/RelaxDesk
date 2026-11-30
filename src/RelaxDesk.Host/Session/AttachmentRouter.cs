@@ -1,12 +1,18 @@
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Host;
 
-internal sealed record IncomingConnection(TcpClient Socket, SslStream Stream, Packet First) : IDisposable
+internal sealed record IncomingConnection(TcpClient? Socket, SslStream Stream, Packet First) : IDisposable
 {
-    public void Dispose() { Socket.Dispose(); Stream.Dispose(); }
+    public void Dispose()
+    {
+        try { Socket?.Dispose(); }
+        finally { Stream.Dispose(); }
+    }
 }
 
 // Only the exact channel kind + unguessable ticket from the current session can
@@ -61,5 +67,32 @@ internal sealed class AttachmentRouter
         lock (sync)
             return slots.TryGetValue((connection.First.Kind, ticket), out var slot)
                 && slot.Connection.TrySetResult(connection);
+    }
+
+    internal static bool IsAttachment(Packet packet) =>
+        packet.Data is null && packet.Kind is ("media-v2" or "data-v2" or "clipboard-v2" or "audio-v2" or
+            "clipboard-pull-v1" or ClipboardRecoveryProtocol.BindKind);
+
+    // The caller has already authorized the outer carrier for this session.
+    // Preserve the inner Host TLS and attachment-ticket protocol on that carrier.
+    public async Task<bool> RouteStream(Stream carrier, string expectedKind, X509Certificate2 certificate, CancellationToken cancellation)
+    {
+        var tls = new SslStream(carrier);
+        bool routed = false;
+        try
+        {
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+            }, cancellation);
+            var binding = await Wire.Read(tls, cancellation, 8192);
+            routed = IsAttachment(binding) && binding.Kind == expectedKind && Route(new(null, tls, binding));
+            return routed;
+        }
+        finally
+        {
+            if (!routed) await tls.DisposeAsync();
+        }
     }
 }

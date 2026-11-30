@@ -164,11 +164,10 @@ internal static class VideoHostSession
         else if (hello.Network == NetworkMode.Udp) return;
 
         using var mediaConnection = quicBudget == 0 || hello.Network == NetworkMode.Auto ? await Attach(mediaSlot, 8192, attach.Token) : null;
-        var mediaSocket = mediaConnection?.Socket;
         var media = mediaConnection?.Stream;
         if (mediaConnection is not null)
         {
-            mediaSocket!.SendBufferSize = 64 * 1024;
+            if (mediaConnection.Socket is { } mediaSocket) mediaSocket.SendBufferSize = 64 * 1024;
             var binding = mediaConnection.First;
             if (!VideoSettingsProtocol.Empty(binding) || !DisplayProtocol.Empty(binding) ||
                 binding.Kind != "media-v2" || binding.Network is not null || binding.QuicPort != 0 ||
@@ -183,7 +182,6 @@ internal static class VideoHostSession
             ? new TcpTlsVideoChannel(media, displayVersion != 0, video is not null) : null;
         HostSessionLog.Write($"media_transport={videoChannel.TransportName}");
         using var dataConnection = dataTicket is null ? null : await Attach(dataSlot, 8192, attach.Token);
-        var dataSocket = dataConnection?.Socket;
         var data = dataConnection?.Stream;
         if (dataConnection is not null)
         {
@@ -194,7 +192,6 @@ internal static class VideoHostSession
             await Wire.Write(data!, new("data-approved-v2"), attach.Token);
         }
         using var clipboardConnection = clipboardTicket is null ? null : await Attach(clipboardSlot, 8192, attach.Token);
-        var clipboardSocket = clipboardConnection?.Socket;
         var clipboardData = clipboardConnection?.Stream;
         if (clipboardConnection is not null)
         {
@@ -233,7 +230,6 @@ internal static class VideoHostSession
             catch { audioConnection?.Dispose(); throw; }
         }
         using var ownedAudio = audioConnection;
-        var audioSocket = audioConnection?.Socket;
         var audioData = audioConnection?.Stream;
         if (attachments is null) listener.Stop();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -867,7 +863,8 @@ internal static class VideoHostSession
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
-        session.Cancel(); controlSocket.Close(); mediaSocket?.Close(); dataSocket?.Close(); clipboardSocket?.Close();audioSocket?.Close();richClipboard?.Stop(); pointerQueue?.Complete(); queue.Complete();
+        session.Cancel(); controlSocket.Close(); mediaConnection?.Dispose(); dataConnection?.Dispose();
+        clipboardConnection?.Dispose(); audioConnection?.Dispose(); richClipboard?.Stop(); pointerQueue?.Complete(); queue.Complete();
         try
         {
             if (desktopEnd is not null && failure?.Error is not WindowsSessionUnavailableException)

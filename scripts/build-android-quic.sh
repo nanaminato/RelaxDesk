@@ -22,7 +22,7 @@ checkout() {
 }
 checkout "$msquic" v2.5.13 30622042eb5f81371a07c545f2240ef0ed309172 https://github.com/microsoft/msquic.git
 checkout "$juice" v1.7.6 9924b454794e00237192c799b7d07d9c7b00af2e https://github.com/paullouisageneau/libjuice.git
-git -C "$msquic" submodule update --init --recursive submodules/quictls
+git -C "$msquic" submodule update --init submodules/quictls
 
 options=(-G Ninja "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" -DANDROID_PLATFORM=android-29
     -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384)
