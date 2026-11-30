@@ -24,7 +24,8 @@ def run(*args: str, timeout: int = 30) -> str:
 
 
 def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None,
-          api: int = 37, quic_host: str | None = None, switch_network: bool = False) -> None:
+          api: int = 37, quic_host: str | None = None, switch_network: bool = False,
+          require_quic_rtt: bool = False) -> None:
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -191,6 +192,10 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 wait_log(lambda log: "transport=UDP, control_transport=QUIC" in log and
                          "first_frame_presented transport=UDP" in log, "QUIC session and first frame")
                 print("PASS emulator App negotiated QUIC video and control and presented the first frame", flush=True)
+                if require_quic_rtt:
+                    pattern = r"first_frame_presented transport=UDP quic_rtt_us=([1-9][0-9]*)"
+                    logs = wait_log(lambda log: re.search(pattern, log) is not None, "nonzero native QUIC RTT")
+                    print(f"PASS emulator App reported native QUIC RTT {re.search(pattern, logs).group(1)} us", flush=True)
                 if switch_network:
                     before = default_network()
                     if before is None or 'Wifi is connected' not in device("shell", "cmd", "wifi", "status"):
@@ -355,7 +360,9 @@ if __name__ == "__main__":
     parser.add_argument("--fixture", nargs=2, metavar=("TEST_DLL", "SYNTHETIC_RDM2"))
     parser.add_argument("--quic-host", metavar="HOST_DLL")
     parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
+    parser.add_argument("--require-quic-rtt", action="store_true", help="Require a nonzero RTT from the packaged native QUIC library")
     args = parser.parse_args()
-    if args.switch_network and not args.quic_host:
-        parser.error("--switch-network requires --quic-host")
-    smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network)
+    if (args.switch_network or args.require_quic_rtt) and not args.quic_host:
+        parser.error("--switch-network and --require-quic-rtt require --quic-host")
+    smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network,
+          args.require_quic_rtt)

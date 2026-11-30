@@ -245,7 +245,10 @@ internal sealed class RemoteDesktopSession : IDisposable
                 if (Interlocked.Exchange(ref presented, 1) == 0)
                 {
                     if (DiagnosticLogPreference.Enabled)
-                        global::Android.Util.Log.Info("RelaxDesk", $"first_frame_presented transport={client.Video.TransportName}");
+                    {
+                        uint quicRtt = client.ReadVideoNetworkStatistics()?.Quic?.RttMicroseconds ?? 0;
+                        global::Android.Util.Log.Info("RelaxDesk", $"first_frame_presented transport={client.Video.TransportName} quic_rtt_us={quicRtt}");
+                    }
                     FirstFramePresented?.Invoke();
                 }
             });

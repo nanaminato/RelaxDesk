@@ -121,8 +121,10 @@ dotnet build src/RelaxDesk.Android -p:RuntimeIdentifier=android-arm64 -p:SkipPro
 
 在 Android API 36 x86_64 模拟器上，使用包含 x86_64 原生库的 APK 和包含 Windows 原生库的 Host Release 构建执行。脚本先确认 QUIC 视频和控制已建立并出画，再关闭模拟器 Wi-Fi，观察系统选中另一个默认网络，恢复 Wi-Fi 并验证同设备以仅重连模式恢复出画。设备 ID 的 TCP Relay 回退由下述 Windows 闭环验证。
 
+使用重编的 x86_64 原生库复测直连入口，首次 Surface 提交时报告 QUIC RTT 1939 微秒。切换默认网络并恢复 Wi-Fi 后，以原设备证明仅重连，重新使用 QUIC 视频和控制，两次首次 Surface 提交相隔约 10.9 秒。该间隔包含切网、恢复 Wi-Fi 和脚本驱动的本地信任决定。
+
 ```powershell
-python scripts/test-android-emulator.py <x64-APK> --api 36 --serial <模拟器序列号> --adb <adb.exe> --aapt <aapt.exe> --quic-host <RelaxDesk.Host.dll> --switch-network
+python scripts/test-android-emulator.py <x64-APK> --api 36 --serial <模拟器序列号> --adb <adb.exe> --aapt <aapt.exe> --quic-host <RelaxDesk.Host.dll> --switch-network --require-quic-rtt
 ```
 
 `dotnet run --project src/RelaxDesk.Tests -c Release -- --quic-streams` 用真实证书固定 QUIC 连接测试控制流、Host 附件路由上的内层 TLS 文件流和连接重建。测试对 16 MiB 文件流施加背压，并核对不同类型的外层 QUIC 流不能消耗文件附件票据。上节 `--relay-host` 还验证实际 Relay 文件上传期间的 pong 和出口中断后的 reconnect-only TCP 会话。
