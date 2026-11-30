@@ -15,6 +15,29 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
 
 internal static class DeviceRelayChecks
 {
+    sealed class DownloadSink(byte[] expected) : IIncomingTransferFile
+    {
+        readonly MemoryStream received = new(expected.Length);
+        public Task Write(long offset, byte[] data, CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (offset != received.Length) throw new InvalidDataException("Download offset mismatch");
+            received.Write(data);
+            return Task.CompletedTask;
+        }
+
+        public Task Commit(string expectedHash, CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var bytes = received.GetBuffer().AsSpan(0, checked((int)received.Length));
+            if (!bytes.SequenceEqual(expected) || Convert.ToHexString(SHA256.HashData(bytes)) != expectedHash)
+                throw new InvalidDataException("QUIC download payload or hash changed");
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => received.DisposeAsync();
+    }
+
     public static async Task RunContainer(string origin, string certificate, string hostPath)
     {
         using var cert = X509CertificateLoader.LoadCertificateFromFile(certificate);
@@ -297,6 +320,26 @@ internal static class DeviceRelayChecks
                 Console.WriteLine(viewer.FileUsesQuic
                     ? "PASS production QUIC file upload with concurrent " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control pong and video"
                     : "PASS Relay control pong within one second during a paced file upload");
+                if (viewer.ControlUsesQuic)
+                {
+                    var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var download = files.Download("uploaded.bin",
+                        length => length == payload.Length ? new DownloadSink(payload) : throw new IOException("Unexpected download size"),
+                        ct, progress: sample => { if (sample.Completed > 0) downloading.TrySetResult(); });
+                    if (await Task.WhenAny(downloading.Task, download).WaitAsync(ct) == download)
+                    {
+                        await download;
+                        throw new IOException("Download completed before the concurrent control check");
+                    }
+                    using var downloadDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    downloadDeadline.CancelAfter(TimeSpan.FromSeconds(1));
+                    await Wire.Write(viewer.Control, new Packet("ping-v2", 5), downloadDeadline.Token);
+                    while (await Wire.Read(viewer.Control, downloadDeadline.Token) is not { Kind: "pong-v2", Sequence: 5 }) { }
+                    if ((await viewer.Video.Read(downloadDeadline.Token)).Data.Length == 0 || download.IsCompleted)
+                        throw new IOException("QUIC control and video were not checked during the download");
+                    await download;
+                    Console.WriteLine("PASS production QUIC download with concurrent QUIC control pong and video");
+                }
             }
             if (viewer.ControlUsesQuic)
             {
@@ -305,13 +348,13 @@ internal static class DeviceRelayChecks
                 await Wire.Write(viewer.Media!, new Packet("media-fallback-v2"), fallback.Token);
                 do { await viewer.Video.Read(fallback.Token); }
                 while (viewer.Video.TransportName == "UDP");
-                await Wire.Write(viewer.Control, new Packet("ping-v2", 5), fallback.Token);
-                while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 5 }) { }
+                await Wire.Write(viewer.Control, new Packet("ping-v2", 6), fallback.Token);
+                while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 6 }) { }
                 Console.WriteLine("PASS video-only TCP fallback keeps the healthy QUIC control stream responsive");
-                await Wire.Write(viewer.Control, InputProtocol.Encode(new("key", VirtualKey: 65, ScanCode: 30), 6, frame.DisplayGeneration), fallback.Token);
-                await Wire.Write(viewer.Control, InputProtocol.Encode(new("button", Button: 1), 7, frame.DisplayGeneration), fallback.Token);
-                await Wire.Write(viewer.Control, new Packet("ping-v2", 8), fallback.Token);
-                while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 8 }) { }
+                await Wire.Write(viewer.Control, InputProtocol.Encode(new("key", VirtualKey: 65, ScanCode: 30), 7, frame.DisplayGeneration), fallback.Token);
+                await Wire.Write(viewer.Control, InputProtocol.Encode(new("button", Button: 1), 8, frame.DisplayGeneration), fallback.Token);
+                await Wire.Write(viewer.Control, new Packet("ping-v2", 9), fallback.Token);
+                while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 9 }) { }
             }
             await using var resume = new TransferResumeState();
             byte[]? interruptedPayload = viewer.ControlUsesQuic ? RandomNumberGenerator.GetBytes(6 * 1024 * 1024) : null;
