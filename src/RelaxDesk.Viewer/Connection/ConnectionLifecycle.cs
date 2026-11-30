@@ -31,7 +31,8 @@ public sealed partial class ViewerWindow
             _ => status.Text
         });
     }
-    async Task ConnectVideo(bool fullControl = false)
+    async Task ConnectVideo(bool fullControl = false,
+        Func<ConnectionTarget, string?, CancellationToken, Action, Task<AttemptResult>>? attemptForVerification = null)
     {
         if (connectionRun is not null) return;
         ClearConnectionError();
@@ -67,7 +68,7 @@ public sealed partial class ViewerWindow
         {
             while (true)
             {
-                var result = await ConnectVideoAttempt(target, approvedPin,
+                var result = await (attemptForVerification ?? ConnectVideoAttempt)(target, approvedPin,
                     retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
                     {
                         recoveryBudget.CancelAfter(Timeout.InfiniteTimeSpan);
