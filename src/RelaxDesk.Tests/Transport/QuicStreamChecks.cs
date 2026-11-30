@@ -33,8 +33,44 @@ internal static class QuicStreamChecks
             ended.Retry || ended.ForceTcp || unapproved != default)
             throw new IOException("Client transport recovery did not preserve TCP fallback, admission or explicit Host termination");
         Console.WriteLine("PASS simulated default-network change requests bounded recovery only after approval");
+        await CheckRelayRecoveryErrors();
         if (OperatingSystem.IsWindows() && QuicListener.IsSupported)
             await ProbeStreams();
+    }
+
+    sealed class RelayErrorHandler(Func<HttpResponseMessage> response) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(response());
+        }
+    }
+
+    static async Task CheckRelayRecoveryErrors()
+    {
+        var route = new DeviceRelayTarget(new(new Uri("https://localhost"), Guid.NewGuid()), "123456789", new string('A', 64));
+        async Task Check(Func<HttpResponseMessage> response, bool retry)
+        {
+            using var transport = new DeviceRelayTransport(route, new RelayErrorHandler(response), sockets: null);
+            try
+            {
+                await transport.OpenAsync(route.DeviceId, 48200, SessionStreamKind.Control, CancellationToken.None);
+                throw new InvalidOperationException("Relay error unexpectedly opened a stream");
+            }
+            catch (Exception error) when (error is IOException or AuthenticationException)
+            {
+                var recovery = ConnectionRecovery.EvaluateTransportFailure(error, true, false, true, usesRelay: true);
+                if (recovery.Retry != retry || (error is AuthenticationException) == retry)
+                    throw new IOException("Relay error was classified incorrectly for recovery", error);
+            }
+        }
+        await Check(() => new HttpResponseMessage(HttpStatusCode.NotFound), true);
+        await Check(() => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable), true);
+        await Check(() => new HttpResponseMessage(HttpStatusCode.Unauthorized), false);
+        await Check(() => new HttpResponseMessage(HttpStatusCode.Forbidden), false);
+        await Check(() => throw new HttpRequestException(HttpRequestError.SecureConnectionError), false);
+        Console.WriteLine("PASS Relay recovery retries network unavailability and stops on authentication failure");
     }
 
     [SupportedOSPlatform("windows")]

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using System.Security.Authentication;
 
 namespace RelaxDesk.Core;
 
@@ -51,6 +52,9 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
                 session, deadline.Token, kind, sockets, viewerKey, Interlocked.Increment(ref sequence)).ConfigureAwait(false);
             return new(new RelaySocketStream(socket));
         }
+        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError ||
+            error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        { throw new AuthenticationException("Device relay authentication failed", error); }
         catch (Exception error) when (error is HttpRequestException or WebSocketException)
         { throw new IOException("Device relay connection failed", error); }
         catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
