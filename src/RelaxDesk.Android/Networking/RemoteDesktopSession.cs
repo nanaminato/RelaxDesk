@@ -398,7 +398,9 @@ internal sealed class RemoteDesktopSession : IDisposable
         long rxCount = 0;
         while (!ct.IsCancellationRequested)
         {
+            long readStarted = Stopwatch.GetTimestamp();
             var frame = await client.Video.Read(ct).ConfigureAwait(false);
+            diagnostics.Add("video_read_wait", Stopwatch.GetElapsedTime(readStarted).TotalMilliseconds);
             if (revision != client.VideoTransportRevision)
             {
                 revision = client.VideoTransportRevision;
