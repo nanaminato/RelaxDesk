@@ -62,6 +62,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 
 `Relay__PairTimeoutSeconds` 默认 12 秒，可设为 1–12 秒。Host 未在期限内连接对应通道时，Relay 关闭等待连接，票据随即失效，并释放待配对名额。回环测试验证超时后新会话可复用名额。
 
+同一回环检查将会话容量设为 3，验证多个已配对会话同时转发、拒绝超额申请、拒绝用另一 Viewer 的身份绑定通道，以及断开一个会话后新会话接续转发。服务停止后，活跃隧道计数归零。长时负载下的资源变化另行验收。
+
 更新 HTTPS 证书时，先准备好匹配原域名且受客户端信任的新 PFX，再停止容器、替换挂载目录中的 PFX 并启动容器。PFX 密码变化时用新的环境变量重建容器，继续挂载原 SQLite 数据卷。启动后检查 `/healthz` 和 `/v1/directory`，确认服务器 UUID 保持一致，再检查 Host 重新上线。重启会断开当前中转会话，客户端和 Host 需重新获取票据。自动化覆盖重启后原有设备 ID、撤销记录、旧票据失效，以及替换证书后的 TLS 信任检查。
 
 ### 阶段 D Windows UDP 视频

@@ -136,6 +136,7 @@ internal static class DeviceRelayChecks
             throw new IOException("Control traffic stalled while an independent file channel was open");
         if (verifyQuota)
         {
+            await VerifyConcurrentGroups();
             byte[] block = new byte[DeviceRelayProtocol.BufferSize];
             for (int i = 0; i < 8; i++)
             {
@@ -235,6 +236,71 @@ internal static class DeviceRelayChecks
             var frame = await signal.ReceiveAsync(buffer.AsMemory(), ct);
             if (frame.MessageType != WebSocketMessageType.Text || !frame.EndOfMessage) throw new IOException("Missing relay offer");
             return JsonSerializer.Deserialize<DeviceRelayOffer>(buffer.AsSpan(0, frame.Count))!;
+        }
+
+        async Task VerifyConcurrentGroups()
+        {
+            using var firstKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var secondKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            string firstGroup = await CreateGroup(wire, settings, deviceId, DeviceIdentity.Export(firstKey), ct);
+            string secondGroup = await CreateGroup(wire, settings, deviceId, DeviceIdentity.Export(secondKey), ct);
+            using var firstViewer = await Open(DeviceRelayProtocol.ViewerPath, firstGroup, SessionStreamKind.Control, firstKey);
+            var firstOffer = await ReceiveOffer();
+            using var firstHost = await Open(DeviceRelayProtocol.HostStreamPath, firstOffer.Ticket, firstOffer.Kind);
+            using var secondViewer = await Open(DeviceRelayProtocol.ViewerPath, secondGroup, SessionStreamKind.Control, secondKey);
+            var secondOffer = await ReceiveOffer();
+            using var secondHost = await Open(DeviceRelayProtocol.HostStreamPath, secondOffer.Ticket, secondOffer.Kind);
+
+            await Reject(DeviceRelayProtocol.ViewerPath, secondGroup, SessionStreamKind.Audio, firstKey);
+            using (var full = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
+                new DeviceRelayRequest(settings.ServerId, deviceId, viewerKey), ct))
+            {
+                if (full.StatusCode != HttpStatusCode.NotFound) throw new IOException("Relay accepted a group beyond its configured capacity");
+            }
+
+            await Task.WhenAll(Exchange(firstViewer, firstHost), Exchange(secondHost, secondViewer));
+            await firstViewer.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, ct);
+
+            using var recovery = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            recovery.CancelAfter(TimeSpan.FromSeconds(5));
+            string replacementGroup;
+            while (true)
+            {
+                using var retry = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
+                    new DeviceRelayRequest(settings.ServerId, deviceId, viewerKey), recovery.Token);
+                if (retry.IsSuccessStatusCode)
+                {
+                    replacementGroup = (await retry.Content.ReadFromJsonAsync<DeviceRelaySession>(recovery.Token))!.Token;
+                    break;
+                }
+                if (retry.StatusCode != HttpStatusCode.NotFound) retry.EnsureSuccessStatusCode();
+                await Task.Delay(50, recovery.Token);
+            }
+
+            using var replacementViewer = await Open(DeviceRelayProtocol.ViewerPath, replacementGroup, SessionStreamKind.Control);
+            var replacementOffer = await ReceiveOffer();
+            using var replacementHost = await Open(DeviceRelayProtocol.HostStreamPath, replacementOffer.Ticket, replacementOffer.Kind);
+            await Task.WhenAll(Exchange(secondViewer, secondHost), Exchange(replacementViewer, replacementHost));
+            Console.WriteLine("PASS concurrent HTTPS/WSS Relay groups preserve payloads and recover capacity after one disconnects");
+
+            async Task Exchange(ClientWebSocket sender, ClientWebSocket receiver)
+            {
+                byte[] sent = RandomNumberGenerator.GetBytes(8192);
+                byte[] received = new byte[sent.Length];
+                for (int sample = 0; sample < 4; sample++)
+                {
+                    await sender.SendAsync(sent.AsMemory(), WebSocketMessageType.Binary, true, ct);
+                    int offset = 0;
+                    while (offset < received.Length)
+                    {
+                        var frame = await receiver.ReceiveAsync(received.AsMemory(offset), ct);
+                        if (frame.MessageType != WebSocketMessageType.Binary || frame.Count == 0)
+                            throw new IOException("Relay ended a concurrent group during transfer");
+                        offset += frame.Count;
+                    }
+                    if (!sent.AsSpan().SequenceEqual(received)) throw new IOException("Relay changed concurrent group payloads");
+                }
+            }
         }
     }
 

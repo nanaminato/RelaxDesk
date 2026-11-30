@@ -100,6 +100,7 @@ internal static class DeviceDirectoryChecks
              channelQuota.ToString(System.Globalization.CultureInfo.InvariantCulture),
              "--Relay:PairTimeoutSeconds", channelQuota == 131072 ? "1" : "12",
              "--Relay:IdleSeconds", channelQuota == 131072 ? "30" : "3600",
+             "--Relay:MaxSessions", channelQuota == 131072 ? "3" : "128",
              "--Relay:MaxPendingChannels", channelQuota == 131072 ? "1" : "256"], time);
 
         SocketsHttpHandler HandlerFor(X509Certificate2 trusted) => new()
@@ -262,14 +263,19 @@ internal static class DeviceDirectoryChecks
         Console.WriteLine($"PASS {checks} device directory contracts over HTTPS and SQLite");
 
         var outcomes = new ConcurrentDictionary<string, long>();
+        long activeTunnels = 0;
+        var activeSamples = new ConcurrentQueue<long>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, observer) =>
         {
-            if (instrument.Name == "relaxdesk.relay.channel_events") observer.EnableMeasurementEvents(instrument);
+            if (instrument.Name is "relaxdesk.relay.channel_events" or "relaxdesk.relay.active_tunnels")
+                observer.EnableMeasurementEvents(instrument);
         };
-        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+        listener.SetMeasurementEventCallback<long>((instrument, count, tags, _) =>
         {
-            if (tags.Length == 1 && tags[0] is { Key: "outcome", Value: string outcome })
+            if (instrument.Name == "relaxdesk.relay.active_tunnels")
+                activeSamples.Enqueue(Interlocked.Add(ref activeTunnels, count));
+            else if (tags.Length == 1 && tags[0] is { Key: "outcome", Value: string outcome })
                 outcomes.AddOrUpdate(outcome, count, (_, before) => before + count);
         });
         listener.Start();
@@ -284,6 +290,8 @@ internal static class DeviceDirectoryChecks
             hostPath is null && (outcomes.GetValueOrDefault("quota") != 1 || outcomes.GetValueOrDefault("pair_timeout") != 1 ||
                 outcomes.GetValueOrDefault("idle_timeout") != 1))
             throw new IOException("Relay did not publish expected bounded channel outcomes");
+        if (Interlocked.Read(ref activeTunnels) != 0 || !activeSamples.Any(count => count >= (hostPath is null ? 3 : 2)))
+            throw new IOException("Relay active tunnel metric missed concurrent tunnels or did not drain after shutdown");
         Console.WriteLine(hostPath is null
             ? "PASS Relay channel outcome metrics for pairing, rejection, quota, pairing timeout and idle timeout"
             : "PASS Relay channel outcome metrics for pairing and rejection");
