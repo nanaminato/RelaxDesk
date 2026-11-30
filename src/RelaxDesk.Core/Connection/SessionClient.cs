@@ -194,6 +194,8 @@ public sealed class SessionClient : IDisposable
     public int RequestedDisplayVersion {get;init;}=DisplayProtocol.TopologyVersion;
     public int DisplayVersion {get;private set;}
     public int RequestedVideoVersion{get;init;}=VideoSettingsProtocol.Version;
+    public bool RequestVideoScaling { get; init; }
+    public bool SupportsVideoScaling { get; private set; }
     public int VideoVersion{get;private set;}
     public VideoSettings? VideoSettings{get;private set;}
     public DisplaySessionInfo? DisplayState {get;private set;}
@@ -320,7 +322,8 @@ public sealed class SessionClient : IDisposable
                 Data: secret, Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token), ReconnectOnly: reconnectOnly,
                 Capabilities: H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
-                DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, Network:requestedNetwork, IceVideo:requestIce ? true : null,
+                DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoScaling:RequestVideoScaling ? true : null,
+                Network:requestedNetwork, IceVideo:requestIce ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
@@ -433,6 +436,11 @@ public sealed class SessionClient : IDisposable
         Capabilities = approval.Capabilities;
         Features = SessionCapabilities.ValidateGrant(requestedFeatures, approval.Features);
         if(!VideoSettingsProtocol.Supported(approval.VideoVersion)||approval.VideoVersion!=0&&approval.VideoVersion!=RequestedVideoVersion||approval.VideoVersion==0&&approval.VideoSettings is not null||approval.VideoVersion!=0&&approval.VideoSettings is null)throw new AuthenticationException("Unrequested or invalid video configuration negotiation");
+        if (approval.VideoScaling is not null && (approval.VideoScaling != true || !RequestVideoScaling ||
+            lockedConsole || approval.VideoVersion != VideoSettingsProtocol.Version || approval.DisplayVersion != DisplayProtocol.TopologyVersion) ||
+            approval.VideoSettings?.MaximumHeight is not null && approval.VideoScaling != true)
+            throw new AuthenticationException("Unrequested or invalid video scaling capability");
+        SupportsVideoScaling = approval.VideoScaling == true;
         VideoVersion=approval.VideoVersion;VideoSettings=approval.VideoSettings is{} settings?VideoSettingsProtocol.Validate(settings):null;
         if(VideoSettings is not null&&VideoSettings.Generation!=1)throw new AuthenticationException("Invalid initial video generation");
         if(approval.FileResume&&(!requestResume||!Features.Contains(SessionCapabilities.FileTransfer)||approval.FileScope is not {Length:32}||!Guid.TryParseExact(approval.FileScope,"N",out _))||!approval.FileResume&&approval.FileScope is not null)throw new AuthenticationException("Unrequested/invalid file resume scope");

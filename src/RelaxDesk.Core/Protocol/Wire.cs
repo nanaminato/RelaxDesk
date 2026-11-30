@@ -17,6 +17,7 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? QuicFile=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? QuicAttachments=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? QuicControl=null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? VideoScaling=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SessionEndReason? EndReason=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? VideoFallbackReason=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReconnectOnly=false,
@@ -100,13 +101,15 @@ public sealed class AccessGate
     int inputVersion;
     int displayVersion;
     int videoVersion;
-    public void Approve(IEnumerable<string>? grantedFeatures = null,int inputVersion=0,int displayVersion=0,int videoVersion=0, bool allowInput=true)
+    bool videoScaling;
+    public void Approve(IEnumerable<string>? grantedFeatures = null,int inputVersion=0,int displayVersion=0,int videoVersion=0, bool allowInput=true, bool videoScaling=false)
     {
         if(inputVersion is not (0 or InputProtocol.Version))throw new InvalidDataException("Unsupported input version");
         if(!DisplayProtocol.Supported(displayVersion)||displayVersion!=0&&inputVersion!=InputProtocol.Version)throw new InvalidDataException("Unsupported display version");
-        if(!VideoSettingsProtocol.Supported(videoVersion))throw new InvalidDataException("Unsupported video version");
+        if(!VideoSettingsProtocol.Supported(videoVersion)||videoScaling&&(videoVersion!=VideoSettingsProtocol.Version||displayVersion!=DisplayProtocol.TopologyVersion))
+            throw new InvalidDataException("Unsupported video version or scaling profile");
         var grants = SessionCapabilities.Validate(grantedFeatures?.ToArray());
-        lock (sync) { approved = true;inputAllowed=allowInput;inputRevoked=false;this.inputVersion=inputVersion;this.displayVersion=displayVersion;this.videoVersion=videoVersion; sequence = 0; features.Clear(); foreach (string feature in grants) { features.Add(feature); } }
+        lock (sync) { approved = true;inputAllowed=allowInput;inputRevoked=false;this.inputVersion=inputVersion;this.displayVersion=displayVersion;this.videoVersion=videoVersion;this.videoScaling=videoScaling; sequence = 0; features.Clear(); foreach (string feature in grants) { features.Add(feature); } }
     }
     public void Revoke() { lock (sync) { approved = false;inputAllowed=false;inputVersion=0; features.Clear(); } }
     public void RevokeFeature(string feature) { lock (sync) features.Remove(feature); }
@@ -136,7 +139,7 @@ public sealed class AccessGate
             if (!PointerProtocol.Empty(p) || p.ClipboardPull is not null || p.ClipboardRecovery is not null || p.VideoQueue is not null || p.QueryVideoQueue is not null &&
                 p != new Packet("ping-v2", p.Sequence, QueryVideoQueue: true)) return false;
             if(p.PointerBrotli is not null||p.Network is not null||p.QuicPort!=0||p.QuicTicket is not null||p.QuicSend is not null||p.DeviceKey is not null)return false;
-            if(p.Kind=="video-settings-v2"){if(!approved||videoVersion!=VideoSettingsProtocol.Version||p.Sequence<=sequence||!VideoSettingsProtocol.ValidCommand(p))return false;sequence=p.Sequence;return true;}
+            if(p.Kind=="video-settings-v2"){if(!approved||videoVersion!=VideoSettingsProtocol.Version||p.Sequence<=sequence||!VideoSettingsProtocol.ValidCommand(p, videoScaling))return false;sequence=p.Sequence;return true;}
             if(!VideoSettingsProtocol.Empty(p))return false;
             if (p.Kind is "input" or "input-v2") return Accept(p);
             if(p.Kind is "display-select-v2" or "display-ready-v2" or "display-configured-v2")

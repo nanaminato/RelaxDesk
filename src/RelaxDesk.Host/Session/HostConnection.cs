@@ -104,6 +104,9 @@ internal static class HostConnection
             throw new AuthenticationException("Invalid QUIC file capability");
         if (hello.QuicControl is not null && (hello.QuicControl != true || hello.Network != NetworkMode.Auto))
             throw new AuthenticationException("Invalid QUIC control capability");
+        if (hello.VideoScaling is not null && (hello.VideoScaling != true ||
+            hello.VideoVersion != VideoSettingsProtocol.Version || hello.DisplayVersion != DisplayProtocol.TopologyVersion))
+            throw new AuthenticationException("Invalid video scaling capability");
         if (hello.QuicAttachments is not null && (hello.QuicAttachments != true || hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)))
             throw new AuthenticationException("Invalid QUIC attachment capability");
         if (hello.ClipboardPull is not null && (hello.ClipboardPull != "v1" || !requestedFeatures.Contains(SessionCapabilities.ClipboardFiles)))

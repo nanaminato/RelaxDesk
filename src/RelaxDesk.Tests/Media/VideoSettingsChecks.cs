@@ -14,6 +14,14 @@ internal static class VideoSettingsChecks
         Reject(()=>VideoSettingsProtocol.Validate(initial with { MaximumHeight = 900 }));
         var scaled = new Packet("video-settings-v2", 1, VideoVersion: 1, VideoSettings: initial with { MaximumHeight = 1080 });
         Check(!VideoSettingsProtocol.ValidCommand(scaled) && VideoSettingsProtocol.ValidCommand(scaled, allowScaling: true));
+        var scalingGate = new AccessGate();
+        scalingGate.Approve(inputVersion: InputProtocol.Version, displayVersion: DisplayProtocol.TopologyVersion,
+            videoVersion: VideoSettingsProtocol.Version);
+        Check(!scalingGate.AcceptControl(scaled));
+        scalingGate.Approve(inputVersion: InputProtocol.Version, displayVersion: DisplayProtocol.TopologyVersion,
+            videoVersion: VideoSettingsProtocol.Version, videoScaling: true);
+        Check(scalingGate.AcceptControl(scaled));
+        Reject(() => scalingGate.Approve(videoVersion: VideoSettingsProtocol.Version, videoScaling: true));
         foreach(int fps in new[]{0,4,145,int.MaxValue})Reject(()=>VideoSettingsProtocol.Validate(initial with{FramesPerSecond=fps}));
         foreach(int bitrate in new[]{0,99999,100000001,int.MaxValue})Reject(()=>VideoSettingsProtocol.Validate(initial with{Bitrate=bitrate}));
         foreach(int gen in new[]{0,-1,1000001})Reject(()=>VideoSettingsProtocol.Validate(initial with{Generation=gen}));
