@@ -69,6 +69,8 @@
     "Viewer.FileRateDefault": "20 MiB/s (Par défaut)",
     "Viewer.FileRateUnlimited": "Illimité",
     "Viewer.FrameRateLimit": "Fréquence",
+    "Viewer.StatisticsShareCopy": "Copier le rapport anonymisé",
+    "Viewer.StatisticsShareCopied": "Rapport anonymisé copié",
     "Viewer.VideoBitrate": "Débit vidéo",
     "Viewer.AutomaticQuality": "Ajuster automatiquement la qualité",
     "Viewer.AutomaticQualityTip": "Ajuste la fréquence et le débit dans les limites ci-dessus.",

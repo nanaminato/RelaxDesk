@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -28,6 +29,8 @@ public sealed partial class ViewerWindow
     static extern bool IsWindowEnabled(nint window);
     public static void VerifyStatistics(Application app,string hostApplication,string fixtures,bool udp=false,bool oversized=false,bool hostWithoutUdp=false,bool viewerWithoutUdp=false)
     {
+        // This verification asserts Chinese UI labels regardless of the Windows locale.
+        LocalizationManager.Current.SetLanguage("zh-CN", persist: false);
         if (SessionStatisticsWindow.FallbackDescription(null) != "" ||
             SessionStatisticsWindow.FallbackDescription("udp-attach-failed") == SessionStatisticsWindow.FallbackDescription("future-reason"))
             throw new IOException("Unknown fallback cause was presented as a UDP attachment failure");
@@ -89,6 +92,13 @@ public sealed partial class ViewerWindow
                     throw new IOException("Connection information did not open as an owned modal dialog");
                 foreach (string label in new[] { "采样时间（UTC）", "活动 ID", "本地系统", "可用带宽：未测量", "地址：127.0.0.1:", "共享物理桌面", "网关：直连" })
                     if (!panel.DisplayText.Contains(label)) throw new IOException($"Connection details missing: {label}");
+                string? copied = null;
+                panel.WriteToClipboard = report => copied = report;
+                panel.ShareReportButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!panel.ShareReportButton.IsEnabled ||
+                    copied is not { } shared || !shared.Contains("媒体传输") || !shared.Contains("控制往返") ||
+                    new[] { "127.0.0.1", "地址：", "登录方式：", "活动 ID", "本地系统", "采样时间", "连接建立" }.Any(privateField => shared.Contains(privateField)))
+                    throw new IOException("The redacted report must retain metrics without connection identifiers");
                 panel.DetailsExpanded = false;
                 if (!panel.IsVisible) throw new IOException("Collapsing details closed the connection dialog");
                 panel.DetailsExpanded = true;

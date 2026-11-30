@@ -69,6 +69,8 @@
     "Viewer.FileRateDefault": "20 MiB/s（既定）",
     "Viewer.FileRateUnlimited": "制限なし",
     "Viewer.FrameRateLimit": "フレーム上限",
+    "Viewer.StatisticsShareCopy": "匿名化したレポートをコピー",
+    "Viewer.StatisticsShareCopied": "匿名化したレポートをコピーしました",
     "Viewer.VideoBitrate": "ビットレート",
     "Viewer.AutomaticQuality": "接続品質を自動調整",
     "Viewer.AutomaticQualityTip": "上記の上限内でフレームレートとビットレートを調整します。",

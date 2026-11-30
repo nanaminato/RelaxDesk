@@ -69,6 +69,8 @@
     "Viewer.FileRateDefault": "20 MiB/s (Default)",
     "Viewer.FileRateUnlimited": "Unlimited",
     "Viewer.FrameRateLimit": "Frame rate",
+    "Viewer.StatisticsShareCopy": "Copy redacted report",
+    "Viewer.StatisticsShareCopied": "Redacted report copied",
     "Viewer.VideoBitrate": "Video bitrate",
     "Viewer.AutomaticQuality": "Auto-adjust connection quality",
     "Viewer.AutomaticQualityTip": "Adjust frame rate and bitrate within the limits above.",
