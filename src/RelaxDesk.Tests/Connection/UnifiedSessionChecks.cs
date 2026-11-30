@@ -17,18 +17,23 @@ internal static class UnifiedSessionChecks
         foreach(var bad in new[]{profile with{Features=[]},profile with{Features=SessionCapabilities.All[..^1]},profile with{InputVersion=0},profile with{DisplayVersion=0},profile with{VideoVersion=0}})
         {try{FullControlProtocol.RequireCurrent(bad);throw new Exception("Old/partial profile accepted");}catch(InvalidDataException){count++;}}
         Check(!FullControlProtocol.IsRequest("full-control-request-v3"));
-        foreach(string mode in clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","partial","old","input","display","video","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
+        foreach(string mode in clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","alternate-transport","partial","old","input","display","video","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
         {
+            bool alternate = mode == "alternate-transport" || clipboardRecoveryOnly;
+            var transport = new RecordingTransport();
             using var certificate=SessionCertificate.Create();
             using var other=SessionCertificate.Create();
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(8));var ct=deadline.Token;
             using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+            int hostPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+            await using var relay = alternate ? LoopbackTcpRelay.Start(hostPort) : null;
             var state=new DisplaySessionInfo([new("one",new(0,0,640,360),0,96,96,true,false,new string('A',64))],["one","all"],"one",1);
             var response=new Packet(FullControlProtocol.Approved,Text:new string('A',64),Capabilities:["deflate"],Features:SessionCapabilities.All,
                 InputVersion:InputProtocol.Version,DisplayVersion:DisplayProtocol.TopologyVersion,DisplayState:state,
                 VideoVersion:VideoSettingsProtocol.Version,VideoSettings:VideoSettingsProtocol.Default,
                 DataTicket:new string('B',64),ClipboardTicket:new string('C',64),AudioTicket:new string('D',64),
-                ClipboardRecovery:clipboardRecoveryOnly&&mode!="clipboard-legacy"?true:null);
+                ClipboardRecovery:clipboardRecoveryOnly&&mode!="clipboard-legacy"?true:null,
+                ClipboardPull:alternate ? new string('E', 64) : null);
             response=mode switch
             {
                 "partial"=>response with{Features=[SessionCapabilities.ClipboardText]},
@@ -48,8 +53,10 @@ internal static class UnifiedSessionChecks
                 using var control=await Accept();var hello=await Wire.Read(control,ct);FullControlProtocol.RequireCurrent(hello);
                 if(hello.Kind!=FullControlProtocol.Request)throw new IOException("Wrong approval mode");
                 if(hello.Capabilities is not ["h264", "deflate"])throw new InvalidOperationException("Default mixed-codec offer changed");
+                if(alternate && (hello.Network is not null || hello.QuicRecovery is not null || hello.ClipboardPull != "v1"))
+                    throw new InvalidDataException("Alternate transport did not negotiate the expected capabilities");
                 await Wire.Write(control,response,ct);
-                if(!clipboardRecoveryOnly&&mode is not ("all" or "bad-media-cert" or "bad-file-cert" or "bad-clipboard-cert" or "bad-audio-cert" or "bad-audio-ack"))return;
+                if(!clipboardRecoveryOnly&&mode is not ("all" or "alternate-transport" or "bad-media-cert" or "bad-file-cert" or "bad-clipboard-cert" or "bad-audio-cert" or "bad-audio-ack"))return;
                 var channels=new List<SslStream>();
                 try
                 {
@@ -60,6 +67,14 @@ internal static class UnifiedSessionChecks
                         var bind=await Wire.Read(tls,ct);
                         if(bind!=new Packet(name+"-v2",Text:ticket))throw new IOException("Wrong/split binding ticket");
                         await Wire.Write(tls,new(name+"-approved-v2",Text:mode=="bad-audio-ack"&&name=="audio"?"invalid":null),ct);
+                        if (name == "clipboard" && response.ClipboardPull is { } reverseTicket)
+                        {
+                            var reverse = await Accept();
+                            channels.Add(reverse);
+                            if (await Wire.Read(reverse, ct) != new Packet("clipboard-pull-v1", Text: reverseTicket))
+                                throw new InvalidDataException("Clipboard pull did not bind to its own ticket");
+                            await Wire.Write(reverse, new("clipboard-pull-approved-v1"), ct);
+                        }
                     }
                     if(clipboardRecoveryOnly && response.ClipboardRecovery==true)
                     {
@@ -82,13 +97,20 @@ internal static class UnifiedSessionChecks
                 catch(Exception e)when(e is IOException or AuthenticationException){ }
                 finally{foreach(var channel in channels)channel.Dispose();}
             });
-            using(var client=new SessionClient{RequestClipboardRecovery=clipboardRecoveryOnly})
+            using(var client=alternate ? new SessionClient
+            {
+                Transport = transport,
+                RequestClipboardPull = true,
+                RequestClipboardRecovery = clipboardRecoveryOnly,
+                RequestQuicRecovery = true,
+                ConnectQuic = (_, _) => throw new InvalidOperationException("UDP on a relayed peer")
+            } : new SessionClient())
             {
                 bool rejected=false;
-                try{await client.ConnectByApproval("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,ct);}
+                try{await client.ConnectByApproval("127.0.0.1",relay?.ListenPort ?? hostPort,ct);}
                 catch(Exception e)when(e is AuthenticationException or InvalidDataException or HostConsentRejectedException){if(clipboardRecoveryOnly)throw;rejected=true;}
                 bool audioFailure=mode is "bad-audio-cert" or "bad-audio-ack";
-                Check(rejected==!(clipboardRecoveryOnly||mode=="all"||audioFailure));
+                Check(rejected==!(alternate||mode=="all"||audioFailure));
                 if(!rejected)
                 {
                     Check(client.Features.SequenceEqual(SessionCapabilities.All)&&client.Data is not null&&client.ClipboardData is not null);
@@ -114,7 +136,65 @@ internal static class UnifiedSessionChecks
                 }
             }
             await server;
+            if (alternate)
+            {
+                List<SessionStreamKind> expected = [SessionStreamKind.Control, SessionStreamKind.Video, SessionStreamKind.File,
+                    SessionStreamKind.Clipboard, SessionStreamKind.ClipboardPull, SessionStreamKind.Audio];
+                if (response.ClipboardRecovery == true) expected.Add(SessionStreamKind.ClipboardRecovery);
+                Check(transport.Opened.SequenceEqual(expected));
+                Check(relay!.Accepted == expected.Count);
+            }
+        }
+        if (!clipboardRecoveryOnly)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var transport = new PendingTransport();
+            using var client = new SessionClient { Transport = transport };
+            var connect = client.ConnectByApproval("unused", 48200, deadline.Token);
+            await transport.Opening.Task.WaitAsync(deadline.Token);
+            Check(await ThrowsDuplicateConnection(client, deadline.Token));
+            client.Dispose();
+            try
+            {
+                await connect;
+                throw new InvalidOperationException("Disposed session completed an outstanding connection");
+            }
+            catch (OperationCanceledException) when (!deadline.IsCancellationRequested) { count++; }
         }
         return count;
+    }
+
+    static async Task<bool> ThrowsDuplicateConnection(SessionClient client, CancellationToken cancellation)
+    {
+        try { await client.ConnectByApproval("unused", 48200, cancellation); }
+        catch (InvalidOperationException error) when (error.Message == "A session client can open only one control connection")
+        {
+            return true;
+        }
+        return false;
+    }
+
+    sealed class PendingTransport : ISessionTransport
+    {
+        public TaskCompletionSource Opening { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
+        {
+            Opening.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+            throw new InvalidOperationException("Pending transport was not cancelled");
+        }
+    }
+
+    sealed class RecordingTransport : ISessionTransport
+    {
+        public List<SessionStreamKind> Opened { get; } = [];
+
+        public async ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
+        {
+            Opened.Add(kind);
+            var connection = await DirectTcpSessionTransport.Instance.OpenAsync(host, port, kind, cancellation);
+            return connection with { DirectPeerAddress = null };
+        }
     }
 }

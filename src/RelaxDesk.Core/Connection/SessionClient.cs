@@ -12,12 +12,12 @@ public sealed class SessionClient : IDisposable
     // Fixed diagnostic stage names only; never credentials, endpoints or tickets.
     public event Action<string>? ConnectionStepChanged;
     public string? DiagnosticSessionId { get; private set; }
-    readonly TcpClient control = new() { NoDelay = true };
-    readonly TcpClient media = new() { NoDelay = true };
-    readonly TcpClient clipboardPull = new() { NoDelay = true };
-    readonly TcpClient clipboard = new() { NoDelay = true };
-    readonly TcpClient data = new() { NoDelay = true };
-    readonly TcpClient audio=new(){NoDelay=true};
+    readonly List<SslStream> ownedStreams = [];
+    readonly CancellationTokenSource lifetime = new();
+    bool disposed;
+    int connectionStarted;
+    IPAddress? directPeerAddress;
+    public ISessionTransport Transport { get; init; } = DirectTcpSessionTransport.Instance;
     public SslStream? AudioData{get;private set;}
     public string? AudioFailure{get;private set;}
     public SslStream Control { get; private set; } = null!;
@@ -71,9 +71,7 @@ public sealed class SessionClient : IDisposable
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         probe.CancelAfter(QuicDatagramAttachment.ProbeLimit);
         using var pinned = new X509Certificate2(Control.RemoteCertificate!);
-        var address = ((IPEndPoint)control.Client.RemoteEndPoint!).Address;
-        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        var candidate = ConnectQuic!(new IPEndPoint(address, port), pinned);
+        var candidate = ConnectQuic!(new IPEndPoint(directPeerAddress!, port), pinned);
         try
         {
             int budget = await QuicDatagramAttachment.Connect(candidate, ticket, probe.Token);
@@ -104,26 +102,21 @@ public sealed class SessionClient : IDisposable
     {
         if (!SupportsClipboardRecovery || clipboardHost is null || offer.Sequence != Interlocked.Read(ref lastClipboardOffer) ||
             !ClipboardRecoveryProtocol.IsOffer(offer, 0)) throw new AuthenticationException("Invalid clipboard recovery offer");
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var deadline = LinkLifetime(ct);
         deadline.CancelAfter(ClipboardRecoveryProtocol.AttachTimeout);
-        var tcp = new TcpClient { NoDelay = true };
+        var connection = await Transport.OpenAsync(clipboardHost, clipboardPort, SessionStreamKind.ClipboardRecovery, deadline.Token);
+        var tls = new SslStream(connection.Stream, false, (_, cert, _, _) =>
+            cert?.GetCertHashString(HashAlgorithmName.SHA256) == VerifiedFingerprint);
         try
         {
-            await tcp.ConnectAsync(clipboardHost, clipboardPort, deadline.Token);
-            var tls = new SslStream(tcp.GetStream(), false, (_, cert, _, _) =>
-                cert?.GetCertHashString(HashAlgorithmName.SHA256) == VerifiedFingerprint);
-            try
-            {
-                await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-                    { TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, deadline.Token);
-                await Wire.Write(tls, new(ClipboardRecoveryProtocol.BindKind, offer.Sequence, Text: offer.Text), deadline.Token);
-                if (await Wire.Read(tls, deadline.Token, 8192) != new Packet(ClipboardRecoveryProtocol.ApprovedKind, offer.Sequence))
-                    throw new AuthenticationException("Clipboard recovery binding rejected");
-                return tls;
-            }
-            catch { tls.Dispose(); throw; }
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                { TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, deadline.Token);
+            await Wire.Write(tls, new(ClipboardRecoveryProtocol.BindKind, offer.Sequence, Text: offer.Text), deadline.Token);
+            if (await Wire.Read(tls, deadline.Token, 8192) != new Packet(ClipboardRecoveryProtocol.ApprovedKind, offer.Sequence))
+                throw new AuthenticationException("Clipboard recovery binding rejected");
+            return tls;
         }
-        catch { tcp.Dispose(); throw; }
+        catch { tls.Dispose(); throw; }
     }
 
     public SslStream? ClipboardData{get;private set;}
@@ -220,41 +213,67 @@ public sealed class SessionClient : IDisposable
         bool reconnectOnly = false, string? deviceCredential = null, Func<CancellationToken, Task<bool>>? confirmTakeover = null,
         Func<CancellationToken, Task<bool>>? confirmRdpTakeover = null)
     {
+        using var connectionLifetime = LinkLifetime(ct);
+        ct = connectionLifetime.Token;
         var requestedFeatures = SessionCapabilities.RequireAll(RequestedFeatures);
         if(RequestedInputVersion!=InputProtocol.Version||RequestedDisplayVersion!=DisplayProtocol.TopologyVersion||RequestedVideoVersion!=VideoSettingsProtocol.Version)throw new InvalidDataException("Unsupported session profile; update both endpoints");
         if (!Enum.IsDefined(Network)) throw new ArgumentOutOfRangeException(nameof(Network));
         if (Network is not (NetworkMode.Auto or NetworkMode.Tcp or NetworkMode.Udp))
             throw new ArgumentOutOfRangeException(nameof(Network));
-        var requestedNetwork = ConnectQuic is not null && Network != NetworkMode.Tcp ? Network : (NetworkMode?)null;
-        bool requestQuicRecovery = RequestQuicRecovery && requestedNetwork == NetworkMode.Auto;
-        if (Network == NetworkMode.Udp && requestedNetwork is null) throw new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable);
+        if (Network == NetworkMode.Udp && ConnectQuic is null)
+            throw new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable);
         string expected = fingerprint.Replace(" ", "").Replace(":", "").ToUpperInvariant();
         bool confirmFirstContact = userName is not null && expected.Length == 0;
         if ((!approvalOnly || expected.Length != 0) && (expected.Length != 64 || !expected.All(Uri.IsHexDigit))) throw new AuthenticationException("Trusted SHA256 fingerprint required");
-        async Task<SslStream> Open(TcpClient socket, bool firstContact = false,CancellationToken? deadline=null)
+        async Task<SslStream> Open(SessionStreamKind kind, string channel, bool firstContact = false, CancellationToken? deadline = null)
         {
             var token=deadline??ct;
-            string channel = ReferenceEquals(socket, control) ? "control" : ReferenceEquals(socket, media) ? "media" :
-                ReferenceEquals(socket, data) ? "file" : ReferenceEquals(socket, clipboard) ? "clipboard" : "audio";
             ConnectionStepChanged?.Invoke(channel + "-tcp");
-            await socket.ConnectAsync(host, port, token);
-            ConnectionStepChanged?.Invoke(channel + "-tls");
-            if (ReferenceEquals(socket, control)) PhaseChanged?.Invoke(ConnectionPhase.Authenticating);
-            var stream = new SslStream(socket.GetStream(), false, (_, cert, _, _) =>
+            var connection = await Transport.OpenAsync(host, port, kind, token);
+            var stream = new SslStream(connection.Stream, false, (_, cert, _, _) =>
             {
                 if (cert is null) return false;
                 string presented = cert.GetCertHashString(HashAlgorithmName.SHA256);
                 if (firstContact && expected.Length == 0) expected = presented;
                 return presented == expected;
             });
-            try { await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, token); return stream; }
+            try
+            {
+                lock (ownedStreams)
+                {
+                    ObjectDisposedException.ThrowIf(disposed, this);
+                    ownedStreams.Add(stream);
+                }
+                ConnectionStepChanged?.Invoke(channel + "-tls");
+                if (kind == SessionStreamKind.Control)
+                {
+                    directPeerAddress = connection.DirectPeerAddress;
+                    PhaseChanged?.Invoke(ConnectionPhase.Authenticating);
+                }
+                await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                    { TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, token);
+                return stream;
+            }
             catch { stream.Dispose(); throw; }
         }
+        if (Interlocked.Exchange(ref connectionStarted, 1) != 0)
+            throw new InvalidOperationException("A session client can open only one control connection");
         PhaseChanged?.Invoke(ConnectionPhase.Connecting);
-        Control = await Open(control, approvalOnly);
+        Control = await Open(SessionStreamKind.Control, "control", approvalOnly);
+        var requestedNetwork = ConnectQuic is not null && directPeerAddress is not null && Network != NetworkMode.Tcp
+            ? Network : (NetworkMode?)null;
+        if (Network == NetworkMode.Udp && requestedNetwork is null)
+            throw new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable);
+        bool requestQuicRecovery = RequestQuicRecovery && requestedNetwork == NetworkMode.Auto;
         ConnectionStepChanged?.Invoke("certificate-confirmation");
         if (confirmFirstContact && !await confirmServer!(expected, ct))
+        {
+            // Close the completed handshake before the socket is released.
+            // No login request or device proof has been sent at this point.
+            try { await Control.ShutdownAsync().WaitAsync(ct); }
+            catch (IOException) { }
             throw new AuthenticationException("Server certificate was not confirmed");
+        }
         VerifiedFingerprint = expected;
         ConnectionStepChanged?.Invoke("device-key");
         using var deviceKey = OpenDeviceKey?.Invoke();
@@ -452,7 +471,7 @@ public sealed class SessionClient : IDisposable
         if (quic is null || Network == NetworkMode.Auto)
         {
             bool standby = quic is not null;
-            Media = await Open(media);
+            Media = await Open(SessionStreamKind.Video, "media");
             await Wire.Write(Media, new Packet("media-v2", Text: approval.Text), ct);
             if ((await Wire.Read(Media, ct)).Kind != "media-approved-v2") throw new AuthenticationException("Media channel rejected");
             var tcpVideo = new TcpTlsVideoChannel(Media, DisplayVersion != 0, VideoVersion != 0);
@@ -463,20 +482,20 @@ public sealed class SessionClient : IDisposable
         if (Features.Contains(SessionCapabilities.FileTransfer))
         {
             if (approval.DataTicket is null) throw new AuthenticationException("File data binding ticket missing");
-            Data = await Open(data);
+            Data = await Open(SessionStreamKind.File, "file");
             await Wire.Write(Data, new("data-v2", Text: approval.DataTicket), ct);
             if ((await Wire.Read(Data, ct, 8 * 1024)).Kind != "data-approved-v2") throw new AuthenticationException("File data channel rejected");
         }
         else if (approval.DataTicket is not null) throw new AuthenticationException("Unrequested file data ticket");
         if(richClipboard)
         {
-            ClipboardData=await Open(clipboard);
+            ClipboardData=await Open(SessionStreamKind.Clipboard, "clipboard");
             await Wire.Write(ClipboardData,new("clipboard-v2",Text:approval.ClipboardTicket),ct);
             if((await Wire.Read(ClipboardData,ct,8*1024))!=new Packet("clipboard-approved-v2"))throw new AuthenticationException("Clipboard data channel rejected");
         }
         if (approval.ClipboardPull is { } reverseTicket)
         {
-            ClipboardPullData = await Open(clipboardPull);
+            ClipboardPullData = await Open(SessionStreamKind.ClipboardPull, "clipboard-pull");
             await Wire.Write(ClipboardPullData, new("clipboard-pull-v1", Text: reverseTicket), ct);
             if (await Wire.Read(ClipboardPullData, ct, 8192) != new Packet("clipboard-pull-approved-v1"))
                 throw new AuthenticationException("Clipboard pull binding rejected");
@@ -486,14 +505,41 @@ public sealed class SessionClient : IDisposable
             using var audioAttach=CancellationTokenSource.CreateLinkedTokenSource(ct);audioAttach.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
-                AudioData=await Open(audio,deadline:audioAttach.Token);
+                AudioData=await Open(SessionStreamKind.Audio, "audio", deadline:audioAttach.Token);
                 await Wire.Write(AudioData,new("audio-v2",Text:approval.AudioTicket),audioAttach.Token);
                 if(await Wire.Read(AudioData,audioAttach.Token,8*1024)!=new Packet("audio-approved-v2"))throw new AuthenticationException("Audio binding rejected");
             }
             catch(Exception e)when(!ct.IsCancellationRequested&&e is IOException or AuthenticationException or OperationCanceledException or SocketException)
-            {AudioData?.Dispose();AudioData=null;audio.Dispose();AudioFailure=e.GetType().Name;}
+            {AudioData?.Dispose();AudioData=null;AudioFailure=e.GetType().Name;}
         }
         PhaseChanged?.Invoke(ConnectionPhase.Connected);
     }
-    public void Dispose() { CloseVideo(); control.Dispose(); media.Dispose(); data.Dispose(); clipboard.Dispose();clipboardPull.Dispose();ClipboardPullData?.Dispose();audio.Dispose();AudioData?.Dispose(); ClipboardData?.Dispose(); Control?.Dispose(); Media?.Dispose(); Data?.Dispose(); }
+
+    CancellationTokenSource LinkLifetime(CancellationToken cancellation)
+    {
+        lock (ownedStreams)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
+        }
+    }
+
+    public void Dispose()
+    {
+        SslStream[] streams;
+        lock (ownedStreams)
+        {
+            if (disposed) return;
+            disposed = true;
+            streams = ownedStreams.ToArray();
+            ownedStreams.Clear();
+        }
+        try { lifetime.Cancel(); }
+        finally
+        {
+            lifetime.Dispose();
+            CloseVideo();
+            foreach (var stream in streams) stream.Dispose();
+        }
+    }
 }

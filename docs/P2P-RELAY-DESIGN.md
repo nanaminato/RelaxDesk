@@ -1,6 +1,13 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：设计提案，尚未实现。以 main 的 ARCHITECTURE.md、REMOTE-ACCESS.zh-CN.md、SESSION-ADMISSION.md 为基线；开发前重新核对实际代码及测试。本文为下一阶段优先路线，不代表其他功能已完成。
+状态：阶段 A 已接入共享客户端的可靠流抽象。设备注册、协调服务、透明中转服务和 ICE 仍待实现。
+
+### 阶段 A 实现与验证
+
+- Windows 和 Android 使用同一个 `SessionClient`。`ISessionTransport` 为控制、备用 TCP 视频、文件、富剪贴板、反向文件剪贴板、音频和富剪贴板恢复分别打开可靠流。默认实现延续 TCP 直连，Host 继续通过现有监听器接受连接。
+- Host TLS 证书验证、密码、设备证明、首次本机批准和业务通道绑定继续由会话协议处理。传输提供方只有返回可直达的 Host 地址时，客户端才会协商现有 QUIC 视频及其恢复功能。中转提供方应省略这一地址。
+- 运行 `dotnet run --project src/RelaxDesk.Tests` 检查会话、认证与各传输通道。运行 `dotnet run --project src/RelaxDesk.Tests -- --clipboard-recovery-tls` 检查富剪贴板恢复，包括证书替换拒绝。替代传输测试通过现有仅限回环的 TCP 转发器，验证可替换流和端到端 TLS，跨 NAT 中转需要阶段 C 验证。
+- 性能基线沿用[现有 Android LAN 报告](../benchmarks/2026-11-28-s9380-60fps-drops.md)。后续实机用同一 Host、低端 Android 平板、编解码路径和持续滚动负载，先复测 LAN，再对照 P2P 与 Relay。采集实际变化帧率、接收和解码队列、Surface 提交、丢帧及 CPU/GPU/温度。具体采集入口见[采集方法](BENCHMARK-COLLECTION.md)。Windows/Android 实机回归和低端平板基线待测，阶段 A 的完整退出条件仍待验收。
 
 ## 1. 产品目标与边界
 无需账号即可使用设备 ID 连接；保留 IP/域名、LAN、Tailscale/frp 兼容及完全离线模式。官方协调服务与自建服务可选，初期不要求商业账号体系。P2P 不设人为画质/帧率付费限制；中转可配置资源配额，不承诺无限免费流量。以低延迟、真实画面和低端平板稳定 1080p30 为验收目标而非现有能力承诺，不做插帧。保持现有 Windows 会话、UAC、授权边界，不把网络可达等同于桌面可控。
