@@ -273,7 +273,8 @@ internal static class DeviceRelayChecks
             if (ice?.RequestFile == true) Console.WriteLine(viewer.AudioUsesQuic
                 ? "PASS production QUIC audio and clipboard alongside video"
                 : "PASS audio and clipboard attach through Relay when QUIC stream open fails");
-            await using (var files = new FileTransferClient(viewer.Data!, ct, maximumBytesPerSecond: 512 * 1024))
+            await using var files = new FileTransferClient(viewer.Data!, ct, maximumBytesPerSecond: 512 * 1024,
+                supportsResume: viewer.SupportsFileResume);
             {
                 byte[] payload = RandomNumberGenerator.GetBytes(1024 * 1024);
                 using var upload = new MemoryStream(payload);
@@ -308,7 +309,30 @@ internal static class DeviceRelayChecks
                 while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 5 }) { }
                 Console.WriteLine("PASS video-only TCP fallback keeps the healthy QUIC control stream responsive");
             }
-            await CutUdpAndRecover();
+            await using var resume = new TransferResumeState();
+            byte[]? interruptedPayload = viewer.ControlUsesQuic ? RandomNumberGenerator.GetBytes(6 * 1024 * 1024) : null;
+            using var interruptedUpload = interruptedPayload is null ? null : new MemoryStream(interruptedPayload);
+            if (interruptedUpload is not null)
+            {
+                if (!viewer.FileUsesQuic || !viewer.SupportsFileResume || viewer.FileScope is null)
+                    throw new IOException("QUIC fixture did not negotiate a resumable file channel");
+                var partial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var interrupted = files.Upload("resumed.bin", interruptedUpload, false, ct,
+                    progress: sample => { if (sample.Completed >= 128 * 1024) partial.TrySetResult(); }, resume: resume);
+                if (await Task.WhenAny(partial.Task, interrupted).WaitAsync(ct) == interrupted)
+                {
+                    await interrupted;
+                    throw new IOException("QUIC upload completed before the network cut");
+                }
+                await CutUdpAndRecover();
+                try
+                {
+                    await interrupted.WaitAsync(ct);
+                    throw new InvalidOperationException("Interrupted QUIC upload unexpectedly completed");
+                }
+                catch (IOException) when (resume.Available) { }
+            }
+            else await CutUdpAndRecover();
             await StopBridge();
             viewer.Dispose();
             await Event("session-ended");
@@ -336,6 +360,17 @@ internal static class DeviceRelayChecks
                     throw new IOException("Replacement Relay route did not reattach all permitted channels");
                 await Wire.Write(recovered.Control, new Packet("ping-v2", 1), ct);
                 while (await Wire.Read(recovered.Control, ct) is not { Kind: "pong-v2", Sequence: 1 }) { }
+                if (interruptedUpload is not null)
+                {
+                    if (!recovered.SupportsFileResume || recovered.FileScope != viewer.FileScope || recovered.FileUsesQuic)
+                        throw new IOException("TCP Relay reconnect did not preserve the authorized file scope");
+                    await using var replacementFiles = new FileTransferClient(recovered.Data, ct, supportsResume: true);
+                    await replacementFiles.Upload("resumed.bin", interruptedUpload, false, ct, resume: resume);
+                    if (resume.LastStartOffset <= 0 || resume.LastStartOffset >= interruptedUpload.Length ||
+                        !(await File.ReadAllBytesAsync(Path.Combine(root, "resumed.bin"), ct)).SequenceEqual(interruptedPayload!))
+                        throw new IOException("TCP Relay did not resume the partial QUIC upload with matching bytes");
+                    Console.WriteLine($"PASS interrupted QUIC upload resumes via TCP Relay at byte {resume.LastStartOffset}");
+                }
                 Console.WriteLine("PASS simulated route loss rebuilds a fresh Relay group with the same pinned Host and reconnect-only device proof");
             }
             await Send("STOP");

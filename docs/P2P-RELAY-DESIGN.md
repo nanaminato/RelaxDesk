@@ -90,7 +90,7 @@ dotnet build src/RelaxDesk.Android -p:RuntimeIdentifier=android-arm64 -p:SkipPro
 
 Windows Viewer 可在视频的 QUIC 连接上为文件、剪贴板（含反向文件请求）和音频建立独立可靠流。每条流在内层 TLS 中绑定各自的附件票据，先通过已授权的控制通道确认选路，再提交票据。单条流建立失败时使用 TCP/TLS 附件通道，设备 ID 经中转时走 Relay。具备设备证明的自动选路会话可在附件准备完成后把控制切到另一条 QUIC 可靠流。初始认证、审批、ICE 信令和流选择仍通过经固定证书验证的 TCP/TLS 控制通道进行。可靠控制流建立失败时继续使用原 TCP 控制。仅视频切到 TCP 时保留仍可用的 QUIC 控制和其他可靠流。QUIC 控制在建立后发生传输故障时，客户端在重连时使用 TCP，设备 ID 连接走既有 Relay。重连沿用 Host 指纹和设备证明并限制为已获信任的设备。
 
-原生检查暂停同一 QUIC 连接上的文件流读取，同时验证控制 pong 和视频数据报仍能到达。上节 `--relay-host-ice` 还覆盖生产 QUIC 文件、控制和视频并发，QUIC 音频及剪贴板，以及建流失败时的 TCP 回退。有 QUIC 控制流时，测试切断 ICE 路径并把实际控制流错误交给 Windows 与 Android 共用的恢复决策，再按照选出的 TCP Relay 路径重建业务附件。默认网络变化和 Host 明确结束会话的处理另做自动化覆盖。使用 Relay 控制的会话继续覆盖原会话内的视频回退。
+原生检查暂停同一 QUIC 连接上的文件流读取，同时验证控制 pong 和视频数据报仍能到达。上节 `--relay-host-ice` 还覆盖生产 QUIC 文件、控制和视频并发，QUIC 音频及剪贴板，以及建流失败时的 TCP 回退。有 QUIC 控制流时，测试切断 ICE 路径并把实际控制流错误交给 Windows 与 Android 共用的恢复决策，再按照选出的 TCP Relay 路径重建业务附件。默认网络变化和 Host 明确结束会话的处理另做自动化覆盖。 在 Host 和 Viewer 已协商文件续传的配置中，回环还会中断尚在上传的 QUIC 文件，通过同一文件范围和续传票据在 TCP Relay 上从非零偏移继续，并比较完整文件。使用 Relay 控制的会话继续覆盖原会话内的视频回退。
 
 ```powershell
 ./scripts/build-native.ps1 -BuildDirectory build/phase-e-native-streams
