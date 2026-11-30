@@ -81,11 +81,12 @@ $env:RELAXDESK_ICE_LIBRARY = (& ./scripts/build-ice.ps1 | Select-Object -Last 1)
 # 如需公网反射候选，在双方设置实际可达的 STUN 服务。
 # $env:RELAXDESK_STUN_HOST = '<你的 STUN 主机>'
 # $env:RELAXDESK_STUN_PORT = '3478'
-dotnet build RelaxDesk.sln -c Release
-dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true -- --relay-host-ice src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll
+$native = (Resolve-Path build/phase-e-native-streams/Release/RelaxDesk.Native.dll).Path
+dotnet build src/RelaxDesk.Host -c Release "-p:RelaxDeskNativePath=$native"
+dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true "-p:RelaxDeskNativePath=$native" -- --relay-host-ice src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll
 ```
 
-候选收集最大等待 1 秒，提名最大等待 3 秒，QUIC 绑定另有 3 秒上限。提名或绑定失败时使用 Relay 视频。已建立的 UDP 视频失联时切到预先绑定的 Relay 视频流，继续同一授权会话。IPv6、不同 NAT 类型、公网 STUN、网络切换和长时质量需用双机矩阵实测。
+候选收集最大等待 1 秒。libjuice 报告收集完成时立即交换候选，STUN 未在 650 毫秒内完成时先使用已有候选。提名最大等待 3 秒，QUIC 绑定另有 3 秒上限。提名或绑定失败时使用 Relay 视频。已建立的 UDP 视频失联时切到预先绑定的 Relay 视频流，继续同一授权会话。IPv6、不同 NAT 类型、公网 STUN、网络切换和长时质量需用双机矩阵实测。
 
 ### 阶段 E Android 和 QUIC 多流
 

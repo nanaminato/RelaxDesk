@@ -11,6 +11,7 @@ internal static class WindowsIceRelayChecks
     {
         if (!LibjuiceIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
         await CheckStun();
+        await CheckHostCandidates();
         LibjuiceIceVideoPath? active = null;
         await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
             true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true));
@@ -21,6 +22,26 @@ internal static class WindowsIceRelayChecks
             true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true, RequestControl: true, ExpectQuicControl: true));
         await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen() ??
             throw new IOException("ICE agent missing")), WindowsQuicDatagrams.Connect, false));
+    }
+
+    static async Task CheckHostCandidates()
+    {
+        using var localDeadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        using var local = new LibjuiceIceVideoPath(null, null, 3478, "127.0.0.1");
+        string? localDescription = IceVideoProtocol.FilterDescription(await local.Gather(localDeadline.Token));
+        if (localDescription is null || !localDescription.Contains(" typ host", StringComparison.Ordinal))
+            throw new IOException("ICE returned no host candidates after native gathering completed");
+
+        using var silence = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        ushort port = (ushort)((IPEndPoint)silence.Client.LocalEndPoint!).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var pending = new LibjuiceIceVideoPath(null, "127.0.0.1", port, "127.0.0.1");
+        var description = pending.Gather(deadline.Token);
+        await silence.ReceiveAsync(deadline.Token);
+        string? partial = IceVideoProtocol.FilterDescription(await description);
+        if (partial is null || !partial.Contains(" typ host", StringComparison.Ordinal) || partial.Contains(" typ srflx", StringComparison.Ordinal))
+            throw new IOException("Unanswered STUN suppressed the available host candidates");
+        Console.WriteLine("PASS native ICE completion skips the STUN wait and unanswered STUN retains host candidates");
     }
 
     static async Task CheckStun()

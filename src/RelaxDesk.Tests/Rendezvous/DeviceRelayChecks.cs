@@ -437,7 +437,10 @@ internal static class DeviceRelayChecks
             if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") ||
                 viewer.UsesIceVideo != (ice?.ExpectUdp == true) || ice is { ExpectUdp: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
                 viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
-                !viewer.Features.SequenceEqual(SessionCapabilities.All)) throw new IOException("Unexpected video, file carrier, or capabilities");
+                !viewer.Features.SequenceEqual(SessionCapabilities.All))
+                throw new IOException($"Unexpected Relay session: video={viewer.Video.TransportName}, fallback={viewer.VideoFallback}, ICE={viewer.UsesIceVideo}, " +
+                    $"QUIC control={viewer.ControlUsesQuic}, file={viewer.FileUsesQuic}, audio={viewer.AudioUsesQuic}, clipboard={viewer.ClipboardUsesQuic}, " +
+                    $"features={string.Join(',', viewer.Features)}");
             await Wire.Write(viewer.Control, new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, new Packet("ping-v2", 3), ct);

@@ -26,6 +26,9 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     delegate void ReceiveNative(nint agent, nint data, nuint size, nint user);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate void GatheredNative(nint agent, nint user);
+
     [StructLayout(LayoutKind.Sequential)]
     struct Config
     {
@@ -64,6 +67,8 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath
     readonly Socket proxy = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
     readonly Agent agent;
     readonly ReceiveNative receive;
+    readonly GatheredNative gathered;
+    readonly TaskCompletionSource gatheringComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Task uploader;
     IPEndPoint? localPeer;
     int disposed;
@@ -86,13 +91,19 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath
     {
         this.localPeer = localPeer;
         receive = ReceiveFromIce;
+        gathered = (_, _) => gatheringComplete.TrySetResult();
         nint stun = Marshal.StringToCoTaskMemUTF8(stunHost);
         nint bind = Marshal.StringToCoTaskMemUTF8(bindAddress);
         try
         {
             proxy.Bind(new IPEndPoint(IPAddress.Loopback, 0));
             LocalProxy = (IPEndPoint)proxy.LocalEndPoint!;
-            var config = new Config { StunHost = stun, StunPort = stunPort, BindAddress = bind, OnReceive = Marshal.GetFunctionPointerForDelegate(receive) };
+            var config = new Config
+            {
+                StunHost = stun, StunPort = stunPort, BindAddress = bind,
+                OnReceive = Marshal.GetFunctionPointerForDelegate(receive),
+                OnGathered = Marshal.GetFunctionPointerForDelegate(gathered)
+            };
             agent = Create(ref config);
             if (agent.IsInvalid) { agent.Dispose(); throw new IOException("ICE agent could not start"); }
             uploader = ForwardLocal();
@@ -112,9 +123,10 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath
     public async Task<string?> Gather(CancellationToken cancellation)
     {
         if (GatherNative(agent) != 0) return null;
-        // Allow STUN to contribute a reflexive candidate without holding up
-        // fallback when a STUN server or UDP route is unavailable.
-        await Task.Delay(TimeSpan.FromMilliseconds(650), cancellation);
+        // Use the available host candidates if STUN is slower than the discovery budget.
+        try { await gatheringComplete.Task.WaitAsync(TimeSpan.FromMilliseconds(650), cancellation); }
+        catch (TimeoutException) { }
+        cancellation.ThrowIfCancellationRequested();
         var buffer = new byte[4096];
         if (Description(agent, buffer, (nuint)buffer.Length) != 0) return null;
         int length = Array.IndexOf(buffer, (byte)0);
@@ -173,5 +185,6 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath
         agent.Dispose();
         uploader.GetAwaiter().GetResult();
         GC.KeepAlive(receive);
+        GC.KeepAlive(gathered);
     }
 }
