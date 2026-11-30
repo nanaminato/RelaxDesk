@@ -1,4 +1,5 @@
 #include "msquic.h"
+#include "../RelaxDesk.Native/quic_reliable_stream.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -32,6 +33,7 @@ struct Endpoint {
     std::array<Packet, QueueSize> queue{};
     size_t index{}, size{};
     std::atomic<size_t> pending{};
+    std::atomic<bool> stopped{};
 
     ~Endpoint() {
         if (!api) return;
@@ -87,6 +89,7 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
     case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
+        endpoint.stopped = true;
         endpoint.failed = true;
         break;
     default: break;
@@ -95,7 +98,7 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
 }
 }
 
-RD_EXPORT int rd_mobile_quic_abi() { return 1; }
+RD_EXPORT int rd_mobile_quic_abi() { return 2; }
 
 RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint8_t* der, uint32_t length, Endpoint** output) {
     if (!output) return -1;
@@ -172,3 +175,39 @@ RD_EXPORT int rd_mobile_quic_receive(Endpoint* endpoint, uint8_t* bytes, uint16_
 }
 
 RD_EXPORT void rd_mobile_quic_close(Endpoint* endpoint) { delete endpoint; }
+
+
+RD_EXPORT void rd_mobile_quic_stop(Endpoint* endpoint) {
+    endpoint->stopped = true;
+    {
+        std::lock_guard lock(endpoint->gate);
+        endpoint->failed = true;
+    }
+    endpoint->api->ConnectionShutdown(endpoint->connection, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 0);
+}
+
+RD_EXPORT int rd_mobile_quic_stream_open(Endpoint* endpoint, rd::ReliableStream** output) {
+    *output = nullptr;
+    {
+        std::lock_guard lock(endpoint->gate);
+        if (endpoint->failed || !endpoint->connected) return -1;
+    }
+    auto stream = std::unique_ptr<rd::ReliableStream>(new (std::nothrow) rd::ReliableStream(endpoint->api, &endpoint->stopped));
+    if (!stream) return -1;
+    const auto* api = endpoint->api;
+    if (QUIC_FAILED(api->StreamOpen(endpoint->connection, QUIC_STREAM_OPEN_FLAG_NONE,
+        rd::ReliableStream::Callback, stream.get(), &stream->handle))) return -1;
+    if (QUIC_FAILED(api->StreamStart(stream->handle, QUIC_STREAM_START_FLAG_IMMEDIATE))) return -1;
+    *output = stream.release();
+    return 0;
+}
+
+RD_EXPORT int rd_mobile_quic_stream_read(rd::ReliableStream* stream, uint8_t* data, uint32_t capacity) {
+    return stream->Read(data, capacity);
+}
+
+RD_EXPORT int rd_mobile_quic_stream_write(rd::ReliableStream* stream, const uint8_t* data, uint32_t length) {
+    return stream->Write(data, length);
+}
+
+RD_EXPORT void rd_mobile_quic_stream_close(rd::ReliableStream* stream) { delete stream; }

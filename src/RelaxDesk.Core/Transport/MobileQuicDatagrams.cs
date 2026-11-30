@@ -5,16 +5,17 @@ using Microsoft.Win32.SafeHandles;
 
 namespace RelaxDesk.Core;
 
-public sealed class MobileQuicDatagrams : IQuicDatagrams
+public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams
 {
     const string Library = "relaxdesk_quic_client";
-    static readonly Lazy<bool> Supported = new(() =>
+    static readonly Lazy<int> Supported = new(() =>
     {
-        try { return Abi() == 1; }
+        try { return Abi(); }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
-        { return false; }
+        { return 0; }
     });
-    public static bool Available => Supported.Value;
+    public static bool Available => Supported.Value is 1 or 2;
+    public static bool ReliableStreamsAvailable => Supported.Value == 2;
 
     sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid
     {
@@ -91,5 +92,53 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams
         }
     }
 
-    public void Dispose() => handle.Dispose();
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_stop", CallingConvention = CallingConvention.Cdecl)]
+    static extern void Stop(Handle endpoint);
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_open", CallingConvention = CallingConvention.Cdecl)]
+    static extern int OpenStream(Handle endpoint, out nint stream);
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_read", CallingConvention = CallingConvention.Cdecl)]
+    static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_write", CallingConvention = CallingConvention.Cdecl)]
+    static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_close", CallingConvention = CallingConvention.Cdecl)]
+    static extern void CloseStream(nint stream);
+
+    sealed class StreamHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        readonly Handle owner;
+        public StreamHandle(Handle owner, nint value) : base(true) { this.owner = owner; SetHandle(value); }
+        protected override bool ReleaseHandle()
+        {
+            try { CloseStream(handle); }
+            finally { owner.DangerousRelease(); }
+            return true;
+        }
+    }
+
+    public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (!ReliableStreamsAvailable) throw new IOException("Mobile QUIC reliable streams unavailable");
+        bool retained = false;
+        try
+        {
+            handle.DangerousAddRef(ref retained);
+            if (OpenStream(handle, out nint value) != 0) throw new IOException("Could not open mobile QUIC stream");
+            var child = new StreamHandle(handle, value);
+            retained = false;
+            return ValueTask.FromResult<Stream>(new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream));
+        }
+        finally { if (retained) handle.DangerousRelease(); }
+    }
+
+    public void EnableReliableStreams() => throw new NotSupportedException();
+    public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation) => throw new NotSupportedException();
+
+    int disposed;
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        try { if (ReliableStreamsAvailable) Stop(handle); }
+        finally { handle.Dispose(); }
+    }
 }

@@ -154,6 +154,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             Transport = relay,
             Network = datagrams ? NetworkMode.Auto : NetworkMode.Tcp,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
+            RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             OpenIceVideo = datagrams && relay is not null ? () => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) : null,
             H264Only = true,
             RequestPointerSync = true,

@@ -29,7 +29,8 @@ options=(-G Ninja "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" -DAND
 quic_build="$root/build/android-native-build/$abi/quic"
 juice_build="$root/build/android-native-build/$abi/ice"
 stage="$root/build/android-native/$abi"
-cmake -S src/RelaxDesk.Mobile.Native -B "$quic_build" "${options[@]}" "-DMSQUIC_SOURCE_DIR=$msquic" +    -DQUIC_TLS_LIB=quictls -DQUIC_USE_SYSTEM_LIBCRYPTO=OFF
+cmake -S src/RelaxDesk.Mobile.Native -B "$quic_build" "${options[@]}" "-DMSQUIC_SOURCE_DIR=$msquic" \
+    -DQUIC_TLS_LIB=quictls -DQUIC_USE_SYSTEM_LIBCRYPTO=OFF
 cmake --build "$quic_build" --target relaxdesk_quic_client --parallel
 cmake -S "$juice" -B "$juice_build" "${options[@]}" -DNO_TESTS=ON
 cmake --build "$juice_build" --target juice --parallel

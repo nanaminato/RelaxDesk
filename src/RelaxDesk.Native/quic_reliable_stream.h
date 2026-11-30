@@ -18,6 +18,7 @@ struct StreamSendBuffer {
 struct ReliableStream {
     const QUIC_API_TABLE* api;
     HQUIC handle{};
+    const std::atomic<bool>* ownerStopped;
     std::mutex gate;
     std::vector<QUIC_BUFFER> buffers;
     uint32_t count{}, index{}, offset{};
@@ -25,7 +26,8 @@ struct ReliableStream {
     bool eof{}, failed{};
     std::atomic<bool> sending{};
 
-    explicit ReliableStream(const QUIC_API_TABLE* api) : api(api) {}
+    explicit ReliableStream(const QUIC_API_TABLE* api, const std::atomic<bool>* ownerStopped = nullptr)
+        : api(api), ownerStopped(ownerStopped) {}
     ~ReliableStream() { if (handle) api->StreamClose(handle); }
 
     static QUIC_STATUS QUIC_API Callback(HQUIC, void* context, QUIC_STREAM_EVENT* event) {
@@ -65,6 +67,7 @@ struct ReliableStream {
 
     // Positive means bytes read; zero means pending; -1 failure; -2 EOF.
     int Read(uint8_t* output, uint32_t capacity) {
+        if (ownerStopped && *ownerStopped) return -1;
         uint32_t written = 0;
         uint64_t complete = 0;
         {
@@ -87,7 +90,7 @@ struct ReliableStream {
     }
 
     int Write(const uint8_t* input, uint32_t length) {
-        if (!length || length > StreamWriteLimit) return -1;
+        if ((ownerStopped && *ownerStopped) || !length || length > StreamWriteLimit) return -1;
         {
             std::lock_guard lock(gate);
             if (failed) return -1;
