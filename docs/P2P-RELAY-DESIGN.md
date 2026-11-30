@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A 已接入共享客户端的可靠流抽象。阶段 B 已接入设备目录和界面。阶段 C 已接入设备 ID、WSS 信令与透明 TCP 字节中转，双机和跨 NAT 验收待完成。ICE 打洞属于阶段 D。
+状态：阶段 A–C 已接入传输抽象、设备目录和自建 Relay。阶段 D 已接入 Windows 的 ICE/STUN UDP 视频和自动 Relay 回退。双机、跨 NAT 和移动端 UDP 验收待完成。
 
 ### 阶段 A 实现与验证
 
@@ -55,6 +55,23 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 ```
 
 上述检查从设备 ID 开始，经本机 HTTPS/WSS 中转到合成 Windows Host，覆盖内层证书替换拒绝、密码和首次批准、画面、合成输入、文件、剪贴板、音频和断开。后续用独立网络上的 Host 和 Viewer 按同一清单验证双机和跨 NAT，记录链路、断网恢复及控制流在文件并发下的尾延迟。
+
+### 阶段 D Windows UDP 视频
+
+设备 ID 会话在通过 Host 审批后，经端到端 TLS 控制流交换 ICE 描述。libjuice 负责 UDP 候选、STUN 和候选对提名。本机回环桥将 MsQuic 的加密数据报交给 libjuice 实际用于探测的 UDP socket，复用同一个 NAT 映射。QUIC 仍验证已经确认的 Host TLS 证书，沿用一次性视频绑定票据。控制、输入、文件、剪贴板和音频继续走 Relay，Viewer 统计窗口显示混合路径。
+
+在 Windows x64 Host 和 Viewer 上用以下命令构建可选的 `juice.dll`。源码固定在 libjuice v1.7.6，构建目录保留上游许可证。可以把输出加入两个应用各自的可执行文件目录，或在启动进程前设置绝对路径。分发时随 DLL 提供上游许可证与对应源码链接。无 DLL、旧版对端、选择仅 TCP 或 UDP 不通时继续使用 Relay。[libjuice 源码与许可证](https://github.com/paullouisageneau/libjuice/tree/9924b454794e00237192c799b7d07d9c7b00af2e)
+
+```powershell
+$env:RELAXDESK_ICE_LIBRARY = (& ./scripts/build-ice.ps1 | Select-Object -Last 1)
+# 如需公网反射候选，在双方设置实际可达的 STUN 服务。
+# $env:RELAXDESK_STUN_HOST = '<你的 STUN 主机>'
+# $env:RELAXDESK_STUN_PORT = '3478'
+dotnet build RelaxDesk.sln -c Release
+dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true -- --relay-host-ice src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll
+```
+
+候选收集最大等待 1 秒，提名最大等待 3 秒，QUIC 绑定另有 3 秒上限。提名或绑定失败时使用 Relay 视频。已建立的 UDP 视频失联时切到预先绑定的 Relay 视频流，继续同一授权会话。Android Viewer 仍使用 TCP Relay。IPv6、不同 NAT 类型、公网 STUN、网络切换和长时质量需用双机矩阵实测。
 
 ## 1. 产品目标与边界
 无需账号即可使用设备 ID 连接；保留 IP/域名、LAN、Tailscale/frp 兼容及完全离线模式。官方协调服务与自建服务可选，初期不要求商业账号体系。P2P 不设人为画质/帧率付费限制；中转可配置资源配额，不承诺无限免费流量。以低延迟、真实画面和低端平板稳定 1080p30 为验收目标而非现有能力承诺，不做插帧。保持现有 Windows 会话、UAC、授权边界，不把网络可达等同于桌面可控。

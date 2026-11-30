@@ -75,17 +75,22 @@ internal static class VideoHostSession
         bool resumeFiles=hello.FileResume&&fileRoot is not null&&fileResumes is not null&&clipboardSources is null;
         string? fileScope=resumeFiles?await fileResumes!.Scope():null;
         using var datagrams = OpenDatagrams();
+        using var iceVideo = hello.IceVideo == true && datagrams is not null
+            ? WindowsIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, datagrams.Port)) : null;
         WindowsQuicDatagrams? OpenDatagrams()
         {
             if (backend == "test-udp-unavailable" || hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)) return null;
-            try { return identity.Listen(((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address); }
+            if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto || !WindowsIceVideoPath.Available))
+                return null;
+            try { return identity.Listen(hello.IceVideo == true ? IPAddress.Loopback : ((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address); }
             catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
             {
                 HostSessionLog.Write($"udp_unavailable type={error.GetType().Name}");
                 return null;
             }
         }
-        var quicTicket = datagrams is null ? null : new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
+        bool offerQuic = datagrams is not null && (hello.IceVideo != true || iceVideo is not null);
+        var quicTicket = !offerQuic ? null : new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var ticket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var dataTicket = fileRoot is null ? null : new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var clipboardTicket=SessionCapabilities.RichClipboard(features)?new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15)):null;
@@ -118,16 +123,18 @@ internal static class VideoHostSession
         string diagnosticSessionId = CursorDiagnostics.SessionId(ticket.Value);
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:datagrams?.Port ?? 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         int quicBudget = 0;
-        if (datagrams is not null)
+        if (offerQuic)
         {
+            bool direct = iceVideo is null || await IceVideoProtocol.Exchange(control, iceVideo, attach.Token);
             using var probe = CancellationTokenSource.CreateLinkedTokenSource(attach.Token);
             probe.CancelAfter(QuicDatagramAttachment.ProbeLimit);
             async Task<int> BindDatagrams()
             {
-                try { return await QuicDatagramAttachment.Accept(datagrams, quicTicket!, probe.Token); }
+                if (!direct) return 0;
+                try { return await QuicDatagramAttachment.Accept(datagrams!, quicTicket!, probe.Token); }
                 catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
                 {
                     if (error is not OperationCanceledException || !attach.IsCancellationRequested)
@@ -151,7 +158,7 @@ internal static class VideoHostSession
                 probe.Cancel();
                 await binding;
             }
-            if (quicBudget == 0) datagrams.Dispose();
+            if (quicBudget == 0) { datagrams!.Dispose(); iceVideo?.Dispose(); }
             await Wire.Write(control, new("quic-media-selected-v2", Width: quicBudget), attach.Token);
         }
         else if (hello.Network == NetworkMode.Udp) return;
@@ -688,6 +695,7 @@ internal static class VideoHostSession
                         }
                         usingStandby = true;
                         datagrams?.Dispose();
+                        iceVideo?.Dispose();
                     }
                     var timer = Stopwatch.StartNew();
                     try
@@ -711,6 +719,7 @@ internal static class VideoHostSession
                         usingStandby = true;
                         await standbyVideo.Write(frame, deadline.Token);
                         datagrams?.Dispose();
+                        iceVideo?.Dispose();
                     }
                     metrics.Add("send", timer.Elapsed.TotalMilliseconds); metrics.Add("capture", frame.CaptureMicroseconds / 1000d); metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
                     double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;

@@ -16,6 +16,13 @@ if (args is ["--session-attachment"]) { await SessionAttachmentChecks.Run(); ret
 if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
 if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return; }
 if (args is ["--relay-host", var relayHostPath]) { await DeviceDirectoryChecks.Run(relayHostPath); return; }
+#if WINDOWS
+if (args is ["--relay-host-ice", var iceHostPath])
+{
+    await WindowsIceRelayChecks.Run(iceHostPath);
+    return;
+}
+#endif
 if (args is ["--relay-container", var relayOrigin, var relayCertificate, var containerHostPath])
 { await DeviceRelayChecks.RunContainer(relayOrigin, relayCertificate, containerHostPath); return; }
 await DeviceDirectoryChecks.Run();

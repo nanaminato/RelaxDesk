@@ -10,6 +10,9 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using RelaxDesk.Core;
 
+internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoint, X509Certificate2, IQuicDatagrams> Connect,
+    bool ExpectUdp, Action? CutUdp = null);
+
 internal static class DeviceRelayChecks
 {
     public static async Task RunContainer(string origin, string certificate, string hostPath)
@@ -35,8 +38,17 @@ internal static class DeviceRelayChecks
     }
 
     public static async Task Run(DeviceDirectorySettings settings, Func<SocketsHttpHandler> handler,
-        string? hostPath, string folder, CancellationToken ct)
+        string? hostPath, string folder, CancellationToken ct, IceRelayFixture? ice = null)
     {
+        const string credentials = "a=ice-ufrag:Test\r\na=ice-pwd:0123456789abcdefghijkl\r\n";
+        string? filtered = IceVideoProtocol.FilterDescription(credentials +
+            "a=candidate:a 1 UDP 100 192.168.1.24 48210 typ host\r\n" +
+            "a=candidate:b 1 UDP 90 stun.example 48210 typ host\r\n" +
+            "a=candidate:c 1 TCP 80 192.168.1.24 48211 typ host\r\n" +
+            "a=candidate:d 1 UDP 70 ::ffff:224.0.0.1 48212 typ host\r\n");
+        if (filtered != credentials + "a=candidate:a 1 UDP 100 192.168.1.24 48210 typ host\r\na=end-of-candidates\r\n" ||
+            IceVideoProtocol.FilterDescription(credentials + credentials) is not null)
+            throw new IOException("ICE candidate or credentials validation failed");
         using var sockets = new HttpMessageInvoker(handler());
         using var wire = new HttpClient(handler()) { BaseAddress = settings.Origin };
         using var directory = new DeviceDirectoryClient(settings.Origin, settings.ServerId, handler());
@@ -94,7 +106,7 @@ internal static class DeviceRelayChecks
         await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Audio);
         Console.WriteLine("PASS relay namespace, Host proof and one-use grants, session/channel binding, inner TLS, independent file/control and group cleanup");
 
-        if (hostPath is not null) await VerifyRealHost(hostPath, folder, settings, handler, sockets, wire, directory, ct);
+        if (hostPath is not null) await VerifyRealHost(hostPath, folder, settings, handler, sockets, wire, directory, ct, ice);
 
         Task<ClientWebSocket> Open(string path, string token, SessionStreamKind? kind = null, ECDsa? key = null) =>
             DeviceRelayProtocol.Open(settings.Origin, path, token, ct, kind, sockets,
@@ -122,7 +134,8 @@ internal static class DeviceRelayChecks
     }
 
     static async Task VerifyRealHost(string hostPath, string folder, DeviceDirectorySettings settings,
-        Func<SocketsHttpHandler> handler, HttpMessageInvoker sockets, HttpClient wire, DeviceDirectoryClient directory, CancellationToken ct)
+        Func<SocketsHttpHandler> handler, HttpMessageInvoker sockets, HttpClient wire, DeviceDirectoryClient directory, CancellationToken ct,
+        IceRelayFixture? ice)
     {
         using var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
@@ -185,7 +198,7 @@ internal static class DeviceRelayChecks
             using var transport = new DeviceRelayTransport(route, handler(), sockets);
             using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
-                ConnectQuic = (_, _) => throw new IOException("Relay attempted UDP") };
+                OpenIceVideo = ice?.Open, ConnectQuic = ice?.Connect ?? ((_, _) => throw new IOException("Relay attempted unnegotiated UDP")) };
             bool pinConfirmed = false;
             var connecting = viewer.ConnectWithPassword(route.DeviceId, 48200, "", user, password, (presented, _) =>
             {
@@ -197,12 +210,26 @@ internal static class DeviceRelayChecks
             await Send("APPROVE " + approval.GetProperty("sessionId").GetString());
             await connecting;
             var frame = await viewer.Video.Read(ct);
-            if (frame.Data.Length == 0 || viewer.Video.TransportName != "TCP/TLS" ||
+            if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") ||
+                viewer.UsesIceVideo != (ice?.ExpectUdp == true) || ice is { ExpectUdp: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All)) throw new IOException("Relay media or approved capabilities missing");
             await Wire.Write(viewer.Control, new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, new Packet("ping-v2", 3), ct);
             while ((await Wire.Read(viewer.Control, ct)).Kind != "pong-v2") { }
+            if (ice?.CutUdp is { } cutUdp)
+            {
+                cutUdp();
+                using var fallback = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                fallback.CancelAfter(TimeSpan.FromSeconds(25));
+                MediaFrame recovered;
+                do { recovered = await viewer.Video.Read(fallback.Token); }
+                while (viewer.Video.TransportName == "UDP");
+                if (viewer.UsesIceVideo || viewer.Video.TransportName != "TCP/TLS" ||
+                    recovered.Codec == MediaCodec.H264 && !recovered.KeyFrame)
+                    throw new IOException("Established P2P video did not recover on Relay");
+                Console.WriteLine("PASS loss of the nominated UDP path switches to Relay in the same approved session");
+            }
 
             var audio = await AudioProtocol.Read(viewer.AudioData ?? throw new IOException("Relay audio stream is missing"), ct);
             if (audio.Data.Length == 0) throw new IOException("Relay audio is empty");
@@ -222,6 +249,9 @@ internal static class DeviceRelayChecks
             await process.WaitForExitAsync(ct);
             if (process.ExitCode != 0) throw new IOException(await errors);
             Console.WriteLine("PASS real synthetic Windows Host through device ID and Relay: first approval, password/device proof, inner TLS, video, input, file, clipboard, audio, disconnect");
+            if (ice is not null) Console.WriteLine(ice.ExpectUdp
+                ? "PASS ICE-nominated peer carries certificate-pinned QUIC video; remaining channels use Relay"
+                : "PASS ICE nomination timeout falls back to Relay video within the same approved session");
         }
         finally
         {

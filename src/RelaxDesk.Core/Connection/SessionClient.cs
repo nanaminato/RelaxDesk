@@ -17,6 +17,7 @@ public sealed class SessionClient : IDisposable
     bool disposed;
     int connectionStarted;
     IPAddress? directPeerAddress;
+    IIceVideoPath? iceVideo;
     public ISessionTransport? Transport { get; init; }
     ISessionTransport ActiveTransport => Transport ?? DirectTcpSessionTransport.Instance;
     public SslStream? AudioData{get;private set;}
@@ -57,13 +58,19 @@ public sealed class SessionClient : IDisposable
     }
     public NetworkMode Network { get; init; } = NetworkMode.Auto;
     public Func<IPEndPoint, X509Certificate2, IQuicDatagrams>? ConnectQuic { get; init; }
+    public Func<IIceVideoPath?>? OpenIceVideo { get; init; }
+    public bool UsesIceVideo => Volatile.Read(ref iceVideo) is not null && Video?.TransportName == "UDP";
     string? videoFallback;
     public string? VideoFallback
     {
         get => Volatile.Read(ref videoFallback);
         private set => Volatile.Write(ref videoFallback, value);
     }
-    void CloseQuic() => Interlocked.Exchange(ref quic, null)?.Dispose();
+    void CloseQuic()
+    {
+        Interlocked.Exchange(ref quic, null)?.Dispose();
+        Interlocked.Exchange(ref iceVideo, null)?.Dispose();
+    }
     int videoClosed;
     public void CloseVideo() { Volatile.Write(ref videoClosed, 1); CloseQuic(); Media?.Dispose(); }
 
@@ -72,7 +79,8 @@ public sealed class SessionClient : IDisposable
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         probe.CancelAfter(QuicDatagramAttachment.ProbeLimit);
         using var pinned = new X509Certificate2(Control.RemoteCertificate!);
-        var candidate = ConnectQuic!(new IPEndPoint(directPeerAddress!, port), pinned);
+        var endpoint = iceVideo?.LocalProxy ?? new IPEndPoint(directPeerAddress!, port);
+        var candidate = ConnectQuic!(endpoint, pinned);
         try
         {
             int budget = await QuicDatagramAttachment.Connect(candidate, ticket, probe.Token);
@@ -261,11 +269,23 @@ public sealed class SessionClient : IDisposable
             throw new InvalidOperationException("A session client can open only one control connection");
         PhaseChanged?.Invoke(ConnectionPhase.Connecting);
         Control = await Open(SessionStreamKind.Control, "control", approvalOnly);
-        var requestedNetwork = ConnectQuic is not null && directPeerAddress is not null && Network != NetworkMode.Tcp
+        IIceVideoPath? initialIce = ConnectQuic is not null && directPeerAddress is null && Network == NetworkMode.Auto
+            ? OpenIceVideo?.Invoke() : null;
+        if (initialIce is not null)
+        {
+            lock (ownedStreams)
+            {
+                if (disposed) initialIce.Dispose();
+                ObjectDisposedException.ThrowIf(disposed, this);
+                iceVideo = initialIce;
+            }
+        }
+        bool requestIce = initialIce is not null;
+        var requestedNetwork = ConnectQuic is not null && (directPeerAddress is not null || requestIce) && Network != NetworkMode.Tcp
             ? Network : (NetworkMode?)null;
         if (Network == NetworkMode.Udp && requestedNetwork is null)
             throw new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable);
-        bool requestQuicRecovery = RequestQuicRecovery && requestedNetwork == NetworkMode.Auto;
+        bool requestQuicRecovery = RequestQuicRecovery && !requestIce && requestedNetwork == NetworkMode.Auto;
         ConnectionStepChanged?.Invoke("certificate-confirmation");
         if (confirmFirstContact && !await confirmServer!(expected, ct))
         {
@@ -287,7 +307,7 @@ public sealed class SessionClient : IDisposable
                 Data: secret, Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token), ReconnectOnly: reconnectOnly,
                 Capabilities: H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
-                DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, Network:requestedNetwork,
+                DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, Network:requestedNetwork, IceVideo:requestIce ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
@@ -422,6 +442,8 @@ public sealed class SessionClient : IDisposable
             throw new AuthenticationException("Invalid QUIC media offer");
         if (approval.QuicRecovery is not null && (approval.QuicRecovery != true || !requestQuicRecovery))
             throw new AuthenticationException("Unsolicited or invalid QUIC recovery capability");
+        if (approval.IceVideo is not null && (approval.IceVideo != true || !requestIce || approval.QuicPort == 0))
+            throw new AuthenticationException("Invalid ICE video offer");
         SupportsQuicRecovery = approval.QuicRecovery == true;
         if (approval.ClipboardRecovery is not null && (approval.ClipboardRecovery != true || !RequestClipboardRecovery || !richClipboard))
             throw new AuthenticationException("Unexpected clipboard recovery capability");
@@ -443,7 +465,10 @@ public sealed class SessionClient : IDisposable
             IQuicDatagrams? candidate = null;
             try
             {
-                (candidate, budget) = await ProbeQuicMedia(approval.QuicPort, approval.QuicTicket!, ct);
+                bool direct = !requestIce || approval.IceVideo == true &&
+                    await IceVideoProtocol.Exchange(Control, initialIce!, ct);
+                if (direct) (candidate, budget) = await ProbeQuicMedia(approval.QuicPort, approval.QuicTicket!, ct);
+                else VideoFallback = "ice-direct-unavailable";
             }
             catch (Exception error) when (!ct.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
             {
@@ -464,10 +489,12 @@ public sealed class SessionClient : IDisposable
                 }
             }
             finally { candidate?.Dispose(); }
+            if (budget == 0 && requestIce) CloseQuic();
         }
         else if (requestedNetwork == NetworkMode.Udp) throw new UdpMediaUnavailableException(UdpMediaFailure.HostUnavailable);
         else if (Network == NetworkMode.Auto)
             VideoFallback = requestedNetwork is null ? "udp-local-unavailable" : "udp-not-offered";
+        if (approval.QuicPort == 0 && requestIce) CloseQuic();
 
         if (quic is null || Network == NetworkMode.Auto)
         {

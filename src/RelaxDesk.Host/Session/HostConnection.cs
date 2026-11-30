@@ -97,6 +97,8 @@ internal static class HostConnection
             throw new AuthenticationException("Unexpected video queue statistics on session request");
         if (hello.QuicRecovery is not null && (hello.QuicRecovery != true || hello.Network != NetworkMode.Auto))
             throw new AuthenticationException("Invalid QUIC recovery capability");
+        if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto || hello.QuicRecovery is not null))
+            throw new AuthenticationException("Invalid ICE video capability");
         if (hello.ClipboardPull is not null && (hello.ClipboardPull != "v1" || !requestedFeatures.Contains(SessionCapabilities.ClipboardFiles)))
             throw new AuthenticationException("Invalid clipboard pull capability");
         if (hello.ClipboardRecovery is not null && (hello.ClipboardRecovery != true || !SessionCapabilities.RichClipboard(requestedFeatures)))

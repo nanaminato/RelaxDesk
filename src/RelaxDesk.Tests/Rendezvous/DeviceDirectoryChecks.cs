@@ -12,14 +12,14 @@ internal static class DeviceDirectoryChecks
 {
     const string Route = "/v1/directory";
 
-    public static async Task Run(string? hostPath = null)
+    public static async Task Run(string? hostPath = null, IceRelayFixture? ice = null)
     {
         var folder = Directory.CreateTempSubdirectory("relaxdesk-directory-");
-        try { await RunChecks(folder.FullName, hostPath); }
+        try { await RunChecks(folder.FullName, hostPath, ice); }
         finally { folder.Delete(recursive: true); }
     }
 
-    static async Task RunChecks(string folder, string? hostPath)
+    static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(hostPath is null ? 35 : 80));
         var ct = deadline.Token;
@@ -201,7 +201,7 @@ internal static class DeviceDirectoryChecks
         await using var relayServer = CreateServer();
         await relayServer.StartAsync(ct);
         var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
-        await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct);
+        await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct, ice);
         await relayServer.StopAsync(ct);
     }
 

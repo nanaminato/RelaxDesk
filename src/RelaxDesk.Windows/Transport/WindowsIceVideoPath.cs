@@ -1,0 +1,177 @@
+using System.Buffers;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+using RelaxDesk.Core;
+
+namespace RelaxDesk.Windows;
+
+// libjuice owns the public UDP socket. Only opaque QUIC packets traverse ICE,
+// while MsQuic binds to a separate loopback socket and still verifies Host TLS.
+public sealed class WindowsIceVideoPath : IIceVideoPath
+{
+    const string Library = "RelaxDesk.Libjuice";
+    static readonly Lazy<nint> LibraryHandle = new(() =>
+    {
+        string path = Environment.GetEnvironmentVariable("RELAXDESK_ICE_LIBRARY") ??
+            Path.Combine(AppContext.BaseDirectory, "juice.dll");
+        return Path.IsPathFullyQualified(path) && NativeLibrary.TryLoad(path, out var handle) ? handle : 0;
+    });
+
+    static WindowsIceVideoPath() => NativeLibrary.SetDllImportResolver(typeof(WindowsIceVideoPath).Assembly,
+        (name, _, _) => name == Library ? LibraryHandle.Value : 0);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate void ReceiveNative(nint agent, nint data, nuint size, nint user);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Config
+    {
+        public int Mode;
+        public nint StunHost;
+        public ushort StunPort;
+        public nint TurnServers;
+        public int TurnCount;
+        public nint BindAddress;
+        public ushort PortBegin, PortEnd;
+        public nint OnState, OnCandidate, OnGathered;
+        public nint OnReceive, User;
+    }
+
+    sealed class Agent : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public Agent() : base(true) { }
+        protected override bool ReleaseHandle() { Destroy(handle); return true; }
+    }
+
+    [DllImport(Library, EntryPoint = "juice_create", CallingConvention = CallingConvention.Cdecl)]
+    static extern Agent Create(ref Config config);
+    [DllImport(Library, EntryPoint = "juice_destroy", CallingConvention = CallingConvention.Cdecl)]
+    static extern void Destroy(nint agent);
+    [DllImport(Library, EntryPoint = "juice_gather_candidates", CallingConvention = CallingConvention.Cdecl)]
+    static extern int GatherNative(Agent agent);
+    [DllImport(Library, EntryPoint = "juice_get_local_description", CallingConvention = CallingConvention.Cdecl)]
+    static extern int Description(Agent agent, [Out] byte[] data, nuint size);
+    [DllImport(Library, EntryPoint = "juice_set_remote_description", CallingConvention = CallingConvention.Cdecl)]
+    static extern int SetRemote(Agent agent, [MarshalAs(UnmanagedType.LPUTF8Str)] string description);
+    [DllImport(Library, EntryPoint = "juice_get_state", CallingConvention = CallingConvention.Cdecl)]
+    static extern int State(Agent agent);
+    [DllImport(Library, EntryPoint = "juice_send", CallingConvention = CallingConvention.Cdecl)]
+    static extern int Send(Agent agent, byte[] data, nuint size);
+
+    readonly Socket proxy = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+    readonly Agent agent;
+    readonly ReceiveNative receive;
+    readonly Task uploader;
+    IPEndPoint? localPeer;
+    int disposed;
+
+    public IPEndPoint LocalProxy { get; }
+    public static bool Available => LibraryHandle.Value != 0;
+
+    public static WindowsIceVideoPath? TryOpen(IPEndPoint? localPeer = null)
+    {
+        if (!Available) return null;
+        string? stun = Environment.GetEnvironmentVariable("RELAXDESK_STUN_HOST");
+        ushort port = ushort.TryParse(Environment.GetEnvironmentVariable("RELAXDESK_STUN_PORT"), out ushort configured) && configured > 0
+            ? configured : (ushort)3478;
+        try { return new(localPeer, stun, port); }
+        catch (Exception error) when (error is IOException or SocketException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        { return null; }
+    }
+
+    public WindowsIceVideoPath(IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null)
+    {
+        this.localPeer = localPeer;
+        receive = ReceiveFromIce;
+        nint stun = Marshal.StringToCoTaskMemUTF8(stunHost);
+        nint bind = Marshal.StringToCoTaskMemUTF8(bindAddress);
+        try
+        {
+            proxy.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            LocalProxy = (IPEndPoint)proxy.LocalEndPoint!;
+            var config = new Config { StunHost = stun, StunPort = stunPort, BindAddress = bind, OnReceive = Marshal.GetFunctionPointerForDelegate(receive) };
+            agent = Create(ref config);
+            if (agent.IsInvalid) { agent.Dispose(); throw new IOException("ICE agent could not start"); }
+            uploader = ForwardLocal();
+        }
+        catch
+        {
+            proxy.Dispose();
+            throw;
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(stun);
+            Marshal.FreeCoTaskMem(bind);
+        }
+    }
+
+    public async Task<string?> Gather(CancellationToken cancellation)
+    {
+        if (GatherNative(agent) != 0) return null;
+        // Allow STUN to contribute a reflexive candidate without holding up
+        // fallback when a STUN server or UDP route is unavailable.
+        await Task.Delay(TimeSpan.FromMilliseconds(650), cancellation);
+        var buffer = new byte[4096];
+        if (Description(agent, buffer, (nuint)buffer.Length) != 0) return null;
+        int length = Array.IndexOf(buffer, (byte)0);
+        return length > 0 ? Encoding.ASCII.GetString(buffer, 0, length) : null;
+    }
+
+    public async Task<bool> Nominate(string description, CancellationToken cancellation)
+    {
+        if (SetRemote(agent, description) != 0) return false;
+        while (true)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            int state = State(agent);
+            if (state == 4) return true; // libjuice COMPLETED means a pair was nominated.
+            if (state == 5) return false;
+            await Task.Delay(20, cancellation);
+        }
+    }
+
+    async Task ForwardLocal()
+    {
+        var data = new byte[2048];
+        EndPoint any = new IPEndPoint(IPAddress.Any, 0);
+        try
+        {
+            while (true)
+            {
+                var result = await proxy.ReceiveFromAsync(data.AsMemory(), SocketFlags.None, any).ConfigureAwait(false);
+                if (result.RemoteEndPoint is not IPEndPoint source || !IPAddress.IsLoopback(source.Address)) continue;
+                var expected = Interlocked.CompareExchange(ref localPeer, source, null) ?? source;
+                if (expected.Equals(source) && result.ReceivedBytes > 0)
+                    _ = Send(agent, data, (nuint)result.ReceivedBytes);
+            }
+        }
+        catch (Exception error) when (error is ObjectDisposedException or SocketException) { }
+    }
+
+    void ReceiveFromIce(nint _, nint data, nuint size, nint user)
+    {
+        var peer = Volatile.Read(ref localPeer);
+        if (peer is null || size is 0 or > 2048 || Volatile.Read(ref disposed) != 0) return;
+        var buffer = ArrayPool<byte>.Shared.Rent((int)size);
+        try
+        {
+            Marshal.Copy(data, buffer, 0, (int)size);
+            proxy.SendTo(buffer, 0, (int)size, SocketFlags.None, peer);
+        }
+        catch (Exception error) when (error is ObjectDisposedException or SocketException) { }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        proxy.Dispose();
+        agent.Dispose();
+        uploader.GetAwaiter().GetResult();
+        GC.KeepAlive(receive);
+    }
+}

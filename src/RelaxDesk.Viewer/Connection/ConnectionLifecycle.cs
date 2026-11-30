@@ -51,7 +51,7 @@ public sealed partial class ViewerWindow
                 return;
             }
             target = target with { UserName = name, Pin = relay is null ? RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(endpoint.ToString()) ?? "" : "",
-                FullControl = true, Relay = relay, Network = relay is null ? target.Network : NetworkMode.Tcp };
+                FullControl = true, Relay = relay, Network = relay is not null && target.Network != NetworkMode.Tcp ? NetworkMode.Auto : target.Network };
             token.Clear();
         }
         if (smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };

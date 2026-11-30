@@ -1,1 +1,13 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" /><ProjectReference Include="../RelaxDesk.Rendezvous/RelaxDesk.Rendezvous.csproj" /><Compile Include="../RelaxDesk.Host/Session/AttachmentRouter.cs" Link="Connection/AttachmentRouter.cs" /></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework Condition="'$(RelaxDeskIceTests)' == 'true'">net11.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" />
+    <ProjectReference Include="../RelaxDesk.Rendezvous/RelaxDesk.Rendezvous.csproj" />
+    <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" Condition="'$(RelaxDeskIceTests)' == 'true'" />
+    <Compile Include="../RelaxDesk.Host/Session/AttachmentRouter.cs" Link="Connection/AttachmentRouter.cs" />
+  </ItemGroup>
+</Project>
