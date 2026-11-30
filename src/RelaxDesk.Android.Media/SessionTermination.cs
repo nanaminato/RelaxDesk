@@ -9,7 +9,14 @@ public static class SessionTermination
     public static async Task Wait(Task control, IReadOnlyList<Task> workers, CancellationToken ct,
         TimeSpan? endGrace = null)
     {
-        var first = await Task.WhenAny(workers.Prepend(control)).ConfigureAwait(false);
+        Task first;
+        try { first = await Task.WhenAny(workers.Prepend(control)).WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (control.Exception?.GetBaseException() is RemoteSessionEndedException terminal)
+                ExceptionDispatchInfo.Capture(terminal).Throw();
+            throw;
+        }
         Exception? failure = null;
         try { await first.ConfigureAwait(false); }
         catch (Exception error) { failure = error; }

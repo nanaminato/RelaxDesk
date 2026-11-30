@@ -38,6 +38,16 @@ internal static class SessionTerminationTests
         var canceled = SessionTermination.Wait(silent.Task, [Task.FromException(eof)], stop.Token);
         stop.Cancel();
         await Expect<OperationCanceledException>(canceled, _ => true);
+        using var routeLoss = new CancellationTokenSource();
+        var stalledWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var routeRecovery = SessionTermination.Wait(silent.Task, [stalledWorker.Task], routeLoss.Token);
+        routeLoss.Cancel();
+        await Expect<OperationCanceledException>(routeRecovery.WaitAsync(TimeSpan.FromSeconds(1)), error =>
+        {
+            var recovery = ConnectionRecovery.EvaluateTransportFailure(error, true, true, false,
+                routeChanged: true, usesRelay: true);
+            return recovery is { Retry: true, ForceTcp: true, RecoveringNetwork: true };
+        });
         await Expect<RemoteSessionEndedException>(SessionTermination.Wait(
             Task.FromException(new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer)),
             [Task.FromException(eof)], stop.Token), e => e.Reason == SessionEndReason.ReplacedByViewer);
