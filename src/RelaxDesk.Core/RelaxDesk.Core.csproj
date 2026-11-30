@@ -2,6 +2,7 @@
   <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="RelaxDesk.Tests" />
+    <InternalsVisibleTo Include="RelaxDesk.Android.Tests" />
     <EmbeddedResource Include="Localization\Locales\*.json" />
   </ItemGroup>
 </Project>
