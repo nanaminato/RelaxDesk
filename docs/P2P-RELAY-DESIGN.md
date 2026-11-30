@@ -56,6 +56,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 
 上述检查从设备 ID 开始，经本机 HTTPS/WSS 中转到合成 Windows Host，覆盖内层证书替换拒绝、密码和首次批准、画面、合成输入、文件、剪贴板、音频和断开。后续用独立网络上的 Host 和 Viewer 按同一清单验证双机和跨 NAT，记录链路、断网恢复及控制流在文件并发下的尾延迟。
 
+独立容器回归可用 `dotnet run --project src/RelaxDesk.Tests -c Release -- --relay-container https://127.0.0.1:<端口> <签发证书.cer> <RelaxDesk.Host.dll>`。测试仅接受回环 HTTPS，以传入证书建立测试专用信任根，并强制视频和所有业务通道走容器的 WSS。合成 Host 使用 `RelaxDeskNativePath` 构建参数装入 `RelaxDesk.Native.dll`。本机 Linux 容器验收确认服务以非 root 用户运行，`/healthz` 正常，保留 SQLite 命名卷重启后 `/v1/directory` 返回相同 UUID。使用 Docker 动态端口时，重启后重新读取端口。
+
 可按部署容量调低并发上限。配置项 `Relay__MaxHosts`、`Relay__MaxSessions`、`Relay__MaxSessionsPerHost` 和 `Relay__MaxPendingChannels` 默认分别为 128、128、4 和 256。各项最小值为 1，最大值为各自默认值。Host 信令断开后释放会话和未配对通道名额。通过认证的通道申请在待配对队列满时收到 HTTP 503，客户端可按恢复策略重试。
 
 `relaxdesk.relay.channel_events` 以固定的 `outcome` 统计配对成功、授权拒绝、配对容量耗尽、配对超时、通道配额耗尽和空闲超时（`idle_timeout`）。指标不带设备 ID、票据或网络地址。运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --device-directory` 可验证生产 HTTPS/WSS 路径。测试将文件通道额度设为 128 KiB，将空闲超时设为 30 秒，验证文件流达到上限后关闭、无流量的音频通道到期关闭，以及双向 TLS 控制连接仍可传输数据。
@@ -178,7 +180,7 @@ Host 编码前 GPU 等比降采样，支持原始/4K/1440p/1080p/720p（能力�
 | D | `--loopback-relay` 验证候选校验与 RTT 决策，`--relay-host-ice` 验证本机 IPv6 ICE 提名和数据报转发、STUN 反射地址及超时回退 | 公网 IPv6、普通 NAT、CGNAT、禁用 UDP 与真实网关映射矩阵，记录成功率和选路耗时 |
 | E | `--relay-host-ice` 的文件并发、控制延迟、输入释放及 Relay 续传，Android 模拟器切网重连和 Linux 移动 QUIC 回环 | 双机丢包和切网、Android ARM64、全业务 P2P |
 | F | `--video-settings` 的 142 项画质与自适应检查，Android 的 28 项画质契约，合成 Host 缩放出画与桌面尺寸保持 | 真实 GPU、固定负载 10/30 分钟热稳定、LAN/P2P/Relay 对照和物理呈现 |
-| G | HTTPS/WSS 并发、配额、超时、重启与证书更换，120 秒回环完成 107 轮并发回收 | 独立服务长时资源和容量测量，按部署环境定额 |
+| G | HTTPS/WSS 并发、配额、超时、重启与证书更换，120 秒回环完成 107 轮并发回收，独立 Linux Relay 容器完成设备 ID 全业务中转 | 独立服务长时资源和容量测量，按部署环境定额 |
 
 ## 8. 既有 issue 整合
 本设计吸收 #5 GPU 传输分辨率、#6 动态配置与预设、#7 性能统计、#11 自适应质量；其完整验收要求仍有效（尤其旧端兼容、输入映射、画质预设及弱网滞回）。#13 仅吸收网络恢复部分，完整刷新与快捷键仍独立。#18 仅吸收硬件路径诊断，HEVC/AV1 和呈现同步仍独立。#4 Windows 会话恢复、#8 DPI/旋转、#9 HDR 回归及其他独立功能保留；不因设计文档合并而宣称功能完成。被整合事项可作为本路线子任务追踪，待实际实现验收再关闭。

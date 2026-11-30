@@ -56,13 +56,13 @@ internal static class DeviceRelayChecks
         var identity = await client.GetFromJsonAsync<DeviceDirectoryServer>("/v1/directory", ct.Token)
             ?? throw new IOException("Container directory unavailable");
         var folder = Directory.CreateTempSubdirectory("relaxdesk-relay-container-");
-        try { await Run(new(server, identity.ServerId), Handler, hostPath, folder.FullName, ct.Token); }
+        try { await Run(new(server, identity.ServerId), Handler, hostPath, folder.FullName, ct.Token, relayOnly: true); }
         finally { folder.Delete(recursive: true); }
     }
 
     public static async Task Run(DeviceDirectorySettings settings, Func<SocketsHttpHandler> handler,
         string? hostPath, string folder, CancellationToken ct, IceRelayFixture? ice = null, bool verifyQuota = false,
-        TimeSpan? soakDuration = null)
+        TimeSpan? soakDuration = null, bool relayOnly = false)
     {
         const string credentials = "a=ice-ufrag:Test\r\na=ice-pwd:0123456789abcdefghijkl\r\n";
         string? filtered = IceVideoProtocol.FilterDescription(credentials +
@@ -258,7 +258,7 @@ internal static class DeviceRelayChecks
         await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Audio);
         Console.WriteLine("PASS relay namespace, Host proof and one-use grants, session/channel binding, inner TLS, independent file/control and group cleanup");
 
-        if (hostPath is not null) await VerifyRealHost(hostPath, folder, settings, handler, sockets, wire, directory, ct, ice);
+        if (hostPath is not null) await VerifyRealHost(hostPath, folder, settings, handler, sockets, wire, directory, ct, ice, relayOnly);
 
         Task<ClientWebSocket> Open(string path, string token, SessionStreamKind? kind = null, ECDsa? key = null) =>
             DeviceRelayProtocol.Open(settings.Origin, path, token, ct, kind, sockets,
@@ -354,7 +354,7 @@ internal static class DeviceRelayChecks
 
     static async Task VerifyRealHost(string hostPath, string folder, DeviceDirectorySettings settings,
         Func<SocketsHttpHandler> handler, HttpMessageInvoker sockets, HttpClient wire, DeviceDirectoryClient directory, CancellationToken ct,
-        IceRelayFixture? ice)
+        IceRelayFixture? ice, bool relayOnly)
     {
         using var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
@@ -419,7 +419,7 @@ internal static class DeviceRelayChecks
 
             using var transport = new DeviceRelayTransport(route, handler(), sockets);
             using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
-                RequestDirectTcp = ice is not { ExpectUdp: false },
+                RequestDirectTcp = !relayOnly && ice is not { ExpectUdp: false },
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
                 RequestVideoScaling = ice is null, RequestPointerSync = ice is null,
                 OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true, RequestQuicAttachments = ice?.RequestFile == true, RequestQuicControl = ice?.RequestControl == true,
@@ -448,7 +448,7 @@ internal static class DeviceRelayChecks
                 throw;
             }
             var frame = await viewer.Video.Read(ct);
-            if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") || viewer.UsesDirectTcpVideo != (ice is null) ||
+            if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") || viewer.UsesDirectTcpVideo != (ice is null && !relayOnly) ||
                 viewer.UsesIceVideo != (ice?.ExpectUdp == true) || ice is { ExpectUdp: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
                 viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All))
@@ -613,7 +613,9 @@ internal static class DeviceRelayChecks
                 while (state.Kind != "video-settings-state-v2");
                 if (state.VideoSettings != request with { Generation = scaledFrame.VideoGeneration })
                     throw new IOException("Resolution change did not acknowledge the scaled video generation");
-                Console.WriteLine("PASS Host scales the encoded frame and retains display geometry over direct TCP video with Relay control");
+                Console.WriteLine(relayOnly
+                    ? "PASS Host scales the encoded frame and retains display geometry over TCP Relay video"
+                    : "PASS Host scales the encoded frame and retains display geometry over direct TCP video with Relay control");
             }
             await StopBridge();
             viewer.Dispose();
