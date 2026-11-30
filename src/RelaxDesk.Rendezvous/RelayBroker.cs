@@ -98,21 +98,30 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         }
     }
 
-    public Tunnel? StartTunnel(string session, SessionStreamKind kind, long sequence, string? proof)
+    public Tunnel? StartTunnel(string session, SessionStreamKind kind, long sequence, string? proof, out bool atCapacity)
     {
+        atCapacity = false;
         lock (sync)
         {
             Sweep();
-            if (pending.Count >= limits.MaxPendingChannels || !groups.TryGetValue(session, out var group) || sequence <= group.LastSequence ||
+            if (!groups.TryGetValue(session, out var group) || sequence <= group.LastSequence ||
                 (!group.ControlOpened && kind != SessionStreamKind.Control) || group.Opened.Contains(kind))
                 return null;
             using var viewer = DeviceIdentity.Import(group.ViewerKey);
             if (!DeviceRelayProtocol.VerifyViewer(viewer, session, kind, sequence, proof)) return null;
+            if (pending.Count >= limits.MaxPendingChannels)
+            {
+                atCapacity = true;
+                return null;
+            }
 
             string ticket = Token();
             var tunnel = new Tunnel(group, kind, ticket);
             if (!group.Host.Offers.Writer.TryWrite(new(ticket, kind)))
+            {
+                atCapacity = true;
                 return null;
+            }
             group.Opened.Add(kind);
             group.LastSequence = sequence;
             if (kind == SessionStreamKind.Control) group.ControlOpened = true;
@@ -154,6 +163,8 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
     void RemoveGroup(string token)
     {
         if (!groups.Remove(token, out var group)) return;
+        foreach (var (ticket, tunnel) in pending)
+            if (ReferenceEquals(tunnel.Group, group)) pending.Remove(ticket);
         _ = group.Lifetime.CancelAsync();
     }
 

@@ -70,9 +70,13 @@ internal static class RelayEndpoints
     {
         string? token = Ticket(context);
         if (token is null || ChannelKind(context) is not { } kind ||
-            !long.TryParse(context.Request.Headers[DeviceRelayProtocol.SequenceHeader].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long sequence) ||
-            relay.StartTunnel(token, kind, sequence, context.Request.Headers[DeviceRelayProtocol.ProofHeader]) is not { } tunnel)
+            !long.TryParse(context.Request.Headers[DeviceRelayProtocol.SequenceHeader].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long sequence))
         { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+        if (relay.StartTunnel(token, kind, sequence, context.Request.Headers[DeviceRelayProtocol.ProofHeader], out bool atCapacity) is not { } tunnel)
+        {
+            context.Response.StatusCode = atCapacity ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status401Unauthorized;
+            return;
+        }
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, tunnel.Group.Lifetime.Token);
         try

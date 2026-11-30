@@ -44,8 +44,7 @@ public static class DeviceRelayProtocol
         if (viewerKey is not null && kind is { } channel)
         {
             socket.Options.SetRequestHeader(SequenceHeader, sequence.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            socket.Options.SetRequestHeader(ProofHeader, Convert.ToHexString(viewerKey.SignData(ViewerTranscript(token, channel, sequence),
-                HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
+            socket.Options.SetRequestHeader(ProofHeader, SignViewer(viewerKey, token, channel, sequence));
         }
         try
         {
@@ -64,6 +63,10 @@ public static class DeviceRelayProtocol
             throw;
         }
     }
+
+    internal static string SignViewer(ECDsa key, string token, SessionStreamKind channel, long sequence) =>
+        Convert.ToHexString(key.SignData(ViewerTranscript(token, channel, sequence),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
 
     public static bool VerifyViewer(ECDsa key, string token, SessionStreamKind channel, long sequence, string? proof) =>
         proof is { Length: 128 } && proof.All(char.IsAsciiHexDigit) && sequence > 0 &&

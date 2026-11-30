@@ -37,11 +37,22 @@ internal static class DeviceDirectoryChecks
         var first = Join("first") ?? throw new IOException("First Relay Host rejected");
         var second = Join("second") ?? throw new IOException("Second Relay Host rejected");
         var third = Join("third") ?? throw new IOException("Third Relay Host rejected");
-        if (Join("fourth") is not null || broker.StartSession(first.Id, proof) is null ||
-            broker.StartSession(first.Id, proof) is not null || broker.StartSession(second.Id, proof) is null ||
+        var firstSession = broker.StartSession(first.Id, proof) ?? throw new IOException("First Relay session rejected");
+        var secondSession = broker.StartSession(second.Id, proof) ?? throw new IOException("Second Relay session rejected");
+        if (Join("fourth") is not null ||
+            broker.StartSession(first.Id, proof) is not null ||
             broker.StartSession(third.Id, proof) is not null)
             throw new IOException("Relay capacity or per-Host isolation failed");
+        const SessionStreamKind control = SessionStreamKind.Control;
+        var pending = broker.StartTunnel(firstSession, control, 1, DeviceRelayProtocol.SignViewer(key, firstSession, control, 1), out _)
+            ?? throw new IOException("First waiting channel rejected");
+        if (broker.StartTunnel(secondSession, control, 1, null, out bool unauthorized) is not null || unauthorized ||
+            broker.StartTunnel(secondSession, control, 1, DeviceRelayProtocol.SignViewer(key, secondSession, control, 1), out bool atCapacity) is not null || !atCapacity)
+            throw new IOException("Relay did not distinguish a full queue from invalid proof");
         broker.Leave(first);
+        if (broker.ClaimTunnel(pending.Ticket, control) is not null ||
+            broker.StartTunnel(secondSession, control, 1, DeviceRelayProtocol.SignViewer(key, secondSession, control, 1), out _) is null)
+            throw new IOException("Relay pending channel capacity was not released after Host disconnect");
         if (Join("fourth") is null) throw new IOException("Relay Host capacity was not released");
         if (broker.StartSession(third.Id, proof) is null) throw new IOException("Relay session capacity was not released");
         Console.WriteLine("PASS configurable Relay Host and session capacity with cleanup");
