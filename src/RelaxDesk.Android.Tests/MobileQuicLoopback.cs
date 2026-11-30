@@ -2,10 +2,11 @@ using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using RelaxDesk.Core;
+using RelaxDesk.Mobile.Media;
 
 internal static class MobileQuicLoopback
 {
-    internal static async Task Run(string peer, string certificate, string privateKey)
+    internal static async Task Run(string peer, string certificate, string privateKey, string avcFixture)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var ct = deadline.Token;
@@ -35,9 +36,10 @@ internal static class MobileQuicLoopback
             using var reliable = await client.OpenReliableStream(ct, QuicAttachment.ControlPriority);
             var video = new DatagramVideoChannel(budget, client.SendAsync, client.ReceiveAsync,
                 displayGeneration: true, videoGeneration: true);
-            byte[] payload = new byte[budget * 4];
-            System.Security.Cryptography.RandomNumberGenerator.Fill(payload);
-            var frame = new MediaFrame(MediaCodec.H264, 1, 0, 640, 360, true, false, 0, 0, [], payload, 2, 3);
+            await using var fixture = File.OpenRead(avcFixture);
+            var frame = await MediaProtocol.Read(fixture, ct, displayGeneration: true, videoGeneration: true);
+            if (frame.Data.Length <= budget || frame.Codec != MediaCodec.H264 || !frame.KeyFrame)
+                throw new InvalidDataException("The mobile QUIC fixture requires a multi-datagram AVC keyframe");
             var receivingFrame = video.Read(ct);
             await video.Write(frame, ct);
             await reliable.WriteAsync(bytes, ct);
@@ -47,8 +49,11 @@ internal static class MobileQuicLoopback
                 throw new IOException("Managed mobile QUIC reliable stream mismatch");
             var assembled = await receivingFrame;
             if (!assembled.KeyFrame || assembled.DisplayGeneration != frame.DisplayGeneration ||
-                assembled.VideoGeneration != frame.VideoGeneration || !assembled.Data.SequenceEqual(payload))
+                assembled.VideoGeneration != frame.VideoGeneration || !assembled.Data.SequenceEqual(frame.Data))
                 throw new IOException("Mobile QUIC video frame assembly mismatch");
+            if (new AvcFrameGate().Accept(assembled) != FrameAction.Reconfigure ||
+                !AvcAccessUnit.TryGetCodecSpecificData(assembled.Data, out _, out _))
+                throw new IOException("Reassembled AVC keyframe was rejected by the Android decoder gate");
             using var pending = await client.OpenReliableStream(ct);
             client.Dispose();
             try
@@ -57,7 +62,7 @@ internal static class MobileQuicLoopback
                 throw new InvalidOperationException("Pending mobile stream survived endpoint shutdown");
             }
             catch (IOException) { }
-            Console.WriteLine("PASS managed mobile QUIC multi-datagram video frame, prioritized reliable stream, EOF and endpoint shutdown");
+            Console.WriteLine("PASS managed mobile QUIC AVC decoder admission, prioritized reliable stream, EOF and endpoint shutdown");
         }
         finally
         {
