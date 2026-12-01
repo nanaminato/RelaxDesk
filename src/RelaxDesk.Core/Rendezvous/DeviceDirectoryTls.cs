@@ -10,7 +10,7 @@ internal static class DeviceDirectoryTls
 {
     internal static SocketsHttpHandler Handler(DeviceDirectorySettings settings, Action<DirectoryCertificate>? offer = null)
     {
-        var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = settings.UseSystemProxy };
         if (settings.CertificateSha256 is not null || offer is not null)
             handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
             {

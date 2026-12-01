@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net.Http.Json;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -197,6 +198,8 @@ internal static class DeviceDirectoryChecks
                     authorization!.RelayToken!, ct, invoker: pinnedSockets);
                 Check(signal.State == WebSocketState.Open, "Confirmed certificate works for HTTPS and WSS Relay");
             }
+            await CheckProxySelection(pinned, hostKey, ct);
+            checks++;
             Check(DeviceDirectoryProtocol.IsDeviceId(hostId) && otherId != hostId, "Distinct nine-digit IDs");
             Check(await directory.Lookup(hostId, ct) == new DeviceDirectoryEntry(hostId, hostPublicKey, fingerprint), "Lookup returns signed binding");
             try { await wrongNamespace.Lookup(hostId, ct); throw new InvalidOperationException("Wrong lookup namespace accepted"); }
@@ -349,6 +352,53 @@ internal static class DeviceDirectoryChecks
             throw new IOException("Changing Relay TLS certificate unexpectedly changed its namespace or device ID");
         Console.WriteLine("PASS Relay certificate replacement after restart with retained SQLite device identity");
         await rotated.StopAsync(ct);
+    }
+
+    static async Task CheckProxySelection(DeviceDirectorySettings settings, ECDsa hostKey, CancellationToken ct)
+    {
+        using var proxy = new TcpListener(IPAddress.Loopback, 0);
+        proxy.Start();
+        var originalProxy = HttpClient.DefaultProxy;
+        HttpClient.DefaultProxy = new WebProxy($"http://{proxy.LocalEndpoint}");
+        try
+        {
+            var direct = settings with { UseSystemProxy = false };
+            using var directDirectory = new DeviceDirectoryClient(direct);
+            var directAuthorization = await directDirectory.AuthorizeRelayHost(hostKey, ct);
+            using (var directSockets = new HttpMessageInvoker(DeviceDirectoryTls.Handler(direct)))
+            using (var directSignal = await DeviceRelayProtocol.Open(settings.Origin, DeviceRelayProtocol.HostSignalPath,
+                directAuthorization!.RelayToken!, ct, invoker: directSockets))
+                if (directSignal.State != WebSocketState.Open || proxy.Pending())
+                    throw new IOException("Direct HTTPS and WSS must bypass the default proxy");
+
+            using var proxiedDirectory = new DeviceDirectoryClient(settings);
+            Task lookup = proxiedDirectory.Lookup("100000000", ct);
+            await RejectConnect();
+            try { await lookup; throw new IOException("HTTPS did not honor the proxy refusal"); }
+            catch (HttpRequestException) { }
+
+            using var proxiedSockets = new HttpMessageInvoker(DeviceDirectoryTls.Handler(settings));
+            Task<ClientWebSocket> signal = DeviceRelayProtocol.Open(settings.Origin, DeviceRelayProtocol.HostSignalPath,
+                directAuthorization.RelayToken!, ct, invoker: proxiedSockets);
+            await RejectConnect();
+            try { using var unexpected = await signal; throw new IOException("WSS did not honor the proxy refusal"); }
+            catch (WebSocketException) { }
+        }
+        finally { HttpClient.DefaultProxy = originalProxy; }
+
+        async Task RejectConnect()
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            using var client = await proxy.AcceptTcpClientAsync(deadline.Token);
+            using var stream = client.GetStream();
+            using var reader = new StreamReader(stream);
+            var request = await reader.ReadLineAsync(deadline.Token);
+            if (request != $"CONNECT {settings.Origin.Authority} HTTP/1.1")
+                throw new IOException("Relay traffic did not tunnel through the default HTTP proxy");
+            while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 }) { }
+            await stream.WriteAsync("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), deadline.Token);
+        }
     }
 
     sealed class ManualTime : TimeProvider

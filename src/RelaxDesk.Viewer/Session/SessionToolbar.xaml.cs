@@ -144,19 +144,25 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     Action? openStatistics;
     Func<ToolbarStatistics>? statisticsSource;
     ToolbarStatistics? previousStatistics;
-    public void SetStatistics(Action? open, Func<ToolbarStatistics>? source)
+    Action<SessionPaths?>? pathsChanged;
+    SessionPaths? displayedPaths;
+    string sessionAddress = "";
+    public void SetStatistics(Action? open, Func<ToolbarStatistics>? source, Action<SessionPaths?>? onPathsChanged)
     {
         openStatistics = open;
         statistics.IsEnabled = open is not null;
         statisticsSource = source;
+        pathsChanged = onPathsChanged;
         previousStatistics = null;
-        RefreshConnectionInfo();
+        if (source is null) SetPaths(null);
+        else RefreshConnectionInfo();
     }
 
     void RefreshConnectionInfo()
     {
         if (statisticsSource is null) return;
         var sample = statisticsSource();
+        SetPaths(sample.Paths);
         PipelineRate? rate = null;
         if (previousStatistics is { } previous)
         {
@@ -168,7 +174,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         mediaRate = rate is null ? "— FPS   ·   — Mbit/s" : $"{rate.FramesPerSecond:F1} FPS   ·   {rate.ApplicationMegabitsPerSecond:F2} Mbit/s";
         string rtt = sample.ControlRtt < 0 ? "—" : $"{sample.ControlRtt:F1} ms";
         connectionTiming = $"{sample.Transport}   ·   RTT {rtt}";
-        statistics.ToolTip = mediaRate + "\n" + connectionTiming;
+        statistics.ToolTip = (sample.Paths is { } paths ? paths.Describe(includeTransport: true) + "\n" : "") +
+            mediaRate + "\n" + connectionTiming;
     }
     internal MenuItem AudioAction=>audio;
     public void SetAudio(bool enabled,double volume,bool muted,Action<double,bool> adjust)
@@ -273,8 +280,22 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
     public void SetEndpoint(string address)
     {
-        endpoint.Text = address;
-        endpoint.ToolTip = address;
+        sessionAddress = address;
+        RefreshEndpoint();
+    }
+
+    void SetPaths(SessionPaths? paths)
+    {
+        if (displayedPaths == paths) return;
+        displayedPaths = paths;
+        RefreshEndpoint();
+        pathsChanged?.Invoke(paths);
+    }
+
+    void RefreshEndpoint()
+    {
+        endpoint.Text = displayedPaths is { } paths ? paths.Describe() + " · " + sessionAddress : sessionAddress;
+        endpoint.ToolTip = displayedPaths is { } active ? sessionAddress + "\n" + active.Describe(includeTransport: true) : sessionAddress;
     }
 
     internal string EndpointText => endpoint.Text;

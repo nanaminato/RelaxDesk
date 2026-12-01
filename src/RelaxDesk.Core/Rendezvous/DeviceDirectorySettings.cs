@@ -2,6 +2,8 @@ namespace RelaxDesk.Core;
 
 public sealed record DeviceDirectorySettings(Uri Origin, Guid ServerId, string? CertificateSha256 = null)
 {
+    public bool UseSystemProxy { get; init; } = true;
+
     public static DeviceDirectorySettings? Parse(string origin, string serverId)
     {
         if (!Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||

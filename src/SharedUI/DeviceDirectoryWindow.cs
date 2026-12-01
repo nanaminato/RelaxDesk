@@ -14,6 +14,7 @@ namespace RelaxDesk.SharedUI;
 internal sealed partial class DeviceDirectoryWindow : Window
 {
     readonly CheckBox enabled = new();
+    readonly CheckBox useSystemProxy = new() { Margin = new(0, 8, 0, 0), IsChecked = true };
     readonly TextBox origin = new() { MaxLength = 256 };
     readonly TextBox namespaceId = new() { MaxLength = 40 };
     readonly TextBox deviceId = new() { MaxLength = 9 };
@@ -61,6 +62,12 @@ internal sealed partial class DeviceDirectoryWindow : Window
         namespaceId.Text = current?.ServerId.ToString("D") ?? "";
         Field(content, origin, "Directory.Origin");
         Field(content, namespaceId, "Directory.ServerId");
+        if (!viewer)
+        {
+            useSystemProxy.IsChecked = current?.UseSystemProxy ?? true;
+            LocalizedText.Bind(useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
+            content.Children.Add(useSystemProxy);
+        }
         lookup = ActionButton("Directory.Lookup");
         if (viewer)
         {
@@ -111,7 +118,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
     {
         bool idle = query is null;
         enabled.IsEnabled = save.IsEnabled = idle;
-        origin.IsEnabled = namespaceId.IsEnabled = deviceId.IsEnabled = lookup.IsEnabled = idle && enabled.IsChecked == true;
+        origin.IsEnabled = namespaceId.IsEnabled = useSystemProxy.IsEnabled = deviceId.IsEnabled = lookup.IsEnabled = idle && enabled.IsChecked == true;
         connect.IsEnabled = idle && relayTarget is not null;
     }
 
@@ -129,8 +136,10 @@ internal sealed partial class DeviceDirectoryWindow : Window
     DeviceDirectorySettings? ReadSettings()
     {
         var settings = DeviceDirectorySettings.Parse(origin.Text, namespaceId.Text);
-        return settings is not null && original?.Origin == settings.Origin && original.ServerId == settings.ServerId
-            ? original : settings;
+        if (settings is null) return null;
+        string? pin = original?.Origin == settings.Origin && original.ServerId == settings.ServerId
+            ? original.CertificateSha256 : null;
+        return settings with { CertificateSha256 = pin, UseSystemProxy = useSystemProxy.IsChecked == true };
     }
 
     bool ConfirmCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate) =>

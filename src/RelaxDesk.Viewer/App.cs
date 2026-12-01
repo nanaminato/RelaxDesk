@@ -375,12 +375,21 @@ public sealed partial class ViewerWindow : Window
             StartAudio(connection,audioTraffic,permissionGate,cancellation.Token);
             long initialCoalescedMoves = outgoing.CoalescedMoves;
             long initialDroppedPointerMoves = Interlocked.Read(ref droppedPointerMoves);
-            BeginStatistics(()=>new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),relay is null ? connection.Video.TransportName : connection.UsesIceVideo ? connection.ControlUsesQuic ? "P2P QUIC / Relay standby" : "P2P UDP video / Relay" : connection.UsesDirectTcpVideo ? "Direct TCP video / Relay" : "Relay / TCP/TLS",connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight)),
-                new(new ConnectionEndpoint(target.Host, target.Port).ToString(), DateTimeOffset.UtcNow,
+            SessionPaths Paths(string videoTransport) => SessionPaths.FromTransport(relay is not null, videoTransport,
+                connection.UsesIceVideo, connection.UsesDirectTcpVideo, connection.ControlUsesQuic);
+            BeginStatistics(() =>
+            {
+                string transport = connection.Video.TransportName;
+                return new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),transport,connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight),Paths(transport));
+            }, new(relay is null ? new ConnectionEndpoint(target.Host, target.Port).ToString() : SessionEndpoint, DateTimeOffset.UtcNow,
                     DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                     connection.InputVersion, connection.DisplayVersion, connection.VideoVersion, [.. connection.Features]));
-            toolbarStatisticsSource = () => new(metrics.ReadCounters(), connection.Video.TransportName,
-                connection.VideoTransportRevision, Volatile.Read(ref latestControlRtt));
+            toolbarStatisticsSource = () =>
+            {
+                string transport = connection.Video.TransportName;
+                return new(metrics.ReadCounters(), transport, connection.VideoTransportRevision,
+                    Volatile.Read(ref latestControlRtt), Paths(transport));
+            };
 
             void RequestKeyFrame()
             {

@@ -33,7 +33,7 @@ internal sealed partial class DeviceDirectoryWindow
             string hostFingerprint = new('A', 64);
             var settings = new DeviceDirectorySettings(new Uri("https://directory.example/"), Guid.NewGuid());
             var certificate = new DirectoryCertificate(new string('B', 64), DateTime.Today, DateTime.Today.AddDays(1));
-            var pinnedSettings = settings with { CertificateSha256 = certificate.Sha256 };
+            var pinnedSettings = settings with { CertificateSha256 = certificate.Sha256, UseSystemProxy = viewer };
             int confirmations = 0;
             DeviceDirectorySettings? persisted = null;
             DeviceRelayTarget? selected = null;
@@ -53,6 +53,12 @@ internal sealed partial class DeviceDirectoryWindow
                 {
                     if (dialog.origin.IsEnabled) throw new InvalidOperationException("Directory should be disabled by default");
                     dialog.enabled.IsChecked = true;
+                    if (!viewer)
+                    {
+                        if (dialog.useSystemProxy.IsChecked != true || !dialog.useSystemProxy.IsEnabled)
+                            throw new InvalidOperationException("Host directory should use the system proxy by default");
+                        dialog.useSystemProxy.IsChecked = false;
+                    }
                     dialog.origin.Text = "http://directory.example";
                     dialog.namespaceId.Text = settings.ServerId.ToString("D");
                     dialog.save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

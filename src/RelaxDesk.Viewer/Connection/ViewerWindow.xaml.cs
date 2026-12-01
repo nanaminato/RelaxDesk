@@ -11,7 +11,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     DeviceRelayTarget? relayTarget;
-    string SessionEndpoint => relayTarget is { } route ? Strings.Format("Directory.RelaySelected", route.DeviceId) : host.Text;
+    string SessionEndpoint => relayTarget is { } route ? $"{Strings.Get("Directory.DeviceId")} {route.DeviceId}" : host.Text;
 
     bool optionsExpanded, desktopView;
     Rect connectionBounds;
@@ -221,7 +221,9 @@ public sealed partial class ViewerWindow
     }
     void UpdateViewTitle()
     {
-        Title = desktopView ? previewing ? Strings.Get("Ui.ViewerWindow.Text044") : Strings.Format("Ui.ViewerWindow.Text058",host.Text) : Strings.Get("Viewer.WindowTitle");
+        Title = desktopView ? previewing ? Strings.Get("Ui.ViewerWindow.Text044") : Strings.Format("Ui.ViewerWindow.Text058",SessionEndpoint) : Strings.Get("Viewer.WindowTitle");
+        if (desktopView && !previewing && sessionPaths is { } paths)
+            Title = paths.Describe() + " · " + Title;
         if (desktopView && !previewing && fileClipboardStatus.Length > 0)
             Title += " · " + fileClipboardStatus;
     }

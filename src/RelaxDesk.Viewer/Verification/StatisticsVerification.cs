@@ -34,6 +34,11 @@ public sealed partial class ViewerWindow
         if (SessionStatisticsWindow.FallbackDescription(null) != "" ||
             SessionStatisticsWindow.FallbackDescription("udp-attach-failed") == SessionStatisticsWindow.FallbackDescription("future-reason"))
             throw new IOException("Unknown fallback cause was presented as a UDP attachment failure");
+        if (SessionPaths.FromTransport(true, "UDP", true, false, false) != new SessionPaths(SessionPath.PeerQuic, SessionPath.Relay) ||
+            SessionPaths.FromTransport(true, "TCP/TLS", false, false, true) != new SessionPaths(SessionPath.Relay, SessionPath.PeerQuic) ||
+            SessionPaths.FromTransport(true, "TCP/TLS", false, true, false) != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay) ||
+            SessionPaths.FromTransport(true, "TCP/TLS", false, false, false) != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
+            throw new IOException("Video and control routes were not classified independently");
         string root=Path.Combine(Path.GetFullPath(fixtures),"statistics-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -84,13 +89,16 @@ public sealed partial class ViewerWindow
                 var bar = window.sessionToolbar;
                 await Until(() => bar.StatisticsAction.IsEnabled &&
                     !bar.MediaRateText.Contains('—') && bar.ConnectionTimingText.Contains(" ms"));
+                if (!bar.EndpointText.Contains("视频 直连 · 控制 直连") ||
+                    !window.Title.Contains("视频 直连 · 控制 直连"))
+                    throw new IOException("Active route missing from the connection bar or window title");
                 bar.StatisticsAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 var panel=window.statisticsWindow??throw new IOException("Panel absent after clicking the toolbar readings");
                 await Until(()=>panel.Updates>=2&&!panel.DisplayText.Contains("控制往返（含排队）：未采集"));
                 if (panel.Owner != window || !panel.IsVisible ||
                     IsWindowEnabled(new System.Windows.Interop.WindowInteropHelper(window).Handle))
                     throw new IOException("Connection information did not open as an owned modal dialog");
-                foreach (string label in new[] { "采样时间（UTC）", "活动 ID", "本地系统", "可用带宽：未测量", "地址：127.0.0.1:", "共享物理桌面", "网关：直连" })
+                foreach (string label in new[] { "采样时间（UTC）", "活动 ID", "本地系统", "可用带宽：未测量", "地址：127.0.0.1:", "共享物理桌面", "控制 直连 (TCP/TLS)" })
                     if (!panel.DisplayText.Contains(label)) throw new IOException($"Connection details missing: {label}");
                 string? copied = null;
                 panel.WriteToClipboard = report => copied = report;

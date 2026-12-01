@@ -13,11 +13,13 @@ public sealed class DirectoryPreferences(bool host)
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(KeyPath);
-            if (key?.GetValue(valueName) is not string[] { Length: 2 or 3 } values ||
+            if (key?.GetValue(valueName) is not string[] { Length: 2 or 3 or 4 } values ||
                 DeviceDirectorySettings.Parse(values[0], values[1]) is not { } settings) return null;
             if (values.Length == 2) return settings;
-            return values[2].Length == 64 && values[2].All(char.IsAsciiHexDigit)
-                ? settings with { CertificateSha256 = values[2].ToUpperInvariant() } : null;
+            if (values.Length == 4 && (values[3] != "direct" || !host)) return null;
+            string? pin = values.Length == 4 && values[2] == "-" ? null : values[2];
+            if (pin is not null && (pin.Length != 64 || !pin.All(char.IsAsciiHexDigit))) return null;
+            return settings with { CertificateSha256 = pin?.ToUpperInvariant(), UseSystemProxy = values.Length != 4 };
         }
         catch (Exception error) when (error is IOException or System.Security.SecurityException or UnauthorizedAccessException)
         { return null; }
@@ -27,8 +29,13 @@ public sealed class DirectoryPreferences(bool host)
     {
         using var key = Registry.CurrentUser.CreateSubKey(KeyPath);
         if (settings is null) key.DeleteValue(valueName, throwOnMissingValue: false);
-        else key.SetValue(valueName, settings.CertificateSha256 is { } pin
-            ? new[] { settings.Origin.AbsoluteUri, settings.ServerId.ToString("D"), pin }
-            : new[] { settings.Origin.AbsoluteUri, settings.ServerId.ToString("D") }, RegistryValueKind.MultiString);
+        else
+        {
+            string origin = settings.Origin.AbsoluteUri, serverId = settings.ServerId.ToString("D");
+            string[] values = host && !settings.UseSystemProxy
+                ? [origin, serverId, settings.CertificateSha256 ?? "-", "direct"]
+                : settings.CertificateSha256 is { } pin ? [origin, serverId, pin] : [origin, serverId];
+            key.SetValue(valueName, values, RegistryValueKind.MultiString);
+        }
     }
 }

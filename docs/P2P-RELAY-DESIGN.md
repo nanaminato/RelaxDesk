@@ -27,7 +27,7 @@ dotnet run --project src/RelaxDesk.Rendezvous -- --urls 'https://0.0.0.0:8443'
 
 Windows Host 和 Viewer 在保存设置前连接目录服务并验证其 UUID。若证书的地址与有效期正确，且证书链仅因根证书不受信任或链不完整而失败，界面会显示证书 SHA-256 指纹供用户核对。确认后以该指纹重试验证，并将指纹与地址和 UUID 一起保存在当前用户的 RelaxDesk 设置内。目录 HTTPS 和中继 WSS 使用同一份信任。已固定的证书更换后，需要重新打开设置并保存以确认新证书。
 
-1. Host 在「设置 → 设备目录」中启用自建服务，填入 HTTPS 地址和 UUID。开始共享后，HostShell 使用独立的当前用户 Windows CNG 非导出密钥注册该 Host 的 TLS 指纹，并每 30 秒续期。共享页显示在线状态，可复制设备 ID。
+1. Host 在「设置 → 设备目录」中启用自建服务，填入 HTTPS 地址和 UUID。默认勾选「使用本机系统代理」，设备目录 HTTPS 和 Relay WSS 均使用当前进程的默认代理。取消勾选后，这两类连接直连。保存会按新选择重新连接目录和 Relay，正在通过该 Relay 的会话可能断开。代理选择不改变证书校验。开始共享后，HostShell 使用独立的当前用户 Windows CNG 非导出密钥注册该 Host 的 TLS 指纹，并每 30 秒续期。共享页显示在线状态，可复制设备 ID。
 2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，查询在线后点击「通过 Relay 连接」，再输入 Host 用户名和密码。核对 Viewer 对话框和 Host 显示的 TLS 指纹，首次连接按 Host 的准入策略批准。Windows Viewer 显示实际 TLS 指纹供确认并记住，后续连接复用相同指纹。目录或 Host 提供的指纹与记录不一致时，连接会在发送密码前停止。更换 Host 证书后，可对选中的设备清除证书记录，再核对新指纹。勾选「记住密码」后，成功登录的凭据会按目录地址、目录 UUID 和设备 ID 保存在 Windows 凭据管理器。IP／域名直连入口仍可用。
 3. 停止共享或关闭目录设置会停止心跳，服务端现有在线记录在租约到期后消失。目录不可用时，本地共享及直连继续运行。关闭自建目录设置会恢复仅直连。
 
@@ -80,7 +80,7 @@ Windows 本机使用 `--relay-soak 120` 完成 107 轮，121.3 秒内转发 112,
 
 ### 阶段 D Windows UDP 视频
 
-设备 ID 会话在通过 Host 审批后，经端到端 TLS 控制流交换 ICE 描述。libjuice 负责 UDP 候选、STUN 和候选对提名。本机回环桥将 MsQuic 的加密数据报交给 libjuice 实际用于探测的 UDP socket，复用同一个 NAT 映射。QUIC 仍验证已经确认的 Host TLS 证书，沿用一次性视频绑定票据。控制、输入、文件、剪贴板和音频继续走 Relay，Viewer 统计窗口显示混合路径。
+设备 ID 会话在通过 Host 审批后，经端到端 TLS 控制流交换 ICE 描述。libjuice 负责 UDP 候选、STUN 和候选对提名。本机回环桥将 MsQuic 的加密数据报交给 libjuice 实际用于探测的 UDP socket，复用同一个 NAT 映射。QUIC 仍验证已经确认的 Host TLS 证书，沿用一次性视频绑定票据。Windows Viewer 的窗口标题、全屏连接栏和连接统计分别显示视频与控制的实际路径。使用 P2P 视频和 Relay 控制时，两条路径分别标注，视频回退后随当前路径更新。
 
 自动模式下，双方支持直连 TCP 时，Host 在已审批的控制连接中提供最多八个监听候选。候选可含 LAN 和 Host 网卡上的公网地址。部署方已有端口映射或透明 TCP 转发时，可在启动 Host 前设置 `RELAXDESK_PUBLIC_TCP_ENDPOINTS`，填写逗号分隔的 IP 和外部端口，例如 `203.0.113.24:443,[2001:db8::24]:8443`。使用实际分配的地址，并将外部端口转到 Host 的监听端口。最多接受四个配置候选，其余位置留给监听地址。
 
