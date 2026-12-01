@@ -135,6 +135,7 @@ public sealed class SessionClient : IDisposable
     public SslStream? Data { get; private set; }
     public string[] Capabilities { get; private set; } = [];
     public Func<ECDsa>? OpenDeviceKey { get; init; }
+    public Func<CancellationToken, Task<TotpAnswer?>>? RequestTotp { get; init; }
     public bool RequestPointerCompression { get; init; }
     public bool RequestPointerSync { get; init; }
     public bool SupportsPointerSync { get; private set; }
@@ -355,6 +356,24 @@ public sealed class SessionClient : IDisposable
             ConnectionStepChanged?.Invoke("host-approval");
             approval = await Wire.Read(Control, ct);
         }
+        if (approval.Kind == TotpExchange.Challenge)
+        {
+            var requestTotp = RequestTotp;
+            if (userName is null || !deviceChallenged || reconnectOnly || requestTotp is null)
+                throw new HostAdmissionException(TotpExchange.Rejected);
+            byte[] nonce = TotpExchange.ReadChallenge(approval);
+            using var answerDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            answerDeadline.CancelAfter(TotpExchange.Timeout - TimeSpan.FromSeconds(2));
+            var answer = await requestTotp(answerDeadline.Token);
+            await Wire.Write(Control, answer is null ? new(TotpExchange.Cancelled) :
+                TotpExchange.CreateResponse(nonce, answer), answerDeadline.Token);
+            if (answer is null)
+                throw new HostAdmissionException(TotpExchange.Cancelled);
+            var result = await Wire.Read(Control, answerDeadline.Token, TotpExchange.MaximumPacketBytes);
+            if (result != new Packet(TotpExchange.Accepted))
+                throw new HostAdmissionException(TotpExchange.Rejected);
+            approval = await Wire.Read(Control, ct);
+        }
         bool lockedConsole = approval.Kind == FullControlProtocol.LockedConsoleChallenge;
         if (lockedConsole)
         {
@@ -408,7 +427,7 @@ public sealed class SessionClient : IDisposable
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
         if (lockedConsole && approval == new Packet(FullControlProtocol.LockedConsoleOccupied))
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
-        if (approval.Kind is "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5" or "admission-rdp-taken-over-v1" or "admission-rdp-takeover-failed-v1")
+        if (approval.Kind is FullControlProtocol.UpdateRequired or TotpExchange.Rejected or "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5" or "admission-rdp-taken-over-v1" or "admission-rdp-takeover-failed-v1")
         {
             if (approval != new Packet(approval.Kind)) throw new InvalidDataException("Invalid admission status");
             throw new HostAdmissionException(approval.Kind);

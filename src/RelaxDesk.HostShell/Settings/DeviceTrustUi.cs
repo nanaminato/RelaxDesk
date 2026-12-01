@@ -24,6 +24,20 @@ internal sealed partial class HostWindow
 
     void ConfigureDeviceTrust()
     {
+        trustedDeviceSettings.Authenticator.Click += (_, _) => ConfigureAuthenticator();
+        trustedDeviceSettings.ClearTrusted.Click += async (_, _) =>
+        {
+            if (Host.Running || RestartPending)
+            {
+                trustNotice.Text = Strings.Get("Admission.StopBeforeTotpSettings");
+                return;
+            }
+            if (MessageBox.Show(Strings.Get("Admission.ClearTrustedDevices"), Strings.Get("Admission.Authentication"),
+                MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+            try { SetTrusted(await deviceTrust.Clear()); }
+            catch (Exception error) when (IsTrustStorageError(error))
+            { trustNotice.Text = Strings.Get("Admission.TotpSaveFailed"); }
+        };
         trustedDevices.SelectionChanged += (_, _) => forgetDevice.IsEnabled = !trustBusy && trustedDevices.SelectedItem is ListBoxItem;
         forgetDevice.Click += async (_, _) =>
         {
@@ -70,7 +84,7 @@ internal sealed partial class HostWindow
             ? requestEvent.DeviceFingerprint : null;
         rememberDevice.IsChecked = false;
         bool known = activeDeviceFingerprint is { } fingerprint && KnownDevice(fingerprint);
-        rememberDevice.Visibility = !requestEvent.PasswordLogin && activeDeviceFingerprint is not null && !known ? Visibility.Visible : Visibility.Collapsed;
+        rememberDevice.Visibility = activeDeviceFingerprint is not null && !known ? Visibility.Visible : Visibility.Collapsed;
         if (known && !requestEvent.PasswordLogin) peer.Text += Environment.NewLine + Strings.Get("Ui.DeviceTrustUi.Text195");
     }
 

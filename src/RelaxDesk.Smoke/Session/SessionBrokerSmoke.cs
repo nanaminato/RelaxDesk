@@ -56,6 +56,12 @@ internal static class SessionBrokerSmoke
             string pin = new('A', 64);
             string publicKey = DeviceIdentity.Export(device);
             string fingerprint = DeviceIdentity.Fingerprint(device);
+            var grantProfile = LockedConsoleAuthorization.Create(publicKey, pin, Guid.NewGuid(), 1000);
+            Check(LockedConsoleAuthorization.IsValid(grantProfile, 1000));
+            Check(!LockedConsoleAuthorization.IsValid(grantProfile, grantProfile.Sequence));
+            Check(!LockedConsoleAuthorization.IsValid(grantProfile with { Origin = "invalid" }, 1000));
+            Check(!LockedConsoleAuthorization.IsValid(grantProfile with { Data = new byte[16] }, 1000));
+            Check(!LockedConsoleAuthorization.IsValid(grantProfile with { Kind = "locked-console-profile-v1" }, 1000));
             bool Trusted(string value) => value == fingerprint;
             LockedConsoleChallenge Issue() => new(requester, publicKey, pin, clock);
             var proof = Issue();

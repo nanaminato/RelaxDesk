@@ -124,6 +124,11 @@ public sealed class SingleSessionAdmission
     readonly object sync = new();
     Lease? active, reserved;
 
+    public bool IsOccupied
+    {
+        get { lock (sync) return active is not null || reserved is not null; }
+    }
+
     public Lease? Begin()
     {
         lock (sync)

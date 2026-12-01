@@ -68,7 +68,7 @@ Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 
 1. 安装版本匹配的 Host 和 Viewer。在 Host 的服务设置中更新或修复 Broker，连接服务并开始共享。通过现有 RelaxDesk 用户名、密码和本机批准，将测试 Viewer 登记为受信任设备。
 2. 在 Host 的「设置系统服务」中找到「无人值守锁屏访问」，选择受信任的 Viewer，点击「授权所选设备」并确认 Windows 提权提示。Host 自动使用当前共享的 TLS 证书指纹。
 
-   也可勾选「允许凭 RelaxDesk 用户名和密码进行无人值守锁屏访问」。此模式允许新 Viewer 在通过 RelaxDesk 密码认证后连接，无需预先添加到受信任设备。首次连接仍需核对 Host TLS 指纹。Broker 通过经管理员批准的密码校验记录独立验证锁屏请求。更改 RelaxDesk 登录密码或更换 Host TLS 证书后，请重新启用该选项。
+   可以启用 [TOTP 设备准入](TOTP-DEVICE-ADMISSION.md) 处理首次连接。锁屏和断开 RDP 仍须预先由本机管理员授权该设备及 Host TLS 指纹。Broker 独立验证受保护的机器配置和设备私钥证明。
 
 3. 保持 Windows 账户登录，断开 MSTSC。用已授权 Viewer 重新连接，确认出现 Windows 锁屏，输入由 Windows 验证的解锁凭据。通过**同一条 Viewer 连接**验证普通桌面的画面与键鼠。确认期间无需重新打开 MSTSC，锁屏连接中也没有剪贴板、文件和音频通道。
 4. 保存 [MSTSC 日志](RDP-DISCONNECT-INVESTIGATION.md)。成功时应能关联 `locked_console_device_verified`、`locked_console_session_recovered`、`locked_console_worker_ready` 和 `service_desktop_transition`，并确认原 Host PID 没有改变。如果生产环境拒绝附加，保存 `locked_console_recovery_failed` 的 Win32 错误码以及当前控制台、原 WTS 会话和 Broker 版本。

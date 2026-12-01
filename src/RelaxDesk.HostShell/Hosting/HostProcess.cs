@@ -103,8 +103,10 @@ internal sealed class HostProcess
                         if(id is not {Length:32}||!id.All(char.IsAsciiHexDigit))throw new IOException("Host request identity missing");
                         SessionId=id;
                     }
-                    Pending=type=="approval-request";
-                    if(type is "session-ended" or "listening") {SessionId=null;}
+                    if (type is "approval-request" or "native-approval-request" or "locked-console-approved" or "approved")
+                        Pending = type == "approval-request";
+                    if (type == "listening" || type == "session-ended" && id == SessionId)
+                    { SessionId = null; Pending = false; }
                     if (type == "listening" && IPAddress.TryParse(address, out var ip) &&
                         data.RootElement.GetProperty("port").TryGetInt32(out int port) && port is > 0 and <= 65535)
                         ListeningEndpoint = new(ip, port);
@@ -153,11 +155,11 @@ internal sealed class HostProcess
         catch(Exception e) when(e is IOException or ObjectDisposedException or InvalidOperationException) { }
         finally {commands.Release();}
     }
-    public Task Decide(bool allow,string? expectedSessionId=null,bool newDevice=false)
+    public Task Decide(bool allow,string? expectedSessionId=null,bool newDevice=false,bool remember=false)
     {
         var child=process;string? id=expectedSessionId??SessionId;
         if(child is null||!Pending||id is null||id!=SessionId)return Task.CompletedTask;
-        Pending=false;return Send(child,(allow?(newDevice?"APPROVE_NEW":"APPROVE"):"DENY")+" "+id);
+        Pending=false;return Send(child,(allow?(remember?"APPROVE_REMEMBER":newDevice?"APPROVE_NEW":"APPROVE"):"DENY")+" "+id);
     }
     public Task RevokeDevice(string fingerprint) =>
         process is { } child ? Send(child, "REVOKE " + fingerprint) : Task.CompletedTask;

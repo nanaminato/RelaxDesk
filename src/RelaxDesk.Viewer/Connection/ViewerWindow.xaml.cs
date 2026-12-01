@@ -113,14 +113,41 @@ public sealed partial class ViewerWindow
     internal bool ConnectionPanelVisible => connectionOverlay.Visibility == Visibility.Visible;
     internal bool BasicConnectionReady => host.IsVisible && port.IsVisible && pinnedConnection.IsChecked != true;
     internal void SetConnectionText(string text) => invitation.Text = text;
-    Task<bool> ConfirmPasswordServer(string pin, CancellationToken cancellation)
+    async Task<bool> ConfirmPasswordServer(string pin, CancellationToken cancellation)
     {
-        cancellation.ThrowIfCancellationRequested();
-        bool accepted = MessageBox.Show(this,
-            Strings.Format("Ui.ViewerWindow.Text457",pin),
-            Strings.Get("Ui.ViewerWindow.Text344"), MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
-        cancellation.ThrowIfCancellationRequested();
-        return Task.FromResult(accepted);
+        var answer = await ReadAdmissionInput("Admission.VerifyPin", 95, false, cancellation);
+        return answer?.Code.Replace(" ", "").Replace(":", "").Equals(pin, StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    Task<TotpAnswer?> RequestTotpCode(CancellationToken ct) =>
+        ReadAdmissionInput("Admission.EnterTotp", 6, true, ct);
+
+    Task<TotpAnswer?> ReadAdmissionInput(string label, int maximumLength, bool offerRemember, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var panel = new StackPanel { Width = 400, Margin = new Thickness(20) };
+        panel.Children.Add(new TextBlock { Text = Strings.Get(label), TextWrapping = TextWrapping.Wrap });
+        var input = new TextBox { MaxLength = maximumLength, Margin = new Thickness(0, 10, 0, 8) };
+        panel.Children.Add(input);
+        var remember = new CheckBox { Content = Strings.Get("Admission.RememberDevice") };
+        if (offerRemember) panel.Children.Add(remember);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var proceed = new Button { Content = Strings.Get("Admission.Continue"), IsDefault = true, Margin = new Thickness(0, 8, 8, 0) };
+        buttons.Children.Add(proceed);
+        buttons.Children.Add(new Button { Content = Strings.Get("Admission.Cancel"), IsCancel = true, Margin = new Thickness(0, 8, 0, 0) });
+        panel.Children.Add(buttons);
+        var dialog = new Window { Owner = this, Title = Strings.Get("Admission.Authentication"), Content = panel,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false };
+        proceed.Click += (_, _) =>
+        {
+            if (!offerRemember || TotpExchange.IsCode(input.Text)) dialog.DialogResult = true;
+        };
+        dialog.Loaded += (_, _) => input.Focus();
+        using var registration = ct.Register(() => _ = Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
+        bool accepted = dialog.ShowDialog() == true;
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult<TotpAnswer?>(accepted ? new(input.Text.Trim(), remember.IsChecked == true) : null);
     }
     Task<bool> ConfirmSessionTakeover(CancellationToken ct) => ConfirmSessionTakeover(ct, "Admission.TakeoverBody");
 

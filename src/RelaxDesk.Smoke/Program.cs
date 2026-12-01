@@ -4,6 +4,9 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using RelaxDesk.Core;
+if (args is ["--totp-policy-store"]) { TotpPolicyStoreSmoke.Run(); return; }
+if (args is ["--totp-policy-store-peer", var fixtureId, var policyRevision])
+{ Environment.ExitCode = TotpPolicyStoreSmoke.ConsumeFromPeer(fixtureId, policyRevision); return; }
 if (args is ["--service-package-contract", var servicePackageRoot])
 {
     try { Console.WriteLine(RelaxDesk.Session.MachineServiceSetup.ValidatePackage(servicePackageRoot)); }

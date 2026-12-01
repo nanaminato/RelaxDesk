@@ -301,20 +301,10 @@ internal sealed partial class HostWindow:Window
         if (accepted && ServiceRequired && !ServiceReady) accepted = false;
         allow.IsEnabled = deny.IsEnabled = false;
         bool newDevice = accepted && passwordLoginRequest && activeDeviceFingerprint is { } device && !KnownDevice(device);
-        if (newDevice && activeDeviceFingerprint is { } fingerprint)
-        {
-            try
-            {
-                await SaveDeviceTrust(fingerprint);
-            }
-            catch (Exception error) when (IsTrustStorageError(error) || error is System.Security.SecurityException)
-            { LocalizedText.Bind(trustNotice,"Text","Ui.HostWindow.Text336"); }
-            if (displayedSessionId != id || revokedDuringRun.Contains(fingerprint)) return;
-        }
-        await Host.Decide(accepted,id,newDevice);
+        await Host.Decide(accepted,id,newDevice,remember: passwordLoginRequest && CaptureDeviceTrust(accepted) is not null);
         if (displayedSessionId != id) return;
         CloseRequest();
-        if (CaptureDeviceTrust(accepted) is { } remember) await SaveDeviceTrust(remember);
+        if (!passwordLoginRequest && CaptureDeviceTrust(accepted) is { } remember) await SaveDeviceTrust(remember);
     }
     internal async Task StopSharing()
     {
@@ -395,7 +385,6 @@ internal sealed partial class HostWindow:Window
                 }
                 else
                 {
-                    if (passwordLoginRequest) consentAccess.Text += Strings.Get("Ui.HostWindow.Text003");
                     LocalizedText.Bind(state,"Text","Ui.HostWindow.Text402");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text474");
                     OpenRequest(displayedSessionId);
                 }
@@ -430,6 +419,7 @@ internal sealed partial class HostWindow:Window
                 displayedSessionId = change.SessionId;
                 activeInput = true;
                 fullControlRequest = true;
+                activeDeviceFingerprint = change.DeviceFingerprint;
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text355");
                 LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text199");
                 CloseRequest();
@@ -442,8 +432,19 @@ internal sealed partial class HostWindow:Window
                     fullControlRequest = nativeApproval = false;
                 }
                 activeInput = true;
+                activeDeviceFingerprint = change.DeviceFingerprint ?? activeDeviceFingerprint;
+                _ = LoadDeviceTrust();
                 desktopNotice = null;
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text355");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text199");CloseRequest();break;
+            case "totp-approved":
+            case "totp-new-device":
+                if (change.DeviceFingerprint is { } verifiedDevice)
+                {
+                    logs.AppendText($"totp_approved device={verifiedDevice}{Environment.NewLine}");
+                    if (kind == "totp-new-device")
+                        LocalizedText.Bind(trustNotice, "Text", "Admission.NewTotpDevice", verifiedDevice);
+                }
+                break;
             case "denied":CloseRequest();LocalizedText.Bind(state,"Text","Ui.HostWindow.Text218");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text373");break;
             case "streaming" when activeInput && displayedSessionId is not null && displayedSessionId == change.SessionId:
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text345");
@@ -460,7 +461,7 @@ internal sealed partial class HostWindow:Window
                     if(!info.GetProperty("white_level_known").GetBoolean()) color.Text+=Strings.Get("Ui.HostWindow.Text518");
                 }
                 catch(JsonException){}break;
-            case "session-ended":CloseRequest();displayedSessionId=null;activeInput=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
+            case "session-ended" when displayedSessionId == change.SessionId:CloseRequest();displayedSessionId=null;activeInput=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
             case "ended":case "stopped":DirectoryListening(null);displayedSessionId=null;activeInput=false;desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);
                 LocalizedText.Bind(detail,"Text","Host.ListenerClosed");
                 if(kind=="ended"&&change.ExitCode==WorkerRestartBudget.DllInitializationFailed)

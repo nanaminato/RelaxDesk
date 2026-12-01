@@ -2,7 +2,8 @@ namespace RelaxDesk.Core;
 
 public static class FullControlProtocol
 {
-    public const string PasswordRequest = "password-login-v5";
+    public const string PasswordRequest = "password-login-v6";
+    public const string UpdateRequired = "admission-update-required-v6";
     public const string PasswordRejected = "password-rejected-v5";
     public const string Request = "full-control-request-v5";
     public const string PinnedRequest = "full-control-hello-v5";

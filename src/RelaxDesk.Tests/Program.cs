@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
+if (args is ["--totp-admission"]) { TotpAdmissionChecks.Run(); return; }
 if (args is ["--clipboard-content"]) { await ClipboardContentChecks.Run(); return; }
 if (args is ["--clipboard-files"]) { await ClipboardFileChecks.Run(); return; }
 if (args is ["--clipboard-recovery-tls"])
@@ -49,6 +50,7 @@ await QuicStreamChecks.Run();
 await SessionAttachmentChecks.Run();
 await LoopbackRelayChecks.Run();
 int count = await SessionAdmissionChecks.Run();
+TotpAdmissionChecks.Run();
 Console.WriteLine($"PASS {count} session admission checks");
 void Check(bool result) { if (!result) throw new Exception($"Test {count + 1} failed"); count++; }
 async Task Reject(byte[] bytes) { try { await Wire.Read(new MemoryStream(bytes)); throw new Exception("Accepted malformed packet"); } catch (Exception e) when (e is InvalidDataException or EndOfStreamException or System.Text.Json.JsonException) { count++; } }
