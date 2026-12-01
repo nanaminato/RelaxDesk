@@ -11,17 +11,20 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     readonly DeviceRelayTarget target;
     readonly HttpClient http;
     readonly HttpMessageInvoker? sockets;
+    readonly HttpMessageInvoker? pinnedSockets;
     readonly ECDsa viewerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     long sequence;
     string? session;
 
     public DeviceRelayTransport(DeviceRelayTarget target) :
-        this(target, new SocketsHttpHandler { AllowAutoRedirect = false }, null) { }
+        this(target, DeviceDirectoryTls.Handler(target.Directory), null) { }
 
     internal DeviceRelayTransport(DeviceRelayTarget target, HttpMessageHandler handler, HttpMessageInvoker? sockets)
     {
         this.target = target;
-        this.sockets = sockets;
+        if (sockets is null && target.Directory.CertificateSha256 is not null)
+            pinnedSockets = new HttpMessageInvoker(handler, disposeHandler: false);
+        this.sockets = sockets ?? pinnedSockets;
         http = new(handler);
     }
 
@@ -65,6 +68,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     public void Dispose()
     {
         viewerKey.Dispose();
+        pinnedSockets?.Dispose();
         http.Dispose();
     }
 }

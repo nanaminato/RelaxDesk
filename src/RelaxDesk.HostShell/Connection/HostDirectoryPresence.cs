@@ -58,7 +58,7 @@ internal sealed partial class HostWindow
     async Task PublishDirectory(DeviceDirectorySettings settings, string fingerprint, IPEndPoint endpoint, CancellationTokenSource cancellation)
     {
         using (cancellation)
-        using (var client = new DeviceDirectoryClient(settings.Origin, settings.ServerId))
+        using (var client = new DeviceDirectoryClient(settings))
         {
             try
             {

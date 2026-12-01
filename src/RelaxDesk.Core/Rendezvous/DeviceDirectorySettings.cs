@@ -1,6 +1,6 @@
 namespace RelaxDesk.Core;
 
-public sealed record DeviceDirectorySettings(Uri Origin, Guid ServerId)
+public sealed record DeviceDirectorySettings(Uri Origin, Guid ServerId, string? CertificateSha256 = null)
 {
     public static DeviceDirectorySettings? Parse(string origin, string serverId)
     {

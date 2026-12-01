@@ -32,6 +32,9 @@ internal sealed partial class DeviceDirectoryWindow
             const string Id = "100000001";
             string hostFingerprint = new('A', 64);
             var settings = new DeviceDirectorySettings(new Uri("https://directory.example/"), Guid.NewGuid());
+            var certificate = new DirectoryCertificate(new string('B', 64), DateTime.Today, DateTime.Today.AddDays(1));
+            var pinnedSettings = settings with { CertificateSha256 = certificate.Sha256 };
+            int confirmations = 0;
             DeviceDirectorySettings? persisted = null;
             DeviceRelayTarget? selected = null;
             var dialog = new DeviceDirectoryWindow(owner, value => persisted = value, null, viewer,
@@ -39,7 +42,10 @@ internal sealed partial class DeviceDirectoryWindow
                 {
                     if (configuration != settings || id != Id) throw new InvalidOperationException("Incorrect lookup target");
                     return Task.FromResult<DeviceDirectoryEntry?>(new(id, "test-key", hostFingerprint));
-                }, selected: viewer ? value => selected = value : null);
+                }, selected: viewer ? value => selected = value : null,
+                verifyEndpoint: (configuration, _) => Task.FromResult<DirectoryCertificate?>(
+                    configuration == pinnedSettings ? null : certificate),
+                confirmCertificate: (_, proposed) => proposed == certificate && ++confirmations == 2);
             Exception? failure = null;
             dialog.Loaded += async (_, _) =>
             {
@@ -65,11 +71,18 @@ internal sealed partial class DeviceDirectoryWindow
                         if (!dialog.connect.IsEnabled) throw new InvalidOperationException("Online lookup did not enable Relay");
                         dialog.connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }
-                    else dialog.save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    else
+                    {
+                        await dialog.Save();
+                        if (persisted is not null || dialog.status.Text != Strings.Get("Directory.CertificateDeclined"))
+                            throw new InvalidOperationException("Declined directory certificate was saved");
+                        await dialog.Save();
+                    }
                 }
                 catch (Exception error) { failure = error; dialog.Close(); }
             };
-            if (dialog.ShowDialog() != true || (viewer ? selected != new DeviceRelayTarget(settings, Id, hostFingerprint) : persisted != settings))
+            if (dialog.ShowDialog() != true || (viewer ? selected != new DeviceRelayTarget(settings, Id, hostFingerprint) :
+                persisted != pinnedSettings || confirmations != 2))
                 throw new InvalidOperationException("Directory did not save settings or hand off the selected Relay target", failure);
         }
     }

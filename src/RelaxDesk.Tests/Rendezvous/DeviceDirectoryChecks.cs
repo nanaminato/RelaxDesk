@@ -140,6 +140,23 @@ internal static class DeviceDirectoryChecks
             try { await wrongNamespace.Register(hostKey, fingerprint, ct); throw new InvalidOperationException("Wrong namespace accepted"); }
             catch (AuthenticationException) { checks++; }
 
+            var settings = new DeviceDirectorySettings(https, serverId);
+            var offered = await DeviceDirectoryClient.VerifyEndpoint(settings, ct);
+            Check(offered?.Sha256 == cert.GetCertHashString(HashAlgorithmName.SHA256), "Untrusted directory certificate offered for confirmation");
+            var pinned = settings with { CertificateSha256 = offered!.Sha256 };
+            Check(await DeviceDirectoryClient.VerifyEndpoint(pinned, ct) is null, "Confirmed certificate and directory UUID accepted");
+            try
+            {
+                await DeviceDirectoryClient.VerifyEndpoint(pinned with { ServerId = Guid.NewGuid() }, ct);
+                throw new InvalidOperationException("Pinned endpoint accepted the wrong namespace");
+            }
+            catch (AuthenticationException) { checks++; }
+            using (var stalePin = new DeviceDirectoryClient(pinned with { CertificateSha256 = new string('F', 64) }))
+            {
+                try { await stalePin.Lookup("100000000", ct); throw new InvalidOperationException("Changed pinned certificate accepted"); }
+                catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError) { checks++; }
+            }
+
             var register = new DeviceDirectoryChallengeRequest(DeviceDirectoryOperation.Register, hostPublicKey, fingerprint);
             async Task<DeviceDirectoryChallenge> Challenge(DeviceDirectoryChallengeRequest request)
             {
@@ -172,6 +189,14 @@ internal static class DeviceDirectoryChecks
             Check(await Prove(fresh, hostKey, register) == HttpStatusCode.Unauthorized, "Successful proof cannot be replayed");
             hostId = (await directory.Register(hostKey, fingerprint, ct))!.DeviceId;
             otherId = (await directory.Register(otherKey, fingerprint, ct))!.DeviceId;
+            using (var pinnedDirectory = new DeviceDirectoryClient(pinned))
+            using (var pinnedSockets = new HttpMessageInvoker(DeviceDirectoryTls.Handler(pinned)))
+            {
+                var authorization = await pinnedDirectory.AuthorizeRelayHost(hostKey, ct);
+                using var signal = await DeviceRelayProtocol.Open(https, DeviceRelayProtocol.HostSignalPath,
+                    authorization!.RelayToken!, ct, invoker: pinnedSockets);
+                Check(signal.State == WebSocketState.Open, "Confirmed certificate works for HTTPS and WSS Relay");
+            }
             Check(DeviceDirectoryProtocol.IsDeviceId(hostId) && otherId != hostId, "Distinct nine-digit IDs");
             Check(await directory.Lookup(hostId, ct) == new DeviceDirectoryEntry(hostId, hostPublicKey, fingerprint), "Lookup returns signed binding");
             try { await wrongNamespace.Lookup(hostId, ct); throw new InvalidOperationException("Wrong lookup namespace accepted"); }

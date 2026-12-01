@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Localization;
 
 namespace RelaxDesk.SharedUI;
 
@@ -23,19 +24,27 @@ internal sealed partial class DeviceDirectoryWindow : Window
     readonly Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>> lookupDevice;
     readonly Action<DeviceDirectorySettings?>? saved;
     readonly Action<DeviceRelayTarget>? selected;
+    readonly Func<DeviceDirectorySettings, CancellationToken, Task<DirectoryCertificate?>> verifyEndpoint;
+    readonly Func<DeviceDirectorySettings, DirectoryCertificate, bool> confirmCertificate;
+    readonly DeviceDirectorySettings? original;
     DeviceRelayTarget? relayTarget;
     CancellationTokenSource? query;
 
     internal DeviceDirectoryWindow(Window owner, Action<DeviceDirectorySettings?> writeSettings, DeviceDirectorySettings? current,
         bool viewer, Action<DeviceDirectorySettings?>? saved = null,
         Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>>? lookupDevice = null,
-        Action<DeviceRelayTarget>? selected = null)
+        Action<DeviceRelayTarget>? selected = null,
+        Func<DeviceDirectorySettings, CancellationToken, Task<DirectoryCertificate?>>? verifyEndpoint = null,
+        Func<DeviceDirectorySettings, DirectoryCertificate, bool>? confirmCertificate = null)
     {
         Owner = owner;
         this.writeSettings = writeSettings;
         this.saved = saved;
         this.selected = selected;
         this.lookupDevice = lookupDevice ?? LookupOnServer;
+        this.verifyEndpoint = verifyEndpoint ?? DeviceDirectoryClient.VerifyEndpoint;
+        this.confirmCertificate = confirmCertificate ?? ConfirmCertificate;
+        original = current;
         LocalizedText.Bind(this, nameof(Title), "Directory.Title");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 510;
@@ -76,7 +85,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         namespaceId.TextChanged += (_, _) => ResetLookup();
         deviceId.TextChanged += (_, _) => ResetLookup();
         lookup.Click += async (_, _) => await Lookup();
-        save.Click += (_, _) => Save();
+        save.Click += async (_, _) => await Save();
         connect.Click += (_, _) =>
         {
             if (relayTarget is not { } target) return;
@@ -117,10 +126,54 @@ internal sealed partial class DeviceDirectoryWindow : Window
         UpdateControls();
     }
 
-    void Save()
+    DeviceDirectorySettings? ReadSettings()
     {
-        var settings = enabled.IsChecked == true ? DeviceDirectorySettings.Parse(origin.Text, namespaceId.Text) : null;
+        var settings = DeviceDirectorySettings.Parse(origin.Text, namespaceId.Text);
+        return settings is not null && original?.Origin == settings.Origin && original.ServerId == settings.ServerId
+            ? original : settings;
+    }
+
+    bool ConfirmCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate) =>
+        MessageBox.Show(this, Strings.Format("Directory.CertificatePrompt", settings.Origin.AbsoluteUri, certificate.Sha256,
+            certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")),
+            Strings.Get("Directory.CertificateTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning,
+            MessageBoxResult.Cancel) == MessageBoxResult.OK;
+
+    async Task Save()
+    {
+        if (query is not null) return;
+        var settings = enabled.IsChecked == true ? ReadSettings() : null;
         if (enabled.IsChecked == true && settings is null) { SetStatus("Directory.InvalidSettings"); return; }
+        if (settings is not null)
+        {
+            using var cancellation = new CancellationTokenSource();
+            query = cancellation;
+            SetStatus("Directory.CheckingEndpoint");
+            UpdateControls();
+            try
+            {
+                var certificate = await verifyEndpoint(settings, cancellation.Token);
+                if (cancellation.IsCancellationRequested) return;
+                if (certificate is not null)
+                {
+                    if (!confirmCertificate(settings, certificate))
+                    { SetStatus("Directory.CertificateDeclined"); return; }
+                    settings = settings with { CertificateSha256 = certificate.Sha256 };
+                    if (await verifyEndpoint(settings, cancellation.Token) is not null)
+                    { SetStatus("Directory.EndpointFailed"); return; }
+                }
+                if (cancellation.IsCancellationRequested) return;
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
+            catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or
+                AuthenticationException or CryptographicException or JsonException or OperationCanceledException)
+            { SetStatus("Directory.EndpointFailed"); return; }
+            finally
+            {
+                query = null;
+                if (!cancellation.IsCancellationRequested) UpdateControls();
+            }
+        }
         try { writeSettings(settings); }
         catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException)
         { SetStatus("Directory.SaveFailed"); return; }
@@ -130,7 +183,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
 
     async Task Lookup()
     {
-        var settings = DeviceDirectorySettings.Parse(origin.Text, namespaceId.Text);
+        var settings = ReadSettings();
         if (settings is null) { SetStatus("Directory.InvalidSettings"); return; }
         string id = deviceId.Text.Trim();
         if (!DeviceDirectoryProtocol.IsDeviceId(id)) { SetStatus("Directory.InvalidId"); return; }
@@ -164,7 +217,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
 
     static async Task<DeviceDirectoryEntry?> LookupOnServer(DeviceDirectorySettings settings, string id, CancellationToken cancellation)
     {
-        using var client = new DeviceDirectoryClient(settings.Origin, settings.ServerId);
+        using var client = new DeviceDirectoryClient(settings);
         return await client.Lookup(id, cancellation);
     }
 }

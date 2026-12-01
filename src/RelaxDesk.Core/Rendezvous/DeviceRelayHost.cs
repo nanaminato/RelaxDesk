@@ -16,6 +16,9 @@ public static class DeviceRelayHost
     internal static async Task Run(DeviceDirectoryClient directory, DeviceDirectorySettings settings, IPEndPoint listener,
         Func<ECDsa> openKey, CancellationToken cancellation, HttpMessageInvoker? sockets)
     {
+        using var pinnedSockets = sockets is null && settings.CertificateSha256 is not null
+            ? new HttpMessageInvoker(DeviceDirectoryTls.Handler(settings)) : null;
+        sockets ??= pinnedSockets;
         IPAddress address = listener.Address.Equals(IPAddress.Any) ? IPAddress.Loopback :
             listener.Address.Equals(IPAddress.IPv6Any) ? IPAddress.IPv6Loopback : listener.Address;
         var target = new IPEndPoint(address, listener.Port);

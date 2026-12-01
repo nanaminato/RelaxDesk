@@ -11,6 +11,25 @@ public sealed class DeviceDirectoryClient : IDisposable
     readonly Guid expectedServerId;
     readonly HttpClient http;
 
+    public DeviceDirectoryClient(DeviceDirectorySettings settings) :
+        this(settings.Origin, settings.ServerId, DeviceDirectoryTls.Handler(settings))
+    { }
+
+    public static async Task<DirectoryCertificate?> VerifyEndpoint(DeviceDirectorySettings settings, CancellationToken cancellation)
+    {
+        DirectoryCertificate? candidate = null;
+        using var client = new DeviceDirectoryClient(settings.Origin, settings.ServerId,
+            DeviceDirectoryTls.Handler(settings, certificate => candidate = certificate));
+        try
+        {
+            var result = await client.Send<DeviceDirectoryServer>("v1/directory", null, null, cancellation).ConfigureAwait(false);
+            client.VerifyServer(result!.ServerId);
+            return null;
+        }
+        catch (HttpRequestException) when (candidate is not null && !cancellation.IsCancellationRequested)
+        { return candidate; }
+    }
+
     public DeviceDirectoryClient(Uri server, Guid expectedServerId) :
         this(server, expectedServerId, new SocketsHttpHandler { AllowAutoRedirect = false })
     {

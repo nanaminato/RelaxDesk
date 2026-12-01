@@ -25,6 +25,8 @@ dotnet run --project src/RelaxDesk.Rendezvous -- --urls 'https://0.0.0.0:8443'
 
 `DeviceDirectoryClient` 提供上述操作及 `Lookup`。查询使用 `POST /v1/directory/lookup`，返回所属服务器和在线设备绑定。未知、离线和已撤销 ID 的结果相同。所有接口要求 HTTPS，带请求大小、连接数和请求速率上限。服务端仅保存设备公钥、Host 指纹、ID 和撤销状态，客户端负责保管本地私钥。目录指纹是持有设备密钥者提交的声明，Viewer 后续接入时仍需执行独立的 Host 指纹核对和首次本机批准。
 
+Windows Host 和 Viewer 在保存设置前连接目录服务并验证其 UUID。若证书的地址与有效期正确，且证书链仅因根证书不受信任或链不完整而失败，界面会显示证书 SHA-256 指纹供用户核对。确认后以该指纹重试验证，并将指纹与地址和 UUID 一起保存在当前用户的 RelaxDesk 设置内。目录 HTTPS 和中继 WSS 使用同一份信任。已固定的证书更换后，需要重新打开设置并保存以确认新证书。
+
 1. Host 在「设置 → 设备目录」中启用自建服务，填入 HTTPS 地址和 UUID。开始共享后，HostShell 使用独立的当前用户 Windows CNG 非导出密钥注册该 Host 的 TLS 指纹，并每 30 秒续期。共享页显示在线状态，可复制设备 ID。
 2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，查询在线后点击「通过 Relay 连接」，再输入 Host 用户名和密码。核对 Viewer 对话框和 Host 显示的 TLS 指纹，首次连接在 Host 上批准。设置可单独保存或关闭，IP／域名直连入口仍可用。
 3. 停止共享或关闭目录设置会停止心跳，服务端现有在线记录在租约到期后消失。目录不可用时，本地共享及直连继续运行。关闭自建目录设置会恢复仅直连。
