@@ -7,7 +7,7 @@ using System.Net;
 using System.Text.Json;
 namespace RelaxDesk.HostShell;
 
-internal sealed record HostEvent(string Kind, string? Address = null, string? SessionId = null, string[]? Features = null,int? ExitCode=null,int Generation=0,bool FullControl=false,string? DeviceFingerprint=null,string? RequestId=null,string? DesktopReason=null, string? ServerFingerprint=null, bool PasswordLogin=false, bool ReconnectOnly=false);
+internal sealed record HostEvent(string Kind, string? Address = null, string? SessionId = null, string[]? Features = null,int? ExitCode=null,int Generation=0,bool FullControl=false,string? DeviceFingerprint=null,string? RequestId=null,string? DesktopReason=null, string? ServerFingerprint=null, bool PasswordLogin=false, bool ReconnectOnly=false, string? ClientPlatform=null);
 
 internal sealed class HostProcess
 {
@@ -115,7 +115,7 @@ internal sealed class HostProcess
                     if(type!="ended")Emit(new(type,address,id,features,FullControl:data.RootElement.TryGetProperty("fullControl",out var fullControl)&&fullControl.ValueKind==JsonValueKind.True,DeviceFingerprint:data.RootElement.TryGetProperty("deviceFingerprint",out var device)?device.GetString():null,RequestId:data.RootElement.TryGetProperty("requestId",out var request)?request.GetString():null,DesktopReason:data.RootElement.TryGetProperty("desktopReason",out var desktop)?desktop.GetString():null,
                         ServerFingerprint:data.RootElement.TryGetProperty("serverFingerprint",out var server)?server.GetString():null,
                         PasswordLogin:data.RootElement.TryGetProperty("passwordLogin",out var login)&&login.ValueKind==JsonValueKind.True,
-                        ReconnectOnly:data.RootElement.TryGetProperty("reconnectOnly",out var reconnect)&&reconnect.ValueKind==JsonValueKind.True));continue;
+                        ReconnectOnly:data.RootElement.TryGetProperty("reconnectOnly",out var reconnect)&&reconnect.ValueKind==JsonValueKind.True, ClientPlatform:data.RootElement.TryGetProperty("clientPlatform",out var platform)?platform.GetString():null));continue;
                 }
                 lock(Lines){if(Lines.Count>=200)Lines.RemoveAt(0);Lines.Add(line);}
                 Diagnostic?.Invoke(line);

@@ -1,4 +1,6 @@
 using System.IO;
+using RelaxDesk.Windows;
+using RelaxDesk.Core.Localization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -10,7 +12,9 @@ internal sealed partial class HostWindow
 {
     internal static void VerifyLayout(Application app, string output)
     {
-        var window = new HostWindow { ShowActivated = false };
+        var trustFile = Path.Combine(output, $"trusted-fixture-{Guid.NewGuid():N}.json");
+        var store = new DeviceTrustStore(trustFile);
+        var window = new HostWindow(trustStore: store) { ShowActivated = false };
         window.Loaded += async (_, _) =>
         {
             try
@@ -31,10 +35,51 @@ internal sealed partial class HostWindow
                     var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
                     using var file = File.Create(Path.Combine(output, $"host-{width}-{settings}.png")); encoder.Save(file);
                 }
-                Console.WriteLine("PASS Host layout: connection/settings at default and minimum width, bounded horizontal content and scrollable height; no sharing started");
+                string deviceId = new('A', 64);
+                await File.WriteAllTextAsync(trustFile, $"[\"{deviceId}\"]");
+                if (!(await store.Load()).SequenceEqual([deviceId]))
+                    throw new IOException("Existing fingerprint-only device failed to load");
+                await store.UpdateDetails(deviceId, "192.0.2.25", "Android");
+                await window.LoadDeviceTrust();
+                var expectedLabel = Strings.Format("Host.Device.Row", "Android", "192.0.2.25", deviceId[^8..]);
+                if (window.TrustedDeviceLabel(deviceId) != expectedLabel ||
+                    window.serviceSettings.LockedAccessDevice.SelectedValue is not string selected || selected != deviceId ||
+                    ((TrustedDeviceChoice)window.serviceSettings.LockedAccessDevice.SelectedItem).Label != expectedLabel)
+                    throw new IOException("Trust list and locked access selector do not show the same device details");
+
+                using var qr = new MemoryStream(QRCoder.PngByteQRCodeHelper.GetQRCode("RelaxDesk UI preview",
+                    QRCoder.QRCodeGenerator.ECCLevel.M, 5));
+                var qrImage = BitmapFrame.Create(qr, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                var authenticator = new AuthenticatorWindow(qrImage, "EXAMPLE KEY") { Owner = window, ShowActivated = false };
+                authenticator.Show();
+                try
+                {
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    if (!authenticator.Enable.IsDefault || authenticator.Code.MaxLength != 6 ||
+                        authenticator.QrCode.Source != qrImage)
+                        throw new IOException("Authenticator setup controls are unavailable");
+
+                    authenticator.Code.Text = "000000";
+                    authenticator.ShowSaveError();
+                    if (!authenticator.ErrorPanel.IsVisible || authenticator.Code.Text.Length != 0)
+                        throw new IOException("Authenticator setup error did not clear the code");
+
+                    authenticator.ErrorPanel.Visibility = Visibility.Collapsed;
+                    authenticator.UpdateLayout();
+                    var root = (FrameworkElement)authenticator.Content;
+                    var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(root);
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using var file = File.Create(Path.Combine(output, "authenticator.png"));
+                    encoder.Save(file);
+                }
+                finally { authenticator.Close(); }
+
+                Console.WriteLine("PASS Host layout: connection/settings at default and minimum width, bounded horizontal content and scrollable height, authenticator form and error feedback; no sharing started");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
-            finally { window.Close(); }
+            finally { window.Close(); File.Delete(trustFile); }
         };
         app.Run(window);
     }

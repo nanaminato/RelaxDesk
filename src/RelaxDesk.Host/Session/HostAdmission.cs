@@ -170,14 +170,16 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
         HostSessionLog.Write("admission_step=password-verified");
         var loginUser = hello.Text;
+        string? platform = hello.ClientPlatform is "Windows" or "Android" ? hello.ClientPlatform : null;
+        var source = ((IPEndPoint)socket.Client.RemoteEndPoint!).Address;
+        string? sourceAddress = source.ToString();
         hello = hello with { Data = null, Text = null, DeviceKey = null };
 
         if (Volatile.Read(ref inputCleanupFailed) != 0)
         { await Status(tls, FullControlProtocol.InputUnavailable, handshake); return; }
         var policy = totpPolicy.ReadPolicy();
         bool knownBeforeDecision = await Known(device);
-        bool requiresTotp = policy.Policy == DeviceAdmissionPolicy.TotpForAllDevices ||
-            (policy.Policy == DeviceAdmissionPolicy.TotpForNewDevices && !knownBeforeDecision);
+        bool requiresTotp = !knownBeforeDecision && policy.Policy == DeviceAdmissionPolicy.TotpForNewDevices;
         HostSessionLog.Write($"admission_step=policy-evaluated known_device={knownBeforeDecision} totp_required={requiresTotp}");
         TotpAnswer? totpAnswer = null;
         if (requiresTotp)
@@ -223,7 +225,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             {
                 if (!await CheckDesktop(tls, handshake)) return;
                 approved = await HostConnection.RequestConsent(socket, pendingConsent, features, false, device,
-                    pendingConsent.Token, passwordLogin: true) == "APPROVE";
+                    pendingConsent.Token, passwordLogin: true, clientPlatform: platform) == "APPROVE";
                 if (!approved) { await Status(tls, "denied-v2", pendingConsent.Token); return; }
             }
             finally
@@ -372,7 +374,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     if (remember && !knownBeforeDecision)
                     {
                         credential = DeviceAdmissionCredential.Issue(identity.Certificate, device, DateTimeOffset.UtcNow);
-                        if (shell.IfDeviceNotRevoked(device, () => trust.Save(device).GetAwaiter().GetResult()) is null)
+                        if (shell.IfDeviceNotRevoked(device, () => trust.Save(device, sourceAddress, platform).GetAwaiter().GetResult()) is null)
                             throw new AuthenticationException("Device was revoked before session approval.");
                     }
                     if (totpAnswer is not null)
@@ -381,7 +383,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                         ShellBridge.Emit(knownBeforeDecision ? "totp-approved" : "totp-new-device",
                             sessionId: scope.Id, deviceFingerprint: device);
                     }
-                    ShellBridge.Emit(lockedWorker is null ? "approved" : "locked-console-approved",
+                    ShellBridge.Emit(lockedWorker is null ? "approved" : "locked-console-approved", sourceAddress, clientPlatform: platform,
                         sessionId: scope.Id, deviceFingerprint: device);
                     return credential;
                 }

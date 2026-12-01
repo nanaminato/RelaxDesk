@@ -154,6 +154,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         bool datagrams = !preferTcp && MobileQuicDatagrams.Available;
         using var client = new SessionClient
         {
+            ClientPlatform = "Android",
             Transport = relay,
             Network = datagrams ? NetworkMode.Auto : NetworkMode.Tcp,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,

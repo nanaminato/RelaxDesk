@@ -7,8 +7,7 @@ namespace RelaxDesk.Core;
 public enum DeviceAdmissionPolicy
 {
     LocalApproval,
-    TotpForNewDevices,
-    TotpForAllDevices
+    TotpForNewDevices
 }
 
 public sealed class TotpAttemptLimits(TimeProvider clock)

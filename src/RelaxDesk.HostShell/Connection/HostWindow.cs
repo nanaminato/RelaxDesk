@@ -364,8 +364,8 @@ internal sealed partial class HostWindow:Window
                 LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text456");
                 break;
             case "approval-request":desktopNotice=null;displayedSessionId=change.SessionId;fullControlRequest = change.FullControl;passwordLoginRequest=change.PasswordLogin; activeInput = nativeApproval = false;
-                LocalizedText.Bind(peer,"Text","Ui.HostWindow.Text458",value);
-                if(change.DeviceFingerprint is {Length:64} device)peer.Text+=Strings.Format("Ui.HostWindow.Text010",device);
+                LocalizedText.Bind(peer, "Text", "Host.Device.Request", FormatClientPlatform(change.ClientPlatform), FormatClientAddress(change.Address));
+                peer.ToolTip = change.DeviceFingerprint;
                 LocalizedText.Bind(consentAccess,"Text","Session.AllAccess");
                 allow.IsEnabled=deny.IsEnabled=true;ApplyDeviceTrust(change);
                 if (ServiceRequired && !ServiceReady)
@@ -421,12 +421,16 @@ internal sealed partial class HostWindow:Window
                 activeInput = true;
                 fullControlRequest = true;
                 activeDeviceFingerprint = change.DeviceFingerprint;
+                SetConnectionDevice(change);
+                _ = LoadDeviceTrust(change);
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text355");
                 LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text199");
                 CloseRequest();
                 break;
             case "approved":
                 if (change.SessionId is null) break;
+                if (displayedSessionId != change.SessionId || change.Address is not null || change.ClientPlatform is not null)
+                    SetConnectionDevice(change);
                 if (displayedSessionId != change.SessionId)
                 {
                     displayedSessionId = change.SessionId;
@@ -434,7 +438,7 @@ internal sealed partial class HostWindow:Window
                 }
                 activeInput = true;
                 activeDeviceFingerprint = change.DeviceFingerprint ?? activeDeviceFingerprint;
-                _ = LoadDeviceTrust();
+                _ = LoadDeviceTrust(change);
                 desktopNotice = null;
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text355");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text199");CloseRequest();break;
             case "totp-approved":

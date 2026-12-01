@@ -198,6 +198,7 @@ public sealed class SessionClient : IDisposable
     public int RequestedDisplayVersion {get;init;}=DisplayProtocol.TopologyVersion;
     public int DisplayVersion {get;private set;}
     public int RequestedVideoVersion{get;init;}=VideoSettingsProtocol.Version;
+    public string? ClientPlatform { get; init; }
     public bool RequestVideoScaling { get; init; }
     public bool SupportsVideoScaling { get; private set; }
     public int VideoVersion{get;private set;}
@@ -334,7 +335,7 @@ public sealed class SessionClient : IDisposable
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
                 QuicFile: requestQuicFile ? true : null, QuicAttachments: requestQuicAttachments ? true : null, QuicControl: requestQuicControl ? true : null,
                 DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? "",
-                RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly), ct);
+                RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly, ClientPlatform: ClientPlatform), ct);
         }
         finally { if (secret is not null) CryptographicOperations.ZeroMemory(secret); }
         PhaseChanged?.Invoke(ConnectionPhase.AwaitingApproval);

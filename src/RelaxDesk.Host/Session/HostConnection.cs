@@ -72,7 +72,7 @@ internal static class HostConnection
             }
         }
         string? approval = authorizedHandshake
-            ? await RequestConsent(client, shell, requestedFeatures, verifier is null && deviceFingerprint is not null, deviceFingerprint, stop, verifier is not null, verifier is not null && hello.ReconnectOnly)
+            ? await RequestConsent(client, shell, requestedFeatures, verifier is null && deviceFingerprint is not null, deviceFingerprint, stop, verifier is not null, verifier is not null && hello.ReconnectOnly, hello.ClientPlatform)
             : null;
         if (!authorizedHandshake || approval is null || approval != "APPROVE")
         {
@@ -189,7 +189,7 @@ internal static class HostConnection
     }
 
     internal static async Task<string?> RequestConsent(TcpClient client, ShellBridge.Session? shell, string[] features, bool fullControl,
-        string? deviceFingerprint, CancellationToken stop, bool passwordLogin = false, bool reconnectOnly = false)
+        string? deviceFingerprint, CancellationToken stop, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
@@ -197,7 +197,7 @@ internal static class HostConnection
         Task<string?> decision = shell is null ? Console.In.ReadLineAsync(deadline.Token).AsTask() : ReadShell();
         async Task<string?> ReadShell()
         {
-            var decision = await shell!.Request(client.Client.RemoteEndPoint?.ToString() ?? "unknown", features, fullControl, deviceFingerprint, deadline.Token, passwordLogin, reconnectOnly);
+            var decision = await shell!.Request(client.Client.RemoteEndPoint?.ToString() ?? "unknown", features, fullControl, deviceFingerprint, deadline.Token, passwordLogin, reconnectOnly, clientPlatform is "Windows" or "Android" ? clientPlatform : null);
             return decision==ConsentDecision.Deny?"DENY":"APPROVE";
         }
         async Task WatchPeer()

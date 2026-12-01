@@ -67,9 +67,9 @@ internal sealed partial class HostWindow
     }
     void UpdateLockedAccessDevices()
     {
-        var selected = serviceSettings.LockedAccessDevice.SelectedItem as string;
-        serviceSettings.LockedAccessDevice.ItemsSource = trusted;
-        serviceSettings.LockedAccessDevice.SelectedItem =
+        var selected = serviceSettings.LockedAccessDevice.SelectedValue as string;
+        serviceSettings.LockedAccessDevice.ItemsSource = trusted.Select(fingerprint => new TrustedDeviceChoice(fingerprint, TrustedDeviceLabel(fingerprint))).ToArray();
+        serviceSettings.LockedAccessDevice.SelectedValue =
             new[] { selected, serviceSnapshot?.LockedConsoleDevice, activeDeviceFingerprint }
                 .FirstOrDefault(device => device is not null && trusted.Contains(device)) ??
             (trusted.Length == 1 ? trusted[0] : null);
@@ -78,7 +78,7 @@ internal sealed partial class HostWindow
 
     void UpdateLockedAccessControls()
     {
-        var device = serviceSettings.LockedAccessDevice.SelectedItem as string;
+        var device = serviceSettings.LockedAccessDevice.SelectedValue as string;
         bool available = !lockedAccessBusy && !ServiceSetupBusy && !serviceStatusUnavailable && !closing;
         bool canAuthorize = available &&
             serviceSnapshot is { Installed: true, PendingDelete: false, WorkerDeployment: AdminWorkerDeployment.Verified } &&
@@ -95,7 +95,7 @@ internal sealed partial class HostWindow
     async Task ChangeLockedAccess(bool enable)
     {
         if (!(enable ? serviceSettings.EnableLockedAccess : serviceSettings.DisableLockedAccess).IsEnabled) return;
-        string? device = enable ? serviceSettings.LockedAccessDevice.SelectedItem as string : null;
+        string? device = enable ? serviceSettings.LockedAccessDevice.SelectedValue as string : null;
         string? pin = enable ? loginFingerprint.Text : null;
         if (enable && (device is null || !DeviceTrustStore.IsFingerprint(pin))) return;
         lockedAccessBusy = true;

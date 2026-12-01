@@ -21,8 +21,8 @@ internal static class TotpPolicyStoreSmoke
         {
             var store = new WindowsTotpPolicyStore(path, id, clock);
             Check(store.ReadPolicy().Policy == DeviceAdmissionPolicy.LocalApproval);
-            Check(!store.Bind(DeviceAdmissionPolicy.TotpForNewDevices, seed, "000000"));
-            Check(store.Bind(DeviceAdmissionPolicy.TotpForNewDevices, seed, "287082"));
+            Check(!store.Bind(seed, "000000"));
+            Check(store.Bind(seed, "287082"));
             var bound = store.ReadPolicy();
             Check(bound.Policy == DeviceAdmissionPolicy.TotpForNewDevices && bound.Revision != Guid.Empty);
             Check(!store.VerifyAndConsume(bound, "287082"));

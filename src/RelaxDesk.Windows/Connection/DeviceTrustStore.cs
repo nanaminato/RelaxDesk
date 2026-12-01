@@ -1,7 +1,10 @@
 using System.IO;
+using System.Net;
 using System.Text.Json;
 
 namespace RelaxDesk.Windows;
+
+public sealed record TrustedDevice(string Fingerprint, string? Address = null, string? Platform = null);
 
 public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate = null)
 {
@@ -16,23 +19,43 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
     public static bool IsFingerprint(string? value) =>
         value is { Length: 64 } && value.All(c => char.IsAsciiDigit(c) || c is >= 'A' and <= 'F');
 
-    public Task<string[]> Load() => Run(Read);
-    public Task<string[]> Clear() => Run(() => Write([]));
-
-    public Task<string[]> Save(string fingerprint) => Run(() =>
+    public Task<string[]> Load() => Run(() => Fingerprints(Read()));
+    public Task<TrustedDevice[]> LoadDevices() => Run(Read);
+    public Task<string[]> Clear() => Run(() => Fingerprints(Write([])));
+    public Task<string[]> Save(string fingerprint, string? address = null, string? platform = null) => Run(() =>
     {
         Validate(fingerprint);
-        var items = Read().Where(entry => entry != fingerprint).Prepend(fingerprint).ToArray();
+        var previous = Read();
+        var existing = Array.Find(previous, entry => entry.Fingerprint == fingerprint);
+        var updated = new TrustedDevice(fingerprint, NormalizeAddress(address) ?? existing?.Address,
+            NormalizePlatform(platform) ?? existing?.Platform);
+        var items = previous.Where(entry => entry.Fingerprint != fingerprint).Prepend(updated).ToArray();
         if (items.Length > MaximumEntries) throw new IOException("Trusted device list is full");
-        return Write(items);
+        return Fingerprints(Write(items));
+    });
+
+    public Task<TrustedDevice[]> UpdateDetails(string fingerprint, string? address, string? platform) => Run(() =>
+    {
+        var entries = Read();
+        int index = Array.FindIndex(entries, entry => entry.Fingerprint == fingerprint);
+        if (index < 0) return entries;
+        var existing = entries[index];
+        var updated = existing with
+        {
+            Address = NormalizeAddress(address) ?? existing.Address,
+            Platform = NormalizePlatform(platform) ?? existing.Platform
+        };
+        if (updated == existing) return entries;
+        entries[index] = updated;
+        return Write(entries);
     });
 
     public Task<string[]> Remove(string fingerprint) => Run(() =>
     {
         if (!IsFingerprint(fingerprint)) throw new ArgumentException("Invalid device fingerprint", nameof(fingerprint));
         var previous = Read();
-        var next = previous.Where(entry => entry != fingerprint).ToArray();
-        return next.Length == previous.Length ? previous : Write(next);
+        var next = previous.Where(entry => entry.Fingerprint != fingerprint).ToArray();
+        return Fingerprints(next.Length == previous.Length ? previous : Write(next));
     });
 
     async Task<T> Run<T>(Func<T> action)
@@ -42,29 +65,45 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
         finally { operations.Release(); }
     }
 
-    string[] Read()
+    TrustedDevice[] Read()
     {
         Guard();
         if (!File.Exists(path)) return [];
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         if (input.Length is < 2 or > MaximumBytes) throw new InvalidDataException("Device trust file length invalid");
-        var result = JsonSerializer.Deserialize<string[]>(input) ?? throw new InvalidDataException("Missing Device trust records");
-        if (result.Length > MaximumEntries) throw new InvalidDataException("Too many Device trust records");
+        var records = JsonSerializer.Deserialize<JsonElement[]>(input) ?? throw new InvalidDataException("Missing device trust records");
+        if (records.Length > MaximumEntries) throw new InvalidDataException("Too many device trust records");
         var fingerprints = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in result)
+        var devices = new TrustedDevice[records.Length];
+        for (int i = 0; i < records.Length; i++)
         {
-            Validate(entry);
-            if (!fingerprints.Add(entry)) throw new InvalidDataException("Duplicate trusted device");
+            var item = records[i];
+            var entry = item.ValueKind switch
+            {
+                JsonValueKind.String => new TrustedDevice(item.GetString()!),
+                JsonValueKind.Object => item.Deserialize<TrustedDevice>()!,
+                _ => throw new InvalidDataException("Invalid device trust record")
+            };
+            Validate(entry.Fingerprint);
+            if (!fingerprints.Add(entry.Fingerprint)) throw new InvalidDataException("Duplicate trusted device");
+            devices[i] = entry with { Address = NormalizeAddress(entry.Address), Platform = NormalizePlatform(entry.Platform) };
         }
-        return result;
+        return devices;
     }
+
+    static string[] Fingerprints(TrustedDevice[] entries) => Array.ConvertAll(entries, entry => entry.Fingerprint);
+
+    static string? NormalizeAddress(string? value) => IPAddress.TryParse(value, out var address)
+        ? (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString() : null;
+
+    static string? NormalizePlatform(string? value) => value is "Windows" or "Android" ? value : null;
 
     static void Validate(string? fingerprint)
     {
         if (!IsFingerprint(fingerprint)) throw new InvalidDataException("Invalid trusted device fingerprint");
     }
 
-    string[] Write(string[] entries)
+    TrustedDevice[] Write(TrustedDevice[] entries)
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(entries);
         if (bytes.Length > MaximumBytes) throw new InvalidDataException("Device trust file too large");

@@ -44,7 +44,7 @@ internal sealed partial class HostWindow
                 confirmations++;
                 return Task.FromResult(fingerprint == window.loginFingerprint.Text);
             }
-            static SessionClient Client(ECDsa key) => new() { OpenDeviceKey = () => ECDsa.Create(key.ExportParameters(true)) };
+            static SessionClient Client(ECDsa key) => new() { ClientPlatform = "Windows", OpenDeviceKey = () => ECDsa.Create(key.ExportParameters(true)) };
             async Task Expect<T>(Task action) where T : Exception
             {
                 try { await action; }
@@ -85,11 +85,17 @@ internal sealed partial class HostWindow
                     Task login = Connect(first, secret);
                     await WaitFor(() => window.RequestVisible || login.IsCompleted);
                     Check(window.RequestVisible && !login.IsCompleted, "First valid device did not wait for approval");
+                    Check(window.peer.Text == Strings.Format("Host.Device.Request", "Windows", Strings.Get("Host.Device.LocalSource")),
+                        "Approval did not show the client platform and local source");
                     await window.Decide(true);
                     await login;
                     Check(SessionCapabilities.All.All(first.Features.Contains), "Approval did not grant every capability");
                     Check((await store.Load()).Length == 0, "Single-connection approval must not remember the device");
                     await window.SaveDeviceTrust(DeviceIdentity.Fingerprint(known));
+                    var remembered = (await store.LoadDevices()).Single();
+                    Check(remembered is { Address: "127.0.0.1", Platform: "Windows" } &&
+                        window.TrustedDeviceLabel(remembered.Fingerprint).Contains("Windows", StringComparison.Ordinal),
+                        "Remembered device lost its display details");
                     pin = first.VerifiedFingerprint;
                 }
                 await Listening();

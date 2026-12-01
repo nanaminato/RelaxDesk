@@ -44,14 +44,11 @@ public sealed class WindowsTotpPolicyStore
 
     public static byte[] GenerateSeed() => TotpAdmission.GenerateSeed();
 
-    public bool Bind(DeviceAdmissionPolicy policy, byte[] seed, string confirmation)
+    public bool Bind(byte[] seed, string confirmation)
     {
-        if (policy is not (DeviceAdmissionPolicy.TotpForNewDevices or DeviceAdmissionPolicy.TotpForAllDevices))
-            throw new ArgumentOutOfRangeException(nameof(policy));
-
         return InTransaction(key => verifier.VerifyAndConsume(seed, confirmation, step =>
         {
-            Write(key, new(policy, Guid.NewGuid()), seed, step, 0, 0);
+            Write(key, new(DeviceAdmissionPolicy.TotpForNewDevices, Guid.NewGuid()), seed, step, 0, 0);
             return true;
         }));
     }
@@ -133,7 +130,7 @@ public sealed class WindowsTotpPolicyStore
         byte[] data = ProtectedData.Unprotect(protectedState, null, DataProtectionScope.CurrentUser);
         try
         {
-            if (data.Length != StateLength || data[0] != 1 || data[1] > (byte)DeviceAdmissionPolicy.TotpForAllDevices)
+            if (data.Length != StateLength || data[0] != 1 || data[1] > (byte)DeviceAdmissionPolicy.TotpForNewDevices)
                 throw new InvalidDataException("Invalid admission policy state.");
             var policy = (DeviceAdmissionPolicy)data[1];
             var revision = new Guid(data.AsSpan(2, 16));

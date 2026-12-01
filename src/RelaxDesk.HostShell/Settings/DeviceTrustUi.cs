@@ -1,3 +1,4 @@
+using System.Net;
 using RelaxDesk.Windows;
 using RelaxDesk.SharedUI;
 using RelaxDesk.Core.Localization;
@@ -18,13 +19,17 @@ internal sealed partial class HostWindow
     Button rememberConnectedDevice => trustedDeviceSettings.RememberConnected;
     TextBlock trustNotice => trustedDeviceSettings.Notice;
     string[] trusted = [];
+    Dictionary<string, TrustedDevice> trustedDetails = new(StringComparer.Ordinal);
+    string? activeDeviceAddress, activeDevicePlatform;
+    internal sealed record TrustedDeviceChoice(string Fingerprint, string Label);
     readonly HashSet<string> revokedDuringRun = new(StringComparer.Ordinal);
     string? activeDeviceFingerprint;
     bool trustBusy, trustLoaded;
 
     void ConfigureDeviceTrust()
     {
-        trustedDeviceSettings.Authenticator.Click += (_, _) => ConfigureAuthenticator();
+        trustedDeviceSettings.Authenticator.Click += (_, _) => ChangeAuthenticator();
+        Loaded += (_, _) => RefreshAuthenticator();
         trustedDeviceSettings.ClearTrusted.Click += async (_, _) =>
         {
             if (Host.Running || RestartPending)
@@ -58,9 +63,16 @@ internal sealed partial class HostWindow
     void UpdateConnectedDeviceTrust() => rememberConnectedDevice.IsEnabled = nativeApproval && activeInput && trustLoaded &&
         !trustBusy && displayedSessionId is not null && activeDeviceFingerprint is { } fingerprint && !trusted.Contains(fingerprint);
 
-    async Task LoadDeviceTrust()
+    async Task LoadDeviceTrust(HostEvent? approved = null)
     {
-        try { SetTrusted(await deviceTrust.Load()); }
+        try
+        {
+            var entries = approved?.DeviceFingerprint is { } fingerprint && !revokedDuringRun.Contains(fingerprint)
+                ? await deviceTrust.UpdateDetails(fingerprint, ParseClientAddress(approved.Address)?.ToString(), approved.ClientPlatform)
+                : await deviceTrust.LoadDevices();
+            trustedDetails = entries.ToDictionary(entry => entry.Fingerprint, StringComparer.Ordinal);
+            SetTrusted(entries.Select(entry => entry.Fingerprint).ToArray());
+        }
         catch (Exception error) when (IsTrustStorageError(error)) { deviceOverview.Text = trustNotice.Text = Strings.Get("Ui.DeviceTrustUi.Text291"); }
         finally { trustLoaded = true; }
     }
@@ -70,18 +82,54 @@ internal sealed partial class HostWindow
         trusted = entries;
         UpdateLockedAccessDevices();
         LocalizedText.Bind(deviceOverview,"Text","Ui.DeviceTrustUi.Text194",entries.Length);
+        string? selected = (trustedDevices.SelectedItem as ListBoxItem)?.Tag as string;
         trustedDevices.Items.Clear();
         foreach (var entry in entries)
-            trustedDevices.Items.Add(new ListBoxItem
-            {
-                Tag = entry,                Content = new TextBlock { Text = entry,TextWrapping = TextWrapping.Wrap }
-            });
+        {
+            var description = TrustedDeviceLabel(entry);
+            var row = new StackPanel { Margin = new(2, 3, 2, 3) };
+            row.Children.Add(new TextBlock { Text = description, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            var item = new ListBoxItem { Tag = entry, Content = row, ToolTip = entry };
+            trustedDevices.Items.Add(item);
+            if (entry == selected) trustedDevices.SelectedItem = item;
+        }
+    }
+
+    string TrustedDeviceLabel(string fingerprint)
+    {
+        trustedDetails.TryGetValue(fingerprint, out var device);
+        return Strings.Format("Host.Device.Row", FormatClientPlatform(device?.Platform), FormatClientAddress(device?.Address), fingerprint[^8..]);
+    }
+
+    static string FormatClientPlatform(string? value) =>
+        value is "Windows" or "Android" ? value : Strings.Get("Host.Device.UnknownPlatform");
+
+    static IPAddress? ParseClientAddress(string? endpoint)
+    {
+        if (endpoint is null) return null;
+        if (!IPAddress.TryParse(endpoint, out var address) && IPEndPoint.TryParse(endpoint, out var peerEndpoint))
+            address = peerEndpoint.Address;
+        return address?.IsIPv4MappedToIPv6 == true ? address.MapToIPv4() : address;
+    }
+
+    static string FormatClientAddress(string? address) => ParseClientAddress(address) switch
+    {
+        null => Strings.Get("Host.Device.UnknownAddress"),
+        var source when IPAddress.IsLoopback(source) => Strings.Get("Host.Device.LocalSource"),
+        var source => source.ToString()
+    };
+
+    void SetConnectionDevice(HostEvent change)
+    {
+        activeDeviceAddress = ParseClientAddress(change.Address)?.ToString();
+        activeDevicePlatform = change.ClientPlatform;
     }
 
     void ApplyDeviceTrust(HostEvent requestEvent)
     {
         activeDeviceFingerprint = (requestEvent.FullControl || requestEvent.PasswordLogin) && DeviceTrustStore.IsFingerprint(requestEvent.DeviceFingerprint)
             ? requestEvent.DeviceFingerprint : null;
+        SetConnectionDevice(requestEvent);
         rememberDevice.IsChecked = false;
         bool known = activeDeviceFingerprint is { } fingerprint && KnownDevice(fingerprint);
         rememberDevice.Visibility = activeDeviceFingerprint is not null && !known ? Visibility.Visible : Visibility.Collapsed;
@@ -100,7 +148,8 @@ internal sealed partial class HostWindow
         forgetDevice.IsEnabled = false;
         try
         {
-            SetTrusted(await deviceTrust.Save(fingerprint));
+            await deviceTrust.Save(fingerprint, activeDeviceAddress, activeDevicePlatform);
+            await LoadDeviceTrust();
             revokedDuringRun.Remove(fingerprint);
             LocalizedText.Bind(trustNotice,"Text","Ui.DeviceTrustUi.Text193");
         }
@@ -124,6 +173,7 @@ internal sealed partial class HostWindow
                 await Host.Disconnect(active);
             }
             SetTrusted(await deviceTrust.Remove(fingerprint));
+            trustedDetails.Remove(fingerprint);
             revokedDuringRun.Remove(fingerprint);
             LocalizedText.Bind(trustNotice,"Text","Ui.DeviceTrustUi.Text219");
         }
