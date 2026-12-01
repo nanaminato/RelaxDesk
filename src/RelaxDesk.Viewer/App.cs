@@ -226,6 +226,7 @@ public sealed partial class ViewerWindow : Window
         using var relay = target.Relay is null ? null : new DeviceRelayTransport(target.Relay);
         using var connection = new SessionClient { Transport = relay, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
+        connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
         var decoded = new LatestQueue<(DecodedMedia Frame, string? Transport)>(1); var cpu = new CpuBitmapRenderer(image);
         cpu.SetPointerVisible(remotePointerVisible);
@@ -321,6 +322,9 @@ public sealed partial class ViewerWindow : Window
             if (target.UserName is not null)
             {
                 string endpoint = new ConnectionEndpoint(target.Host, target.Port).ToString();
+                string trustedPin = previousPin ?? target.Pin;
+                if (target.Relay is { } relayRoute && trustedPin.Length != 0 && !relayRoute.MatchesFingerprint(trustedPin))
+                    throw new AuthenticationException("The device directory fingerprint differs from the saved Host fingerprint.");
                 string? credential = null;
                 if (!App.VerificationMode && target.Relay is null)
                 {
@@ -328,9 +332,15 @@ public sealed partial class ViewerWindow : Window
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                     { ViewerSessionLog.Record("device-credential-read-failed", error); }
                 }
-                Task<bool> Confirm(string presented, CancellationToken ct) =>
-                    target.Relay is { } route && !route.MatchesFingerprint(presented) ? Task.FromResult(false) : ConfirmPasswordServer(presented, ct);
-                await connection.ConnectWithPassword(target.Host, target.Port, previousPin ?? target.Pin,
+                async Task<bool> Confirm(string presented, CancellationToken ct)
+                {
+                    if (target.Relay is { } route && !route.MatchesFingerprint(presented)) return false;
+                    if (!await ConfirmPasswordServer(presented, ct)) return false;
+                    try { PasswordLoginSettings.SaveServerPin(target.Relay is { } device ? RelayStorageKey(device) : endpoint, presented); }
+                    catch (Exception error) when (CredentialError(error)) { ViewerSessionLog.Record("server-pin-save-failed", error); }
+                    return true;
+                }
+                await connection.ConnectWithPassword(target.Host, target.Port, trustedPin,
                     target.UserName, target.Token, Confirm, connecting.Token, reconnectOnly: previousPin is not null,
                     deviceCredential: credential, confirmTakeover: ConfirmSessionTakeover,
                     confirmRdpTakeover: ct => ConfirmSessionTakeover(ct, "Admission.RdpTakeoverBody"));
@@ -339,12 +349,6 @@ public sealed partial class ViewerWindow : Window
                     try { PasswordLoginSettings.SaveDeviceCredential(endpoint, issued); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                     { ViewerSessionLog.Record("device-credential-save-failed", error); }
-                }
-                if (target.Relay is null && previousPin is null && target.Pin.Length == 0)
-                {
-                    try { PasswordLoginSettings.SaveServerPin(new ConnectionEndpoint(target.Host, target.Port).ToString(), connection.VerifiedFingerprint); }
-                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-                    { ViewerSessionLog.Record("server-pin-save-failed", error); }
                 }
             }
             else if(previousPin is not null)await connection.ConnectByPinnedApproval(target.Host,target.Port,previousPin,connecting.Token);

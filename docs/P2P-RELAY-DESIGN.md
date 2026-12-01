@@ -1,6 +1,6 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
-状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件、剪贴板和音频已接入 QUIC 可靠流。Windows 和 Android 已接入审批后的 QUIC 控制流和 TCP 重连。Android x86_64 模拟器已验证原生 QUIC、出画及默认网络切换后的重连。双机、ARM64 实机和跨 NAT 验收待完成。
+状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件、剪贴板和音频已接入 QUIC 可靠流。Windows 和 Android 已接入审批后的 QUIC 控制流和 TCP 重连。Android x86_64 模拟器已验证原生 QUIC、出画及默认网络切换后的重连。Windows 双机 IP 直连已完成基本业务实测，双机设备 ID、ARM64 实机和跨 NAT 验收待完成。
 
 ### 阶段 A 实现与验证
 
@@ -28,7 +28,7 @@ dotnet run --project src/RelaxDesk.Rendezvous -- --urls 'https://0.0.0.0:8443'
 Windows Host 和 Viewer 在保存设置前连接目录服务并验证其 UUID。若证书的地址与有效期正确，且证书链仅因根证书不受信任或链不完整而失败，界面会显示证书 SHA-256 指纹供用户核对。确认后以该指纹重试验证，并将指纹与地址和 UUID 一起保存在当前用户的 RelaxDesk 设置内。目录 HTTPS 和中继 WSS 使用同一份信任。已固定的证书更换后，需要重新打开设置并保存以确认新证书。
 
 1. Host 在「设置 → 设备目录」中启用自建服务，填入 HTTPS 地址和 UUID。开始共享后，HostShell 使用独立的当前用户 Windows CNG 非导出密钥注册该 Host 的 TLS 指纹，并每 30 秒续期。共享页显示在线状态，可复制设备 ID。
-2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，查询在线后点击「通过 Relay 连接」，再输入 Host 用户名和密码。核对 Viewer 对话框和 Host 显示的 TLS 指纹，首次连接在 Host 上批准。设置可单独保存或关闭，IP／域名直连入口仍可用。
+2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，查询在线后点击「通过 Relay 连接」，再输入 Host 用户名和密码。核对 Viewer 对话框和 Host 显示的 TLS 指纹，首次连接按 Host 的准入策略批准。Windows Viewer 显示实际 TLS 指纹供确认并记住，后续连接复用相同指纹。目录或 Host 提供的指纹与记录不一致时，连接会在发送密码前停止。更换 Host 证书后，可对选中的设备清除证书记录，再核对新指纹。勾选「记住密码」后，成功登录的凭据会按目录地址、目录 UUID 和设备 ID 保存在 Windows 凭据管理器。IP／域名直连入口仍可用。
 3. 停止共享或关闭目录设置会停止心跳，服务端现有在线记录在租约到期后消失。目录不可用时，本地共享及直连继续运行。关闭自建目录设置会恢复仅直连。
 
 `dotnet run --project src/RelaxDesk.Tests -- --device-directory` 启动回环 HTTPS 服务，使用临时 SQLite 库和可控时钟，覆盖伪造、重放、过期、撤销、ID 冲突、自动注册、心跳和恢复。HostShell 与 Viewer 的 `--directory-ui-contracts` 校验 Windows 界面入口、设置验证和查询展示。实机 Windows／Android 和跨网络验收留到后续。
@@ -192,7 +192,7 @@ Host 编码前 GPU 等比降采样，支持原始/4K/1440p/1080p/720p（能力�
 
 | 阶段 | 自动化或现有测试证据 | 后续验收 |
 | --- | --- | --- |
-| A | `RelaxDesk.Tests` 的会话准入、替代传输和附件检查，Android 媒体、首帧与会话契约 | 双机 LAN 全业务与低端平板基线 |
+| A | `RelaxDesk.Tests` 的会话准入、替代传输和附件检查，Android 媒体、首帧与会话契约。Windows 双机 IP 直连已完成基本业务验证，见下节 | Android 实机 LAN、Windows 双向传输及低端平板基线 |
 | B | `--device-directory` 的 HTTPS/SQLite 注册、冲突、伪造、过期、撤销及重启检查，Windows 设置和查询界面契约 | 双机连接入口和离线直连操作回归 |
 | C | `--relay-container` 强制全部业务经独立容器，校验内层证书、视频、输入、文件、剪贴板和音频 | 在两个独立 NAT 网络上复验全部业务 |
 | D | `--loopback-relay` 验证候选校验与 RTT 决策，`--relay-host-ice` 验证本机 IPv6 ICE 提名和数据报转发、STUN 反射地址及超时回退 | 公网 IPv6、普通 NAT、CGNAT、禁用 UDP 与真实网关映射矩阵，记录成功率和选路耗时 |
@@ -200,9 +200,46 @@ Host 编码前 GPU 等比降采样，支持原始/4K/1440p/1080p/720p（能力�
 | F | `--video-settings` 的 142 项画质与自适应检查，Android 的 28 项画质契约，合成 Host 缩放出画与桌面尺寸保持 | 真实 GPU、固定负载 10/30 分钟热稳定、LAN/P2P/Relay 对照和物理呈现 |
 | G | HTTPS/WSS 并发、配额、超时、重启与证书更换，独立 Linux Relay 容器完成设备 ID 全业务中转和 106 轮两分钟负载 | 按实际部署环境测量饱和容量 |
 
+### 本机自动化复测（2026-12-01）
+
+从 `b8d84e8` 构建 Release 测试、Host 和 Windows 原生组件，使用固定版本的 libjuice。完整 `RelaxDesk.Tests` 通过，程序报告 15,614 项协议、访问控制、TLS 和本地化集成检查。独立运行的设备目录 37 项、Relay 回环 27 项、Windows 画质 142 项和 Android 托管 225 项也通过。各命令覆盖有重叠，数量分别记录。
+
+`--native-quic-streams` 复验同一 MsQuic 连接内阻塞文件流时控制 pong 和视频数据报仍可到达。`--relay-host-ice` 复验本机 IPv6 ICE、STUN、设备 ID 全业务、QUIC 控制和文件并发、链路失效后释放输入、经 TCP Relay 从 131,072 字节处续传，以及 ICE 超时回退。`--quic-recovery-lifecycle` 复验 Viewer 保留指纹进行 TCP Relay 恢复、忙碌重试和 Host 主动终止。HostShell 和 Viewer 的设备目录界面契约均通过。
+
+`--relay-soak 120` 完成 107 轮并发建连、传输和断开，在 120.4 秒内转发 112,303,018 字节（910.9 KiB/s），关停后活跃隧道归零。最后一次采样为工作集 111.4 MiB、专用内存 47.6 MiB、711 个句柄、累计 CPU 时间 13.98 秒。以上均为本机测试，此轮未复跑独立 Linux 容器。
+
+同日以 `dotnet publish` 的产物在 Windows 上启动独立 Kestrel 进程，使用回环 HTTPS、临时 SQLite 库和由测试客户端显式信任的一次性自签证书。沿用 `--relay-container` 测试入口强制业务走 WSS，设备 ID、批准、内层 TLS、画面、输入、文件、剪贴板、音频、断开及路由失效后恢复均通过。测试结束后停止进程并移除临时私钥文件。公网监听和真实跨网验收另行进行。
+
+### Windows Server 试部署（2026-12-01）
+
+将 `b8d84e8` 的独立发布包部署到 Windows Server，通过启用开机触发的 `RelaxDesk Rendezvous` 计划任务以 LocalService 运行。应用和持久 SQLite 数据分别位于 `C:/ProgramData/RelaxDeskRendezvous/app` 和 `C:/ProgramData/RelaxDeskRendezvous/data`。Kestrel 在 8443/TCP 提供 HTTPS，使用匹配服务域名的试测自签证书。Windows 已添加限定为 dotnet 与该 TCP 端口的入站规则。上游放行后，从服务器外直连 HTTPS，证书和域名校验通过，`/healthz` 与 `/v1/directory` 均返回 HTTP 200。
+
+公网 WSS 烟测将同一台测试机上的合成 Host 和客户端都接到独立 Windows Server Relay。设备 ID、审批、内层 TLS、视频帧、合成输入、音频数据和剪贴板文件通告通过。1 MiB 上传期间多次出现 WSS/TCP 重置（Winsock 10054），持续读取视频复测时上传最多确认 704 KiB。64 KiB 上传按字节校验通过，上传期间收到 19 帧且控制 pong 在一秒内返回。随后画质切换验证再次在等待视频时遇到重置。Host 日志记录媒体发送取消，底层原因尚未确定。公网全通道稳定性、故障重连和两端位于独立 NAT 的实机验收仍待完成。
+
+### Ubuntu Server 公网验收（2026-12-01）
+
+`b8d84e8` 的 Linux x64 自包含发布包在 Ubuntu 26.04.1 LTS 上通过 `relaxdesk-relay.service` 运行。服务使用专用低权限账户并启用开机启动，SQLite 位于 `/var/lib/relaxdesk-relay/relay.db`。服务器以包含公网 IP SAN 的试测自签证书提供 8443/TCP HTTPS。外部测试客户端显式信任所核对证书，`/healthz` 和 `/v1/directory` 均返回 HTTP 200。
+
+两轮公网 WSS 烟测使用同一台 Windows 测试机上的合成 Host 和客户端，强制经 Ubuntu Relay，验证设备 ID、审批、内层 TLS、视频、合成输入、音频数据、剪贴板文件通告、画质切换及模拟路由丢失后的重新连接。64 KiB 与 1 MiB 上传均按字节校验通过，上传期间分别读取 30 和 51 帧视频，控制 pong 均在一秒内返回。两轮正常断开。真实双机独立 NAT、P2P 和长时容量保留在后置矩阵。
+
+### Windows 双机 LAN 实测（2026-12-01）
+
+Windows Viewer Release（`b8d84e8`）以「自动」模式按 IP 直连正式安装的 Windows Host（`g761cfe2`）。Host 本地批准后共享物理桌面。Viewer 显示视频走 QUIC/UDP，控制走 TCP/TLS。首个成功会话分辨率为 2560×1440，会话建立后 1.466 秒收到首帧，连接信息显示最近一次控制往返小于 1 ms。这是单次 LAN 采样。
+
+| 检查项 | 实测结果 |
+| --- | --- |
+| 审批与证书 | 首个连接尝试约 60 秒后结束，重试获准并出画。成功会话结束后，通过独立 TLS 握手核对 Host 的 SHA-256 指纹，与机主提供的值一致。 |
+| 鼠标与键盘 | 鼠标打开空白记事本标签页，键入字符在 Host 画面中出现。 |
+| 文本剪贴板 | Host 复制测试文本，Viewer 本机粘贴后内容一致。 |
+| 文件 | Viewer 向 Host 的 Downloads 传送 38 字节测试文件，在 Host 打开后内容一致。 |
+| 系统音频 | 单独重连补测。Host 播放测试音，Viewer 默认 WASAPI 输出端测得非静音信号，现场确认扬声器可听到测试音。 |
+| 断开 | 两次成功会话均由 Viewer 主动断开。 |
+
+本条覆盖 Windows 双机 IP 直连。设备 ID、ICE/STUN 打洞、跨 NAT Relay、QUIC 控制和反向文件及文本剪贴板传输保留在对应验收项。
+
 ### 后置实机矩阵
 
-- 在双机 LAN 直连和设备 ID 模式下各完成一次首次审批、出画、按键与鼠标、文件、剪贴板和音频。检查关闭目录后仍能按 IP 连接，记录客户端、Host 及构建版本。
+- 在双机设备 ID 模式下复验首次审批、出画、按键与鼠标、文件、剪贴板和音频。补测 LAN 的文件及文本剪贴板反向传输，检查关闭目录后仍能按 IP 连接，记录客户端、Host 及构建版本。
 - 依次使用公网 IPv6、普通 NAT、CGNAT 和禁用 UDP 的网络。每次记录候选、最终视频与控制路径、首帧时间、回退原因和能否完成会话。普通 NAT 另验证真实路由器的已有 UPnP 映射。跨 NAT 两机分别接入独立网络。
 - 在有文件传输和按键按住的会话里切换网络，记录恢复时间、是否复用原设备身份、文件校验值及输入释放。Windows 检查全部已授予业务。Android ARM64 检查原生库加载、视频、控制、音频和 TCP Relay 恢复。
 - 以同一低端 ARM64 平板、Host、持续运动 1080p30 工作负载，对照 LAN、P2P 和 Relay 的 10 分钟及 30 分钟记录。保存两端诊断和资源采样，并用独立呈现测量工具核对物理帧率及延迟。

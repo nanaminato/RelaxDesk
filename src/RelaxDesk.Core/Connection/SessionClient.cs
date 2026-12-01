@@ -344,6 +344,7 @@ public sealed class SessionClient : IDisposable
         bool deviceChallenged = approval.Kind == FullControlProtocol.DeviceChallenge;
         if (deviceChallenged)
         {
+            ConnectionStepChanged?.Invoke("device-challenge-received");
             if (deviceKey is null ||
                 approval.Data is not { Length: 32 } challenge ||
                 approval != new Packet(FullControlProtocol.DeviceChallenge, Data: challenge))
@@ -358,6 +359,7 @@ public sealed class SessionClient : IDisposable
         }
         if (approval.Kind == TotpExchange.Challenge)
         {
+            ConnectionStepChanged?.Invoke("totp-challenge-received");
             var requestTotp = RequestTotp;
             if (userName is null || !deviceChallenged || reconnectOnly || requestTotp is null)
                 throw new HostAdmissionException(TotpExchange.Rejected);
@@ -372,6 +374,7 @@ public sealed class SessionClient : IDisposable
             var result = await Wire.Read(Control, answerDeadline.Token, TotpExchange.MaximumPacketBytes);
             if (result != new Packet(TotpExchange.Accepted))
                 throw new HostAdmissionException(TotpExchange.Rejected);
+            ConnectionStepChanged?.Invoke("totp-accepted");
             approval = await Wire.Read(Control, ct);
         }
         bool lockedConsole = approval.Kind == FullControlProtocol.LockedConsoleChallenge;

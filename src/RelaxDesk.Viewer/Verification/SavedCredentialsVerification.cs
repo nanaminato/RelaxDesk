@@ -1,4 +1,5 @@
 using System.Windows;
+using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
@@ -11,6 +12,10 @@ public sealed partial class ViewerWindow
         const string endpoint = "127.0.0.2:48200", otherEndpoint = "127.0.0.2:48201";
         const string password = "Synthetic-credential-测试-123";
         var window = new ViewerWindow { ShowActivated = false };
+        var directory = new DeviceDirectorySettings(new Uri("https://relay.example:8443"), Guid.NewGuid());
+        var relay = new DeviceRelayTarget(directory, "920607170", new string('A', 64));
+        var otherRelay = relay with { Directory = directory with { ServerId = Guid.NewGuid() } };
+        string relayKey = RelayStorageKey(relay);
         int checks = 0;
         void Check(bool value) { if (!value) throw new InvalidOperationException($"Saved credential check {checks + 1} failed"); checks++; }
         window.Loaded += (_, _) =>
@@ -38,6 +43,17 @@ public sealed partial class ViewerWindow
                 Check(window.preferences.LoginNames.Single().UserName == "fixture-user");
                 window.SaveConnectedCredential(target, remember: true);
                 Check(store.Read(endpoint)?.Password == password);
+                window.SetRelayTarget(relay);
+                Check(window.rememberCredentials.IsEnabled && window.token.Password.Length == 0);
+                window.SaveConnectedCredential(target with { Relay = relay }, remember: true);
+                Check(store.Read(relayKey)?.Password == password);
+                window.SetRelayTarget(otherRelay);
+                Check(window.token.Password.Length == 0 && window.loginName.Text.Length == 0);
+                window.SetRelayTarget(relay);
+                Check(window.token.Password == password && window.loginName.Text == "fixture-user" && window.rememberCredentials.IsChecked == true);
+                window.rememberCredentials.IsChecked = false;
+                Check(store.Read(relayKey) is null && store.Read(endpoint)?.Password == password);
+                window.SetRelayTarget(null);
                 window.port.Text = "48201";
                 Check(window.token.Password.Length == 0 && window.loginName.Text.Length == 0 && window.rememberCredentials.IsChecked == false);
                 window.port.Text = "48200";
@@ -75,7 +91,7 @@ public sealed partial class ViewerWindow
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally
             {
-                store.Delete(endpoint); store.Delete(otherEndpoint);
+                store.Delete(endpoint); store.Delete(otherEndpoint); store.Delete(relayKey);
                 window.token.Clear(); window.Close();
             }
         };

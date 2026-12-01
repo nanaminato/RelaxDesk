@@ -158,6 +158,7 @@ internal sealed class ShellBridge : IDisposable
                 Requested = true;
                 Device = deviceFingerprint;
                 Emit("approval-request", endpoint, features: features, sessionId: Id, fullControl: fullControl, deviceFingerprint: deviceFingerprint, passwordLogin: passwordLogin, reconnectOnly: reconnectOnly);
+                HostSessionLog.Write("admission_step=approval-request-emitted");
                 return Consent.Decision.WaitAsync(cancellation);
             }
         }

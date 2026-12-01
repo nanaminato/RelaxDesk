@@ -44,7 +44,11 @@ public sealed partial class ViewerWindow
         {
             if (CurrentCredentialEndpoint() is not { } endpoint) return;
             if (MessageBox.Show(this, Strings.Get("Ui.ViewerWindow.Text376"), Strings.Get("Ui.ViewerWindow.Text378"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
-            try { PasswordLoginSettings.ClearServerTrust(endpoint); }
+            try
+            {
+                if (relayTarget is null) PasswordLoginSettings.ClearServerTrust(endpoint);
+                else PasswordLoginSettings.SaveServerPin(endpoint, null);
+            }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException) { LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text289"); }
         };
         ConfigureSavedCredentials();
@@ -57,18 +61,13 @@ public sealed partial class ViewerWindow
         relayTarget = target;
         directEndpointRow.Visibility = target is null ? Visibility.Visible : Visibility.Collapsed;
         relayEndpointRow.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
-        rememberCredentials.IsEnabled = connectionHistoryPanel.IsEnabled = target is null;
-        if (target is null)
+        connectionHistoryPanel.IsEnabled = target is null;
+        LoadSavedCredential(endpointChanged: true);
+        if (target is not null)
         {
-            credentialEndpoint = null;
-            LoadSavedCredential(endpointChanged: true);
-            return;
+            LocalizedText.Bind(relayEndpointLabel, "Text", "Directory.RelaySelected", target.DeviceId);
+            loginName.Focus();
         }
-        LocalizedText.Bind(relayEndpointLabel, "Text", "Directory.RelaySelected", target.DeviceId);
-        token.Clear();
-        loginName.Clear();
-        rememberCredentials.IsChecked = false;
-        loginName.Focus();
     }
 
     void ConfigureLanguageSelector()
@@ -113,24 +112,19 @@ public sealed partial class ViewerWindow
     internal bool ConnectionPanelVisible => connectionOverlay.Visibility == Visibility.Visible;
     internal bool BasicConnectionReady => host.IsVisible && port.IsVisible && pinnedConnection.IsChecked != true;
     internal void SetConnectionText(string text) => invitation.Text = text;
-    async Task<bool> ConfirmPasswordServer(string pin, CancellationToken cancellation)
-    {
-        var answer = await ReadAdmissionInput("Admission.VerifyPin", 95, false, cancellation);
-        return answer?.Code.Replace(" ", "").Replace(":", "").Equals(pin, StringComparison.OrdinalIgnoreCase) == true;
-    }
+    Task<bool> ConfirmPasswordServer(string pin, CancellationToken cancellation) =>
+        ConfirmAdmissionDecision(Strings.Format("Ui.ViewerWindow.Text457", pin),
+            "Ui.ViewerWindow.Text344", "Admission.Continue", cancellation);
 
-    Task<TotpAnswer?> RequestTotpCode(CancellationToken ct) =>
-        ReadAdmissionInput("Admission.EnterTotp", 6, true, ct);
-
-    Task<TotpAnswer?> ReadAdmissionInput(string label, int maximumLength, bool offerRemember, CancellationToken ct)
+    Task<TotpAnswer?> RequestTotpCode(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var panel = new StackPanel { Width = 400, Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock { Text = Strings.Get(label), TextWrapping = TextWrapping.Wrap });
-        var input = new TextBox { MaxLength = maximumLength, Margin = new Thickness(0, 10, 0, 8) };
+        panel.Children.Add(new TextBlock { Text = Strings.Get("Admission.EnterTotp"), TextWrapping = TextWrapping.Wrap });
+        var input = new TextBox { MaxLength = 6, Margin = new Thickness(0, 10, 0, 8) };
         panel.Children.Add(input);
         var remember = new CheckBox { Content = Strings.Get("Admission.RememberDevice") };
-        if (offerRemember) panel.Children.Add(remember);
+        panel.Children.Add(remember);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var proceed = new Button { Content = Strings.Get("Admission.Continue"), IsDefault = true, Margin = new Thickness(0, 8, 8, 0) };
         buttons.Children.Add(proceed);
@@ -141,7 +135,7 @@ public sealed partial class ViewerWindow
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false };
         proceed.Click += (_, _) =>
         {
-            if (!offerRemember || TotpExchange.IsCode(input.Text)) dialog.DialogResult = true;
+            if (TotpExchange.IsCode(input.Text)) dialog.DialogResult = true;
         };
         dialog.Loaded += (_, _) => input.Focus();
         using var registration = ct.Register(() => _ = Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
@@ -151,16 +145,19 @@ public sealed partial class ViewerWindow
     }
     Task<bool> ConfirmSessionTakeover(CancellationToken ct) => ConfirmSessionTakeover(ct, "Admission.TakeoverBody");
 
-    Task<bool> ConfirmSessionTakeover(CancellationToken ct, string body)
+    Task<bool> ConfirmSessionTakeover(CancellationToken ct, string body) =>
+        ConfirmAdmissionDecision(Strings.Get(body), "Admission.TakeoverTitle", "Admission.TakeoverAction", ct);
+
+    Task<bool> ConfirmAdmissionDecision(string body, string title, string action, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var panel = new StackPanel { Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock { Text = Strings.Get(body), TextWrapping = TextWrapping.Wrap, MaxWidth = 420 });
+        panel.Children.Add(new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 });
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-        var proceed = new Button { Content = Strings.Get("Admission.TakeoverAction"), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 5, 12, 5) };
+        var proceed = new Button { Content = Strings.Get(action), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 5, 12, 5) };
         var cancel = new Button { Content = Strings.Get("Admission.Cancel"), IsCancel = true, IsDefault = true, Padding = new Thickness(12, 5, 12, 5) };
         actions.Children.Add(proceed); actions.Children.Add(cancel); panel.Children.Add(actions);
-        var dialog = new Window { Owner = this, Title = Strings.Get("Admission.TakeoverTitle"), Content = panel,
+        var dialog = new Window { Owner = this, Title = Strings.Get(title), Content = panel,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.WidthAndHeight,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false };
         proceed.Click += (_, _) => dialog.DialogResult = true;

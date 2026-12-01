@@ -105,6 +105,8 @@ internal sealed class HostProcess
                     }
                     if (type is "approval-request" or "native-approval-request" or "locked-console-approved" or "approved")
                         Pending = type == "approval-request";
+                    if (type == "approval-request" && generation == Generation)
+                        RecordLifecycle("admission_step=approval-request-received");
                     if (type == "listening" || type == "session-ended" && id == SessionId)
                     { SessionId = null; Pending = false; }
                     if (type == "listening" && IPAddress.TryParse(address, out var ip) &&

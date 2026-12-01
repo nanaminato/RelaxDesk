@@ -205,7 +205,8 @@ internal sealed partial class HostWindow:Window
             if (!closing && Host.Pending && displayedSessionId == id) await Decide(false);
         };
         window.Show();
-        window.Activate();
+        bool activated = window.Activate();
+        Host.RecordLifecycle($"admission_step=approval-window-shown visible={window.IsVisible} activated={activated}");
     }
 
     void CloseRequest()

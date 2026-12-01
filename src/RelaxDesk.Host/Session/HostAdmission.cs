@@ -85,6 +85,8 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
 
     async Task Handle(TcpClient socket, string key)
     {
+        using var diagnostic = DiagnosticCorrelation.Begin();
+        string stage = "tls";
         bool routed = false;
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(stop);
         handshake.CancelAfter(TimeSpan.FromSeconds(8));
@@ -98,6 +100,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             }, handshake.Token);
             // The first Viewer may have to check the Host certificate before sending login.
             handshake.CancelAfter(TimeSpan.FromSeconds(20));
+            stage = "initial-packet";
             Packet hello = await Wire.Read(stream, handshake.Token, 16 * 1024);
             try
             {
@@ -110,6 +113,8 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     return;
                 }
                 handshake.CancelAfter(TimeSpan.FromSeconds(8));
+                stage = "password-admission";
+                HostSessionLog.Write("admission_step=password-request-received");
                 await Authenticate(socket, stream, hello, key, handshake.Token);
             }
             finally
@@ -121,7 +126,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         {
             if (error is WindowsSessionUnavailableException desktop)
                 ShellBridge.Emit("desktop-unavailable", desktopReason: desktop.Reason);
-            HostSessionLog.Write($"admission_closed type={error.GetType().Name}");
+            HostSessionLog.Write($"admission_closed stage={stage} type={error.GetType().Name} hresult=0x{error.HResult:X8}");
         }
         finally
         {
@@ -138,7 +143,9 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         { await Status(tls, FullControlProtocol.PasswordRejected, handshake); return; }
 
         var features = HostConnection.ValidateRequest(hello);
+        HostSessionLog.Write("admission_step=device-challenge");
         string device = await HostConnection.VerifyDeviceIdentity(tls, identity.Certificate, key, handshake);
+        HostSessionLog.Write("admission_step=device-proof-verified");
         string ipFailure = "ip:" + ip, deviceFailure = "device:" + device;
         if (!limits.CanVerifyPassword(ipFailure) || !limits.CanVerifyPassword(deviceFailure) ||
             !limits.Take("password-global", "", 60) || !limits.Take("password-ip", ip, 10) ||
@@ -161,6 +168,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         limits.ClearPasswordFailures(deviceFailure);
         handshake.ThrowIfCancellationRequested();
         if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
+        HostSessionLog.Write("admission_step=password-verified");
         var loginUser = hello.Text;
         hello = hello with { Data = null, Text = null, DeviceKey = null };
 
@@ -170,6 +178,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         bool knownBeforeDecision = await Known(device);
         bool requiresTotp = policy.Policy == DeviceAdmissionPolicy.TotpForAllDevices ||
             (policy.Policy == DeviceAdmissionPolicy.TotpForNewDevices && !knownBeforeDecision);
+        HostSessionLog.Write($"admission_step=policy-evaluated known_device={knownBeforeDecision} totp_required={requiresTotp}");
         TotpAnswer? totpAnswer = null;
         if (requiresTotp)
         {
@@ -184,6 +193,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                 deadline.CancelAfter(TotpExchange.Timeout);
                 var challenge = TotpExchange.CreateChallenge();
                 await Wire.Write(tls, challenge, deadline.Token);
+                HostSessionLog.Write("admission_step=totp-challenge-sent");
                 var response = await Wire.Read(tls, deadline.Token, TotpExchange.MaximumPacketBytes);
                 totpAnswer = TotpExchange.ReadResponse(response, challenge.Data!);
                 if (totpAnswer is null) return;
@@ -196,6 +206,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     return;
                 }
                 await Status(tls, TotpExchange.Accepted, deadline.Token);
+                HostSessionLog.Write("admission_step=totp-accepted");
             }
             finally { totpInteractions.Release(); }
         }
