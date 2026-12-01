@@ -21,6 +21,9 @@ public sealed partial class MainActivity
         if (directoryDialog is not null) return;
         using var prefs = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
         var current = DeviceDirectorySettings.Parse(prefs.GetString("origin", "") ?? "", prefs.GetString("server_id", "") ?? "");
+        string? storedPin = prefs.GetString("certificate_sha256", null);
+        if (current is not null && DeviceDirectoryProtocol.IsHash(storedPin))
+            current = current with { CertificateSha256 = storedPin };
         var builder = AndroidTheme.CreateDialogBuilder(this);
         var context = builder.Context!;
         var palette = AndroidTheme.GetPalette(this);
@@ -54,7 +57,12 @@ public sealed partial class MainActivity
         Button? save = null;
         DeviceRelayTarget? target = null;
 
-        DeviceDirectorySettings? Read() => DeviceDirectorySettings.Parse(origin.Text ?? "", serverId.Text ?? "");
+        DeviceDirectorySettings? Read()
+        {
+            var settings = DeviceDirectorySettings.Parse(origin.Text ?? "", serverId.Text ?? "");
+            return settings is not null && current?.Origin == settings.Origin && current.ServerId == settings.ServerId
+                ? current : settings;
+        }
         void Refresh()
         {
             bool idle = search is null;
@@ -67,6 +75,18 @@ public sealed partial class MainActivity
         string ReadStun() => (stunHost.Text ?? "").Trim();
         static bool ValidStun(string host) => host.Length == 0 || host.Length <= 253 && Uri.CheckHostName(host) != UriHostNameType.Unknown;
         void ResetLookup() { target = null; feedback.Text = ""; Refresh(); }
+        bool SaveSettings(DeviceDirectorySettings? settings, string stun)
+        {
+            using var local = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
+            using var edit = local.Edit()!;
+            edit.PutString("origin", settings?.Origin.AbsoluteUri);
+            edit.PutString("server_id", settings?.ServerId.ToString("D"));
+            edit.PutString("certificate_sha256", settings?.CertificateSha256);
+            edit.PutString("stun_host", settings is null || stun.Length == 0 ? null : stun);
+            if (!edit.Commit()) { Notice("Directory.SaveFailed"); return false; }
+            current = settings;
+            return true;
+        }
 
         enabled.CheckedChange += (_, _) => ResetLookup();
         origin.TextChanged += (_, _) => ResetLookup();
@@ -84,24 +104,45 @@ public sealed partial class MainActivity
             intent.PutExtra(RemoteSessionActivity.ExtraRelayNamespace, route.Directory.ServerId.ToString("D"));
             intent.PutExtra(RemoteSessionActivity.ExtraRelayDevice, route.DeviceId);
             intent.PutExtra(RemoteSessionActivity.ExtraRelayFingerprint, route.HostFingerprint);
+            if (route.Directory.CertificateSha256 is { } directoryPin)
+                intent.PutExtra(RemoteSessionActivity.ExtraRelayDirectoryFingerprint, directoryPin);
             if (stun.Length > 0) intent.PutExtra(RemoteSessionActivity.ExtraStunHost, stun);
             dialog.Dismiss();
             StartActivity(intent);
         };
         lookup.Click += async (_, _) =>
         {
+            if (search is not null) return;
             var settings = Read();
             if (settings is null) { Notice("Directory.InvalidSettings"); return; }
             string id = deviceId.Text ?? "";
             if (!DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
+            string stun = ReadStun();
+            if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
             using var cancellation = new CancellationTokenSource();
             search = cancellation;
             target = null;
-            Notice("Directory.Searching");
+            Notice("Directory.CheckingEndpoint");
             Refresh();
             try
             {
-                using var client = new DeviceDirectoryClient(settings.Origin, settings.ServerId);
+                var certificate = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (certificate is not null)
+                {
+                    if (!await ConfirmDirectoryCertificate(settings, certificate, cancellation.Token))
+                    {
+                        Notice("Directory.CertificateDeclined");
+                        return;
+                    }
+                    settings = settings with { CertificateSha256 = certificate.Sha256 };
+                    var replacement = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (replacement is not null) { Notice("Directory.Unavailable"); return; }
+                    if (!SaveSettings(settings, stun)) return;
+                }
+                Notice("Directory.Searching");
+                using var client = new DeviceDirectoryClient(settings);
                 var entry = await client.Lookup(id, cancellation.Token);
                 if (cancellation.IsCancellationRequested) return;
                 Notice(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
@@ -130,15 +171,32 @@ public sealed partial class MainActivity
             if (enabled.Checked && settings is null) { Notice("Directory.InvalidSettings"); return; }
             string stun = ReadStun();
             if (enabled.Checked && !ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
-            using var local = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
-            using var edit = local.Edit()!;
-            edit.PutString("origin", settings?.Origin.AbsoluteUri);
-            edit.PutString("server_id", settings?.ServerId.ToString("D"));
-            edit.PutString("stun_host", settings is null || stun.Length == 0 ? null : stun);
-            if (!edit.Commit()) { Notice("Directory.SaveFailed"); return; }
-            dialog.Dismiss();
+            if (SaveSettings(settings, stun)) dialog.Dismiss();
         };
         Refresh();
+    }
+
+    async Task<bool> ConfirmDirectoryCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate,
+        CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var prompt = AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("Directory.CertificateTitle"))!
+            .SetMessage(AndroidStrings.Format("Directory.CertificatePrompt", settings.Origin.AbsoluteUri,
+                certificate.Sha256, certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")))!
+            .SetPositiveButton(AndroidStrings.Get("Directory.TrustCertificate"), (_, _) => decision.TrySetResult(true))!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => decision.TrySetResult(false))!
+            .Create()!;
+        prompt.DismissEvent += (_, _) => decision.TrySetResult(false);
+        prompt.Show();
+        using var registration = cancellation.Register(() => RunOnUiThread(() =>
+        {
+            if (decision.TrySetCanceled(cancellation)) prompt.Dismiss();
+        }));
+        bool accepted = await decision.Task;
+        cancellation.ThrowIfCancellationRequested();
+        return accepted;
     }
 
     protected override void OnDestroy()

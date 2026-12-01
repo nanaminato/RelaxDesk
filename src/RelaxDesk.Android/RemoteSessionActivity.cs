@@ -35,6 +35,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     internal const string ExtraRelayNamespace = "rd_relay_namespace";
     internal const string ExtraRelayDevice = "rd_relay_device";
     internal const string ExtraRelayFingerprint = "rd_relay_fingerprint";
+    internal const string ExtraRelayDirectoryFingerprint = "rd_relay_directory_fingerprint";
     internal const string ExtraStunHost = "rd_stun_host";
     DeviceRelayTarget? relayTarget;
     string? relayStunHost;
@@ -431,13 +432,15 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             var settings = DeviceDirectorySettings.Parse(relayOrigin, Intent.GetStringExtra(ExtraRelayNamespace) ?? "");
             string? id = Intent.GetStringExtra(ExtraRelayDevice);
             string? pin = Intent.GetStringExtra(ExtraRelayFingerprint);
-            if (settings is null || !DeviceDirectoryProtocol.IsDeviceId(id) || !DeviceDirectoryProtocol.IsHash(pin))
+            string? directoryPin = Intent.GetStringExtra(ExtraRelayDirectoryFingerprint);
+            if (settings is null || !DeviceDirectoryProtocol.IsDeviceId(id) || !DeviceDirectoryProtocol.IsHash(pin) ||
+                (directoryPin is not null && !DeviceDirectoryProtocol.IsHash(directoryPin)))
             {
                 invalidRelay = true;
                 statusText.Text = AndroidStrings.Get("Directory.InvalidSettings");
                 return false;
             }
-            relayTarget = new(settings, id!, pin!);
+            relayTarget = new(settings with { CertificateSha256 = directoryPin }, id!, pin!);
             string? stun = Intent.GetStringExtra(ExtraStunHost);
             if (stun is { Length: > 0 and <= 253 } && System.Uri.CheckHostName(stun) != UriHostNameType.Unknown) relayStunHost = stun;
             pcName = AndroidStrings.Format("Directory.RelaySelected", id!);

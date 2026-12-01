@@ -1,4 +1,9 @@
 {
+  "Directory.CheckingEndpoint": "Vérification du serveur d’annuaire…",
+  "Directory.CertificateDeclined": "Le certificat a été refusé. Les paramètres n’ont pas été enregistrés.",
+  "Directory.CertificateTitle": "Approuver le certificat de l’annuaire",
+  "Directory.CertificatePrompt": "Serveur : {0}\nEmpreinte SHA-256 : {1}\nValide du {2} au {3}\n\nComparez l’empreinte avec celle fournie par votre administrateur. Sélectionnez OK pour approuver ce certificat uniquement dans RelaxDesk.",
+  "Directory.TrustCertificate": "Faire confiance dans RelaxDesk",
   "Directory.ConnectRelay": "Connexion via Relay",
   "Directory.UseDirect": "Utiliser l’IP ou le nom d’hôte",
   "Directory.RelaySelected": "Relay · ID {0}",

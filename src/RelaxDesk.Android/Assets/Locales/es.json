@@ -1,4 +1,9 @@
 {
+  "Directory.CheckingEndpoint": "Verificando el servidor de directorio…",
+  "Directory.CertificateDeclined": "Se rechazó el certificado. No se guardó la configuración.",
+  "Directory.CertificateTitle": "Confiar en el certificado del directorio",
+  "Directory.CertificatePrompt": "Servidor: {0}\nHuella SHA-256: {1}\nVálido desde {2} hasta {3}\n\nCompara la huella con la que te facilitó el administrador. Pulsa Aceptar para confiar en el certificado solo en RelaxDesk.",
+  "Directory.TrustCertificate": "Confiar en RelaxDesk",
   "Directory.ConnectRelay": "Conectar mediante Relay",
   "Directory.UseDirect": "Usar IP o nombre de host",
   "Directory.RelaySelected": "Relay · ID {0}",

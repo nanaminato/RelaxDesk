@@ -1,4 +1,9 @@
 {
+  "Directory.CheckingEndpoint": "ディレクトリサーバーを確認中…",
+  "Directory.CertificateDeclined": "証明書は信頼されず、設定は保存されませんでした。",
+  "Directory.CertificateTitle": "ディレクトリの証明書を信頼",
+  "Directory.CertificatePrompt": "サーバー: {0}\nSHA-256 フィンガープリント: {1}\n有効期間: {2} ～ {3}\n\n管理者から入手したフィンガープリントと照合してください。OK を押すと RelaxDesk 内でのみ信頼します。",
+  "Directory.TrustCertificate": "RelaxDesk で信頼する",
   "Directory.ConnectRelay": "Relay 経由で接続",
   "Directory.UseDirect": "IP またはホスト名を使用",
   "Directory.RelaySelected": "Relay · デバイス ID {0}",

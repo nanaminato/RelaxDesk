@@ -1,4 +1,9 @@
 {
+  "Directory.CheckingEndpoint": "Checking the directory server…",
+  "Directory.CertificateDeclined": "Certificate trust was declined. Settings were not saved.",
+  "Directory.CertificateTitle": "Trust directory certificate",
+  "Directory.CertificatePrompt": "Server: {0}\nSHA-256 fingerprint: {1}\nValid from {2} to {3}\n\nCompare the fingerprint with the one from your server administrator. Choose OK to trust this certificate in RelaxDesk only.",
+  "Directory.TrustCertificate": "Trust in RelaxDesk",
   "Directory.ConnectRelay": "Connect via Relay",
   "Directory.UseDirect": "Use IP or hostname",
   "Directory.RelaySelected": "Relay · Device ID {0}",
