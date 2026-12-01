@@ -27,7 +27,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
     readonly Action<DeviceRelayTarget>? selected;
     readonly Func<DeviceDirectorySettings, CancellationToken, Task<DirectoryCertificate?>> verifyEndpoint;
     readonly Func<DeviceDirectorySettings, DirectoryCertificate, bool> confirmCertificate;
-    readonly DeviceDirectorySettings? original;
+    DeviceDirectorySettings? remembered;
     DeviceRelayTarget? relayTarget;
     CancellationTokenSource? query;
 
@@ -45,7 +45,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         this.lookupDevice = lookupDevice ?? LookupOnServer;
         this.verifyEndpoint = verifyEndpoint ?? DeviceDirectoryClient.VerifyEndpoint;
         this.confirmCertificate = confirmCertificate ?? ConfirmCertificate;
-        original = current;
+        remembered = current;
         LocalizedText.Bind(this, nameof(Title), "Directory.Title");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 510;
@@ -137,8 +137,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
     {
         var settings = DeviceDirectorySettings.Parse(origin.Text, namespaceId.Text);
         if (settings is null) return null;
-        string? pin = original?.Origin == settings.Origin && original.ServerId == settings.ServerId
-            ? original.CertificateSha256 : null;
+        string? pin = remembered?.Origin == settings.Origin && remembered.ServerId == settings.ServerId
+            ? remembered.CertificateSha256 : null;
         return settings with { CertificateSha256 = pin, UseSystemProxy = useSystemProxy.IsChecked == true };
     }
 
@@ -147,6 +147,37 @@ internal sealed partial class DeviceDirectoryWindow : Window
             certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")),
             Strings.Get("Directory.CertificateTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning,
             MessageBoxResult.Cancel) == MessageBoxResult.OK;
+
+    async Task<DeviceDirectorySettings?> VerifySettings(DeviceDirectorySettings settings, CancellationToken cancellation)
+    {
+        var certificate = await verifyEndpoint(settings, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (certificate is null) return settings;
+        if (!confirmCertificate(settings, certificate))
+        {
+            SetStatus("Directory.CertificateDeclined");
+            return null;
+        }
+        cancellation.ThrowIfCancellationRequested();
+        var confirmed = settings with { CertificateSha256 = certificate.Sha256 };
+        var replacement = await verifyEndpoint(confirmed, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (replacement is null) return confirmed;
+        SetStatus("Directory.EndpointFailed");
+        return null;
+    }
+
+    bool TrySaveSettings(DeviceDirectorySettings? settings)
+    {
+        try { writeSettings(settings); }
+        catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException)
+        {
+            SetStatus("Directory.SaveFailed");
+            return false;
+        }
+        remembered = settings;
+        return true;
+    }
 
     async Task Save()
     {
@@ -161,17 +192,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
             UpdateControls();
             try
             {
-                var certificate = await verifyEndpoint(settings, cancellation.Token);
-                if (cancellation.IsCancellationRequested) return;
-                if (certificate is not null)
-                {
-                    if (!confirmCertificate(settings, certificate))
-                    { SetStatus("Directory.CertificateDeclined"); return; }
-                    settings = settings with { CertificateSha256 = certificate.Sha256 };
-                    if (await verifyEndpoint(settings, cancellation.Token) is not null)
-                    { SetStatus("Directory.EndpointFailed"); return; }
-                }
-                if (cancellation.IsCancellationRequested) return;
+                settings = await VerifySettings(settings, cancellation.Token);
+                if (settings is null) return;
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or
@@ -183,15 +205,14 @@ internal sealed partial class DeviceDirectoryWindow : Window
                 if (!cancellation.IsCancellationRequested) UpdateControls();
             }
         }
-        try { writeSettings(settings); }
-        catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException)
-        { SetStatus("Directory.SaveFailed"); return; }
+        if (!TrySaveSettings(settings)) return;
         saved?.Invoke(settings);
         DialogResult = true;
     }
 
     async Task Lookup()
     {
+        if (query is not null) return;
         var settings = ReadSettings();
         if (settings is null) { SetStatus("Directory.InvalidSettings"); return; }
         string id = deviceId.Text.Trim();
@@ -199,16 +220,20 @@ internal sealed partial class DeviceDirectoryWindow : Window
         using var cancellation = new CancellationTokenSource();
         query = cancellation;
         ResetLookup();
-        SetStatus("Directory.Searching");
+        SetStatus("Directory.CheckingEndpoint");
         UpdateControls();
         try
         {
-            var entry = await lookupDevice(settings, id, cancellation.Token);
+            var verified = await VerifySettings(settings, cancellation.Token);
+            if (verified is null) return;
+            if (verified != settings && !TrySaveSettings(verified)) return;
+            SetStatus("Directory.Searching");
+            var entry = await lookupDevice(verified, id, cancellation.Token);
             if (cancellation.IsCancellationRequested) return;
             SetStatus(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
             if (entry is not null)
             {
-                relayTarget = new(settings, entry.DeviceId, entry.HostFingerprint);
+                relayTarget = new(verified, entry.DeviceId, entry.HostFingerprint);
                 fingerprint.Text = entry.HostFingerprint;
                 fingerprint.Visibility = Visibility.Visible;
             }

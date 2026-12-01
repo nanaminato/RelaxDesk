@@ -35,12 +35,14 @@ internal sealed partial class DeviceDirectoryWindow
             var certificate = new DirectoryCertificate(new string('B', 64), DateTime.Today, DateTime.Today.AddDays(1));
             var pinnedSettings = settings with { CertificateSha256 = certificate.Sha256, UseSystemProxy = viewer };
             int confirmations = 0;
+            int lookups = 0;
             DeviceDirectorySettings? persisted = null;
             DeviceRelayTarget? selected = null;
             var dialog = new DeviceDirectoryWindow(owner, value => persisted = value, null, viewer,
                 lookupDevice: (configuration, id, _) =>
                 {
-                    if (configuration != settings || id != Id) throw new InvalidOperationException("Incorrect lookup target");
+                    if (configuration != pinnedSettings || id != Id) throw new InvalidOperationException("Lookup did not use the confirmed directory certificate");
+                    lookups++;
                     return Task.FromResult<DeviceDirectoryEntry?>(new(id, "test-key", hostFingerprint));
                 }, selected: viewer ? value => selected = value : null,
                 verifyEndpoint: (configuration, _) => Task.FromResult<DirectoryCertificate?>(
@@ -72,9 +74,16 @@ internal sealed partial class DeviceDirectoryWindow
                         if (dialog.status.Text != Strings.Get("Directory.InvalidId")) throw new InvalidOperationException("Invalid ID accepted");
                         dialog.deviceId.Text = Id;
                         await dialog.Lookup();
+                        if (dialog.status.Text != Strings.Get("Directory.CertificateDeclined") ||
+                            lookups != 0 || persisted is not null || dialog.connect.IsEnabled)
+                            throw new InvalidOperationException("A declined certificate must stop the lookup");
+                        await dialog.Lookup();
                         if (dialog.fingerprint.Text != hostFingerprint || dialog.fingerprint.Visibility != Visibility.Visible)
                             throw new InvalidOperationException("Lookup did not show the fingerprint");
                         if (!dialog.connect.IsEnabled) throw new InvalidOperationException("Online lookup did not enable Relay");
+                        await dialog.Lookup();
+                        if (confirmations != 2 || lookups != 2)
+                            throw new InvalidOperationException("Lookup did not reuse the confirmed directory certificate");
                         dialog.connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }
                     else
@@ -87,8 +96,8 @@ internal sealed partial class DeviceDirectoryWindow
                 }
                 catch (Exception error) { failure = error; dialog.Close(); }
             };
-            if (dialog.ShowDialog() != true || (viewer ? selected != new DeviceRelayTarget(settings, Id, hostFingerprint) :
-                persisted != pinnedSettings || confirmations != 2))
+            if (dialog.ShowDialog() != true || persisted != pinnedSettings || confirmations != 2 ||
+                (viewer && selected != new DeviceRelayTarget(pinnedSettings, Id, hostFingerprint)))
                 throw new InvalidOperationException("Directory did not save settings or hand off the selected Relay target", failure);
         }
     }

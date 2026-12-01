@@ -31,6 +31,8 @@ Windows Host 和 Viewer 在保存设置前连接目录服务并验证其 UUID。
 2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，查询在线后点击「通过 Relay 连接」，再输入 Host 用户名和密码。核对 Viewer 对话框和 Host 显示的 TLS 指纹，首次连接按 Host 的准入策略批准。Windows Viewer 显示实际 TLS 指纹供确认并记住，后续连接复用相同指纹。目录或 Host 提供的指纹与记录不一致时，连接会在发送密码前停止。更换 Host 证书后，可对选中的设备清除证书记录，再核对新指纹。勾选「记住密码」后，成功登录的凭据会按目录地址、目录 UUID 和设备 ID 保存在 Windows 凭据管理器。IP／域名直连入口仍可用。
 3. 停止共享或关闭目录设置会停止心跳，服务端现有在线记录在租约到期后消失。目录不可用时，本地共享及直连继续运行。关闭自建目录设置会恢复仅直连。
 
+Windows Viewer 点击「查询设备」时会先验证目录服务器的 HTTPS 证书和 UUID。如果发现可核对的自签证书，会显示其 SHA-256 指纹。确认后，Viewer 使用该指纹重新验证服务器，通过后保存目录设置并继续查询。这一步核对的是目录服务器证书。进入远程会话前，Viewer 仍按第 2 步核对 Host 证书。
+
 `dotnet run --project src/RelaxDesk.Tests -- --device-directory` 启动回环 HTTPS 服务，使用临时 SQLite 库和可控时钟，覆盖伪造、重放、过期、撤销、ID 冲突、自动注册、心跳和恢复。HostShell 与 Viewer 的 `--directory-ui-contracts` 校验 Windows 界面入口、设置验证和查询展示。实机 Windows／Android 和跨网络验收留到后续。
 
 ### 阶段 C 自建 Relay
