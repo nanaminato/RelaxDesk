@@ -7,7 +7,7 @@
         Icon="/RelaxDesk.Viewer;component/Assets/viewer.ico"
         Width="560" Height="480" MinWidth="540" MinHeight="460"
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13"
-        Background="#F4F7FB" UseLayoutRounding="True" SnapsToDevicePixels="True">
+        Background="#EDF2F9" Foreground="#172740" UseLayoutRounding="True" SnapsToDevicePixels="True">
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -24,10 +24,10 @@
         </ResourceDictionary>
     </Window.Resources>
     <DockPanel Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
-        <Border x:Name="windowToolbar" DockPanel.Dock="Top" Height="78" Background="White" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1">
-            <Grid Margin="20,0">
+        <Border x:Name="windowToolbar" DockPanel.Dock="Top" Height="82" Background="White" BorderBrush="#DCE5F0" BorderThickness="0,0,0,1">
+            <Grid Margin="24,0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="52" />
+                    <ColumnDefinition Width="55" />
                     <ColumnDefinition />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
@@ -51,7 +51,7 @@
                     </Grid>
                 </Viewbox>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="RelaxDesk" FontSize="22" FontWeight="Bold" Foreground="#0F172A"
+                    <TextBlock Text="RelaxDesk" FontSize="24" FontWeight="SemiBold" Foreground="#0F172A"
                                ToolTip="{x:Static core:BuildIdentity.Display}" />
                     <TextBlock Text="{ui:Loc Viewer.WindowTitle}" FontSize="11" Foreground="#64748B" Margin="0,1,0,0" />
                 </StackPanel>
@@ -59,18 +59,18 @@
                         Content="{ui:Loc Directory.ViewerEntry}" />
             </Grid>
         </Border>
-        <StackPanel x:Name="connectionFooter" DockPanel.Dock="Bottom">
-            <Separator />
-            <DockPanel Margin="14,9,14,10">
+        <StackPanel x:Name="connectionFooter" DockPanel.Dock="Bottom" Background="White">
+            <Border Height="1" Background="#DCE5F0" />
+            <DockPanel Margin="20,12,20,8">
                 <Button x:Name="optionsButton" Content="{ui:Loc Viewer.ShowOptions}" MinWidth="96" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="disconnect" Content="{ui:Loc Viewer.CancelConnection}" IsEnabled="False" Visibility="Collapsed" />
-                    <Button x:Name="connect" Content="{ui:Loc Viewer.Connect}" IsDefault="True" MinWidth="88" />
+                    <Button x:Name="connect" Content="{ui:Loc Viewer.Connect}" IsDefault="True" MinWidth="96" Style="{StaticResource ConnectAction}" />
                     <Button x:Name="cancelConnection" Content="{ui:Loc Common.Cancel}" MinWidth="82" />
                 </StackPanel>
             </DockPanel>
-            <StackPanel Margin="18,0,18,10">
-                <TextBlock x:Name="status" TextWrapping="Wrap" Foreground="DimGray" FontSize="11" />
+            <StackPanel Margin="24,0,24,6">
+                <TextBlock x:Name="status" TextWrapping="Wrap" Foreground="#52647E" FontSize="12" />
                 <Expander x:Name="errorDetails" Header="{ui:Loc Viewer.ErrorDetails}" Visibility="Collapsed" Margin="0,8,0,0">
                     <StackPanel>
                         <TextBox x:Name="errorReport" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="190"
@@ -107,10 +107,11 @@
                 <ScrollBar x:Name="verticalPan" Grid.Column="1" Orientation="Vertical" Width="12" Visibility="Collapsed" />
             </Grid>
             <ScrollViewer x:Name="connectionOverlay" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <Border x:Name="connectionCard" Grid.IsSharedSizeScope="True" Margin="10,8,10,0">
+                <Border x:Name="connectionCard" Grid.IsSharedSizeScope="True" Margin="24,12,24,6" Background="White"
+                        BorderBrush="#DCE5F0" BorderThickness="1" CornerRadius="13" Padding="4">
                     <Grid>
                         <Border x:Name="basicConnection">
-                            <StackPanel x:Name="signInForm" Margin="20,14,20,8">
+                            <StackPanel x:Name="signInForm" Margin="16,13,16,10">
                                 <Grid x:Name="directEndpointRow" Style="{StaticResource FieldRow}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" />
@@ -150,7 +151,7 @@
                                 </Grid>
                                 <CheckBox x:Name="rememberCredentials" Content="{ui:Loc Viewer.RememberCredentials}" Margin="88,4,0,7"
                                           ToolTip="{ui:Loc Viewer.RememberCredentialsTip}" />
-                                <TextBlock Text="{ui:Loc Viewer.FirstConnectHint}" Foreground="DimGray" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,4" />
+                                <TextBlock Text="{ui:Loc Viewer.FirstConnectHint}" Foreground="#52647E" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,4" />
                                 <Expander x:Name="connectionHistoryPanel" Header="{ui:Loc Viewer.RecentConnections}" Margin="0,8,0,0">
                                     <StackPanel>
                                         <ComboBox x:Name="recentConnections" MinHeight="30" />
@@ -163,16 +164,16 @@
                                 </Expander>
                             </StackPanel>
                         </Border>
-                        <TabControl x:Name="connectionOptions" Visibility="Collapsed">
+                        <TabControl x:Name="connectionOptions" Visibility="Collapsed" Background="Transparent" BorderThickness="0" Padding="0">
                             <TabItem x:Name="generalTab" Header="{ui:Loc Viewer.TabGeneral}" />
                             <TabItem Header="{ui:Loc Viewer.TabDisplay}">
-                                <StackPanel Margin="18">
+                                <StackPanel Margin="16,13">
                                     <CheckBox x:Name="startFullScreen" Content="{ui:Loc Viewer.StartFullScreen}" IsChecked="True" />
                                     <CheckBox x:Name="gpuRendering" Content="{ui:Loc Viewer.GpuRendering}" ToolTip="{ui:Loc Viewer.GpuRenderingTip}" IsChecked="True" />
                                 </StackPanel>
                             </TabItem>
                             <TabItem Header="{ui:Loc Viewer.TabAdvanced}">
-                                <StackPanel Margin="18">
+                                <StackPanel Margin="16,13">
                                     <Grid Style="{StaticResource FieldRow}">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" /><ColumnDefinition /></Grid.ColumnDefinitions>
                                         <Label Style="{StaticResource FieldLabel}" Content="{ui:Loc Viewer.FrameRateLimit}" Target="{Binding ElementName=videoFrameRate}" />

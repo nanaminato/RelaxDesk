@@ -1,5 +1,7 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -47,6 +49,18 @@ public sealed partial class ViewerWindow
                 window.connectionOptions.SelectedIndex = 2;
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Check(window.networkMode.IsVisible && window.fileRateLimit.IsVisible);
+                var selector = window.networkMode;
+                var toggle = (ToggleButton)selector.Template.FindName("DropDown", selector);
+                var popup = (Popup)selector.Template.FindName("PART_Popup", selector);
+                int previousMode = selector.SelectedIndex;
+                toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(selector.IsDropDownOpen && popup.IsOpen);
+                Check(selector.ItemContainerGenerator.ContainerFromIndex(1) is ComboBoxItem { IsVisible: true });
+                selector.SelectedIndex = 1;
+                selector.IsDropDownOpen = false;
+                Check(!popup.IsOpen && toggle.IsChecked == false && (string)selector.SelectionBoxItem == "TCP");
+                selector.SelectedIndex = previousMode;
                 Snapshot(window, "advanced-options");
                 window.SetOptionsExpanded(false);
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -66,7 +80,7 @@ public sealed partial class ViewerWindow
                 Check(window.ConnectionPanelVisible && window.WindowState == WindowState.Normal && window.Height == compactHeight && window.Width == 560);
                 // Keyboard navigation should expose all controls without pointer input.
                 Check(window.connect.IsDefault && window.loginName.Focusable && window.optionsButton.Focusable);
-                Console.WriteLine($"PASS {checks} Viewer design checks: compact form, explicit credential opt-in, three tabs, display/transport, 30-DIP session bar, fullscreen, disconnect geometry; rendered PNG previews, synthetic desktop only");
+                Console.WriteLine($"PASS {checks} Viewer design checks: compact form, explicit credential opt-in, three tabs, display/transport, dropdown, 30-DIP session bar, fullscreen, disconnect geometry; rendered PNG previews, synthetic desktop only");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally { window.StopLocalPreview(); window.Close(); }

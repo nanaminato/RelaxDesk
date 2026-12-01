@@ -21,15 +21,15 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Chrome" Background="{TemplateBinding Background}">
+                        <Border x:Name="Chrome" CornerRadius="6" Margin="1" Background="{TemplateBinding Background}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#447EAE" />
+                                <Setter TargetName="Chrome" Property="Background" Value="#334A70" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#164871" />
+                                <Setter TargetName="Chrome" Property="Background" Value="#3864AD" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Chrome" Property="BorderBrush" Value="White" />
@@ -44,15 +44,15 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Chrome" Background="{TemplateBinding Background}">
+                        <Border x:Name="Chrome" CornerRadius="6" Margin="1" Background="{TemplateBinding Background}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#164871" />
+                                <Setter TargetName="Chrome" Property="Background" Value="#3864AD" />
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#447EAE" />
+                                <Setter TargetName="Chrome" Property="Background" Value="#334A70" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -60,7 +60,7 @@
             </Setter>
         </Style>
     </Window.Resources>
-    <Border Background="#205B8F" CornerRadius="0,0,5,5" BorderBrush="#567EB8" BorderThickness="1,0,1,1" ClipToBounds="True">
+    <Border Background="#182B48" CornerRadius="0,0,10,10" BorderBrush="#435A7E" BorderThickness="1,0,1,1" ClipToBounds="True">
         <Border.Tag>
             <ContextMenu x:Name="ShortcutMenu" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13">
                 <MenuItem x:Name="remoteKeys" Header="{ui:Loc Ui.SessionToolbar.Text476}">
@@ -100,7 +100,7 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="{ui:Loc Ui.SessionToolbar.Text435}" VerticalAlignment="Center" />
                                 <TextBox x:Name="customZoom" Width="60" MaxLength="3" />
-                                <Button x:Name="applyCustomZoom" Content="{ui:Loc Ui.SessionToolbar.Text228}" Padding="8,2,8,2" Style="{x:Null}" />
+                                <Button x:Name="applyCustomZoom" Content="{ui:Loc Ui.SessionToolbar.Text228}" Padding="8,2" Style="{StaticResource ModernButton}" />
                             </StackPanel>
                         </MenuItem.Header>
                     </MenuItem>

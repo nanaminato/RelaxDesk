@@ -35,6 +35,10 @@ public sealed class App : Application
         try
         {
             var app = new App();
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("/RelaxDesk.Viewer;component/Themes/ViewerTheme.xaml", UriKind.Relative)
+            });
             if (args is ["--desktop-input-probe"] or ["--elevated-key-probe"] or ["--elevated-mouse-probe"])
             {
                 WindowsSessionAccess.EnsureAllowed();

@@ -39,6 +39,11 @@ internal sealed partial class DeviceDirectoryWindow : Window
         Func<DeviceDirectorySettings, DirectoryCertificate, bool>? confirmCertificate = null)
     {
         Owner = owner;
+        Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri($"/{typeof(DeviceDirectoryWindow).Assembly.GetName().Name};component/Themes/ModernTheme.xaml", UriKind.Relative)
+        });
+        UseLayoutRounding = true;
         this.writeSettings = writeSettings;
         this.saved = saved;
         this.selected = selected;
