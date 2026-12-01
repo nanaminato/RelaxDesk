@@ -10,6 +10,8 @@
     "Admission.EnterTotp": "Introduce el código de seis dígitos de tu autenticador.",
     "Admission.RememberDevice": "Recordar este dispositivo",
     "Admission.Continue": "Continuar",
+    "Admission.TotpEnabled": "Activar",
+    "Admission.TotpPolicyHint": "Al activarlo, los dispositivos nuevos introducen un código de un solo uso para conectarse sin aprobación local.",
     "Admission.TotpSettings": "Configuración del autenticador",
     "Admission.StopBeforeTotpSettings": "Deja de compartir antes de cambiar la configuración del autenticador.",
     "Admission.TotpEveryConnection": "Solicitar un código en cada conexión",

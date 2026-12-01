@@ -28,8 +28,6 @@ internal sealed partial class HostWindow
 
     void ConfigureDeviceTrust()
     {
-        trustedDeviceSettings.Authenticator.Click += (_, _) => ChangeAuthenticator();
-        Loaded += (_, _) => RefreshAuthenticator();
         trustedDeviceSettings.ClearTrusted.Click += async (_, _) =>
         {
             if (Host.Running || RestartPending)

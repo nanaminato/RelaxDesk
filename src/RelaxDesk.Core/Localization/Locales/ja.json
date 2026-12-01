@@ -10,6 +10,8 @@
     "Admission.EnterTotp": "認証アプリに表示された6桁のコードを入力してください。",
     "Admission.RememberDevice": "このデバイスを記憶する",
     "Admission.Continue": "続行",
+    "Admission.TotpEnabled": "有効にする",
+    "Admission.TotpPolicyHint": "有効にすると、新しいデバイスはワンタイムコードを入力すると、本機での承認なしで接続できます。",
     "Admission.TotpSettings": "認証アプリの設定",
     "Admission.StopBeforeTotpSettings": "共有を停止してから認証アプリの設定を変更してください。",
     "Admission.TotpEveryConnection": "接続するたびにコードを要求する",

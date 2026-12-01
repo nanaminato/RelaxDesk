@@ -13,39 +13,50 @@ internal sealed partial class HostWindow
 {
     private bool CanChangeAuthenticator => !Host.Running && !RestartPending && !sharingRequested && !stoppingSharing;
 
+    private void ConfigureAuthenticator()
+    {
+        authenticatorEnabled.Click += (_, _) => ChangeAuthenticator(authenticatorEnabled.IsChecked == true);
+        openAuthenticatorSettings.Click += (_, _) => ChangeAuthenticator(configure: true);
+        Loaded += (_, _) => RefreshAuthenticator();
+    }
+
     private void RefreshAuthenticator()
     {
         try
         {
-            trustedDeviceSettings.Authenticator.IsChecked =
+            authenticatorEnabled.IsChecked =
                 new WindowsTotpPolicyStore().ReadPolicy().Policy == DeviceAdmissionPolicy.TotpForNewDevices;
         }
         catch (Exception error) when (IsTrustStorageError(error) || error is CryptographicException)
         {
-            trustedDeviceSettings.Authenticator.IsChecked = null;
+            authenticatorEnabled.IsChecked = null;
         }
     }
 
-    private void ChangeAuthenticator()
+    private void ChangeAuthenticator(bool configure)
     {
         if (!CanChangeAuthenticator)
         {
-            trustNotice.Text = Strings.Get("Admission.StopBeforeTotpSettings");
+            authenticatorNotice.Text = Strings.Get("Admission.StopBeforeTotpSettings");
             RefreshAuthenticator();
             return;
         }
 
+        authenticatorNotice.Text = "";
         try
         {
             var store = new WindowsTotpPolicyStore();
-            if (trustedDeviceSettings.Authenticator.IsChecked == true)
+            if (configure)
+            {
+                RefreshAuthenticator();
                 EnableAuthenticator(store);
+            }
             else
                 store.Disable();
         }
         catch (Exception error) when (IsTrustStorageError(error) || error is CryptographicException)
         {
-            trustNotice.Text = Strings.Get("Admission.TotpSaveFailed");
+            authenticatorNotice.Text = Strings.Get("Admission.TotpSaveFailed");
         }
         finally { RefreshAuthenticator(); }
     }

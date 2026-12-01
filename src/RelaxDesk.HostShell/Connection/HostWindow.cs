@@ -65,6 +65,7 @@ internal sealed partial class HostWindow:Window
         ConfigureSettingsWindow(openLogin, "Host.LoginSettings", loginSettings);
         ConfigureServiceSettings();
         ConfigureDeviceTrust();
+        ConfigureAuthenticator();
         ConfigureSettingsWindow(openDevices, "Host.TrustedDevices", trustedDeviceSettings);
         ConfigureSettingsWindow(openLogs, "Host.DiagnosticsAndLogs", CreateDiagnosticsPanel());
         ConfigureLanguageSelector();

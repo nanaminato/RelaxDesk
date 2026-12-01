@@ -27,6 +27,8 @@ internal sealed partial class HostWindow
                     window.ShowPage(settings);
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     window.UpdateLayout();
+                    if (window.authenticatorEnabled.IsVisible != settings || window.openAuthenticatorSettings.IsVisible != settings)
+                        throw new IOException("Authenticator controls must be on the settings page");
                     if (window.MainScroll.ExtentWidth > window.MainScroll.ViewportWidth + 1)
                         throw new IOException("Host page exceeds its horizontal viewport");
                     var root = (FrameworkElement)window.Content;

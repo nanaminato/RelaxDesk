@@ -225,6 +225,26 @@
                             </StackPanel>
                         </DockPanel>
                     </Border>
+                    <Border Style="{StaticResource HostCard}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Text="{ui:Loc Admission.TotpSettings}" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="{ui:Loc Admission.TotpPolicyHint}" Style="{StaticResource Overview}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="authenticatorNotice" Style="{StaticResource Overview}" TextWrapping="Wrap"
+                                           Foreground="#991B1B" AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <CheckBox x:Name="authenticatorEnabled" Content="{ui:Loc Admission.TotpEnabled}" VerticalAlignment="Center"
+                                          Margin="0,0,12,0" />
+                                <Button x:Name="openAuthenticatorSettings" Content="{ui:Loc Common.OpenSettings}" Margin="0"
+                                        AutomationProperties.Name="{ui:Loc Admission.TotpSettings}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                     <Border x:Name="serviceSection" Style="{StaticResource HostCard}">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,14">

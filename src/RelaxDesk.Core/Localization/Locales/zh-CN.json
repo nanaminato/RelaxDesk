@@ -10,6 +10,8 @@
     "Admission.EnterTotp": "请输入身份验证器显示的六位验证码。",
     "Admission.RememberDevice": "记住此设备",
     "Admission.Continue": "继续",
+    "Admission.TotpEnabled": "启用",
+    "Admission.TotpPolicyHint": "启用后，陌生设备输入一次性验证码后，无需本机批准。",
     "Admission.TotpSettings": "身份验证器设置",
     "Admission.StopBeforeTotpSettings": "请停止共享后再更改身份验证器设置。",
     "Admission.TotpEveryConnection": "每次连接都要求验证码",
