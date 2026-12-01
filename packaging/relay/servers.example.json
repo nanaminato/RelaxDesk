@@ -1,0 +1,12 @@
+[
+  {
+    "name": "Ubuntu Relay test server",
+    "origin": "https://123.56.154.198:8443",
+    "serverId": "88dd6705-05a2-4565-a3b4-e63dea8e9dde"
+  },
+  {
+    "name": "Windows Relay test server",
+    "origin": "https://relaxkonos.com:8443",
+    "serverId": "dd794362-6eea-4e5a-98c4-9c7c61692c07"
+  }
+]
