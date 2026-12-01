@@ -9,6 +9,7 @@ internal sealed class ShellBridge : IDisposable
     readonly CancellationTokenSource stop;
     readonly object sync = new();
     Session? current;
+    Session? pendingConsent;
     // The UI queues this before editing the trust file. Serializing it with
     // the commit point prevents a later confirmation from kicking another session.
     readonly HashSet<string> revoked = new(StringComparer.Ordinal);
@@ -33,6 +34,25 @@ internal sealed class ShellBridge : IDisposable
         {
             if (current is not null) throw new InvalidOperationException("Session already active");
             return current = new Session(this, stop.Token);
+        }
+    }
+    public Session? BeginPendingConsent()
+    {
+        lock (sync)
+        {
+            if (pendingConsent is not null || current is not null) return null;
+            return pendingConsent = new Session(this, stop.Token);
+        }
+    }
+
+    public Session PromoteConsent(Session scope)
+    {
+        lock (sync)
+        {
+            if (!ReferenceEquals(scope, pendingConsent) || current is not null)
+                throw new InvalidOperationException("Consent cannot be promoted.");
+            pendingConsent = null;
+            return current = scope;
         }
     }
     async Task ReadCommands()
@@ -64,7 +84,8 @@ internal sealed class ShellBridge : IDisposable
                         }
                         continue;
                     }
-                    if (current is not { } scope || parts[1] != scope.Id) continue;
+                    var scope = current?.Id == parts[1] ? current : pendingConsent;
+                    if (scope is null || parts[1] != scope.Id) continue;
                     switch (parts[0])
                     {
                         case "DISCONNECT":
@@ -83,13 +104,14 @@ internal sealed class ShellBridge : IDisposable
                             break;
                         default:
                             if (!scope.Requested || scope.Consent.Decision.IsCompleted) break;
-                            ConsentDecision? decision = parts[0] switch { "APPROVE" or "APPROVE_NEW"=>ConsentDecision.Allow,"DENY"=>ConsentDecision.Deny,_=>null };
+                            ConsentDecision? decision = parts[0] switch { "APPROVE" or "APPROVE_NEW" or "APPROVE_REMEMBER"=>ConsentDecision.Allow,"DENY"=>ConsentDecision.Deny,_=>null };
                             if (!decision.HasValue) break;
                             if (decision == ConsentDecision.Allow && scope.Device is { } device)
                             {
-                                if (parts[0] == "APPROVE_NEW") revoked.Remove(device);
+                                if (parts[0] is "APPROVE_NEW" or "APPROVE_REMEMBER") revoked.Remove(device);
                                 else if (revoked.Contains(device) || revocationOverflow) decision = ConsentDecision.Deny;
                             }
+                            scope.Remember = decision == ConsentDecision.Allow && parts[0] == "APPROVE_REMEMBER";
                             scope.Consent.TryDecide(parts[1], decision.Value);
                             break;
                     }
@@ -98,7 +120,7 @@ internal sealed class ShellBridge : IDisposable
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or ObjectDisposedException) { }
     }
-    public void Dispose() { lock (sync) { current?.Dispose(); } }
+    public void Dispose() { lock (sync) { current?.Dispose(); pendingConsent?.Dispose(); } }
 
     internal sealed class Session : IDisposable
     {
@@ -106,6 +128,7 @@ internal sealed class ShellBridge : IDisposable
         internal readonly ConsentRequest Consent = new();
         internal readonly CancellationTokenSource Lifetime;
         internal bool Requested;
+        internal bool Remember;
         internal string? Device;
         bool disposed;
         int windowsDisconnected;
@@ -145,6 +168,7 @@ internal sealed class ShellBridge : IDisposable
                 if (disposed) return;
                 disposed = true;
                 if (ReferenceEquals(owner.current, this)) owner.current = null;
+                if (ReferenceEquals(owner.pendingConsent, this)) owner.pendingConsent = null;
                 Consent.Dispose(); Lifetime.Cancel(); Lifetime.Dispose();
             }
         }

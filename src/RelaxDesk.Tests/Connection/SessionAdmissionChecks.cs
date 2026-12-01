@@ -104,10 +104,11 @@ internal static class SessionAdmissionChecks
         }
 
         foreach (string mode in new[] { "confirm", "cancel", "reconnect", "rdp-confirm", "rdp-cancel", "rdp-reconnect", "wrong-password", "rate-limit", "locked-console",
-            "locked-console-unsupported", "locked-console-active" })
+            "locked-console-unsupported", "locked-console-active", "totp-confirm", "totp-reject", "totp-cancel", "totp-reconnect" })
         {
             bool direct = mode.StartsWith("rdp-", StringComparison.Ordinal);
-            bool reconnecting = mode is "reconnect" or "rdp-reconnect";
+            bool reconnecting = mode is "reconnect" or "rdp-reconnect" or "totp-reconnect";
+            bool totp = mode.StartsWith("totp-", StringComparison.Ordinal);
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -129,6 +130,24 @@ internal static class SessionAdmissionChecks
                 var proof = await Wire.Read(ssl, ct, 2048);
                 using var publicKey = DeviceIdentity.Import(hello.DeviceKey!);
                 if (!DeviceIdentity.Verify(publicKey, challenge, pin, proof.Data!)) throw new IOException("Incorrect device proof");
+                if (totp)
+                {
+                    var request = TotpExchange.CreateChallenge();
+                    await Wire.Write(ssl, request, ct);
+                    if (reconnecting) return;
+                    var response = TotpExchange.ReadResponse(
+                        await Wire.Read(ssl, ct, TotpExchange.MaximumPacketBytes), request.Data!);
+                    if (mode == "totp-cancel")
+                    {
+                        if (response is not null) throw new IOException("Expected TOTP cancellation only");
+                        return;
+                    }
+                    if (response != new TotpAnswer("287082", true)) throw new IOException("Unexpected TOTP proof");
+                    await Wire.Write(ssl, new(mode == "totp-reject" ? TotpExchange.Rejected : TotpExchange.Accepted), ct);
+                    if (mode == "totp-confirm")
+                        await Wire.Write(ssl, new("admission-desktop-unavailable-v5"), ct);
+                    return;
+                }
                 if (mode is "locked-console" or "locked-console-unsupported" or "locked-console-active")
                 {
                     var lockedChallenge = RandomNumberGenerator.GetBytes(32);
@@ -189,8 +208,16 @@ internal static class SessionAdmissionChecks
                 }
                 await Wire.Write(ssl, new("admission-stale-v5"), ct);
             }, ct);
-            using var viewer = new SessionClient { OpenDeviceKey = () => ECDsa.Create(ECCurve.NamedCurves.nistP256) };
             int prompted = 0;
+            using var viewer = new SessionClient
+            {
+                OpenDeviceKey = () => ECDsa.Create(ECCurve.NamedCurves.nistP256),
+                RequestTotp = _ =>
+                {
+                    prompted++;
+                    return Task.FromResult<TotpAnswer?>(mode == "totp-cancel" ? null : new("287082", true));
+                }
+            };
             try
             {
                 await viewer.ConnectWithPassword("localhost", ((IPEndPoint)listener.LocalEndpoint).Port, pin,
@@ -202,6 +229,16 @@ internal static class SessionAdmissionChecks
                     viewer.AudioData is null && viewer.Media is not null && viewer.SupportsLockedConsoleSas,
                     "locked console opens only the authorized media channel and negotiates SAS");
                 Check(await RunLockedConsoleViewer(viewer, ct), "same locked console TLS session carries new desktop and input after unlock");
+            }
+            catch (HostAdmissionException error) when (totp)
+            {
+                string expected = mode switch
+                {
+                    "totp-confirm" => "admission-desktop-unavailable-v5",
+                    "totp-cancel" => TotpExchange.Cancelled,
+                    _ => TotpExchange.Rejected
+                };
+                Check(error.Reason == expected, "TOTP only authorizes the next admission state");
             }
             catch (HostAdmissionException error) when (mode is "confirm" or "cancel" or "rate-limit")
             {
@@ -220,7 +257,8 @@ internal static class SessionAdmissionChecks
             { Check(error.Reason == FullControlProtocol.LockedConsoleUnsupported, "platform refusal is a distinct admission status"); }
             catch (PasswordLoginRejectedException) when (mode == "wrong-password") { Check(true, "password denial accepted after device proof"); }
             await server;
-            Check(prompted == (mode is "confirm" or "cancel" or "rdp-confirm" or "rdp-cancel" ? 1 : 0), "only manual valid offers prompt");
+            Check(prompted == (mode is "confirm" or "cancel" or "rdp-confirm" or "rdp-cancel" or
+                "totp-confirm" or "totp-reject" or "totp-cancel" ? 1 : 0), "only manual valid offers prompt");
         }
         return checks;
     }

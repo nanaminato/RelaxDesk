@@ -758,7 +758,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                             }, attempt.Token,
                             recovering ? null : ConfirmSessionTakeoverAsync,
                             recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering, relayTarget: route,
-                            preferTcp: preferRelayTcp, stunHost: relayStunHost);
+                            preferTcp: preferRelayTcp, stunHost: relayStunHost, requestTotp: RequestTotpAsync);
                         break;
                     }
                     catch (Exception error) when (!cts.IsCancellationRequested)
@@ -810,6 +810,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 "admission-busy-v5" => AndroidStrings.Get("err_admission_busy"),
                 "admission-rate-limited-v5" => AndroidStrings.Get("err_admission_rate_limited"),
                 "takeover-cancel-v5" => AndroidStrings.Get("err_takeover_cancelled"),
+                TotpExchange.Cancelled => RelaxDesk.Core.Localization.Strings.Get("Admission.Cancelled"),
+                TotpExchange.Rejected => RelaxDesk.Core.Localization.Strings.Get("Admission.TotpRejected"),
+                FullControlProtocol.UpdateRequired => RelaxDesk.Core.Localization.Strings.Get("Admission.UpdateRequired"),
                 "admission-rdp-taken-over-v1" => AndroidStrings.Get("err_rdp_took_over"),
                 "admission-rdp-takeover-failed-v1" => AndroidStrings.Get("err_rdp_takeover_failed"),
                 _ => AndroidStrings.Get("err_session_state_changed")
@@ -877,13 +880,52 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         AndroidStrings.Get("rdp_takeover_msg"),
         AndroidStrings.Get("takeover_accept"), ct);
 
-    Task<bool> ConfirmServerCertificateAsync(string fingerprint, CancellationToken ct)
+    async Task<bool> ConfirmServerCertificateAsync(string fingerprint, CancellationToken ct)
     {
-        string formatted = string.Join(":", Enumerable.Range(0, fingerprint.Length / 2).Select(i => fingerprint.Substring(i * 2, 2)));
-        return ConfirmConnectionAsync(
-            AndroidStrings.Get("cert_title"),
-            $"{AndroidStrings.Get("cert_msg")}\n\n{formatted}",
-            AndroidStrings.Get("cert_trust"), ct);
+        var answer = await ReadAdmissionInputAsync("Admission.VerifyPin", false, ct);
+        return answer?.Code.Replace(" ", "").Replace(":", "").Equals(fingerprint, StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    Task<TotpAnswer?> RequestTotpAsync(CancellationToken ct) =>
+        ReadAdmissionInputAsync("Admission.EnterTotp", true, ct);
+
+    async Task<TotpAnswer?> ReadAdmissionInputAsync(string label, bool totp, CancellationToken ct)
+    {
+        var completion = new TaskCompletionSource<TotpAnswer?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        AlertDialog? dialog = null;
+        using var registration = ct.Register(() =>
+        {
+            completion.TrySetCanceled(ct);
+            RunOnUiThread(() => dialog?.Dismiss());
+        });
+        RunOnUiThread(() =>
+        {
+            if (ct.IsCancellationRequested || IsDestroyed || IsFinishing)
+            {
+                completion.TrySetResult(null);
+                return;
+            }
+            var panel = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var input = new EditText(this);
+            input.SetSingleLine(true);
+            if (totp) input.InputType = global::Android.Text.InputTypes.ClassNumber;
+            panel.AddView(input);
+            var remember = new CheckBox(this) { Text = RelaxDesk.Core.Localization.Strings.Get("Admission.RememberDevice") };
+            if (totp) panel.AddView(remember);
+            dialog = AndroidTheme.CreateDialogBuilder(this)
+                .SetTitle(RelaxDesk.Core.Localization.Strings.Get("Admission.Authentication"))!
+                .SetMessage(RelaxDesk.Core.Localization.Strings.Get(label))!
+                .SetView(panel)!
+                .SetCancelable(false)!
+                .SetPositiveButton(RelaxDesk.Core.Localization.Strings.Get("Admission.Continue"), (_, _) =>
+                {
+                    string code = input.Text?.Trim() ?? "";
+                    completion.TrySetResult(!totp || TotpExchange.IsCode(code) ? new(code, remember.Checked) : null);
+                })!
+                .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => completion.TrySetResult(null))!
+                .Show();
+        });
+        return await completion.Task;
     }
 
     async Task<bool> ConfirmConnectionAsync(string title, string message, string accept, CancellationToken ct)

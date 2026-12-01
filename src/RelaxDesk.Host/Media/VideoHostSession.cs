@@ -27,8 +27,9 @@ internal static class VideoHostSession
     }
     public static async Task Run(TcpListener listener, TcpClient controlSocket, SslStream control, HostMediaIdentity identity,
         Packet hello, string backend, CancellationToken stop, string[]? grantedFeatures = null, string? selectedFileRoot = null, FileTransferResumeStore? fileResumes=null,string? selectedDisplay=null,AdminInputConnection? elevated=null,string? shellSessionId=null, AttachmentRouter? attachments=null,
-        SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null, string? credential=null,
-        WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null)
+        SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null,
+        WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null,
+        Func<string?>? commitAdmission=null)
     {
         var certificate = identity.Certificate;
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
@@ -136,6 +137,7 @@ internal static class VideoHostSession
         string diagnosticSessionId = CursorDiagnostics.SessionId(ticket.Value);
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");
+        string? credential = commitAdmission?.Invoke();
         await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         if (offerDirectTcp)

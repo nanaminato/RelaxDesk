@@ -5,6 +5,7 @@
     <None Include="$(PkgOtp_NET)/LICENSE.txt" Link="ThirdParty/Otp.NET/LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="RelaxDesk.Tests" />
+    <InternalsVisibleTo Include="RelaxDesk.Windows" />
     <InternalsVisibleTo Include="RelaxDesk.Android.Tests" />
     <EmbeddedResource Include="Localization\Locales\*.json" />
   </ItemGroup>

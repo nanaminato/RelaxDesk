@@ -1,9 +1,13 @@
 # 身份验证器与首次设备无人值守授权（设计提案）
 
-状态：正式版本目标设计。Core 已开始实现，Host 准入和发布验收待完成。
+状态：已接入 Core、Windows Host / Viewer、Android Viewer 和 Broker。发布验收见下文。
 审查基线：fd0e02e54e787faadfd25ab049e2f8fd3540ef8c。
 
-实现分支基于 b8d84e8。Core 使用 Otp.NET 1.4.1（MIT）计算 RFC 6238 验证码，并提供严格六位校验、相邻时间步检查、原子消费回调和独立的进程内尝试配额。消费方必须在同一事务内检查种子及策略版本，并持久化推进已消费时间步。当前自动化测试用内存原子操作验证该接口，持久化跨进程与重启仍待实现。运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --totp-admission` 可独立执行 Core 检查。
+实现以 b8d84e8 为基线。HostShell 在「受信任设备」中提供身份验证器设置。停止共享后扫码或手动添加密钥，输入验证码确认，再开始共享。连接前须通过独立可信渠道向 Viewer 传递完整的 Host SHA-256 指纹。锁屏和断开 RDP 另须在系统服务设置中对对应设备和指纹取得机器授权。
+
+Core 使用 Otp.NET 1.4.1，HostShell 使用 QRCoder 1.9.0。Windows 将策略版本、种子、已接受时间步和失败冷却期作为单个 DPAPI 值写入所有者的注册表配置，跨进程互斥提交。Broker 通过现有认证管道接收带期限的设备授权上下文，再以自身的单次挑战和机器配置复核权限。
+
+运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --totp-admission` 检查验证码及消息校验，运行 `dotnet run --project src/RelaxDesk.Smoke -c Release -- --totp-policy-store` 检查 Windows DPAPI 配置、并发消费、拒绝回拨和配置损坏。完整客户端 TLS 回归位于 `RelaxDesk.Tests`。Windows Home / Server 双机、实际锁屏和断开 RDP 以及扫码应用兼容性仍需目标环境验收。
 
 ## 正式版本原则（不承担历史兼容）
 
@@ -48,7 +52,7 @@ Host 所有者范围内 DPAPI 保护 seed，严格 ACL、原子写入；不得�
 
 ## Windows 服务与网络边界
 
-首版只支持正常可访问桌面的首次 TOTP 授权。锁屏/断开的 RDP/安全桌面仍遵循 ServiceDeploymentTrust、Broker owner SID、设备范围、现有机器授权及新鲜证明。TOTP 模式下未知设备不能走 passwordAccess 快速路径；若无法安全整合，拒绝并提示需预先在本机授权设备，不能启动 privileged worker。后续单独评审 Broker 对首次无人值守锁屏的支持。已有锁屏密码授权与 TOTP 策略冲突时 fail closed，UI 明确说明。禁止改变 Windows 登录或 UAC 语义。
+首次 TOTP 连接可以在普通桌面完成。已安装且启用 Broker 时，锁屏或断开的 RDP 会话另外要求管理员预先登记对应设备指纹和 Host TLS 指纹，Broker 核对调用者 SID、Windows 会话与新鲜设备证明后才允许启动受保护的辅助进程。旧的密码专用机器部署需要重新配置设备授权。Windows 登录和 UAC 保留各自的授权边界。
 
 直连、Tailscale、P2P、Relay 共用同一 Host 准入策略；中转只转发端到端加密数据，不接触密码/seed/验证码，不作为信任签发者。所有媒体、文件、剪贴板和输入附件必须绑定已批准的会话票据。TOTP 不是抗钓鱼认证；指纹验证不可省略，未来可评估 passkey。
 
@@ -59,5 +63,19 @@ Host 所有者范围内 DPAPI 保护 seed，严格 ACL、原子写入；不得�
 3. Windows HostShell/Viewer：本机绑定/重置、扫码、首次输入、记住设备、审计、所有现有 locale 更新；Android 接入相同 Core 回调。
 4. Broker 与 Windows 会话：删除仅密码旁路，统一受保护 IPC 授权契约，完成锁屏和断开 RDP 的受支持路径。
 5. 正式发布验收：正确密码+码首次连接无需 Host 点击；错误密码不发 challenge；错误/过期/重放码拒绝；并发同码最多一次成功；重启、时钟回拨、损坏配置、撤销、停止共享、版本不匹配均 fail closed；未知设备不能抢占现有会话；已信任设备正常重连；指纹不符不发送秘密；已授权锁屏/断开 RDP 首次 TOTP 成功且未授权路径拒绝，Broker 路径不能绕过；直连及 Relay 等价；无未授权媒体或输入。验证 Microsoft Authenticator 与至少一种其他标准应用、Windows Home/Server 和 Android；记录实际测试环境，不宣称未实测通过。
+
+### 实机复测步骤
+
+1. Windows Home Host 使用默认策略，分别以 Windows Viewer 和 Android Viewer 连接。输入从 Host 本机获取的指纹，批准一次且保持「记住」未勾选。断开再连接时应再次出现本机审批。
+2. 停止共享，用 Microsoft Authenticator 和另一种标准应用分别测试绑定。每次重绑后，等待下一时间步再连接。直连与 Relay 分别验证正确码、错误码、过期码、同码并发、错误指纹和取消。重复连接时同时验证记住设备和每次要求动态码这两种策略。
+3. 在 Windows 系统服务设置中授权指定 Viewer 设备和 Host 指纹。停止共享，清除 Host 受信任设备列表，再开始共享。分别从锁屏和断开 RDP 的源会话连接，验证首次 TOTP 完成后还须提供 Broker 挑战签名。使用第二个未获机器授权的设备重复测试，核查 Broker 未发放 Worker 租约。记录控制台被占用或 Windows 拒绝附加时的结果。
+4. 验证共享期间撤销设备会结束活动连接。重新绑定或停止共享时取消待处理的授权请求。记录 Host 与 Broker 诊断，检查验证码和种子均未出现在日志中。
+
+### 本地自动化结果
+
+- Windows Release 解决方案和 Android x64 live-only APK 均已构建。Android 平台无关测试通过。
+- Core 的 33 项 TOTP 检查及 62 项会话准入检查通过，覆盖本机 TLS 上的动态码确认、拒绝、取消和自动重连。完整协议、TLS、Relay 回归通过。
+- 21 项 Windows DPAPI 检查通过，包括独立进程消费、冷却、回拨和损坏记录。127 项跨进程 Broker IPC 检查及 143 项模拟机器部署检查通过。
+- HostShell 本机审批界面和合成 TLS 均已测试。实际 SCM 部署、双机锁屏、断开 RDP 和验证器扫码矩阵仍需实机完成。
 
 参考：[RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)、[现有准入规范](SESSION-ADMISSION.md)。

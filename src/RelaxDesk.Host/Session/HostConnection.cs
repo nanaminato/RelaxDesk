@@ -16,6 +16,9 @@ internal static class HostConnection
     {
         var cert = identity.Certificate;
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
+        if (!synthetic || client.Client.LocalEndPoint is not System.Net.IPEndPoint endpoint ||
+            !System.Net.IPAddress.IsLoopback(endpoint.Address))
+            throw new InvalidOperationException("The fixture handshake requires a loopback test backend.");
         Packet hello;
         using var tls = new SslStream(client.GetStream(), false);
         using (var auth = CancellationTokenSource.CreateLinkedTokenSource(stop))
@@ -125,8 +128,8 @@ internal static class HostConnection
     internal static async Task RunApproved(TcpListener listener, TcpClient client, SslStream tls, HostMediaIdentity identity,
         Packet hello, string backend, string? selectedFileRoot, ShellBridge.Session? shell, CancellationToken stop,
         FileTransferResumeStore? fileResumes, string? selectedDisplay, AttachmentRouter? attachments = null,
-        SingleSessionAdmission.Lease? lease = null, SingleSessionAdmission? admission = null, string? credential = null,
-        AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null)
+        SingleSessionAdmission.Lease? lease = null, SingleSessionAdmission? admission = null,
+        AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null, Func<string?>? commitAdmission = null)
     {
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         await using var elevated = lockedWorker ?? (synthetic && hello.DeviceKey is not null && backend is ("test-admin-lifecycle" or "test-admin-worker-loss")
@@ -162,8 +165,8 @@ internal static class HostConnection
         }
         var availableFeatures=lockedWorker is null ? SessionCapabilities.All : [];
         await VideoHostSession.Run(listener, client, tls, identity, hello, backend, stop,
-            availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,credential,
-            lockedDisplay: lockedDisplay, shellSession: shell);
+            availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,
+            lockedDisplay: lockedDisplay, shellSession: shell, commitAdmission: commitAdmission);
     }
 
     internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey, CancellationToken stop)

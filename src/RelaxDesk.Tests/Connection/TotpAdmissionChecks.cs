@@ -65,6 +65,24 @@ internal static class TotpAdmissionChecks
         Check(!limits.TryBegin("new-source", "account", "third-device"));
         clock.Seconds = 60;
         Check(limits.TryBegin("source", "account", "device"));
+
+        var challenge = TotpExchange.CreateChallenge();
+        var nonce = TotpExchange.ReadChallenge(challenge);
+        var answer = new TotpAnswer("287082", true);
+        var response = TotpExchange.CreateResponse(nonce, answer);
+        Check(TotpExchange.ReadResponse(response, nonce) == answer);
+        Check(TotpExchange.ReadResponse(new(TotpExchange.Cancelled), nonce) is null);
+        void Reject(Action operation)
+        {
+            try { operation(); }
+            catch (System.Security.Authentication.AuthenticationException) { Check(true); return; }
+            Check(false);
+        }
+        Reject(() => TotpExchange.ReadResponse(response, new byte[32]));
+        Reject(() => TotpExchange.ReadResponse(response with { Origin = "unexpected" }, nonce));
+        Reject(() => TotpExchange.ReadResponse(response with { Text = "１２３４５６" }, nonce));
+        Reject(() => TotpExchange.ReadResponse(response with { Code = 2 }, nonce));
+        Reject(() => TotpExchange.ReadChallenge(challenge with { Text = "unexpected" }));
         Console.WriteLine($"PASS {checks} TOTP admission checks");
     }
 

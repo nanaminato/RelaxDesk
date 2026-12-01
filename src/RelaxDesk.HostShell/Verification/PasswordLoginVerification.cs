@@ -88,6 +88,8 @@ internal sealed partial class HostWindow
                     await window.Decide(true);
                     await login;
                     Check(SessionCapabilities.All.All(first.Features.Contains), "Approval did not grant every capability");
+                    Check((await store.Load()).Length == 0, "Single-connection approval must not remember the device");
+                    await window.SaveDeviceTrust(DeviceIdentity.Fingerprint(known));
                     pin = first.VerifiedFingerprint;
                 }
                 await Listening();

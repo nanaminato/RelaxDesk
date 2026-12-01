@@ -36,13 +36,18 @@ public static class Wire
 {
     public const int Limit = 32 * 1024 * 1024;
     const int CombinedWriteLimit = 4096;
+    static readonly JsonSerializerOptions StrictAdmission = new()
+    {
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false
+    };
     public static async Task Write(Stream stream, Packet packet, CancellationToken ct = default)
     {
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(packet);
         try { await WriteBody(stream, body, ct); }
         finally
         {
-            if (packet.Kind == FullControlProtocol.PasswordRequest)
+            if (packet.Kind is FullControlProtocol.PasswordRequest or TotpExchange.Response)
                 System.Security.Cryptography.CryptographicOperations.ZeroMemory(body);
         }
     }
@@ -83,11 +88,14 @@ public static class Wire
             await stream.ReadExactlyAsync(body, ct);
             packet = JsonSerializer.Deserialize<Packet>(body);
             if (packet is null || string.IsNullOrWhiteSpace(packet.Kind)) throw new InvalidDataException("Missing packet type");
+            if (packet.Kind is TotpExchange.Challenge or TotpExchange.Response or TotpExchange.Cancelled or
+                TotpExchange.Accepted or TotpExchange.Rejected)
+                packet = JsonSerializer.Deserialize<Packet>(body, StrictAdmission)!;
             return packet;
         }
         finally
         {
-            if (packet is null || packet.Kind == FullControlProtocol.PasswordRequest)
+            if (packet is null || packet.Kind is FullControlProtocol.PasswordRequest or TotpExchange.Response)
                 System.Security.Cryptography.CryptographicOperations.ZeroMemory(body);
         }
     }

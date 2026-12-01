@@ -28,7 +28,6 @@
 
         <TextBlock Text="{ui:Loc Host.LockedAccess.Title}" FontWeight="SemiBold" />
         <TextBlock x:Name="LockedAccessStatus" TextWrapping="Wrap" Margin="0,5,0,8" />
-        <CheckBox x:Name="PasswordLockedAccess" Content="{ui:Loc Host.LockedAccess.Password}" Margin="0,0,0,8" />
         <ComboBox x:Name="LockedAccessDevice" AutomationProperties.Name="{ui:Loc Host.TrustedDevices}" />
         <WrapPanel Margin="0,6,0,10">
             <Button x:Name="EnableLockedAccess" Content="{ui:Loc Host.LockedAccess.Enable}" Margin="0,4,8,4" />

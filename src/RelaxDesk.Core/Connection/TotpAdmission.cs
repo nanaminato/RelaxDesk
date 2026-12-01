@@ -4,18 +4,18 @@ using OtpNet;
 
 namespace RelaxDesk.Core;
 
-internal enum DeviceAdmissionPolicy
+public enum DeviceAdmissionPolicy
 {
     LocalApproval,
     TotpForNewDevices,
     TotpForAllDevices
 }
 
-internal sealed class TotpAttemptLimits(TimeProvider clock)
+public sealed class TotpAttemptLimits(TimeProvider clock)
 {
     private readonly AdmissionRateLimits limits = new(clock);
 
-    internal bool TryBegin(string source, string account, string device) =>
+    public bool TryBegin(string source, string account, string device) =>
         limits.Take("totp-global", "", 60) &&
         limits.Take("totp-source", source, 20) &&
         limits.Take("totp-account", account, 10) &&

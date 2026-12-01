@@ -11,7 +11,7 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
     readonly SemaphoreSlim operations = operationGate ?? new(1);
 
     public static DeviceTrustStore CurrentUser() => new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "password-device-trust.json"));
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "device-trust-v6.json"));
 
     public static bool IsFingerprint(string? value) =>
         value is { Length: 64 } && value.All(c => char.IsAsciiDigit(c) || c is >= 'A' and <= 'F');

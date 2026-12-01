@@ -9,8 +9,8 @@ namespace RelaxDesk.Windows;
 public static class PasswordLoginSettings
 {
     const string HostKey = @"Software\RelaxDesk\HostLogin";
-    const string DeviceCredentialKey = @"Software\RelaxDesk\DeviceCredentials";
-    const string ViewerKey = @"Software\RelaxDesk\ServerPins";
+    const string DeviceCredentialKey = @"Software\RelaxDesk\DeviceCredentialsV6";
+    const string ViewerKey = @"Software\RelaxDesk\VerifiedServerPinsV6";
 
     public static PasswordVerifier? Read()
     {

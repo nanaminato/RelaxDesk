@@ -140,7 +140,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         bool reconnectOnly = false,
         DeviceRelayTarget? relayTarget = null,
         bool preferTcp = false,
-        string? stunHost = null)
+        string? stunHost = null,
+        Func<CancellationToken, Task<TotpAnswer?>>? requestTotp = null)
     {
         host = host.Trim();
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
@@ -164,7 +165,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             RequestVideoScaling = true,
             RequestPointerCompression = true,
             RequestFileResume = false,
-            OpenDeviceKey = openKey
+            OpenDeviceKey = openKey,
+            RequestTotp = requestTotp
         };
         string connectStep = "control-tcp";
         client.ConnectionStepChanged += step =>

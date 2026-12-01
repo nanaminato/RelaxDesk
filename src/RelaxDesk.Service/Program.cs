@@ -21,26 +21,6 @@ if (args.Length > 0 && args[0] == "--rdp-attach-watch")
     catch (Exception error) { Console.Error.WriteLine($"attach_watch_failed type={error.GetType().Name} message={error.Message}"); Environment.ExitCode = 1; }
     return;
 }
-if (args is ["--set-locked-console-access", "--owner-sid", var passwordOwner, "enable-password", "--tls-pin", var passwordPin])
-{
-    try
-    {
-        using var currentIdentity = WindowsIdentity.GetCurrent();
-        if (!new WindowsPrincipal(currentIdentity).IsInRole(WindowsBuiltInRole.Administrator)) throw new UnauthorizedAccessException();
-        string policyOwner = new SecurityIdentifier(passwordOwner).Value;
-        using var key = Microsoft.Win32.Registry.Users.OpenSubKey(policyOwner + @"\Software\RelaxDesk\HostLogin");
-        if (key?.GetValue("Verifier") is not string { Length: <= 1024 } json ||
-            System.Text.Json.JsonSerializer.Deserialize<PasswordVerifier>(json) is not { IsValid: true } verifier)
-            throw new InvalidDataException("Configure the RelaxDesk login before enabling unattended password access");
-        MachineServiceSetup.SetLockedConsoleAccess(policyOwner, true, tlsPin: passwordPin, password: verifier);
-    }
-    catch (Exception error)
-    {
-        Console.Error.WriteLine($"locked_console_policy_failed type={error.GetType().Name} reason={error.Message}");
-        Environment.ExitCode = 1;
-    }
-    return;
-}
 if (args is ["--set-locked-console-access", "--owner-sid", var pinnedOwner, "enable",
     "--device", var deviceFingerprint, "--tls-pin", var tlsPin])
 {
@@ -56,13 +36,12 @@ if (args is ["--set-locked-console-access", "--owner-sid", var pinnedOwner, "ena
     }
     return;
 }
-if (args is ["--set-locked-console-access", "--owner-sid", var accessOwner, var setting] &&
-    setting is "enable" or "disable")
+if (args is ["--set-locked-console-access", "--owner-sid", var accessOwner, "disable"])
 {
     try
     {
-        MachineServiceSetup.SetLockedConsoleAccess(accessOwner, setting == "enable");
-        Console.WriteLine($"locked_console_policy={setting}");
+        MachineServiceSetup.SetLockedConsoleAccess(accessOwner, false);
+        Console.WriteLine("locked_console_policy=disable");
     }
     catch (Exception error)
     {

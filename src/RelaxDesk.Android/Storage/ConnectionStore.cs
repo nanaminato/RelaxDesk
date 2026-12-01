@@ -10,7 +10,7 @@ internal sealed record SavedHostEntry(string Name, string Host, int Port, string
 /// </summary>
 internal static class ConnectionStore
 {
-    const string PrefsName = "relaxdesk_hosts_v1";
+    const string PrefsName = "relaxdesk_hosts_v2";
     const string KeyEntries = "entries";
     const int MaxEntries = 32;
 
