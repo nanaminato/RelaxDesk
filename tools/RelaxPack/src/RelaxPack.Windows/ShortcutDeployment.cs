@@ -29,7 +29,7 @@ internal sealed class ShortcutDeployment(ShortcutFolders folders)
             File.Delete(working);
             if (contents.Length is < 76 or > MaxLinkSize)
                 throw new InvalidDataException("Windows generated an unexpected shortcut size.");
-            owned.Add(new OwnedShortcut(shortcut.Name, shortcut.Location, contents));
+            owned.Add(new OwnedShortcut(shortcut.Name, shortcut.Location, contents, shortcut.Group));
         }
         return owned.ToArray();
     }
@@ -47,6 +47,8 @@ internal sealed class ShortcutDeployment(ShortcutFolders folders)
             bool exists = File.Exists(path);
             if (Directory.Exists(path))
                 throw new IOException($"A directory occupies the shortcut location: {path}");
+            if (updated is not null && File.Exists(Path.GetDirectoryName(path)!))
+                throw new IOException($"A file occupies the shortcut group: {Path.GetDirectoryName(path)}");
             if (exists)
             {
                 using var input = File.OpenRead(path);
@@ -83,13 +85,14 @@ internal sealed class ShortcutDeployment(ShortcutFolders folders)
             throw new InvalidDataException("Invalid shortcut receipt.");
         foreach (var entry in entries ?? [])
         {
-            if (entry is null || !Shortcut.IsDestination(entry.Name, entry.Location)
+            if (entry is null || !Shortcut.IsDestination(entry.Name, entry.Location, entry.Group)
                 || entry.Contents is not { Length: >= 76 and <= MaxLinkSize })
                 throw new InvalidDataException("Invalid shortcut receipt.");
             string folder = entry.Location == "desktop" ? folders.Desktop : folders.StartMenu;
             if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder))
                 throw new IOException("The Windows user shortcut folder is unavailable.");
-            if (!paths.TryAdd(Path.Combine(folder, entry.Name + ".lnk"), entry.Contents))
+            string relative = entry.Group is null ? entry.Name + ".lnk" : $"{entry.Group}/{entry.Name}.lnk";
+            if (!paths.TryAdd(Paths.Under(folder, relative), entry.Contents))
                 throw new InvalidDataException("Duplicate shortcut path in installation receipt.");
         }
         return paths;
@@ -97,6 +100,7 @@ internal sealed class ShortcutDeployment(ShortcutFolders folders)
 
     private static void Publish(string path, bool replace, byte[] contents)
     {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {

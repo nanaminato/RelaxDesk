@@ -82,6 +82,7 @@ internal static class StudioStrings
         ["StudioShortcutsHint"] = ["Use desktop or startMenu. The target must be a packaged .exe path.", "位置填写 desktop 或 startMenu，目标必须是包内的 .exe 路径。", "位置填寫 desktop 或 startMenu，目標必須是套件內的 .exe 路徑。", "場所には desktop または startMenu を指定します。リンク先は同梱の .exe です。"],
         ["StudioUserShortcuts"] = ["Per-user shortcuts", "用户快捷方式", "每位使用者的捷徑", "ユーザー別ショートカット"],
         ["StudioLocation"] = ["Location", "位置", "位置", "場所"],
+        ["StudioShortcutGroup"] = ["Start menu folder", "开始菜单文件夹", "開始功能表資料夾", "スタートメニューのフォルダー"],
         ["StudioTarget"] = ["Target", "目标", "目標", "リンク先"],
         ["StudioRegistryHint"] = ["Use a Software/ key in HKCU. Leave Name empty for the default value.", "使用 HKCU 下的 Software/ 键。名称留空表示默认值。", "使用 HKCU 下的 Software/ 機碼。名稱留空表示預設值。", "HKCU の Software/ キーを指定します。既定値には名前を空欄にします。"],
         ["StudioUserRegistry"] = ["Per-user registry strings", "用户注册表字符串", "每位使用者的登錄字串", "ユーザー別レジストリ文字列"],

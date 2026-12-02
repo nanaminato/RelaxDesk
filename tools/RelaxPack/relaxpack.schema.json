@@ -100,9 +100,12 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["name", "location", "target"],
+        "if": { "properties": { "location": { "const": "desktop" } } },
+        "then": { "properties": { "group": { "type": "null" } } },
         "properties": {
           "name": { "type": "string", "minLength": 1, "maxLength": 100 },
           "location": { "enum": ["desktop", "startMenu"] },
+          "group": { "type": ["string", "null"], "minLength": 1, "maxLength": 100, "description": "Optional Start menu folder name." },
           "target": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$" }
         }
       }

@@ -349,16 +349,24 @@ var folders = new ShortcutFolders(Directory.CreateDirectory(Path.Combine(work, "
 var shortcutPackage = project with
 {
     Sources = [new("shortcut-app")],
-    Shortcuts = [new("Example app", "desktop", "app.exe"), new("Example app", "startMenu", "app.exe")]
+    Shortcuts = [new("Example app", "desktop", "app.exe"), new("Example app", "startMenu", "app.exe", "Example tools")]
 };
+Expect<InvalidDataException>(() => Shortcut.Validate([new("Example app", "startMenu", "app.exe", "..")]));
+Expect<InvalidDataException>(() => Shortcut.Validate([new("Example app", "desktop", "app.exe", "Unexpected group")]));
 var shortcutsV1 = PackageCompiler.Compile(shortcutPackage, projectPath, engine, Path.Combine(work, "shortcuts-v1"));
 var shortcutsV2 = PackageCompiler.Compile(shortcutPackage with
 {
     Product = shortcutPackage.Product with { Version = "2.0" },
-    Shortcuts = [new("Example app", "startMenu", "app.exe")]
+    Shortcuts = [new("Example app", "startMenu", "app.exe", "Example tools")]
 }, projectPath, engine, Path.Combine(work, "shortcuts-v2"));
 string desktopLink = Path.Combine(folders.Desktop, "Example app.lnk");
-string menuLink = Path.Combine(folders.StartMenu, "Example app.lnk");
+string menuGroup = Path.Combine(folders.StartMenu, "Example tools");
+string menuLink = Path.Combine(menuGroup, "Example app.lnk");
+File.WriteAllText(menuGroup, "unowned blocking file");
+Expect<IOException>(() => ApplyShortcutTest(shortcutsV1[0], "install"));
+Require(!Directory.Exists(root) && File.ReadAllText(menuGroup) == "unowned blocking file",
+    "Setup replaced an unowned file at the shortcut group location");
+File.Delete(menuGroup);
 File.WriteAllText(desktopLink, "unowned");
 Expect<IOException>(() => ApplyShortcutTest(shortcutsV1[0], "install"));
 Require(!Directory.Exists(root) && File.ReadAllText(desktopLink) == "unowned" && !File.Exists(menuLink),
@@ -367,6 +375,8 @@ File.Delete(desktopLink);
 ApplyShortcutTest(shortcutsV1[0], "install");
 Require(File.Exists(desktopLink) && File.Exists(menuLink), "Install did not create both shortcuts");
 byte[] previouslyGeneratedLink = File.ReadAllBytes(desktopLink);
+string otherMenuFile = Path.Combine(menuGroup, "notes.txt");
+File.WriteAllText(otherMenuFile, "unowned");
 File.Delete(menuLink);
 ApplyShortcutTest(shortcutsV1[0], "repair");
 Require(File.Exists(menuLink), "Repair did not recreate the missing shortcut");
@@ -375,6 +385,7 @@ Require(!File.Exists(desktopLink) && File.Exists(menuLink), "Upgrade did not rem
 Directory.Move(root, root + ".relaxpack-removal");
 ApplyShortcutTest(shortcutsV2[0], "uninstall");
 Require(!File.Exists(menuLink) && !Directory.Exists(root + ".relaxpack-removal"), "Resumed uninstall left shortcut state");
+Require(File.ReadAllText(otherMenuFile) == "unowned", "Uninstall changed unrelated group content");
 File.WriteAllBytes(desktopLink, previouslyGeneratedLink);
 Expect<IOException>(() => ApplyShortcutTest(shortcutsV1[0], "install"));
 Require(!Directory.Exists(root) && File.ReadAllBytes(desktopLink).SequenceEqual(previouslyGeneratedLink),

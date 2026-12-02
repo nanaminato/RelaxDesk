@@ -249,6 +249,7 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="2*"/>
                             <DataGridTextColumn Header="StudioLocation" Binding="{Binding Location}" Width="*"/>
+                            <DataGridTextColumn Header="StudioShortcutGroup" Binding="{Binding Group}" Width="*"/>
                             <DataGridTextColumn Header="StudioTarget" Binding="{Binding Target}" Width="2*"/>
                         </DataGrid.Columns>
                     </DataGrid>

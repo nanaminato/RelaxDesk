@@ -9,7 +9,8 @@ public sealed record Source(string Directory, string Destination = "", string[]?
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null);
 public sealed record InstallComponent(string Id, string Name, bool Default = false);
 public sealed record ComponentText(string Component, string Language, string Name, string Description);
-public sealed record Shortcut(string Name, string Location, string Target)
+public sealed record Shortcut(string Name, string Location, string Target,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Group = null)
 {
     public static void Validate(Shortcut[]? shortcuts)
     {
@@ -18,8 +19,8 @@ public sealed record Shortcut(string Name, string Location, string Target)
             throw new InvalidDataException("At most 32 shortcuts are supported.");
         foreach (var shortcut in shortcuts ?? [])
         {
-            if (shortcut is null || !IsDestination(shortcut.Name, shortcut.Location)
-                || !destinations.Add($"{shortcut.Location}/{shortcut.Name}"))
+            if (shortcut is null || !IsDestination(shortcut.Name, shortcut.Location, shortcut.Group)
+                || !destinations.Add($"{shortcut.Location}/{shortcut.Group}/{shortcut.Name}"))
                 throw new InvalidDataException("$.shortcuts has an invalid or duplicate destination.");
             Paths.ValidatePayloadPath(shortcut.Target);
             if (!Path.GetExtension(shortcut.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase))
@@ -27,15 +28,23 @@ public sealed record Shortcut(string Name, string Location, string Target)
         }
     }
 
-    public static bool IsDestination(string name, string location)
+    public static bool IsDestination(string name, string location, string? group = null)
     {
         if (name is not { Length: > 0 and <= 100 } || name.Contains('/') || location is not ("desktop" or "startMenu"))
             return false;
         Paths.ValidateRelative(name);
+        if (group is not null)
+        {
+            if (location != "startMenu" || group.Length is < 1 or > 100 || group.Contains('/')
+                || group.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                return false;
+            Paths.ValidateRelative(group);
+        }
         return true;
     }
 }
-public sealed record OwnedShortcut(string Name, string Location, byte[] Contents);
+public sealed record OwnedShortcut(string Name, string Location, byte[] Contents,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Group = null);
 public sealed record Project(int SchemaVersion, Product Product, Source[] Sources, bool PortableZip = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RuntimeRequirement[]? RuntimeRequirements = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LicenseText[]? Licenses = null,
