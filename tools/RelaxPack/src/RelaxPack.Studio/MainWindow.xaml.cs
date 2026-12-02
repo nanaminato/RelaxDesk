@@ -319,8 +319,18 @@ public partial class MainWindow : Window
                 return true;
         }
         catch (Exception error) when (error is InvalidDataException or JsonException) { }
-        return MessageBox.Show(this, Text("StudioReplace"), "RelaxPack Studio", MessageBoxButton.YesNo,
-            MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        var choice = MessageBox.Show(this, Text("StudioReplace"), "RelaxPack Studio", MessageBoxButton.YesNoCancel,
+            MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (choice == MessageBoxResult.No)
+            return true;
+        if (choice != MessageBoxResult.Yes)
+            return false;
+        try { return SaveCurrentProject(); }
+        catch (Exception error)
+        {
+            Log.Text = error.Message;
+            return false;
+        }
     }
 
     private void OpenProject(object sender, RoutedEventArgs args) => Attempt(() =>
@@ -367,14 +377,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SaveProject(object sender, RoutedEventArgs args) => Attempt(() =>
+    private void SaveProject(object sender, RoutedEventArgs args) => Attempt(() => SaveCurrentProject());
+
+    private bool SaveCurrentProject()
     {
         var project = ReadCurrent();
         project.Validate();
         var file = new SaveFileDialog { Filter = "RelaxPack JSON|*.json", FileName = Path.GetFileName(projectPath),
             InitialDirectory = Path.GetDirectoryName(projectPath) };
         if (file.ShowDialog(this) != true)
-            return;
+            return false;
         string destination = Path.GetFullPath(file.FileName);
         string destinationDirectory = Path.GetDirectoryName(destination)!;
         var rebased = project.Sources.Select(source =>
@@ -405,7 +417,8 @@ public partial class MainWindow : Window
         LoadCleanProject(project);
         Log.Text = Text("StudioSaved", destination);
         Remember(destination);
-    });
+        return true;
+    }
 
     private string RebaseProjectPath(string destinationDirectory, string original)
     {
