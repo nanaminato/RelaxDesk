@@ -29,6 +29,7 @@ public sealed partial class ViewerWindow
             check.Checked += (_, _) => SavePreferences();
             check.Unchecked += (_, _) => SavePreferences();
         }
+        pictureMode.SelectionChanged += (_, _) => SavePreferences();
         networkMode.SelectionChanged += (_, _) => SavePreferences();
         fileRateLimit.SelectionChanged += (_, _) => SavePreferences();
         videoFrameRate.SelectionChanged += (_, _) => SavePreferences();
@@ -45,6 +46,7 @@ public sealed partial class ViewerWindow
             var controls = PreferenceChecks();
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
             networkMode.SelectedIndex = preferences.Network; fileRateLimit.SelectedIndex = preferences.FileRate;
+            pictureMode.SelectedIndex = preferences.RgbLossless ? 1 : 0;
             ApplyVideoPreferenceValues();
             viewport = new(preferences.Zoom, 0, 0);
         }
@@ -85,6 +87,7 @@ public sealed partial class ViewerWindow
             FileRate = Math.Max(0, fileRateLimit.SelectedIndex), Zoom = CurrentViewport.Zoom,
             FramesPerSecond = videoFrameRate.SelectedValue is int fps ? fps : preferences.FramesPerSecond,
             Bitrate = videoBitrate.SelectedValue is int bitrate ? bitrate : preferences.Bitrate,
+            RgbLossless = pictureMode.SelectedIndex == 1,
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true
         };
         if (previousAutomatic != preferences.AutomaticVideoQuality) AutomaticVideoModeChanged();

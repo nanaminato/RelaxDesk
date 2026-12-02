@@ -19,6 +19,7 @@ public sealed record ViewerPreferences
     public int Bitrate { get; init; } = 8_000_000;
     public int? VideoMaximumHeight { get; init; }
     public bool AutomaticVideoQuality { get; init; }
+    public bool RgbLossless { get; init; }
     public ViewerLoginName[] LoginNames { get; init; } = [];
 
     public void Validate()

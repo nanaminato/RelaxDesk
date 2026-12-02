@@ -322,6 +322,7 @@ internal static class OfficeTextQuality
             unzip.ReadExactly(decoded);
         decSw.Stop();
 
+        if (!srcBgra.AsSpan().SequenceEqual(decoded)) throw new InvalidDataException("RGB lossless pixels changed");
         return new("DeflateBgra (Lossless)", $"{w}x{h}", dpi, 0, 1, compressed.Length,
             encSw.Elapsed.TotalMilliseconds, decSw.Elapsed.TotalMilliseconds, (ulong)srcBgra.Length,
             EvaluateMetrics(srcBgra, decoded, w, h));

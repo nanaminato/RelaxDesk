@@ -190,6 +190,7 @@ public sealed class SessionClient : IDisposable
     }
     // Leave the existing Windows mixed-codec offer unchanged by default.
     public bool H264Only { get; init; }
+    public bool DeflateOnly { get; init; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
     public bool SupportsLockedConsoleSas { get; private set; }
@@ -320,13 +321,14 @@ public sealed class SessionClient : IDisposable
         ConnectionStepChanged?.Invoke("device-key");
         using var deviceKey = OpenDeviceKey?.Invoke();
         bool requestResume=RequestFileResume&&requestedFeatures.Contains(SessionCapabilities.FileTransfer);
+        if (H264Only && DeflateOnly) throw new InvalidOperationException("Conflicting video codec preferences");
         byte[]? secret = userName is null ? null : PasswordVerifier.EncodePassword(password!);
         try
         {
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,
                 Data: secret, Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token), ReconnectOnly: reconnectOnly,
-                Capabilities: H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
+                Capabilities: DeflateOnly ? ["deflate"] : H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
                 DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoScaling:RequestVideoScaling ? true : null,
                 Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
@@ -444,6 +446,9 @@ public sealed class SessionClient : IDisposable
         if (approval.LockedConsoleSas && !lockedConsole)
             throw new AuthenticationException("Unsolicited locked console secure attention");
         SupportsLockedConsoleSas = approval.LockedConsoleSas;
+        if (DeflateOnly && (approval.Capabilities is not ["deflate"] || approval.VideoScaling is not null ||
+            approval.VideoSettings?.MaximumHeight is not null))
+            throw new InvalidDataException("Host did not accept original-size RGB lossless video");
         if (H264Only && approval.Capabilities is not ["h264"])
             throw new InvalidDataException("Host did not accept the H.264-only codec offer");
         if (approval.DeviceCredential is { } issued)

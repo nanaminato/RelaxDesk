@@ -133,7 +133,7 @@ internal static class VideoHostSession
 
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
         bool pointerSync = hello.PointerSync == true;
-        bool videoScaling = hello.VideoScaling == true && video is not null && pointerSync && !lockedConsole;
+        bool videoScaling = capabilities.Contains("h264") && hello.VideoScaling == true && video is not null && pointerSync && !lockedConsole;
         string diagnosticSessionId = CursorDiagnostics.SessionId(ticket.Value);
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");

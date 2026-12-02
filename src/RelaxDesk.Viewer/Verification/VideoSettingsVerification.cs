@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "deflate" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "deflate" or "lossless" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":"test-hardware"})info.ArgumentList.Add(value);
@@ -43,6 +43,11 @@ public sealed partial class ViewerWindow
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
+        if (mode == "lossless")
+        {
+            window.pictureMode.SelectedIndex = 1;
+            if (!window.preferences.RgbLossless) throw new IOException("Lossless selection was not stored");
+        }
         if(mode=="audio"){window.AudioSinkForVerification=()=>audio=new(()=>0,0);}
         async Task Until(Func<bool> condition){while(!condition()){if(running?.IsCompleted==true)throw new IOException("Viewer ended: "+window.status.Text);await Task.Delay(20,timeout.Token);}}
         void Click(int category,string label)=>((MenuItem)window.sessionToolbar!.VideoSettingsAction.Items[category]).Items.OfType<MenuItem>().Single(item=>Equals(item.Header,label)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -51,6 +56,10 @@ public sealed partial class ViewerWindow
             try
             {
                 running=window.ConnectVideo();await Until(()=>window.videoSettingsSession?.Ready==true);
+                if (mode == "lossless" &&
+                    (window.settingsCodec != MediaCodec.DeflateBgra || window.allowVideoScaling ||
+                     window.videoSettingsSession?.Current.MaximumHeight is not null))
+                    throw new IOException("Lossless selection did not negotiate original-size RGB video");
                 if(mode=="remember")
                 {
                     await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:60,Bitrate:20_000_000,Generation:2}});
@@ -86,7 +95,7 @@ public sealed partial class ViewerWindow
                     Console.WriteLine("PASS manual remote refresh through the session menu on a static TLS connection");
                 }
                 if(mode=="audio")await Until(()=>audio?.Writes>0);
-                if(mode=="deflate"&&((MenuItem)window.sessionToolbar.VideoSettingsAction.Items[1]).IsEnabled)throw new IOException("Deflate advertised bitrate effect");
+                if((mode is "deflate" or "lossless")&&((MenuItem)window.sessionToolbar.VideoSettingsAction.Items[1]).IsEnabled)throw new IOException("Deflate advertised bitrate effect");
                 int generation=mode=="remember"?2:1;
                 if(mode=="automatic")
                 {
@@ -109,7 +118,7 @@ public sealed partial class ViewerWindow
                     if(window.videoSettingsSession!.Current.FramesPerSecond!=fps)throw new IOException("Pending request was replayed or wrong FPS applied");
                     if(mode=="audio"){int count=audio!.Writes;await Until(()=>audio.Writes>count);}
                 }
-                if(mode is not ("deflate" or "automatic"))
+                if(mode is not ("deflate" or "lossless" or "automatic"))
                 {
                     foreach (int bitrate in new[] { 500_000, 1_000_000, 40_000_000, 100_000_000, 8_000_000 })
                     {
@@ -125,7 +134,7 @@ public sealed partial class ViewerWindow
                             throw new IOException("Bitrate target not acknowledged and synchronized to preferences");
                     }
                 }
-                else if(mode=="deflate"){window.ChangeVideoSettings(30,2_000_000);if(window.videoSettingsSession!.Pending)throw new IOException("Deflate accepted irrelevant bitrate action");}
+                else if(mode is "deflate" or "lossless"){window.ChangeVideoSettings(30,2_000_000);if(window.videoSettingsSession!.Pending)throw new IOException("Deflate accepted irrelevant bitrate action");}
                 if(window.smokeFrames<generation)throw new IOException("Settings stalled media");window.StopConnection();await running;
                 if(window.videoSettingsSession is not null||mode=="audio"&&audio?.Disposed!=true)throw new IOException("Settings/audio cleanup missing");
                 Console.WriteLine($"PASS actual WPF video settings mode={mode}: FPS/bitrate/automatic menu, pending/cooldown/keyframe-present confirmation, same-size generation changes, optional audio continuity and clean disconnect; synthetic media, no physical quality claim");window.Close();app.Shutdown();
