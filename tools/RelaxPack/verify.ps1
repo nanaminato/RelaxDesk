@@ -100,14 +100,18 @@ try {
     foreach ($app in @(
         @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @() },
         @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @('--native-smoke'); native = $true },
+        @{ folder = 'dotnet-console'; name = 'Example.Console'; arguments = @(); singleFile = $true },
         @{ folder = 'dotnet-wpf'; name = 'Example.Wpf'; framework = 'Microsoft.WindowsDesktop.App'; arguments = @('--smoke') }
     )) {
-        $case = Join-Path $output $(if ($app.native) { 'dotnet-native-library' } else { $app.folder })
+        $caseName = if ($app.native) { 'dotnet-native-library' }
+            elseif ($app.singleFile) { 'dotnet-single-file-ready-to-run' } else { $app.folder }
+        $case = Join-Path $output $caseName
         $null = [IO.Directory]::CreateDirectory($case)
         $published = Join-Path $case 'publish'
         $project = Join-Path $case 'package.json'
         $csproj = Join-Path $PSScriptRoot "examples/$($app.folder)/$($app.name).csproj"
-        & dotnet $cli publish --trusted $csproj $published '-' win-x64
+        $publishOptions = @(if ($app.singleFile) { '--self-contained'; '--single-file'; '--ready-to-run' })
+        & dotnet $cli publish --trusted $csproj $published '-' win-x64 @publishOptions
         if ($LASTEXITCODE) { throw "Publish failed for $($app.name)." }
         if ($app.native) {
             $libraryProject = Join-Path $PSScriptRoot 'examples/native-library/Example.Native.csproj'
@@ -120,7 +124,11 @@ try {
         & dotnet $cli init-dotnet --trusted $project $csproj $published
         if ($LASTEXITCODE) { throw "Project generation failed for $($app.name)." }
         $config = Get-Content -LiteralPath $project -Raw | ConvertFrom-Json
-        if (!($config.runtimeRequirements | Where-Object { $_.framework -ceq $app.framework -and $_.architecture -ceq 'x64' })) {
+        if ($app.singleFile) {
+            if ($config.runtimeRequirements -or (Test-Path -LiteralPath (Join-Path $published "$($app.name).dll"))) {
+                throw 'Expected a bundled application assembly and no external runtime requirement.'
+            }
+        } elseif (!($config.runtimeRequirements | Where-Object { $_.framework -ceq $app.framework -and $_.architecture -ceq 'x64' })) {
             throw "Expected x64 runtime requirement was not inferred for $($app.name)."
         }
         $result = & dotnet $cli compile $project $engine (Join-Path $case 'package') | ConvertFrom-Json
@@ -148,11 +156,11 @@ try {
             if ($process.ExitCode) { throw "Application smoke test failed for $($app.name)." }
         } finally { $process.Dispose() }
         # Windows can briefly retain a process image or an antivirus scan after the probe exits.
-        # Keep the first failure in the log and retry the same ownership-verified operation once.
-        & $setup --silent --directory $target --uninstall
-        if ($LASTEXITCODE -eq 4 -and (Test-Path -LiteralPath $target)) {
-            Start-Sleep -Milliseconds 500
+        # Keep failures in the log while allowing a bounded retry of the ownership-verified operation.
+        for ($attempt = 0; $attempt -lt 6; $attempt++) {
+            if ($attempt -gt 0) { Start-Sleep -Seconds 1 }
             & $setup --silent --directory $target --uninstall
+            if ($LASTEXITCODE -ne 4 -or !(Test-Path -LiteralPath $target)) { break }
         }
         if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw "Uninstall failed for $($app.name)." }
         Write-Output "PASS: publish, initialize, install, run and uninstall $(Split-Path $case -Leaf)."
