@@ -79,6 +79,51 @@ try {
         }
     }
     Write-Output 'PASS: CLI JSON diagnostics and build artifact metadata.'
+
+    foreach ($app in @(
+        @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @() },
+        @{ folder = 'dotnet-wpf'; name = 'Example.Wpf'; framework = 'Microsoft.WindowsDesktop.App'; arguments = @('--smoke') }
+    )) {
+        $case = Join-Path $output $app.folder
+        $null = [IO.Directory]::CreateDirectory($case)
+        $published = Join-Path $case 'publish'
+        $project = Join-Path $case 'package.json'
+        $csproj = Join-Path $PSScriptRoot "examples/$($app.folder)/$($app.name).csproj"
+        & dotnet $cli publish --trusted $csproj $published '-' win-x64
+        if ($LASTEXITCODE) { throw "Publish failed for $($app.name)." }
+        & dotnet $cli init-dotnet --trusted $project $csproj $published
+        if ($LASTEXITCODE) { throw "Project generation failed for $($app.name)." }
+        $config = Get-Content -LiteralPath $project -Raw | ConvertFrom-Json
+        if (!($config.runtimeRequirements | Where-Object { $_.framework -ceq $app.framework -and $_.architecture -ceq 'x64' })) {
+            throw "Expected x64 runtime requirement was not inferred for $($app.name)."
+        }
+        $result = & dotnet $cli compile $project $engine (Join-Path $case 'package') | ConvertFrom-Json
+        if ($LASTEXITCODE) { throw "Package build failed for $($app.name)." }
+        $setup = $result.artifacts[0]
+        $target = Join-Path $case 'installed'
+        & $setup --silent --directory $target
+        if ($LASTEXITCODE) { throw "Setup failed for $($app.name)." }
+        $probe = [Diagnostics.ProcessStartInfo]::new((Join-Path $target "$($app.name).exe"))
+        $probe.UseShellExecute = $false
+        foreach ($argument in $app.arguments) { $probe.ArgumentList.Add($argument) }
+        $process = [Diagnostics.Process]::Start($probe)
+        try {
+            if (!$process.WaitForExit(15000)) {
+                $process.Kill()
+                throw "Application smoke test timed out for $($app.name)."
+            }
+            if ($process.ExitCode) { throw "Application smoke test failed for $($app.name)." }
+        } finally { $process.Dispose() }
+        # Windows can briefly retain a process image or an antivirus scan after the probe exits.
+        # Keep the first failure in the log and retry the same ownership-verified operation once.
+        & $setup --silent --directory $target --uninstall
+        if ($LASTEXITCODE -eq 4 -and (Test-Path -LiteralPath $target)) {
+            Start-Sleep -Milliseconds 500
+            & $setup --silent --directory $target --uninstall
+        }
+        if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw "Uninstall failed for $($app.name)." }
+        Write-Output "PASS: publish, initialize, install, run and uninstall $($app.name)."
+    }
 } finally {
     try {
         if ($certificate) {
