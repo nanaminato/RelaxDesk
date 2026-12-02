@@ -164,6 +164,10 @@ Framework-dependent apps can declare `runtimeRequirements` in JSON or in Studio.
 
 Copy this whole directory, including the local build configuration and examples. Omit generated `bin`, `obj`, and `out` directories. The local Directory.Build files isolate the solution from parent build policies. The solution has no dependency on any application being packaged.
 
+To export just the tracked files from the RelaxDesk checkout, run `git archive --format=zip --output=relaxpack-source.zip HEAD:tools/RelaxPack`. Extract the ZIP at the root of the new repository. The solution, schema, examples, and acceptance scripts are at the archive root.
+
 From a standard user PowerShell 7 session on Windows x64, run `./verify.ps1` in the copied directory. It builds the solution, publishes the x64 Native AOT engine, and runs the executable installer acceptance suite. Pass `-OutputDirectory` with a fresh path for repeat runs. The harness writes test artifacts beneath that directory. With `-Authenticode`, it also uses Windows SDK SignTool and a temporary current-user signing certificate to test signed Setup inspection and silent deployment. This test does not establish a trusted publisher or use a timestamp server. Elevated SCM checks are documented separately with the Windows service example. Select licensing terms before publishing the source.
 
 See [architecture and status](docs/ARCHITECTURE.md) for the supported operation contract and release gates.
+
+The export from `3f14415a8cf49dcfe5099fe8c65ff8f22dd5e889` passed `verify.ps1 -Authenticode` on Windows x64 from a fresh directory outside any Git worktree. The run built Studio and the CLI, published the Native AOT engine, and exercised package reproducibility, deployment and recovery, Authenticode with a temporary certificate, and CLI output contracts.
