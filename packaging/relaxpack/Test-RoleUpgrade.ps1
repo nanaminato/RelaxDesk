@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string] $NextCandidates,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [switch] $VerifyInstalledApps,
-    [switch] $VerifyShortcuts
+    [switch] $VerifyShortcuts,
+    [switch] $VerifyViewerRunAlias
 )
 
 $ErrorActionPreference = 'Stop'
@@ -125,6 +126,20 @@ if ($VerifyShortcuts) {
     }
     $shell = New-Object -ComObject WScript.Shell
 }
+$appPaths = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/App Paths'
+$candidateAlias = 'relaxpack-rdesk.exe'
+$candidateAliasKey = Join-Path $appPaths $candidateAlias
+$existingAliasKey = Join-Path $appPaths 'rdesk.exe'
+function Get-DefaultRegistryValue([string] $key) {
+    if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue('') }
+}
+if ($VerifyViewerRunAlias) {
+    if ($null -ne (Get-DefaultRegistryValue $candidateAliasKey) -or
+        (Get-Command $candidateAlias -ErrorAction SilentlyContinue)) {
+        throw 'An existing command occupies the Viewer candidate alias.'
+    }
+    $originalViewerAlias = Get-DefaultRegistryValue $existingAliasKey
+}
 
 $results = foreach ($role in 'host', 'viewer') {
     $before = Get-Candidate $PreviousCandidates $role
@@ -165,6 +180,25 @@ $results = foreach ($role in 'host', 'viewer') {
             }
         }
     }
+    $runAliasError = $null
+    if ($VerifyViewerRunAlias -and $role -eq 'viewer') {
+        try {
+            $expected = [IO.Path]::GetFullPath((Join-Path $target 'Viewer/rdesk.exe'))
+            if ((Get-DefaultRegistryValue $candidateAliasKey) -ine $expected) {
+                throw 'The Viewer candidate alias points to an unexpected executable.'
+            }
+            $start = [Diagnostics.ProcessStartInfo]::new($candidateAlias)
+            $start.UseShellExecute = $true
+            $start.WorkingDirectory = $output
+            $start.ArgumentList.Add('--version')
+            $process = [Diagnostics.Process]::Start($start)
+            try {
+                if (!$process.WaitForExit(15000) -or $process.ExitCode -ne 0) {
+                    throw 'Viewer candidate alias failed its version launch.'
+                }
+            } finally { $process.Dispose() }
+        } catch { $runAliasError = $_ }
+    }
     $registrationVerified = $false
     if ($VerifyInstalledApps) {
         $product = if ($role -eq 'host') { 'RelaxDesk.Host' } else { 'RelaxDesk.Viewer' }
@@ -197,6 +231,15 @@ $results = foreach ($role in 'host', 'viewer') {
     foreach ($link in $verifiedLinks) {
         if (Test-Path -LiteralPath $link) { throw "Uninstall left a shortcut: $link" }
     }
+    $runAliasVerified = $false
+    if ($VerifyViewerRunAlias -and $role -eq 'viewer') {
+        if ($null -ne (Get-DefaultRegistryValue $candidateAliasKey) -or
+            (Get-DefaultRegistryValue $existingAliasKey) -cne $originalViewerAlias) {
+            throw 'Uninstall left the candidate alias or changed the existing rdesk registration.'
+        }
+        if ($runAliasError) { throw $runAliasError }
+        $runAliasVerified = $true
+    }
     if ((Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash) {
         throw "Uninstall left files or changed external user data for $role."
     }
@@ -211,6 +254,7 @@ $results = foreach ($role in 'host', 'viewer') {
         applicationVersions = $applicationVersions
         installedAppsRegistrationVerified = $registrationVerified
         shortcutCountVerified = $verifiedLinks.Count
+        viewerRunAliasVerified = $runAliasVerified
         memory = [ordered]@{
             install = $install
             upgrade = $upgrade

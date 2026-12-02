@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][string] $OutputDirectory,
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
     [switch] $RegisterInstalledApp,
-    [switch] $CreateShortcuts
+    [switch] $CreateShortcuts,
+    [switch] $RegisterViewerRunAlias
 )
 
 $ErrorActionPreference = 'Stop'
@@ -101,6 +102,13 @@ $results = foreach ($inputRole in $verified) {
         $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
         $project.shortcuts = @(foreach ($location in 'startMenu', 'desktop') {
             @{ name = "RelaxDesk $role (RelaxPack candidate)"; location = $location; target = $entry }
+        })
+    }
+    if ($RegisterViewerRunAlias -and $role -eq 'Viewer') {
+        $project.registry = @(@{
+            key = 'Software/Microsoft/Windows/CurrentVersion/App Paths/relaxpack-rdesk.exe'
+            name = ''
+            value = '{installDir}\Viewer\rdesk.exe'
         })
     }
     if (!$metadata.self_contained) {
