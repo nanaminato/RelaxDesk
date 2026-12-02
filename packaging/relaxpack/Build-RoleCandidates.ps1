@@ -101,7 +101,9 @@ $results = foreach ($inputRole in $verified) {
     if ($CreateShortcuts) {
         $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
         $project.shortcuts = @(foreach ($location in 'startMenu', 'desktop') {
-            @{ name = "RelaxDesk $role (RelaxPack candidate)"; location = $location; target = $entry }
+            $shortcut = @{ name = "RelaxDesk $role (RelaxPack candidate)"; location = $location; target = $entry }
+            if ($location -eq 'startMenu') { $shortcut.group = 'RelaxDesk' }
+            $shortcut
         })
     }
     if ($RegisterViewerRunAlias -and $role -eq 'Viewer') {

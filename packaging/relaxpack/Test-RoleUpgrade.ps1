@@ -104,6 +104,7 @@ function Get-RoleShortcutPaths([string] $role) {
         if (![IO.Path]::IsPathFullyQualified($directory) -or !(Test-Path -LiteralPath $directory -PathType Container)) {
             throw "Windows shortcut folder unavailable: $folder"
         }
+        if ($folder -eq 'Programs') { $directory = Join-Path $directory 'RelaxDesk' }
         Join-Path $directory "RelaxDesk $title (RelaxPack candidate).lnk"
     }
 }

@@ -107,7 +107,9 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 对候选包启用 Windows「已安装的应用」登记时，向 `Build-RoleCandidates.ps1` 传入 `-RegisterInstalledApp`。用普通 Windows 账户运行升级验收，旧版使用未启用登记的包，新版使用启用了登记的包，并向 `Test-RoleUpgrade.ps1` 传入 `-VerifyInstalledApps`。脚本检查现有登记冲突、已安装版本、卸载命令和缓存引擎哈希，再用缓存引擎静默卸载并检查登记值删除。
 
-向构建脚本传入 `-CreateShortcuts` 可为每个角色创建开始菜单和桌面快捷方式。候选链接名带有 `(RelaxPack candidate)`，分别指向 HostShell 和 Viewer。把启用了快捷方式的候选作为新版，并向升级验收传入 `-VerifyShortcuts`，可验证实际 Windows 链接目标及卸载清理。两个验收开关可同时使用。
+向构建脚本传入 `-CreateShortcuts` 可为每个角色创建开始菜单和桌面快捷方式。开始菜单链接进入与 Inno 相同的 `RelaxDesk` 文件夹。候选链接名带有 `(RelaxPack candidate)`，分别指向 HostShell 和 Viewer。验收脚本的 `-VerifyShortcuts` 会核对实际 Windows 链接目标及卸载清理，可与 `-VerifyInstalledApps` 同时使用。
+
+用源提交 `427d7822aab902ac39d19ce467efdeb248f5e9c2` 的自包含角色 ZIP 重新出包后，两个角色均通过本机首次静默安装和从已安装应用登记的缓存卸载器执行静默卸载。验收核对了分组开始菜单链接、桌面链接、程序 `--version` 输出和外部用户数据保留。Host 和 Viewer 的单次首次安装分别用时 4.15 秒和 3.52 秒。本次未复测从早期未分组候选包升级。
 
 用 `-RegisterViewerRunAlias` 构建的 Viewer 候选包通过 HKCU App Paths 登记 `relaxpack-rdesk.exe`。用 `-VerifyViewerRunAlias` 验收时，脚本核对别名目标，用 Windows Shell 按名称运行一次 `--version`，并检查卸载清除了候选别名且保留原有 `rdesk.exe` 登记。三项验收已用同一对真实角色候选包同时通过。
 
