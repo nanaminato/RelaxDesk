@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
@@ -19,6 +20,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<BrandingRow> branding = [];
     private string projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
     private bool readingJson;
+    private bool previewInProgress;
     private readonly RecentProjects? recent;
     private readonly ObservableCollection<ComponentRow> components = [];
     private readonly ObservableCollection<ShortcutRow> shortcuts = [];
@@ -515,6 +517,7 @@ public partial class MainWindow : Window
     private async void PreviewSetup(object sender, RoutedEventArgs args)
     {
         BuildButton.IsEnabled = PreviewButton.IsEnabled = false;
+        previewInProgress = true;
         string output = Path.Combine(Path.GetTempPath(), "RelaxPack-preview-" + Guid.NewGuid().ToString("N"));
         string[] artifacts = [];
         try
@@ -543,7 +546,6 @@ public partial class MainWindow : Window
         catch (Exception error) { Log.Text = error.Message; }
         finally
         {
-            BuildButton.IsEnabled = PreviewButton.IsEnabled = true;
             Attempt(() =>
             {
                 if (artifacts.Length == 0) return;
@@ -552,6 +554,18 @@ public partial class MainWindow : Window
                     File.Delete(artifact);
                 Directory.Delete(output);
             });
+            previewInProgress = false;
+            BuildButton.IsEnabled = PreviewButton.IsEnabled = true;
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs args)
+    {
+        base.OnClosing(args);
+        if (previewInProgress)
+        {
+            args.Cancel = true;
+            Log.Text = Text("StudioClosePreview");
         }
     }
 

@@ -123,6 +123,7 @@ internal static class StudioStrings
         ["StudioPreviewEngine"] = ["Select a bootstrapper to preview the installer.", "请选择用于预览的安装引擎。", "請選取用於預覽的安裝引擎。", "プレビューに使用するブートストラッパーを選択してください。"],
         ["StudioPreviewComplete"] = ["Installer preview complete.", "安装预览已完成。", "安裝預覽已完成。", "セットアップのプレビューが完了しました。"],
         ["StudioPreviewCancelled"] = ["Installer preview cancelled.", "安装预览已取消。", "安裝預覽已取消。", "セットアップのプレビューをキャンセルしました。"],
+        ["StudioClosePreview"] = ["Finish or cancel the installer preview before closing Studio.", "请完成或取消安装预览，再关闭 Studio。", "請先完成或取消安裝預覽，再關閉 Studio。", "Studio を閉じる前にセットアップのプレビューを完了またはキャンセルしてください。"],
         ["StudioPreviewFailed"] = ["Installer preview failed (exit code {0}).", "安装预览失败（退出码 {0}）。", "安裝預覽失敗（結束代碼 {0}）。", "セットアップのプレビューに失敗しました（終了コード {0}）。"],
         ["StudioNeedOutput"] = ["Build the package or enter an existing output directory.", "请生成安装包，或输入已存在的输出目录。", "請建立安裝套件，或輸入現有的輸出資料夾。", "パッケージを作成するか、既存の出力先を入力してください。"],
         ["StudioDotNetFiles"] = [".NET projects and solutions", ".NET 项目和解决方案", ".NET 專案與方案", ".NET プロジェクトとソリューション"],
