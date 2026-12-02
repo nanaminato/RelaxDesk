@@ -1,0 +1,265 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace RelaxPack.Core;
+
+public sealed record Product(string Id, string Name, string Version, string Publisher);
+public sealed record Source(string Directory, string Destination = "", string[]? Include = null, string[]? Exclude = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null);
+public sealed record InstallComponent(string Id, string Name, bool Default = false);
+public sealed record ComponentText(string Component, string Language, string Name, string Description);
+public sealed record Shortcut(string Name, string Location, string Target)
+{
+    public static void Validate(Shortcut[]? shortcuts)
+    {
+        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (shortcuts is { Length: > 32 })
+            throw new InvalidDataException("At most 32 shortcuts are supported.");
+        foreach (var shortcut in shortcuts ?? [])
+        {
+            if (shortcut is null || !IsDestination(shortcut.Name, shortcut.Location)
+                || !destinations.Add($"{shortcut.Location}/{shortcut.Name}"))
+                throw new InvalidDataException("$.shortcuts has an invalid or duplicate destination.");
+            Paths.ValidatePayloadPath(shortcut.Target);
+            if (!Path.GetExtension(shortcut.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Shortcuts must point to a packaged .exe.");
+        }
+    }
+
+    public static bool IsDestination(string name, string location)
+    {
+        if (name is not { Length: > 0 and <= 100 } || name.Contains('/') || location is not ("desktop" or "startMenu"))
+            return false;
+        Paths.ValidateRelative(name);
+        return true;
+    }
+}
+public sealed record OwnedShortcut(string Name, string Location, byte[] Contents);
+public sealed record Project(int SchemaVersion, Product Product, Source[] Sources, bool PortableZip = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RuntimeRequirement[]? RuntimeRequirements = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LicenseText[]? Licenses = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerBranding[]? Branding = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Icon = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallComponent[]? Components = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ComponentText[]? ComponentTranslations = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstallDirectory = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Shortcut[]? Shortcuts = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RegistryString[]? Registry = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UserEnvironmentVariable[]? EnvironmentVariables = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallAction[]? Actions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scope = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallService[]? Services = null)
+{
+    public void Validate()
+    {
+        if (SchemaVersion != 1)
+            throw new InvalidDataException("$.schemaVersion must be 1.");
+        if (Product is null || !Paths.IsProductId(Product.Id))
+            throw new InvalidDataException("$.product.id must be 1–80 ASCII letters, digits, dots, or hyphens.");
+        if (string.IsNullOrWhiteSpace(Product.Name) || string.IsNullOrWhiteSpace(Product.Publisher))
+            throw new InvalidDataException("$.product.name and $.product.publisher are required.");
+        if (!Paths.IsVersion(Product.Version))
+            throw new InvalidDataException("$.product.version must have 2–4 numeric parts.");
+        RelaxPack.Core.InstallDirectory.ValidateScope(Scope, InstallDirectory, Product.Id,
+            Shortcuts is { Length: > 0 } || Registry is { Length: > 0 }
+            || EnvironmentVariables is { Length: > 0 } || Actions is { Length: > 0 });
+        Shortcut.Validate(Shortcuts);
+        RegistryString.Validate(Registry);
+        UserEnvironmentVariable.Validate(EnvironmentVariables);
+        InstallAction.Validate(Actions);
+        InstallService.Validate(Services, Product.Id, Scope);
+        if (Sources is null || Sources.Length == 0)
+            throw new InvalidDataException("$.sources must contain at least one file source.");
+        RuntimeRequirement.Validate(RuntimeRequirements);
+        LicenseText.Validate(Licenses);
+        InstallerBranding.Validate(Branding);
+        var components = ValidateComponents(Components);
+        ValidateComponentTranslations(ComponentTranslations, components);
+        if (Icon is not null && (Path.IsPathRooted(Icon)
+            || !Path.GetExtension(Icon).Equals(".ico", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("$.icon must be a project-relative .ico file.");
+        for (int index = 0; index < Sources.Length; index++)
+        {
+            Source source = Sources[index];
+            if (source is null || string.IsNullOrWhiteSpace(source.Directory) || Path.IsPathRooted(source.Directory))
+                throw new InvalidDataException($"$.sources[{index}].directory must be relative to the project.");
+            if (source.Destination != "")
+                Paths.ValidateRelative(source.Destination);
+            if (source.Component is not null && !components.Contains(source.Component))
+                throw new InvalidDataException($"$.sources[{index}].component refers to an unknown component.");
+            foreach (string pattern in (source.Include ?? []).Concat(source.Exclude ?? []))
+                if (string.IsNullOrWhiteSpace(pattern) || pattern.Contains('\\') || pattern.Contains(':'))
+                    throw new InvalidDataException($"$.sources[{index}] patterns must use forward slashes.");
+        }
+    }
+
+    internal static HashSet<string> ValidateComponents(InstallComponent[]? components)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var component in components ?? [])
+            if (component is null || !Paths.IsProductId(component.Id) || !ids.Add(component.Id)
+                || string.IsNullOrWhiteSpace(component.Name) || component.Name.Any(char.IsControl))
+                throw new InvalidDataException("$.components requires unique valid IDs and display names.");
+        return ids;
+    }
+
+    internal static void ValidateComponentTranslations(ComponentText[]? translations, HashSet<string> componentIds)
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in translations ?? [])
+            if (entry is null || !componentIds.Contains(entry.Component) || !Paths.IsLanguageTag(entry.Language)
+                || string.IsNullOrWhiteSpace(entry.Name) || entry.Name.Length > 100 || entry.Name.Any(char.IsControl)
+                || string.IsNullOrWhiteSpace(entry.Description) || entry.Description.Length > 500 || entry.Description.Any(char.IsControl)
+                || !keys.Add($"{entry.Component}/{entry.Language}"))
+                throw new InvalidDataException("$.componentTranslations needs a known component, unique language, name and description.");
+    }
+}
+
+public sealed record PayloadFile(string Path, long Bytes, string Sha256,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null);
+public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RuntimeRequirement[]? RuntimeRequirements = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LicenseText[]? Licenses = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerBranding[]? Branding = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallComponent[]? Components = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? SelectedComponents = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ComponentText[]? ComponentTranslations = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstallDirectory = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Shortcut[]? Shortcuts = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OwnedShortcut[]? OwnedShortcuts = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RegistryString[]? Registry = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RegistryString[]? OwnedRegistry = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UserEnvironmentVariable[]? EnvironmentVariables = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallAction[]? Actions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scope = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallService[]? Services = null);
+
+public sealed record InstallerBranding(string Language, string Title, string Description)
+{
+    public static void Validate(InstallerBranding[]? branding)
+    {
+        if (branding is null)
+            return;
+        var languages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in branding)
+            if (entry is null || !Paths.IsLanguageTag(entry.Language) || !languages.Add(entry.Language)
+                || string.IsNullOrWhiteSpace(entry.Title) || entry.Title.Length > 100 || entry.Title.Any(char.IsControl)
+                || string.IsNullOrWhiteSpace(entry.Description) || entry.Description.Length > 500 || entry.Description.Any(char.IsControl))
+                throw new InvalidDataException("$.branding entries need unique language tags, a title (up to 100 characters), and a description (up to 500 characters). Use single-line text.");
+        if (!languages.Contains("en-US"))
+            throw new InvalidDataException("$.branding requires an en-US fallback.");
+    }
+}
+
+public sealed record LicenseText(string Language, string Text)
+{
+    public static void Validate(LicenseText[]? licenses)
+    {
+        if (licenses is null)
+            return;
+        var languages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var license in licenses)
+        {
+            if (license is null || !Paths.IsLanguageTag(license.Language)
+                || string.IsNullOrWhiteSpace(license.Text) || license.Text.Length > 64 * 1024
+                || license.Text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))
+                || !languages.Add(license.Language))
+                throw new InvalidDataException("$.licenses requires unique language tags and nonempty plain text up to 64 Ki characters.");
+        }
+        if (!languages.Contains("en-US"))
+            throw new InvalidDataException("$.licenses requires an en-US fallback.");
+    }
+}
+
+public sealed record RuntimeRequirement(string Framework, string MinimumVersion, string Architecture)
+{
+    public static void Validate(RuntimeRequirement[]? requirements)
+    {
+        var seen = new HashSet<RuntimeRequirement>();
+        foreach (var requirement in requirements ?? [])
+        {
+            if (requirement is null || requirement.Framework is not ("Microsoft.NETCore.App" or "Microsoft.WindowsDesktop.App" or "Microsoft.AspNetCore.App")
+                || requirement.Architecture is not ("x64" or "x86" or "arm64")
+                || !Paths.IsVersion(requirement.MinimumVersion) || requirement.MinimumVersion.Count(c => c == '.') != 2)
+                throw new InvalidDataException($"$.runtimeRequirements[{seen.Count}] needs a supported framework, major.minor.patch version and architecture.");
+            if (!seen.Add(requirement))
+                throw new InvalidDataException($"Duplicate runtime requirement: {requirement.Framework} {requirement.MinimumVersion} ({requirement.Architecture}).");
+        }
+    }
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(Project))]
+[JsonSerializable(typeof(Manifest))]
+[JsonSerializable(typeof(PayloadFile[]))]
+[JsonSerializable(typeof(CommandResult))]
+public partial class PackJson : JsonSerializerContext;
+
+public sealed record CommandResult(string Code, string Message, string[]? Artifacts = null);
+
+public static partial class Paths
+{
+    internal static bool IsLanguageTag(string? tag) => tag is { Length: > 0 and <= 35 }
+        && tag.Split('-').All(part => part.Length != 0 && part.All(char.IsAsciiLetterOrDigit));
+
+    [GeneratedRegex("^[a-zA-Z0-9][a-zA-Z0-9.-]{0,79}\\z")]
+    private static partial Regex ProductIdPattern();
+
+    [GeneratedRegex("^[0-9]+(?:\\.[0-9]+){1,3}\\z")]
+    private static partial Regex VersionPattern();
+
+    public const string ReceiptName = ".relaxpack.json";
+
+    public static bool IsProductId(string? id) => id is not null && ProductIdPattern().IsMatch(id)
+        && IsSegment(id);
+
+    public static bool IsVersion(string? value) => value is not null && VersionPattern().IsMatch(value)
+        && Version.TryParse(value, out _);
+
+    public static void ValidateRelative(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || path.Split('/').Any(segment => !IsSegment(segment)))
+            throw new InvalidDataException($"Invalid relative Windows path: {path}");
+    }
+
+    private static bool IsSegment(string segment)
+    {
+        if (segment.Length is 0 or > 255 || segment.EndsWith('.') || segment.EndsWith(' ')
+            || segment.IndexOfAny(['\\', ':', '<', '>', '"', '|', '?', '*']) >= 0
+            || segment.Any(char.IsControl))
+            return false;
+        string stem = segment.Split('.')[0].TrimEnd().ToUpperInvariant();
+        return stem is not ("CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$")
+            && !(stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal)
+                || stem.StartsWith("LPT", StringComparison.Ordinal)) && "0123456789¹²³".Contains(stem[3]));
+    }
+
+    public static string Under(string root, string relative)
+    {
+        ValidateRelative(relative);
+        return Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    public static void ValidatePayloadPath(string? path)
+    {
+        ValidateRelative(path);
+        if (path!.Split('/')[0].Equals(ReceiptName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Reserved installation path: {path}");
+    }
+
+    public static void NoLinks(string path)
+    {
+        for (string? current = Path.GetFullPath(path); current is not null; current = Path.GetDirectoryName(current))
+        {
+            try
+            {
+                if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException($"Reparse point is forbidden: {current}");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+}

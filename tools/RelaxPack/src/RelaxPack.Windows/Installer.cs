@@ -1,0 +1,399 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using RelaxPack.Core;
+
+namespace RelaxPack.Windows;
+
+public static class Installer
+{
+    public static Manifest ReadUserUninstallReceipt(string root, string productId)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Windows is required.");
+        if (!Paths.IsProductId(productId) || !Path.IsPathFullyQualified(root))
+            throw new InvalidDataException("Specify a valid product ID and an absolute installation directory.");
+        if (MachineInstall.IsAdministrator())
+            throw new UnauthorizedAccessException("Run receipt-based user uninstall without elevation.");
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        MachineInstall.PreventUserScopeOverlap(root);
+        var drive = new DriveInfo(Path.GetPathRoot(root)!);
+        if (drive.DriveType != DriveType.Fixed || root.Length <= drive.Name.Length)
+            throw new IOException("Choose a non-root directory on a local fixed drive.");
+        Paths.ValidateRelative(root[drive.Name.Length..].Replace(Path.DirectorySeparatorChar, '/'));
+        string removal = root + ".relaxpack-removal";
+        string backup = root + ".relaxpack-backup";
+        Paths.NoLinks(root);
+        Paths.NoLinks(removal);
+        Paths.NoLinks(backup);
+        if (Directory.Exists(removal) && (Directory.Exists(root) || Directory.Exists(backup)))
+            throw new IOException("Conflicting installation state. Preserve the directories and inspect them before retrying.");
+        var receipt = ReadInstallation(root, productId, allowMissing: false)
+            ?? ReadPendingInstallation(removal, productId)
+            ?? ReadInstallation(backup, productId, allowMissing: false)
+            ?? throw new IOException("The product is not installed at this location.");
+        if (receipt.Scope is not (null or "user"))
+            throw new InvalidDataException("Receipt-based uninstall supports user installations only.");
+        return receipt;
+    }
+
+    public static void Apply(string root, ZipArchive? zip, Manifest manifest, string operation, Action<string> log,
+        CancellationToken cancellationToken = default, Action<int, string>? reportProgress = null,
+        Action? checkCancellation = null, Action? beginCommit = null, string[]? requestedComponents = null,
+        Action<int>? reportTotal = null, Func<InstallComponent, bool, bool>? chooseComponent = null,
+        ShortcutFolders? shortcutFolders = null, IUserRegistry? userRegistry = null,
+        Func<InstallAction[], bool>? authorizeActions = null)
+    {
+        if (operation is not ("install" or "repair" or "uninstall"))
+            throw new ArgumentException("Unrecognized installation operation.", nameof(operation));
+        if (operation != "uninstall")
+            ArgumentNullException.ThrowIfNull(zip);
+        if (requestedComponents is not null && operation != "install")
+            throw new InvalidDataException("Use --components only for install or upgrade.");
+        HashSet<string>? explicitSelection = requestedComponents is null ? null
+            : ComponentSelection.Resolve(manifest.Components, requestedComponents);
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Windows is required.");
+
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        bool machine = InstallDirectory.ValidateScope(manifest.Scope, manifest.InstallDirectory, manifest.Product.Id,
+            manifest.Shortcuts is { Length: > 0 } || manifest.Registry is { Length: > 0 }
+            || manifest.EnvironmentVariables is { Length: > 0 } || manifest.Actions is { Length: > 0 });
+        InstallService.Validate(manifest.Services, manifest.Product.Id, manifest.Scope);
+        if (machine)
+            MachineInstall.Prepare(root, manifest.Product.Id, createIfMissing: operation == "install");
+        else
+            MachineInstall.PreventUserScopeOverlap(root);
+        var drive = new DriveInfo(Path.GetPathRoot(root)!);
+        if (drive.DriveType != DriveType.Fixed || root.Length <= drive.Name.Length)
+            throw new IOException("Choose a non-root directory on a local fixed drive.");
+        Paths.ValidateRelative(root[drive.Name.Length..].Replace(Path.DirectorySeparatorChar, '/'));
+        string parent = Path.GetDirectoryName(root)!;
+        Paths.NoLinks(root);
+        Directory.CreateDirectory(parent);
+        string lockPath = root + ".relaxpack-lock";
+        Paths.NoLinks(lockPath);
+        using var transaction = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+            bufferSize: 1, FileOptions.DeleteOnClose);
+        Paths.NoLinks(root);
+        string backup = root + ".relaxpack-backup";
+        Paths.NoLinks(backup);
+        string removal = root + ".relaxpack-removal";
+        Paths.NoLinks(removal);
+        if (machine)
+            foreach (string directory in new[] { root, backup, removal }.Where(Directory.Exists))
+            {
+                var receipt = ReadPendingInstallation(directory, manifest.Product.Id);
+                if (receipt is not null && (receipt.Scope != "machine" || receipt.OwnedRegistry is { Length: > 0 }
+                    || receipt.OwnedShortcuts is { Length: > 0 } || receipt.Actions is { Length: > 0 }))
+                    throw new InvalidDataException("An existing receipt is incompatible with machine scope.");
+            }
+        var shortcuts = new ShortcutDeployment(shortcutFolders ?? ShortcutFolders.CurrentUser());
+        var registry = new RegistryDeployment(userRegistry ?? new CurrentUserRegistry());
+        var services = machine ? new ServiceDeployment(new WindowsServiceRegistry(), root, manifest.Product.Id) : null;
+        bool resumedUninstall = Directory.Exists(removal);
+        if (resumedUninstall)
+        {
+            if (Directory.Exists(root) || Directory.Exists(backup))
+                throw new IOException("Conflicting installation state. Preserve the directories and inspect them before retrying.");
+            var interrupted = ReadPendingInstallation(removal, manifest.Product.Id);
+            shortcuts.Update(interrupted?.OwnedShortcuts, null);
+            registry.Update(interrupted?.OwnedRegistry, null);
+            services?.Update(interrupted?.Services, null);
+            RemoveBackup(removal, manifest.Product.Id);
+            log("Finished cleaning up an interrupted uninstall.");
+            if (operation == "uninstall")
+                return;
+        }
+        Recover(root, backup, manifest.Product.Id, operation == "repair", shortcuts, registry, services, log);
+
+        var old = ReadInstallation(root, manifest.Product.Id, allowMissing: operation == "repair");
+        if (old is null && operation != "install")
+            throw new IOException("The product is not installed at this location.");
+        if (old is not null && operation == "repair" && old.Product.Version != manifest.Product.Version)
+            throw new IOException("Repair requires the installed version's Setup.exe.");
+        if (old is not null && operation == "install" && Version.Parse(old.Product.Version) > Version.Parse(manifest.Product.Version))
+            throw new IOException("Downgrade is not supported.");
+        if (old is not null)
+            CheckReplaceableFiles(root, old);
+        var declaredActions = operation == "uninstall" ? old?.Actions : manifest.Actions;
+        InstallAction.Validate(declaredActions);
+        var applicable = (declaredActions ?? []).Where(action => operation switch
+        {
+            "install" => action.Phase is "preInstall" or "postInstall",
+            "uninstall" => action.Phase is "preUninstall" or "postUninstall",
+            _ => false
+        }).ToArray();
+        if (applicable.Length > 0 && authorizeActions?.Invoke(applicable) != true)
+            throw new OperationCanceledException("Package actions were not authorized.");
+
+        cancellationToken.ThrowIfCancellationRequested();
+        checkCancellation?.Invoke();
+        if (operation == "uninstall")
+        {
+            shortcuts.Update(old?.OwnedShortcuts, null, verifyOnly: true);
+            registry.Update(old?.OwnedRegistry, null, verifyOnly: true);
+            services?.Update(old?.Services, null, verifyOnly: true);
+            ActionRunner.Run(old!, "preUninstall", root, log, cancellationToken);
+            if (applicable.Any(action => action.Phase == "preUninstall"))
+                ReadInstallation(root, manifest.Product.Id, allowMissing: false);
+            beginCommit?.Invoke();
+            // The rename is the commit. The distinct destination makes any
+            // interrupted cleanup distinguishable from an interrupted upgrade.
+            Directory.Move(root, removal);
+            shortcuts.Update(old?.OwnedShortcuts, null);
+            registry.Update(old?.OwnedRegistry, null);
+            services?.Update(old?.Services, null);
+            try { ActionRunner.Run(old!, "postUninstall", removal, log, CancellationToken.None); }
+            finally { RemoveBackup(removal, manifest.Product.Id); }
+            log("Uninstalled.");
+            return;
+        }
+
+        var available = manifest.Components ?? [];
+        var enabled = explicitSelection ?? ComponentSelection.Resolve(available, null, old?.SelectedComponents);
+        if (operation == "install" && requestedComponents is null && chooseComponent is not null)
+            foreach (var component in available)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (chooseComponent(component, enabled.Contains(component.Id)))
+                    enabled.Add(component.Id);
+                else
+                    enabled.Remove(component.Id);
+            }
+        string[] selected = available.Where(component => enabled.Contains(component.Id)).Select(component => component.Id).ToArray();
+        var deployed = manifest with
+        {
+            Files = manifest.Files.Where(file => file.Component is null || enabled.Contains(file.Component)).ToArray(),
+            SelectedComponents = available.Length == 0 ? null : selected,
+            OwnedRegistry = RegistryDeployment.Resolve(manifest.Registry, manifest.EnvironmentVariables, root)
+        };
+        registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry, verifyOnly: true);
+        services?.Update(old?.Services, deployed.Services, verifyOnly: true);
+        reportTotal?.Invoke(deployed.Files.Length);
+
+        string staging = root + ".relaxpack-stage-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            int completed = 0;
+            foreach (var file in deployed.Files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                checkCancellation?.Invoke();
+                string target = Paths.Under(staging, file.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                using (var input = zip!.GetEntry("files/" + file.Path)!.Open())
+                using (var output = new FileStream(target, FileMode.CreateNew))
+                    CopyPayload(input, output, file.Bytes, cancellationToken, checkCancellation);
+                Verify(target, file);
+                log($"Verified {file.Path}");
+                reportProgress?.Invoke(++completed, file.Path);
+            }
+            deployed = deployed with { OwnedShortcuts = ShortcutDeployment.Stage(staging, root, deployed) };
+            shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts, verifyOnly: true);
+            using (var receipt = new FileStream(Path.Combine(staging, Paths.ReceiptName), FileMode.CreateNew))
+            {
+                JsonSerializer.Serialize(receipt, deployed, PackJson.Default.Manifest);
+                receipt.Flush(flushToDisk: true);
+            }
+
+            if (operation == "install" && applicable.Any(action => action.Phase == "preInstall"))
+            {
+                ActionRunner.Run(deployed, "preInstall", staging, log, cancellationToken);
+                ReadInstallation(staging, manifest.Product.Id, allowMissing: false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            checkCancellation?.Invoke();
+            if (old is not null)
+                CheckReplaceableFiles(root, old);
+            registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry, verifyOnly: true);
+            services?.Update(old?.Services, deployed.Services, verifyOnly: true);
+            beginCommit?.Invoke();
+            if (old is not null)
+                Directory.Move(root, backup);
+            try
+            {
+                Directory.Move(staging, root);
+            }
+            catch
+            {
+                if (old is not null)
+                    Directory.Move(backup, root);
+                throw;
+            }
+            shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts);
+            registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry);
+            services?.Update(old?.Services, deployed.Services);
+            try
+            {
+                if (operation == "install")
+                    ActionRunner.Run(deployed, "postInstall", root, log, CancellationToken.None);
+            }
+            finally
+            {
+                if (old is not null)
+                    RemoveBackup(backup, manifest.Product.Id);
+            }
+            log($"Installed {manifest.Product.Name} {manifest.Product.Version} in {root}");
+        }
+        finally
+        {
+            if (Directory.Exists(staging))
+                Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    private static void CheckReplaceableFiles(string root, Manifest installed)
+    {
+        foreach (var file in installed.Files)
+        {
+            string path = Paths.Under(root, file.Path);
+            if (!File.Exists(path))
+                continue;
+            Paths.NoLinks(path);
+            try
+            {
+                // A read probe can succeed while Windows maps an executable image.
+                using var probe = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+            }
+            catch (IOException error)
+            {
+                throw new IOException($"Cannot replace {file.Path}. Close the application and retry. {error.Message}", error);
+            }
+        }
+    }
+
+    private static void Recover(string root, string backup, string id, bool allowMissing, ShortcutDeployment shortcuts,
+        RegistryDeployment registry, ServiceDeployment? services, Action<string> log)
+    {
+        if (!Directory.Exists(backup))
+            return;
+        if (!Directory.Exists(root))
+        {
+            ReadInstallation(backup, id, allowMissing);
+            Directory.Move(backup, root);
+            log("Restored previous installation after interruption.");
+            return;
+        }
+
+        var active = ReadInstallation(root, id, allowMissing);
+        var prior = ReadPendingInstallation(backup, id);
+        shortcuts.Update(prior?.OwnedShortcuts, active?.OwnedShortcuts);
+        registry.Update(prior?.OwnedRegistry, active?.OwnedRegistry);
+        services?.Update(prior?.Services, active?.Services);
+        RemoveBackup(backup, id);
+        log("Finished cleaning up the previous transaction.");
+    }
+
+    private static Manifest? ReadPendingInstallation(string directory, string id) =>
+        Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any()
+            ? ReadInstallation(directory, id, allowMissing: true)
+            : null;
+
+    private static void RemoveBackup(string backup, string id)
+    {
+        if (!Directory.EnumerateFileSystemEntries(backup).Any())
+        {
+            Directory.Delete(backup);
+            return;
+        }
+        var receipt = ReadInstallation(backup, id, allowMissing: true)!;
+        foreach (var file in receipt.Files)
+        {
+            string path = Paths.Under(backup, file.Path);
+            if (File.Exists(path))
+                File.Delete(path);
+            for (string parent = Path.GetDirectoryName(path)!;
+                 !parent.Equals(backup, StringComparison.OrdinalIgnoreCase) && Directory.Exists(parent)
+                 && !Directory.EnumerateFileSystemEntries(parent).Any();
+                 parent = Path.GetDirectoryName(parent)!)
+                Directory.Delete(parent);
+        }
+        File.Delete(Path.Combine(backup, Paths.ReceiptName));
+        Directory.Delete(backup);
+    }
+
+    private static Manifest? ReadInstallation(string root, string id, bool allowMissing)
+    {
+        if (!Directory.Exists(root))
+            return null;
+        string path = Path.Combine(root, Paths.ReceiptName);
+        Paths.NoLinks(path);
+        if (!File.Exists(path))
+            throw new IOException("Installation directory has no RelaxPack ownership receipt. Choose an unused directory.");
+        Manifest receipt;
+        using (var input = File.OpenRead(path))
+        {
+            if (input.Length > 16 * 1024 * 1024)
+                throw new InvalidDataException("Installation receipt is too large.");
+            receipt = JsonSerializer.Deserialize(input, PackJson.Default.Manifest)
+                ?? throw new InvalidDataException("Installation receipt is empty.");
+        }
+        if (receipt.Format != 1 || receipt.Product is null || !id.Equals(receipt.Product.Id, StringComparison.OrdinalIgnoreCase)
+            || !Paths.IsVersion(receipt.Product.Version) || receipt.Files is not { Length: > 0 })
+            throw new InvalidDataException("Installation receipt does not belong to this product.");
+        InstallService.Validate(receipt.Services, id, receipt.Scope);
+        foreach (var service in receipt.Services ?? [])
+            if (!receipt.Files.Any(file => file?.Component is null && string.Equals(file?.Path, service.Executable, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Service executable is missing from the installation receipt.");
+
+        var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Paths.ReceiptName };
+        var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in receipt.Files)
+        {
+            if (file is null || file.Bytes < 0 || file.Sha256 is not { Length: 64 } || !file.Sha256.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Invalid installation receipt file record.");
+            Paths.ValidatePayloadPath(file.Path);
+            string target = Paths.Under(root, file.Path);
+            if (!expected.Add(file.Path))
+                throw new InvalidDataException("Duplicate receipt entry.");
+            for (int index = file.Path.IndexOf('/'); index >= 0; index = file.Path.IndexOf('/', index + 1))
+                parents.Add(file.Path[..index]);
+            Paths.NoLinks(target);
+            if (!allowMissing || File.Exists(target))
+                Verify(target, file);
+        }
+
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out string? directory))
+        {
+            foreach (string member in Directory.EnumerateFileSystemEntries(directory))
+            {
+                Paths.NoLinks(member);
+                string relative = Path.GetRelativePath(root, member).Replace('\\', '/');
+                if (Directory.Exists(member) && parents.Contains(relative))
+                    pending.Push(member);
+                else if (!File.Exists(member) || !expected.Contains(relative))
+                    throw new IOException($"Preserved unowned path: {member}. Move it outside the install directory and retry.");
+            }
+        }
+        return receipt;
+    }
+
+    private static void CopyPayload(Stream input, Stream output, long remaining, CancellationToken cancellationToken, Action? checkCancellation)
+    {
+        Span<byte> buffer = stackalloc byte[16 * 1024];
+        while (remaining > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            checkCancellation?.Invoke();
+            int read = input.Read(buffer[..(int)Math.Min(remaining, buffer.Length)]);
+            if (read == 0)
+                throw new InvalidDataException("Package entry was shorter than its manifest.");
+            output.Write(buffer[..read]);
+            remaining -= read;
+        }
+        if (input.ReadByte() != -1)
+            throw new InvalidDataException("Package entry was longer than its manifest.");
+    }
+
+    internal static void Verify(string path, PayloadFile file)
+    {
+        using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (input.Length != file.Bytes || !Convert.ToHexStringLower(SHA256.HashData(input)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"File has changed: {path}");
+    }
+}

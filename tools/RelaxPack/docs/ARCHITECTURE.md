@@ -1,0 +1,37 @@
+# Architecture and status
+
+Studio and CLI depend on Compiler, Core, and optional DotNet integration. Windows implements the engine's file transaction. Bootstrapper handles arguments, integrity checks, localized prompts, and progress output. Core provides the same path rules and generated JSON serializers for the compiler and engine.
+
+The compiler writes a deterministic Deflate archive for fixed inputs and engine bytes. It appends the archive and a length/SHA-256/magic footer to the PE. For signed output, the footer ends at the start of the PE certificate table. The footer and file hashes detect corruption. The Windows Authenticode policy establishes publisher trust when a valid trusted signature is present. Signing runs on the completed installer before checksums are written.
+
+Native AOT x64 is the default engine because a working native executable was substantially smaller than the compressed self-contained .NET fallback. The latter remains an experimentally verified packaging option but extracts native components at startup. Studio's WPF dependencies are separate from both engines. ARM64 requires separate publishing and Windows acceptance.
+
+## Implemented operations
+
+| Operation | Permissions | Failure and recovery |
+| --- | --- | --- |
+| Extract and verify | Write access to the selected local directory's parent | Extracts into a sibling staging directory and checks every digest before replacing anything. |
+| Fresh install | Same | Publishes the staged tree by a same-volume directory rename. The target must be unused. |
+| Upgrade or reinstall | Same | Verifies the existing receipt and files, probes whether Windows allows existing owned files to be opened for writing before replacement, keeps a sibling backup through the replacement, and restores on a failed replacement. On retry it restores a previous tree or completes verified backup cleanup. |
+| Repair | Same | The installed version's package restores missing files. Modified files require manual review. |
+| Uninstall | Same | Requires a matching ownership receipt and verified files. Locks, modifications and unexpected files stop removal. Use Setup.exe or, for user installs, the standalone engine with the product ID and absolute destination. A same-volume rename to a distinct removal directory commits uninstall. The engine can resume verified cleanup and restore a verified old tree when an upgrade stopped before replacing it. Conflicting transaction directories stop removal. |
+| Optional log | Write access to the specified external path | Creates a new log and records stage messages and errors. |
+| .NET prerequisites | Read access to standard system .NET directories | Rejects install or repair before changing the installation tree if a declared framework and architecture are missing. Uninstall skips the check. |
+| Per-user shortcuts | Write access to the user's Desktop and Programs folders | Checks collisions before commit, then reconciles owned shell links after the application tree rename. Interrupted upgrade and uninstall resume from their receipts. Reinstall or repair retries shortcut creation after an interrupted fresh install. |
+| Per-user registry strings | Write access to selected keys under HKCU Software | Verifies existing values against their receipts before the application tree rename. On interruption, retry to reconcile values after commit. Uninstall removes matching owned values. |
+| Per-user environment variables | Write access to HKCU Environment | Uses the same ownership and recovery rules as registry strings. A best-effort Windows notification asks the shell to reload the environment after reconciliation. |
+| Authorized external actions | Execute required packaged files with Setup's current token | Pre-action failure stops file commit. Post-action failure is reported after commit. Automatic recovery skips actions. Setup cannot undo external side effects. |
+| Machine-scope files | Administrator token with a trusted default owner and protected Program Files permissions | Uses the existing same-volume staging and recovery inside a dedicated ACL-protected container. Setup rejects user-scope operations in a machine package. |
+| Machine-scope services | Administrator access to the local Service Control Manager | Reconciles owned manual-start LocalService registrations after file commit. Stops before replacement if a registered service is running or its managed settings diverge. Interrupted work retries from the package or retained receipt. |
+
+Cancel during staged extraction with Ctrl+C. Cancellation is checked before the commit. Recovery handles interrupted rename and ordinary partial backup cleanup. Process kill during staging can leave an orphan named `.relaxpack-stage-<id>`. Windows launch/file locks and custom install directory behavior must be tested on every supported OS. Reparse checks are path based and assume the parent has no hostile concurrent writers. Machine scope confines mutations to a dedicated Program Files container under a checked ACL and rejects pre-existing files or folders with untrusted owner or write permissions.
+
+## Release gates still open
+
+- Elevated machine-scope and UAC acceptance on clean Windows 10/11, separate installed uninstaller and Windows Installed Apps registration.
+- Other registry value types, machine-scope shell and registry integration, and PATH merging. Elevated service lifecycle, restart and local account compatibility need real SCM acceptance. Per-user registry and shortcut deployment use forward recovery after application commit. Desktop and Start-menu folder redirection changes during an existing installation remain unverified. Optional file components support CLI selection, localized graphical prompts and a recorded selection for upgrade and repair.
+- A full installation wizard and package-specific visual assets. The Bootstrapper supports localized titles and descriptions, a scrollable localized license dialog, native confirmation, cancellable progress during staging, and result dialogs, plus console interaction and silent operation.
+- Studio advanced settings and localization across all messages. Built packages provide a graphical preview of the pre-install prompts.
+- Prerequisite inference for custom runtime policies or embedded runtime configuration, custom .NET runtime locations, and a broader publish compatibility matrix.
+- Authenticode acceptance with a trusted release certificate and timestamp service, and complete interruption/power-loss coverage.
+- Matched Inno Setup comparison, full application role packages and Windows 10/11 Home validation. Keep existing releases on their existing recipe until parity is verified.

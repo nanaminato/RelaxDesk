@@ -1,0 +1,72 @@
+# RelaxPack 验证记录
+
+审查基线为 2026-12-02 的 main，完整 SHA 为 95217af236394b99aaac9ac7f449b8b38498ce62。GitHub API、本地 HEAD 和本地 origin/main 跟踪引用一致。RelaxPack 配置放在本目录，工具在 tools/RelaxPack。
+
+## Inno Setup 基线
+
+| 项目 | 当前 main 行为 |
+| --- | --- |
+| 构建 | package-roles.ps1 从干净提交发布两个独立角色，附原生模块、FFmpeg 和 SHA-256 清单。默认应用需要 .NET 11 Desktop Runtime，自包含发布可选，Host 的服务及输入辅助进程自包含。package-exe-installers.ps1 只接受同提交且哈希验证通过的角色包，并核对 Inno Setup 7.1.1 的 Authenticode 签名和发布者。 |
+| 文件和目录 | 每用户安装，默认位于 LocalAppData/Programs/RelaxDesk/<Role>。自定义目录必须在本地，安装树拒绝链接和 Junction。使用带内容标识的版本子目录和哈希收据。 |
+| 升级/卸载 | 校验旧收据，拒绝覆盖外部文件和外部快捷方式，查询目标应用进程，安装后核验新版本、更新登记并清理旧版本。卸载按收据清理，程序目录外的用户数据保留。 |
+| 注册表和快捷方式 | 每角色 HKCU 登记，开始菜单快捷方式与可选桌面快捷方式，Viewer 的 HKCU App Paths 提供 rdesk。检查外部 rdesk 注册冲突。Inno Setup 提供已安装应用和卸载入口。 |
+| 权限、服务和启动行为 | PrivilegesRequired=lowest。普通安装流程没有防火墙或 SCM 操作。Host 的独立服务维护入口负责提权。交互安装支持可选启动，静默安装跳过。 |
+| CI 和发布 | session-admission-preview.yml 在指定 release 分支验证 Inno 编译器和两个角色安装器，执行用户级生命周期测试，跳过机器服务预览，然后校验哈希并发布特定预览版。此变更没有切换发布链路。 |
+
+## 本地实验结果
+
+Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目录生成未签名的框架依赖候选包，并使用已有原生 DLL。静默安装及卸载成功，安装后的原生 DLL SHA-256 匹配输入。候选源采用直接 dotnet publish，体积和行为不代表含 FFmpeg、收据及角色发布元数据的正式安装包。
+
+- 输入文件合计 3,166,957 B，候选 Setup.exe 为 5,152,998 B。
+- SHA-256 为 B152D1BAF49E40DDBDB47E314C1E160E3BE61A621895C7AFA274AE285033F381。
+- 本次打包 141.8 ms，静默安装 357.4 ms，静默卸载 48.1 ms，均包含进程启动。
+- x64 Native AOT 引擎为 3,823,104 B，压缩自包含单文件原型为 40,493,912 B。各运行九次 --version，墙钟中位数分别为 14.9 ms 和 71.2 ms。这只是同机启动冒烟测量。用同一 Viewer 载荷进入确认提示、等待用户输入时，单次采样的工作集分别为 12,947,456 B 和 76,939,264 B。此采样不代表安装过程中峰值或冷启动表现。
+
+在复制出的独立目录验证了 Release 构建、AOT 发布、普通目录打包、静默安装/升级/修复/卸载、锁定文件、受损安装包、降级拦截和模拟重命名中断。另验证了普通框架依赖 .NET 控制台与 WPF 示例的安装、进程冒烟和卸载。沙箱内构建 WPF 时通过 MSBuild 属性 TargetPlatformDisplayName=Windows 避开受限的注册表查询。通过桌面窗口检查了 Studio 启动、产品表单和原始 JSON 页。Studio 导入、保存和一键构建仍需完整交互验收。App Paths、服务、UAC 和 Windows Home 矩阵未验证。
+
+## 尚未达成发布门槛
+
+当前环境未找到通过现有流程验签的 Inno Setup 7.1.1，也没有同载荷的 Inno 构建与测量记录。完整比较需要用同一提交的完整角色载荷、同硬件、同输出策略，分别测两次工具的构建耗时、EXE 大小、启动耗时及安装时峰值内存。应按 Windows 10/11 Home 专用账号分别跑首次安装、升级、静默卸载、快捷方式、rdesk、应用运行、已安装应用登记，以及与既有 Inno 版本的迁移。当前候选使用隔离目录，不适合覆盖既有正式安装。
+
+
+
+## 复现 Viewer 实验
+
+如果已有同一提交的 Host 和 Viewer 角色 ZIP 及其 `.sha256` 文件，可从同一载荷直接构建两个 RelaxPack 候选包。
+
+```powershell
+.\packaging\relaxpack\Build-RoleCandidates.ps1 -RoleDirectory build/roles-current -OutputDirectory build/relaxpack-role-candidates -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe
+```
+
+脚本默认要求角色包源提交匹配当前 HEAD。复测历史发布时可用 `-SourceRevision` 指定完整 SHA。脚本检查 ZIP 校验和、内部文件收据、角色与版本一致性，并生成 `candidates.json`，其中记录源 ZIP 哈希、源码提交、编译耗时、生成的 EXE 大小和哈希。原始发布版本保留在清单与角色载荷中。安装引擎使用角色包的数值文件版本判断升级顺序。候选包用于隔离目录测试，内容包含角色文件，但尚未部署快捷方式、运行别名和 SCM 变更。
+
+已用历史源提交 `fc7a9bf5660148d068ab629efc449a9775e88b36` 的两份自包含角色 ZIP 在本机实测。两个包均通过静默安装、安装后收据比对和静默卸载。下表为单次测量。构建时间从启动 RelaxPack CLI 开始，已经完成源 ZIP 校验和解压。没有使用同载荷运行 Inno Setup。
+
+| 角色 | EXE 字节 | 编译 | 静默安装 | 静默卸载 |
+| --- | ---: | ---: | ---: | ---: |
+| Host | 195,489,560 | 6,254.5 ms | 3,381.6 ms | 2,002.6 ms |
+| Viewer | 73,170,712 | 2,411.0 ms | 3,957.1 ms | 944.5 ms |
+
+用两个版本的候选输出执行完整的角色升级验收。测试只使用新建的隔离目录，结果保存到 `upgrade-results.json`。
+
+```powershell
+.\packaging\relaxpack\Test-RoleUpgrade.ps1 -PreviousCandidates build/relaxpack-old -NextCandidates build/relaxpack-new -OutputDirectory build/relaxpack-upgrade-check
+```
+
+每个角色依次验证静默安装、锁定文件时拒绝升级、成功升级、阻止降级、修复缺少的角色元数据、静默卸载及安装目录外的测试数据保留。
+
+本机使用历史提交 `fc7a9bf` 和 `761cfe2` 的完整角色载荷通过了上述验收。Host 单次升级用时 4,540.7 ms，Viewer 用时 2,882.1 ms。锁定测试使用独占打开的 `package.json`，用户数据测试使用安装目录外的隔离哨兵文件。
+
+从仓库根目录运行。先通过现有 build-native.ps1 生成原生 DLL，或提供已构建的 x64 DLL。使用未占用的输出目录。
+
+```powershell
+$native = (Resolve-Path build/native-roles/Release/RelaxDesk.Native.dll).Path
+dotnet publish src/RelaxDesk.Viewer -c Release -r win-x64 --no-self-contained "-p:RelaxDeskNativePath=$native" -o build/relaxpack-case/viewer
+dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
+.\tools\RelaxPack\publish-engine.ps1
+$cli = 'tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+dotnet $cli compile packaging/relaxpack/viewer-experiment.json tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe build/relaxpack-viewer-check
+$setup = '.\build\relaxpack-viewer-check\RelaxDesk.Viewer-0.4.2-Setup.exe'
+& $setup --silent --directory "$PWD/build/relaxpack-viewer-check/install"
+& $setup --silent --directory "$PWD/build/relaxpack-viewer-check/install" --uninstall
+```

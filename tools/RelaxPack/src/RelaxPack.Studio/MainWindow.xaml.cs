@@ -1,0 +1,521 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using RelaxPack.Compiler;
+using RelaxPack.Core;
+using RelaxPack.DotNet;
+
+namespace RelaxPack.Studio;
+
+public partial class MainWindow : Window
+{
+    private readonly ObservableCollection<SourceRow> sources = [];
+    private readonly ObservableCollection<LicenseRow> licenses = [];
+    private readonly ObservableCollection<BrandingRow> branding = [];
+    private string projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
+    private bool readingJson;
+    private string? previewSetupPath;
+    private readonly RecentProjects? recent;
+    private readonly ObservableCollection<ComponentRow> components = [];
+    private readonly ObservableCollection<ShortcutRow> shortcuts = [];
+    private readonly ObservableCollection<RegistryRow> registry = [];
+    private readonly ObservableCollection<EnvironmentRow> environment = [];
+    private readonly ObservableCollection<ActionRow> actions = [];
+    private readonly ObservableCollection<ServiceRow> services = [];
+    private readonly ObservableCollection<ComponentTranslationRow> componentTranslations = [];
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (Path.IsPathFullyQualified(local))
+            recent = new RecentProjects(Path.Combine(local, "RelaxPack", "Studio", "recent.json"));
+        Sources.ItemsSource = sources;
+        Licenses.ItemsSource = licenses;
+        Branding.ItemsSource = branding;
+        Components.ItemsSource = components;
+        Shortcuts.ItemsSource = shortcuts;
+        RegistryEntries.ItemsSource = registry;
+        EnvironmentEntries.ItemsSource = environment;
+        InstallActions.ItemsSource = actions;
+        ServiceEntries.ItemsSource = services;
+        ComponentTranslations.ItemsSource = componentTranslations;
+        Reset();
+    }
+
+    private void Reset()
+    {
+        projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
+        ProjectLocation.Text = "Unsaved project";
+        LoadForm(new Project(1, new("Example.Product", "My App", "1.0", "My Company"), []));
+    }
+
+    private void LoadForm(Project project)
+    {
+        services.Clear();
+        foreach (var entry in project.Services ?? [])
+            services.Add(new ServiceRow { Name = entry.Name, DisplayName = entry.DisplayName, Executable = entry.Executable });
+        actions.Clear();
+        foreach (var entry in project.Actions ?? [])
+            actions.Add(new ActionRow
+            {
+                Phase = entry.Phase, Executable = entry.Executable,
+                Arguments = JsonSerializer.Serialize(entry.Arguments ?? []), TimeoutSeconds = entry.TimeoutSeconds
+            });
+        environment.Clear();
+        foreach (var entry in project.EnvironmentVariables ?? [])
+            environment.Add(new EnvironmentRow { Name = entry.Name, Value = entry.Value });
+        registry.Clear();
+        foreach (var entry in project.Registry ?? [])
+            registry.Add(new RegistryRow { Key = entry.Key, Name = entry.Name, Value = entry.Value });
+        shortcuts.Clear();
+        foreach (var entry in project.Shortcuts ?? [])
+            shortcuts.Add(new ShortcutRow { Name = entry.Name, Location = entry.Location, Target = entry.Target });
+        InstallDirectoryTemplate.Text = project.InstallDirectory ?? "";
+        SetupScope.SelectedIndex = project.Scope == "machine" ? 1 : 0;
+        componentTranslations.Clear();
+        foreach (var entry in project.ComponentTranslations ?? [])
+            componentTranslations.Add(new ComponentTranslationRow
+            {
+                Component = entry.Component, Language = entry.Language, Name = entry.Name, Description = entry.Description
+            });
+        components.Clear();
+        foreach (var component in project.Components ?? [])
+            components.Add(new ComponentRow { Id = component.Id, Name = component.Name, Default = component.Default });
+        licenses.Clear();
+        foreach (var license in project.Licenses ?? [])
+            licenses.Add(new LicenseRow { Language = license.Language, Text = license.Text });
+        branding.Clear();
+        InstallerIcon.Text = project.Icon ?? "";
+        foreach (var entry in project.Branding ?? [])
+            branding.Add(new BrandingRow { Language = entry.Language, Title = entry.Title, Description = entry.Description });
+        ProductId.Text = project.Product.Id;
+        ProductName.Text = project.Product.Name;
+        ProductVersion.Text = project.Product.Version;
+        Publisher.Text = project.Product.Publisher;
+        PortableZip.IsChecked = project.PortableZip;
+        Runtimes.Text = string.Join('\n', (project.RuntimeRequirements ?? []).Select(requirement =>
+            $"{requirement.Framework}, {requirement.MinimumVersion}, {requirement.Architecture}"));
+        sources.Clear();
+        foreach (var source in project.Sources)
+            sources.Add(new SourceRow
+            {
+                Directory = source.Directory,
+                Destination = source.Destination,
+                Component = source.Component ?? "",
+                Include = string.Join('\n', source.Include ?? []),
+                Exclude = string.Join('\n', source.Exclude ?? [])
+            });
+        RawJson.Text = Serialize(project);
+    }
+
+    private Project ReadForm()
+    {
+        Sources.CommitEdit(DataGridEditingUnit.Cell, true);
+        Sources.CommitEdit(DataGridEditingUnit.Row, true);
+        Licenses.CommitEdit(DataGridEditingUnit.Cell, true);
+        Licenses.CommitEdit(DataGridEditingUnit.Row, true);
+        Branding.CommitEdit(DataGridEditingUnit.Cell, true);
+        Branding.CommitEdit(DataGridEditingUnit.Row, true);
+        Components.CommitEdit(DataGridEditingUnit.Cell, true);
+        Components.CommitEdit(DataGridEditingUnit.Row, true);
+        Shortcuts.CommitEdit(DataGridEditingUnit.Cell, true);
+        Shortcuts.CommitEdit(DataGridEditingUnit.Row, true);
+        RegistryEntries.CommitEdit(DataGridEditingUnit.Cell, true);
+        RegistryEntries.CommitEdit(DataGridEditingUnit.Row, true);
+        EnvironmentEntries.CommitEdit(DataGridEditingUnit.Cell, true);
+        EnvironmentEntries.CommitEdit(DataGridEditingUnit.Row, true);
+        InstallActions.CommitEdit(DataGridEditingUnit.Cell, true);
+        InstallActions.CommitEdit(DataGridEditingUnit.Row, true);
+        ServiceEntries.CommitEdit(DataGridEditingUnit.Cell, true);
+        ServiceEntries.CommitEdit(DataGridEditingUnit.Row, true);
+        ComponentTranslations.CommitEdit(DataGridEditingUnit.Cell, true);
+        ComponentTranslations.CommitEdit(DataGridEditingUnit.Row, true);
+        return new Project(1, new(ProductId.Text, ProductName.Text, ProductVersion.Text, Publisher.Text),
+            sources.Select(row => new Source(row.Directory, row.Destination, ParseGlobs(row.Include), ParseGlobs(row.Exclude),
+                string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
+            PortableZip.IsChecked == true, ReadRuntimes(), licenses.Count == 0 ? null
+                : licenses.Select(row => new LicenseText(row.Language.Trim(), row.Text)).ToArray(),
+            branding.Count == 0 ? null
+                : branding.Select(row => new InstallerBranding(row.Language.Trim(), row.Title, row.Description)).ToArray(),
+            string.IsNullOrWhiteSpace(InstallerIcon.Text) ? null : InstallerIcon.Text.Trim(),
+            components.Count == 0 ? null : components.Select(row => new InstallComponent(row.Id.Trim(), row.Name, row.Default)).ToArray(),
+            componentTranslations.Count == 0 ? null : componentTranslations.Select(row =>
+                new ComponentText(row.Component.Trim(), row.Language.Trim(), row.Name, row.Description)).ToArray(),
+            string.IsNullOrWhiteSpace(InstallDirectoryTemplate.Text) ? null : InstallDirectoryTemplate.Text.Trim(),
+            shortcuts.Count == 0 ? null : shortcuts.Select(row => new Shortcut(row.Name.Trim(), row.Location.Trim(), row.Target.Trim())).ToArray(),
+            registry.Count == 0 ? null : registry.Select(row => new RegistryString(row.Key.Trim(), row.Name, row.Value)).ToArray(),
+            environment.Count == 0 ? null : environment.Select(row => new UserEnvironmentVariable(row.Name.Trim(), row.Value)).ToArray(),
+            actions.Count == 0 ? null : actions.Select(row => new InstallAction(row.Phase.Trim(), row.Executable.Trim(),
+                JsonSerializer.Deserialize<string[]>(row.Arguments), row.TimeoutSeconds)).ToArray(),
+            SetupScope.SelectedIndex == 1 ? "machine" : null,
+            services.Count == 0 ? null : services.Select(row => new InstallService(row.Name.Trim(), row.DisplayName, row.Executable.Trim())).ToArray());
+    }
+
+    private RuntimeRequirement[]? ReadRuntimes()
+    {
+        string[] lines = Runtimes.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0)
+            return null;
+        return lines.Select(line => line.Split(',', StringSplitOptions.TrimEntries) switch
+        {
+            [var framework, var version, var architecture] => new RuntimeRequirement(framework, version, architecture),
+            _ => throw new InvalidDataException("Each runtime requirement needs a framework, version and architecture.")
+        }).ToArray();
+    }
+
+    private static string[]? ParseGlobs(string text)
+    {
+        var values = text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return values.Length == 0 ? null : values;
+    }
+
+    private Project ReadCurrent(bool allowIncomplete = false)
+    {
+        if (!readingJson)
+            return ReadForm();
+        var project = JsonSerializer.Deserialize(RawJson.Text, PackJson.Default.Project)
+            ?? throw new InvalidDataException("The JSON must contain a project.");
+        if (allowIncomplete)
+        {
+            if (project.SchemaVersion != 1 || project.Product is null || project.Sources is null
+                || project.Sources.Any(source => source is null) || project.Components?.Any(component => component is null) == true
+                || project.ComponentTranslations?.Any(entry => entry is null) == true)
+                throw new InvalidDataException("The form requires schema version 1, a product and a source list.");
+            RuntimeRequirement.Validate(project.RuntimeRequirements);
+            LicenseText.Validate(project.Licenses);
+            InstallerBranding.Validate(project.Branding);
+            Shortcut.Validate(project.Shortcuts);
+            RegistryString.Validate(project.Registry);
+            UserEnvironmentVariable.Validate(project.EnvironmentVariables);
+            InstallAction.Validate(project.Actions);
+            InstallService.Validate(project.Services, project.Product.Id, project.Scope);
+        }
+        else
+            project.Validate();
+        return project;
+    }
+
+    private static string Serialize(Project project) => JsonSerializer.Serialize(project, PackJson.Default.Project);
+
+    private void ChangePage(object sender, SelectionChangedEventArgs args)
+    {
+        if (!IsInitialized || args.Source != Pages)
+            return;
+        bool showJson = Pages.SelectedIndex == 2;
+        if (showJson == readingJson)
+            return;
+        if (!showJson)
+        {
+            try
+            {
+                LoadForm(ReadCurrent(allowIncomplete: true));
+                readingJson = false;
+            }
+            catch (Exception error)
+            {
+                Log.Text = error.Message;
+                Pages.SelectedIndex = 2;
+            }
+        }
+        else
+        {
+            try
+            {
+                RawJson.Text = Serialize(ReadForm());
+                readingJson = true;
+            }
+            catch (Exception error) when (error is InvalidDataException or JsonException)
+            {
+                Log.Text = error.Message;
+                Pages.SelectedIndex = 0;
+            }
+        }
+    }
+
+    private void NewProject(object sender, RoutedEventArgs args)
+    {
+        if (ConfirmReplace())
+            Reset();
+    }
+
+    private bool ConfirmReplace() => MessageBox.Show(this, "Replace the current editor contents?",
+        "RelaxPack Studio", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+
+    private void OpenProject(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        var file = new OpenFileDialog { Filter = "RelaxPack JSON|*.json" };
+        if (file.ShowDialog(this) != true || !ConfirmReplace())
+            return;
+        LoadProjectFile(file.FileName);
+    });
+
+    private void LoadProjectFile(string path)
+    {
+        var project = PackageCompiler.Load(path);
+        SetProjectPath(path);
+        LoadForm(project);
+        Remember(path);
+    }
+
+    private void OpenRecentMenu(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        var menu = new ContextMenu { PlacementTarget = (Button)sender, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (string path in recent?.Read() ?? [])
+        {
+            var item = new MenuItem { Header = new TextBlock { Text = Path.GetFileName(path) }, ToolTip = path };
+            System.Windows.Automation.AutomationProperties.SetName(item, path);
+            item.Click += (_, _) => Attempt(() =>
+            {
+                if (ConfirmReplace())
+                    LoadProjectFile(path);
+            });
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0)
+            menu.Items.Add(new MenuItem { Header = "No recent projects", IsEnabled = false });
+        menu.IsOpen = true;
+    });
+
+    private void Remember(string path)
+    {
+        try { recent?.Record(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log.Text += $"{Environment.NewLine}Could not save the recent-project list: {error.Message}";
+        }
+    }
+
+    private void SaveProject(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        var project = ReadCurrent();
+        project.Validate();
+        var file = new SaveFileDialog { Filter = "RelaxPack JSON|*.json", FileName = Path.GetFileName(projectPath),
+            InitialDirectory = Path.GetDirectoryName(projectPath) };
+        if (file.ShowDialog(this) != true)
+            return;
+        var rebased = project.Sources.Select(source =>
+        {
+            string original = Path.GetFullPath(source.Directory, Path.GetDirectoryName(projectPath)!);
+            return source with { Directory = Path.GetRelativePath(Path.GetDirectoryName(file.FileName)!, original) };
+        }).ToArray();
+        string? icon = project.Icon is null ? null : Path.GetRelativePath(Path.GetDirectoryName(file.FileName)!,
+            Path.GetFullPath(project.Icon, Path.GetDirectoryName(projectPath)!));
+        project = project with { Sources = rebased, Icon = icon };
+        project.Validate();
+        File.WriteAllText(file.FileName, Serialize(project));
+        SetProjectPath(file.FileName);
+        LoadForm(project);
+        Log.Text = $"Saved {file.FileName}";
+        Remember(file.FileName);
+    });
+
+    private void SetProjectPath(string path)
+    {
+        projectPath = path;
+        ProjectLocation.Text = path;
+    }
+
+    private string? PickFolder(string title)
+    {
+        var folder = new OpenFolderDialog { Title = title };
+        return folder.ShowDialog(this) == true ? folder.FolderName : null;
+    }
+
+    private void ImportFolder(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        string? folder = PickFolder("Select a published directory");
+        if (folder is null || !ConfirmReplace())
+            return;
+        string name = Path.GetFileName(folder);
+        string id = Paths.IsProductId(name) ? name : "Example.Product";
+        projectPath = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
+        ProjectLocation.Text = "Unsaved project";
+        LoadForm(new Project(1, new(id, name, "1.0", "My Company"), [new Source(name)]));
+    });
+
+    private async void ImportDotNet(object sender, RoutedEventArgs args)
+    {
+        var file = new OpenFileDialog { Filter = "C# project|*.csproj" };
+        if (file.ShowDialog(this) != true || !ConfirmReplace()
+            || MessageBox.Show(this, "Inspect this trusted project with MSBuild?", "RelaxPack Studio",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+        string? folder = PickFolder("Select the matching dotnet publish output");
+        if (folder is null)
+            return;
+        try
+        {
+            var info = (await DotNetProject.InspectAsync(file.FileName)).Single();
+            string path = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
+            var project = DotNetProject.FromPublish(info, path, folder);
+            projectPath = path;
+            ProjectLocation.Text = "Unsaved project";
+            LoadForm(project);
+            Log.Text = $"Imported {info.AssemblyName} ({info.TargetFramework})";
+        }
+        catch (Exception error) { Log.Text = error.Message; }
+    }
+
+    private void AddSource(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        string? folder = PickFolder("Select a source directory");
+        if (folder is not null)
+        {
+            string relative = Path.GetRelativePath(Path.GetDirectoryName(projectPath)!, folder);
+            if (Path.IsPathRooted(relative))
+                throw new IOException("Choose a source on the project drive.");
+            sources.Add(new SourceRow { Directory = relative });
+        }
+    });
+
+    private void RemoveSource(object sender, RoutedEventArgs args)
+    {
+        if (Sources.SelectedItem is SourceRow source)
+            sources.Remove(source);
+    }
+
+    private void BrowseEngine(object sender, RoutedEventArgs args)
+    {
+        var file = new OpenFileDialog { Filter = "Published Bootstrapper|*.exe" };
+        if (file.ShowDialog(this) == true)
+            Engine.Text = file.FileName;
+    }
+
+    private void PreviewPlan(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        var plan = DeploymentPlan.Create(ReadCurrent(), projectPath);
+        Log.Text = $"Fresh install: {plan.DirectoryTemplate}{Environment.NewLine}{plan.Files.Length} files{Environment.NewLine}"
+            + string.Join(Environment.NewLine, plan.Files.Take(100).Select(file => $"{file.Destination}  ←  {file.Source}"));
+    });
+
+    private async void Build(object sender, RoutedEventArgs args)
+    {
+        BuildButton.IsEnabled = false;
+        PreviewButton.IsEnabled = false;
+        previewSetupPath = null;
+        try
+        {
+            var project = ReadCurrent();
+            if (string.IsNullOrWhiteSpace(Engine.Text) || string.IsNullOrWhiteSpace(Output.Text))
+                throw new InvalidDataException("Select an engine and enter a new output directory.");
+            string path = projectPath;
+            string engine = Engine.Text;
+            string output = Output.Text;
+            string signTool = SignTool.Text.Trim();
+            string certificate = Certificate.Text.Trim();
+            string timestamp = Timestamp.Text.Trim();
+            if ((signTool.Length == 0 && (certificate.Length != 0 || timestamp.Length != 0))
+                || (signTool.Length != 0 && certificate.Length == 0))
+                throw new InvalidDataException("Signing requires both a trusted SignTool path and a certificate thumbprint.");
+            var signing = signTool.Length == 0 ? null
+                : new AuthenticodeOptions(signTool, certificate, timestamp.Length == 0 ? null : timestamp);
+            Log.Text = "Building…";
+            var files = await Task.Run(() => PackageCompiler.Compile(project, path, engine, output, signing));
+            previewSetupPath = files.Single(file => file.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase));
+            PreviewButton.IsEnabled = true;
+            Log.Text = string.Join(Environment.NewLine, files);
+        }
+        catch (Exception error) { Log.Text = error.Message; }
+        finally { BuildButton.IsEnabled = true; }
+    }
+
+    private void PreviewSetup(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        string setup = previewSetupPath ?? throw new InvalidOperationException("Build a package before previewing it.");
+        if (!File.Exists(setup))
+            throw new FileNotFoundException("The built setup was moved or deleted.", setup);
+        var start = new ProcessStartInfo(setup) { UseShellExecute = false };
+        start.ArgumentList.Add("--preview");
+        using var process = Process.Start(start);
+    });
+
+    private void OpenOutput(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        if (!Directory.Exists(Output.Text))
+            throw new IOException("Build the package or enter an existing output directory.");
+        Process.Start(new ProcessStartInfo(Path.GetFullPath(Output.Text)) { UseShellExecute = true });
+    });
+
+    private void Attempt(Action action)
+    {
+        try { action(); }
+        catch (Exception error) { Log.Text = error.Message; }
+    }
+
+    public sealed class ServiceRow
+    {
+        public string Name { get; set; } = "";
+        public string DisplayName { get; set; } = "";
+        public string Executable { get; set; } = "";
+    }
+
+    public sealed class ActionRow
+    {
+        public string Phase { get; set; } = "preInstall";
+        public string Executable { get; set; } = "";
+        public string Arguments { get; set; } = "[]";
+        public int TimeoutSeconds { get; set; } = 60;
+    }
+
+    public sealed class EnvironmentRow
+    {
+        public string Name { get; set; } = "";
+        public string Value { get; set; } = "";
+    }
+
+    public sealed class RegistryRow
+    {
+        public string Key { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Value { get; set; } = "";
+    }
+
+    public sealed class ShortcutRow
+    {
+        public string Name { get; set; } = "";
+        public string Location { get; set; } = "startMenu";
+        public string Target { get; set; } = "";
+    }
+
+    public sealed class ComponentTranslationRow
+    {
+        public string Component { get; set; } = "";
+        public string Language { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Description { get; set; } = "";
+    }
+
+    public sealed class ComponentRow
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public bool Default { get; set; }
+    }
+
+    public sealed class BrandingRow
+    {
+        public string Language { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string Description { get; set; } = "";
+    }
+
+    public sealed class LicenseRow
+    {
+        public string Language { get; set; } = "";
+        public string Text { get; set; } = "";
+    }
+
+    public sealed class SourceRow
+    {
+        public string Directory { get; set; } = "";
+        public string Destination { get; set; } = "";
+        public string Component { get; set; } = "";
+        public string Include { get; set; } = "";
+        public string Exclude { get; set; } = "";
+    }
+}

@@ -1,0 +1,517 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Text.Json;
+using RelaxPack.Compiler;
+using RelaxPack.Core;
+using RelaxPack.DotNet;
+using RelaxPack.Windows;
+
+if (args.Length is not (2 or 4))
+{
+    Console.Error.WriteLine("Usage: RelaxPack.Tests ENGINE.EXE WORK_DIRECTORY [SIGNTOOL.EXE CERTIFICATE_THUMBPRINT]");
+    return 2;
+}
+
+string engine = Path.GetFullPath(args[0]);
+string work = Path.Combine(Path.GetFullPath(args[1]), "acceptance-" + Guid.NewGuid().ToString("N"));
+string source = Path.Combine(work, "files");
+string root = Path.Combine(work, "installed");
+string file = Path.Combine(root, "nested", "app.txt");
+string projectPath = Path.Combine(work, "project.json");
+Directory.CreateDirectory(Path.Combine(source, "nested"));
+string shortcut = Path.Combine(work, "Windows Shell test.lnk");
+string futureTarget = Path.Combine(work, "future install", "app.exe");
+ShellLink.WriteNew(shortcut, futureTarget);
+byte[] firstShortcut = File.ReadAllBytes(shortcut);
+Require(firstShortcut.Length > 76 && BitConverter.ToInt32(firstShortcut) == 76, "Windows did not write a Shell Link header");
+Expect<IOException>(() => ShellLink.WriteNew(shortcut, engine));
+Require(File.ReadAllBytes(shortcut).SequenceEqual(firstShortcut), "Creating a shortcut overwrote an existing file");
+File.WriteAllText(Path.Combine(source, "nested", "app.txt"), "version 1");
+File.WriteAllText(Path.Combine(source, "nested", "skip.tmp"), "ignored");
+File.WriteAllText(Path.Combine(source, "keep.txt"), "v1-only");
+
+var project = new Project(1, new Product("Example.Acceptance", "Acceptance", "1.0", "Example"),
+    [new Source("files", Exclude: ["**/*.tmp"])], PortableZip: true);
+foreach (string path in new[] { "../x", "aux.txt", "name:stream", "c:/foo", "a/..", @"a\b", "a." })
+    Expect<InvalidDataException>(() => Paths.ValidateRelative(path));
+Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files"), new("files")] }, projectPath));
+Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files", ".relaxpack.json")] }, projectPath));
+File.WriteAllText(projectPath, "{\"schemaVersion\":1,\"unexpected\":true}");
+Expect<JsonException>(() => PackageCompiler.Load(projectPath));
+
+var first = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "v1"));
+string receiptRoot = Path.Combine(work, "receipt-install");
+string receiptSetup = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "receipt-package"))[0];
+RunProcess(receiptSetup, 0, ["--silent", "--directory", receiptRoot]);
+File.Delete(receiptSetup);
+if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
+{
+    string[] ReceiptArguments(string id) => ["--silent", "--uninstall-receipt", "--product-id", id, "--directory", receiptRoot];
+    RunProcess(engine, 4, ReceiptArguments("Example.Different"));
+    string unknown = Path.Combine(receiptRoot, "user-data.txt");
+    File.WriteAllText(unknown, "preserve");
+    RunProcess(engine, 4, ReceiptArguments(project.Product.Id));
+    Require(File.ReadAllText(unknown) == "preserve", "Receipt uninstall changed unowned data");
+    File.Delete(unknown);
+    RunProcess(engine, 0, ReceiptArguments(project.Product.Id));
+    Require(!Directory.Exists(receiptRoot), "Standalone engine failed to uninstall after deleting Setup");
+    RunProcess(first[0], 0, ["--silent", "--directory", receiptRoot]);
+    Directory.Move(receiptRoot, receiptRoot + ".relaxpack-removal");
+    RunProcess(engine, 0, ReceiptArguments(project.Product.Id));
+    Require(!Directory.Exists(receiptRoot) && !Directory.Exists(receiptRoot + ".relaxpack-removal"),
+        "Standalone engine failed to finish uninstall after deleting Setup");
+    RunProcess(first[0], 0, ["--silent", "--directory", receiptRoot]);
+    string interruptedUpgrade = receiptRoot + ".relaxpack-backup";
+    Directory.Move(receiptRoot, interruptedUpgrade);
+    Directory.CreateDirectory(receiptRoot + ".relaxpack-removal");
+    RunProcess(engine, 4, ReceiptArguments(project.Product.Id));
+    Require(File.Exists(Path.Combine(interruptedUpgrade, "nested", "app.txt")),
+        "Conflicting transaction state changed the previous installation");
+    Directory.Delete(receiptRoot + ".relaxpack-removal");
+    RunProcess(engine, 0, ReceiptArguments(project.Product.Id));
+    Require(!Directory.Exists(receiptRoot) && !Directory.Exists(interruptedUpgrade),
+        "Standalone uninstall failed after an interrupted upgrade");
+}
+var inspected = PackageCompiler.Inspect(first[0]);
+Require(!inspected.HasCertificateTable && inspected.Manifest.Product == project.Product
+    && inspected.Manifest.Files.Length == 2, "Inspection did not return the package manifest");
+Require(File.ReadAllLines(first[^1])[0] == $"{inspected.Sha256} *{Path.GetFileName(first[0])}",
+    "Inspection reported the wrong package checksum");
+using (var input = File.OpenRead(first[0]))
+using (var archive = Bundle.Open(input))
+using (var cancel = new CancellationTokenSource())
+{
+    var manifest = Bundle.ReadManifest(archive);
+    Expect<OperationCanceledException>(() => Installer.Apply(root, archive, manifest, "install", _ => { },
+        cancel.Token, reportProgress: (count, _) =>
+        {
+            Require(count == 1, "Progress continued after cancellation");
+            cancel.Cancel();
+        }));
+    Require(!Directory.Exists(root) && !Directory.EnumerateDirectories(work, "installed.relaxpack-stage-*").Any(),
+        "Cancellation exposed a partial install or left staging files");
+}
+string failedSigningOutput = Path.Combine(work, "failed-signing");
+Expect<IOException>(() => PackageCompiler.Compile(project, projectPath, engine, failedSigningOutput,
+    new AuthenticodeOptions(Path.Combine(work, "missing-signtool.exe"), new string('0', 40))));
+Require(!Directory.Exists(failedSigningOutput)
+    && !Directory.EnumerateDirectories(work, "failed-signing.tmp-*").Any(), "A signing failure published artifacts");
+var repeated = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "v1-repeat"));
+Require(File.ReadAllBytes(first[0]).SequenceEqual(File.ReadAllBytes(repeated[0])), "Identical inputs produced different setup bytes");
+using (var portable = ZipFile.OpenRead(first[1]))
+    Require(portable.Entries.Select(entry => entry.FullName).SequenceEqual(new[] { "keep.txt", "nested/app.txt" }), "Unexpected portable files");
+
+Run(first[0], 0);
+Require(File.ReadAllText(file) == "version 1", "Install did not write the expected payload");
+File.Delete(file);
+Run(first[0], 0, "--repair");
+Require(File.ReadAllText(file) == "version 1", "Repair did not restore the missing file");
+File.WriteAllText(Path.Combine(source, "nested", "app.txt"), "version 2");
+File.Delete(Path.Combine(source, "keep.txt"));
+var second = PackageCompiler.Compile(project with { Product = project.Product with { Version = "2.0" } },
+    projectPath, engine, Path.Combine(work, "v2"));
+
+using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    Run(second[0], 4);
+Require(File.ReadAllText(file) == "version 1", "Failed upgrade changed the old installation");
+File.WriteAllText(Path.Combine(root, "local-data.txt"), "keep");
+Run(second[0], 4);
+Require(File.ReadAllText(Path.Combine(root, "local-data.txt")) == "keep", "Upgrade removed local data");
+File.Delete(Path.Combine(root, "local-data.txt"));
+
+string backup = root + ".relaxpack-backup";
+File.Delete(file);
+Directory.Move(root, backup);
+Run(first[0], 0, "--repair");
+Require(File.ReadAllText(file) == "version 1" && !Directory.Exists(backup), "Interrupted repair did not recover");
+Directory.Move(root, backup);
+Directory.CreateDirectory(root);
+Run(second[0], 4);
+Require(Directory.Exists(root) && Directory.Exists(backup), "Recovery erased an unowned empty install root");
+Directory.Delete(root);
+Run(second[0], 0);
+Require(File.ReadAllText(file) == "version 2" && !File.Exists(Path.Combine(root, "keep.txt"))
+    && !Directory.Exists(backup), "Recovery or upgrade left incorrect files");
+Run(first[0], 4);
+Require(File.ReadAllText(file) == "version 2", "Downgrade changed files");
+File.WriteAllText(Path.Combine(root, "local-data.txt"), "keep");
+Run(second[0], 4, "--uninstall");
+Require(File.Exists(file) && File.Exists(Path.Combine(root, "local-data.txt")), "Refused uninstall changed files");
+File.Delete(Path.Combine(root, "local-data.txt"));
+Run(second[0], 0, "--uninstall");
+Require(!Directory.Exists(root), "Uninstall left an application directory");
+Run(second[0], 0);
+string removal = root + ".relaxpack-removal";
+Directory.Move(root, removal);
+File.Delete(Path.Combine(removal, "nested", "app.txt"));
+Run(second[0], 0, "--uninstall");
+Require(!Directory.Exists(root) && !Directory.Exists(removal), "Interrupted uninstall was not completed");
+
+string corrupt = Path.Combine(work, "corrupt.exe");
+File.Copy(first[0], corrupt);
+using (var stream = File.OpenWrite(corrupt))
+{
+    stream.Seek(-75, SeekOrigin.End);
+    stream.WriteByte(0xFF);
+}
+Run(corrupt, 4);
+Expect<InvalidDataException>(() => PackageCompiler.Inspect(corrupt));
+string mismatched = Path.Combine(work, "mismatched-hash.exe");
+using (var payload = new MemoryStream())
+{
+    using (var zip = new ZipArchive(payload, ZipArchiveMode.Create, leaveOpen: true))
+    {
+        using (var entry = zip.CreateEntry("files/test.txt").Open())
+            entry.Write("a"u8);
+        using var receipt = zip.CreateEntry(Bundle.ManifestName).Open();
+        JsonSerializer.Serialize(receipt, new Manifest(1, project.Product, [new("test.txt", 1, new string('0', 64))]),
+            PackJson.Default.Manifest);
+    }
+    File.Copy(engine, mismatched);
+    using var setup = new FileStream(mismatched, FileMode.Append);
+    payload.Position = 0;
+    Bundle.Append(setup, payload);
+}
+Expect<InvalidDataException>(() => PackageCompiler.Inspect(mismatched));
+Require(!Directory.Exists(root), "Corrupt package modified the target");
+string published = Path.Combine(work, "published");
+Directory.CreateDirectory(published);
+File.Copy(engine, Path.Combine(published, "Example.Infer.exe"));
+string runtimeConfig = Path.Combine(published, "Example.Infer.runtimeconfig.json");
+var info = new ProjectInfo("", "Example.Infer", "Inference test", "1.0", "Example", "", "net11.0", "", "", "");
+File.WriteAllText(runtimeConfig, """
+    {"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
+    """);
+Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is
+    [{ Framework: "Microsoft.NETCore.App", MinimumVersion: "11.0.0" }], "Framework requirement was not inferred");
+File.WriteAllText(runtimeConfig, """
+    {"runtimeOptions":{"rollForward":"LatestMajor","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
+    """);
+Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is null,
+    "Import inferred a requirement despite a custom roll-forward policy");
+var unavailable = new RuntimeRequirement("Microsoft.NETCore.App", "999.0.0", "x64");
+var requiringRuntime = PackageCompiler.Compile(project with
+{
+    RuntimeRequirements = [unavailable]
+}, projectPath, engine, Path.Combine(work, "runtime-required"));
+Require(PackageCompiler.Inspect(requiringRuntime[0]).Manifest.RuntimeRequirements is [var requirement]
+    && requirement == unavailable, "Runtime requirement did not survive packaging");
+Run(requiringRuntime[0], 4);
+Require(!Directory.Exists(root), "A missing runtime modified the installation directory");
+Run(first[0], 0);
+Run(requiringRuntime[0], 0, "--uninstall");
+Require(!Directory.Exists(root), "A missing runtime prevented uninstall");
+LicenseText[] licenseTexts = [new("en-US", "Test-only terms."), new("ja-JP", "試験用の文面です。")];
+InstallerBranding[] branding = [new("en-US", "Example Setup", "English branding"), new("ja-JP", "テストセットアップ", "日本語の説明")];
+Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Licenses = [licenseTexts[1]] }, projectPath));
+Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Branding = [branding[1]] }, projectPath));
+var licensed = PackageCompiler.Compile(project with { Licenses = licenseTexts, Branding = branding }, projectPath, engine, Path.Combine(work, "licensed"));
+var licensedManifest = PackageCompiler.Inspect(licensed[0]).Manifest;
+Require(licensedManifest.Licenses!.SequenceEqual(licenseTexts), "License content was lost");
+Require(licensedManifest.Branding!.SequenceEqual(branding), "Installer branding was lost");
+Run(licensed[0], 5);
+Require(!Directory.Exists(root), "Setup changed files before explicit license acceptance");
+Run(licensed[0], 0, "--preview");
+Require(!Directory.Exists(root), "Setup preview changed the target");
+Run(licensed[0], 0, "--accept-license");
+Run(licensed[0], 5, "--repair");
+Run(licensed[0], 0, "--uninstall");
+Require(!Directory.Exists(root), "License gate prevented uninstall");
+Directory.CreateDirectory(Path.Combine(work, "extras"));
+File.WriteAllText(Path.Combine(work, "extras", "manual.txt"), "Manual");
+File.Copy(Path.Combine(Environment.SystemDirectory, "sort.exe"), Path.Combine(work, "extras", "mapped.exe"));
+var componentProject = project with
+{
+    InstallDirectory = "{localAppData}/Example Programs/{productId}",
+    Components = [new("manual", "Manual")],
+    ComponentTranslations = [new("manual", "ja-JP", "マニュアル", "オフラインで読める説明書")],
+    Sources = [.. project.Sources, new Source("extras", "extras", Component: "manual")]
+};
+var componentV1 = PackageCompiler.Compile(componentProject, projectPath, engine, Path.Combine(work, "component-v1"));
+var defaultPlan = DeploymentPlan.Create(componentProject, projectPath);
+var expandedPlan = DeploymentPlan.Create(componentProject, projectPath, ["MANUAL"]);
+Require(defaultPlan.SelectedComponents.Length == 0 && defaultPlan.Files.All(item => item.Component is null),
+    "Default deployment plan selected an optional component");
+Require(expandedPlan.SelectedComponents is ["manual"] && expandedPlan.Files.Any(item => item.Destination == "extras/manual.txt")
+    && expandedPlan.Operations.Any(item => item.Id == "remove-installation"), "Explicit deployment plan missed a component or operation");
+Expect<InvalidDataException>(() => DeploymentPlan.Create(componentProject, projectPath, ["unknown"]));
+Expect<InvalidDataException>(() => PackageCompiler.Plan(componentProject with
+    { InstallDirectory = "{localAppData}/../escape" }, projectPath));
+Expect<InvalidDataException>(() => PackageCompiler.Plan(componentProject with
+    { InstallDirectory = "{localAppData}/{unknown}/app" }, projectPath));
+var componentPackage = PackageCompiler.Inspect(componentV1[0]).Manifest;
+Require(componentPackage.InstallDirectory == componentProject.InstallDirectory
+    && InstallDirectory.RelativePath(componentPackage.InstallDirectory, componentPackage.Product.Id)
+        == "Example Programs/Example.Acceptance", "Default install directory did not survive packaging");
+var embeddedTranslations = PackageCompiler.Inspect(componentV1[0]).Manifest.ComponentTranslations;
+Require(embeddedTranslations is [{ Language: "ja-JP", Description: "オフラインで読める説明書" }],
+    "Component translation did not survive packaging");
+string manual = Path.Combine(root, "extras", "manual.txt");
+Run(componentV1[0], 4, "--components", "unknown");
+Require(!Directory.Exists(root), "An unknown component changed the target");
+Run(componentV1[0], 0);
+Require(!File.Exists(manual), "An optional component installed by default");
+Run(componentV1[0], 0, "--components", "manual");
+Require(File.Exists(manual), "Requested component was missing");
+using (var input = File.OpenRead(componentV1[0]))
+using (var archive = Bundle.Open(input))
+{
+    var componentManifest = Bundle.ReadManifest(archive);
+    Expect<OperationCanceledException>(() => Installer.Apply(root, archive, componentManifest, "install", _ => { },
+        chooseComponent: (component, selected) =>
+        {
+            Require(component.Id == "manual" && selected, "Interactive selection lost the recorded default");
+            throw new OperationCanceledException();
+        }));
+}
+Require(File.Exists(manual), "Cancelling component selection altered the existing installation");
+File.Delete(manual);
+Run(componentV1[0], 0, "--repair");
+Require(File.Exists(manual), "Repair lost the installed component selection");
+var componentV2 = PackageCompiler.Compile(componentProject with { Product = componentProject.Product with { Version = "2.0" } },
+    projectPath, engine, Path.Combine(work, "component-v2"));
+var mappedStart = new ProcessStartInfo(Path.Combine(root, "extras", "mapped.exe"))
+{
+    UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true
+};
+using (var mapped = Process.Start(mappedStart) ?? throw new IOException("Cannot start the mapped-file fixture."))
+{
+    try
+    {
+        mapped.StandardInput.WriteLine("fixture");
+        mapped.StandardInput.Flush();
+        Require(!mapped.HasExited, "Mapped-file fixture exited unexpectedly");
+        Run(componentV2[0], 4);
+        Run(componentV1[0], 4, "--uninstall");
+        string receipt = File.ReadAllText(Path.Combine(root, Paths.ReceiptName));
+        Require(JsonSerializer.Deserialize(receipt, PackJson.Default.Manifest)?.Product.Version == "1.0",
+            "A mapped process allowed setup to change the receipt");
+        Require(!Directory.Exists(root + ".relaxpack-backup") && !Directory.Exists(root + ".relaxpack-removal"),
+            "A mapped process allowed setup to begin committing");
+    }
+    finally
+    {
+        mapped.StandardInput.Close();
+        if (!mapped.WaitForExit(5000))
+            mapped.Kill();
+    }
+}
+Run(componentV2[0], 0);
+Require(File.Exists(manual), "Upgrade lost the installed component selection");
+Run(componentV2[0], 0, "--uninstall");
+Require(!Directory.Exists(root), "Component uninstall left files");
+string appSource = Directory.CreateDirectory(Path.Combine(work, "shortcut-app")).FullName;
+File.Copy(engine, Path.Combine(appSource, "app.exe"));
+var folders = new ShortcutFolders(Directory.CreateDirectory(Path.Combine(work, "Desktop")).FullName,
+    Directory.CreateDirectory(Path.Combine(work, "Programs")).FullName);
+var shortcutPackage = project with
+{
+    Sources = [new("shortcut-app")],
+    Shortcuts = [new("Example app", "desktop", "app.exe"), new("Example app", "startMenu", "app.exe")]
+};
+var shortcutsV1 = PackageCompiler.Compile(shortcutPackage, projectPath, engine, Path.Combine(work, "shortcuts-v1"));
+var shortcutsV2 = PackageCompiler.Compile(shortcutPackage with
+{
+    Product = shortcutPackage.Product with { Version = "2.0" },
+    Shortcuts = [new("Example app", "startMenu", "app.exe")]
+}, projectPath, engine, Path.Combine(work, "shortcuts-v2"));
+string desktopLink = Path.Combine(folders.Desktop, "Example app.lnk");
+string menuLink = Path.Combine(folders.StartMenu, "Example app.lnk");
+File.WriteAllText(desktopLink, "unowned");
+Expect<IOException>(() => ApplyShortcutTest(shortcutsV1[0], "install"));
+Require(!Directory.Exists(root) && File.ReadAllText(desktopLink) == "unowned" && !File.Exists(menuLink),
+    "Shortcut conflict affected existing files");
+File.Delete(desktopLink);
+ApplyShortcutTest(shortcutsV1[0], "install");
+Require(File.Exists(desktopLink) && File.Exists(menuLink), "Install did not create both shortcuts");
+File.Delete(menuLink);
+ApplyShortcutTest(shortcutsV1[0], "repair");
+Require(File.Exists(menuLink), "Repair did not recreate the missing shortcut");
+ApplyShortcutTest(shortcutsV2[0], "install");
+Require(!File.Exists(desktopLink) && File.Exists(menuLink), "Upgrade did not remove only the obsolete shortcut");
+Directory.Move(root, root + ".relaxpack-removal");
+ApplyShortcutTest(shortcutsV2[0], "uninstall");
+Require(!File.Exists(menuLink) && !Directory.Exists(root + ".relaxpack-removal"), "Resumed uninstall left shortcut state");
+
+const string registryKey = "Software/RelaxPack/Acceptance";
+var userRegistry = new AcceptanceRegistry();
+var registryProject = project with
+{
+    Registry = [new(registryKey, "", "{installDir}")],
+    EnvironmentVariables = [new("EXAMPLE_HOME", "{installDir}")]
+};
+var registryV1 = PackageCompiler.Compile(registryProject, projectPath, engine, Path.Combine(work, "registry-v1"));
+var registryV2 = PackageCompiler.Compile(registryProject with
+{
+    Product = registryProject.Product with { Version = "2.0" },
+    Registry = [new(registryKey, "", "{installDir}/v2")]
+}, projectPath, engine, Path.Combine(work, "registry-v2"));
+userRegistry.Write(registryKey, "", root);
+Expect<IOException>(() => ApplyRegistryTest(registryV1[0], "install"));
+Require(!Directory.Exists(root), "Setup claimed an identical but unowned registry value");
+userRegistry.Delete(registryKey, "");
+userRegistry.Write(registryKey, "unrelated", "keep");
+ApplyRegistryTest(registryV1[0], "install");
+Require(Equals(userRegistry.Read(registryKey, ""), root), "Setup did not expand the registry value");
+Require(Equals(userRegistry.Read("Environment", "EXAMPLE_HOME"), root) && userRegistry.EnvironmentNotifications == 1,
+    "Setup did not publish the user environment");
+userRegistry.FailWrite = true;
+Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "install"));
+Require(Directory.Exists(root + ".relaxpack-backup"), "A failed registry update dropped the recovery receipt");
+ApplyRegistryTest(registryV2[0], "install");
+Require(Equals(userRegistry.Read(registryKey, ""), root + "/v2"), "Retry did not recover the registry update");
+userRegistry.Write("Environment", "EXAMPLE_HOME", "changed-by-user");
+Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "uninstall"));
+Require(Directory.Exists(root) && Equals(userRegistry.Read("Environment", "EXAMPLE_HOME"), "changed-by-user"),
+    "Uninstall changed a user-modified environment variable");
+userRegistry.Write("Environment", "EXAMPLE_HOME", root);
+ApplyRegistryTest(registryV2[0], "uninstall");
+Require(userRegistry.Read(registryKey, "") is null && Equals(userRegistry.Read(registryKey, "unrelated"), "keep"),
+    "Uninstall did not limit registry cleanup to the owned value");
+Require(userRegistry.Read("Environment", "EXAMPLE_HOME") is null && userRegistry.EnvironmentNotifications > 1,
+    "Uninstall did not clean up or notify the user environment");
+var actionsProject = project with
+{
+    Sources = [new("shortcut-app")],
+    Actions = new[] { "preInstall", "postInstall", "preUninstall", "postUninstall" }
+        .Select(phase => new InstallAction(phase, "app.exe", ["--version"])).ToArray()
+};
+var actionPackage = PackageCompiler.Compile(actionsProject, projectPath, engine, Path.Combine(work, "actions"));
+Run(actionPackage[0], 5);
+Require(!Directory.Exists(root), "Setup ran without action authorization");
+string installLog = Path.Combine(work, "actions-install.log");
+string uninstallLog = Path.Combine(work, "actions-uninstall.log");
+Run(actionPackage[0], 0, "--allow-actions", "--log", installLog);
+Require(File.ReadAllText(installLog).Contains("Running preInstall") && File.ReadAllText(installLog).Contains("Running postInstall"),
+    "Setup did not run both install actions");
+Run(actionPackage[0], 0, "--uninstall", "--allow-actions", "--log", uninstallLog);
+Require(!Directory.Exists(root) && File.ReadAllText(uninstallLog).Contains("Running preUninstall")
+    && File.ReadAllText(uninstallLog).Contains("Running postUninstall"), "Setup did not run both uninstall actions");
+var failurePackage = PackageCompiler.Compile(actionsProject with { Actions = [new("preInstall", "app.exe", ["--bad-option"])] },
+    projectPath, engine, Path.Combine(work, "failed-action"));
+Run(failurePackage[0], 4, "--allow-actions");
+Require(!Directory.Exists(root), "A failed preInstall action committed the application directory");
+var machineProject = project with { Scope = "machine" };
+Expect<InvalidDataException>(() => PackageCompiler.Plan(machineProject with
+    { Shortcuts = [new("Invalid machine shortcut", "desktop", "nested/app.exe")] }, projectPath));
+var machinePackage = PackageCompiler.Compile(machineProject, projectPath, engine, Path.Combine(work, "machine"));
+Require(PackageCompiler.Inspect(machinePackage[0]).Manifest.Scope == "machine"
+    && DeploymentPlan.Create(machineProject, projectPath).DirectoryTemplate == InstallDirectory.MachineDefault,
+    "Machine scope did not survive packaging or planning");
+Run(machinePackage[0], 4);
+Require(!Directory.Exists(root), "Machine setup accepted an arbitrary directory override");
+if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
+{
+    RunProcess(machinePackage[0], 0, ["--silent", "--preview"]);
+    RunProcess(machinePackage[0], 4, ["--silent"]);
+}
+var serviceFixture = new InstallService("Example.Acceptance.Worker", "Acceptance Worker", "app.exe");
+var withService = project with { Scope = "machine", Sources = [new("shortcut-app")], Services = [serviceFixture] };
+Expect<InvalidDataException>(() => PackageCompiler.Plan(withService with { Scope = "user" }, projectPath));
+var servicePackage = PackageCompiler.Compile(withService, projectPath, engine, Path.Combine(work, "service"));
+Require(PackageCompiler.Inspect(servicePackage[0]).Manifest.Services is [var declared] && declared == serviceFixture,
+    "Service declaration did not survive package compilation");
+var scm = new AcceptanceServices();
+var serviceDeployment = new ServiceDeployment(scm, root, project.Product.Id);
+serviceDeployment.Update(null, [serviceFixture], verifyOnly: true);
+Require(scm.State is null, "Service preflight changed SCM state");
+serviceDeployment.Update(null, [serviceFixture]);
+Require(scm.State?.Registration.BinaryCommand == $"\"{Path.Combine(root, "app.exe")}\"",
+    "Service command must quote the installed executable path");
+Expect<IOException>(() => serviceDeployment.Update(null, [serviceFixture], verifyOnly: true));
+scm.State = scm.State! with { Stopped = false };
+Expect<IOException>(() => serviceDeployment.Update([serviceFixture], null, verifyOnly: true));
+scm.State = scm.State! with { Stopped = true };
+var modifiedService = serviceFixture with { DisplayName = "Updated Worker" };
+serviceDeployment.Update([serviceFixture], [modifiedService]);
+serviceDeployment.Update([serviceFixture], [modifiedService]); // replay after SCM change and before cleanup
+Require(scm.State?.Registration.DisplayName == modifiedService.DisplayName, "Service recovery did not retain the update");
+serviceDeployment.Update([modifiedService], null);
+Require(scm.State is null, "Service uninstall did not remove the owned registration");
+
+void ApplyRegistryTest(string setup, string action)
+{
+    using var input = File.OpenRead(setup);
+    using var archive = Bundle.Open(input);
+    Installer.Apply(root, archive, Bundle.ReadManifest(archive), action, _ => { }, userRegistry: userRegistry);
+}
+
+void ApplyShortcutTest(string setup, string action)
+{
+    using var input = File.OpenRead(setup);
+    using var archive = Bundle.Open(input);
+    Installer.Apply(root, archive, Bundle.ReadManifest(archive), action, _ => { }, shortcutFolders: folders);
+}
+if (args.Length == 4)
+{
+    var signed = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "signed"),
+        new AuthenticodeOptions(args[2], args[3]));
+    using (var executable = File.OpenRead(signed[0]))
+    {
+        Require(Bundle.GetPayloadEnd(executable) < executable.Length, "Signed package has no certificate table");
+        executable.Position = 0;
+        string checksum = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(executable));
+        Require(File.ReadAllLines(signed[^1])[0] == $"{checksum} *{Path.GetFileName(signed[0])}",
+            "Checksum does not cover the signed executable");
+    }
+    Run(signed[0], 0);
+    Run(signed[0], 0, "--uninstall");
+}
+Console.WriteLine($"PASS: packaging, reproducibility, silent lifecycle, recovery, data protection and tampering. Artifacts: {work}");
+return 0;
+
+void Run(string setup, int expected, params string[] options)
+    => RunProcess(setup, expected, ["--silent", "--directory", root, .. options]);
+
+static void RunProcess(string setup, int expected, string[] options)
+{
+    var start = new ProcessStartInfo(setup) { UseShellExecute = false, RedirectStandardError = true };
+    foreach (var value in options)
+        start.ArgumentList.Add(value);
+    using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start Setup.exe.");
+    string error = process.StandardError.ReadToEnd();
+    process.WaitForExit();
+    Require(process.ExitCode == expected, $"Setup returned {process.ExitCode}; expected {expected}. {error}");
+}
+
+static void Expect<T>(Action action) where T : Exception
+{
+    try { action(); }
+    catch (T) { return; }
+    throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+}
+
+static void Require(bool result, string reason)
+{
+    if (!result)
+        throw new InvalidOperationException(reason);
+}
+
+sealed class AcceptanceRegistry : IUserRegistry
+{
+    private readonly Dictionary<(string, string), string> values = [];
+    public bool FailWrite { get; set; }
+    public int EnvironmentNotifications { get; private set; }
+    public void NotifyEnvironmentChanged() => EnvironmentNotifications++;
+    public object? Read(string key, string name) => values.GetValueOrDefault((key, name));
+    public void CheckWriteAccess(string key) { }
+    public void Write(string key, string name, string value)
+    {
+        if (FailWrite)
+        {
+            FailWrite = false;
+            throw new IOException("Test write failure.");
+        }
+        values[(key, name)] = value;
+    }
+    public void Delete(string key, string name) => values.Remove((key, name));
+}
+
+sealed class AcceptanceServices : IServiceRegistry
+{
+    public ServiceSnapshot? State { get; set; }
+    public ServiceSnapshot? Read(string name) => State;
+    public void CheckAccess(string name, bool exists, bool remove) { }
+    public void Save(string name, ServiceRegistration registration, bool exists) => State = new(registration, true, true);
+    public void Delete(string name) => State = null;
+}

@@ -1,0 +1,288 @@
+<Window x:Class="RelaxPack.Studio.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="RelaxPack Studio" Width="1050" Height="760" MinWidth="780" MinHeight="590"
+        Background="#F1F4FA" Foreground="#17243F" FontFamily="Segoe UI">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Background" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#AAB8D0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#2B5CB5"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="7"/>
+            <Setter Property="Margin" Value="0,2,0,10"/>
+        </Style>
+        <Style x:Key="GlobEditor" TargetType="TextBox">
+            <Setter Property="AcceptsReturn" Value="True"/>
+            <Setter Property="MinHeight" Value="45"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="20">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <TextBlock Text="RelaxPack Studio" FontSize="30" FontWeight="SemiBold"/>
+            <TextBlock x:Name="ProjectLocation" Text="Unsaved project" Margin="0,3,0,14"/>
+            <WrapPanel>
+                <Button Content="New" Click="NewProject"/>
+                <Button Content="Open…" Click="OpenProject"/>
+                <Button Content="Recent…" Click="OpenRecentMenu" AutomationProperties.Name="Recent projects"/>
+                <Button Content="Save…" Click="SaveProject"/>
+                <Button Content="Import folder…" Click="ImportFolder"/>
+                <Button Content="Import .NET project…" Click="ImportDotNet"/>
+            </WrapPanel>
+        </StackPanel>
+        <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="106" Margin="0,12,0,0"
+                 IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Build log"/>
+        <TabControl x:Name="Pages" SelectionChanged="ChangePage">
+            <TabItem Header="Product">
+                <ScrollViewer>
+                    <StackPanel Margin="18" MaxWidth="680" HorizontalAlignment="Stretch">
+                        <Label Content="Product ID" Target="{Binding ElementName=ProductId}"/>
+                        <TextBox x:Name="ProductId"/>
+                        <Label Content="Product name" Target="{Binding ElementName=ProductName}"/>
+                        <TextBox x:Name="ProductName"/>
+                        <Label Content="Version" Target="{Binding ElementName=ProductVersion}"/>
+                        <TextBox x:Name="ProductVersion"/>
+                        <Label Content="Publisher" Target="{Binding ElementName=Publisher}"/>
+                        <TextBox x:Name="Publisher"/>
+                        <CheckBox x:Name="PortableZip" Content="Also create a portable ZIP"/>
+                        <Label Margin="0,12,0,0" Content="Runtime requirements (framework, minimum version, architecture)" Target="{Binding ElementName=Runtimes}"/>
+                        <TextBox x:Name="Runtimes" AcceptsReturn="True" MinHeight="56"
+                                 ToolTip="One requirement per line, for example Microsoft.WindowsDesktop.App, 11.0.0, x64"/>
+                        <Label Content="Default installation directory" Target="{Binding ElementName=InstallDirectoryTemplate}"/>
+                        <TextBox x:Name="InstallDirectoryTemplate" ToolTip="Example: {localAppData}/Programs/{productId}"/>
+                        <Label Content="Installation scope" Target="{Binding ElementName=SetupScope}"/>
+                        <ComboBox x:Name="SetupScope" SelectedIndex="0">
+                            <ComboBoxItem Content="Current user"/>
+                            <ComboBoxItem Content="All users (administrator)"/>
+                        </ComboBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="Files">
+                <DockPanel Margin="18">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                        <Button Content="Add relative source…" Click="AddSource"/>
+                        <Button Content="Remove selected" Click="RemoveSource"/>
+                    </StackPanel>
+                    <DataGrid x:Name="Sources" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                              SelectionMode="Single" HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Source directory" Binding="{Binding Directory}" Width="2*"/>
+                            <DataGridTextColumn Header="Destination" Binding="{Binding Destination}" Width="*"/>
+                            <DataGridTextColumn Header="Component ID" Binding="{Binding Component}" Width="*"/>
+                            <DataGridTextColumn Header="Include (one glob per line)" Binding="{Binding Include}" Width="*"
+                                                EditingElementStyle="{StaticResource GlobEditor}"/>
+                            <DataGridTextColumn Header="Exclude (one glob per line)" Binding="{Binding Exclude}" Width="*"
+                                                EditingElementStyle="{StaticResource GlobEditor}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="JSON">
+                <TextBox x:Name="RawJson" Margin="12" FontFamily="Consolas" AcceptsReturn="True" AcceptsTab="True"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Project JSON"/>
+            </TabItem>
+            <TabItem Header="Build">
+                <ScrollViewer>
+                    <StackPanel Margin="18" MaxWidth="680">
+                        <Label Content="Published Bootstrapper EXE" Target="{Binding ElementName=Engine}"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseEngine" Margin="8,2,0,10"/>
+                            <TextBox x:Name="Engine"/>
+                        </DockPanel>
+                        <Label Content="New output directory" Target="{Binding ElementName=Output}"/>
+                        <TextBox x:Name="Output"/>
+                        <Expander Header="Authenticode signing" Margin="0,0,0,12">
+                            <StackPanel Margin="0,8,0,0">
+                                <Label Content="Trusted Windows SDK SignTool path" Target="{Binding ElementName=SignTool}"/>
+                                <TextBox x:Name="SignTool"/>
+                                <Label Content="Current-user signing certificate thumbprint" Target="{Binding ElementName=Certificate}"/>
+                                <TextBox x:Name="Certificate"/>
+                                <Label Content="Optional RFC 3161 timestamp URL" Target="{Binding ElementName=Timestamp}"/>
+                                <TextBox x:Name="Timestamp"/>
+                            </StackPanel>
+                        </Expander>
+                        <WrapPanel>
+                            <Button Content="Validate and preview file plan" Click="PreviewPlan"/>
+                            <Button x:Name="BuildButton" Content="Build setup" Click="Build"
+                                    Background="#2452A1" BorderBrush="#2452A1" Foreground="White"/>
+                            <Button Content="Open output" Click="OpenOutput"/>
+                            <Button x:Name="PreviewButton" Content="Preview built setup" Click="PreviewSetup" IsEnabled="False"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="Licenses">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
+                               Text="Add one row per language. Include en-US as the fallback."/>
+                    <DataGrid x:Name="Licenses" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="License translations">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Setter Property="MaxHeight" Value="120"/>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Language tag" Binding="{Binding Language}" Width="140"/>
+                            <DataGridTextColumn Header="License text" Binding="{Binding Text}" Width="*"
+                                                EditingElementStyle="{StaticResource GlobEditor}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Branding">
+                <DockPanel Margin="18">
+                    <StackPanel DockPanel.Dock="Top">
+                        <Label Content="Installer icon (project-relative .ico path)" Target="{Binding ElementName=InstallerIcon}"/>
+                        <TextBox x:Name="InstallerIcon"/>
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
+                               Text="Set the installer title and description for each language. Include en-US as the fallback."/>
+                    <DataGrid x:Name="Branding" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="Installer branding translations">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Language tag" Binding="{Binding Language}" Width="140"/>
+                            <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*"/>
+                            <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Components">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
+                               Text="Define optional components, then assign sources by component ID on the Files tab."/>
+                    <DataGrid x:Name="Components" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="Optional installation components">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="*"/>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*"/>
+                            <DataGridCheckBoxColumn Header="Selected by default" Binding="{Binding Default}" Width="140"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Translations">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
+                               Text="Set the name and description shown for each optional component and language."/>
+                    <DataGrid x:Name="ComponentTranslations" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="Optional component translations">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Component ID" Binding="{Binding Component}" Width="*"/>
+                            <DataGridTextColumn Header="Language tag" Binding="{Binding Language}" Width="*"/>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Shortcuts">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
+                               Text="Use desktop or startMenu. The target must be a packaged .exe path."/>
+                    <DataGrid x:Name="Shortcuts" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="Per-user shortcuts">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*"/>
+                            <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="*"/>
+                            <DataGridTextColumn Header="Target" Binding="{Binding Target}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Registry">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
+                               Text="Use a Software/ key in HKCU. Leave Name empty for the default value."/>
+                    <DataGrid x:Name="RegistryEntries" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="Per-user registry strings">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Key" Binding="{Binding Key}" Width="2*"/>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="String value" Binding="{Binding Value}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Environment">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
+                               Text="Configure string environment variables for the current Windows user."/>
+                    <DataGrid x:Name="EnvironmentEntries" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="Per-user environment variables">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Variable" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Actions">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" TextWrapping="Wrap"
+                               Text="Phase: preInstall, postInstall, preUninstall, or postUninstall. Use a packaged .exe and a JSON array of arguments."/>
+                    <DataGrid x:Name="InstallActions" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="Installation actions">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Phase" Binding="{Binding Phase}" Width="*"/>
+                            <DataGridTextColumn Header="Executable" Binding="{Binding Executable}" Width="2*"/>
+                            <DataGridTextColumn Header="Arguments" Binding="{Binding Arguments}" Width="2*"/>
+                            <DataGridTextColumn Header="Timeout (s)" Binding="{Binding TimeoutSeconds}" Width="100"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Services">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" TextWrapping="Wrap"
+                               Text="Machine scope. Use ProductId.ServiceName and a required packaged .exe. Services use manual start and LocalService."/>
+                    <DataGrid x:Name="ServiceEntries" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="Windows services">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="Display name" Binding="{Binding DisplayName}" Width="*"/>
+                            <DataGridTextColumn Header="Executable" Binding="{Binding Executable}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

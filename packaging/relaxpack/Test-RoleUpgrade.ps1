@@ -1,0 +1,99 @@
+#Requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $PreviousCandidates,
+    [Parameter(Mandatory)][string] $NextCandidates,
+    [Parameter(Mandatory)][string] $OutputDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
+$buildRoot = Join-Path $repository 'build'
+if (!$output.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-Path -LiteralPath $output)) { throw 'Use a fresh test directory under the repository build directory.' }
+for ($path = $output; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+    if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Test path contains a reparse point: $path"
+    }
+}
+$null = [IO.Directory]::CreateDirectory($output)
+
+function Get-Candidate([string] $directory, [string] $role) {
+    $directory = (Resolve-Path -LiteralPath $directory).Path
+    $candidates = @(Get-Content -LiteralPath (Join-Path $directory 'candidates.json') -Raw | ConvertFrom-Json)
+    $entry = @($candidates | Where-Object role -CEQ $role)
+    if ($entry.Count -ne 1) { throw "Expected one $role candidate in $directory." }
+    $file = [IO.Path]::GetFullPath($entry[0].setup, $directory)
+    if (!$file.StartsWith($directory + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetExtension($file) -ine '.exe' -or (Get-FileHash -LiteralPath $file).Hash -ine $entry[0].sha256) {
+        throw "Invalid installer path or checksum for $role in $directory."
+    }
+    return @{ File = $file; Revision = $entry[0].sourceRevision; Version = $entry[0].sourceVersion }
+}
+
+function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string[]] $extra = @()) {
+    $start = [Diagnostics.ProcessStartInfo]::new($file)
+    $start.UseShellExecute = $false
+    $start.RedirectStandardError = $true
+    foreach ($argument in @('--silent', '--directory', $target) + $extra) { $start.ArgumentList.Add($argument) }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stderr = $process.StandardError.ReadToEnd()
+        $process.WaitForExit()
+        $clock.Stop()
+        if ($process.ExitCode -ne $expected) {
+            throw "Expected exit $expected, got $($process.ExitCode) from $file. $stderr"
+        }
+    } finally { $process.Dispose() }
+    return [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
+}
+
+function Assert-InstalledRevision([string] $target, $candidate) {
+    $metadata = Get-Content -LiteralPath (Join-Path $target 'package.json') -Raw | ConvertFrom-Json
+    if ($metadata.revision -cne $candidate.Revision -or $metadata.version -cne $candidate.Version) {
+        throw "Unexpected installed role version in $target."
+    }
+}
+
+$results = foreach ($role in 'host', 'viewer') {
+    $before = Get-Candidate $PreviousCandidates $role
+    $after = Get-Candidate $NextCandidates $role
+    if ($before.Revision -ceq $after.Revision) { throw 'Choose candidates built from different source commits.' }
+    $target = Join-Path $output "$role-app"
+    $sentinel = Join-Path $output "$role-user-data.txt"
+    [IO.File]::WriteAllText($sentinel, 'Preserve through every operation.')
+    $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
+    $install = Invoke-Setup $before.File $target 0
+    Assert-InstalledRevision $target $before
+    $installedMetadata = Join-Path $target 'package.json'
+    $lock = [IO.File]::Open($installedMetadata, 'Open', 'ReadWrite', 'None')
+    try { $null = Invoke-Setup $after.File $target 4 } finally { $lock.Dispose() }
+    Assert-InstalledRevision $target $before
+    $upgrade = Invoke-Setup $after.File $target 0
+    Assert-InstalledRevision $target $after
+    $null = Invoke-Setup $before.File $target 4
+    Assert-InstalledRevision $target $after
+    Remove-Item -LiteralPath $installedMetadata
+    $repair = Invoke-Setup $after.File $target 0 @('--repair')
+    Assert-InstalledRevision $target $after
+    $uninstall = Invoke-Setup $after.File $target 0 @('--uninstall')
+    if ((Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash) {
+        throw "Uninstall left files or changed external user data for $role."
+    }
+    [pscustomobject]@{
+        role = $role
+        previous = $before.Revision
+        next = $after.Revision
+        installMs = $install
+        upgradeMs = $upgrade
+        repairMs = $repair
+        uninstallMs = $uninstall
+        rejectedLockedFile = $true
+        rejectedDowngrade = $true
+        preservedExternalData = $true
+    }
+}
+$results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'upgrade-results.json') -Encoding utf8
+$results

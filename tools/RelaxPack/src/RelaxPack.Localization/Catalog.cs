@@ -1,0 +1,78 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace RelaxPack.Localization;
+
+public sealed class Catalog
+{
+    public static IReadOnlyList<string> Languages { get; } = ["en-US", "zh-CN", "zh-TW", "ja-JP"];
+
+    private static readonly Dictionary<string, string[]> Messages = new(StringComparer.Ordinal)
+    {
+        ["install"] = ["Install", "安装", "安裝", "インストール"],
+        ["repair"] = ["Repair", "修复", "修復", "修復"],
+        ["uninstall"] = ["Uninstall", "卸载", "解除安裝", "アンインストール"],
+        ["confirm"] = ["Continue? [y/N]", "是否继续？[y/N]", "是否繼續？[y/N]", "続行しますか？[y/N]"],
+        ["confirmGui"] = ["Continue?", "是否继续？", "是否繼續？", "続行しますか？"],
+        ["previewTitle"] = ["Preview", "预览", "預覽", "プレビュー"],
+        ["previewComplete"] = ["Preview complete. No files were installed.", "预览已结束，未安装文件。", "預覽已結束，未安裝檔案。", "プレビューが完了しました。ファイルはインストールされていません。"],
+        ["confirmActions"] = ["Allow setup to run these packaged programs?", "允许安装器运行以下随包程序吗？", "允許安裝程式執行以下隨附程式嗎？", "以下の同梱プログラムの実行を許可しますか？"],
+        ["actionsSilent"] = ["Silent setup requires --allow-actions for this package.", "此包的静默部署需指定 --allow-actions。", "此套件的靜默部署需指定 --allow-actions。", "このパッケージのサイレント実行には --allow-actions が必要です。"],
+        ["machineConfirm"] = ["This package is installed for all users. Request administrator approval?", "此包面向所有用户安装。是否请求管理员授权？", "此套件供所有使用者使用。是否要求系統管理員授權？", "このパッケージはすべてのユーザー向けです。管理者の承認を要求しますか？"],
+        ["machineSilent"] = ["Run silent machine setup from an elevated process.", "请从已提权的进程运行整机静默安装。", "請從已提升權限的程序執行整機靜默安裝。", "サイレントの全ユーザーセットアップは、管理者権限のプロセスから実行してください。"],
+        ["selectDirectory"] = ["Installation directory", "安装目录", "安裝目錄", "インストール先"],
+        ["requireAbsoluteDirectory"] = ["Enter a full Windows directory path.", "请输入完整的 Windows 目录路径。", "請輸入完整的 Windows 目錄路徑。", "Windows フォルダーの完全なパスを入力してください。"],
+        ["continueButton"] = ["Continue", "继续", "繼續", "続行"],
+        ["cancelButton"] = ["Cancel", "取消", "取消", "キャンセル"],
+        ["selectComponent"] = ["Install this optional component?", "是否安装此可选组件？", "是否安裝此選用元件？", "この追加コンポーネントをインストールしますか？"],
+        ["acceptLicenseGui"] = ["Do you accept the license terms?", "是否接受许可条款？", "是否接受授權條款？", "ライセンス条項に同意しますか？"],
+        ["licenseAcceptButton"] = ["Accept", "接受", "接受", "同意する"],
+        ["licenseDeclineButton"] = ["Decline", "拒绝", "拒絕", "同意しない"],
+        ["acceptLicenseConsole"] = ["Accept the license terms? [y/N]", "接受许可条款？[y/N]", "接受授權條款？[y/N]", "ライセンス条項に同意しますか？[y/N]"],
+        ["acceptLicenseSilent"] = ["Silent setup requires --accept-license.", "静默安装需指定 --accept-license。", "靜默安裝需指定 --accept-license。", "サイレントセットアップには --accept-license が必要です。"],
+        ["operationInProgress"] = ["Preparing files…", "正在准备文件…", "正在準備檔案…", "ファイルを準備しています…"],
+        ["cancelInProgress"] = ["Cancelling and cleaning up…", "正在取消并清理…", "正在取消並清理…", "キャンセルして後処理しています…"],
+        ["cancel"] = ["Operation canceled.", "操作已取消。", "操作已取消。", "操作をキャンセルしました。"],
+        ["failed"] = ["Operation failed", "操作失败", "操作失敗", "操作に失敗しました"],
+        ["complete"] = ["Operation complete.", "操作已完成。", "操作已完成。", "操作が完了しました。"],
+        ["verified"] = ["Verified", "已校验", "已驗證", "検証済み"],
+        ["ready"] = ["Project and source mappings are valid.", "项目与文件映射有效。", "專案與檔案對應有效。", "プロジェクトとファイルの割り当ては有効です。"],
+        ["created"] = ["Project created.", "项目已创建。", "專案已建立。", "プロジェクトを作成しました。"],
+        ["built"] = ["Package built.", "安装包已生成。", "安裝套件已建立。", "パッケージを作成しました。"]
+    };
+    private readonly int index;
+    private readonly Dictionary<string, string>? external;
+
+    public Catalog(string? language = null, string? externalPath = null)
+    {
+        string name = language ?? CultureInfo.CurrentUICulture.Name;
+        index = Array.FindIndex(Languages.ToArray(), item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (index == -1)
+        {
+            string[] parts = name.Split('-');
+            index = parts[0].ToLowerInvariant() switch
+            {
+                "zh" when parts.Any(part => part is "Hant" or "HK" or "MO" or "TW") => 2,
+                "zh" => 1,
+                "ja" => 3,
+                _ => 0
+            };
+        }
+        if (externalPath is not null)
+        {
+            using var stream = File.OpenRead(externalPath);
+            if (stream.Length > 1024 * 1024)
+                throw new InvalidDataException("Language catalog exceeds 1 MiB.");
+            external = JsonSerializer.Deserialize(stream, CatalogJson.Default.DictionaryStringString);
+        }
+    }
+
+    public string DefaultLanguage => Languages[index];
+
+    public string this[string key] => external is not null && external.TryGetValue(key, out string? value)
+        && !string.IsNullOrWhiteSpace(value) ? value : Messages[key][index];
+}
+
+[JsonSerializable(typeof(Dictionary<string, string>))]
+internal partial class CatalogJson : JsonSerializerContext;

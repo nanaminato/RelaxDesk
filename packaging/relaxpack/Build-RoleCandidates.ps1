@@ -1,0 +1,122 @@
+#Requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $RoleDirectory,
+    [Parameter(Mandatory)][string] $Cli,
+    [Parameter(Mandatory)][string] $Engine,
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision
+)
+
+$ErrorActionPreference = 'Stop'
+$repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+if (!$SourceRevision) {
+    $SourceRevision = (& git -C $repository rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -or $SourceRevision -notmatch '^[0-9a-f]{40}$') { throw 'Cannot determine the source revision.' }
+}
+$RoleDirectory = (Resolve-Path -LiteralPath $RoleDirectory).Path
+$Cli = (Resolve-Path -LiteralPath $Cli).Path
+$Engine = (Resolve-Path -LiteralPath $Engine).Path
+$output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
+if (Test-Path -LiteralPath $output) { throw 'Use a new output directory.' }
+$buildRoot = [IO.Path]::Combine($repository, 'build')
+if (!$output.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Keep experimental output under the repository build directory.'
+}
+for ($path = $output; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+    if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Output path contains a reparse point: $path"
+    }
+}
+$null = [IO.Directory]::CreateDirectory($output)
+
+function Assert-RoleMember([string] $relative) {
+    foreach ($part in $relative.Split('/')) {
+        if ($part -match '^[ .]*$|[ .]$|[\\<>:"|?*\x00-\x1f]|^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])(?: *\.|$)') {
+            throw "Unsafe archive path: $relative"
+        }
+    }
+}
+
+$verified = foreach ($role in 'Host', 'Viewer') {
+    $name = "RelaxDesk-$role-win-x64"
+    $archive = Join-Path $RoleDirectory "$name.zip"
+    $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+    $expected = (Get-Content -LiteralPath ($archive + '.sha256') -Raw).Trim() -split '\s+', 2
+    if ($archiveHash -ine $expected[0]) { throw "Role ZIP hash mismatch: $role" }
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($entry in $zip.Entries) {
+            if (!$entry.FullName.StartsWith("$name/", [StringComparison]::Ordinal) -or
+                !$paths.Add($entry.FullName.TrimEnd('/'))) {
+                throw "Unexpected or duplicate role member: $($entry.FullName)"
+            }
+            Assert-RoleMember ($entry.FullName.TrimEnd('/'))
+        }
+        [IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $output)
+    } finally { $zip.Dispose() }
+
+    $payload = Join-Path $output $name
+    $metadata = Get-Content -LiteralPath (Join-Path $payload 'package.json') -Raw | ConvertFrom-Json
+    if ($metadata.role -cne $role.ToLowerInvariant() -or $metadata.rid -cne 'win-x64' -or $metadata.revision -ine $SourceRevision -or
+        $metadata.self_contained -isnot [bool] -or $metadata.working_tree_dirty -ne $false -or
+        !$metadata.version -or $metadata.file_version -notmatch '^\d+(?:\.\d+){3}$') {
+        throw "Role metadata did not match the expected revision or package format: $role"
+    }
+    $manifestPath = Join-Path $payload 'SHA256SUMS.json'
+    $manifest = @(Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json)
+    $owned = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $manifest) {
+        $relative = [string]$entry.path
+        Assert-RoleMember $relative
+        if (!$owned.Add($relative) -or $relative -ieq 'SHA256SUMS.json') { throw "Duplicate or reserved receipt entry: $relative" }
+        $file = Get-Item -LiteralPath (Join-Path $payload $relative)
+        if ($file.PSIsContainer -or $file.Length -ne $entry.bytes -or (Get-FileHash -LiteralPath $file.FullName).Hash -ine $entry.sha256) {
+            throw "Role receipt verification failed: $relative"
+        }
+    }
+    $files = @(Get-ChildItem -LiteralPath $payload -File -Recurse -Force)
+    if ($files.Count -ne $owned.Count + 1) { throw "Role payload contains unlisted files: $role" }
+    [pscustomobject]@{ Role = $role; Name = $name; Metadata = $metadata; ArchiveSha256 = $archiveHash }
+}
+if ($verified[0].Metadata.version -cne $verified[1].Metadata.version -or
+    $verified[0].Metadata.file_version -cne $verified[1].Metadata.file_version -or
+    $verified[0].Metadata.self_contained -ne $verified[1].Metadata.self_contained) {
+    throw 'Host and Viewer must have matching package versions and runtime deployment modes.'
+}
+
+$results = foreach ($inputRole in $verified) {
+    $role = $inputRole.Role
+    $metadata = $inputRole.Metadata
+    $project = [ordered]@{
+        schemaVersion = 1
+        product = @{ id = "RelaxDesk.$role"; name = "RelaxDesk $role"; version = $metadata.file_version; publisher = 'RelaxDesk' }
+        sources = @(@{ directory = $inputRole.Name })
+    }
+    if (!$metadata.self_contained) {
+        $project.runtimeRequirements = @(foreach ($framework in 'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App') {
+            @{ framework = $framework; minimumVersion = '11.0.0'; architecture = 'x64' }
+        })
+    }
+    $projectPath = Join-Path $output "$role.json"
+    $project | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $projectPath -Encoding utf8
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $report = & dotnet $Cli compile $projectPath $Engine (Join-Path $output "$role-package")
+    $clock.Stop()
+    if ($LASTEXITCODE) { throw "RelaxPack compilation failed: $role" }
+    $exe = ($report | ConvertFrom-Json).artifacts | Where-Object { $_.EndsWith('-Setup.exe') }
+    [pscustomobject]@{
+        role = $role.ToLowerInvariant()
+        setup = [IO.Path]::GetRelativePath($output, $exe)
+        sha256 = (Get-FileHash -LiteralPath $exe).Hash
+        bytes = (Get-Item -LiteralPath $exe).Length
+        compileMilliseconds = [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
+        sourceArchiveSha256 = $inputRole.ArchiveSha256
+        sourceRevision = $metadata.revision
+        sourceVersion = $metadata.version
+        signature = 'UNSIGNED_EXPERIMENTAL'
+    }
+}
+$results | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'candidates.json') -Encoding utf8
+$results

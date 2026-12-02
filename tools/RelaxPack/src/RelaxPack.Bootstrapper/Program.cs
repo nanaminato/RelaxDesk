@@ -1,0 +1,345 @@
+using RelaxPack.Core;
+using RelaxPack.Bootstrapper;
+using RelaxPack.Localization;
+using RelaxPack.Windows;
+using System.Globalization;
+using System.Diagnostics;
+using System.ComponentModel;
+
+var catalog = new Catalog();
+bool showDialogs = false;
+string dialogTitle = "RelaxPack";
+try
+{
+    if (args is ["--version"])
+    {
+        Console.WriteLine("RelaxPack Bootstrapper 0.1.0");
+        return 0;
+    }
+
+    string operation = "install";
+    string? directory = null;
+    string? language = null;
+    string? languageFile = null;
+    string? logPath = null;
+    string? productId = null;
+    bool receiptUninstall = false;
+    bool silent = false;
+    bool gui = false;
+    bool preview = false;
+    bool acceptLicense = false;
+    bool allowActions = false;
+    string[]? components = null;
+    for (int index = 0; index < args.Length; index++)
+    {
+        switch (args[index])
+        {
+            case "--directory" when index + 1 < args.Length && directory is null:
+                directory = args[++index];
+                break;
+            case "--language" when index + 1 < args.Length && language is null:
+                language = args[++index];
+                break;
+            case "--language-file" when index + 1 < args.Length && languageFile is null:
+                languageFile = args[++index];
+                break;
+            case "--log" when index + 1 < args.Length && logPath is null:
+                logPath = args[++index];
+                break;
+            case "--uninstall" when operation == "install":
+                operation = "uninstall";
+                break;
+            case "--uninstall-receipt" when operation == "install":
+                operation = "uninstall";
+                receiptUninstall = true;
+                break;
+            case "--product-id" when index + 1 < args.Length && productId is null:
+                productId = args[++index];
+                break;
+            case "--repair" when operation == "install":
+                operation = "repair";
+                break;
+            case "--silent" when !silent:
+                silent = true;
+                break;
+            case "--gui" when !gui:
+                gui = true;
+                break;
+            case "--preview" when !preview:
+                preview = true;
+                break;
+            case "--accept-license" when !acceptLicense:
+                acceptLicense = true;
+                break;
+            case "--allow-actions" when !allowActions:
+                allowActions = true;
+                break;
+            case "--components" when index + 1 < args.Length && components is null:
+                string list = args[++index];
+                components = list == "" ? [] : list.Split(',', StringSplitOptions.TrimEntries);
+                break;
+            default:
+                Console.Error.WriteLine("Usage: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--components ID,ID] [--directory PATH] [--repair | --uninstall] [--language TAG] [--language-file FILE] [--log NEW_FILE]");
+                Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id ID --directory ABSOLUTE_PATH [--silent | --gui]");
+                return 2;
+        }
+    }
+    if (receiptUninstall ? productId is null || directory is null : productId is not null)
+    {
+        Console.Error.WriteLine("--uninstall-receipt requires --product-id and --directory.");
+        return 2;
+    }
+    if ((silent && gui) || (components is not null && operation != "install"))
+    {
+        Console.Error.WriteLine("Choose either --silent or --gui. Use --components only for install or upgrade.");
+        return 2;
+    }
+    if (preview && (operation != "install" || logPath is not null))
+    {
+        Console.Error.WriteLine("Use --preview with the install flow and without --log.");
+        return 2;
+    }
+    showDialogs = OperatingSystem.IsWindows() && !silent && (preview || gui || (args.Length == 0 && !Console.IsInputRedirected));
+
+    using var executable = receiptUninstall ? null : File.OpenRead(Environment.ProcessPath!);
+    using var zip = executable is null ? null : Bundle.Open(executable);
+    var manifest = receiptUninstall
+        ? Installer.ReadUserUninstallReceipt(directory!, productId!)
+        : Bundle.ReadManifest(zip!);
+    bool machine = manifest.Scope == "machine";
+    if (machine && (directory is not null || logPath is not null || languageFile is not null))
+        throw new InvalidDataException("Machine packages use their fixed Program Files target and built-in language resources.");
+    catalog = new Catalog(language, languageFile);
+    if (preview && silent)
+        return 0;
+    string desiredLanguage = language ?? CultureInfo.CurrentUICulture.Name;
+    var branding = manifest.Branding is { } translations
+        ? FindTranslation(translations, item => item.Language, desiredLanguage, catalog.DefaultLanguage)
+        : null;
+    dialogTitle = branding?.Title ?? manifest.Product.Name;
+    if (preview)
+        dialogTitle = $"{catalog["previewTitle"]} — {dialogTitle}";
+    bool ChooseOptionalComponent(InstallComponent component, bool selected)
+    {
+        var entries = (manifest.ComponentTranslations ?? []).Where(item =>
+            item.Component.Equals(component.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var translation = FindTranslation(entries, item => item.Language, desiredLanguage, catalog.DefaultLanguage);
+        string label = translation is null ? component.Name : $"{translation.Name}\n{translation.Description}";
+        return InstallerDialogs.ChooseComponent(dialogTitle, $"{label}\n\n{catalog["selectComponent"]}", selected);
+    }
+    if (machine)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Machine installation requires Windows.");
+        directory = MachineInstall.Destination(manifest.Product.Id);
+        if (!preview && !MachineInstall.IsAdministrator())
+        {
+            if (silent)
+                throw new UnauthorizedAccessException(catalog["machineSilent"]);
+            if (!showDialogs || !InstallerDialogs.Confirm(dialogTitle, catalog["machineConfirm"]))
+                return 5;
+            return RelaunchElevated(args);
+        }
+    }
+    bool canChooseDirectory = showDialogs && !machine && operation == "install" && directory is null;
+    if (directory is null)
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!Path.IsPathFullyQualified(local))
+            throw new IOException("Windows did not provide a local application data directory. Supply --directory.");
+        directory = Paths.Under(local, InstallDirectory.RelativePath(manifest.InstallDirectory, manifest.Product.Id));
+    }
+    directory = Path.GetFullPath(directory);
+    if (operation != "uninstall" && manifest.Licenses is { } licenses)
+    {
+        string license = FindTranslation(licenses, item => item.Language, desiredLanguage, catalog.DefaultLanguage)!.Text;
+        if (silent && !acceptLicense)
+        {
+            Console.Error.WriteLine(catalog["acceptLicenseSilent"]);
+            return 5;
+        }
+        if (!acceptLicense && showDialogs
+            && !TextDialog.ShowLicense(dialogTitle, license, catalog["acceptLicenseGui"], catalog["licenseAcceptButton"], catalog["licenseDeclineButton"]))
+            return 5;
+        if (!acceptLicense && !showDialogs)
+        {
+            Console.WriteLine(license);
+            Console.Write(catalog["acceptLicenseConsole"] + " ");
+            if (!string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase))
+                return 5;
+        }
+    }
+    if (showDialogs)
+    {
+        if (canChooseDirectory)
+        {
+            while (true)
+            {
+                string? selected = TextDialog.ChooseDirectory(dialogTitle, directory, catalog["selectDirectory"],
+                    catalog["continueButton"], catalog["cancelButton"]);
+                if (selected is null)
+                    return 5;
+                if (!Path.IsPathFullyQualified(selected))
+                {
+                    InstallerDialogs.Show(dialogTitle, catalog["requireAbsoluteDirectory"], failed: true);
+                    continue;
+                }
+                directory = Path.GetFullPath(selected);
+                break;
+            }
+        }
+        string summary = $"{catalog[operation]}: {manifest.Product.Name} {manifest.Product.Version}\n{manifest.Product.Publisher}\n\n{directory}";
+        if (branding is not null)
+            summary = $"{branding.Description}\n\n{summary}";
+        if (!InstallerDialogs.Confirm(dialogTitle, $"{summary}\n\n{catalog["confirmGui"]}"))
+            return 5;
+    }
+    else if (!silent)
+    {
+        if (branding is not null)
+        {
+            Console.WriteLine(branding.Title);
+            Console.WriteLine(branding.Description);
+        }
+        Console.WriteLine($"{catalog[operation]}: {manifest.Product.Name} {manifest.Product.Version}");
+        Console.WriteLine(directory);
+        Console.Write(catalog["confirm"] + " ");
+        if (!string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase))
+            return 5;
+    }
+
+    if (preview)
+    {
+        if (showDialogs)
+        {
+            if (components is null)
+                foreach (var component in manifest.Components ?? [])
+                    ChooseOptionalComponent(component, component.Default);
+            InstallerDialogs.Show(dialogTitle, catalog["previewComplete"]);
+        }
+        return 0;
+    }
+
+    using var cancellation = new CancellationTokenSource();
+    using StreamWriter? log = OpenLog(logPath, directory);
+    Console.CancelKeyPress += (_, eventData) =>
+    {
+        eventData.Cancel = true;
+        cancellation.Cancel();
+    };
+    void Log(string message)
+    {
+        log?.WriteLine($"{DateTimeOffset.UtcNow:O} {message}");
+        if (!silent)
+            Console.WriteLine(message);
+    }
+
+    try
+    {
+        Log($"{operation} {manifest.Product.Id} {manifest.Product.Version} at {directory}");
+        if (operation != "uninstall")
+            DotNetRuntime.Check(manifest.RuntimeRequirements);
+        InstallerProgress? progress = null;
+        try
+        {
+            InstallerProgress OpenProgress(int count) => new(dialogTitle, catalog["operationInProgress"], catalog["cancelInProgress"], count);
+            if (showDialogs && operation == "uninstall")
+                progress = OpenProgress(0);
+            Installer.Apply(directory, zip, manifest, operation, Log, cancellation.Token,
+                showDialogs ? (completed, path) => progress?.Report(completed, path) : null,
+                showDialogs ? () => progress?.PollCancellation() : null,
+                showDialogs ? () => progress?.StopForCommit() : null, components,
+                showDialogs ? total => progress = OpenProgress(total) : null,
+                showDialogs ? ChooseOptionalComponent : null,
+                authorizeActions: actions =>
+                {
+                    if (allowActions)
+                        return true;
+                    if (silent)
+                    {
+                        Console.Error.WriteLine(catalog["actionsSilent"]);
+                        return false;
+                    }
+                    string summary = string.Join(Environment.NewLine, actions.Select(action => $"{action.Phase}: {action.Executable}"));
+                    string prompt = $"{catalog["confirmActions"]}\n\n{summary}";
+                    if (showDialogs)
+                        return InstallerDialogs.Confirm(dialogTitle, prompt);
+                    Console.WriteLine(prompt);
+                    Console.Write(catalog["confirm"] + " ");
+                    return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
+                });
+        }
+        finally
+        {
+            progress?.Dispose();
+        }
+        Log(catalog["complete"]);
+        if (showDialogs)
+            InstallerDialogs.Show(dialogTitle, catalog["complete"]);
+    }
+    catch (Exception error)
+    {
+        log?.WriteLine($"{DateTimeOffset.UtcNow:O} {error.Message}");
+        throw;
+    }
+    return 0;
+}
+catch (OperationCanceledException)
+{
+    Console.Error.WriteLine(catalog["cancel"]);
+    if (showDialogs)
+        InstallerDialogs.Show(dialogTitle, catalog["cancel"]);
+    return 5;
+}
+catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+    or System.ComponentModel.Win32Exception
+    or ArgumentException or NotSupportedException or System.Text.Json.JsonException or System.Security.SecurityException)
+{
+    Console.Error.WriteLine($"{catalog["failed"]}: {error.Message}");
+    if (showDialogs)
+        InstallerDialogs.Show(dialogTitle, $"{catalog["failed"]}:\n{error.Message}", failed: true);
+    return 4;
+}
+
+static T? FindTranslation<T>(T[] entries, Func<T, string> getLanguage, string preferred, string fallback) where T : class
+{
+    return entries.FirstOrDefault(item => getLanguage(item).Equals(preferred, StringComparison.OrdinalIgnoreCase))
+        ?? entries.FirstOrDefault(item => getLanguage(item).Equals(fallback, StringComparison.OrdinalIgnoreCase))
+        ?? entries.FirstOrDefault(item => getLanguage(item).Equals("en-US", StringComparison.OrdinalIgnoreCase));
+}
+
+static int RelaunchElevated(string[] args)
+{
+    var start = new ProcessStartInfo(Environment.ProcessPath!)
+    {
+        UseShellExecute = true,
+        Verb = "runas",
+        WorkingDirectory = Environment.SystemDirectory
+    };
+    if (!args.Contains("--gui", StringComparer.Ordinal))
+        start.ArgumentList.Add("--gui");
+    foreach (string argument in args)
+        start.ArgumentList.Add(argument);
+    try
+    {
+        using var child = Process.Start(start) ?? throw new IOException("Windows did not start the elevated installer.");
+        child.WaitForExit();
+        return child.ExitCode;
+    }
+    catch (Win32Exception error) when (error.NativeErrorCode == 1223)
+    {
+        return 5;
+    }
+}
+
+static StreamWriter? OpenLog(string? path, string directory)
+{
+    if (path is null)
+        return null;
+    path = Path.GetFullPath(path);
+    string relative = Path.GetRelativePath(directory, path);
+    if (!Path.IsPathRooted(relative) && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        throw new IOException("Write the log outside the installation directory.");
+    Paths.NoLinks(path);
+    return new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = true };
+}

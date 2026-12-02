@@ -1,0 +1,121 @@
+# RelaxPack 0.1
+
+RelaxPack builds an experimental, standalone Windows Setup.exe and an optional portable ZIP from one or more file directories. The CLI and WPF Studio share the JSON project model and compiler. Start with [the plain-files project](examples/files/project.json) or an existing publish directory.
+
+## Build and run
+
+From this directory on Windows, use stable .NET SDK 11.0.100 and Visual Studio Build Tools with the C++ desktop workload and Windows SDK for Native AOT.
+
+```powershell
+dotnet build RelaxPack.slnx -c Release
+.\publish-engine.ps1
+$cli = 'src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+dotnet $cli validate examples/files/project.json
+dotnet $cli plan examples/files/project.json
+dotnet $cli compile examples/files/project.json out/engine/RelaxPack.Bootstrapper.exe out/example
+.\out\example\Example.PlainFiles-1.0-Setup.exe --silent --directory "$PWD/out/example-install"
+.\out\example\Example.PlainFiles-1.0-Setup.exe --silent --directory "$PWD/out/example-install" --uninstall
+dotnet src/RelaxPack.Tests/bin/Release/net11.0/RelaxPack.Tests.dll out/engine/RelaxPack.Bootstrapper.exe out/tests
+dotnet run --project src/RelaxPack.Studio -c Release
+```
+
+Run from a fresh output directory each time. The installer matches an installed application's receipt by ID and operates at the same directory. Keep the matching Setup.exe for repair. Apps should store mutable user data in a separate user-data directory. If unexpected or modified files appear inside the install root, the engine stops and preserves them.
+
+If the original Setup.exe is unavailable, a standard Windows user can uninstall a user-scoped copy with the standalone published engine. Supply the product ID and absolute installation path. The engine uses the receipt in that directory to determine ownership and to resume interrupted removal.
+
+```powershell
+.\RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id Example.PlainFiles --directory "$PWD/out/example-install" --silent
+```
+
+Studio edits product metadata and sources, switches between forms and JSON, can import published files and trusted .NET project metadata, previews the file plan, and builds with a published bootstrapper.
+
+Studio's Recent menu lists up to ten recently opened or saved project paths. The list is stored locally per Windows user.
+
+After building, use **Preview built setup** to open the generated installer's introduction, license, path editor, and component prompts as configured. The preview exits before staging and does not modify the installation. To preview a different language, run `Setup.exe --preview --language ja-JP`. With `--silent --preview`, setup validates its embedded manifest and exits without opening windows or performing any installation.
+
+## CLI contract
+
+| Command | Arguments |
+| --- | --- |
+| `init` | `PROJECT DIRECTORY ID NAME VERSION PUBLISHER` |
+| `inspect` | `--trusted CSPROJ_OR_SOLUTION` or `--package SETUP_EXE` |
+| `init-dotnet` | `--trusted PROJECT CSPROJ PUBLISHED_DIRECTORY` |
+| `publish` | `--trusted CSPROJ OUTPUT TFM_OR_- RID_OR_- [--self-contained] [--single-file] [--ready-to-run]` |
+| `validate` | `PROJECT` |
+| `plan` | `PROJECT` or `--deployment PROJECT [--components ID,ID]` |
+| `compile` | `PROJECT ENGINE_EXE NEW_OUTPUT_DIRECTORY` |
+| `schema`, `version` | No arguments |
+
+Successful operations write JSON to stdout except help. Errors use stderr and return 2 for usage, 3 for invalid data, or 4 for I/O or SDK failures. CLI language selection uses the current UI culture and can be overridden by `RELAXPACK_LANGUAGE`. JSON field names, codes and exit statuses are invariant. MSBuild project files and their imports can execute code. Use `--trusted` only for projects you trust. Publish invokes the SDK, then the compiler consumes the complete published tree, including native files.
+
+`inspect --package` reads a Setup.exe without executing it. It verifies the embedded archive and each file digest and reports the manifest, executable SHA-256 and whether a PE certificate table is present. Use SignTool to verify publisher trust.
+
+`plan --deployment` reports the files selected for a fresh install, the destination template, prerequisites, and operation access and failure behavior. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
+
+## Sign a package
+
+Compile with an unsigned bootstrapper and optionally pass signing options on the command line. Studio exposes the same options on its Build tab. Use the Windows SDK SignTool and a code-signing certificate with an accessible private key in the current user's Personal store. The thumbprint identifies the certificate. SignTool uses SHA-256 for the file digest and optional RFC 3161 timestamp digest.
+
+```powershell
+dotnet $cli compile project.json out/engine/RelaxPack.Bootstrapper.exe out/signed `
+    --sign-tool $signTool --certificate $thumbprint --timestamp $timestampUrl
+& $signTool verify /pa /v out/signed/Example.PlainFiles-1.0-Setup.exe
+```
+
+Omit `--timestamp` for offline signing. Verify the release signature with the Windows Authenticode policy before distribution. RelaxPack publishes checksums after signing and discards staged outputs if SignTool fails. Signing credentials and tool paths are build inputs supplied explicitly by the developer.
+
+`Setup.exe` accepts `--silent`, `--gui`, `--directory PATH`, `--repair`, `--uninstall`, `--log NEW_FILE`, `--language TAG` and `--language-file FILE`. Opening Setup.exe without arguments and without redirected input shows native Windows confirmation and result dialogs. Use `--gui` with explicit options or `--silent` for automation. English, Simplified Chinese, Traditional Chinese and Japanese are available for top-level prompts. Detailed engine errors and Studio currently use English. An external catalog is a JSON object mapping keys such as `confirmGui`, `complete` and `failed` to strings. Exit codes are 0 for success, 2 for usage, 4 for errors and 5 for cancellation.
+
+In graphical mode, setup advances the progress bar as it verifies files in staging. Cancel discards the staged files before the final commit. During repair or upgrade, the previous installation stays in place until commit begins.
+
+To require acceptance of a license, add translations in Studio's Licenses tab or use a `licenses` array with `language` and `text` entries in the project JSON. Include an `en-US` fallback. Setup uses the selected language or the fallback and displays the text before installing or repairing. For a deployment whose terms have already been accepted, supply `--silent --accept-license`. Uninstall never requires license acceptance.
+
+## Project format
+
+Add `shortcuts` in JSON or use Studio's Shortcuts tab. Each entry has a `name` without the `.lnk` extension, a `location` of `desktop` or `startMenu`, and a `target` relative to the installed app. Targets must be packaged executables. Shortcuts for unselected optional components are omitted. Setup records the bytes it places in the current user's shortcut folders and refuses to replace unowned or modified links.
+
+Add `registry` in JSON or use Studio's Registry tab. Entries have a `key` under `Software/`, a `name`, and a string `value`. An empty name sets the default value. Setup writes `REG_SZ` under `HKEY_CURRENT_USER` and expands `{installDir}` in the value. It refuses to replace unowned values or values that no longer match the receipt, and leaves parent keys and unrelated values in place on uninstall.
+
+Add `environmentVariables` or use Studio's Environment tab to declare named string values for the current Windows user. Values can include `{installDir}`. Setup tracks these values in its receipt and sends a best-effort Windows environment-change notification after reconciling them. Existing processes keep their inherited environment. This field operates on complete values and does not merge PATH segments. See [Windows user environment behavior](https://learn.microsoft.com/en-us/dotnet/api/System.Environment.SetEnvironmentVariable).
+
+Use Studio's Actions tab or `actions` to declare `preInstall`, `postInstall`, `preUninstall`, or `postUninstall`. The executable must be a required packaged `.exe`. Arguments are passed as a literal array with no shell parsing. The default timeout is 60 seconds. Setup asks before running actions, and silent deployments require `--allow-actions`. Actions run with the setup process's Windows token. Repair and automatic recovery skip actions.
+
+Pre-install actions run from staging and pre-uninstall actions run from the installed directory. Failure stops the file commit. Post-install actions run from the committed app directory and post-uninstall actions run from the removal directory before file cleanup. A post-action failure is reported after commit. Authors are responsible for external side effects and for keeping managed package files unchanged.
+
+Set `installDirectory` in JSON or use the Default installation directory field in Studio. Templates start with `{localAppData}/` and may use `{productId}` as a whole path segment. The default is `{localAppData}/Programs/{productId}`. Use forward slashes and keep the template stable across upgrades. An explicit `--directory` overrides the template for install, repair, or uninstall.
+
+Select `scope: "machine"` or **All users (administrator)** for deployment under `{programFiles}/RelaxPack.{productId}/App`. The graphical installer requests approval through Windows UAC. Silent setup must start from an already elevated process. Machine scope uses a fixed path, validates ownership and ACLs, and supports optional Windows service registration. Per-user shortcuts, registry settings, environment changes, and external actions are unavailable in machine scope. Machine packages use built-in language resources and omit custom log paths.
+
+Use `services` or Studio's Services tab for executables that implement the Windows service contract. Entries contain `name` (prefixed with the product ID and a dot), `displayName`, and a packaged base `.exe` path. Setup configures manual start with the built-in LocalService account and leaves services stopped. Stop a running service before upgrading or uninstalling. Setup reconciles service registrations after file commit and refuses to change an existing name whose managed settings do not match its receipt.
+
+The [Windows service example](examples/windows-service) builds a self-contained Native AOT service and two Setup.exe versions. From this directory, use the harness below to build the fixtures. On a disposable Windows test machine, add `-RunElevated` from an administrator PowerShell session to exercise SCM registration, start/stop, running-service rejection, upgrade and uninstall. The harness emits `service-result.json` with the unique test product ID, paths and outcome.
+
+```powershell
+.\examples\windows-service\Test-ServicePackage.ps1 -Cli $cli -Engine out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory out/service-acceptance
+```
+
+The graphical installer lets the user edit the destination as a full Windows path before confirming an install or upgrade. Supplying `--directory` skips the editor. When repairing or uninstalling a copy installed at a custom path, pass that same path with `--directory`.
+
+Define optional installation components in `components` with `id`, `name`, and an optional `default` flag. Set `component` on each source assigned to one component. Sources without a component supply the required base files. All component files are included in the portable ZIP. Use Studio's Components tab for definitions and Files for source assignments.
+
+Use `Setup.exe --silent --components manual,examples` to select an explicit list when installing or upgrading. Use an empty list for just the base files. When omitted, a fresh installation uses the package defaults. Upgrades and repair preserve the recorded selection for components still present in the package.
+
+When the graphical installer runs without `--components`, it prompts once per optional component. Yes includes it, No skips it, and Cancel stops the setup before staging. On upgrade, the recorded selection determines each prompt's default.
+
+Use Studio's Translations tab or `componentTranslations` to set each component's name and description by language. Each entry uses `component` (the ID), `language`, `name`, and `description`. Setup tries the selected language, the installer catalog's language, then `en-US`. If none exists, the prompt displays the component's configured name.
+
+Use Studio's Branding tab or the `branding` JSON array to localize the setup title and description. Each entry uses `language`, `title` and `description`. Include the `en-US` fallback. Omit the array to use the product name as the window title. Product identity and installed filenames are configured separately.
+
+Set `icon` to a project-relative `.ico` path to embed the icon in the generated Setup.exe. Studio's Branding tab edits the same setting. .NET imports pick up an existing `ApplicationIcon`. Use the published Native AOT bootstrapper for custom icons. Icon resources are written before the payload is appended and before signing.
+
+`init-dotnet` and Studio's .NET import read the named app's published `.runtimeconfig.json` and the native Windows apphost's architecture when both are present. Review the inferred requirements before building. Self-contained outputs use their bundled runtime. Explicit roll-forward settings, prerelease or custom frameworks, and outputs without an adjacent runtime configuration or native apphost leave requirements for the author to review and declare.
+
+Framework-dependent apps can declare `runtimeRequirements` in JSON or in Studio. For example, an x64 WPF app can declare both `Microsoft.NETCore.App` and `Microsoft.WindowsDesktop.App` with `minimumVersion` set to `11.0.0` and `architecture` set to `x64`. Setup checks standard Windows installation directories before install or repair and accepts the requested major/minor branch at the specified patch level or higher. Uninstall still works after the runtime is removed. The check covers standard system installs. Custom .NET roots and app-specific roll-forward policies require separate validation. See [Microsoft's Windows .NET installation reference](https://learn.microsoft.com/dotnet/core/install/windows).
+
+[JSON Schema](relaxpack.schema.json) describes version 1. Sources use paths relative to the project file and may point to sibling directories. Destinations use forward slashes and are relative to the installation root. A missing destination writes to the root. Empty or omitted include lists match all files. Excludes take precedence. `*` matches within one segment, `?` matches one character, and `**` crosses directories. Matching is case-insensitive. The compiler reports destination collisions and reparse points. Empty directories are omitted. Product IDs should stay stable across versions.
+
+## Independent repository
+
+Copy this whole directory, excluding generated bin, obj, and out directories. The local Directory.Build files isolate the solution from parent build policies. Build, publish the engine, and run the example and acceptance executable in the destination. The solution has no dependency on any application being packaged. Select licensing terms before publishing the source.
+
+See [architecture and status](docs/ARCHITECTURE.md) for the supported operation contract and release gates.

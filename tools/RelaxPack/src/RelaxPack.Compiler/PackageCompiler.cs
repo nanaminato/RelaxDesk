@@ -1,0 +1,263 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using RelaxPack.Core;
+
+namespace RelaxPack.Compiler;
+
+public sealed record PlannedFile(string Source, string Destination, string? Component = null);
+public sealed record InspectedPackage(string Path, long Bytes, string Sha256, bool HasCertificateTable, Manifest Manifest);
+
+public static class PackageCompiler
+{
+    public static InspectedPackage Inspect(string path)
+    {
+        path = Path.GetFullPath(path);
+        Paths.NoLinks(path);
+        using var input = File.OpenRead(path);
+        bool hasCertificateTable = Bundle.GetPayloadEnd(input) < input.Length;
+        using var archive = Bundle.Open(input);
+        var manifest = Bundle.ReadManifest(archive);
+        var buffer = new byte[128 * 1024];
+        foreach (var file in manifest.Files)
+        {
+            using var contents = archive.GetEntry("files/" + file.Path)!.Open();
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long remaining = file.Bytes;
+            while (remaining > 0)
+            {
+                int count = contents.Read(buffer, 0, (int)Math.Min(remaining, buffer.Length));
+                if (count == 0)
+                    break;
+                hash.AppendData(buffer, 0, count);
+                remaining -= count;
+            }
+            if (remaining != 0 || contents.ReadByte() != -1
+                || !Convert.ToHexStringLower(hash.GetHashAndReset()).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Payload verification failed: {file.Path}");
+        }
+        input.Position = 0;
+        return new InspectedPackage(path, input.Length, Convert.ToHexStringLower(SHA256.HashData(input)), hasCertificateTable, manifest);
+    }
+
+    public static Project Load(string path)
+    {
+        using var input = File.OpenRead(path);
+        var project = JsonSerializer.Deserialize(input, PackJson.Default.Project)
+            ?? throw new InvalidDataException("Project JSON must contain an object.");
+        project.Validate();
+        return project;
+    }
+
+    public static PlannedFile[] Plan(Project project, string projectPath)
+    {
+        project.Validate();
+        string projectDirectory = Path.GetDirectoryName(Path.GetFullPath(projectPath))!;
+        var files = new SortedDictionary<string, PlannedFile>(StringComparer.OrdinalIgnoreCase);
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in project.Sources)
+        {
+            string root = Path.GetFullPath(source.Directory, projectDirectory);
+            var include = (source.Include ?? []).Select(CompileGlob).ToArray();
+            var exclude = (source.Exclude ?? []).Select(CompileGlob).ToArray();
+            var pending = new Stack<string>();
+            pending.Push(root);
+            while (pending.TryPop(out string? directory))
+            {
+                Paths.NoLinks(directory);
+                foreach (var item in Directory.EnumerateFileSystemEntries(directory))
+                {
+                    Paths.NoLinks(item);
+                    if (Directory.Exists(item))
+                    {
+                        pending.Push(item);
+                        continue;
+                    }
+
+                    string relative = Path.GetRelativePath(root, item).Replace('\\', '/');
+                    if ((include.Length != 0 && !include.Any(glob => glob.IsMatch(relative)))
+                        || exclude.Any(glob => glob.IsMatch(relative)))
+                        continue;
+                    string destination = source.Destination.Length == 0 ? relative : $"{source.Destination}/{relative}";
+                    Paths.ValidatePayloadPath(destination);
+                    if (!files.TryAdd(destination, new PlannedFile(item, destination, source.Component)) || directories.Contains(destination))
+                        throw new InvalidDataException($"Conflicting destination: {destination}");
+                    for (int index = destination.IndexOf('/'); index >= 0; index = destination.IndexOf('/', index + 1))
+                    {
+                        string parent = destination[..index];
+                        if (files.ContainsKey(parent))
+                            throw new InvalidDataException($"Destination is both a file and a directory: {parent}");
+                        directories.Add(parent);
+                    }
+                }
+            }
+        }
+        if (files.Count == 0)
+            throw new InvalidDataException("No files matched. Check source directories and filters.");
+        if (!files.Values.Any(file => file.Component is null))
+            throw new InvalidDataException("At least one file must be assigned to the base installation.");
+        foreach (var shortcut in project.Shortcuts ?? [])
+            if (!files.ContainsKey(shortcut.Target))
+                throw new InvalidDataException($"Shortcut target is missing from the package: {shortcut.Target}");
+        foreach (var action in project.Actions ?? [])
+            if (!files.TryGetValue(action.Executable, out var executable) || executable.Component is not null)
+                throw new InvalidDataException($"Action executable must be in the required base files: {action.Executable}");
+        foreach (var service in project.Services ?? [])
+            if (!files.TryGetValue(service.Executable, out var serviceFile) || serviceFile.Component is not null)
+                throw new InvalidDataException($"Service executable must be in the required base files: {service.Executable}");
+        return files.Values.ToArray();
+    }
+
+    private static Regex CompileGlob(string glob)
+    {
+        string pattern = Regex.Escape(glob).Replace(@"\*\*/", "(?:.*/)?")
+            .Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", "[^/]");
+        return new Regex($@"\A{pattern}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    }
+
+    public static string[] Compile(Project project, string projectPath, string enginePath, string outputPath,
+        AuthenticodeOptions? signing = null)
+    {
+        var plan = Plan(project, projectPath);
+        enginePath = Path.GetFullPath(enginePath);
+        outputPath = Path.GetFullPath(outputPath);
+        Paths.NoLinks(enginePath);
+        Paths.NoLinks(outputPath);
+        if (Directory.Exists(outputPath) || File.Exists(outputPath))
+            throw new IOException("Output directory already exists. Choose a new directory.");
+        foreach (var source in project.Sources)
+        {
+            string sourceRoot = Path.GetFullPath(source.Directory, Path.GetDirectoryName(Path.GetFullPath(projectPath))!);
+            string relative = Path.GetRelativePath(sourceRoot, outputPath);
+            if (relative == "." || (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+                throw new IOException("Output directory must be outside each source directory.");
+        }
+
+        string staging = outputPath + ".tmp-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            string baseName = $"{project.Product.Id}-{project.Product.Version}";
+            string installer = baseName + "-Setup.exe";
+            string portable = baseName + "-portable.zip";
+            string payload = Path.Combine(staging, "payload.tmp");
+            Manifest manifest;
+            using (var zip = ZipFile.Open(payload, ZipArchiveMode.Create))
+            {
+                manifest = new Manifest(1, project.Product, WriteFiles(zip, plan, "files/"), project.RuntimeRequirements,
+                    project.Licenses, project.Branding, project.Components, ComponentTranslations: project.ComponentTranslations,
+                    InstallDirectory: project.InstallDirectory, Shortcuts: project.Shortcuts, Registry: project.Registry,
+                    EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope, Services: project.Services);
+                using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
+                JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
+            }
+
+            string setupPath = Path.Combine(staging, installer);
+            using (var engine = File.OpenRead(enginePath))
+            using (var output = new FileStream(setupPath, FileMode.CreateNew))
+            {
+                if (Bundle.GetPayloadEnd(engine) != engine.Length)
+                    throw new InvalidDataException("Use an unsigned bootstrapper. Sign the complete setup after bundling.");
+                engine.Position = 0;
+                engine.CopyTo(output);
+            }
+            if (project.Icon is not null)
+                ExecutableIcon.Embed(setupPath, Path.GetFullPath(project.Icon, Path.GetDirectoryName(Path.GetFullPath(projectPath))!));
+            using (var output = new FileStream(setupPath, FileMode.Append))
+            using (var zip = File.OpenRead(payload))
+                Bundle.Append(output, zip);
+            string? signedChecksum = null;
+            if (signing is not null)
+            {
+                signing.Sign(setupPath);
+                var signed = Inspect(setupPath);
+                if (!signed.HasCertificateTable)
+                    throw new InvalidDataException("SignTool did not append a PE certificate table.");
+                if (signed.Manifest.Format != manifest.Format || signed.Manifest.Product != manifest.Product
+                    || !signed.Manifest.Files.SequenceEqual(manifest.Files)
+                    || !(signed.Manifest.RuntimeRequirements ?? []).SequenceEqual(manifest.RuntimeRequirements ?? [])
+                    || !(signed.Manifest.Licenses ?? []).SequenceEqual(manifest.Licenses ?? [])
+                    || !(signed.Manifest.Branding ?? []).SequenceEqual(manifest.Branding ?? [])
+                    || !(signed.Manifest.Components ?? []).SequenceEqual(manifest.Components ?? [])
+                    || !(signed.Manifest.ComponentTranslations ?? []).SequenceEqual(manifest.ComponentTranslations ?? [])
+                    || signed.Manifest.InstallDirectory != manifest.InstallDirectory
+                    || signed.Manifest.Scope != manifest.Scope
+                    || !(signed.Manifest.Services ?? []).SequenceEqual(manifest.Services ?? [])
+                    || !(signed.Manifest.Shortcuts ?? []).SequenceEqual(manifest.Shortcuts ?? [])
+                    || !(signed.Manifest.Registry ?? []).SequenceEqual(manifest.Registry ?? [])
+                    || !(signed.Manifest.EnvironmentVariables ?? []).SequenceEqual(manifest.EnvironmentVariables ?? [])
+                    || !ActionsMatch(signed.Manifest.Actions, manifest.Actions)
+                    || signed.Manifest.SelectedComponents is not null)
+                    throw new InvalidDataException("The installer manifest changed during signing.");
+                signedChecksum = signed.Sha256;
+            }
+            var artifacts = new List<string> { installer };
+            if (project.PortableZip)
+            {
+                using var inputZip = ZipFile.OpenRead(payload);
+                using var portableZip = ZipFile.Open(Path.Combine(staging, portable), ZipArchiveMode.Create);
+                foreach (var file in inputZip.Entries.Where(entry => entry.FullName.StartsWith("files/", StringComparison.Ordinal)))
+                {
+                    using var input = file.Open();
+                    using var output = CreateEntry(portableZip, file.FullName[6..]).Open();
+                    input.CopyTo(output);
+                }
+                artifacts.Add(portable);
+            }
+            File.Delete(payload);
+            string checksums = "SHA256SUMS.txt";
+            File.WriteAllLines(Path.Combine(staging, checksums), artifacts.Select(name =>
+            {
+                if (name == installer && signedChecksum is not null)
+                    return $"{signedChecksum} *{name}";
+                using var stream = File.OpenRead(Path.Combine(staging, name));
+                return $"{Convert.ToHexStringLower(SHA256.HashData(stream))} *{name}";
+            }));
+            artifacts.Add(checksums);
+            Directory.Move(staging, outputPath);
+            return artifacts.Select(name => Path.Combine(outputPath, name)).ToArray();
+        }
+        finally
+        {
+            if (Directory.Exists(staging))
+                Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    private static bool ActionsMatch(InstallAction[]? left, InstallAction[]? right) =>
+        (left ?? []).Length == (right ?? []).Length
+        && (left ?? []).Zip(right ?? []).All(pair =>
+            (pair.First with { Arguments = null }) == (pair.Second with { Arguments = null })
+            && (pair.First.Arguments ?? []).SequenceEqual(pair.Second.Arguments ?? []));
+
+    private static PayloadFile[] WriteFiles(ZipArchive zip, PlannedFile[] plan, string prefix)
+    {
+        var result = new List<PayloadFile>(plan.Length);
+        var buffer = new byte[128 * 1024];
+        foreach (var file in plan)
+        {
+            Paths.NoLinks(file.Source);
+            using var input = File.OpenRead(file.Source);
+            using var entry = CreateEntry(zip, prefix + file.Destination).Open();
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            int count;
+            long length = 0;
+            while ((count = input.Read(buffer)) != 0)
+            {
+                entry.Write(buffer, 0, count);
+                hash.AppendData(buffer, 0, count);
+                length += count;
+            }
+            result.Add(new PayloadFile(file.Destination, length, Convert.ToHexStringLower(hash.GetHashAndReset()), file.Component));
+        }
+        return result.ToArray();
+    }
+
+    private static ZipArchiveEntry CreateEntry(ZipArchive zip, string name)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        entry.LastWriteTime = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        return entry;
+    }
+}

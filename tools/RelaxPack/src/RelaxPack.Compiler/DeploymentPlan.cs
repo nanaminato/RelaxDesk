@@ -1,0 +1,39 @@
+using RelaxPack.Core;
+
+namespace RelaxPack.Compiler;
+
+public sealed record PlannedOperation(string Id, string[] AppliesTo, string RequiredAccess, string FailureBehavior);
+public sealed record PlannedAction(InstallAction Action, string RequiredAccess, string FailureBehavior);
+
+public sealed record DeploymentPlan(int FormatVersion, Product Product, string Scope, string DirectoryTemplate,
+    string ResolvedRelativeDirectory, string[] SelectedComponents, RuntimeRequirement[] RuntimeRequirements,
+    bool RequiresLicenseAcceptance, PlannedFile[] Files, Shortcut[] Shortcuts, RegistryString[] Registry,
+    UserEnvironmentVariable[] EnvironmentVariables, PlannedAction[] ExternalActions, InstallService[] Services, PlannedOperation[] Operations)
+{
+    public static DeploymentPlan Create(Project project, string projectPath, string[]? components = null)
+    {
+        var files = PackageCompiler.Plan(project, projectPath);
+        var selected = ComponentSelection.Resolve(project.Components, components);
+        var deployed = files.Where(file => file.Component is null || selected.Contains(file.Component)).ToArray();
+        var destinations = deployed.Select(file => file.Destination).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var shortcuts = (project.Shortcuts ?? []).Where(item => destinations.Contains(item.Target)).ToArray();
+        bool machine = project.Scope == "machine";
+        string directory = machine ? InstallDirectory.MachineDefault : project.InstallDirectory ?? InstallDirectory.Default;
+        return new DeploymentPlan(1, project.Product, machine ? "machine" : "user", directory,
+            machine ? $"RelaxPack.{project.Product.Id}/App" : InstallDirectory.RelativePath(directory, project.Product.Id),
+            (project.Components ?? []).Where(component => selected.Contains(component.Id)).Select(component => component.Id).ToArray(),
+            project.RuntimeRequirements ?? [], project.Licenses is not null,
+            deployed, shortcuts, project.Registry ?? [], project.EnvironmentVariables ?? [],
+            (project.Actions ?? []).Select(action => new PlannedAction(action, "execute-with-setup-token",
+                action.Phase is "preInstall" or "preUninstall" ? "abort-before-file-commit" : "report-after-file-commit")).ToArray(),
+            project.Services ?? [],
+            [
+                new("verify-package", ["install", "upgrade", "repair", "uninstall"], "read-package", "abort-before-transaction"),
+                new("verify-installed-files", ["upgrade", "repair", "uninstall"], "read-and-probe-owned-files", "abort-before-replacement"),
+                new("stage-and-verify", ["install", "upgrade", "repair"], "write-install-parent", "discard-staging"),
+                new("replace-installation", ["upgrade", "repair"], "rename-in-install-parent", "restore-backup-if-replacement-fails"),
+                new("publish-new-installation", ["install"], "rename-in-install-parent", "discard-staging"),
+                new("remove-installation", ["uninstall"], "rename-in-install-parent", "resume-verified-cleanup-after-rename")
+            ]);
+    }
+}
