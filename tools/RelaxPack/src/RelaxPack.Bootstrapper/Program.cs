@@ -310,7 +310,7 @@ try
             string summary = $"{catalog["previewComplete"]}\n\n{catalog["previewFiles"]}: {files.Count}\n{catalog["previewShortcuts"]}: {shortcutCount}";
             foreach (var component in available.Where(component => selected.Contains(component.Id)))
                 summary += $"\n• {DescribeComponent(component)?.Name ?? component.Name}";
-            InstallerDialogs.Show(dialogTitle, summary);
+            TextDialog.Notify(dialogTitle, catalog["previewTitle"], summary, catalog["closeButton"]);
         }
         return 0;
     }
@@ -376,7 +376,7 @@ try
         }
         Log(catalog["complete"]);
         if (showDialogs)
-            InstallerDialogs.Show(dialogTitle, catalog["complete"]);
+            ShowResult(dialogTitle, catalog, operation, catalog["complete"]);
     }
     catch (Exception error)
     {
@@ -389,7 +389,7 @@ catch (OperationCanceledException)
 {
     Console.Error.WriteLine(catalog["cancel"]);
     if (showDialogs)
-        InstallerDialogs.Show(dialogTitle, catalog["cancel"]);
+        ShowResult(dialogTitle, catalog, "cancel", "");
     return 5;
 }
 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
@@ -398,8 +398,14 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
 {
     Console.Error.WriteLine($"{catalog["failed"]}: {error.Message}");
     if (showDialogs)
-        InstallerDialogs.Show(dialogTitle, $"{catalog["failed"]}:\n{error.Message}", failed: true);
+        ShowResult(dialogTitle, catalog, "failed", error.Message);
     return 4;
+}
+
+static void ShowResult(string title, Catalog catalog, string heading, string details)
+{
+    try { TextDialog.Notify(title, catalog[heading], details, catalog["closeButton"]); }
+    catch (IOException) { InstallerDialogs.Show(title, $"{catalog[heading]}\n{details}", failed: heading == "failed"); }
 }
 
 static T? FindTranslation<T>(T[] entries, Func<T, string> getLanguage, string preferred, string fallback) where T : class

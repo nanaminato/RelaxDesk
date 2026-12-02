@@ -18,6 +18,9 @@ internal static unsafe partial class TextDialog
     public static bool ConfirmOperation(string title, string details, string heading, string action, string cancel) =>
         Show(title, details.ReplaceLineEndings("\r\n"), heading, action, cancel, null) == AcceptId;
 
+    public static void Notify(string title, string heading, string details, string close) =>
+        Show(title, details.ReplaceLineEndings("\r\n"), heading, null, close, null);
+
     public static bool ChooseComponent(string title, string details, string heading, string include, string skip,
         string cancel, bool selected) => Show(title, details.ReplaceLineEndings("\r\n"), heading, include, cancel,
             null, skip: skip, includeByDefault: selected) switch
@@ -45,7 +48,7 @@ internal static unsafe partial class TextDialog
         finally { choices.Free(); }
     }
 
-    private static nint Show(string title, string text, string heading, string accept, string decline, char[]? edited,
+    private static nint Show(string title, string text, string heading, string? accept, string decline, char[]? edited,
         nint choices = 0, int selected = 0, string? skip = null, bool includeByDefault = false)
     {
         byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null, choose: choices != 0,
@@ -67,7 +70,7 @@ internal static unsafe partial class TextDialog
 
     private readonly record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices, int Selected);
 
-    private static byte[] BuildTemplate(string title, string heading, string accept, string decline, bool editable, bool choose,
+    private static byte[] BuildTemplate(string title, string heading, string? accept, string decline, bool editable, bool choose,
         string? skip, bool includeByDefault)
     {
         const uint dialogStyle = 0x80C80000; // WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -87,7 +90,7 @@ internal static unsafe partial class TextDialog
         using var writer = new BinaryWriter(buffer);
         writer.Write(dialogStyle | centerWithFont);
         writer.Write(0u);
-        writer.Write((ushort)(skip is null ? 4 : 5));
+        writer.Write((ushort)(3 + (accept is null ? 0 : 1) + (skip is null ? 0 : 1)));
         bool compact = editable || choose;
         Bounds(0, 0, 330, compact ? (short)80 : (short)235);
         writer.Write((ushort)0); // No menu, use the standard dialog class.
@@ -103,8 +106,9 @@ internal static unsafe partial class TextDialog
             Item(control | tabStop | (editable ? autoHorizontalScroll : multilineReadOnlyEdit),
                 clientEdge, 10, 29, 310, editable ? (short)14 : (short)175, DocumentId, editClass, "");
         short buttonY = compact ? (short)55 : (short)213;
-        Item(control | tabStop | (compact || includeByDefault ? 1u : 0), 0, skip is null ? (short)150 : (short)60,
-            buttonY, 80, 14, AcceptId, buttonClass, accept);
+        if (accept is not null)
+            Item(control | tabStop | (compact || includeByDefault ? 1u : 0), 0, skip is null ? (short)150 : (short)60,
+                buttonY, 80, 14, AcceptId, buttonClass, accept);
         if (skip is not null)
             Item(control | tabStop | (includeByDefault ? 0u : 1), 0, 150, buttonY, 80, 14, SkipId, buttonClass, skip);
         Item(control | tabStop | (!compact && skip is null ? 1u : 0), 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);

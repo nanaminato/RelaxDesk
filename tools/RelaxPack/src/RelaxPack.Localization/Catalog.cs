@@ -43,6 +43,7 @@ public sealed class Catalog
         ["requireAbsoluteDirectory"] = ["Enter a full Windows directory path.", "请输入完整的 Windows 目录路径。", "請輸入完整的 Windows 目錄路徑。", "Windows フォルダーの完全なパスを入力してください。"],
         ["continueButton"] = ["Continue", "继续", "繼續", "続行"],
         ["cancelButton"] = ["Cancel", "取消", "取消", "キャンセル"],
+        ["closeButton"] = ["Close", "关闭", "關閉", "閉じる"],
         ["includeComponent"] = ["Include", "选择", "選取", "追加する"],
         ["skipComponent"] = ["Skip", "跳过", "略過", "スキップ"],
         ["selectComponent"] = ["Install this optional component?", "是否安装此可选组件？", "是否安裝此選用元件？", "この追加コンポーネントをインストールしますか？"],
