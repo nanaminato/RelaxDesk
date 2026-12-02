@@ -111,15 +111,30 @@ public static class PackageCompiler
         if (project.InstalledAppIcon is { } icon && (!files.TryGetValue(icon, out var iconFile)
             || iconFile.Component is not null || iconFile.Destination != icon))
             throw ProjectValidation.Error("$.installedAppIcon", "$.installedAppIcon must match a required base file destination, including its casing.");
-        foreach (var shortcut in project.Shortcuts ?? [])
+        var shortcuts = project.Shortcuts ?? [];
+        for (int index = 0; index < shortcuts.Length; index++)
+        {
+            var shortcut = shortcuts[index];
             if (!files.ContainsKey(shortcut.Target))
-                throw new InvalidDataException($"Shortcut target is missing from the package: {shortcut.Target}");
-        foreach (var action in project.Actions ?? [])
+                throw ProjectValidation.Error($"$.shortcuts[{index}].target",
+                    $"Shortcut target is missing from the package: {shortcut.Target}. Use a packaged executable destination.");
+        }
+        var actions = project.Actions ?? [];
+        for (int index = 0; index < actions.Length; index++)
+        {
+            var action = actions[index];
             if (!files.TryGetValue(action.Executable, out var executable) || executable.Component is not null)
-                throw new InvalidDataException($"Action executable must be in the required base files: {action.Executable}");
-        foreach (var service in project.Services ?? [])
+                throw ProjectValidation.Error($"$.actions[{index}].executable",
+                    $"Action executable must be in the required base files: {action.Executable}. Check the file mapping and its component.");
+        }
+        var services = project.Services ?? [];
+        for (int index = 0; index < services.Length; index++)
+        {
+            var service = services[index];
             if (!files.TryGetValue(service.Executable, out var serviceFile) || serviceFile.Component is not null)
-                throw new InvalidDataException($"Service executable must be in the required base files: {service.Executable}");
+                throw ProjectValidation.Error($"$.services[{index}].executable",
+                    $"Service executable must be in the required base files: {service.Executable}. Check the file mapping and its component.");
+        }
         return files.Values.ToArray();
     }
 
