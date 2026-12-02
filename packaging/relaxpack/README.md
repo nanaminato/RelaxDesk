@@ -41,6 +41,13 @@ Inno 工作集只采样由测试脚本直接启动的进程，未统计其子进
 
 新版对照工作流也从同一 runner 运行 RelaxPack 首次安装和卸载，保存 `fresh-results.json`。本地可用 `Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates <候选输出目录> -OutputDirectory <新的测试目录>` 复测，脚本还会核对已安装应用版本和目录外数据。两套报告的内存均仅覆盖直接启动的进程。
 
+提交 `c759607` 的[同机实测](https://github.com/nanaminato/RelaxDesk/actions/runs/46908597861)同时通过了 RelaxPack 首次安装及卸载和 Inno 的 52 项用户级断言。下表为首次静默安装的单次墙钟耗时及启动进程工作集采样。Inno 测试启用了桌面快捷方式与其正式登记逻辑，RelaxPack 用基础候选配置。这是两种实际配置的对照，内存也未包含子进程。
+
+| 角色 | RelaxPack 安装 | Inno 安装 | RelaxPack 工作集峰值样本 | Inno 工作集峰值样本 |
+| --- | ---: | ---: | ---: | ---: |
+| Host | 3.365 s | 14.641 s | 23,494,656 B | 18,370,560 B |
+| Viewer | 1.609 s | 7.040 s | 17,833,984 B | 18,370,560 B |
+
 同步 `main` 的 `c9718b9` 后，在合并提交 `427d7822aab902ac39d19ce467efdeb248f5e9c2` 重新发布自包含角色载荷。应用源码与该 main 提交一致，原生模块源码无差异，因此复用了前一次构建的 x64 DLL。两个打包器使用同一对已校验的角色 ZIP。
 
 | 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 | RelaxPack 静默升级 |
