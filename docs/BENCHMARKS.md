@@ -13,6 +13,23 @@ MSTSC requires an RDP-enabled comparison host (e.g. Windows Pro/Server); Home is
 - Same tasks and measurement instruments. Repeat samples; report median/P50, P95, distributions and confidence limits when available.
 - Compare MSTSC, RelaxDesk, and (when available) a high-performance pixel-streaming tool such as Sunshine/Moonlight.
 
+## Device-manager verification
+
+Run these checks after building Host and Viewer for Windows.
+
+```powershell
+$viewer = Resolve-Path src/RelaxDesk.Viewer/bin/Release/net11.0-windows/RelaxDesk.Viewer.exe
+$hostExe = Resolve-Path src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.exe
+& $viewer --device-manager-contracts $hostExe build/device-manager-verification
+& $viewer --device-session-contracts $hostExe build/device-manager-verification
+```
+
+Run this in a signed-in Windows desktop with access to Credential Manager and the current-user TLS key store. The fixture reports a scan duration for one responding loopback Host and one unreachable loopback port. It also renders the empty state, card view and compact list to PNG. The second contract opens two approved loopback sessions with synthetic desktop frames, isolated clipboard/audio providers, and local thumbnail cleanup. Measure a separate LAN run with multiple responding and timing-out Hosts to evaluate scan responsiveness under load.
+
+On Windows build 20348 with Intel Graphics, the device-manager fixture measured 2,014.9 ms for the two-endpoint loopback scan. The separate synthetic WPF loopback runs rendered 60 frames in each mode. The bitmap run reported 0.59 ms P95 render submission. The D3D11 run reported 0.43 ms P95 draw submission, 0.35 ms P95 Present call, and zero full-frame readback bytes. These stage measurements do not represent physical input-to-photon latency.
+
+On physical Windows Home devices, verify direct TLS/approval, correct per-device settings on reconnect, cancel during approval, Relay lease changes, two different active Hosts, the clipboard ownership rule, and clean disconnect. Exercise DXGI/WGC, CPU/GPU rendering, input, clipboard, file and sound with real hardware. Test scale and keyboard navigation at the supported Windows DPI settings.
+
 ## Workloads
 
 1. Idle static desktop.

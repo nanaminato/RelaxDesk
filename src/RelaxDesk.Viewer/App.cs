@@ -97,13 +97,16 @@ public sealed class App : Application
             else if (args is ["--toolbar-contracts"]) ToolbarVerification.Run(app);
             else if (args is ["--interaction-preview", var interactionOutput]) ViewerWindow.RunInteractionPreview(app, interactionOutput);
             else if (args is ["--fullscreen-contracts", var fullscreenOutput]) ViewerWindow.VerifyFullscreenInteraction(app, fullscreenOutput);
+            else if (args is ["--device-session-contracts", var sessionHost, var sessionOutput]) ComputerManagerWindow.VerifySessions(app, sessionHost, sessionOutput);
+            else if (args is ["--device-manager-contracts", var statusHost, var deviceOutput]) ComputerManagerWindow.Verify(app, statusHost, deviceOutput);
             else if (args is ["--credential-contracts"]) ViewerWindow.VerifySavedCredentials(app);
             else if (args is ["--design-contracts", var designOutput]) ViewerWindow.VerifyDesign(app, designOutput);
             else if (args is ["--clipboard-paste-window"]) ClipboardPasteWindowVerification.Run(app);
             else if (args is ["--keyboard-contracts"]) KeyboardFocusVerification.Run(app);
             else if (args is ["--ui-contracts"]) ViewerUiVerification.Run(app, null);
             else if (args is ["--ui-contracts", var output]) ViewerUiVerification.Run(app, output);
-            else app.Run(new ViewerWindow(smoke));
+            else if (smoke is not null) app.Run(new ViewerWindow(smoke));
+            else app.Run(new ComputerManagerWindow());
         }
         finally { ViewerSessionLog.Close(); if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi); }
     }
@@ -125,9 +128,12 @@ public sealed partial class ViewerWindow : Window
     bool requestPointerSyncForVerification = true;
     readonly ViewerSmokeSettings? smoke;
     int smokeFrames;
-    public ViewerWindow(ViewerSmokeSettings? smoke = null)
+    public ViewerWindow(ViewerSmokeSettings? smoke = null) : this(smoke, managed: false) { }
+
+    internal ViewerWindow(ViewerSmokeSettings? smoke, bool managed)
     {
         this.smoke = smoke;
+        managedComputer = managed;
         ConfigureInterface();
         connect.Click += async (_, _) =>
         {
@@ -214,6 +220,7 @@ public sealed partial class ViewerWindow : Window
     {
         using var diagnosticScope=DiagnosticCorrelation.Begin();
         lastChannelTraffic = null;
+        managedClipboardBusy = false;
         TrafficAccountingStream? controlTraffic = null, fileTraffic = null, clipboardTraffic = null, audioTraffic = null;
         long videoReceivedBytes = 0;
         StopLocalPreview(); connectionCard.IsEnabled = false; disconnect.IsEnabled = true; connect.IsEnabled = false; using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime); session = cancellation; sequence = 0; ResetInputState();
@@ -239,7 +246,7 @@ public sealed partial class ViewerWindow : Window
         bool negotiated444 = false;
         string? displayedChromaWarning = null;
         chromaNotice.Visibility = Visibility.Collapsed;
-        using var connection = new SessionClient { ClientPlatform = "Windows", DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var connection = new SessionClient { ClientPlatform = "Windows", DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
@@ -340,6 +347,11 @@ public sealed partial class ViewerWindow : Window
             metrics.Add("render_submit", cpu.Submit(frame));if(!viewportInputReady)ApplyViewport(); metrics.Add("decode", frame.DecodeMilliseconds);
             metrics.Add("readback", frame.Timing.ReadbackMs); metrics.Add("decode_to_render_submit", Stopwatch.GetElapsedTime(frame.DecodedAt).TotalMilliseconds);
             Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport);
+            if (!lockedConsoleInput && ThumbnailFrame is { } thumbnail)
+            {
+                ThumbnailFrame = null;
+                thumbnail(frame);
+            }
             if (budgetComplete && decoded.Depth == 0) cancellation.Cancel();
             }
             catch (Exception error) { Failed("cpu-render", "cpu-submit", error); cancellation.Cancel(); }

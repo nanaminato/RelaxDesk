@@ -6,6 +6,8 @@ namespace RelaxDesk.Windows;
 // The legacy interface uses CF_UNICODETEXT; the rich interface is in the
 // WindowsContentClipboard partial. Virtual files use OLE on the rich clipboard STA.
 // All Win32 calls stay on the synchronizer thread; ownership uses a real HWND.
+public sealed class ClipboardWorkerBusyException() : IOException("Previous clipboard worker is still releasing native resources");
+
 public sealed partial class WindowsTextClipboard : ITextClipboard
 {
     const uint UnicodeText = 13;
@@ -48,7 +50,7 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
         this.fileSources=fileSources;this.localFilesChanged=localFilesChanged;this.remoteFilesReceived=remoteFilesReceived;
         // A stalled delayed-rendering owner cannot accumulate one native thread
         // per reconnect. New clipboard sessions fail closed until it returns.
-        if (Interlocked.CompareExchange(ref activeWorker, 1, 0) != 0) throw new IOException("Previous clipboard worker is still releasing native resources");
+        if (Interlocked.CompareExchange(ref activeWorker, 1, 0) != 0) throw new ClipboardWorkerBusyException();
         try
         {
             window = CreateWindowEx(0, "STATIC", "RelaxDesk clipboard worker", 0, 0, 0, 0, 0, -3, 0, 0, 0);

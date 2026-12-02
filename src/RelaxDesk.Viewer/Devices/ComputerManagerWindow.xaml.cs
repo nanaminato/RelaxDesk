@@ -1,0 +1,507 @@
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using RelaxDesk.Core;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.SharedUI;
+using RelaxDesk.Windows;
+
+namespace RelaxDesk.Viewer;
+
+public sealed partial class ComputerManagerWindow : Window
+{
+    readonly ComputerLibrary library;
+    readonly ComputerThumbnails thumbnails;
+    readonly ComputerPresence presence = new();
+    readonly ComputerSessions sessions = new();
+    readonly CancellationTokenSource lifetime = new();
+    readonly SemaphoreSlim writes = new(1, 1);
+    readonly Dictionary<Guid, Card> cards = [];
+    readonly Dictionary<Guid, Window> prompts = [];
+    SavedComputers? collection;
+    Guid? detailId;
+    bool shutdown, exiting, loadingLibrary;
+    Task refreshLoop = Task.CompletedTask;
+
+    public static readonly DependencyProperty ListViewProperty =
+        DependencyProperty.Register(nameof(ListView), typeof(bool), typeof(ComputerManagerWindow));
+    public bool ListView { get => (bool)GetValue(ListViewProperty); private set => SetValue(ListViewProperty, value); }
+
+    public ComputerManagerWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "RelaxDesk", "preferences")) { }
+
+    internal ComputerManagerWindow(string directory)
+    {
+        library = new(directory);
+        thumbnails = new(Path.Combine(directory, "device-thumbnails"));
+        InitializeComponent();
+        sort.SelectedIndex = 0;
+        SizeChanged += (_, _) => UpdateDetails();
+        var localization = LocalizationManager.Current;
+        languages.ItemsSource = localization.AvailableLanguages;
+        languages.SelectedValue = localization.CurrentLanguageCode;
+        localization.LanguageChanged += RefreshLanguage;
+        Closed += (_, _) => localization.LanguageChanged -= RefreshLanguage;
+        if (!App.VerificationMode) DiagnosticLogToggle.Bind(diagnostics, DiagnosticLogSetting.Viewer);
+        sessions.Changed += UpdateStatuses;
+        sessions.Connected += async device => await Perform(async () =>
+        {
+            await Write(() => library.Change(current => current with
+            {
+                Entries = current.Entries.Select(entry => entry.Id == device.Id && entry.TrustKey == device.TrustKey ? entry with { LastConnectedAt = DateTimeOffset.UtcNow } : entry).ToArray()
+            }));
+        });
+        sessions.PreferencesChanged += async (device, before, after) => await Perform(() =>
+            ChangeDevice(device.Id, entry => entry.TrustKey == device.TrustKey
+                ? entry with { Preferences = MergeSessionPreferences(entry.Preferences, before, after) } : entry));
+        Loaded += Initialize;
+        Closing += FinishClosing;
+    }
+
+    async void Initialize(object sender, RoutedEventArgs args)
+    {
+        Loaded -= Initialize;
+        await Perform(LoadLibrary);
+    }
+
+    async Task LoadLibrary()
+    {
+        if (loadingLibrary || collection is not null) return;
+        loadingLibrary = true;
+        try
+        {
+            var loaded = await library.Load();
+            if (shutdown) return;
+            Apply(loaded);
+            add.IsEnabled = true;
+            refreshLoop = RefreshPeriodically();
+        }
+        finally { loadingLibrary = false; }
+    }
+
+    async void FinishClosing(object? sender, CancelEventArgs args)
+    {
+        if (exiting) return;
+        args.Cancel = true;
+        if (shutdown) return;
+        shutdown = true;
+        lifetime.Cancel();
+        try { await sessions.CloseAll(); }
+        catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-session-close", error); }
+        await refreshLoop;
+        await writes.WaitAsync();
+        writes.Release();
+        lifetime.Dispose();
+        exiting = true;
+        // The first Closing call may still be on the stack when nothing was running.
+        _ = Dispatcher.BeginInvoke(Close);
+    }
+
+    void Apply(SavedComputers value)
+    {
+        collection = value;
+        saveThumbnails.IsChecked = value.SaveThumbnails;
+        ListView = value.ListView;
+        LocalizedText.Bind(viewMode, "Content", ListView ? "Devices.Cards" : "Devices.List");
+        foreach (var stale in cards.Keys.Except(value.Entries.Select(device => device.Id)).ToArray()) cards.Remove(stale);
+        foreach (var device in value.Entries)
+        {
+            if (!cards.TryGetValue(device.Id, out var card) || card.Device != device)
+                cards[device.Id] = new Card(device, value.SaveThumbnails ? thumbnails.Load(device.Id) : null);
+            else if (!value.SaveThumbnails) card.Thumbnail = null;
+        }
+        UpdateStatuses();
+        Render();
+    }
+
+    void Render()
+    {
+        if (devices is null || collection is null) return;
+        bool showSettings = settings.IsChecked == true;
+        bool showRecent = recent.IsChecked == true;
+        bool showFavorites = favorites.IsChecked == true;
+        LocalizedText.Bind(heading, "Text", showSettings ? "Devices.Settings" : showRecent ? "Devices.Recent" : showFavorites ? "Devices.Favorites" : "Devices.All");
+        settingsPanel.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
+        actions.Visibility = deviceScroll.Visibility = showSettings ? Visibility.Collapsed : Visibility.Visible;
+        string query = search.Text.Trim();
+        var filtered = collection.Entries.Where(device =>
+            (!showRecent || device.LastConnectedAt is not null || device.LegacyHistoryOrder is not null) && (!showFavorites || device.Favorite) &&
+            (device.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+             device.Address.Contains(query, StringComparison.OrdinalIgnoreCase)));
+        var ordered = showRecent || sort.SelectedIndex == 1 ? filtered.OrderByDescending(device => device.LastConnectedAt).ThenBy(device => device.LegacyHistoryOrder ?? int.MaxValue) :
+            filtered.OrderBy(device => device.Name, StringComparer.CurrentCultureIgnoreCase);
+        var shown = ordered.ThenBy(device => device.Name, StringComparer.CurrentCultureIgnoreCase).Select(device => cards[device.Id]).ToArray();
+        devices.ItemsSource = shown;
+        UpdateDetails();
+        empty.Visibility = !showSettings && shown.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        LocalizedText.Bind(emptyText, "Text", query.Length > 0 ? "Devices.NoMatches" :
+            showRecent ? "Devices.NoRecent" : showFavorites ? "Devices.NoFavorites" : "Devices.Empty");
+    }
+
+    void UpdateStatuses()
+    {
+        foreach (var card in cards.Values)
+        {
+            var phase = sessions.Phase(card.Device.Id);
+            string key = phase switch
+            {
+                ConnectionPhase.Connected => "Connected",
+                ConnectionPhase.Connecting => "Connecting",
+                ConnectionPhase.Failed => "Failed",
+                _ => presence.State(card.Device).ToString()
+            };
+            card.SetStatus(key);
+        }
+    }
+
+    async Task RefreshPeriodically()
+    {
+        try
+        {
+            await Refresh();
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+            while (await timer.WaitForNextTickAsync(lifetime.Token)) await Refresh();
+        }
+        catch (OperationCanceledException) when (shutdown) { }
+    }
+
+    Task Refresh() => collection is null || shutdown ? Task.CompletedTask :
+        presence.Refresh(collection.Entries.Where(device => sessions.Phase(device.Id) != ConnectionPhase.Connected).ToArray(), UpdateStatuses, lifetime.Token);
+
+    async Task Write(Func<Task<SavedComputers>> operation)
+    {
+        if (shutdown) return;
+        await writes.WaitAsync();
+        try { Apply(await operation()); }
+        finally { writes.Release(); }
+    }
+
+    async Task Perform(Func<Task> operation)
+    {
+        if (shutdown) return;
+        notice.Text = "";
+        try { await operation(); }
+        catch (OperationCanceledException) when (shutdown) { }
+        catch (Exception error) when (ComputerLibrary.StorageError(error))
+        {
+            ViewerSessionLog.Record("device-operation-failed", error);
+            LocalizedText.Bind(notice, "Text", "Devices.StorageError");
+        }
+    }
+
+    async Task Edit(SavedComputer? device)
+    {
+        if (collection is null) return;
+        ViewerCredential? credential = device is null ? null :
+            await ReadCredential(device);
+        var defaults = device?.Preferences ?? await Task.Run(library.DefaultPreferences);
+        if (shutdown) return;
+        if (new ViewerWindow(null, managed: true).EditComputer(this, device, credential, defaults) is not { } result) return;
+        string oldAddress = device?.TrustKey ?? "";
+        await Write(() => library.Save(result.Device, result.Password, result.Remember));
+        if (result.TrustReset is { } reset)
+            PasswordLoginSettings.SaveServerPin(reset, null);
+        if (device is not null && oldAddress != result.Device.TrustKey)
+        {
+            await thumbnails.Delete(device.Id);
+            cards[device.Id].Thumbnail = null;
+        }
+        if (result.Connect) _ = Perform(() => Connect(result.Device.Id, result.Password));
+        _ = Perform(Refresh);
+    }
+
+    async Task<ViewerCredential?> ReadCredential(SavedComputer device)
+    {
+        try { return await Task.Run(() => library.ReadCredential(device) ?? library.ReadLegacyCredential(device)); }
+        catch (Exception error) when (ComputerLibrary.StorageError(error))
+        {
+            ViewerSessionLog.Record("device-credential-load", error);
+            LocalizedText.Bind(notice, "Text", "Ui.SavedCredentials.Text099");
+            return null;
+        }
+    }
+
+    async Task Connect(Guid id, string? providedPassword = null)
+    {
+        if (collection?.Entries.FirstOrDefault(entry => entry.Id == id) is not { } device) return;
+        await sessions.Open(device, async cancellation =>
+        {
+            if (providedPassword?.Length > 0) return new ViewerCredential(device.UserName, providedPassword);
+            var saved = await ReadCredential(device);
+            return saved ?? (cancellation.IsCancellationRequested || shutdown ? null : await RequestCredential(device, cancellation));
+        }, () => _ = Perform(() => Connect(id)), () => _ = Perform(() => Edit(collection?.Entries.FirstOrDefault(entry => entry.Id == id))),
+            message => notice.Text = message, frame => _ = SaveThumbnail(device, frame));
+    }
+
+    async Task SaveThumbnail(SavedComputer device, DecodedMedia frame)
+    {
+        if (collection?.SaveThumbnails != true || !cards.TryGetValue(device.Id, out var card) || card.Device.TrustKey != device.TrustKey) return;
+        try
+        {
+            await thumbnails.Save(device.Id, frame);
+            if (collection?.SaveThumbnails == true && cards.TryGetValue(device.Id, out var current) && current.Device.TrustKey == device.TrustKey)
+                current.Thumbnail = thumbnails.Load(device.Id);
+        }
+        catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-thumbnail-save", error); }
+    }
+
+    async Task<ViewerCredential?> RequestCredential(SavedComputer device, CancellationToken cancellation)
+    {
+        var completion = new TaskCompletionSource<ViewerCredential?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialog = CreateDialog("Devices.Password");
+        var panel = (StackPanel)dialog.Content;
+        var user = new TextBox { Text = device.UserName, MaxLength = PasswordVerifier.MaximumUserNameLength };
+        var password = new PasswordBox { MaxLength = PasswordVerifier.MaximumPasswordLength };
+        panel.Children.Add(LocalizedText.Bind(new Label { Target = user }, "Content", "Devices.User"));
+        panel.Children.Add(user);
+        panel.Children.Add(LocalizedText.Bind(new Label { Target = password }, "Content", "Devices.Password"));
+        panel.Children.Add(password);
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(status);
+        var buttons = DialogButtons(panel);
+        ViewerCredential? result = null;
+        AddAction(buttons, "Viewer.Connect", () =>
+        {
+            string name = user.Text.Trim();
+            if (!PasswordVerifier.ValidUserName(name) || !PasswordVerifier.ValidPasswordLength(password.Password.Length))
+            {
+                LocalizedText.Bind(status, "Text", "Ui.ConnectionLifecycle.Text462", PasswordVerifier.MinimumPasswordLength, PasswordVerifier.MaximumPasswordLength);
+                return;
+            }
+            result = new(name, password.Password);
+            dialog.Close();
+        }, isDefault: true);
+        AddAction(buttons, "Common.Cancel", dialog.Close);
+        prompts.Add(device.Id, dialog);
+        dialog.Closed += (_, _) =>
+        {
+            password.Clear();
+            prompts.Remove(device.Id);
+            completion.TrySetResult(result);
+        };
+        dialog.Loaded += (_, _) => { if (user.Text.Length == 0) user.Focus(); else password.Focus(); };
+        using var registration = cancellation.Register(() => Dispatcher.BeginInvoke(() =>
+        {
+            if (dialog.IsVisible) dialog.Close();
+        }));
+        dialog.Show();
+        return await completion.Task;
+    }
+
+    Window CreateDialog(string title)
+    {
+        var dialog = new Window
+        {
+            Owner = this, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.WidthAndHeight,
+            Content = new StackPanel { Width = 335, Margin = new Thickness(20) }
+        };
+        return LocalizedText.Bind(dialog, "Title", title);
+    }
+
+    static StackPanel DialogButtons(Panel panel)
+    {
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        panel.Children.Add(buttons);
+        return buttons;
+    }
+
+    static void AddAction(Panel panel, string key, Action action, bool isDefault = false)
+    {
+        var button = LocalizedText.Bind(new Button { IsDefault = isDefault }, "Content", key);
+        button.Click += (_, _) => action();
+        panel.Children.Add(button);
+    }
+
+    async Task Rename(SavedComputer device)
+    {
+        var dialog = CreateDialog("Devices.Rename");
+        var panel = (StackPanel)dialog.Content;
+        var name = new TextBox { Text = device.Name, MaxLength = 96 };
+        panel.Children.Add(LocalizedText.Bind(new Label { Target = name }, "Content", "Devices.Name"));
+        panel.Children.Add(name);
+        var buttons = DialogButtons(panel);
+        AddAction(buttons, "Devices.Save", () => { if (name.Text.Trim().Length > 0) dialog.DialogResult = true; }, isDefault: true);
+        AddAction(buttons, "Common.Cancel", dialog.Close);
+        dialog.Loaded += (_, _) => { name.SelectAll(); name.Focus(); };
+        if (dialog.ShowDialog() == true)
+            await ChangeDevice(device.Id, entry => entry with { Name = name.Text.Trim() });
+    }
+
+    static ViewerPreferences MergeSessionPreferences(ViewerPreferences saved, ViewerPreferences before, ViewerPreferences after) =>
+        saved with
+        {
+            FramesPerSecond = before.FramesPerSecond != after.FramesPerSecond ? after.FramesPerSecond : saved.FramesPerSecond,
+            Bitrate = before.Bitrate != after.Bitrate ? after.Bitrate : saved.Bitrate,
+            VideoMaximumHeight = before.VideoMaximumHeight != after.VideoMaximumHeight ? after.VideoMaximumHeight : saved.VideoMaximumHeight,
+            AutomaticVideoQuality = before.AutomaticVideoQuality != after.AutomaticVideoQuality ? after.AutomaticVideoQuality : saved.AutomaticVideoQuality,
+            Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
+        };
+
+    Task ChangeDevice(Guid id, Func<SavedComputer, SavedComputer> change) => Write(() => library.Change(current =>
+        current with { Entries = current.Entries.Select(entry => entry.Id == id ? change(entry) : entry).ToArray() }));
+
+    async Task Delete(SavedComputer device)
+    {
+        if (MessageBox.Show(this, Strings.Format("Devices.DeleteConfirm", device.Name), Strings.Get("Devices.Delete"),
+                MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        sessions.Close(device.Id);
+        await Write(() => library.Delete(device.Id));
+        await thumbnails.Delete(device.Id);
+    }
+
+    void ShowDeviceMenu(FrameworkElement control)
+    {
+        if (control.DataContext is not Card card) return;
+        var device = card.Device;
+        var menu = new ContextMenu { PlacementTarget = control, Placement = PlacementMode.MousePoint };
+        void Item(string key, Func<Task> action)
+        {
+            var item = LocalizedText.Bind(new MenuItem(), "Header", key);
+            item.Click += async (_, _) => await Perform(action);
+            menu.Items.Add(item);
+        }
+
+        Item("Viewer.Connect", () => Connect(device.Id));
+        var phase = sessions.Phase(device.Id);
+        if (phase is ConnectionPhase.Connecting or ConnectionPhase.Connected)
+            Item(phase == ConnectionPhase.Connected ? "Devices.Disconnect" : "Viewer.CancelConnection", () =>
+            {
+                sessions.Close(device.Id);
+                return Task.CompletedTask;
+            });
+        Item("Devices.Edit", () => Edit(device));
+        Item("Devices.Rename", () => Rename(device));
+        Item(device.Favorite ? "Devices.Unfavorite" : "Devices.Favorite", () => ChangeDevice(device.Id, entry => entry with { Favorite = !entry.Favorite }));
+        if (ActualWidth >= 790)
+            Item("Devices.Details", () =>
+            {
+                detailId = device.Id;
+                UpdateDetails();
+                return Task.CompletedTask;
+            });
+        Item("Devices.Delete", () => Delete(device));
+        menu.IsOpen = true;
+    }
+
+    void UpdateDetails()
+    {
+        if (detailPanel is null) return;
+        if (settings.IsChecked == true || ActualWidth < 790 || detailId is not { } id || !cards.TryGetValue(id, out var card))
+        {
+            detailPanel.Visibility = Visibility.Collapsed;
+            detailPanel.DataContext = null;
+            return;
+        }
+        detailPanel.DataContext = card;
+        detailPanel.Visibility = Visibility.Visible;
+        var options = card.Device.Preferences;
+        string transport = options.RgbLossless || options.H264444 || options.Network == 1 ? "TCP" :
+            options.Network == 2 && card.Device.Relay is null ? "UDP" : Strings.Get("Common.Automatic");
+        string height = options.VideoMaximumHeight is int limit ? $"{limit}p" : Strings.Get("Common.Automatic");
+        string Label(string key) => Strings.Get(key).TrimEnd(' ', ':', '\uFF1A');
+        detailProfile.Text = $"{Label("Viewer.MediaTransport")} · {transport}\n" +
+            $"{Label("Devices.Resolution")} · {height}\n" +
+            $"{Label("Viewer.FrameRateLimit")} · {options.FramesPerSecond} FPS";
+    }
+
+    void CloseDetails(object sender, RoutedEventArgs args)
+    {
+        detailId = null;
+        UpdateDetails();
+    }
+
+    async void EditDetails(object sender, RoutedEventArgs args)
+    {
+        if (detailPanel.DataContext is Card card) await Perform(() => Edit(card.Device));
+    }
+
+    void RefreshLanguage(object? sender, EventArgs args) => Dispatcher.BeginInvoke(() =>
+    {
+        languages.SelectedValue = LocalizationManager.Current.CurrentLanguageCode;
+        UpdateStatuses();
+        Render();
+    });
+    void LanguageChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (languages.SelectedItem is LanguageOption option && LocalizationManager.Current.CurrentLanguageCode != option.Code)
+            LocalizationManager.Current.SetLanguage(option.Code);
+    }
+    void PageClick(object sender, RoutedEventArgs args) => Render();
+    void SearchChanged(object sender, TextChangedEventArgs args) => Render();
+    void SortChanged(object sender, SelectionChangedEventArgs args) => Render();
+    async void AddClick(object sender, RoutedEventArgs args) => await Perform(() => Edit(null));
+    async void RefreshClick(object sender, RoutedEventArgs args) => await Perform(collection is null ? LoadLibrary : Refresh);
+    async void ViewClick(object sender, RoutedEventArgs args) => await Perform(() =>
+        Write(() => library.Change(current => current with { ListView = !current.ListView })));
+    async void ThumbnailSettingClick(object sender, RoutedEventArgs args)
+    {
+        bool enabled = saveThumbnails.IsChecked == true;
+        await Perform(async () =>
+        {
+            await Write(() => library.Change(current => current with { SaveThumbnails = enabled }));
+            if (!enabled) await ClearThumbnails();
+        });
+        saveThumbnails.IsChecked = collection?.SaveThumbnails == true;
+    }
+    async void ClearThumbnailsClick(object sender, RoutedEventArgs args) => await Perform(ClearThumbnails);
+    async Task ClearThumbnails()
+    {
+        await thumbnails.Delete();
+        foreach (var card in cards.Values) card.Thumbnail = null;
+    }
+
+    async void DeviceClick(object sender, RoutedEventArgs args)
+    {
+        if (((FrameworkElement)sender).DataContext is Card card)
+        {
+            if (prompts.TryGetValue(card.Device.Id, out var prompt)) prompt.Activate();
+            else await Perform(() => Connect(card.Device.Id));
+        }
+    }
+    void DeviceMenu(object sender, RoutedEventArgs args) => ShowDeviceMenu((FrameworkElement)sender);
+    void DeviceRightClick(object sender, MouseButtonEventArgs args)
+    {
+        args.Handled = true;
+        ShowDeviceMenu((FrameworkElement)sender);
+    }
+
+    sealed class Card(SavedComputer device, ImageSource? thumbnail) : INotifyPropertyChanged
+    {
+        public SavedComputer Device { get; } = device;
+        public string Name => Device.Name;
+        public string Address => Device.Address;
+        public string FavoriteMark => Device.Favorite ? "★" : "";
+        string status = "";
+        public string Status => status;
+        public Brush StatusColor { get; private set; } = Brushes.SlateGray;
+        ImageSource? preview = thumbnail;
+        public ImageSource? Thumbnail
+        {
+            get => preview;
+            set { if (preview != value) { preview = value; PropertyChanged?.Invoke(this, new(nameof(Thumbnail))); } }
+        }
+
+        public void SetStatus(string key)
+        {
+            string text = Strings.Get("Devices." + key);
+            if (status == text) return;
+            status = text;
+            StatusColor = key switch
+            {
+                "Connected" or "Online" => Brushes.SeaGreen,
+                "Connecting" or "Checking" => Brushes.RoyalBlue,
+                "Failed" or "Unverified" => Brushes.DarkOrange,
+                _ => Brushes.SlateGray
+            };
+            PropertyChanged?.Invoke(this, new(nameof(Status)));
+            PropertyChanged?.Invoke(this, new(nameof(StatusColor)));
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+}

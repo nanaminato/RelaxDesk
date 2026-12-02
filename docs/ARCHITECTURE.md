@@ -10,7 +10,7 @@ RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Andr
 | Rendezvous | HTTPS 设备目录与独立的透明 Relay 通道配对。SQLite 保存设备登记和撤销，在线状态及 Relay 会话在内存中管理 |
 | Host / HostShell | Host 协调网络和会话；HostShell 提供本机设置、明确批准和服务维护入口 |
 | Windows 平台层与 native 模块 | 交互会话检查、采集、输入、剪贴板、音频及图形/编解码互操作 |
-| Windows Viewer | 连接界面、解码与显示、本地输入及桌面资源集成 |
+| Windows Viewer | 本地设备库、连接配置编辑、后台在线探测、独立会话窗口、解码与显示、本地输入及桌面资源集成 |
 | Android Viewer / Android.Media | Android UI、MediaCodec/Surface 和可独立测试的队列、视口、生命周期逻辑 |
 | Service | 小型本地会话协调 broker；不在 Session 0 采集桌面或处理媒体 |
 
@@ -35,6 +35,10 @@ Windows Viewer 在已获输入授权、位于前台且全屏远程画面持有�
 初始控制连接使用 TCP/TLS。文件、富剪贴板和音频使用独立绑定的 TLS 通道。它们通过会话票据与已认证连接关联，不接受独立的未授权操作。Windows 剪贴板用本机快照标记、内容摘要和文件路径识别远程回显与重复观测，写后序号在关闭剪贴板后确定；文本、HTML 和图片没有产品级大小上限，只有缓冲区和 PNG 字段的工程边界。Windows 双方协商按需文件粘贴时，复制只同步会话内清单，目标通过 OLE 发布虚拟文件。目标首次读取文件流时才在对应的文件 TLS 通道分块拉取内容，Shell 可逐块读取，涉及文件末尾的读取等待 SHA-256 校验。支持异步提取的 Shell 目标可在后台读取。Host 反向拉取使用独立的一次性绑定票据和同一证书，双方文件通道在此模式下仅允许读取已复制的选择。与旧版本连接时使用原有的暂存和 `CF_HDROP` 流程。富剪贴板发生 I/O 断流时，Viewer 改用已授权的文件 TLS 通道查询 Host 当前的文件复制快照。双方协商恢复时，Host 通过控制流发放一次性票据，Viewer 用相同证书指纹重建富剪贴板 TLS，复用原会话授权与剪贴板状态。测试入口、根因和双机步骤见[验收清单](CLIPBOARD-WINDOWS-ACCEPTANCE.md)。
 
 设备 ID 会话通过 HTTPS 目录查找 Host，经透明 Relay 建立固定证书的端到端 TLS 控制连接。Windows 和带原生组件的 Android 可在审批后协商 QUIC DATAGRAM 视频、可靠控制流及平台支持的独立业务流，并保留 TCP/TLS 回退。完整选路、平台支持和验收范围见 [P2P 与 Relay 设计](P2P-RELAY-DESIGN.md)。
+
+Windows Viewer 的设备库复用 `ViewerPreferences`、直连地址及 Relay 路由模型。设备记录与版本化 JSON 一起原子替换，损坏时读取有效备份，密码通过每条配置的随机标识从当前 Windows 用户的 Credential Manager 读取。设置、设备和最近连接仅保存在本机。
+
+直连状态探测在已有控制端口完成 TLS 和固定的 `host-status-v1` 往返。Host 在密码认证、会话授权、附件路由和采集之前应答固定的 `host-reachable-v1`，随后释放连接。探测沿用 Host TLS 接入限额，每次最多 3 秒，Viewer 同时最多执行 4 个探测。设备 ID 使用目录 HTTPS 租约与已保存指纹比对，沿用现有 Relay/P2P 选路模型。
 
 当前连接使用密码与设备私钥证明、证书固定和首次设备本机批准。受信任设备仍需有效密码；设备可撤销。Host 同时只允许一个控制会话。详见[连接安全](SESSION-ADMISSION.md)。
 

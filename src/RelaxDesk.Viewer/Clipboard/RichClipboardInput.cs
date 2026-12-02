@@ -35,6 +35,17 @@ public sealed partial class ViewerWindow
                     remoteFilesReceived: sources is null ? Remote : null, remoteFilePull: pull);
                 ready.TrySetResult(provider as ILocalFileClipboard);return provider;
             }
+            catch (ClipboardWorkerBusyException) when (managedComputer)
+            {
+                ready.TrySetResult(null);
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    managedClipboardBusy = true;
+                    UpdateViewTitle();
+                });
+                throw;
+            }
             catch{ready.TrySetResult(null);throw;}
         }
         var offers=Channel.CreateBounded<Packet>(new BoundedChannelOptions(1)

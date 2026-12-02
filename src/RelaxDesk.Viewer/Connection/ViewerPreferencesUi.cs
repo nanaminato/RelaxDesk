@@ -14,7 +14,7 @@ public sealed partial class ViewerWindow
 
     void ConfigurePreferences()
     {
-        if (!App.VerificationMode)
+        if (!App.VerificationMode && !managedComputer)
         {
             preferencesStore = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "preferences", "viewer.json"));
             DiagnosticLogToggle.Bind(diagnosticLogging, DiagnosticLogSetting.Viewer);
@@ -92,6 +92,11 @@ public sealed partial class ViewerWindow
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true
         };
         if (previousAutomatic != preferences.AutomaticVideoQuality) AutomaticVideoModeChanged();
+        if (appliedDevicePreferences is { } applied && applied != preferences)
+        {
+            appliedDevicePreferences = preferences;
+            ManagedPreferencesChanged?.Invoke(applied, preferences);
+        }
         if (preferencesStore is not { } store) return;
         var snapshot = preferences;
         // Serialize writes off the Dispatcher and let the final close flush them.

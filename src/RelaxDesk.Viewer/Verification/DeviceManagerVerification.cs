@@ -1,0 +1,203 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using RelaxDesk.Core;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Windows;
+
+namespace RelaxDesk.Viewer;
+
+public sealed partial class ComputerManagerWindow
+{
+    internal static void Verify(Application app, string hostExecutable, string output)
+    {
+        string root = Path.Combine(Path.GetFullPath(output), "device-manager-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var info = new ProcessStartInfo(Path.GetFullPath(hostExecutable))
+        {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            RedirectStandardError = true, CreateNoWindow = true
+        };
+        info.ArgumentList.Add("--status-fixture");
+        using var host = Process.Start(info) ?? throw new IOException("Host fixture did not start");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(28));
+        var window = new ComputerManagerWindow(root);
+        var fixtureStore = new SavedComputerStore(Path.Combine(root, "devices.json"));
+        const string password = "synthetic-contract-password";
+        var credentialIds = new List<Guid>();
+
+        void Check(bool result, string stage)
+        {
+            if (!result) throw new InvalidOperationException("Device manager contract: " + stage);
+        }
+
+        async Task Until(Func<bool> condition)
+        {
+            while (!condition()) await Task.Delay(20, timeout.Token);
+        }
+
+        void Snapshot(string name)
+        {
+            window.UpdateLayout();
+            var content = (FrameworkElement)window.Content;
+            var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(content);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Create(Path.Combine(root, name));
+            encoder.Save(stream);
+        }
+
+        ComputerEdit? Editor(SavedComputer? device, Action<ViewerWindow> interact)
+        {
+            var editor = new ViewerWindow(null, managed: true);
+            editor.Loaded += (_, _) => _ = editor.Dispatcher.BeginInvoke(() => interact(editor), DispatcherPriority.ApplicationIdle);
+            return editor.EditComputer(window, device, device is null ? null : window.library.ReadCredential(device), new());
+        }
+
+        static IEnumerable<T> Children<T>(DependencyObject source) where T : DependencyObject
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(source); i++)
+            {
+                var child = VisualTreeHelper.GetChild(source, i);
+                if (child is T typed) yield return typed;
+                foreach (var nested in Children<T>(child)) yield return nested;
+            }
+        }
+
+        window.Loaded += async (_, _) =>
+        {
+            try
+            {
+                await Until(() => window.collection is not null);
+                Check(window.devices.Items.Count == 0 && window.empty.IsVisible, "first launch displays the empty device list");
+                Snapshot("empty.png");
+                string? listening;
+                do
+                {
+                    listening = await host.StandardOutput.ReadLineAsync(timeout.Token) ??
+                        throw new IOException("Host fixture closed: " + await host.StandardError.ReadToEndAsync(timeout.Token));
+                }
+                while (!listening.StartsWith("RD_EVENT ", StringComparison.Ordinal));
+                using var payload = JsonDocument.Parse(listening["RD_EVENT ".Length..]);
+                int port = payload.RootElement.GetProperty("port").GetInt32();
+
+                var created = Editor(null, editor =>
+                {
+                    Children<TextBox>((DependencyObject)editor.FindName("signInForm")).First().Text = "Office PC";
+                    ((TextBox)editor.FindName("host")).Text = "127.0.0.1";
+                    ((TextBox)editor.FindName("port")).Text = port.ToString();
+                    ((TextBox)editor.FindName("loginName")).Text = "fixture-user";
+                    ((PasswordBox)editor.FindName("token")).Password = password;
+                    ((CheckBox)editor.FindName("rememberCredentials")).IsChecked = true;
+                    var save = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.Save")));
+                    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }) ?? throw new IOException("Add editor did not save");
+                await window.Write(() => window.library.Save(created.Device, created.Password, created.Remember));
+                var device = fixtureStore.Load()!.Entries.Single();
+                credentialIds.Add(device.CredentialId!.Value);
+                Check(device.Endpoint?.Port == port && window.library.ReadCredential(device)?.Password == password, "save and Credential Manager round trip");
+                Check(!File.ReadAllText(Path.Combine(root, "devices.json")).Contains(password, StringComparison.Ordinal), "no plaintext password");
+                Check(Editor(device, editor =>
+                {
+                    var editorHost = (TextBox)editor.FindName("host");
+                    Check(editorHost.Text == "127.0.0.1", "editor loads saved address");
+                    editorHost.Text = "localhost";
+                    editor.Close();
+                }) is null && fixtureStore.Load()!.Entries.Single().Endpoint?.Address == "127.0.0.1", "cancel leaves saved configuration intact");
+
+                var offline = device with { Id = Guid.NewGuid(), Name = "Offline Workstation", Endpoint = new("127.0.0.1", 1),
+                    Preferences = device.Preferences with { FramesPerSecond = 60, Network = 1, Gpu = false, VideoMaximumHeight = 720 }, Favorite = true };
+                await window.Write(() => window.library.Save(offline, password, true));
+                var second = fixtureStore.Load()!.Entries.Single(entry => entry.Id == offline.Id);
+                credentialIds.Add(second.CredentialId!.Value);
+                Check(second.Preferences.FramesPerSecond == 60 && device.Preferences.FramesPerSecond != 60 &&
+                    second.Preferences.VideoMaximumHeight == 720, "independent settings survive reloading");
+                var probeClock = Stopwatch.StartNew();
+                await window.Refresh();
+                Console.WriteLine(FormattableString.Invariant($"initial_status_scan_ms={probeClock.Elapsed.TotalMilliseconds:F1} devices=2"));
+                Check(window.presence.State(device) == ComputerReachability.Online, "actual production admission endpoint answers probe");
+                Check(window.presence.State(second) != ComputerReachability.Offline, "first connection failure is debounced");
+                await window.Refresh();
+                Check(window.presence.State(second) == ComputerReachability.Offline, "second failure marks unreachable");
+                Check(window.devices.Items.Count == 2, "both devices shown");
+                window.detailId = device.Id;
+                window.UpdateDetails();
+                Snapshot("cards.png");
+                window.search.Text = "Office";
+                Check(window.devices.Items.Count == 1, "search matches one device");
+                window.search.Clear();
+                window.favorites.IsChecked = true;
+                window.Render();
+                Check(window.devices.Items.Count == 1, "favorites filters devices");
+                window.all.IsChecked = true;
+                await window.Write(() => window.library.Change(current => current with { ListView = true }));
+                window.Width = 650;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Snapshot("list-compact.png");
+                Check(window.ListView && !window.detailPanel.IsVisible, "list preference and compact layout");
+                await host.StandardInput.WriteLineAsync("STOP");
+                await host.StandardInput.FlushAsync();
+                await host.WaitForExitAsync(timeout.Token);
+                string events = await host.StandardOutput.ReadToEndAsync(timeout.Token);
+                Check(host.ExitCode == 0 && !events.Contains("RD_EVENT", StringComparison.Ordinal), "status probe emitted no approval, capture or session events");
+                await window.Refresh();
+                Check(window.presence.State(device) == ComputerReachability.Online, "brief outage retains reachable state");
+                await window.Refresh();
+                Check(window.presence.State(device) == ComputerReachability.Offline, "stopped Host becomes unreachable");
+                var edited = Editor(second, editor =>
+                {
+                    ((TextBox)editor.FindName("port")).Text = "2";
+                    ((PasswordBox)editor.FindName("token")).Password = password;
+                    ((ComboBox)editor.FindName("videoFrameRate")).SelectedValue = 120;
+                    var save = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.Save")));
+                    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }) ?? throw new IOException("Edit did not save");
+                await window.Write(() => window.library.Save(edited.Device, edited.Password, edited.Remember));
+                second = fixtureStore.Load()!.Entries.Single(entry => entry.Id == second.Id);
+                credentialIds.Add(second.CredentialId!.Value);
+                Check(second.Endpoint?.Port == 2 && second.Preferences.FramesPerSecond == 120 &&
+                    second.Preferences.VideoMaximumHeight == 720, "edit saves changed settings and preserves unrelated options");
+                var pendingDevice = second with { Id = Guid.NewGuid(), Name = "Prompt", Endpoint = new("127.0.0.1", 3) };
+                await window.Write(() => window.library.Save(pendingDevice, "", false));
+                var pendingConnection = window.Connect(pendingDevice.Id);
+                await Until(() => window.prompts.ContainsKey(pendingDevice.Id));
+                window.sessions.Close(pendingDevice.Id);
+                await pendingConnection;
+                Check(!window.prompts.ContainsKey(pendingDevice.Id) && window.sessions.Phase(pendingDevice.Id) == ConnectionPhase.Idle,
+                    "cancel during credential prompt clears the pending session");
+                await window.Write(() => window.library.Delete(pendingDevice.Id));
+                await window.Connect(second.Id);
+                Check(window.sessions.Phase(second.Id) == ConnectionPhase.Failed && window.IsVisible, "failed direct connection leaves manager open");
+                window.sessions.Close(second.Id);
+                await window.Connect(second.Id);
+                Check(window.sessions.Phase(second.Id) == ConnectionPhase.Failed, "direct connection can be retried");
+                window.sessions.Close(second.Id);
+                await window.Write(() => window.library.Delete(second.Id));
+                Check(fixtureStore.Load()!.Entries is [{ Name: "Office PC" }] && window.library.ReadCredential(second) is null,
+                    "delete removes configuration and protected credential");
+                File.WriteAllText(Path.Combine(root, "devices.json"), "{broken");
+                Check(fixtureStore.Load()?.Entries is [{ Name: "Office PC" }], "backup recovery does not resurrect a deleted device");
+                Console.WriteLine("PASS device manager WPF, storage, credential isolation, TLS Host presence, debounce and retry; fixtures=" + root);
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+                Environment.ExitCode = 1;
+            }
+            finally
+            {
+                var store = new ViewerCredentialStore("RelaxDesk.Viewer.Device");
+                foreach (var key in credentialIds) store.Delete(key.ToString("N"));
+                window.Close();
+            }
+        };
+        try { app.Run(window); }
+        finally { if (!host.HasExited) host.Kill(entireProcessTree: true); }
+    }
+}

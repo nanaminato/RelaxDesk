@@ -19,6 +19,7 @@ public sealed partial class ViewerWindow
     void SetConnectionPhase(ConnectionPhase phase)
     {
         connectionPhase = phase;
+        ManagedPhaseChanged?.Invoke(phase);
         if (phase == ConnectionPhase.Connected) ClearConnectionError();
         LocalizedText.Bind(status,"Text",()=>phase switch
         {
@@ -59,6 +60,12 @@ public sealed partial class ViewerWindow
             target = target with { RgbLossless = true, Network = NetworkMode.Tcp };
         if (pictureMode.SelectedIndex == 2) target = target with { H264444 = true, Network = NetworkMode.Tcp };
         if (!target.RgbLossless && !target.H264444 && smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
+        await RunConnection(target, attemptForVerification);
+    }
+
+    async Task RunConnection(ConnectionTarget target,
+        Func<ConnectionTarget, string?, CancellationToken, Action, Task<AttemptResult>>? attemptForVerification = null)
+    {
         bool remember = rememberCredentials.IsChecked == true, credentialSaved = false;
         using var lifetime = new CancellationTokenSource(); connectionRun = lifetime;
         connectionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -75,10 +82,11 @@ public sealed partial class ViewerWindow
                     retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
                     {
                         recoveryBudget.CancelAfter(Timeout.InfiniteTimeSpan);
-                        if (target.Relay is null) QueueConnectionHistory(target.Host, target.Port);
+                        if (!managedComputer && target.Relay is null) QueueConnectionHistory(target.Host, target.Port);
                         if (!credentialSaved)
                         {
-                            SaveConnectedCredential(target, remember);
+                            if (managedComputer) ManagedConnected?.Invoke();
+                            else SaveConnectedCredential(target, remember);
                             credentialSaved = true;
                         }
                     });
@@ -158,7 +166,7 @@ public sealed partial class ViewerWindow
         {
             lifetime.Cancel(); connectionRun = null;
             connect.IsEnabled = connectionCard.IsEnabled = true; disconnect.IsEnabled = false;
-            LoadSavedCredential(endpointChanged: false);
+            if (!managedComputer) LoadSavedCredential(endpointChanged: false);
             connectionEnded.TrySetResult();
         }
     }

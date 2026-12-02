@@ -104,6 +104,12 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
             Packet hello = await Wire.Read(stream, handshake.Token, 16 * 1024);
             try
             {
+                if (hello == HostStatusProtocol.Request)
+                {
+                    await Wire.Write(stream, HostStatusProtocol.Response, handshake.Token);
+                    return;
+                }
+
                 if (hello.Kind != FullControlProtocol.PasswordRequest)
                 {
                     if (AttachmentRouter.IsAttachment(hello))

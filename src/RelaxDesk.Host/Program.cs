@@ -19,6 +19,7 @@ string? selectedFileRoot = null,selectedDisplay=null;
 while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--display")
 {if(option=="--file-root")selectedFileRoot=Path.GetFullPath(value);else selectedDisplay=value;args=remaining;}
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
+if (args is ["--status-fixture"]) { await HostStatusFixture.Run(); return; }
 if (args is ["--tcp-mapping-contract"])
 {
     var valid = new ExistingTcpMappings.Mapping(true, "TCP", "192.168.1.4", 48200, "203.0.113.44", 8443);

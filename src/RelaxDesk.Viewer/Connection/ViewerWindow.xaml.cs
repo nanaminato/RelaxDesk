@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
     DeviceRelayTarget? relayTarget;
     string SessionEndpoint => relayTarget is { } route ? $"{Strings.Get("Directory.DeviceId")} {route.DeviceId}" : host.Text;
 
-    bool optionsExpanded, desktopView;
+    bool optionsExpanded, desktopView, managedClipboardBusy;
     Rect connectionBounds;
     WindowState connectionWindowState;
     readonly ConnectionBarPreferences connectionBarPreferences = new();
@@ -39,11 +39,18 @@ public sealed partial class ViewerWindow
         ConfigureErrorDetails();
         ConfigureViewport();
         ConfigurePointerPresentation();
-        ConfigureConnectionHistory();
+        if (!managedComputer) ConfigureConnectionHistory();
         resetPin.Click += (_, _) =>
         {
             if (CurrentCredentialEndpoint() is not { } endpoint) return;
             if (MessageBox.Show(this, Strings.Get("Ui.ViewerWindow.Text376"), Strings.Get("Ui.ViewerWindow.Text378"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+            if (managedComputer)
+            {
+                pendingTrustReset = endpoint;
+                resetPin.IsEnabled = false;
+                LocalizedText.Bind(status, "Text", "Devices.PendingTrustReset");
+                return;
+            }
             try
             {
                 if (relayTarget is null) PasswordLoginSettings.ClearServerTrust(endpoint);
@@ -51,7 +58,7 @@ public sealed partial class ViewerWindow
             }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException) { LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text289"); }
         };
-        ConfigureSavedCredentials();
+        if (!managedComputer) ConfigureSavedCredentials();
         ConfigurePreferences();
         ConfigureLanguageSelector();
     }
@@ -62,7 +69,8 @@ public sealed partial class ViewerWindow
         directEndpointRow.Visibility = target is null ? Visibility.Visible : Visibility.Collapsed;
         relayEndpointRow.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
         connectionHistoryPanel.IsEnabled = target is null;
-        LoadSavedCredential(endpointChanged: true);
+        if (managedComputer) EditorEndpointChanged?.Invoke();
+        else LoadSavedCredential(endpointChanged: true);
         if (target is not null)
         {
             LocalizedText.Bind(relayEndpointLabel, "Text", "Directory.RelaySelected", target.DeviceId);
@@ -80,7 +88,7 @@ public sealed partial class ViewerWindow
             if (languageSelector.SelectedItem is LanguageOption option && !string.Equals(option.Code, manager.CurrentLanguageCode, StringComparison.OrdinalIgnoreCase))
                 manager.SetLanguage(option.Code);
         };
-        manager.LanguageChanged += (_, _) =>
+        EventHandler changed = (_, _) =>
         {
             Dispatcher.BeginInvoke(() =>
             {
@@ -91,6 +99,8 @@ public sealed partial class ViewerWindow
                 UpdateViewTitle();
             });
         };
+        manager.LanguageChanged += changed;
+        Closed += (_, _) => manager.LanguageChanged -= changed;
     }
 
     internal void SetOptionsExpanded(bool expanded)
@@ -184,8 +194,9 @@ public sealed partial class ViewerWindow
             MinWidth = 680; MinHeight = 480;
             if (WindowState == WindowState.Normal) { Width = 1100; Height = 750; }
         }
-        connectionOverlay.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
-        windowToolbar.Visibility = connectionFooter.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+        connectionOverlay.Visibility = connected || managedSession ? Visibility.Collapsed : Visibility.Visible;
+        windowToolbar.Visibility = connected || managedSession ? Visibility.Collapsed : Visibility.Visible;
+        connectionFooter.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
         if (connected)
         {
             sessionToolbar ??= new SessionToolbar(this, ToggleFullScreen, () => disconnect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
@@ -221,9 +232,11 @@ public sealed partial class ViewerWindow
     }
     void UpdateViewTitle()
     {
-        Title = desktopView ? previewing ? Strings.Get("Ui.ViewerWindow.Text044") : Strings.Format("Ui.ViewerWindow.Text058",SessionEndpoint) : Strings.Get("Viewer.WindowTitle");
+        Title = desktopView ? previewing ? Strings.Get("Ui.ViewerWindow.Text044") : Strings.Format("Ui.ViewerWindow.Text058", managedName ?? SessionEndpoint) : managedName ?? Strings.Get("Viewer.WindowTitle");
         if (desktopView && !previewing && sessionPaths is { } paths)
             Title = paths.Describe() + " · " + Title;
+        if (desktopView && managedClipboardBusy)
+            Title += " · " + Strings.Get("Devices.ClipboardBusy");
         if (desktopView && !previewing && fileClipboardStatus.Length > 0)
             Title += " · " + fileClipboardStatus;
     }

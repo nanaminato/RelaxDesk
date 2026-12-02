@@ -1,0 +1,119 @@
+using System.Windows;
+using RelaxDesk.Core;
+using RelaxDesk.Windows;
+
+namespace RelaxDesk.Viewer;
+
+internal sealed class ComputerSessions
+{
+    readonly Dictionary<Guid, Entry> sessions = [];
+
+    sealed class Entry(SavedComputer device)
+    {
+        public SavedComputer Device { get; } = device;
+        public ViewerWindow? Window { get; set; }
+        public bool Connected { get; set; }
+        public CancellationTokenSource Cancellation { get; } = new();
+        public Task Completion { get; set; } = Task.CompletedTask;
+    }
+
+    internal Action<ViewerWindow>? ConfigureWindowForVerification { get; set; }
+    public event Action? Changed;
+    public event Action<SavedComputer>? Connected;
+    public event Action<SavedComputer, ViewerPreferences, ViewerPreferences>? PreferencesChanged;
+
+    public ConnectionPhase Phase(Guid id) => sessions.TryGetValue(id, out var entry)
+        ? entry.Window?.CurrentPhase switch
+        {
+            ConnectionPhase.Failed => ConnectionPhase.Failed,
+            ConnectionPhase.Connected when entry.Connected => ConnectionPhase.Connected,
+            _ => ConnectionPhase.Connecting
+        }
+        : ConnectionPhase.Idle;
+
+    public void Close(Guid id)
+    {
+        if (!sessions.TryGetValue(id, out var entry)) return;
+        entry.Cancellation.Cancel();
+        entry.Window?.Close();
+    }
+
+    public Task CloseAll()
+    {
+        var active = sessions.Values.ToArray();
+        foreach (var entry in active) Close(entry.Device.Id);
+        return Task.WhenAll(active.Select(entry => entry.Completion));
+    }
+
+    public Task Open(SavedComputer device, Func<CancellationToken, Task<ViewerCredential?>> getCredential,
+        Action retry, Action edit, Action<string> notice, Action<DecodedMedia>? thumbnail)
+    {
+        var existing = sessions.Values.FirstOrDefault(entry => entry.Device.Id == device.Id ||
+            string.Equals(entry.Device.TrustKey, device.TrustKey, StringComparison.OrdinalIgnoreCase) &&
+            entry.Window?.CurrentPhase != ConnectionPhase.Failed);
+        if (existing is not null)
+        {
+            if (existing.Window is { IsVisible: true } current)
+            {
+                if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
+                current.Activate();
+            }
+            return Task.CompletedTask;
+        }
+        var entry = new Entry(device);
+        sessions.Add(device.Id, entry);
+        Changed?.Invoke();
+        entry.Completion = Run();
+        return entry.Completion;
+
+        async Task Run()
+        {
+            ViewerWindow? window = null;
+            bool keepFailure = false;
+            var cancellation = entry.Cancellation.Token;
+            try
+            {
+                if (await getCredential(cancellation) is not { } credential || cancellation.IsCancellationRequested) return;
+                window = new ViewerWindow(null, managed: true);
+                entry.Window = window;
+                ConfigureWindowForVerification?.Invoke(window);
+                window.ThumbnailFrame = thumbnail;
+                window.ManagedConnected = () =>
+                {
+                    entry.Connected = true;
+                    Connected?.Invoke(device);
+                    Changed?.Invoke();
+                };
+                window.ManagedPhaseChanged = _ => Changed?.Invoke();
+                window.ManagedPreferencesChanged = (before, after) => PreferencesChanged?.Invoke(device, before, after);
+                window.Closed += (_, _) => Remove();
+                void Replace(Action next)
+                {
+                    window.Close();
+                    next();
+                }
+                await window.StartComputer(device, credential, () => Replace(retry), () => Replace(edit));
+                keepFailure = !cancellation.IsCancellationRequested && window.CurrentPhase == ConnectionPhase.Failed;
+                if (entry.Connected && !keepFailure && !cancellation.IsCancellationRequested) notice(window.ConnectionMessage);
+            }
+            finally
+            {
+                if (!keepFailure)
+                {
+                    if (window?.IsVisible == true) window.Close();
+                    Remove();
+                }
+            }
+        }
+
+        void Remove()
+        {
+            if (sessions.TryGetValue(device.Id, out var current) && ReferenceEquals(current, entry))
+            {
+                sessions.Remove(device.Id);
+                entry.Cancellation.Dispose();
+                Changed?.Invoke();
+            }
+        }
+    }
+}

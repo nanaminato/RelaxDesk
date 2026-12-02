@@ -81,7 +81,7 @@
                     <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text470}" Tag="{x:Static core:RemoteShortcut.Run}" />
                 </MenuItem>
                 <Separator />
-                <MenuItem x:Name="secureAttention" Header="Ctrl+Alt+Del" Visibility="Collapsed" />
+                <MenuItem x:Name="secureAttention" Header="{ui:Loc Viewer.SecureAttentionShortcut}" Visibility="Collapsed" />
                 <MenuItem x:Name="textInput" Header="{ui:Loc Ui.SessionToolbar.Text334}" IsEnabled="False" />
                 <MenuItem x:Name="displays" Header="{ui:Loc Ui.SessionToolbar.Text299}" IsEnabled="False" />
                 <MenuItem x:Name="zoom" Header="{ui:Loc Ui.SessionToolbar.Text387}">

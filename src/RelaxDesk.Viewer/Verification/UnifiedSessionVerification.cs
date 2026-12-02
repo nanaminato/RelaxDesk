@@ -23,6 +23,16 @@ public sealed partial class ViewerWindow
         public void Copy(string source){lock(sync){paths=[source];version++;copied(new(version,paths.ToArray()));}}
         public void Dispose()=>Disposed=true;
     }
+    Func<System.Security.Cryptography.ECDsa>? sessionDeviceKeyForVerification;
+
+    internal void ConfigureManagedSessionFixture()
+    {
+        if (!App.VerificationMode) throw new InvalidOperationException("Session fixture requires verification mode");
+        sessionDeviceKeyForVerification = () => System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        AudioSinkForVerification = () => new TestAudioSink(() => 0, 0);
+        fileClipboardVerificationFactory = (local, remote) => new CopyClipboard(local, remote);
+    }
+
     internal static void VerifyUnifiedSession(Application app,string hostPath,string output)
     {
         string root=Path.Combine(Path.GetFullPath(output),Guid.NewGuid().ToString("N")),hostRoot=Path.Combine(root,"host"),source=Path.Combine(root,"source");
