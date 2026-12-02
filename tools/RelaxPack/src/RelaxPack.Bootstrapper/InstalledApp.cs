@@ -5,7 +5,7 @@ namespace RelaxPack.Bootstrapper;
 
 internal static class InstalledApp
 {
-    public static RegistryString[] Prepare(FileStream setup, Manifest manifest, string root)
+    public static RegistryString[] Prepare(Stream uninstallerImage, Manifest manifest, string root)
     {
         bool machine = manifest.Scope == "machine";
         string cache = machine ? Path.Combine(Path.GetDirectoryName(root)!, "Uninstallers") : UserCache();
@@ -19,13 +19,8 @@ internal static class InstalledApp
             string hash;
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite))
             {
-                if (Bundle.GetPayloadEnd(setup) == setup.Length)
-                    Bundle.CopyUnsignedEngine(setup, output);
-                else
-                {
-                    setup.Position = 0;
-                    setup.CopyTo(output);
-                }
+                uninstallerImage.Position = 0;
+                uninstallerImage.CopyTo(output);
                 output.Position = 0;
                 hash = Convert.ToHexStringLower(SHA256.HashData(output));
                 output.Flush(flushToDisk: true);

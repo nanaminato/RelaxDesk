@@ -124,7 +124,9 @@ try
     }
 
     using var executable = receiptUninstall ? null : File.OpenRead(Environment.ProcessPath!);
-    using var zip = executable is null ? null : Bundle.Open(executable);
+    Stream? uninstallerImage = null;
+    using var zip = executable is null ? null : Bundle.Open(executable, out uninstallerImage);
+    using var cachedImage = uninstallerImage;
     var manifest = receiptUninstall
         ? machineReceipt ? Installer.ReadMachineUninstallReceipt(productId!)
             : Installer.ReadUserUninstallReceipt(directory!, productId!)
@@ -291,7 +293,7 @@ try
                     Console.Write(catalog["confirm"] + " ");
                     return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
                 }, registerInstalledApp: operation != "uninstall" && (registerApp || manifest.RegisterInstalledApp)
-                    ? (root, installed) => InstalledApp.Prepare(executable!, installed, root)
+                    ? (root, installed) => InstalledApp.Prepare(cachedImage!, installed, root)
                     : null);
         }
         finally

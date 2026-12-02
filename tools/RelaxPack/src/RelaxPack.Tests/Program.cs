@@ -45,7 +45,14 @@ string receiptSetup = PackageCompiler.Compile(project, projectPath, engine, Path
 string extractedEngine = Path.Combine(work, "ExtractedEngine.exe");
 using (var setupInput = File.OpenRead(receiptSetup))
 using (var engineOutput = new FileStream(extractedEngine, FileMode.CreateNew))
-    Bundle.CopyUnsignedEngine(setupInput, engineOutput);
+{
+    using var archive = Bundle.Open(setupInput, out var uninstaller);
+    using (uninstaller)
+    {
+        Bundle.ReadManifest(archive);
+        uninstaller.CopyTo(engineOutput);
+    }
+}
 Require(new FileInfo(receiptSetup).Length > new FileInfo(extractedEngine).Length, "Extracted engine still contains the payload");
 RunProcess(extractedEngine, 0, ["--version"]);
 RunProcess(receiptSetup, 0, ["--silent", "--directory", receiptRoot]);
@@ -495,6 +502,12 @@ if (args.Length == 4)
         using var extracted = new MemoryStream();
         Expect<InvalidDataException>(() => Bundle.CopyUnsignedEngine(executable, extracted));
         Require(extracted.Length == 0, "Signed setup wrote untrusted engine bytes");
+        using var archive = Bundle.Open(executable, out var uninstaller);
+        using (uninstaller)
+        {
+            Bundle.ReadManifest(archive);
+            Require(uninstaller.Length == executable.Length, "Signed uninstaller copy would lose its signature");
+        }
         executable.Position = 0;
         string checksum = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(executable));
         Require(File.ReadAllLines(signed[^1])[0] == $"{checksum} *{Path.GetFileName(signed[0])}",

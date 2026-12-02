@@ -34,11 +34,20 @@ public static class Bundle
         output.Write(footer);
     }
 
-    public static ZipArchive Open(FileStream input) => Open(input, out _);
+    public static ZipArchive Open(FileStream input) => Open(input, GetPayloadEnd(input), out _);
 
-    private static ZipArchive Open(FileStream input, out long payloadOffset)
+    // Both views share the input handle. Use them sequentially and keep the handle open.
+    public static ZipArchive Open(FileStream input, out Stream uninstallerImage)
     {
         long end = GetPayloadEnd(input);
+        var archive = Open(input, end, out long payloadOffset);
+        // Signed packages must retain the complete image to preserve Authenticode.
+        uninstallerImage = new PayloadStream(input, 0, end == input.Length ? payloadOffset : input.Length);
+        return archive;
+    }
+
+    private static ZipArchive Open(FileStream input, long end, out long payloadOffset)
+    {
         Span<byte> footer = stackalloc byte[FooterSize];
         if (end <= FooterSize)
             throw new InvalidDataException("Package footer is missing.");
@@ -56,9 +65,10 @@ public static class Bundle
 
     public static void CopyUnsignedEngine(FileStream setup, Stream destination)
     {
-        if (GetPayloadEnd(setup) != setup.Length)
+        long end = GetPayloadEnd(setup);
+        if (end != setup.Length)
             throw new InvalidDataException("Extracting an engine prefix would invalidate the Setup signature.");
-        using var archive = Open(setup, out long payloadOffset);
+        using var archive = Open(setup, end, out long payloadOffset);
         ReadManifest(archive);
         using var engine = new PayloadStream(setup, 0, payloadOffset);
         engine.CopyTo(destination);
