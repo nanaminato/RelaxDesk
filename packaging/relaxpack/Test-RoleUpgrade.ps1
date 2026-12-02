@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string] $PreviousCandidates,
     [Parameter(Mandatory)][string] $NextCandidates,
     [Parameter(Mandatory)][string] $OutputDirectory,
-    [switch] $VerifyInstalledApps
+    [switch] $VerifyInstalledApps,
+    [switch] $VerifyShortcuts
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,6 +95,17 @@ function Confirm-ApplicationVersion([string] $file, [string] $version) {
     } finally { $process.Dispose() }
 }
 
+function Get-RoleShortcutPaths([string] $role) {
+    $title = if ($role -eq 'host') { 'Host' } else { 'Viewer' }
+    foreach ($folder in 'Programs', 'DesktopDirectory') {
+        $directory = [Environment]::GetFolderPath($folder)
+        if (![IO.Path]::IsPathFullyQualified($directory) -or !(Test-Path -LiteralPath $directory -PathType Container)) {
+            throw "Windows shortcut folder unavailable: $folder"
+        }
+        Join-Path $directory "RelaxDesk $title (RelaxPack candidate).lnk"
+    }
+}
+
 $registrationRoot = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall'
 $registeredValues = @('DisplayName', 'DisplayVersion', 'Publisher', 'InstallLocation', 'UninstallString', 'QuietUninstallString')
 if ($VerifyInstalledApps) {
@@ -104,6 +116,14 @@ if ($VerifyInstalledApps) {
             if ($entry.ValueCount -or $entry.SubKeyCount) { throw "Existing app registration: $key" }
         }
     }
+}
+if ($VerifyShortcuts) {
+    foreach ($role in 'host', 'viewer') {
+        foreach ($link in (Get-RoleShortcutPaths $role)) {
+            if (Test-Path -LiteralPath $link) { throw "Existing test shortcut: $link" }
+        }
+    }
+    $shell = New-Object -ComObject WScript.Shell
 }
 
 $results = foreach ($role in 'host', 'viewer') {
@@ -134,6 +154,17 @@ $results = foreach ($role in 'host', 'viewer') {
     foreach ($relative in $executables) {
         $applicationVersions[$relative] = Confirm-ApplicationVersion (Join-Path $target $relative) $after.Version
     }
+    $verifiedLinks = @()
+    if ($VerifyShortcuts) {
+        $entry = if ($role -eq 'host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+        $expectedTarget = [IO.Path]::GetFullPath((Join-Path $target $entry))
+        $verifiedLinks = @(Get-RoleShortcutPaths $role)
+        foreach ($link in $verifiedLinks) {
+            if (!(Test-Path -LiteralPath $link -PathType Leaf) -or $shell.CreateShortcut($link).TargetPath -ine $expectedTarget) {
+                throw "Missing or incorrect shortcut: $link"
+            }
+        }
+    }
     $registrationVerified = $false
     if ($VerifyInstalledApps) {
         $product = if ($role -eq 'host') { 'RelaxDesk.Host' } else { 'RelaxDesk.Viewer' }
@@ -163,6 +194,9 @@ $results = foreach ($role in 'host', 'viewer') {
     } else {
         $uninstall = Invoke-Setup $after.File $target 0 @('--uninstall')
     }
+    foreach ($link in $verifiedLinks) {
+        if (Test-Path -LiteralPath $link) { throw "Uninstall left a shortcut: $link" }
+    }
     if ((Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash) {
         throw "Uninstall left files or changed external user data for $role."
     }
@@ -176,6 +210,7 @@ $results = foreach ($role in 'host', 'viewer') {
         uninstallMs = $uninstall.elapsedMs
         applicationVersions = $applicationVersions
         installedAppsRegistrationVerified = $registrationVerified
+        shortcutCountVerified = $verifiedLinks.Count
         memory = [ordered]@{
             install = $install
             upgrade = $upgrade

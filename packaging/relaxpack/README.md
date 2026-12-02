@@ -89,6 +89,8 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 对候选包启用 Windows「已安装的应用」登记时，向 `Build-RoleCandidates.ps1` 传入 `-RegisterInstalledApp`。用普通 Windows 账户运行升级验收，旧版使用未启用登记的包，新版使用启用了登记的包，并向 `Test-RoleUpgrade.ps1` 传入 `-VerifyInstalledApps`。脚本检查现有登记冲突、已安装版本、卸载命令和缓存引擎哈希，再用缓存引擎静默卸载并检查登记值删除。
 
+向构建脚本传入 `-CreateShortcuts` 可为每个角色创建开始菜单和桌面快捷方式。候选链接名带有 `(RelaxPack candidate)`，分别指向 HostShell 和 Viewer。把启用了快捷方式的候选作为新版，并向升级验收传入 `-VerifyShortcuts`，可验证实际 Windows 链接目标及卸载清理。两个验收开关可同时使用。
+
 本机使用历史提交 `fc7a9bf` 和 `761cfe2` 的完整角色载荷通过了上述验收。Host 单次升级用时 4,540.7 ms，Viewer 用时 2,882.1 ms。锁定测试使用独占打开的 `package.json`，用户数据测试使用安装目录外的隔离哨兵文件。
 
 从仓库根目录运行。先通过现有 build-native.ps1 生成原生 DLL，或提供已构建的 x64 DLL。使用未占用的输出目录。

@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string] $Engine,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
-    [switch] $RegisterInstalledApp
+    [switch] $RegisterInstalledApp,
+    [switch] $CreateShortcuts
 )
 
 $ErrorActionPreference = 'Stop'
@@ -96,6 +97,12 @@ $results = foreach ($inputRole in $verified) {
         sources = @(@{ directory = $inputRole.Name })
     }
     if ($RegisterInstalledApp) { $project.registerInstalledApp = $true }
+    if ($CreateShortcuts) {
+        $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+        $project.shortcuts = @(foreach ($location in 'startMenu', 'desktop') {
+            @{ name = "RelaxDesk $role (RelaxPack candidate)"; location = $location; target = $entry }
+        })
+    }
     if (!$metadata.self_contained) {
         $project.runtimeRequirements = @(foreach ($framework in 'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App') {
             @{ framework = $framework; minimumVersion = '11.0.0'; architecture = 'x64' }
@@ -118,6 +125,7 @@ $results = foreach ($inputRole in $verified) {
         sourceRevision = $metadata.revision
         sourceVersion = $metadata.version
         registerInstalledApp = $RegisterInstalledApp.IsPresent
+        createShortcuts = $CreateShortcuts.IsPresent
         signature = 'UNSIGNED_EXPERIMENTAL'
     }
 }
