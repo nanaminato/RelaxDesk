@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private string projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
     private bool readingJson;
     private bool previewInProgress;
+    private (string Project, string Requested, string Actual)? latestBuildOutput;
     private readonly RecentProjects? recent;
     private readonly ObservableCollection<ComponentRow> components = [];
     private readonly ObservableCollection<ShortcutRow> shortcuts = [];
@@ -497,7 +498,10 @@ public partial class MainWindow : Window
                 throw new InvalidDataException(Text("StudioNeedEngine"));
             string path = projectPath;
             string engine = Engine.Text;
-            string output = Output.Text;
+            string requestedOutput = Path.GetFullPath(Output.Text);
+            string output = Directory.Exists(requestedOutput)
+                ? Path.Combine(requestedOutput, $"build-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}")
+                : requestedOutput;
             string signTool = SignTool.Text.Trim();
             string certificate = Certificate.Text.Trim();
             string timestamp = Timestamp.Text.Trim();
@@ -508,6 +512,7 @@ public partial class MainWindow : Window
                 : new AuthenticodeOptions(signTool, certificate, timestamp.Length == 0 ? null : timestamp);
             Log.Text = Text("StudioBuilding");
             var files = await Task.Run(() => PackageCompiler.Compile(project, path, engine, output, signing));
+            latestBuildOutput = (path, requestedOutput, output);
             Log.Text = string.Join(Environment.NewLine, files);
         }
         catch (Exception error) { Log.Text = error.Message; }
@@ -571,9 +576,15 @@ public partial class MainWindow : Window
 
     private void OpenOutput(object sender, RoutedEventArgs args) => Attempt(() =>
     {
-        if (!Directory.Exists(Output.Text))
+        if (string.IsNullOrWhiteSpace(Output.Text))
             throw new IOException(Text("StudioNeedOutput"));
-        Process.Start(new ProcessStartInfo(Path.GetFullPath(Output.Text)) { UseShellExecute = true });
+        string output = Path.GetFullPath(Output.Text);
+        if (latestBuildOutput is { } latest && latest.Project.Equals(projectPath, StringComparison.OrdinalIgnoreCase)
+            && latest.Requested.Equals(output, StringComparison.OrdinalIgnoreCase) && Directory.Exists(latest.Actual))
+            output = latest.Actual;
+        if (!Directory.Exists(output))
+            throw new IOException(Text("StudioNeedOutput"));
+        Process.Start(new ProcessStartInfo(output) { UseShellExecute = true });
     });
 
     private void Attempt(Action action)

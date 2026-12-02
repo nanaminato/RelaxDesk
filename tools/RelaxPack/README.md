@@ -43,6 +43,8 @@ Uninstall can remove the application after the original Setup.exe is gone. Unsig
 
 Studio edits product metadata and sources, switches between forms and JSON, can import published files and trusted .NET project metadata, previews the file plan, and builds with a published bootstrapper.
 
+When the Studio output directory already exists, Build creates a new child directory for the build. Earlier artifacts remain available and Open output opens the latest successful build for the selected project and output path.
+
 Studio's Recent menu lists up to ten recently opened or saved project paths. The list is stored locally per Windows user.
 
 After building, use **Preview built setup** to open the generated installer's introduction, license, path editor, and component prompts as configured. The preview exits before staging and does not modify the installation. To preview a different language, run `Setup.exe --preview --language ja-JP`. With `--silent --preview`, setup validates its embedded manifest and exits without opening windows or performing any installation.
