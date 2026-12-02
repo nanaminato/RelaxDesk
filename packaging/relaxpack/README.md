@@ -30,6 +30,15 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 ## 同载荷实测
 
+框架依赖构建使用源提交 `33f4598f4e191308737fbf7e06a4fc8563cf62d2`。两套未签名安装器使用同一份角色 ZIP，比较脚本核对了输入和输出哈希。以下为本机单次编译计时。
+
+| 角色 | RelaxPack EXE | Inno 7.1.1 EXE | RelaxPack 编译 | Inno 编译 |
+| --- | ---: | ---: | ---: | ---: |
+| Host | 130,686,352 B | 92,364,329 B | 3.63 s | 19.51 s |
+| Viewer | 48,130,784 B | 34,060,925 B | 1.29 s | 7.72 s |
+
+本次 RelaxPack 两个角色均通过本机静默安装和卸载。Host 和 Viewer 首次安装分别用时 2.95 秒和 1.70 秒。当前账号已有 `rdesk.exe` 登记，Inno 用户级验收需要干净账号，本次只对照 Inno 的构建结果。
+
 在干净的 GitHub Windows runner 上，提交 `ad440e3` 从同一对角色 ZIP 重建了两套安装包。Inno 用户级生命周期验收通过 52 项断言。托管环境中，原名 `rdesk.exe` 的 Shell 查找报告找不到文件，脚本按现有托管验收规则改用已登记的绝对路径验证应用启动。该结果保留在 [运行产物](https://github.com/nanaminato/RelaxDesk/actions/runs/46906788131) 中。
 
 | 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 | Inno 静默安装 | Inno 启动进程采样峰值 |
