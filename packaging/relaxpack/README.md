@@ -30,6 +30,17 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 ## 同载荷实测
 
+同步 `main` 的 `c9718b9` 后，在合并提交 `427d7822aab902ac39d19ce467efdeb248f5e9c2` 重新发布自包含角色载荷。应用源码与该 main 提交一致，原生模块源码无差异，因此复用了前一次构建的 x64 DLL。两个打包器使用同一对已校验的角色 ZIP。
+
+| 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 | RelaxPack 静默升级 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Host | 238,180,048 B | 167,604,351 B | 6.701 s | 35.751 s | 2.867 s |
+| Viewer | 115,849,672 B | 81,392,353 B | 3.275 s | 18.046 s | 2.374 s |
+
+两份 RelaxPack 安装包通过从 `edbe8d5` 版本升级、占用拦截、降级拦截、修复、卸载及数据保留验收。另在新安装目录中实际运行了 Host 和 Viewer 的 `--version`，两者均返回本次发布版本，随后完成卸载。Inno 仅完成构建对照，应用生命周期和内存对照仍待在干净账号上运行。
+
+### 首轮比较
+
 在 Windows x64 build 26300 上，使用分支提交 `edbe8d5381cc9c0bfb36d3f5a4d41e4e41edf0c8`，重新编译原生 DLL 并发布完整的自包含 Host 和 Viewer 角色。两个编译器使用同一对经 SHA-256 校验的角色 ZIP。Inno Setup 7.1.1 按 CI 固定哈希和 Authenticode 验签步骤获取，最终四个安装包均未签名。下表是同一台机器上的单次测量。
 
 | 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 | RelaxPack 静默升级 |
