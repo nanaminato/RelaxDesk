@@ -124,7 +124,7 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 向构建脚本传入 `-CreateShortcuts` 可为每个角色创建开始菜单和桌面快捷方式。开始菜单链接进入与 Inno 相同的 `RelaxDesk` 文件夹。候选链接名带有 `(RelaxPack candidate)`，分别指向 HostShell 和 Viewer。验收脚本的 `-VerifyShortcuts` 会核对实际 Windows 链接目标及卸载清理，可与 `-VerifyInstalledApps` 同时使用。
 
-同时传入 `-OptionalDesktopShortcut` 会把桌面链接设为默认不选中的安装组件。使用源提交 `91cd625` 的实际 Host 和 Viewer 载荷，已验证默认静默安装仅创建开始菜单链接，`Test-RoleUpgrade.ps1 -FreshOnly -SelectDesktopShortcut` 会显式选择组件并核对两个链接及卸载清理。独立安装引擎测试还覆盖升级保留组件和修复补建链接。两个候选 EXE 的内嵌清单均包含 `en-US`、`zh-CN`、`zh-TW` 和 `ja-JP` 的组件名称与说明。交互选择尚未手动验收。
+同时传入 `-OptionalDesktopShortcut` 会把桌面链接设为默认不选中的安装组件。使用源提交 `91cd625` 的实际 Host 和 Viewer 载荷，已验证默认静默安装仅创建开始菜单链接，`Test-RoleUpgrade.ps1 -FreshOnly -SelectDesktopShortcut` 会显式选择组件并核对两个链接及卸载清理。独立安装引擎测试还覆盖升级保留组件和修复补建链接。两个候选 EXE 的内嵌清单均包含 `en-US`、`zh-CN`、`zh-TW` 和 `ja-JP` 的组件名称与说明。Viewer 日语图形预览显示了日语名称及说明，选中桌面组件后摘要显示两个快捷方式，未创建安装目录。此版本的组件和完成对话框使用系统语言的按钮，图形安装的组件写入路径仍待验收。
 
 用源提交 `427d7822aab902ac39d19ce467efdeb248f5e9c2` 的自包含角色 ZIP 重新出包后，两个角色均通过本机首次静默安装和从已安装应用登记的缓存卸载器执行静默卸载。验收核对了分组开始菜单链接、桌面链接、程序 `--version` 输出和外部用户数据保留。Host 和 Viewer 的单次首次安装分别用时 4.15 秒和 3.52 秒。
 
