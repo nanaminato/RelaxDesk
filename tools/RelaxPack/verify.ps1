@@ -80,6 +80,23 @@ try {
     }
     Write-Output 'PASS: CLI JSON diagnostics and build artifact metadata.'
 
+    $plainSetup = $compiled.artifacts[0]
+    $plainTarget = Join-Path $output 'plain-files-installed'
+    & $plainSetup --silent --directory $plainTarget
+    if ($LASTEXITCODE) { throw 'Plain-files setup failed.' }
+    $plainCommand = Join-Path $plainTarget 'hello.cmd'
+    $originalCommand = Join-Path $PSScriptRoot 'examples/files/payload/hello.cmd'
+    if ((Get-FileHash -LiteralPath $plainCommand).Hash -cne (Get-FileHash -LiteralPath $originalCommand).Hash) {
+        throw 'The installed plain-files command differs from its source.'
+    }
+    $greeting = & $plainCommand
+    if ($LASTEXITCODE -or $greeting -cne 'Hello from a plain Windows program.') {
+        throw 'The installed plain-files command did not run as expected.'
+    }
+    & $plainSetup --silent --directory $plainTarget --uninstall
+    if ($LASTEXITCODE -or (Test-Path -LiteralPath $plainTarget)) { throw 'Plain-files uninstall failed.' }
+    Write-Output 'PASS: install, run and uninstall the plain Windows files example.'
+
     foreach ($app in @(
         @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @() },
         @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @('--native-smoke'); native = $true },
