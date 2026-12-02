@@ -28,6 +28,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 已完成同载荷的单次构建比较。发布前仍需在 Windows 10/11 Home 专用账号上比较启动与安装时的内存，以及首次安装、升级、静默卸载、快捷方式、rdesk、应用运行、已安装应用登记和与既有 Inno 版本的迁移。当前候选使用隔离目录。
 
+迁移验收前从目标 Windows 账户运行 `./packaging/relaxpack/Get-RoleMigrationState.ps1`。此命令只读取当前用户的 Inno 安装登记和收据根路径，以及 RelaxPack 的已安装应用登记。输出 JSON 按角色标明检测到的登记，便于记录迁移前后的状态。静默候选包可能未启用已安装应用登记，因此 `NO_REGISTRATION` 只表示没有找到登记，仍须检查目标目录和收据。脚本不会执行已登记的卸载命令。
+
 ## 同载荷实测
 
 本机工作区的 `build/relaxpack-framework-comparison-relaxpack` 和 `build/relaxpack-framework-comparison-inno` 分别保留 `33f4598` 同载荷实验的候选包与 Inno 基线包。比较脚本会独立核对两个目录的 EXE 长度和 SHA-256。较新的 `build/relaxpack-role-report-contract` 保留 `91cd625` 载荷的两份未签名候选包及 `candidates.json`，对应的静默验收报告位于 `build/relaxpack-role-report-validation/fresh-results.json`。这些路径是本机生成目录。
