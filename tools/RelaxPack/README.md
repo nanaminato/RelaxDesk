@@ -126,6 +126,8 @@ Framework-dependent apps can declare `runtimeRequirements` in JSON or in Studio.
 
 ## Independent repository
 
-Copy this whole directory, excluding generated bin, obj, and out directories. The local Directory.Build files isolate the solution from parent build policies. Build, publish the engine, and run the example and acceptance executable in the destination. The solution has no dependency on any application being packaged. Select licensing terms before publishing the source.
+Copy this whole directory, including the local build configuration and examples. Omit generated `bin`, `obj`, and `out` directories. The local Directory.Build files isolate the solution from parent build policies. The solution has no dependency on any application being packaged.
+
+From a standard user PowerShell 7 session on Windows x64, run `./verify.ps1` in the copied directory. It builds the solution, publishes the x64 Native AOT engine, and runs the executable installer acceptance suite. Pass `-OutputDirectory` with a fresh path for repeat runs. The harness writes test artifacts beneath that directory. Elevated SCM checks are documented separately with the Windows service example. Select licensing terms before publishing the source.
 
 See [architecture and status](docs/ARCHITECTURE.md) for the supported operation contract and release gates.
