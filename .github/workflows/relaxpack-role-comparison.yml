@@ -41,6 +41,7 @@ jobs:
           if ($process.ExitCode) { throw 'Inno compiler setup failed' }
           "RELAXPACK_INNO=$inno" >> $env:GITHUB_ENV
       - name: Compile both installers from identical role ZIPs
+        id: build_installers
         shell: pwsh
         env:
           ROLE_DEPLOYMENT: ${{ matrix.deployment }}
@@ -53,14 +54,16 @@ jobs:
           dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
           if ($LASTEXITCODE) { throw 'RelaxPack build failed' }
           ./tools/RelaxPack/publish-engine.ps1
-          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -RegisterInstalledApp
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts
           ./packaging/relaxpack/Compare-RoleInstallers.ps1 build/comparison-relaxpack/candidates.json build/comparison-inno/installers.json |
             Set-Content -LiteralPath build/comparison.json -Encoding utf8
       - name: Exercise RelaxPack application install and uninstall
         shell: pwsh
         run: |
-          ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates build/comparison-relaxpack -OutputDirectory build/comparison-relaxpack-test -VerifyShortcuts -VerifyInstalledApps
+          # Hosted runners have an elevated token. RelaxPack user-scope Apps registration requires a standard user.
+          ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates build/comparison-relaxpack -OutputDirectory build/comparison-relaxpack-test -VerifyShortcuts
       - name: Exercise Inno per-user installer lifecycle
+        if: ${{ !cancelled() && steps.build_installers.outcome == 'success' }}
         shell: pwsh
         run: |
           ./scripts/test-exe-installers.ps1 -InstallerDirectory build/comparison-inno -OutputDirectory build/comparison-inno-test -RunUserIntegration -SkipMachineServicePreview -AllowHostedRunAliasLookupFailure
