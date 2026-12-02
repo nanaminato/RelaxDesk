@@ -30,6 +30,15 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 ## 同载荷实测
 
+在干净的 GitHub Windows runner 上，提交 `ad440e3` 从同一对角色 ZIP 重建了两套安装包。Inno 用户级生命周期验收通过 52 项断言。托管环境中，原名 `rdesk.exe` 的 Shell 查找报告找不到文件，脚本按现有托管验收规则改用已登记的绝对路径验证应用启动。该结果保留在 [运行产物](https://github.com/nanaminato/RelaxDesk/actions/runs/46906788131) 中。
+
+| 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 | Inno 静默安装 | Inno 启动进程采样峰值 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Host | 238,194,656 B | 167,597,561 B | 12.322 s | 66.518 s | 20.393 s | 18,350,080 B |
+| Viewer | 115,862,712 B | 81,392,001 B | 6.022 s | 31.383 s | 9.987 s | 18,374,656 B |
+
+Inno 工作集只采样由测试脚本直接启动的进程，未统计其子进程。本次 runner 仅采集了 Inno 安装运行数据，不能和其他机器上的 RelaxPack 内存数据直接比较。
+
 同步 `main` 的 `c9718b9` 后，在合并提交 `427d7822aab902ac39d19ce467efdeb248f5e9c2` 重新发布自包含角色载荷。应用源码与该 main 提交一致，原生模块源码无差异，因此复用了前一次构建的 x64 DLL。两个打包器使用同一对已校验的角色 ZIP。
 
 | 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 | RelaxPack 静默升级 |
