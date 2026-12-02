@@ -97,6 +97,9 @@ public static class PackageCompiler
             throw new InvalidDataException("No files matched. Check source directories and filters.");
         if (!files.Values.Any(file => file.Component is null))
             throw new InvalidDataException("At least one file must be assigned to the base installation.");
+        if (project.InstalledAppIcon is { } icon && (!files.TryGetValue(icon, out var iconFile)
+            || iconFile.Component is not null || iconFile.Destination != icon))
+            throw new InvalidDataException("$.installedAppIcon must match a required base file destination, including its casing.");
         foreach (var shortcut in project.Shortcuts ?? [])
             if (!files.ContainsKey(shortcut.Target))
                 throw new InvalidDataException($"Shortcut target is missing from the package: {shortcut.Target}");
@@ -157,7 +160,7 @@ public static class PackageCompiler
                     InstallDirectory: project.InstallDirectory, Shortcuts: project.Shortcuts, Registry: project.Registry,
                     EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope,
                     Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp,
-                    InstallerCatalogs: project.InstallerCatalogs);
+                    InstallerCatalogs: project.InstallerCatalogs, InstalledAppIcon: project.InstalledAppIcon);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }
@@ -193,6 +196,7 @@ public static class PackageCompiler
                     || signed.Manifest.InstallDirectory != manifest.InstallDirectory
                     || signed.Manifest.Scope != manifest.Scope
                     || signed.Manifest.RegisterInstalledApp != manifest.RegisterInstalledApp
+                    || signed.Manifest.InstalledAppIcon != manifest.InstalledAppIcon
                     || !CatalogsMatch(signed.Manifest.InstallerCatalogs, manifest.InstallerCatalogs)
                     || !(signed.Manifest.Services ?? []).SequenceEqual(manifest.Services ?? [])
                     || !(signed.Manifest.Shortcuts ?? []).SequenceEqual(manifest.Shortcuts ?? [])

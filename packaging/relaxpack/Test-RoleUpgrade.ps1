@@ -34,7 +34,7 @@ function Get-Candidate([string] $directory, [string] $role) {
         [IO.Path]::GetExtension($file) -ine '.exe' -or (Get-FileHash -LiteralPath $file).Hash -ine $entry[0].sha256) {
         throw "Invalid installer path or checksum for $role in $directory."
     }
-    return @{ File = $file; Revision = $entry[0].sourceRevision; Version = $entry[0].sourceVersion }
+    return @{ File = $file; Revision = $entry[0].sourceRevision; Version = $entry[0].sourceVersion; Icon = $entry[0].installedAppIcon }
 }
 
 function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string[]] $extra = @()) {
@@ -111,7 +111,7 @@ function Get-RoleShortcutPaths([string] $role, [switch] $Flat) {
 }
 
 $registrationRoot = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall'
-$registeredValues = @('DisplayName', 'DisplayVersion', 'Publisher', 'InstallLocation', 'UninstallString', 'QuietUninstallString')
+$registeredValues = @('DisplayName', 'DisplayVersion', 'Publisher', 'InstallLocation', 'UninstallString', 'QuietUninstallString', 'DisplayIcon')
 if ($VerifyInstalledApps) {
     foreach ($product in 'RelaxDesk.Host', 'RelaxDesk.Viewer') {
         $key = Join-Path $registrationRoot "RelaxPack.$product"
@@ -218,6 +218,12 @@ $results = foreach ($role in 'host', 'viewer') {
         $product = if ($role -eq 'host') { 'RelaxDesk.Host' } else { 'RelaxDesk.Viewer' }
         $key = Join-Path $registrationRoot "RelaxPack.$product"
         $registration = Get-ItemProperty -LiteralPath $key
+        if ($after.Icon) {
+            $icon = [IO.Path]::GetFullPath((Join-Path $target $after.Icon))
+            if ($registration.DisplayIcon -cne ('"{0}",0' -f $icon) -or !(Test-Path -LiteralPath $icon -PathType Leaf)) {
+                throw "Unexpected Installed Apps icon for $product."
+            }
+        }
         $metadata = Get-Content -LiteralPath (Join-Path $target 'package.json') -Raw | ConvertFrom-Json
         $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RelaxPack/Uninstallers'
         $pattern = '^"' + [regex]::Escape($cache) + '[\\/]([0-9a-f]{64})\.exe" '

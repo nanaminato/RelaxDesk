@@ -129,6 +129,7 @@ public partial class MainWindow : Window
         Publisher.Text = project.Product.Publisher;
         PortableZip.IsChecked = project.PortableZip;
         RegisterInstalledApp.IsChecked = project.RegisterInstalledApp;
+        InstalledAppIcon.Text = project.InstalledAppIcon ?? "";
         PayloadCompression.SelectedValue = project.Compression ?? "optimal";
         Runtimes.Text = string.Join('\n', (project.RuntimeRequirements ?? []).Select(requirement =>
             $"{requirement.Framework}, {requirement.MinimumVersion}, {requirement.Architecture}"));
@@ -190,7 +191,8 @@ public partial class MainWindow : Window
             SetupScope.SelectedIndex == 1 ? "machine" : null,
             services.Count == 0 ? null : services.Select(row => new InstallService(row.Name.Trim(), row.DisplayName, row.Executable.Trim())).ToArray(),
             PayloadCompression.SelectedIndex > 0 ? (string)PayloadCompression.SelectedValue : null,
-            RegisterInstalledApp.IsChecked == true, ReadInstallerCatalogs());
+            RegisterInstalledApp.IsChecked == true, ReadInstallerCatalogs(),
+            string.IsNullOrWhiteSpace(InstalledAppIcon.Text) ? null : InstalledAppIcon.Text.Trim());
     }
 
     private InstallerCatalog[]? ReadInstallerCatalogs()

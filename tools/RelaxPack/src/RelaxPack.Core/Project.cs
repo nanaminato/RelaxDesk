@@ -61,7 +61,8 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallService[]? Services = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Compression = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledAppIcon = null)
 {
     public void Validate()
     {
@@ -79,6 +80,7 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
             Shortcuts is { Length: > 0 } || Registry is { Length: > 0 }
             || EnvironmentVariables is { Length: > 0 } || Actions is { Length: > 0 });
         Shortcut.Validate(Shortcuts);
+        ValidateInstalledAppIcon(InstalledAppIcon, RegisterInstalledApp);
         RegistryString.Validate(Registry);
         UserEnvironmentVariable.Validate(EnvironmentVariables);
         InstallAction.Validate(Actions);
@@ -107,6 +109,15 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
                 if (string.IsNullOrWhiteSpace(pattern) || pattern.Contains('\\') || pattern.Contains(':'))
                     throw new InvalidDataException($"$.sources[{index}] patterns must use forward slashes.");
         }
+    }
+
+    internal static void ValidateInstalledAppIcon(string? icon, bool register)
+    {
+        if (icon is null) return;
+        Paths.ValidatePayloadPath(icon);
+        if (!register || !(Path.GetExtension(icon).Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            || Path.GetExtension(icon).Equals(".ico", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("$.installedAppIcon requires registerInstalledApp and a packaged .exe or .ico.");
     }
 
     internal static HashSet<string> ValidateComponents(InstallComponent[]? components)
@@ -150,7 +161,8 @@ public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scope = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallService[]? Services = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledAppIcon = null);
 
 public sealed record InstallerBranding(string Language, string Title, string Description)
 {

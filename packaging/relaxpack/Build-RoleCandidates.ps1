@@ -97,9 +97,12 @@ $results = foreach ($inputRole in $verified) {
         product = @{ id = "RelaxDesk.$role"; name = "RelaxDesk $role"; version = $metadata.file_version; publisher = 'RelaxDesk' }
         sources = @(@{ directory = $inputRole.Name })
     }
-    if ($RegisterInstalledApp) { $project.registerInstalledApp = $true }
+    $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+    if ($RegisterInstalledApp) {
+        $project.registerInstalledApp = $true
+        $project.installedAppIcon = $entry
+    }
     if ($CreateShortcuts) {
-        $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
         $project.shortcuts = @(foreach ($location in 'startMenu', 'desktop') {
             $shortcut = @{ name = "RelaxDesk $role (RelaxPack candidate)"; location = $location; target = $entry }
             if ($location -eq 'startMenu') { $shortcut.group = 'RelaxDesk' }
@@ -133,6 +136,7 @@ $results = foreach ($inputRole in $verified) {
         compileMilliseconds = [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
         sourceArchiveSha256 = $inputRole.ArchiveSha256
         sourceRevision = $metadata.revision
+        installedAppIcon = $project.installedAppIcon
         sourceVersion = $metadata.version
         registerInstalledApp = $RegisterInstalledApp.IsPresent
         createShortcuts = $CreateShortcuts.IsPresent

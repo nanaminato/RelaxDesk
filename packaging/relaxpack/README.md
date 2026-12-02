@@ -113,6 +113,8 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 升级测试使用 `d37e737` 的候选构建脚本和 `edbe8d5` 的角色 ZIP 生成旧版未分组安装包。运行 `Test-RoleUpgrade.ps1` 时传入 `-VerifyPreviousFlatShortcuts -VerifyInstalledApps`，两个角色均通过未分组链接迁移、文件占用和降级拦截、修复、静默卸载及用户数据保留。Host 和 Viewer 的单次静默升级分别用时 3.56 秒和 3.02 秒。
 
+启用 `-RegisterInstalledApp` 后，候选包将各角色入口程序登记为已安装应用图标。本机静默安装和卸载验证了两个角色的 `DisplayIcon` 值、目标文件和登记清理。Windows 设置中的图标视觉显示未手动核验。
+
 用 `-RegisterViewerRunAlias` 构建的 Viewer 候选包通过 HKCU App Paths 登记 `relaxpack-rdesk.exe`。用 `-VerifyViewerRunAlias` 验收时，脚本核对别名目标，用 Windows Shell 按名称运行一次 `--version`，并检查卸载清除了候选别名且保留原有 `rdesk.exe` 登记。三项验收已用同一对真实角色候选包同时通过。
 
 本机使用历史提交 `fc7a9bf` 和 `761cfe2` 的完整角色载荷通过了上述验收。Host 单次升级用时 4,540.7 ms，Viewer 用时 2,882.1 ms。锁定测试使用独占打开的 `package.json`，用户数据测试使用安装目录外的隔离哨兵文件。

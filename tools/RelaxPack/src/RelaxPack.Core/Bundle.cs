@@ -119,6 +119,7 @@ public static class Bundle
             manifest.Shortcuts is { Length: > 0 } || manifest.Registry is { Length: > 0 }
             || manifest.EnvironmentVariables is { Length: > 0 } || manifest.Actions is { Length: > 0 });
         Shortcut.Validate(manifest.Shortcuts);
+        Project.ValidateInstalledAppIcon(manifest.InstalledAppIcon, manifest.RegisterInstalledApp);
         RegistryString.Validate(manifest.Registry);
         UserEnvironmentVariable.Validate(manifest.EnvironmentVariables);
         InstallAction.Validate(manifest.Actions);
@@ -139,6 +140,8 @@ public static class Bundle
         }
         if (!manifest.Files.Any(file => file.Component is null))
             throw new InvalidDataException("Package has no base installation files.");
+        if (manifest.InstalledAppIcon is { } icon && !manifest.Files.Any(file => file.Component is null && file.Path == icon))
+            throw new InvalidDataException("Installed Apps icon must be in the required base files.");
         foreach (var shortcut in manifest.Shortcuts ?? [])
             if (!paths.Contains(shortcut.Target))
                 throw new InvalidDataException($"Shortcut target is missing from the package: {shortcut.Target}");

@@ -46,7 +46,9 @@ internal static class InstalledApp
                 new(key, "Publisher", manifest.Product.Publisher),
                 new(key, "InstallLocation", root),
                 new(key, "UninstallString", $"\"{engine}\" {arguments} --gui"),
-                new(key, "QuietUninstallString", $"\"{engine}\" {arguments} --silent")
+                new(key, "QuietUninstallString", $"\"{engine}\" {arguments} --silent"),
+                .. manifest.InstalledAppIcon is { } icon
+                    ? new RegistryString[] { new(key, "DisplayIcon", $"\"{Paths.Under(root, icon)}\",0") } : []
             ];
         }
         finally { File.Delete(temporary); }
