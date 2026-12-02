@@ -29,6 +29,7 @@ public sealed class Catalog
         ["machineConfirm"] = ["This package is installed for all users. Request administrator approval?", "此包面向所有用户安装。是否请求管理员授权？", "此套件供所有使用者使用。是否要求系統管理員授權？", "このパッケージはすべてのユーザー向けです。管理者の承認を要求しますか？"],
         ["machineSilent"] = ["Run silent machine setup from an elevated process.", "请从已提权的进程运行整机静默安装。", "請從已提升權限的程序執行整機靜默安裝。", "サイレントの全ユーザーセットアップは、管理者権限のプロセスから実行してください。"],
         ["selectDirectory"] = ["Installation directory", "安装目录", "安裝目錄", "インストール先"],
+        ["selectLanguage"] = ["Installer language", "安装器语言", "安裝程式語言", "セットアップの言語"],
         ["requireAbsoluteDirectory"] = ["Enter a full Windows directory path.", "请输入完整的 Windows 目录路径。", "請輸入完整的 Windows 目錄路徑。", "Windows フォルダーの完全なパスを入力してください。"],
         ["continueButton"] = ["Continue", "继续", "繼續", "続行"],
         ["cancelButton"] = ["Cancel", "取消", "取消", "キャンセル"],

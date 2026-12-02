@@ -136,6 +136,30 @@ try
         throw new InvalidDataException("Machine packages use their fixed Program Files target and built-in language resources.");
     string desiredLanguage = language ?? CultureInfo.CurrentUICulture.Name;
     var builtIn = new Catalog(language);
+    if (showDialogs && language is null)
+    {
+        var tags = Catalog.Languages
+            .Concat((manifest.InstallerCatalogs ?? []).Select(item => item.Language))
+            .Concat((manifest.Branding ?? []).Select(item => item.Language))
+            .Concat((manifest.Licenses ?? []).Select(item => item.Language))
+            .Concat((manifest.ComponentTranslations ?? []).Select(item => item.Language))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var labels = tags.Select(tag => tag switch
+        {
+            "en-US" => "English (en-US)",
+            "zh-CN" => "简体中文 (zh-CN)",
+            "zh-TW" => "繁體中文 (zh-TW)",
+            "ja-JP" => "日本語 (ja-JP)",
+            _ => tag
+        }).ToArray();
+        string defaultTag = FindTranslation(tags, tag => tag, desiredLanguage, builtIn.DefaultLanguage)!;
+        int selected = TextDialog.ChooseLanguage(manifest.Product.Name, builtIn["selectLanguage"],
+            builtIn["continueButton"], builtIn["cancelButton"], labels, Array.IndexOf(tags, defaultTag));
+        if (selected < 0)
+            return 5;
+        language = desiredLanguage = tags[selected];
+        builtIn = new Catalog(language);
+    }
     var embedded = FindTranslation(manifest.InstallerCatalogs ?? [], item => item.Language, desiredLanguage, builtIn.DefaultLanguage);
     catalog = new Catalog(language, languageFile, embedded?.Messages);
     if (preview && silent)
@@ -165,7 +189,7 @@ try
                 throw new UnauthorizedAccessException(catalog["machineSilent"]);
             if (!showDialogs || !InstallerDialogs.Confirm(dialogTitle, catalog["machineConfirm"]))
                 return 5;
-            return RelaunchElevated(args);
+            return RelaunchElevated(args, language);
         }
     }
     bool canChooseDirectory = showDialogs && !machine && operation == "install" && directory is null;
@@ -338,7 +362,7 @@ static T? FindTranslation<T>(T[] entries, Func<T, string> getLanguage, string pr
         ?? entries.FirstOrDefault(item => getLanguage(item).Equals("en-US", StringComparison.OrdinalIgnoreCase));
 }
 
-static int RelaunchElevated(string[] args)
+static int RelaunchElevated(string[] args, string? selectedLanguage = null)
 {
     var start = new ProcessStartInfo(Environment.ProcessPath!)
     {
@@ -350,6 +374,11 @@ static int RelaunchElevated(string[] args)
         start.ArgumentList.Add("--gui");
     foreach (string argument in args)
         start.ArgumentList.Add(argument);
+    if (selectedLanguage is not null && !args.Contains("--language", StringComparer.Ordinal))
+    {
+        start.ArgumentList.Add("--language");
+        start.ArgumentList.Add(selectedLanguage);
+    }
     try
     {
         using var child = Process.Start(start) ?? throw new IOException("Windows did not start the elevated installer.");

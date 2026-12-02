@@ -9,36 +9,51 @@ internal static unsafe partial class TextDialog
     private const ushort DeclineId = 2;
     private const ushort DocumentId = 100;
     private const ushort CaptionId = 101;
+    private const int ChoiceResultBase = 1000;
 
     public static bool ShowLicense(string title, string text, string heading, string accept, string decline) =>
-        Show(title, text.ReplaceLineEndings("\r\n"), heading, accept, decline, null);
+        Show(title, text.ReplaceLineEndings("\r\n"), heading, accept, decline, null) == AcceptId;
 
     public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline)
     {
         var edited = new char[32768];
-        return Show(title, path, heading, accept, decline, edited) ? new string(edited, 0, Array.IndexOf(edited, '\0')) : null;
+        return Show(title, path, heading, accept, decline, edited) == AcceptId
+            ? new string(edited, 0, Array.IndexOf(edited, '\0')) : null;
     }
 
-    private static bool Show(string title, string text, string heading, string accept, string decline, char[]? edited)
+    public static int ChooseLanguage(string title, string heading, string accept, string decline, string[] options, int selected)
     {
-        byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null);
+        var choices = GCHandle.Alloc(options);
+        try
+        {
+            nint result = Show(title, "", heading, accept, decline, null, GCHandle.ToIntPtr(choices), selected);
+            return result >= ChoiceResultBase ? (int)result - ChoiceResultBase : -1;
+        }
+        finally { choices.Free(); }
+    }
+
+    private static nint Show(string title, string text, string heading, string accept, string decline, char[]? edited,
+        nint choices = 0, int selected = 0)
+    {
+        byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null, choose: choices != 0);
         fixed (char* content = text)
         fixed (char* destination = edited)
         fixed (byte* layout = template)
         {
-            var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0);
+            var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0,
+                choices, selected);
             nint result = DialogBoxIndirectParam(GetModuleHandle(0), layout, 0, &HandleMessage, (nint)(&documentData));
             if (result == -1)
                 throw new IOException("Could not open the installer dialog.", new Win32Exception(Marshal.GetLastPInvokeError()));
             if (result == -2)
                 throw new IOException("Could not read or display the complete installer dialog text.");
-            return result == AcceptId;
+            return result;
         }
     }
 
-    private readonly record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity);
+    private readonly record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices, int Selected);
 
-    private static byte[] BuildTemplate(string title, string heading, string accept, string decline, bool editable)
+    private static byte[] BuildTemplate(string title, string heading, string accept, string decline, bool editable, bool choose)
     {
         const uint dialogStyle = 0x80C80000; // WS_POPUP | WS_CAPTION | WS_SYSMENU
         const uint centerWithFont = 0x0840; // DS_CENTER | DS_SETFONT
@@ -50,13 +65,16 @@ internal static unsafe partial class TextDialog
         const ushort staticClass = 0x0082;
         const ushort editClass = 0x0081;
         const ushort buttonClass = 0x0080;
+        const ushort comboBoxClass = 0x0085;
+        const uint dropDownList = 0x00200003; // WS_VSCROLL | CBS_DROPDOWNLIST
 
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
         writer.Write(dialogStyle | centerWithFont);
         writer.Write(0u);
         writer.Write((ushort)4);
-        Bounds(0, 0, 330, editable ? (short)80 : (short)235);
+        bool compact = editable || choose;
+        Bounds(0, 0, 330, compact ? (short)80 : (short)235);
         writer.Write((ushort)0); // No menu, use the standard dialog class.
         writer.Write((ushort)0);
         WriteText(title);
@@ -64,11 +82,14 @@ internal static unsafe partial class TextDialog
         WriteText("Segoe UI");
 
         Item(control | 0x80, 0, 10, 10, 310, 18, CaptionId, staticClass, heading); // SS_NOPREFIX
-        Item(control | tabStop | (editable ? autoHorizontalScroll : multilineReadOnlyEdit),
-            clientEdge, 10, 29, 310, editable ? (short)14 : (short)175, DocumentId, editClass, "");
-        short buttonY = editable ? (short)55 : (short)213;
-        Item(control | tabStop | (editable ? 1u : 0), 0, 150, buttonY, 80, 14, AcceptId, buttonClass, accept);
-        Item(control | tabStop | (editable ? 0u : 1), 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
+        if (choose)
+            Item(control | tabStop | dropDownList, 0, 10, 29, 310, 100, DocumentId, comboBoxClass, "");
+        else
+            Item(control | tabStop | (editable ? autoHorizontalScroll : multilineReadOnlyEdit),
+                clientEdge, 10, 29, 310, editable ? (short)14 : (short)175, DocumentId, editClass, "");
+        short buttonY = compact ? (short)55 : (short)213;
+        Item(control | tabStop | (compact ? 1u : 0), 0, 150, buttonY, 80, 14, AcceptId, buttonClass, accept);
+        Item(control | tabStop | (compact ? 0u : 1), 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
         return buffer.ToArray();
 
         void Bounds(short x, short y, short width, short height)
@@ -111,11 +132,28 @@ internal static unsafe partial class TextDialog
         const uint getText = 0x000D;
         const uint getTextLength = 0x000E;
         const uint setTextLimit = 0x00C5;
+        const uint addChoice = 0x0143;
+        const uint getChoice = 0x0147;
+        const uint setChoice = 0x014E;
         int dialogUser = 2 * sizeof(nint); // DWLP_USER
         if (message == initDialog)
         {
             var data = *(DocumentData*)lParam;
             SetWindowLongPtr(window, dialogUser, lParam);
+            if (data.Choices != 0)
+            {
+                var options = (string[])GCHandle.FromIntPtr(data.Choices).Target!;
+                foreach (string option in options)
+                    fixed (char* label = option)
+                        if (SendDlgItemMessage(window, DocumentId, addChoice, 0, (nint)label) < 0)
+                        {
+                            EndDialog(window, -2);
+                            return 1;
+                        }
+                if (SendDlgItemMessage(window, DocumentId, setChoice, data.Selected, 0) < 0)
+                    EndDialog(window, -2);
+                return 1;
+            }
             if (data.Capacity != 0)
                 SendDlgItemMessage(window, DocumentId, setTextLimit, data.Capacity - 1, 0);
             if (SendDlgItemMessage(window, DocumentId, setText, 0, data.Contents) == 0
@@ -133,7 +171,12 @@ internal static unsafe partial class TextDialog
             if (wParam == AcceptId)
             {
                 var data = *(DocumentData*)GetWindowLongPtr(window, dialogUser);
-                if (data.Capacity != 0)
+                if (data.Choices != 0)
+                {
+                    nint index = SendDlgItemMessage(window, DocumentId, getChoice, 0, 0);
+                    wParam = index >= 0 ? ChoiceResultBase + index : -2;
+                }
+                else if (data.Capacity != 0)
                 {
                     nint length = SendDlgItemMessage(window, DocumentId, getTextLength, 0, 0);
                     if (length >= data.Capacity || SendDlgItemMessage(window, DocumentId, getText, data.Capacity, data.Destination) != length)
