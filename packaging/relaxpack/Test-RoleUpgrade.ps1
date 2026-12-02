@@ -74,6 +74,25 @@ function Assert-InstalledRevision([string] $target, $candidate) {
     }
 }
 
+function Confirm-ApplicationVersion([string] $file, [string] $version) {
+    $start = [Diagnostics.ProcessStartInfo]::new($file)
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.ArgumentList.Add('--version')
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        if (!$process.WaitForExit(15000)) {
+            throw "Application version probe is still running: $file (PID $($process.Id))."
+        }
+        $reported = $stdout.GetAwaiter().GetResult().Trim()
+        if ($process.ExitCode -ne 0 -or $reported -cnotin @($version, "v$version")) {
+            throw "Application version probe failed for $file (exit $($process.ExitCode), version '$reported')."
+        }
+        return $reported
+    } finally { $process.Dispose() }
+}
+
 $results = foreach ($role in 'host', 'viewer') {
     $before = Get-Candidate $PreviousCandidates $role
     $after = Get-Candidate $NextCandidates $role
@@ -95,6 +114,13 @@ $results = foreach ($role in 'host', 'viewer') {
     Remove-Item -LiteralPath $installedMetadata
     $repair = Invoke-Setup $after.File $target 0 @('--repair')
     Assert-InstalledRevision $target $after
+    $applicationVersions = [ordered]@{}
+    $executables = if ($role -eq 'host') {
+        'Host/RelaxDesk.Host.exe', 'HostUi/RelaxDesk.HostShell.exe'
+    } else { 'Viewer/RelaxDesk.Viewer.exe' }
+    foreach ($relative in $executables) {
+        $applicationVersions[$relative] = Confirm-ApplicationVersion (Join-Path $target $relative) $after.Version
+    }
     $uninstall = Invoke-Setup $after.File $target 0 @('--uninstall')
     if ((Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash) {
         throw "Uninstall left files or changed external user data for $role."
@@ -107,6 +133,7 @@ $results = foreach ($role in 'host', 'viewer') {
         upgradeMs = $upgrade.elapsedMs
         repairMs = $repair.elapsedMs
         uninstallMs = $uninstall.elapsedMs
+        applicationVersions = $applicationVersions
         memory = [ordered]@{
             install = $install
             upgrade = $upgrade

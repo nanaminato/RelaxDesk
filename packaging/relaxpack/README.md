@@ -85,7 +85,7 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 .\packaging\relaxpack\Test-RoleUpgrade.ps1 -PreviousCandidates build/relaxpack-old -NextCandidates build/relaxpack-new -OutputDirectory build/relaxpack-upgrade-check
 ```
 
-每个角色依次验证静默安装、锁定文件时拒绝升级、成功升级、阻止降级、修复缺少的角色元数据、静默卸载及安装目录外的测试数据保留。
+每个角色依次验证静默安装、锁定文件时拒绝升级、成功升级、阻止降级、修复缺少的角色元数据、静默卸载及安装目录外的测试数据保留。修复后，脚本还会从安装目录运行 Host、HostShell 和 Viewer 的 `--version`，并把实际输出写入报告。这项检查覆盖程序启动和版本匹配。
 
 本机使用历史提交 `fc7a9bf` 和 `761cfe2` 的完整角色载荷通过了上述验收。Host 单次升级用时 4,540.7 ms，Viewer 用时 2,882.1 ms。锁定测试使用独占打开的 `package.json`，用户数据测试使用安装目录外的隔离哨兵文件。
 
