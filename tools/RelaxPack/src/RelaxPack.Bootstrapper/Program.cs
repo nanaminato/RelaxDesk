@@ -24,6 +24,7 @@ try
     string? logPath = null;
     string? productId = null;
     bool receiptUninstall = false;
+    bool machineReceipt = false;
     bool silent = false;
     bool gui = false;
     bool preview = false;
@@ -53,6 +54,10 @@ try
                 operation = "uninstall";
                 receiptUninstall = true;
                 break;
+            case "--uninstall-machine-receipt" when operation == "install":
+                operation = "uninstall";
+                machineReceipt = receiptUninstall = true;
+                break;
             case "--product-id" when index + 1 < args.Length && productId is null:
                 productId = args[++index];
                 break;
@@ -81,12 +86,14 @@ try
             default:
                 Console.Error.WriteLine("Usage: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--components ID,ID] [--directory PATH] [--repair | --uninstall] [--language TAG] [--language-file FILE] [--log NEW_FILE]");
                 Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id ID --directory ABSOLUTE_PATH [--silent | --gui]");
+                Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id ID --silent");
                 return 2;
         }
     }
-    if (receiptUninstall ? productId is null || directory is null : productId is not null)
+    if (receiptUninstall ? productId is null || (machineReceipt ? directory is not null || logPath is not null
+        || languageFile is not null || !silent : directory is null) : productId is not null)
     {
-        Console.Error.WriteLine("--uninstall-receipt requires --product-id and --directory.");
+        Console.Error.WriteLine("User receipt uninstall requires --product-id and --directory. Machine receipt uninstall requires --product-id and --silent and uses the fixed Program Files directory.");
         return 2;
     }
     if ((silent && gui) || (components is not null && operation != "install"))
@@ -104,7 +111,8 @@ try
     using var executable = receiptUninstall ? null : File.OpenRead(Environment.ProcessPath!);
     using var zip = executable is null ? null : Bundle.Open(executable);
     var manifest = receiptUninstall
-        ? Installer.ReadUserUninstallReceipt(directory!, productId!)
+        ? machineReceipt ? Installer.ReadMachineUninstallReceipt(productId!)
+            : Installer.ReadUserUninstallReceipt(directory!, productId!)
         : Bundle.ReadManifest(zip!);
     bool machine = manifest.Scope == "machine";
     if (machine && (directory is not null || logPath is not null || languageFile is not null))

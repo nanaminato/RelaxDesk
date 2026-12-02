@@ -83,7 +83,9 @@ try {
     (Get-Service -Name $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
     Invoke-Setup $packages[1] 0
     Assert-Service $packages[1]
-    Invoke-Setup $packages[1] 0 @('--uninstall')
+    foreach ($package in $packages) { Remove-Item -LiteralPath $package.Setup }
+    & $enginePath --silent --uninstall-machine-receipt --product-id $product
+    if ($LASTEXITCODE) { throw "Independent machine uninstall exited $LASTEXITCODE." }
     if ((Get-Service -Name $name -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $app)) {
         throw 'The test service or installed app directory remained after uninstall.'
     }

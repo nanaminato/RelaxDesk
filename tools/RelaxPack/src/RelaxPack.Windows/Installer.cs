@@ -21,6 +21,20 @@ public static class Installer
         if (drive.DriveType != DriveType.Fixed || root.Length <= drive.Name.Length)
             throw new IOException("Choose a non-root directory on a local fixed drive.");
         Paths.ValidateRelative(root[drive.Name.Length..].Replace(Path.DirectorySeparatorChar, '/'));
+        return ReadUninstallReceipt(root, productId, machine: false);
+    }
+
+    public static Manifest ReadMachineUninstallReceipt(string productId)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Windows is required.");
+        string root = MachineInstall.Destination(productId);
+        MachineInstall.Prepare(root, productId, createIfMissing: false);
+        return ReadUninstallReceipt(root, productId, machine: true);
+    }
+
+    private static Manifest ReadUninstallReceipt(string root, string productId, bool machine)
+    {
         string removal = root + ".relaxpack-removal";
         string backup = root + ".relaxpack-backup";
         Paths.NoLinks(root);
@@ -32,8 +46,8 @@ public static class Installer
             ?? ReadPendingInstallation(removal, productId)
             ?? ReadInstallation(backup, productId, allowMissing: false)
             ?? throw new IOException("The product is not installed at this location.");
-        if (receipt.Scope is not (null or "user"))
-            throw new InvalidDataException("Receipt-based uninstall supports user installations only.");
+        if (machine ? receipt.Scope != "machine" : receipt.Scope is not (null or "user"))
+            throw new InvalidDataException("The installation receipt does not match the requested scope.");
         return receipt;
     }
 

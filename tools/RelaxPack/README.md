@@ -27,6 +27,12 @@ If the original Setup.exe is unavailable, a standard Windows user can uninstall 
 .\RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id Example.PlainFiles --directory "$PWD/out/example-install" --silent
 ```
 
+For a machine-scoped installation, run the standalone engine from an administrator terminal. This command resolves the fixed Program Files path from the product ID and verifies the protected installation container before opening the receipt.
+
+```powershell
+.\RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id Example.Service --silent
+```
+
 Studio edits product metadata and sources, switches between forms and JSON, can import published files and trusted .NET project metadata, previews the file plan, and builds with a published bootstrapper.
 
 Studio's Recent menu lists up to ten recently opened or saved project paths. The list is stored locally per Windows user.
