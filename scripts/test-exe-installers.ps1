@@ -1,10 +1,25 @@
-﻿param([Parameter(Mandatory)][string]$InstallerDirectory,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$RunUserIntegration,[switch]$SkipMachineServicePreview,[switch]$AllowHostedRunAliasLookupFailure)
+﻿param([Parameter(Mandatory)][string]$InstallerDirectory,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$RunUserIntegration,[switch]$SkipMachineServicePreview,[switch]$AllowHostedRunAliasLookupFailure,[string]$RelaxPackCandidates)
 $ErrorActionPreference='Stop'
 if(!$RunUserIntegration){throw 'Explicit -RunUserIntegration required: temporary current-user Apps entries, shortcuts and the Viewer Run alias will be exercised'}
 $repository=Split-Path $PSScriptRoot -Parent;$output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh workspace/build fixture'}
 [void][IO.Directory]::CreateDirectory($output)
 $installers=(Get-Content -LiteralPath (Join-Path $InstallerDirectory 'installers.json') -Raw | ConvertFrom-Json)
+$candidateFiles=@{}
+if ($RelaxPackCandidates) {
+    $candidateRoot = (Resolve-Path -LiteralPath $RelaxPackCandidates).Path
+    $candidates = @(Get-Content -LiteralPath (Join-Path $candidateRoot 'candidates.json') -Raw | ConvertFrom-Json)
+    foreach ($baseline in $installers) {
+        $candidate = @($candidates | Where-Object role -CEQ $baseline.role)
+        if ($candidate.Count -ne 1 -or $candidate[0].sourceArchiveSha256 -ine $baseline.source_archive_sha256 -or
+            $candidate[0].sourceRevision -ine $baseline.application_revision) { throw "Candidate payload mismatch: $($baseline.role)" }
+        $candidateFile = [IO.Path]::GetFullPath($candidate[0].setup, $candidateRoot)
+        if (!$candidateFile.StartsWith($candidateRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+            [IO.Path]::GetExtension($candidateFile) -ine '.exe' -or
+            (Get-FileHash -LiteralPath $candidateFile).Hash -ine $candidate[0].sha256) { throw 'Invalid RelaxPack candidate file' }
+        $candidateFiles[$baseline.role] = $candidateFile
+    }
+}
 $runAliasLookup='NOT_TESTED';$checks=0;$steps=[Collections.Generic.List[object]]::new();$state='FAIL';$roles=@();$launched=$null;$restorePath=$null;$restoreBytes=$null
 function Check([bool]$Value,[string]$Message){if(!$Value){throw $Message};$script:checks++}
 function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$true){
@@ -137,6 +152,16 @@ try {
     }
     foreach($role in $roles){
         Install $role ($role.name+'-install') $role.root
+        if ($candidateFiles.ContainsKey($role.name)) {
+            $registrationBefore = Get-ItemPropertyValue -LiteralPath $role.registration -Name Receipts
+            $checkName = $role.name+'-reject-relaxpack-over-inno'
+            $candidateLog = Join-Path $output "$checkName.log"
+            Run $checkName $candidateFiles[$role.name] @('--silent','--directory',$role.root,'--log',$candidateLog) $false
+            Check ($steps[$steps.Count - 1].exit_code -eq 4 -and
+                (Get-Content -LiteralPath $candidateLog -Raw).Contains('no RelaxPack ownership receipt') -and
+                !(Test-Path -LiteralPath (Join-Path $role.root '.relaxpack.json')) -and
+                (Get-ItemPropertyValue -LiteralPath $role.registration -Name Receipts) -ceq $registrationBefore) 'RelaxPack took over or changed the Inno installation'
+        }
         Check ((Test-Path $role.key) -and (Test-Path $role.registration) -and (Test-Path $role.desktop) -and (Test-Path $role.menu)) 'Missing Apps registration or shortcuts'
         $registered=Get-ItemProperty -LiteralPath $role.key
         Check ($registered.DisplayVersion -eq $installers[0].package_version -and [IO.Path]::GetFullPath($registered.InstallLocation).TrimEnd('\') -ieq $role.root) 'Wrong uninstall identity/location/version'
