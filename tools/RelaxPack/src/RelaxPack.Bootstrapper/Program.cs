@@ -162,7 +162,7 @@ try
     }
     var embedded = new Dictionary<string, string>(StringComparer.Ordinal);
     var catalogs = manifest.InstallerCatalogs ?? [];
-    foreach (string tag in LanguageFallback(desiredLanguage, builtIn.DefaultLanguage).Reverse())
+    foreach (string tag in LanguageFallback(desiredLanguage, builtIn.DefaultLanguage, includeEnglish: false).Reverse())
     {
         var translation = catalogs.FirstOrDefault(item => item.Language.Equals(tag, StringComparison.OrdinalIgnoreCase));
         if (translation is not null)
@@ -385,7 +385,7 @@ static T? FindTranslation<T>(T[] entries, Func<T, string> getLanguage, string pr
     return null;
 }
 
-static IEnumerable<string> LanguageFallback(string preferred, string fallback)
+static IEnumerable<string> LanguageFallback(string preferred, string fallback, bool includeEnglish = true)
 {
     while (preferred.Length != 0)
     {
@@ -395,7 +395,8 @@ static IEnumerable<string> LanguageFallback(string preferred, string fallback)
         preferred = preferred[..separator];
     }
     yield return fallback;
-    yield return "en-US";
+    if (includeEnglish)
+        yield return "en-US";
 }
 
 static int RelaunchElevated(string[] args, string? selectedLanguage = null)

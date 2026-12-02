@@ -605,6 +605,7 @@ var customCatalogSetup = PackageCompiler.Compile(project with
 {
     InstallerCatalogs =
     [
+        new("en-US", new() { ["complete"] = "Example package finished." }),
         new("fr", new() { ["complete"] = "Installation terminée." }),
         new("zh", new() { ["complete"] = "安装完成。" }),
         new("zh-Hant", new() { ["complete"] = "安裝完成。" }),
@@ -619,6 +620,10 @@ string traditionalLog = Path.Combine(work, "catalog-traditional.log");
 Run(customCatalogSetup[0], 0, "--language", "zh-Hant-HK", "--repair", "--log", traditionalLog);
 Require(File.ReadAllText(traditionalLog).Contains("安裝完成。", StringComparison.Ordinal),
     "Partial regional catalog did not inherit from the nearer script catalog");
+string japaneseLog = Path.Combine(work, "catalog-ja.log");
+Run(customCatalogSetup[0], 0, "--language", "ja-JP", "--repair", "--log", japaneseLog);
+Require(File.ReadAllText(japaneseLog).Contains("操作が完了しました。", StringComparison.Ordinal),
+    "English package overrides masked the built-in Japanese text");
 string catalogOverride = Path.Combine(work, "override.json");
 File.WriteAllText(catalogOverride, "{\"complete\":\"Uninstalled with the external catalog.\"}");
 string overrideLog = Path.Combine(work, "catalog-override.log");
