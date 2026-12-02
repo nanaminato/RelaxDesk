@@ -104,6 +104,29 @@ using (var cancel = new CancellationTokenSource())
     Require(!Directory.Exists(root) && !Directory.EnumerateDirectories(work, "installed.relaxpack-stage-*").Any(),
         "Cancellation exposed a partial install or left staging files");
 }
+string progressSource = Path.Combine(work, "progress-data");
+Directory.CreateDirectory(progressSource);
+const int LargeFileBytes = 256 * 1024;
+File.WriteAllBytes(Path.Combine(progressSource, "large.bin"), new byte[LargeFileBytes]);
+var progressSetup = PackageCompiler.Compile(project with { Sources = [new("progress-data")] }, projectPath, engine,
+    Path.Combine(work, "byte-progress"));
+using (var input = File.OpenRead(progressSetup[0]))
+using (var archive = Bundle.Open(input))
+using (var cancel = new CancellationTokenSource())
+{
+    var manifest = Bundle.ReadManifest(archive);
+    int reports = 0;
+    Expect<OperationCanceledException>(() => Installer.Apply(root, archive, manifest, "install", _ => { },
+        cancel.Token, reportBytes: (copied, total, path) =>
+        {
+            Require(copied > 0 && copied < total && total == LargeFileBytes && path == "large.bin",
+                "Byte progress did not report from within a single file");
+            reports++;
+            cancel.Cancel();
+        }));
+    Require(reports == 1 && !Directory.Exists(root) && !Directory.EnumerateDirectories(work, "installed.relaxpack-stage-*").Any(),
+        "In-file cancellation exposed a partial installation or left staging files");
+}
 string failedSigningOutput = Path.Combine(work, "failed-signing");
 Expect<IOException>(() => PackageCompiler.Compile(project, projectPath, engine, failedSigningOutput,
     new AuthenticodeOptions(Path.Combine(work, "missing-signtool.exe"), new string('0', 40))));

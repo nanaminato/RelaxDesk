@@ -297,11 +297,10 @@ try
             if (showDialogs && operation == "uninstall")
                 progress = OpenProgress(0);
             Installer.Apply(directory, zip, manifest, operation, Log, cancellation.Token,
-                showDialogs ? (completed, path) => progress?.Report(completed, path) : null,
-                showDialogs ? () => progress?.PollCancellation() : null,
-                showDialogs ? () => progress?.StopForCommit() : null, components,
-                showDialogs ? total => progress = OpenProgress(total) : null,
-                showDialogs ? ChooseOptionalComponent : null,
+                checkCancellation: showDialogs ? () => progress?.PollCancellation() : null,
+                beginCommit: showDialogs ? () => progress?.StopForCommit() : null, requestedComponents: components,
+                reportTotal: showDialogs ? total => progress = OpenProgress(total) : null,
+                chooseComponent: showDialogs ? ChooseOptionalComponent : null,
                 authorizeActions: actions =>
                 {
                     if (allowActions)
@@ -320,7 +319,7 @@ try
                     return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
                 }, registerInstalledApp: operation != "uninstall" && (registerApp || manifest.RegisterInstalledApp)
                     ? (root, installed) => InstalledApp.Prepare(cachedImage!, installed, root)
-                    : null);
+                    : null, reportBytes: showDialogs ? (copied, total, path) => progress?.ReportBytes(copied, total, path) : null);
         }
         finally
         {

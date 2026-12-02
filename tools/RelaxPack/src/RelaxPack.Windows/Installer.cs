@@ -57,7 +57,8 @@ public static class Installer
         Action<int>? reportTotal = null, Func<InstallComponent, bool, bool>? chooseComponent = null,
         ShortcutFolders? shortcutFolders = null, IUserRegistry? userRegistry = null,
         Func<InstallAction[], bool>? authorizeActions = null,
-        Func<string, Manifest, RegistryString[]>? registerInstalledApp = null)
+        Func<string, Manifest, RegistryString[]>? registerInstalledApp = null,
+        Action<long, long, string>? reportBytes = null)
     {
         if (operation is not ("install" or "repair" or "uninstall"))
             throw new ArgumentException("Unrecognized installation operation.", nameof(operation));
@@ -194,6 +195,10 @@ public static class Installer
         registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry, verifyOnly: true);
         services?.Update(old?.Services, deployed.Services, verifyOnly: true);
         reportTotal?.Invoke(deployed.Files.Length);
+        long totalBytes;
+        try { totalBytes = reportBytes is null ? 0 : deployed.Files.Sum(file => file.Bytes); }
+        catch (OverflowException error) { throw new InvalidDataException("Package size exceeds the supported range.", error); }
+        long copiedBytes = 0;
 
         string staging = root + ".relaxpack-stage-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(staging);
@@ -209,7 +214,7 @@ public static class Installer
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 using (var input = zip!.GetEntry("files/" + file.Path)!.Open())
                 using (var output = new FileStream(target, FileMode.CreateNew))
-                    CopyPayload(input, output, file.Bytes, cancellationToken, checkCancellation);
+                    CopyPayload(input, output, file, cancellationToken, checkCancellation, reportBytes, totalBytes, ref copiedBytes);
                 Verify(target, file);
                 log($"Verified {file.Path}");
                 reportProgress?.Invoke(++completed, file.Path);
@@ -426,8 +431,10 @@ public static class Installer
         return receipt;
     }
 
-    private static void CopyPayload(Stream input, Stream output, long remaining, CancellationToken cancellationToken, Action? checkCancellation)
+    private static void CopyPayload(Stream input, Stream output, PayloadFile file, CancellationToken cancellationToken,
+        Action? checkCancellation, Action<long, long, string>? reportBytes, long totalBytes, ref long copiedBytes)
     {
+        long remaining = file.Bytes;
         Span<byte> buffer = stackalloc byte[16 * 1024];
         while (remaining > 0)
         {
@@ -438,6 +445,11 @@ public static class Installer
                 throw new InvalidDataException("Package entry was shorter than its manifest.");
             output.Write(buffer[..read]);
             remaining -= read;
+            if (reportBytes is not null)
+            {
+                copiedBytes += read;
+                reportBytes(copiedBytes, totalBytes, file.Path);
+            }
         }
         if (input.ReadByte() != -1)
             throw new InvalidDataException("Package entry was longer than its manifest.");

@@ -8,12 +8,12 @@ internal sealed unsafe partial class InstallerProgress : IDisposable
     private nint instance;
     private bool started;
     private long lastPoll;
-    private readonly uint total;
+    private long lastReport;
+    private string? lastPath;
     private VTable* Methods => *(VTable**)instance;
 
     public InstallerProgress(string title, string initialMessage, string cancellingMessage, int count)
     {
-        total = (uint)Math.Max(count, 1);
         // The console entry point can already be initialized as MTA by the runtime.
         ThrowOnFailure(CoInitializeEx(0, 0));
         try
@@ -30,7 +30,7 @@ internal sealed unsafe partial class InstallerProgress : IDisposable
             const uint marquee = 32;
             ThrowOnFailure(Methods->Start(instance, 0, 0, noTime | noMinimize | (count == 0 ? marquee : 0), 0));
             started = true;
-            Report(0, initialMessage);
+            SetMessage(initialMessage);
         }
         catch
         {
@@ -39,13 +39,26 @@ internal sealed unsafe partial class InstallerProgress : IDisposable
         }
     }
 
-    public void Report(int completed, string message)
+    public void ReportBytes(long copied, long total, string path)
     {
-        Methods->SetProgress(instance, (uint)completed, total);
+        long now = Stopwatch.GetTimestamp();
+        bool newPath = !string.Equals(path, lastPath, StringComparison.Ordinal);
+        if (!newPath && copied != total && Stopwatch.GetElapsedTime(lastReport, now).TotalMilliseconds < 50)
+            return;
+        lastReport = now;
+        Methods->SetProgress64(instance, (ulong)copied, (ulong)Math.Max(total, 1));
+        if (newPath)
+        {
+            SetMessage(path);
+            lastPath = path;
+        }
+    }
+
+    private void SetMessage(string message)
+    {
         fixed (char* line = message)
             Methods->SetLine(instance, 1, line, 1, 0);
     }
-
 
     public void PollCancellation()
     {
@@ -105,8 +118,8 @@ internal sealed unsafe partial class InstallerProgress : IDisposable
         public delegate* unmanaged[Stdcall]<nint, char*, int> SetTitle;
         public nint SetAnimation;
         public delegate* unmanaged[Stdcall]<nint, int> HasUserCancelled;
-        public delegate* unmanaged[Stdcall]<nint, uint, uint, int> SetProgress;
-        public nint SetProgress64;
+        public nint SetProgress;
+        public delegate* unmanaged[Stdcall]<nint, ulong, ulong, int> SetProgress64;
         public delegate* unmanaged[Stdcall]<nint, uint, char*, int, nint, int> SetLine;
         public delegate* unmanaged[Stdcall]<nint, char*, nint, int> SetCancelMessage;
     }
