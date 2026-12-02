@@ -40,14 +40,31 @@ function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $process = [Diagnostics.Process]::Start($start)
     try {
-        $stderr = $process.StandardError.ReadToEnd()
-        $process.WaitForExit()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $peakWorkingSet = $null
+        $samples = 0
+        do {
+            try {
+                $process.Refresh()
+                $workingSet = $process.WorkingSet64
+                if ($workingSet -gt 0) {
+                    $peakWorkingSet = [Math]::Max([long]$peakWorkingSet, $workingSet)
+                    $samples++
+                }
+            } catch [InvalidOperationException] {
+                if (!$process.HasExited) { throw }
+            }
+        } until ($process.WaitForExit(25))
         $clock.Stop()
         if ($process.ExitCode -ne $expected) {
-            throw "Expected exit $expected, got $($process.ExitCode) from $file. $stderr"
+            throw "Expected exit $expected, got $($process.ExitCode) from $file. $($stderr.GetAwaiter().GetResult())"
+        }
+        return [pscustomobject]@{
+            elapsedMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
+            sampledPeakWorkingSetBytes = $peakWorkingSet
+            workingSetSamples = $samples
         }
     } finally { $process.Dispose() }
-    return [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
 }
 
 function Assert-InstalledRevision([string] $target, $candidate) {
@@ -86,14 +103,20 @@ $results = foreach ($role in 'host', 'viewer') {
         role = $role
         previous = $before.Revision
         next = $after.Revision
-        installMs = $install
-        upgradeMs = $upgrade
-        repairMs = $repair
-        uninstallMs = $uninstall
+        installMs = $install.elapsedMs
+        upgradeMs = $upgrade.elapsedMs
+        repairMs = $repair.elapsedMs
+        uninstallMs = $uninstall.elapsedMs
+        memory = [ordered]@{
+            install = $install
+            upgrade = $upgrade
+            repair = $repair
+            uninstall = $uninstall
+        }
         rejectedLockedFile = $true
         rejectedDowngrade = $true
         preservedExternalData = $true
     }
 }
-$results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'upgrade-results.json') -Encoding utf8
+$results | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'upgrade-results.json') -Encoding utf8
 $results
