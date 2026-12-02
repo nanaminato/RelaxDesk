@@ -47,7 +47,7 @@ When the Studio output directory already exists, Build creates a new child direc
 
 When you save a project JSON inside a source directory, Studio adds an exclusion for that file to the affected mappings. Save As also rebases the sources and installer icon relative to the new project path.
 
-On Windows x64, Studio was launched from the Release build and used to open a fixture, edit its product name, and cancel the unsaved-changes prompt when starting a new project. The edit and original project path were still present. Cancelling the Save As dialog also retained both. Saving to disk and installing through the graphical preview require separate interaction checks.
+On Windows x64, Studio was launched from the Release build and used to open a fixture, edit its product name, and cancel the unsaved-changes prompt when starting a new project. Cancelling Save As also retained the edit and project path. Save then wrote the update to the current JSON, which passed CLI validation. Two successive Build clicks left two byte-identical installers in distinct directories, both verified with `inspect --package`. Save As completion and the graphical installer preview still require separate interaction checks.
 
 Studio's Recent menu lists up to ten recently opened or saved project paths. The list is stored locally per Windows user.
 
