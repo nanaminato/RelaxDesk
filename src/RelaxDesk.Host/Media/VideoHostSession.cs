@@ -135,6 +135,8 @@ internal static class VideoHostSession
             }
         }
 
+        bool delayedClipboardImages = hello.ClipboardImagePull == true && clipboardTicket is not null &&
+            features.Contains(SessionCapabilities.ClipboardImage) && !synthetic && !lockedConsole;
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
         bool pointerSync = hello.PointerSync == true;
         bool videoScaling = highChroma is null && capabilities.Contains("h264") && hello.VideoScaling == true && video is not null && pointerSync && !lockedConsole;
@@ -142,7 +144,7 @@ internal static class VideoHostSession
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");
         string? credential = commitAdmission?.Invoke();
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         if (offerDirectTcp)
         {
@@ -396,7 +398,7 @@ internal static class VideoHostSession
         }
         await using var richClipboard=lockedConsole ? null : new ClipboardContentSession(clipboardTraffic??throw new InvalidDataException("Current clipboard channel missing"),
             CreateRichClipboard,gate,clipboardLifetime.Token,HostSessionLog.Write,pollMilliseconds: remoteFiles is null ? 250 : 20, receiveFiles:remoteFiles is not null,
-            reattach:clipboardRecovery?ReattachClipboard:null);
+            reattach:clipboardRecovery?ReattachClipboard:null, delayedImages: delayedClipboardImages);
         var clipboardSender = Task.Run(async () =>
         {
             if (richClipboard is not null) await richClipboard.Completion;

@@ -59,7 +59,7 @@ public sealed partial class ViewerWindow
             return new TrafficAccountingStream(stream,sharedCounters:counters);
         }
         var active=new ClipboardContentSession(traffic,Create,gate,ct,message=>ViewerSessionLog.Record(message),
-            pollMilliseconds: pull is null ? 250 : 20, reattach:connection.SupportsClipboardRecovery?Reattach:null);
+            pollMilliseconds: pull is null ? 250 : 20, reattach:connection.SupportsClipboardRecovery?Reattach:null, delayedImages: connection.SupportsClipboardImagePull);
         richClipboardSession=active;
         clipboardOfferPolling=PollClipboardOffers(active,gate,fileClipboardLifetime.Token);
         _=active.Completion.ContinueWith(_=>Dispatcher.BeginInvoke(()=>

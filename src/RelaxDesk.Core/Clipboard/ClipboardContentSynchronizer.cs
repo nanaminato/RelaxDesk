@@ -3,9 +3,9 @@ namespace RelaxDesk.Core;
 public readonly record struct ClipboardFormats(bool Text,bool Image,bool Html,bool Files=false)
 {
     public bool Any=>Text||Image||Html||Files;
-    public ClipboardContent? Select(ClipboardContent? content)=>content is null?null:new(Text?content.Text:null,Image?content.Png:null,Html?content.Html:null,content.Clear&&Any,Files?content.Files:null);
-    public bool Allows(ClipboardContent content)=>Any&&(content.Text is null||Text)&&(content.Png is null||Image)&&(content.Html is null||Html)&&(content.Files is null||Files);
-    public string Permission(ClipboardContent content)=>content.Text is not null?SessionCapabilities.ClipboardText:content.Png is not null?SessionCapabilities.ClipboardImage:content.Html is not null?SessionCapabilities.ClipboardHtml:content.Files is not null?SessionCapabilities.ClipboardFiles:Text?SessionCapabilities.ClipboardText:Image?SessionCapabilities.ClipboardImage:Html?SessionCapabilities.ClipboardHtml:SessionCapabilities.ClipboardFiles;
+    public ClipboardContent? Select(ClipboardContent? content)=>content is null?null:new(Text?content.Text:null,Image?content.Png:null,Html?content.Html:null,content.Clear&&Any,Files?content.Files:null,Image?content.ImageOffer:null);
+    public bool Allows(ClipboardContent content)=>Any&&(content.Text is null||Text)&&((content.Png is null&&content.ImageOffer is null)||Image)&&(content.Html is null||Html)&&(content.Files is null||Files);
+    public string Permission(ClipboardContent content)=>content.Text is not null?SessionCapabilities.ClipboardText:(content.Png is not null||content.ImageOffer is not null)?SessionCapabilities.ClipboardImage:content.Html is not null?SessionCapabilities.ClipboardHtml:content.Files is not null?SessionCapabilities.ClipboardFiles:Text?SessionCapabilities.ClipboardText:Image?SessionCapabilities.ClipboardImage:Html?SessionCapabilities.ClipboardHtml:SessionCapabilities.ClipboardFiles;
     public static ClipboardFormats Granted(AccessGate gate)=>new(gate.Allows(SessionCapabilities.ClipboardText),gate.Allows(SessionCapabilities.ClipboardImage),gate.Allows(SessionCapabilities.ClipboardHtml),gate.Allows(SessionCapabilities.ClipboardFiles)&&gate.Allows(SessionCapabilities.FileTransfer));
 }
 public sealed record ClipboardContentSnapshot(long Version,ClipboardContent? Content, bool LocalFileSelection = false, bool Echo = false)
@@ -15,6 +15,8 @@ public sealed record ClipboardContentSnapshot(long Version,ClipboardContent? Con
 public interface IContentClipboard:IDisposable
 {
     bool TryRead(ClipboardFormats formats,out ClipboardContentSnapshot snapshot);
+    void ConfigureImagePull(Func<Guid, Task<byte[]?>> pull) => throw new NotSupportedException("Delayed clipboard images are unavailable");
+    bool IsCurrentImageSource(long version) => false;
     bool TryWrite(ClipboardContent content,long expectedVersion,out long writtenVersion);
     // Snapshot markers let an adapter recognize its own clipboard write after
     // Windows finalizes the sequence number, so a remote update is never
@@ -34,7 +36,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
     long receivedRevision;string receivedOrigin="";
     int disposed;
     public Task Completion=>worker;
-    public ClipboardContentSynchronizer(Func<IContentClipboard> create,AccessGate gate,Action<ClipboardContentUpdate> send,CancellationToken ct,Action<string>? diagnostic=null,int pollMilliseconds=250,Action? discardOutgoing=null)
+    public ClipboardContentSynchronizer(Func<IContentClipboard> create,AccessGate gate,Action<ClipboardContentUpdate> send,CancellationToken ct,Action<string>? diagnostic=null,int pollMilliseconds=250,Action? discardOutgoing=null, Func<ClipboardContentUpdate,long,ClipboardContentUpdate>? prepareOutgoing=null)
     {
         if(pollMilliseconds is <10 or >1000)throw new ArgumentOutOfRangeException(nameof(pollMilliseconds));
         this.gate=gate;this.diagnostic=diagnostic??(_=>{});stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -43,7 +45,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
             var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
             {
-                try { Run(create, send, pollMilliseconds, discardOutgoing); }
+                try { Run(create, send, pollMilliseconds, discardOutgoing, prepareOutgoing); }
                 finally { finished.TrySetResult(); }
             }) { IsBackground = true, Name = "RelaxDesk clipboard" };
             thread.SetApartmentState(ApartmentState.STA);
@@ -51,7 +53,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
             worker = finished.Task;
         }
         else
-            worker=Task.Factory.StartNew(()=>Run(create,send,pollMilliseconds,discardOutgoing),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+            worker=Task.Factory.StartNew(()=>Run(create,send,pollMilliseconds,discardOutgoing,prepareOutgoing),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
     }
     public bool Receive(ClipboardContentUpdate update)
     {
@@ -75,7 +77,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
             {pending=owned;receivedRevision=update.Revision;receivedOrigin=update.Origin;}
         });
     }
-    void Run(Func<IContentClipboard> create,Action<ClipboardContentUpdate> send,int interval,Action? discardOutgoing)
+    void Run(Func<IContentClipboard> create,Action<ClipboardContentUpdate> send,int interval,Action? discardOutgoing, Func<ClipboardContentUpdate,long,ClipboardContentUpdate>? prepareOutgoing)
     {
         IContentClipboard? clipboard=null;
         try
@@ -107,13 +109,13 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
                         }
                         else
                         {
-                            var update=content is null?null:state.ObserveLocal(content);
+                            var update=content is null?null:state.ObserveLocal(content, repeatImage: prepareOutgoing is not null);
                             if(retry is not null&&(snapshot.LocalFileSelection||update is not null))
                                 diagnostic($"clipboard_rich_collision local_version={version} queued_remote_revision={retry.Revision}");
                             if(update is not null&&!stop.IsCancellationRequested&&ClipboardFormats.Granted(gate)==formats)
                             {
                                 string permission=formats.Permission(update.Content);
-                                gate.TryExecuteFeature(permission,()=>{if(!stop.IsCancellationRequested&&ClipboardFormats.Granted(gate)==formats)send(update);});
+                                gate.TryExecuteFeature(permission,()=>{if(!stop.IsCancellationRequested&&ClipboardFormats.Granted(gate)==formats)send(prepareOutgoing?.Invoke(update, version) ?? update);});
                             }
                             if(snapshot.LocalFileSelection)
                             {

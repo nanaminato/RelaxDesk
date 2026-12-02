@@ -130,6 +130,9 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
             fileSources?.Clear();
             if (remoteFilePull is not null) VirtualFileClipboard.OleUninitialize();
             bool destroyed = DestroyWindow(window);
+            GC.KeepAlive(imageWindowProc);
+            imageWindowProc = null;
+            ForgetDelayedImage();
             window = 0; cached = null; richCached = null; CancelFileCommand(); Interlocked.Exchange(ref activeWorker, 0);
             if (!destroyed) throw new IOException("Clipboard worker window destruction failed");
         }

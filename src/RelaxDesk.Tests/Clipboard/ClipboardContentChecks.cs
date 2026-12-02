@@ -31,6 +31,11 @@ static class ClipboardContentChecks
         readonly object sync=new();ClipboardContent content=initial.Own();long version=1;
         public Action? BeforeRead; public int Reads,Writes,WriteAttempts;public bool Busy,Fail,Disposed;public ClipboardFormats LastFormats;
         bool localFileSelection;
+        public Func<Guid, Task<byte[]?>>? PullImage;
+        public Guid? ImageOffer { get { lock (sync) return content.ImageOffer; } }
+        public string? Text { get { lock (sync) return content.Text; } }
+        public void ConfigureImagePull(Func<Guid, Task<byte[]?>> pull) => PullImage = pull;
+        public bool IsCurrentImageSource(long candidate) { lock (sync) return version == candidate; }
         public void Copy(ClipboardContent value,bool files=false){lock(sync){content=value.Own();localFileSelection=files;version++;}}
         public bool TryRead(ClipboardFormats formats,out ClipboardContentSnapshot snapshot)
         {Interlocked.Exchange(ref BeforeRead,null)?.Invoke();lock(sync){if(Fail)throw new IOException("private diagnostic must not escape");Reads++;LastFormats=formats;snapshot=new(version,localFileSelection?null:formats.Select(content)?.Own(),localFileSelection);return true;}}
@@ -77,6 +82,49 @@ static class ClipboardContentChecks
             return(host,viewer);
         }
         catch{viewer.Dispose();throw;}
+    }
+
+    static async Task CheckDelayedImages(Action<bool> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var (senderSocket, receiverSocket) = await ConnectPair(timeout.Token);
+        using var sender = senderSocket;
+        using var receiver = receiverSocket;
+        var a = new MemoryClipboard(new(Text: "initial A"));
+        var b = new MemoryClipboard(new(Text: "initial B"));
+        var aGate = new AccessGate();
+        var bGate = new AccessGate();
+        aGate.Approve(SessionCapabilities.All);
+        bGate.Approve(SessionCapabilities.All);
+        var senderTraffic = new TrafficAccountingStream(sender.GetStream(), leaveOpen: true);
+        await using var sending = new ClipboardContentSession(senderTraffic, () => a, aGate, timeout.Token,
+            pollMilliseconds: 10, delayedImages: true);
+        await using var receiving = new ClipboardContentSession(receiver.GetStream(), () => b, bGate, timeout.Token,
+            pollMilliseconds: 10, delayedImages: true);
+        await Until(() => a.Reads > 0 && b.Reads > 0);
+
+        var image = BigPng();
+        a.Copy(new(Text: "text arrives eagerly", Png: image));
+        await Until(() => b.ImageOffer is not null);
+        Guid offer = b.ImageOffer!.Value;
+        check(b.Text == "text arrives eagerly" && senderTraffic.Snapshot().WrittenBytes < 8192);
+        check((await b.PullImage!(offer))?.SequenceEqual(image) == true);
+        check(senderTraffic.Snapshot().WrittenBytes >= image.Length);
+
+        a.Copy(new(Png: Png(71)));
+        await Until(() => b.ImageOffer != offer && b.ImageOffer is not null);
+        var stale = b.ImageOffer!.Value;
+        a.Copy(new(Text: "replacement"));
+        await Until(() => b.Text == "replacement");
+        check(await b.PullImage!(stale) is null);
+        b.Copy(new(Png: Png(72)));
+        await Until(() => a.ImageOffer is not null);
+        check((await a.PullImage!(a.ImageOffer!.Value))?.SequenceEqual(Png(72)) == true);
+        b.Copy(new(Png: Png(72)));
+        Guid first = a.ImageOffer!.Value;
+        await Until(() => a.ImageOffer != first && a.ImageOffer is not null);
+        bGate.RevokeFeature(SessionCapabilities.ClipboardImage);
+        check(await a.PullImage!(a.ImageOffer!.Value) is null);
     }
 
     static async Task CheckRecovery(Action<bool> check)
@@ -298,6 +346,7 @@ static class ClipboardContentChecks
         using var partialFrame=new IdleStream(true);var elapsed=System.Diagnostics.Stopwatch.StartNew();
         try{await ClipboardContentWire.Read(partialFrame,transferTimeout:TimeSpan.FromMilliseconds(100));throw new InvalidOperationException("Partial frame did not time out");}catch(IOException){Check(elapsed.Elapsed<TimeSpan.FromSeconds(2));}
         await CheckRecovery(Check);
+        await CheckDelayedImages(Check);
         var ticket=new SessionTicket(DateTimeOffset.UtcNow+TimeSpan.FromSeconds(1));
         var offer=new Packet(ClipboardRecoveryProtocol.OfferKind,1,Text:ticket.Value);
         Check(ClipboardRecoveryProtocol.IsOffer(offer,0)&&!ClipboardRecoveryProtocol.IsOffer(offer,1));

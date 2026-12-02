@@ -119,6 +119,18 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             ClearVirtualFiles();
             sequence = GetClipboardSequenceNumber();
         }
+        if (delayedImage is not null)
+        {
+            // Polling our own delayed formats would turn the notification into
+            // a network transfer before any application requested the image.
+            if (GetClipboardOwner() == window)
+            {
+                TrackClipboard(sequence, "delayed-image");
+                snapshot = new(sequence, null, Echo: true);
+                return true;
+            }
+            ForgetDelayedImage();
+        }
         if(richCached?.Version==sequence&&cachedFormats==formats){snapshot=richCached;return true;}
         if(!TryOpenClipboard())return false;
         try
@@ -202,6 +214,8 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             if(!textEcho){publishedMarker=null;publishedFilePaths=[];}
             observedFilePaths=null;
             TrackClipboard(GetClipboardSequenceNumber(),valid?ClipboardContentRules.Digest(content):null);
+            if (png is not null && !textEcho && pullImage is not null)
+                imageSource = (observedClipboardVersion, GetClipboardOwner());
             snapshot=richCached=new(observedClipboardVersion,valid?content:null,false,textEcho);cachedFormats=formats;return true;
         }
         finally{CloseClipboard();}
@@ -237,7 +251,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         {
             byte[] normalized=NormalizePng(content.Png);prepared.Add((Format(ref pngFormat,"PNG"),normalized));prepared.Add((17,ClipboardImageCodec.PngToDib(normalized)));
         }
-        if(prepared.Count>0)prepared.Add((Format(ref markerFormat,"RelaxDesk.ClipboardSnapshot"),StrictUtf8.GetBytes(marker+"\0")));
+        if(prepared.Count>0||content.ImageOffer is not null)prepared.Add((Format(ref markerFormat,"RelaxDesk.ClipboardSnapshot"),StrictUtf8.GetBytes(marker+"\0")));
         var allocations=new List<(uint Format,nint Memory)>();
         try
         {
@@ -257,6 +271,11 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
                         EmptyClipboard();throw new IOException("Clipboard multi-format commit unavailable");
                     }
                     allocations[index]=(allocation.Format,0);
+                }
+                if (content.ImageOffer is { } offer)
+                {
+                    try { RegisterDelayedImage(offer); }
+                    catch (IOException) { EmptyClipboard(); throw; }
                 }
             }
             finally{CloseClipboard();}
