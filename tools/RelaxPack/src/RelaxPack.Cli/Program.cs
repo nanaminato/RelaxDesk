@@ -41,18 +41,23 @@ try
         case "help" when args.Length <= 1:
             Console.WriteLine(catalog["cliHelp"]);
             Console.WriteLine("relaxpack [--language TAG] [--language-file PATH] COMMAND");
-            Console.WriteLine("init PROJECT DIRECTORY ID NAME VERSION PUBLISHER | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --package SETUP | inspect --trusted PATH | inspect --runtime-requirements EXE | init-dotnet --trusted PROJECT INPUT PUBLISHED [--project PATH] | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
+            Console.WriteLine("init PROJECT DIRECTORY [ID NAME VERSION PUBLISHER] | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --package SETUP | inspect --trusted PATH | inspect --runtime-requirements EXE | init-dotnet --trusted PROJECT INPUT PUBLISHED [--project PATH] | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
             return 0;
         case "version" when args.Length == 1:
             return Report(new("OK", "0.1.0"));
         case "schema" when args.Length == 1:
             Console.Write(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "relaxpack.schema.json")));
             return 0;
-        case "init" when args.Length == 7:
+        case "init" when args.Length is 3 or 7:
         {
             string path = Path.GetFullPath(args[1]);
-            string source = Path.GetRelativePath(Path.GetDirectoryName(path)!, Path.GetFullPath(args[2]));
-            var project = new Project(1, new Product(args[3], args[4], args[5], args[6]), [new Source(source)]);
+            string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[2]));
+            string source = Path.GetRelativePath(Path.GetDirectoryName(path)!, directory);
+            string name = Path.GetFileName(directory);
+            if (name.Length == 0) name = "Application";
+            var product = args.Length == 7 ? new Product(args[3], args[4], args[5], args[6])
+                : new Product(Paths.IsProductId(name) ? name : "Example.Product", name, "1.0", "Unspecified");
+            var project = new Project(1, product, [new Source(source)]);
             project.Validate();
             using var output = new FileStream(path, FileMode.CreateNew);
             JsonSerializer.Serialize(output, project, PackJson.Default.Project);

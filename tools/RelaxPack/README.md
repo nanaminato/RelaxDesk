@@ -53,7 +53,7 @@ After building, use **Preview built setup** to open the generated installer's in
 
 | Command | Arguments |
 | --- | --- |
-| `init` | `PROJECT DIRECTORY ID NAME VERSION PUBLISHER` |
+| `init` | `PROJECT DIRECTORY [ID NAME VERSION PUBLISHER]` |
 | `inspect` | `--trusted CSPROJ_OR_SOLUTION`, `--package SETUP_EXE`, or `--runtime-requirements APP_EXE` |
 | `init-dotnet` | `--trusted OUTPUT_CONFIG INPUT PUBLISHED_DIRECTORY [--project PATH]` |
 | `publish` | `--trusted CSPROJ OUTPUT TFM_OR_- RID_OR_- [--self-contained] [--single-file] [--ready-to-run]` |
@@ -65,6 +65,8 @@ After building, use **Preview built setup** to open the generated installer's in
 Successful operations write JSON to stdout except help. Errors use stderr and return 2 for usage, 3 for invalid data, or 4 for I/O, catalog or SDK failures. CLI language selection uses the current UI culture, then `RELAXPACK_LANGUAGE` if set, then an explicit `--language TAG` if supplied. Global language options go before the command. Pass `--language-file PATH` to override individual messages from a JSON object such as `{"ready":"Ready to package."}`. Missing entries use the selected built-in language. An invalid catalog returns `INVALID_LANGUAGE_FILE`. JSON field names, codes and exit statuses are invariant, and underlying validation and SDK diagnostics retain their original language. MSBuild project files and their imports can execute code. Use `--trusted` only for projects you trust. Publish invokes the SDK, then the compiler consumes the complete published tree, including native files.
 
 `inspect --package` reads a Setup.exe without executing it. It verifies the embedded archive and each file digest and reports the manifest, executable SHA-256 and whether a PE certificate table is present. Use SignTool to verify publisher trust.
+
+With only a project path and source directory, `init` uses the directory name as the product name and, when valid, the product ID. Otherwise it starts with `Example.Product`. Review the ID, version `1.0`, and publisher `Unspecified` before distributing a package. Supply all four metadata arguments to set them up front.
 
 Successful `compile` output includes `artifacts`, the ordered list of output paths, and `artifactDetails`, which gives each artifact's absolute `path`, size in `bytes`, and lowercase `sha256`. This includes `SHA256SUMS.txt` itself as well as the installer and any portable ZIP.
 
