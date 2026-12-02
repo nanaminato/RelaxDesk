@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string] $Cli,
     [Parameter(Mandatory)][string] $Engine,
     [Parameter(Mandatory)][string] $OutputDirectory,
-    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
+    [switch] $RegisterInstalledApp
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,6 +95,7 @@ $results = foreach ($inputRole in $verified) {
         product = @{ id = "RelaxDesk.$role"; name = "RelaxDesk $role"; version = $metadata.file_version; publisher = 'RelaxDesk' }
         sources = @(@{ directory = $inputRole.Name })
     }
+    if ($RegisterInstalledApp) { $project.registerInstalledApp = $true }
     if (!$metadata.self_contained) {
         $project.runtimeRequirements = @(foreach ($framework in 'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App') {
             @{ framework = $framework; minimumVersion = '11.0.0'; architecture = 'x64' }
@@ -115,6 +117,7 @@ $results = foreach ($inputRole in $verified) {
         sourceArchiveSha256 = $inputRole.ArchiveSha256
         sourceRevision = $metadata.revision
         sourceVersion = $metadata.version
+        registerInstalledApp = $RegisterInstalledApp.IsPresent
         signature = 'UNSIGNED_EXPERIMENTAL'
     }
 }

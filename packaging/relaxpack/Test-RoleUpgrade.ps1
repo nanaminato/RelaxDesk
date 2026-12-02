@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string] $PreviousCandidates,
     [Parameter(Mandatory)][string] $NextCandidates,
-    [Parameter(Mandatory)][string] $OutputDirectory
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [switch] $VerifyInstalledApps
 )
 
 $ErrorActionPreference = 'Stop'
@@ -93,6 +94,18 @@ function Confirm-ApplicationVersion([string] $file, [string] $version) {
     } finally { $process.Dispose() }
 }
 
+$registrationRoot = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall'
+$registeredValues = @('DisplayName', 'DisplayVersion', 'Publisher', 'InstallLocation', 'UninstallString', 'QuietUninstallString')
+if ($VerifyInstalledApps) {
+    foreach ($product in 'RelaxDesk.Host', 'RelaxDesk.Viewer') {
+        $key = Join-Path $registrationRoot "RelaxPack.$product"
+        if (Test-Path -LiteralPath $key) {
+            $entry = Get-Item -LiteralPath $key
+            if ($entry.ValueCount -or $entry.SubKeyCount) { throw "Existing app registration: $key" }
+        }
+    }
+}
+
 $results = foreach ($role in 'host', 'viewer') {
     $before = Get-Candidate $PreviousCandidates $role
     $after = Get-Candidate $NextCandidates $role
@@ -121,7 +134,35 @@ $results = foreach ($role in 'host', 'viewer') {
     foreach ($relative in $executables) {
         $applicationVersions[$relative] = Confirm-ApplicationVersion (Join-Path $target $relative) $after.Version
     }
-    $uninstall = Invoke-Setup $after.File $target 0 @('--uninstall')
+    $registrationVerified = $false
+    if ($VerifyInstalledApps) {
+        $product = if ($role -eq 'host') { 'RelaxDesk.Host' } else { 'RelaxDesk.Viewer' }
+        $key = Join-Path $registrationRoot "RelaxPack.$product"
+        $registration = Get-ItemProperty -LiteralPath $key
+        $metadata = Get-Content -LiteralPath (Join-Path $target 'package.json') -Raw | ConvertFrom-Json
+        $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RelaxPack/Uninstallers'
+        $pattern = '^"' + [regex]::Escape($cache) + '[\\/]([0-9a-f]{64})\.exe" '
+        $match = [regex]::Match($registration.QuietUninstallString, $pattern)
+        $expectedArguments = "--uninstall-receipt --product-id $product --directory `"$target`" --silent"
+        if ($registration.InstallLocation -cne $target -or $registration.Publisher -cne 'RelaxDesk' -or
+            $registration.DisplayVersion -cne $metadata.file_version -or
+            !$match.Success -or $registration.QuietUninstallString.Substring($match.Length) -cne $expectedArguments -or
+            $registration.UninstallString -cne ($registration.QuietUninstallString -replace ' --silent$', ' --gui')) {
+            throw "Unexpected Installed Apps registration for $product."
+        }
+        $engine = Join-Path $cache ($match.Groups[1].Value + '.exe')
+        if ((Get-FileHash -LiteralPath $engine).Hash -ine $match.Groups[1].Value) {
+            throw "Cached uninstaller hash mismatch for $product."
+        }
+        $uninstall = Invoke-Setup $engine $target 0 @('--uninstall-receipt', '--product-id', $product)
+        if ((Test-Path -LiteralPath $key) -and @((Get-Item -LiteralPath $key).GetValueNames() |
+                Where-Object { $_ -in $registeredValues }).Count) {
+            throw "Owned Installed Apps values remained for $product."
+        }
+        $registrationVerified = $true
+    } else {
+        $uninstall = Invoke-Setup $after.File $target 0 @('--uninstall')
+    }
     if ((Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash) {
         throw "Uninstall left files or changed external user data for $role."
     }
@@ -134,6 +175,7 @@ $results = foreach ($role in 'host', 'viewer') {
         repairMs = $repair.elapsedMs
         uninstallMs = $uninstall.elapsedMs
         applicationVersions = $applicationVersions
+        installedAppsRegistrationVerified = $registrationVerified
         memory = [ordered]@{
             install = $install
             upgrade = $upgrade
