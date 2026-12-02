@@ -11,11 +11,31 @@ function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$tru
     $info=[Diagnostics.ProcessStartInfo]::new($Exe);$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.WindowStyle='Hidden'
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::new();$process.StartInfo=$info
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $peak = $null
+    $samples = 0
     try {
         if(!$process.Start()){throw 'Installer did not start'}
-        # Never terminate a running installer transaction on observation timeout.
-        if(!$process.WaitForExit(180000)){throw "Installer still running: $Name; retain process and fixture for inspection"}
-        $steps.Add([pscustomobject]@{name=$Name;exit_code=$process.ExitCode})
+        do {
+            try {
+                $process.Refresh()
+                $workingSet = $process.WorkingSet64
+                if ($workingSet -gt 0) {
+                    $peak = [Math]::Max([long]$peak, $workingSet)
+                    $samples++
+                }
+            } catch [InvalidOperationException] {
+                if (!$process.HasExited) { throw }
+            }
+            # Leave a running transaction intact for inspection after the timeout.
+            if ($clock.Elapsed.TotalSeconds -ge 180 -and !$process.HasExited) {
+                throw "Installer still running: $Name; retain process and fixture for inspection"
+            }
+        } until ($process.WaitForExit(25))
+        $clock.Stop()
+        $steps.Add([pscustomobject]@{name=$Name;exit_code=$process.ExitCode;
+            elapsed_ms=[Math]::Round($clock.Elapsed.TotalMilliseconds, 1);
+            sampled_peak_working_set_bytes=$peak;working_set_samples=$samples})
         if (($process.ExitCode -eq 0) -ne $Success) {
             $log = Join-Path $output ($Name + '.log')
             if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 20 | Write-Host }

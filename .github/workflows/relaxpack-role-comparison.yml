@@ -1,0 +1,62 @@
+name: RelaxPack and Inno role comparison
+
+on:
+  push:
+    paths:
+      - '.github/workflows/relaxpack-role-comparison.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          global-json-file: tools/RelaxPack/global.json
+      - name: Obtain the reviewed Inno compiler
+        shell: pwsh
+        run: |
+          $tool = Join-Path $env:RUNNER_TEMP 'inno-7.1.1.exe'
+          $inno = Join-Path $env:RUNNER_TEMP 'inno-7.1.1'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $tool
+          if ((Get-FileHash -Algorithm SHA256 $tool).Hash -cne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') {
+            throw 'Inno download SHA-256 mismatch'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $tool
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Pyrsys B.V.') {
+            throw 'Inno download signature mismatch'
+          }
+          $process = Start-Process -FilePath $tool -ArgumentList @('/PORTABLE=1','/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$inno+'"')) -PassThru -Wait -WindowStyle Hidden
+          if ($process.ExitCode) { throw 'Inno compiler setup failed' }
+          "RELAXPACK_INNO=$inno" >> $env:GITHUB_ENV
+      - name: Compile both installers from identical role ZIPs
+        shell: pwsh
+        run: |
+          ./scripts/package-roles.ps1 -OutputDirectory build/comparison-roles -SelfContained
+          ./scripts/package-exe-installers.ps1 -RoleDirectory build/comparison-roles -CompilerDirectory $env:RELAXPACK_INNO -OutputDirectory build/comparison-inno
+          dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
+          if ($LASTEXITCODE) { throw 'RelaxPack build failed' }
+          ./tools/RelaxPack/publish-engine.ps1
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe
+          ./packaging/relaxpack/Compare-RoleInstallers.ps1 build/comparison-relaxpack/candidates.json build/comparison-inno/installers.json |
+            Set-Content -LiteralPath build/comparison.json -Encoding utf8
+      - name: Exercise Inno per-user installer lifecycle
+        shell: pwsh
+        run: |
+          ./scripts/test-exe-installers.ps1 -InstallerDirectory build/comparison-inno -OutputDirectory build/comparison-inno-test -RunUserIntegration -SkipMachineServicePreview -AllowHostedRunAliasLookupFailure
+      - name: Upload comparison evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-role-comparison
+          path: |
+            build/comparison.json
+            build/comparison-inno-test/result.json
+          if-no-files-found: ignore
