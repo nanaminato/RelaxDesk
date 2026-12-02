@@ -461,6 +461,9 @@ if (args.Length == 4)
     using (var executable = File.OpenRead(signed[0]))
     {
         Require(Bundle.GetPayloadEnd(executable) < executable.Length, "Signed package has no certificate table");
+        using var extracted = new MemoryStream();
+        Expect<InvalidDataException>(() => Bundle.CopyUnsignedEngine(executable, extracted));
+        Require(extracted.Length == 0, "Signed setup wrote untrusted engine bytes");
         executable.Position = 0;
         string checksum = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(executable));
         Require(File.ReadAllLines(signed[^1])[0] == $"{checksum} *{Path.GetFileName(signed[0])}",
@@ -468,6 +471,7 @@ if (args.Length == 4)
     }
     Run(signed[0], 0);
     Run(signed[0], 0, "--uninstall");
+    Console.WriteLine("PASS: Authenticode signed setup inspection and silent lifecycle.");
 }
 Console.WriteLine($"PASS: packaging, reproducibility, silent lifecycle, recovery, data protection and tampering. Artifacts: {work}");
 return 0;

@@ -34,7 +34,7 @@ jobs:
         working-directory: tools/RelaxPack
         run: |
           New-Item -ItemType Directory -Path out -Force | Out-Null
-          ./verify.ps1 *>&1 | Tee-Object -FilePath out/acceptance.log
+          ./verify.ps1 -Authenticode *>&1 | Tee-Object -FilePath out/acceptance.log
       - name: Exercise Windows Service Control Manager
         shell: pwsh
         working-directory: tools/RelaxPack
