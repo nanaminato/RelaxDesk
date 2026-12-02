@@ -56,7 +56,8 @@ public static class Installer
         Action? checkCancellation = null, Action? beginCommit = null, string[]? requestedComponents = null,
         Action<int>? reportTotal = null, Func<InstallComponent, bool, bool>? chooseComponent = null,
         ShortcutFolders? shortcutFolders = null, IUserRegistry? userRegistry = null,
-        Func<InstallAction[], bool>? authorizeActions = null)
+        Func<InstallAction[], bool>? authorizeActions = null,
+        Func<string, Manifest, RegistryString[]>? registerInstalledApp = null)
     {
         if (operation is not ("install" or "repair" or "uninstall"))
             throw new ArgumentException("Unrecognized installation operation.", nameof(operation));
@@ -182,6 +183,12 @@ public static class Installer
             SelectedComponents = available.Length == 0 ? null : selected,
             OwnedRegistry = RegistryDeployment.Resolve(manifest.Registry, manifest.EnvironmentVariables, root)
         };
+        if (registerInstalledApp is not null)
+        {
+            if (machine || MachineInstall.IsAdministrator())
+                throw new UnauthorizedAccessException("Current-user app registration requires a non-elevated user installation.");
+            deployed = deployed with { OwnedRegistry = [.. deployed.OwnedRegistry ?? [], .. registerInstalledApp(root, deployed)] };
+        }
         registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry, verifyOnly: true);
         services?.Update(old?.Services, deployed.Services, verifyOnly: true);
         reportTotal?.Invoke(deployed.Files.Length);

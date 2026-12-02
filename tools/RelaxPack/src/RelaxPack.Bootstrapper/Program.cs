@@ -30,6 +30,7 @@ try
     bool preview = false;
     bool acceptLicense = false;
     bool allowActions = false;
+    bool registerApp = false;
     string[]? components = null;
     for (int index = 0; index < args.Length; index++)
     {
@@ -79,12 +80,15 @@ try
             case "--allow-actions" when !allowActions:
                 allowActions = true;
                 break;
+            case "--register-app" when !registerApp:
+                registerApp = true;
+                break;
             case "--components" when index + 1 < args.Length && components is null:
                 string list = args[++index];
                 components = list == "" ? [] : list.Split(',', StringSplitOptions.TrimEntries);
                 break;
             default:
-                Console.Error.WriteLine("Usage: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--components ID,ID] [--directory PATH] [--repair | --uninstall] [--language TAG] [--language-file FILE] [--log NEW_FILE]");
+                Console.Error.WriteLine("Usage: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--register-app] [--components ID,ID] [--directory PATH] [--repair | --uninstall] [--language TAG] [--language-file FILE] [--log NEW_FILE]");
                 Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id ID --directory ABSOLUTE_PATH [--silent | --gui]");
                 Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id ID --silent");
                 return 2;
@@ -101,6 +105,11 @@ try
         Console.Error.WriteLine("Choose either --silent or --gui. Use --components only for install or upgrade.");
         return 2;
     }
+    if (registerApp && (operation == "uninstall" || preview))
+    {
+        Console.Error.WriteLine("Use --register-app only when installing, upgrading or repairing.");
+        return 2;
+    }
     if (preview && (operation != "install" || logPath is not null))
     {
         Console.Error.WriteLine("Use --preview with the install flow and without --log.");
@@ -115,6 +124,8 @@ try
             : Installer.ReadUserUninstallReceipt(directory!, productId!)
         : Bundle.ReadManifest(zip!);
     bool machine = manifest.Scope == "machine";
+    if (registerApp && machine)
+        throw new InvalidDataException("Installed Apps registration currently supports user scope only.");
     if (machine && (directory is not null || logPath is not null || languageFile is not null))
         throw new InvalidDataException("Machine packages use their fixed Program Files target and built-in language resources.");
     catalog = new Catalog(language, languageFile);
@@ -275,7 +286,9 @@ try
                     Console.WriteLine(prompt);
                     Console.Write(catalog["confirm"] + " ");
                     return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
-                });
+                }, registerInstalledApp: registerApp
+                    ? (root, installed) => InstalledApp.Prepare(executable!, installed, root)
+                    : null);
         }
         finally
         {
