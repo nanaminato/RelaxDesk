@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
@@ -181,6 +182,100 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             mediaRate + "\n" + connectionTiming;
     }
     internal MenuItem AudioAction=>audio;
+    internal MenuItem MicrophoneAction => microphone;
+    MicrophoneCaptureWorker? microphoneMeterSource;
+    ProgressBar? microphoneMeter;
+    string microphoneMenuStatus = "Microphone.Unsupported";
+    string? microphoneDisplayedStatus;
+
+    void UpdateMicrophoneStatus()
+    {
+        string status = microphoneMeterSource switch
+        {
+            { Recovering: true } => "Microphone.Recovering",
+            { HasSentCurrentCapture: false } => "Microphone.Starting",
+            _ => microphoneMenuStatus
+        };
+        if (status == microphoneDisplayedStatus) return;
+        microphoneDisplayedStatus = status;
+        LocalizedText.Bind(microphone, "Header", status);
+    }
+
+    internal void SetMicrophoneSupport(bool supported, string status, Action toggle, bool running,
+        double gain, bool muted, Action<double, bool> adjust, string? deviceId, Action<string?> selectDevice,
+        MicrophoneCaptureWorker? capture, bool canRefreshStatus = false)
+    {
+        microphone.IsEnabled = supported || canRefreshStatus;
+        microphoneMenuStatus = status;
+        microphoneMeterSource = capture;
+        UpdateMicrophoneStatus();
+        microphoneMeter = null;
+        microphone.Items.Clear();
+        if (!microphone.IsEnabled) return;
+        string header = supported
+            ? (running ? "Microphone.Disable" : "Microphone.Enable")
+            : (running ? "Common.Cancel" : "Microphone.RefreshStatus");
+        var power = LocalizedText.Bind(new MenuItem(), "Header", header);
+        power.Click += (_, _) => toggle();
+        microphone.Items.Add(power);
+        if (!supported) return;
+        if (capture is not null)
+        {
+            var label = LocalizedText.Bind(new TextBlock(), "Text", "Microphone.InputLevel");
+            var meter = new ProgressBar { Minimum = 0, Maximum = 1, Height = 6, Width = 120 };
+            var content = new StackPanel();
+            content.Children.Add(label);
+            content.Children.Add(meter);
+            microphoneMeter = meter;
+            microphone.Items.Add(new MenuItem { Header = content, Focusable = false, IsHitTestVisible = false });
+        }
+        var devices = LocalizedText.Bind(new MenuItem(), "Header", "Microphone.Devices");
+        var defaultDevice = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = deviceId is null },
+            "Header", "Microphone.DefaultDevice");
+        defaultDevice.Click += (_, _) => selectDevice(null);
+        devices.Items.Add(defaultDevice);
+        bool listing = false;
+        devices.SubmenuOpened += async (_, _) =>
+        {
+            if (listing) return;
+            listing = true;
+            // Stop offering devices from the previous enumeration while WASAPI refreshes.
+            while (devices.Items.Count > 1) devices.Items.RemoveAt(1);
+            try
+            {
+                var inputs = await WindowsAudio.ListMicrophonesAsync();
+                if (!microphone.Items.Contains(devices)) return;
+                if (deviceId is not null && !inputs.Any(input => input.Id == deviceId))
+                    devices.Items.Add(LocalizedText.Bind(new MenuItem { IsEnabled = false }, "Header", "Microphone.DeviceUnavailable"));
+                foreach (var input in inputs.OrderBy(input => input.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var item = new MenuItem { Header = input.Name.Replace("_", "__"), IsCheckable = true, IsChecked = input.Id == deviceId };
+                    item.Click += (_, _) => selectDevice(input.Id);
+                    devices.Items.Add(item);
+                }
+            }
+            catch (Exception error)
+            {
+                ViewerSessionLog.Record("microphone-device-list", error);
+                if (!microphone.Items.Contains(devices)) return;
+                devices.Items.Add(LocalizedText.Bind(new MenuItem { IsEnabled = false }, "Header", "Microphone.DevicesUnavailable"));
+            }
+            finally { listing = false; }
+        };
+        microphone.Items.Add(devices);
+        var mute = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = muted }, "Header", "Ui.SessionToolbar.Text504");
+        mute.Click += (_, _) => adjust(gain, !muted);
+        microphone.Items.Add(mute);
+        foreach (int percent in new[] { 0, 25, 50, 75, 100 })
+        {
+            double value = percent / 100d;
+            var level = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = gain == value },
+                "Header", "Ui.SessionToolbar.Text505", percent);
+            level.Click += (_, _) => adjust(value, muted);
+            microphone.Items.Add(level);
+        }
+    }
+
     public void SetAudio(bool enabled,double volume,bool muted,Action<double,bool> adjust)
     {
         audio.IsEnabled=enabled;LocalizedText.Bind(audio,"Header",()=>!enabled?Strings.Get("Ui.SessionToolbar.Text165"):muted?Strings.Get("Ui.SessionToolbar.Text163"):Strings.Format("Ui.SessionToolbar.Text162",volume*100));audio.Items.Clear();if(!enabled)return;
@@ -362,6 +457,11 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     internal Action? MenuClosed;
     void Tick(object? sender, EventArgs e)
     {
+        if (microphoneMeterSource is { } capture && microphoneMeter is { } meter)
+        {
+            meter.Value = capture.Peak;
+            UpdateMicrophoneStatus();
+        }
         try { UpdatePointerRegion(); }
         finally { if (!disposed) PointerRegionChanged?.Invoke(); }
     }

@@ -23,8 +23,7 @@ public sealed class MicrophoneAdmission(TimeProvider? clock = null)
         lock (sync)
         {
             if (active is not null) return null;
-            var deadline = time.GetUtcNow() + AttachWindow;
-            return active = new(scope, deadline);
+            return active = new(scope, time, AttachWindow);
         }
     }
 
@@ -32,13 +31,28 @@ public sealed class MicrophoneAdmission(TimeProvider? clock = null)
     {
         lock (sync)
             return ReferenceEquals(active, offer) && offer.Scope == authenticatedScope &&
-                offer.TryAttach(ticket, time.GetUtcNow());
+                offer.TryAttach(ticket);
     }
 
-    public bool CanWrite(MicrophoneOffer offer, MicrophoneScope currentTarget)
+    public bool CanPublish(MicrophoneOffer offer, MicrophoneScope? currentTarget)
     {
         lock (sync)
-            return ReferenceEquals(active, offer) && offer.Scope == currentTarget && offer.Attached;
+        {
+            if (!ReferenceEquals(active, offer)) return false;
+            if (offer.Scope != currentTarget) offer.Revoke();
+            return offer.CanAttach();
+        }
+    }
+
+    public bool CanWrite(MicrophoneOffer offer, MicrophoneScope? currentTarget)
+    {
+        lock (sync)
+        {
+            if (!ReferenceEquals(active, offer)) return false;
+            // A desktop or logon that disappears and returns needs fresh consent.
+            if (offer.Scope != currentTarget) offer.Revoke();
+            return offer.Attached;
+        }
     }
 
     // Keep the slot reserved until its worker drains, so its final silence
@@ -66,23 +80,38 @@ public sealed class MicrophoneAdmission(TimeProvider? clock = null)
 public sealed class MicrophoneOffer
 {
     readonly SessionTicket ticket;
+    readonly TimeProvider clock;
+    readonly long created;
+    readonly TimeSpan window;
     public MicrophoneScope Scope { get; }
     public Guid Epoch { get; } = Guid.NewGuid();
-    public DateTimeOffset ExpiresAt { get; }
+    public TimeSpan Remaining => window - clock.GetElapsedTime(created);
     public string Ticket => ticket.Value;
     internal bool Attached { get; private set; }
     internal bool Revoked { get; private set; }
 
-    internal MicrophoneOffer(MicrophoneScope scope, DateTimeOffset deadline)
+    internal MicrophoneOffer(MicrophoneScope scope, TimeProvider clock, TimeSpan window)
     {
         Scope = scope;
-        ExpiresAt = deadline;
-        ticket = new(deadline);
+        this.clock = clock;
+        this.window = window;
+        created = clock.GetTimestamp();
+        // The monotonic deadline lives here; SessionTicket owns one-use validation.
+        ticket = new(DateTimeOffset.MaxValue);
     }
 
-    internal bool TryAttach(string? supplied, DateTimeOffset now)
+    internal bool CanAttach()
     {
-        if (Revoked || !ticket.Consume(supplied, now)) return false;
+        if (Attached || Revoked) return false;
+        var remaining = Remaining;
+        if (remaining > TimeSpan.Zero && remaining <= window) return true;
+        Revoke();
+        return false;
+    }
+
+    internal bool TryAttach(string? supplied)
+    {
+        if (!CanAttach() || !ticket.Consume(supplied, DateTimeOffset.UnixEpoch)) return false;
         Attached = true;
         return true;
     }

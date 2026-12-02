@@ -58,6 +58,41 @@ try {
     Confirm (!(Test-Path (Join-Path $hostPackage.root 'Viewer')) -and !(Test-Path (Join-Path $viewerPackage.root 'Host')) -and !(Test-Path (Join-Path $viewerPackage.root 'HostUi')) -and !(Test-Path (Join-Path $viewerPackage.root 'Service')) -and !(Test-Path (Join-Path $viewerPackage.root 'ElevatedInput'))) 'Cross-role payload found'
     Confirm (@($hostPackage.metadata.components).Count -eq 4 -and $hostPackage.metadata.components -contains 'RelaxDesk.ElevatedInput' -and @($viewerPackage.metadata.components).Count -eq 1) 'Unexpected role components'
     Confirm (Test-Path -LiteralPath (Join-Path $hostPackage.root 'ElevatedInput/RelaxDesk.ElevatedInput.exe') -PathType Leaf) 'Administrator input worker missing from Host package'
+    $hostDriver = Join-Path $hostPackage.root 'VirtualMicrophoneDriver'
+    Confirm (!(Test-Path -LiteralPath (Join-Path $viewerPackage.root 'VirtualMicrophoneDriver'))) 'Host microphone driver found in Viewer package'
+    $hostOpus = Join-Path $hostPackage.root 'Host/opus.dll'
+    $viewerOpus = Join-Path $viewerPackage.root 'Viewer/opus.dll'
+    $hasHostOpus = Test-Path -LiteralPath $hostOpus -PathType Leaf
+    $hasViewerOpus = Test-Path -LiteralPath $viewerOpus -PathType Leaf
+    Confirm ($hasHostOpus -eq $hasViewerOpus) 'Opus codec must be present in both paired role packages'
+    if ($hasHostOpus) {
+        Confirm ((Get-FileHash -LiteralPath $hostOpus).Hash -ceq (Get-FileHash -LiteralPath $viewerOpus).Hash) 'Role packages contain different Opus binaries'
+        foreach ($package in @($hostPackage, $viewerPackage)) {
+            Confirm (Test-Path -LiteralPath (Join-Path $package.root 'ThirdParty/Opus/OPUS-COPYING.txt') -PathType Leaf) 'Opus license missing'
+        }
+    }
+    Confirm (!$viewerPackage.metadata.microphone_driver_version -and !$viewerPackage.metadata.microphone_driver_catalog_sha256 -and
+        !$viewerPackage.metadata.microphone_driver_member_sha256) 'Viewer metadata declares a Host microphone driver'
+    if (Test-Path -LiteralPath $hostDriver) {
+        Confirm $hasHostOpus 'Host microphone driver requires the Opus codec'
+        $driverFiles = @(Get-ChildItem -LiteralPath $hostDriver -Force)
+        Confirm ($driverFiles.Count -eq 3 -and @($driverFiles | Where-Object {
+            $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $_.Name -cnotin @('RelaxDeskVirtualMicrophone.inf', 'RelaxDeskVirtualMicrophone.sys', 'RelaxDeskVirtualMicrophone.cat')
+        }).Count -eq 0) 'Unexpected files in the Host microphone driver directory'
+        $driverVersion = & "$PSScriptRoot/read-virtual-microphone-driver-version.ps1" -InfPath (Join-Path $hostDriver 'RelaxDeskVirtualMicrophone.inf')
+        Confirm ($hostPackage.metadata.microphone_driver_version -ceq $driverVersion) 'Host microphone driver version differs from package metadata'
+        $catalogHash = (Get-FileHash -LiteralPath (Join-Path $hostDriver 'RelaxDeskVirtualMicrophone.cat') -Algorithm SHA256).Hash
+        Confirm ($hostPackage.metadata.microphone_driver_catalog_sha256 -ceq $catalogHash) 'Host microphone catalog differs from the reviewed catalog hash'
+        foreach ($extension in @('inf', 'sys')) {
+            $memberHash = (Get-FileHash -LiteralPath (Join-Path $hostDriver "RelaxDeskVirtualMicrophone.$extension") -Algorithm SHA256).Hash
+            Confirm ($hostPackage.metadata.microphone_driver_member_sha256.$extension -ceq $memberHash) "Host microphone $extension differs from the verified staged file"
+        }
+        $null = Invoke-App 'host-microphone-driver-preflight' (Join-Path $hostPackage.root 'Host/RelaxDesk.Host.exe') @('--virtual-microphone-verify-host-package', $hostPackage.root)
+    } else {
+        Confirm (!$hostPackage.metadata.microphone_driver_version -and !$hostPackage.metadata.microphone_driver_catalog_sha256 -and
+            !$hostPackage.metadata.microphone_driver_member_sha256) 'Host metadata declares an absent microphone driver'
+    }
     $hostExe=Join-Path $hostPackage.root 'Host/RelaxDesk.Host.exe';$shellExe=Join-Path $hostPackage.root 'HostUi/RelaxDesk.HostShell.exe';$serviceExe=Join-Path $hostPackage.root 'Service/RelaxDesk.Service.exe';$viewerExe=Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Viewer.exe'
     $deployment=Invoke-App 'host-runtime' $hostExe @('--deployment-info') | ConvertFrom-Json
     $usesBundledRuntime = $deployment.runtime.StartsWith((Join-Path $hostPackage.root 'Host')+'\',[StringComparison]::OrdinalIgnoreCase)

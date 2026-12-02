@@ -35,7 +35,9 @@ internal static class VideoHostSession
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
         if (capabilities.Length == 0) throw new InvalidDataException("No common media codec");
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
-        if (synthetic && !IPAddress.IsLoopback(((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address))
+        bool microphoneFixture = backend == "test-microphone" &&
+            hello.MicrophoneFormat == MicrophoneProtocol.Format && File.Exists(Path.Combine(AppContext.BaseDirectory, "opus.dll"));
+        if (synthetic && (!IsLoopback(controlSocket.Client.LocalEndPoint) || !IsLoopback(controlSocket.Client.RemoteEndPoint)))
             throw new AuthenticationException("Synthetic video testing is loopback-only");
         if (testDisplay is not null && !synthetic) throw new InvalidOperationException("Fixture display requires synthetic capture");
         var originalDesktop = synthetic ? null : WindowsSessionAccess.Read();
@@ -90,7 +92,7 @@ internal static class VideoHostSession
                 return null;
             }
         }
-        var highChroma = !lockedConsole && backend is not ("test-deflate" or "test-oversized-udp") &&
+        var highChroma = !lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
             capabilities.Contains("h264") && hello.Capabilities?.Contains("h264-444") == true
             ? H264444Codec.Probe(decode: false, stop) : null;
         if (highChroma is not null) capabilities = [.. capabilities, "h264-444"];
@@ -144,7 +146,25 @@ internal static class VideoHostSession
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");
         string? credential = commitAdmission?.Invoke();
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null), stop);
+        Guid microphoneControlScope = !synthetic && hello.MicrophoneFormat == MicrophoneProtocol.Format
+            ? Guid.NewGuid() : Guid.Empty;
+        string GetMicrophoneUnavailable() =>
+            synthetic ? "unavailable" : !VirtualMicrophoneDevice.PlatformSupported ? "host-platform-unsupported" :
+            VirtualMicrophoneDevice.ReadState().State switch
+            {
+                VirtualMicrophoneDeviceState.NotPresent => "driver-missing",
+                VirtualMicrophoneDeviceState.NotStarted => "driver-not-started",
+                VirtualMicrophoneDeviceState.MultipleInstances => "driver-conflict",
+                VirtualMicrophoneDeviceState.Unknown => "driver-status-unavailable",
+                VirtualMicrophoneDeviceState.Started =>
+                    originalDesktop is not null && HostMicrophoneTarget.Resolve(microphoneControlScope, originalDesktop) is not null
+                        ? "isolation-unavailable" : "host-desktop-unavailable",
+                _ => "unavailable"
+            };
+        string? microphoneUnavailable = !microphoneFixture && hello.MicrophoneFormat == MicrophoneProtocol.Format
+            ? GetMicrophoneUnavailable()
+            : null;
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneFixture ? MicrophoneProtocol.Format : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         if (offerDirectTcp)
         {
@@ -300,7 +320,7 @@ internal static class VideoHostSession
         }
         using var ownedAudio = audioConnection;
         var audioData = audioConnection?.Stream;
-        if (attachments is null) listener.Stop();
+        if (attachments is null && !microphoneFixture) listener.Stop();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
         void RetireInitialVideoPath()
@@ -314,7 +334,7 @@ internal static class VideoHostSession
         var clipboardCounters = new TrafficAccountingCounters();
         var clipboardTraffic = clipboardData is null ? null : new TrafficAccountingStream(clipboardData, sharedCounters: clipboardCounters);
         var audioTraffic = audioData is null ? null : new TrafficAccountingStream(audioData);
-        long mediaSentBytes = 0;
+        long mediaSentBytes = 0, microphoneReceivedBytes = 0;
         var queue = new LatestQueue<QueuedFrame>(QuicSendStatistics.HostVideoQueueCapacity);
         var gate = new AccessGate(); gate.Approve(features,hello.InputVersion,displayVersion,hello.VideoVersion, videoScaling: videoScaling);
         using var controlWrite = new SemaphoreSlim(1);
@@ -379,6 +399,83 @@ internal static class VideoHostSession
             catch{clipboardReady.TrySetResult(null);throw;}
         }
         long clipboardAttempt = 0;
+        long lastMicrophoneRequest = 0;
+        var fixtureMicrophoneAdmission = microphoneFixture ? new MicrophoneAdmission() : null;
+        var fixtureMicrophoneRouter = microphoneFixture ? attachments ?? new AttachmentRouter() : null;
+        var fixtureMicrophoneTarget = microphoneFixture
+            ? new MicrophoneScope(Guid.NewGuid(), 1, "S-1-5-21-1-2-3-1001", 1) : null;
+        CancellationTokenSource? fixtureMicrophoneLifetime = null;
+        Task fixtureMicrophoneWorker = Task.CompletedTask;
+        long fixtureMicrophoneRequest = 0;
+        Task fixtureMicrophoneRouting = microphoneFixture && attachments is null ? RouteFixtureMicrophone() : Task.CompletedTask;
+
+        async Task RouteFixtureMicrophone()
+        {
+            try
+            {
+                while (!session.IsCancellationRequested)
+                {
+                    var incoming = await listener.AcceptTcpClientAsync(session.Token);
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(8));
+                    bool routed = false;
+                    try
+                    {
+                        if (!IsLoopback(incoming.Client.RemoteEndPoint)) continue;
+                        incoming.NoDelay = true;
+                        routed = await fixtureMicrophoneRouter!.RouteStream(incoming.GetStream(), MicrophoneAttachment.BindKind,
+                            certificate, deadline.Token);
+                    }
+                    catch (Exception error) when (error is IOException or SocketException or AuthenticationException or OperationCanceledException) { }
+                    finally { if (!routed) incoming.Dispose(); }
+                }
+            }
+            catch (OperationCanceledException) when (session.IsCancellationRequested) { }
+        }
+
+        static bool IsLoopback(EndPoint? endpoint) =>
+            endpoint is IPEndPoint address && IPAddress.IsLoopback(address.Address);
+
+        async Task RunMicrophoneFixture(long request, CancellationToken lifetime)
+        {
+            var offer = fixtureMicrophoneAdmission!.Offer(fixtureMicrophoneTarget!, hostApproved: true, viewerStarted: true)!;
+            string status = "stopped";
+            try
+            {
+                bool heard = false;
+                await HostMicrophoneAttachment.Run(fixtureMicrophoneRouter!, fixtureMicrophoneAdmission, offer,
+                    () => fixtureMicrophoneTarget,
+                    (ticket, _) => WriteControl(new(MicrophoneControl.Offer, request, Text: ticket)),
+                    async (stream, authorized, ct) =>
+                    {
+                        using var traffic = new TrafficAccountingStream(stream, leaveOpen: true);
+                        try { await MicrophoneReceiveWorker.Run(traffic, ObserveSamples, authorized, ct); }
+                        finally { Interlocked.Add(ref microphoneReceivedBytes, traffic.ReadBytes); }
+
+                        void ObserveSamples(ReadOnlySpan<short> samples)
+                        {
+                            if (!heard && samples.ContainsAnyExcept((short)0))
+                            {
+                                heard = true;
+                                HostSessionLog.Write("test_microphone_signal_received");
+                            }
+                        }
+                    }, lifetime);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (UnauthorizedAccessException)
+            {
+                status = "denied";
+            }
+            catch (Exception error) when (error is IOException or AuthenticationException or InvalidDataException or
+                OperationCanceledException or TimeoutException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+            {
+                status = error is TimeoutException ? "timed-out" : "unavailable";
+                HostSessionLog.Write($"test_microphone_failed type={error.GetType().Name}");
+            }
+            if (!session.IsCancellationRequested)
+                await WriteControl(new(MicrophoneControl.Status, request, Text: status));
+        }
         async Task<Stream?> ReattachClipboard(CancellationToken ct)
         {
             if (!ClipboardFormats.Granted(gate).Any) return null;
@@ -654,6 +751,46 @@ internal static class VideoHostSession
                         catch(DisplayTopologyChangedException changed)when(displays?.TopologyEnabled==true){displays.Observe(changed.Displays,ReleaseDisplayInput);}
                         catch(DisplayMetadataUnavailableException)when(displays?.TopologyEnabled==true){displays.MetadataUnavailable(ReleaseDisplayInput);}
                     })) throw new AuthenticationException("Input authorization revoked");
+                    continue;
+                }
+                if (packet.Kind == MicrophoneControl.QueryStatus && microphoneUnavailable is not null)
+                {
+                    if (!MicrophoneControl.IsStatusQuery(packet, lastMicrophoneRequest))
+                        throw new InvalidDataException("Invalid microphone status query");
+                    lastMicrophoneRequest = packet.Sequence;
+                    await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: GetMicrophoneUnavailable()));
+                    continue;
+                }
+                if (packet.Kind is MicrophoneControl.Start or MicrophoneControl.Stop &&
+                    hello.MicrophoneFormat == MicrophoneProtocol.Format)
+                {
+                    if (packet.Kind == MicrophoneControl.Stop && packet.Sequence != fixtureMicrophoneRequest &&
+                        packet.Sequence > 0 && packet.Sequence <= lastMicrophoneRequest &&
+                        packet == new Packet(MicrophoneControl.Stop, packet.Sequence))
+                        continue;
+                    if (!MicrophoneControl.IsRequest(packet, lastMicrophoneRequest,
+                            packet.Kind == MicrophoneControl.Stop
+                                ? (microphoneFixture ? fixtureMicrophoneRequest : lastMicrophoneRequest) : 0))
+                        throw new InvalidDataException("Invalid microphone control event");
+                    if (packet.Kind == MicrophoneControl.Start)
+                    {
+                        lastMicrophoneRequest = packet.Sequence;
+                        if (!microphoneFixture)
+                            await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: GetMicrophoneUnavailable()));
+                        // Cancellation starts cleanup but does not release the
+                        // attachment lease. Keep reading desktop controls while it drains.
+                        else if (!fixtureMicrophoneWorker.IsCompleted)
+                            await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: "busy"));
+                        else
+                        {
+                            await fixtureMicrophoneWorker;
+                            fixtureMicrophoneLifetime?.Dispose();
+                            fixtureMicrophoneLifetime = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                            fixtureMicrophoneRequest = packet.Sequence;
+                            fixtureMicrophoneWorker = RunMicrophoneFixture(packet.Sequence, fixtureMicrophoneLifetime.Token);
+                        }
+                    }
+                    else fixtureMicrophoneLifetime?.Cancel();
                     continue;
                 }
                 if (!gate.AcceptControl(packet)) throw new InvalidDataException("Unauthorized control event");
@@ -954,7 +1091,10 @@ internal static class VideoHostSession
             try { await Task.WhenAll(observedInput, observedSender, observedProducer, observedPointer, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition); } catch (Exception) { /* Causal failure is reported above; join all workers. */ }
             try { await fileWorker; } catch (Exception error) { HostSessionLog.Write($"file_worker_shutdown error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
             await audioWorker;
-            HostSessionLog.Write($"channel_traffic control_rx={controlTraffic.ReadBytes} control_tx={controlTraffic.WrittenBytes} video_tx={Interlocked.Read(ref mediaSentBytes)} file_rx={dataTraffic?.ReadBytes ?? 0} file_tx={dataTraffic?.WrittenBytes ?? 0} clipboard_rx={clipboardTraffic?.ReadBytes ?? 0} clipboard_tx={clipboardTraffic?.WrittenBytes ?? 0} audio_tx={audioTraffic?.WrittenBytes ?? 0}");
+            try { await Task.WhenAll(fixtureMicrophoneWorker, fixtureMicrophoneRouting); }
+            catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
+            finally { fixtureMicrophoneLifetime?.Dispose(); }
+            HostSessionLog.Write($"channel_traffic control_rx={controlTraffic.ReadBytes} control_tx={controlTraffic.WrittenBytes} video_tx={Interlocked.Read(ref mediaSentBytes)} file_rx={dataTraffic?.ReadBytes ?? 0} file_tx={dataTraffic?.WrittenBytes ?? 0} clipboard_rx={clipboardTraffic?.ReadBytes ?? 0} clipboard_tx={clipboardTraffic?.WrittenBytes ?? 0} audio_tx={audioTraffic?.WrittenBytes ?? 0} microphone_rx={Interlocked.Read(ref microphoneReceivedBytes)}");
             if(fileResumes is not null&&(stop.IsCancellationRequested||inputWorkerFailed||failure?.Error is WindowsSessionUnavailableException))await fileResumes.Clear();
             gate.Revoke();
             try
@@ -1010,7 +1150,7 @@ internal static class VideoHostSession
         var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderSourceWidth = 0, encoderSourceHeight = 0;
         var recovery = new PipelineRecovery();
         bool injectedCaptureLoss = false,injectedTopologyRace=false;
-        MediaCodec codec = backend is not ("test-deflate" or "test-oversized-udp") && capabilities.Contains("h264") ? MediaCodec.H264 : MediaCodec.DeflateBgra;
+        MediaCodec codec = backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") && capabilities.Contains("h264") ? MediaCodec.H264 : MediaCodec.DeflateBgra;
         MediaCodec preferredCodec = codec;
         var encodeMetrics = new PipelineMetrics(); long uploaded = 0; uint accepted = 0; int gpuSamples = 0;
         long dxgiFrames = 0, dxgiEmpty = 0, dxgiFull = 0, dxgiMove = 0, dxgiRepeatedTime = 0;

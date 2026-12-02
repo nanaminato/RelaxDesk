@@ -4,6 +4,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 if (args is ["--totp-policy-store"]) { TotpPolicyStoreSmoke.Run(); return; }
 if (args is ["--totp-policy-store-peer", var fixtureId, var policyRevision])
 { Environment.ExitCode = TotpPolicyStoreSmoke.ConsumeFromPeer(fixtureId, policyRevision); return; }
@@ -53,8 +54,111 @@ if (args is ["--clipboard-pull", var pullFixtures])
     return;
 }
 if(args is["--file-clipboard-contracts",var fileClipboardFixtures]){try{await RelaxDesk.Windows.FileClipboardContracts.Run(fileClipboardFixtures);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
+if (args is ["--virtual-microphone-producer"]) { VirtualMicrophoneProducerChecks.Run(); return; }
+if (args is ["--virtual-microphone-lab-preflight"])
+{
+    Environment.ExitCode = VirtualMicrophoneLabPolicy.Check(installing: false) ? 0 : 1;
+    return;
+}
+if (args is ["--virtual-microphone-lab-install", var labInf])
+{
+    if (!VirtualMicrophoneLabPolicy.Check(installing: true)) { Environment.ExitCode = 1; return; }
+    string verified = RelaxDesk.Session.MicrophoneDriverPayload.VerifyInf(labInf, allowLabPublisher: true);
+    Environment.ExitCode = VirtualMicrophoneInstall.Apply(verified) ? 3010 : 0;
+    return;
+}
+if (args is ["--virtual-microphone-lab-upgrade", var upgradeInf, var upgradeVersion])
+{
+    if (!VirtualMicrophoneLabPolicy.Check(installing: true)) { Environment.ExitCode = 1; return; }
+    if (!Version.TryParse(upgradeVersion, out var version) || version.Revision < 0)
+        throw new ArgumentException("Expected a four-part driver package version");
+    string verified = RelaxDesk.Session.MicrophoneDriverPayload.VerifyInf(upgradeInf, allowLabPublisher: true);
+    if (RelaxDesk.Session.MicrophoneDriverPayload.ReadInfVersion(verified) != version)
+        throw new InvalidDataException("Virtual microphone upgrade version differs from the INF");
+    Environment.ExitCode = VirtualMicrophoneInstall.Apply(verified, version) ? 3010 : 0;
+    return;
+}
+if (args is ["--virtual-microphone-lab-verify-inf", var checkInf])
+{
+    try
+    {
+        RelaxDesk.Session.MicrophoneDriverPayload.VerifyInf(checkInf, allowLabPublisher: true);
+        Console.WriteLine("Virtual microphone INF trust verified");
+    }
+    catch (System.ComponentModel.Win32Exception error)
+    {
+        Console.Error.WriteLine($"{error.Message} (0x{error.NativeErrorCode:X8})");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+if (args is ["--microphone-opus", var microphoneFixture]) { await MicrophoneSmoke.Run(microphoneFixture); return; }
 if (args is ["--microphone-opus"]) { await MicrophoneSmoke.Run(); return; }
+if (args is ["--microphone-codec"]) { await MicrophoneSmoke.Run(codecOnly: true); return; }
+if (args is ["--microphone-desktop-cost"]) { MicrophoneSmoke.MeasureDesktopCheck(); return; }
+if (args is ["--microphone-codec", var codecFixture]) { await MicrophoneSmoke.Run(codecFixture, codecOnly: true); return; }
 if (args is ["--microphone-devices"]) { MicrophoneSmoke.ListDevices(); return; }
+if (args is ["--microphone-default-devices"]) { MicrophoneSmoke.ListDevices(defaults: true); return; }
+if (args is ["--microphone-missing-device"]) { await MicrophoneSmoke.CheckMissingDevice(); return; }
+if (args is ["--microphone-capture"] or ["--microphone-capture", _])
+{
+    Environment.ExitCode = MicrophoneSmoke.CheckLocalEndpoint(args.Length == 2 ? args[1] : null) ? 0 : 1;
+    return;
+}
+if (args is ["--virtual-microphone-driver-status"])
+{
+    var (state, problem, driverVersion, publishedInf, _) = VirtualMicrophoneDevice.ReadState();
+    Console.WriteLine($"Virtual microphone PnP state={state} problem={problem} version={driverVersion?.ToString() ?? "unknown"} inf={publishedInf ?? "unknown"}");
+    Environment.ExitCode = state == VirtualMicrophoneDeviceState.Started ? 0 : 1;
+    return;
+}
+if (args is ["--virtual-microphone-driver-status-json"] or ["--virtual-microphone-driver-status-json", "--include-non-present"])
+{
+    var device = VirtualMicrophoneDevice.ReadState(includeNonPresent: args.Length == 2);
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+    {
+        State = device.State.ToString(), device.PublishedInf, device.InstanceId
+    }));
+    return;
+}
+if (args is ["--virtual-microphone-driver-action", var packagedDriverVersion])
+{
+    if (!Version.TryParse(packagedDriverVersion, out var version) || version.Revision < 0)
+        throw new ArgumentException("Expected a four-part driver package version");
+    var device = VirtualMicrophoneDevice.ReadState();
+    Console.WriteLine($"Virtual microphone action={VirtualMicrophoneDevice.SelectAction(version, device.State, device.DriverVersion)}");
+    return;
+}
+if (args is ["--virtual-microphone-wasapi", "silence" or "signal"])
+{
+    Environment.ExitCode = MicrophoneSmoke.CheckVirtualEndpoint(expectSignal: args[1] == "signal") ? 0 : 1;
+    return;
+}
+if (args is ["--virtual-microphone-wasapi", "format"])
+{
+    Environment.ExitCode = MicrophoneSmoke.CheckVirtualEndpoint(expectSignal: false, formatOnly: true) ? 0 : 1;
+    return;
+}
+if (args is ["--virtual-microphone-wasapi", "silence" or "raw-silence" or "exclusive-silence", var silenceSeconds])
+{
+    if (!int.TryParse(silenceSeconds, out int duration) || duration is < 3 or > 300)
+        throw new ArgumentException("Silence check duration must be between 3 and 300 seconds");
+    Environment.ExitCode = MicrophoneSmoke.CheckVirtualEndpoint(expectSignal: false, seconds: duration,
+        raw: args[1] == "raw-silence", exclusive: args[1] == "exclusive-silence") ? 0 : 1;
+    return;
+}
+if (args.Length is 3 or 4 && args[0] == "--virtual-microphone-wasapi" &&
+    args[1] is "tone" or "raw-tone" or "exclusive-tone")
+{
+    if (!int.TryParse(args[2], out int frequency) || frequency is < 300 or > 3000)
+        throw new ArgumentException("Test tone frequency must be between 300 and 3000 Hz");
+    int duration = 3;
+    if (args.Length == 4 && (!int.TryParse(args[3], out duration) || duration is < 3 or > 300))
+        throw new ArgumentException("Tone check duration must be between 3 and 300 seconds");
+    Environment.ExitCode = MicrophoneSmoke.CheckVirtualEndpoint(expectSignal: true, frequency, seconds: duration,
+        raw: args[1] == "raw-tone", exclusive: args[1] == "exclusive-tone") ? 0 : 1;
+    return;
+}
 if(args is ["--delayed-image-clipboard"] or ["--delayed-image-clipboard-if-empty"]){try{RelaxDesk.Windows.WindowsTextClipboard.VerifyDelayedImageClipboard(args[0].EndsWith("-if-empty", StringComparison.Ordinal));}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--clipboard-image-contracts"]){try{RelaxDesk.Windows.ClipboardImageContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--input-contracts"]){RelaxDesk.Windows.InputContracts.Run();return;}

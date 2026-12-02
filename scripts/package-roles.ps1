@@ -1,10 +1,19 @@
 param([string]$OutputDirectory='', [string]$NativeBuildDirectory='build/native-roles', [switch]$SkipNativeBuild,
     [string]$MsQuicOpenSslPackage='', [string]$MsQuicSchannelPackage='', [switch]$SelfContained,
-    [string]$FfmpegArchive='')
+    [string]$FfmpegArchive='', [string]$MicrophoneDriverDirectory='', [string]$MicrophoneDriverCatalogSha256='',
+    [string]$OpusDirectory='')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Push-Location $root
 try {
+    if ([bool]$MicrophoneDriverDirectory -ne [bool]$MicrophoneDriverCatalogSha256) { throw 'Supply both microphone driver directory and reviewed catalog SHA-256.' }
+    if ($MicrophoneDriverDirectory -and !$OpusDirectory) { throw 'A microphone driver package requires the Opus build directory.' }
+    if ($OpusDirectory) {
+        $OpusDirectory = (Resolve-Path -LiteralPath $OpusDirectory).Path
+        foreach ($asset in @('opus.dll', 'OPUS-COPYING.txt')) {
+            if (!(Test-Path -LiteralPath (Join-Path $OpusDirectory $asset) -PathType Leaf)) { throw "Missing Opus build asset: $asset" }
+        }
+    }
     $env:DOTNET_CLI_HOME=Join-Path $root '.dotnet'
     $revision=& git rev-parse HEAD
     if($LASTEXITCODE){throw 'Source revision unavailable'}
@@ -133,6 +142,25 @@ try {
                 if(!$found){throw "Runtime notices missing: $($library.name)"}
             }
         }
+        if ($OpusDirectory) {
+            Copy-Item -LiteralPath (Join-Path $OpusDirectory 'opus.dll') -Destination (Join-Path $package $role)
+            $opusNotices = Join-Path $package 'ThirdParty/Opus'
+            [void][IO.Directory]::CreateDirectory($opusNotices)
+            Copy-Item -LiteralPath (Join-Path $OpusDirectory 'OPUS-COPYING.txt') -Destination $opusNotices
+        }
+        $microphoneDriverVersion = $null
+        $microphoneCatalogHash = $null
+        $microphoneMemberHashes = $null
+        if ($role -eq 'Host' -and $MicrophoneDriverDirectory) {
+            $microphoneDriverVersion = & "$PSScriptRoot/stage-virtual-microphone-driver.ps1" -DriverDirectory $MicrophoneDriverDirectory `
+                -CatalogSha256 $MicrophoneDriverCatalogSha256 -HostPackageDirectory $package
+            $microphoneCatalogHash = $MicrophoneDriverCatalogSha256.ToUpperInvariant()
+            $driverPayload = Join-Path $package 'VirtualMicrophoneDriver'
+            $microphoneMemberHashes = @{
+                inf = (Get-FileHash -LiteralPath (Join-Path $driverPayload 'RelaxDeskVirtualMicrophone.inf')).Hash
+                sys = (Get-FileHash -LiteralPath (Join-Path $driverPayload 'RelaxDeskVirtualMicrophone.sys')).Hash
+            }
+        }
         # App Paths is registered under the executable's own name. The .NET
         # apphost embeds the managed DLL name, so this copy opens the same Viewer.
         if($role -eq 'Viewer'){
@@ -151,7 +179,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root ('packaging/'+$definition.Launcher)) -Destination (Join-Path $package $definition.Entry)
         Copy-Item -LiteralPath (Join-Path $root ('packaging/roles/'+$definition.Guide)) -Destination (Join-Path $package 'README.txt')
         Copy-Item -LiteralPath (Join-Path $root ('packaging/roles/'+$definition.LocalizedGuide)) -Destination (Join-Path $package 'README.zh-CN.txt')
-        [pscustomobject]@{format=1;role=$role.ToLowerInvariant();version=$version;file_version=$fileVersion;revision=$revision;working_tree_dirty=$false;built_at=(Get-Date -Format o);rid='win-x64';self_contained=$SelfContained.IsPresent;service_self_contained=($role -eq "Host");ffmpeg_version=$ffmpegVersion;trimmed=$false;native_abi=2;quic_tls_provider=$quicProvider;quic_runtime_version=$quicVersion;quic_runtime_source=$(if (!$SelfContained -and !$quicAssets) { "shared-dotnet-runtime" } else { $quicRuntimeSource });entry=$definition.Entry;components=@($definition.Projects.Keys);home_physical_console='NOT_TESTED';signature='UNSIGNED_EXPERIMENTAL'} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $package 'package.json') -Encoding utf8
+        [pscustomobject]@{format=1;role=$role.ToLowerInvariant();version=$version;file_version=$fileVersion;revision=$revision;working_tree_dirty=$false;built_at=(Get-Date -Format o);rid='win-x64';self_contained=$SelfContained.IsPresent;service_self_contained=($role -eq "Host");ffmpeg_version=$ffmpegVersion;trimmed=$false;native_abi=2;quic_tls_provider=$quicProvider;quic_runtime_version=$quicVersion;quic_runtime_source=$(if (!$SelfContained -and !$quicAssets) { "shared-dotnet-runtime" } else { $quicRuntimeSource });entry=$definition.Entry;components=@($definition.Projects.Keys);home_physical_console='NOT_TESTED';microphone_driver_version=$microphoneDriverVersion;microphone_driver_catalog_sha256=$microphoneCatalogHash;microphone_driver_member_sha256=$microphoneMemberHashes;signature='UNSIGNED_EXPERIMENTAL'} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $package 'package.json') -Encoding utf8
         $hashes=@(Get-ChildItem -LiteralPath $package -Recurse -File | Sort-Object FullName | ForEach-Object {
             [pscustomobject]@{path=$_.FullName.Substring($package.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash;bytes=$_.Length}
         })

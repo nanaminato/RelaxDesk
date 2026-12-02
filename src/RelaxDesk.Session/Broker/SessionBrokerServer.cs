@@ -29,7 +29,7 @@ public sealed class SessionBrokerServer
     public void InvalidateSession(uint session){if(!sessionChanges.Writer.TryWrite((session, 0, true)))RequestStop();}
     public void OnSessionChange(uint session, uint eventType)
     {
-        bool revoke = eventType is 2 or 4 or 6 or 7 or 11;
+        bool revoke = SessionAgentProtocol.WindowsSessionEventRevokesLease(eventType);
         if (!sessionChanges.Writer.TryWrite((session, eventType, revoke)) && revoke) RequestStop();
     }
     public void RequestStop(){try{_=stop.CancelAsync();}catch(ObjectDisposedException){}}

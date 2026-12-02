@@ -8,6 +8,9 @@ namespace RelaxDesk.Windows;
 // the audio worker and never constructed before a caller starts capture.
 public sealed class MicrophoneOpusEncoder : IDisposable
 {
+    public static bool IsPackaged => RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "opus.dll"));
+
     readonly OpusHandle encoder;
 
     public MicrophoneOpusEncoder(int bitrate = MicrophoneProtocol.DefaultBitrate)
@@ -22,6 +25,8 @@ public sealed class MicrophoneOpusEncoder : IDisposable
         if (bitrate is < 6000 or > 128000) throw new ArgumentOutOfRangeException(nameof(bitrate));
         OpusNative.Check(OpusNative.SetBitrate(encoder, 4002, bitrate));
     }
+
+    internal void Reset() => OpusNative.Check(OpusNative.ResetEncoder(encoder, 4028)); // OPUS_RESET_STATE
 
     public byte[] Encode(ReadOnlySpan<short> samples)
     {
@@ -46,6 +51,8 @@ public sealed class MicrophoneOpusEncoder : IDisposable
 public sealed class MicrophoneOpusDecoder : IDisposable
 {
     readonly OpusHandle decoder = OpusNative.Open(encode: false);
+
+    public void Reset() => OpusNative.Check(OpusNative.ResetDecoder(decoder, 4028)); // OPUS_RESET_STATE
 
     // An empty packet requests one frame of Opus packet loss concealment.
     public unsafe void Decode(ReadOnlySpan<byte> packet, Span<short> output)
@@ -116,6 +123,14 @@ internal static unsafe class OpusNative
     [DllImport(Library, EntryPoint = "opus_encoder_ctl", CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(Search)]
     internal static extern int SetBitrate(OpusHandle encoder, int request, int bitrate);
+
+    [DllImport(Library, EntryPoint = "opus_encoder_ctl", CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(Search)]
+    internal static extern int ResetEncoder(OpusHandle encoder, int request);
+
+    [DllImport(Library, EntryPoint = "opus_decoder_ctl", CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(Search)]
+    internal static extern int ResetDecoder(OpusHandle decoder, int request);
 
     [DllImport(Library, EntryPoint = "opus_encode", CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(Search)]

@@ -13,14 +13,52 @@ public sealed partial class WindowsAudio
 
     // A null identifier follows the system default communications capture
     // endpoint. No default endpoint or global volume is modified.
-    public static WindowsAudio OpenMicrophone(string? deviceId = null) =>
-        new(capture: true, microphone: true, deviceId);
+    // The capture endpoint retains the optional native event until disposal.
+    public static WindowsAudio OpenMicrophone(string? deviceId = null, EventWaitHandle? captureReady = null) =>
+        new(capture: true, microphone: true, deviceId, captureReady);
+
+    internal static WindowsAudio OpenRawMicrophone(string deviceId, EventWaitHandle captureReady) =>
+        new(capture: true, microphone: true, deviceId, captureReady, raw: true);
+
+    internal static WindowsAudio OpenExclusiveMicrophone(string deviceId, EventWaitHandle captureReady) =>
+        new(capture: true, microphone: true, deviceId, captureReady, exclusive: true);
+
+    internal static (uint Rate, ushort Channels, ushort Bits, ushort Tag) ReadMicrophoneMixFormat(string deviceId)
+    {
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            throw new InvalidOperationException("Audio requires an STA thread");
+        WindowsSessionAccess.EnsureAllowed();
+        var owner = CreateEnumerator();
+        try
+        {
+            Check(((IMMDeviceEnumerator)owner).GetDevice(deviceId, out var endpoint));
+            try
+            {
+                var iid = typeof(IAudioClient).GUID;
+                Check(endpoint.Activate(ref iid, 23, 0, out var audioClient));
+                try
+                {
+                    Check(((IAudioClient)audioClient).GetMixFormat(out nint format));
+                    try
+                    {
+                        if (format == 0) throw new IOException("WASAPI did not return an endpoint mix format");
+                        var value = Marshal.PtrToStructure<WaveFormat>(format);
+                        return (value.Rate, value.Channels, value.Bits, value.Tag);
+                    }
+                    finally { Marshal.FreeCoTaskMem(format); }
+                }
+                finally { Marshal.ReleaseComObject(audioClient); }
+            }
+            finally { Marshal.ReleaseComObject(endpoint); }
+        }
+        finally { Marshal.ReleaseComObject(owner); }
+    }
 
     public MicrophoneCapture? ReadMicrophone()
     {
         if (!microphone) throw new InvalidOperationException("Not a microphone capture stream");
-        return ReadCapture() is { } value
-            ? new(value.Timestamp100ns, value.Discontinuity, MemoryMarshal.Cast<byte, short>(value.Bytes).ToArray())
+        return ReadCapture<short>(1) is { } value
+            ? new(value.Timestamp100ns, value.Discontinuity, value.Samples)
             : null;
     }
 
@@ -52,6 +90,42 @@ public sealed partial class WindowsAudio
             finally { Marshal.ReleaseComObject(collection); }
         }
         finally { Marshal.ReleaseComObject(owner); }
+    }
+
+    internal static string?[] ReadDefaultMicrophoneIds()
+    {
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            throw new InvalidOperationException("Audio requires an STA thread");
+        WindowsSessionAccess.EnsureAllowed();
+        var owner = CreateEnumerator();
+        try
+        {
+            var enumerator = (IMMDeviceEnumerator)owner;
+            var defaults = new string?[3];
+            for (int role = 0; role < defaults.Length; role++)
+            {
+                int result = enumerator.GetDefaultAudioEndpoint(1, role, out var device);
+                if (result == unchecked((int)0x80070490)) continue; // No endpoint for this role.
+                Check(result);
+                try { Check(device.GetId(out defaults[role])); }
+                finally { Marshal.ReleaseComObject(device); }
+            }
+            return defaults;
+        }
+        finally { Marshal.ReleaseComObject(owner); }
+    }
+
+    public static Task<IReadOnlyList<MicrophoneDevice>> ListMicrophonesAsync()
+    {
+        var result = new TaskCompletionSource<IReadOnlyList<MicrophoneDevice>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = new Thread(() =>
+        {
+            try { result.TrySetResult(ListMicrophones()); }
+            catch (Exception error) { result.TrySetException(error); }
+        }) { IsBackground = true, Name = "RelaxDesk microphone devices" };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        return result.Task;
     }
 
     static string? FriendlyName(IMMDevice endpoint)

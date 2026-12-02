@@ -51,18 +51,24 @@ internal sealed class AttachmentRouter
         }
     }
 
-    public Slot Register(string kind, SessionTicket ticket)
+    public Slot Register(string kind, SessionTicket ticket) => Register(kind, ticket.Value);
+
+    public Slot RegisterMicrophone(MicrophoneOffer offer) => Register(MicrophoneAttachment.BindKind, offer.Ticket);
+
+    Slot Register(string kind, string ticket)
     {
         lock (sync)
         {
-            Slot slot = new(this, kind, ticket.Value);
-            slots.Add((kind, ticket.Value), slot);
+            Slot slot = new(this, kind, ticket);
+            slots.Add((kind, ticket), slot);
             return slot;
         }
     }
 
     public bool Route(IncomingConnection connection)
     {
+        if (connection.First.Kind == MicrophoneAttachment.BindKind && !MicrophoneAttachment.IsBinding(connection.First))
+            return false;
         if (connection.First.Text is not { Length: 64 } ticket) return false;
         lock (sync)
             return slots.TryGetValue((connection.First.Kind, ticket), out var slot)
@@ -71,7 +77,7 @@ internal sealed class AttachmentRouter
 
     internal static bool IsAttachment(Packet packet) =>
         packet.Data is null && packet.Kind is ("media-v2" or "data-v2" or "clipboard-v2" or "audio-v2" or
-            "clipboard-pull-v1" or ClipboardRecoveryProtocol.BindKind);
+            "clipboard-pull-v1" or ClipboardRecoveryProtocol.BindKind or MicrophoneAttachment.BindKind);
 
     // The caller has already authorized the outer carrier for this session.
     // Preserve the inner Host TLS and attachment-ticket protocol on that carrier.

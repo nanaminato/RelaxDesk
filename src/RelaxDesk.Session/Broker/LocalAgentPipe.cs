@@ -127,6 +127,14 @@ public static class LocalAgentPipe
             throw new SecurityException("Console recovery requires an ordinary coordinator without UIAccess");
     }
 
+    internal static uint ReadTokenSessionId(SafeAccessTokenHandle token)
+    {
+        const int TokenSessionId = 12;
+        Check(GetTokenInformation(token, TokenSessionId, out uint session, sizeof(uint), out uint written));
+        if (written != sizeof(uint)) throw new SecurityException("Token Windows session unavailable");
+        return session;
+    }
+
     internal static long ReadAuthenticationId(SafeAccessTokenHandle token)
     {
         const int TokenStatistics = 10, AuthenticationOffset = 8;

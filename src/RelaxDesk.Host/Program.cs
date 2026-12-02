@@ -116,6 +116,71 @@ if (args is ["--deployment-info"])
     }));
     return;
 }
+if (args is ["--virtual-microphone-verify-host-package" or "--virtual-microphone-install" or "--virtual-microphone-uninstall", _] or
+    ["--virtual-microphone-uninstall", _, _])
+{
+    try
+    {
+        bool apply = args[0] != "--virtual-microphone-verify-host-package";
+        if (apply && !VirtualMicrophoneDevice.PlatformSupported)
+            throw new PlatformNotSupportedException("The virtual microphone driver requires Windows x64 build 19041 or later");
+        if (apply && (shellMode || listenMode || !WindowsServiceRegistrationStore.Administrator))
+            throw new UnauthorizedAccessException("Virtual microphone maintenance requires an explicitly elevated local administrator");
+        var driver = apply ? MicrophoneDriverPayload.VerifyProtectedRelease(args[1]) :
+            MicrophoneDriverPayload.VerifyRelease(args[1]);
+        if (args[0] == "--virtual-microphone-uninstall")
+        {
+            var removal = VirtualMicrophoneInstall.Remove(driver.VerifyInstalledCopy, driver.FindResidualPublishedInf,
+                args.Length == 3 ? args[2] : null);
+            if (removal.RebootRequired)
+            {
+                Console.WriteLine($"Restart Windows, then rerun removal with published INF {removal.PublishedInf}");
+                Environment.ExitCode = 3010;
+            }
+            else Console.WriteLine(removal.PublishedInf is null ? "Virtual microphone device was not found" :
+                $"Removed virtual microphone driver {removal.PublishedInf}");
+            return;
+        }
+        var device = VirtualMicrophoneDevice.ReadState(includeNonPresent: true);
+        var action = VirtualMicrophoneDevice.SelectAction(driver.Version, device.State, device.DriverVersion);
+        Console.WriteLine($"Host microphone driver package integrity and INF trust verified: {driver.Version}");
+        Console.WriteLine($"Virtual microphone PnP state={device.State} installed_version={device.DriverVersion?.ToString() ?? "unknown"} action={action}");
+        if (!apply) return;
+        if (action == VirtualMicrophoneDriverAction.NewerInstalled)
+        {
+            if (device.State != VirtualMicrophoneDeviceState.Started)
+                throw new IOException("A newer virtual microphone driver is installed but Windows did not start it");
+            return;
+        }
+        if (action == VirtualMicrophoneDriverAction.AlreadyCurrent)
+        {
+            driver.VerifyInstalledCopy(device.PublishedInf ?? throw new IOException("Installed virtual microphone INF unavailable"));
+            return;
+        }
+        if (action is not (VirtualMicrophoneDriverAction.Install or VirtualMicrophoneDriverAction.Upgrade))
+            throw new IOException($"Virtual microphone installation is unavailable: {action}");
+        if (VirtualMicrophoneInstall.Apply(driver.InfPath, action == VirtualMicrophoneDriverAction.Upgrade ? driver.Version : null))
+        {
+            Console.WriteLine("Virtual microphone installation requires a Windows restart");
+            Environment.ExitCode = 3010;
+            return;
+        }
+        var installed = VirtualMicrophoneDevice.ReadState();
+        if (installed.State != VirtualMicrophoneDeviceState.Started || installed.DriverVersion != driver.Version)
+            throw new IOException("Windows did not start the requested virtual microphone driver version");
+        driver.VerifyInstalledCopy(installed.PublishedInf ?? throw new IOException("Installed virtual microphone INF unavailable"));
+        Console.WriteLine($"Virtual microphone driver {driver.Version} is active");
+    }
+    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+        PlatformNotSupportedException or
+        System.ComponentModel.Win32Exception or System.Security.SecurityException or
+        System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if (args is ["--input-token-diagnose" or "--restricted-host-desktop-diagnose"])
 {
     try
@@ -245,7 +310,7 @@ if (args is ["--capture-test"])
 if (args.Length is < 2 or > 3 || !HostListenAddress.TryParse(args[0], out var address) || !int.TryParse(args[1], out int port) || port is < 1 or > 65535)
 { Console.WriteLine("Usage: RelaxDesk.Host [--listen] [--file-root <local directory>] [--display <device name|all>] <local IP|0.0.0.0|::> <port> [backend]"); return; }
 string backend = args.Length == 3 ? args[2] : "auto";
-if (backend is not ("auto" or "dxgi" or "gdi" or "test-software" or "test-hardware" or "test-deflate" or "test-oversized-udp" or "test-udp-unavailable" or "test-resolution" or "test-idle" or "test-producer-failure" or "test-runtime-fallback" or "test-capture-recovery" or "test-capture-exhausted" or "test-clipboard" or "test-clipboard-failure" or "test-clipboard-rich" or "test-clipboard-rich-failure" or "test-clipboard-files" or "test-displays" or "test-topology" or "test-topology-init-race" or "test-session-unavailable" or "test-session-locked" or "test-session-switched" or "test-session-desktop" or "test-desktop-pause" or "test-desktop-pause-expiry" or "test-admin-lifecycle" or "test-admin-worker-loss" or "test-full-control" or "test-audio" or "test-audio-failure" or "test-video-settings-static" or "test-pointer-sync")) throw new ArgumentException("Unknown capture backend");
+if (backend is not ("auto" or "dxgi" or "gdi" or "test-software" or "test-hardware" or "test-deflate" or "test-oversized-udp" or "test-udp-unavailable" or "test-resolution" or "test-idle" or "test-producer-failure" or "test-runtime-fallback" or "test-capture-recovery" or "test-capture-exhausted" or "test-clipboard" or "test-clipboard-failure" or "test-clipboard-rich" or "test-clipboard-rich-failure" or "test-clipboard-files" or "test-displays" or "test-topology" or "test-topology-init-race" or "test-session-unavailable" or "test-session-locked" or "test-session-switched" or "test-session-desktop" or "test-desktop-pause" or "test-desktop-pause-expiry" or "test-admin-lifecycle" or "test-admin-worker-loss" or "test-full-control" or "test-audio" or "test-audio-failure" or "test-microphone" or "test-video-settings-static" or "test-pointer-sync")) throw new ArgumentException("Unknown capture backend");
 bool syntheticBackend = backend.StartsWith("test-", StringComparison.Ordinal);
 if (syntheticBackend && !IPAddress.IsLoopback(address)) throw new ArgumentException("Synthetic test is loopback-only");
 if (!syntheticBackend)

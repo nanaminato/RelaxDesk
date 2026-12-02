@@ -9,14 +9,22 @@ public sealed class MicrophonePcmFramer
     int buffered;
     long timestamp;
     bool wasMuted;
+    double previousGain;
 
     public double Append(ReadOnlySpan<short> input, long timestamp100ns, bool discontinuity,
         double gain, bool muted, MicrophonePcmFrame send)
     {
         if (timestamp100ns < 0 || !double.IsFinite(gain) || gain is < 0 or > 1)
             throw new ArgumentOutOfRangeException(nameof(gain));
-        if (discontinuity || wasMuted != muted) Reset();
+        if (discontinuity || wasMuted != muted || previousGain != gain) Reset();
+        if (buffered != 0 && !input.IsEmpty)
+        {
+            // Some capture endpoints can jump without setting the discontinuity bit.
+            // Allow ordinary timestamp jitter while rejecting a gap in a partial frame.
+            if (HasTimestampGap(timestamp, buffered, timestamp100ns)) Reset();
+        }
         wasMuted = muted;
+        previousGain = gain;
         double peak = 0;
         for (int offset = 0; offset < input.Length;)
         {
@@ -33,9 +41,18 @@ public sealed class MicrophonePcmFramer
             offset += count;
             if (buffered != pending.Length) continue;
             buffered = 0;
-            send(pending, timestamp);
+            try { send(pending, timestamp); }
+            finally { Array.Clear(pending); }
         }
         return peak;
+    }
+
+    internal static bool HasTimestampGap(long previousTimestamp, int previousSamples, long nextTimestamp)
+    {
+        long expected = (long)previousSamples * TimeSpan.TicksPerSecond / MicrophoneProtocol.SampleRate;
+        long actual = nextTimestamp - previousTimestamp;
+        const long tolerance = 5 * TimeSpan.TicksPerMillisecond;
+        return actual < expected - tolerance || actual > expected + tolerance;
     }
 
     public void Reset()

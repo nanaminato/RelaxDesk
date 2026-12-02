@@ -14,6 +14,9 @@ public static class SessionAgentProtocol
     public static readonly TimeSpan HeartbeatInterval=TimeSpan.FromSeconds(1),MessageTimeout=TimeSpan.FromSeconds(5);
     static readonly JsonSerializerOptions Options=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
     public static bool Identifier(string? value)=>value is {Length:32}&&value.All(char.IsAsciiHexDigit);
+
+    public static bool WindowsSessionEventRevokesLease(long eventType) =>
+        eventType is 2 or 4 or 6 or 7 or 11; // Console disconnect, remote disconnect, logoff, lock, terminate.
     public static void Validate(SessionAgentPacket packet)
     {
         if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove" or "locked-console-sas" or "rdp-attach-authorize" or "rdp-attach-authorized-v1" or "rdp-attach-denied-v1" or "rdp-takeover" or "rdp-takeover-ok-v1" or "rdp-takeover-denied-v1" or RdpDirectRequest or RdpDirectConsume or RdpDirectGrant or RdpDirectReady or RdpDirectFailed))throw new InvalidDataException("Invalid session-agent packet");

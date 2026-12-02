@@ -205,6 +205,7 @@ public sealed partial class ViewerWindow
             sessionToolbar.SetRemoteShortcuts(inputAuthorized);
             sessionToolbar.SetTextInput(inputAuthorized&&inputVersion==2?OpenTextInput:null);
             sessionToolbar.SetSecureAttention(lockedConsoleInput && inputAuthorized ? SendSecureAttention : null);
+            RefreshMicrophoneMenu();
             RefreshDisplayMenu();RefreshAudioToolbar();RefreshStatisticsToolbar();RefreshVideoSettingsMenu();sessionToolbar.SetViewport(CurrentViewport,SetViewportZoom);
         }
         else

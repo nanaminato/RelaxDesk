@@ -9,5 +9,6 @@
     <ProjectReference Include="../RelaxDesk.Rendezvous/RelaxDesk.Rendezvous.csproj" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" Condition="'$(RelaxDeskIceTests)' == 'true'" />
     <Compile Include="../RelaxDesk.Host/Session/AttachmentRouter.cs" Link="Connection/AttachmentRouter.cs" />
+    <Compile Include="../RelaxDesk.Host/Session/HostMicrophoneAttachment.cs" Link="Connection/HostMicrophoneAttachment.cs" />
   </ItemGroup>
 </Project>
