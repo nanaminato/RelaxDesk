@@ -35,10 +35,20 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path out -Force | Out-Null
           ./verify.ps1 *>&1 | Tee-Object -FilePath out/acceptance.log
+      - name: Exercise Windows Service Control Manager
+        shell: pwsh
+        working-directory: tools/RelaxPack
+        run: |
+          ./examples/windows-service/Test-ServicePackage.ps1 -RunElevated `
+            -Cli src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll `
+            -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe `
+            -OutputDirectory out/service-acceptance
       - name: Upload acceptance log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: relaxpack-windows-acceptance-log
-          path: tools/RelaxPack/out/acceptance.log
+          path: |
+            tools/RelaxPack/out/acceptance.log
+            tools/RelaxPack/out/service-acceptance/service-result.json
           if-no-files-found: ignore
