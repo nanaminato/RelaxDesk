@@ -143,15 +143,22 @@ $results = foreach ($inputRole in $verified) {
     $projectPath = Join-Path $output "$role.json"
     $project | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $projectPath -Encoding utf8
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $report = & dotnet $Cli compile $projectPath $Engine (Join-Path $output "$role-package")
+    $packageDirectory = Join-Path $output "$role-package"
+    $report = & dotnet $Cli compile $projectPath $Engine $packageDirectory
     $clock.Stop()
     if ($LASTEXITCODE) { throw "RelaxPack compilation failed: $role" }
-    $exe = ($report | ConvertFrom-Json).artifacts | Where-Object { $_.EndsWith('-Setup.exe') }
+    $compiled = $report | ConvertFrom-Json
+    $exe = Join-Path $packageDirectory "$($project.product.id)-$($project.product.version)-Setup.exe"
+    $detail = @($compiled.artifactDetails | Where-Object path -CEQ $exe)
+    if ($compiled.code -cne 'OK' -or $exe -cnotin $compiled.artifacts -or $detail.Count -ne 1 -or
+        $detail[0].sha256 -cnotmatch '^[0-9a-f]{64}$' -or $detail[0].bytes -ne (Get-Item -LiteralPath $exe).Length) {
+        throw "Invalid RelaxPack artifact report: $role"
+    }
     [pscustomobject]@{
         role = $role.ToLowerInvariant()
         setup = [IO.Path]::GetRelativePath($output, $exe)
-        sha256 = (Get-FileHash -LiteralPath $exe).Hash
-        bytes = (Get-Item -LiteralPath $exe).Length
+        sha256 = $detail[0].sha256.ToUpperInvariant()
+        bytes = $detail[0].bytes
         compileMilliseconds = [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
         sourceArchiveSha256 = $inputRole.ArchiveSha256
         sourceRevision = $metadata.revision
