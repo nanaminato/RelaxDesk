@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string] $OutputDirectory,
     [switch] $VerifyInstalledApps,
     [switch] $VerifyShortcuts,
+    [Parameter(ParameterSetName = 'Upgrade')][switch] $VerifyPreviousFlatShortcuts,
     [switch] $VerifyViewerRunAlias
 )
 
@@ -97,14 +98,14 @@ function Confirm-ApplicationVersion([string] $file, [string] $version) {
     } finally { $process.Dispose() }
 }
 
-function Get-RoleShortcutPaths([string] $role) {
+function Get-RoleShortcutPaths([string] $role, [switch] $Flat) {
     $title = if ($role -eq 'host') { 'Host' } else { 'Viewer' }
     foreach ($folder in 'Programs', 'DesktopDirectory') {
         $directory = [Environment]::GetFolderPath($folder)
         if (![IO.Path]::IsPathFullyQualified($directory) -or !(Test-Path -LiteralPath $directory -PathType Container)) {
             throw "Windows shortcut folder unavailable: $folder"
         }
-        if ($folder -eq 'Programs') { $directory = Join-Path $directory 'RelaxDesk' }
+        if ($folder -eq 'Programs' -and !$Flat) { $directory = Join-Path $directory 'RelaxDesk' }
         Join-Path $directory "RelaxDesk $title (RelaxPack candidate).lnk"
     }
 }
@@ -120,9 +121,11 @@ if ($VerifyInstalledApps) {
         }
     }
 }
+if ($VerifyPreviousFlatShortcuts) { $VerifyShortcuts = $true }
 if ($VerifyShortcuts) {
     foreach ($role in 'host', 'viewer') {
-        foreach ($link in (Get-RoleShortcutPaths $role)) {
+        $paths = @(Get-RoleShortcutPaths $role) + @(Get-RoleShortcutPaths $role -Flat)[0]
+        foreach ($link in $paths) {
             if (Test-Path -LiteralPath $link) { throw "Existing test shortcut: $link" }
         }
     }
@@ -154,6 +157,10 @@ $results = foreach ($role in 'host', 'viewer') {
     $initial = $before ?? $after
     $install = Invoke-Setup $initial.File $target 0
     Assert-InstalledRevision $target $initial
+    $flatLink = if ($VerifyShortcuts) { @(Get-RoleShortcutPaths $role -Flat)[0] }
+    if ($VerifyPreviousFlatShortcuts -and !(Test-Path -LiteralPath $flatLink -PathType Leaf)) {
+        throw "Previous installer did not create its flat Start menu link: $flatLink"
+    }
     $upgrade = $repair = $null
     if ($before) {
         $installedMetadata = Join-Path $target 'package.json'
@@ -177,6 +184,7 @@ $results = foreach ($role in 'host', 'viewer') {
     }
     $verifiedLinks = @()
     if ($VerifyShortcuts) {
+        if (Test-Path -LiteralPath $flatLink) { throw "Obsolete flat Start menu link remains: $flatLink" }
         $entry = if ($role -eq 'host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
         $expectedTarget = [IO.Path]::GetFullPath((Join-Path $target $entry))
         $verifiedLinks = @(Get-RoleShortcutPaths $role)
