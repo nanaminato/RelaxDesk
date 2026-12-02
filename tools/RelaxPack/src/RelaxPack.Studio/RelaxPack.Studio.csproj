@@ -11,5 +11,6 @@
   <ItemGroup>
     <ProjectReference Include="../RelaxPack.Compiler/RelaxPack.Compiler.csproj" />
     <ProjectReference Include="../RelaxPack.DotNet/RelaxPack.DotNet.csproj" />
+    <ProjectReference Include="../RelaxPack.Localization/RelaxPack.Localization.csproj" />
   </ItemGroup>
 </Project>

@@ -8,6 +8,7 @@ using Microsoft.Win32;
 using RelaxPack.Compiler;
 using RelaxPack.Core;
 using RelaxPack.DotNet;
+using RelaxPack.Localization;
 
 namespace RelaxPack.Studio;
 
@@ -31,6 +32,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var catalog = new Catalog(Environment.GetEnvironmentVariable("RELAXPACK_LANGUAGE"));
+        InterfaceLanguage.SelectedIndex = Array.IndexOf(Catalog.Languages.ToArray(), catalog.DefaultLanguage);
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (Path.IsPathFullyQualified(local))
             recent = new RecentProjects(Path.Combine(local, "RelaxPack", "Studio", "recent.json"));
@@ -50,8 +53,15 @@ public partial class MainWindow : Window
     private void Reset()
     {
         projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
-        ProjectLocation.Text = "Unsaved project";
+        ProjectLocation.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty, "StudioUnsaved");
         LoadForm(new Project(1, new("Example.Product", "My App", "1.0", "My Company"), []));
+    }
+
+    private void ChangeInterfaceLanguage(object sender, SelectionChangedEventArgs args)
+    {
+        if (sender is ComboBox { SelectedIndex: >= 0 } selection)
+            foreach (var (key, messages) in StudioStrings.Messages)
+                Resources[key] = messages[selection.SelectedIndex];
     }
 
     private void LoadForm(Project project)
@@ -281,7 +291,7 @@ public partial class MainWindow : Window
             menu.Items.Add(item);
         }
         if (menu.Items.Count == 0)
-            menu.Items.Add(new MenuItem { Header = "No recent projects", IsEnabled = false });
+            menu.Items.Add(new MenuItem { Header = Resources["StudioRecentEmpty"], IsEnabled = false });
         menu.IsOpen = true;
     });
 

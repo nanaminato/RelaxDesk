@@ -46,53 +46,61 @@
     <DockPanel Margin="20">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
             <TextBlock Text="RelaxPack Studio" FontSize="30" FontWeight="SemiBold"/>
-            <TextBlock x:Name="ProjectLocation" Text="Unsaved project" Margin="0,3,0,14"/>
+            <TextBlock x:Name="ProjectLocation" Text="{DynamicResource StudioUnsaved}" Margin="0,3,0,14"/>
             <WrapPanel>
-                <Button Content="New" Click="NewProject"/>
-                <Button Content="Open…" Click="OpenProject"/>
-                <Button Content="Recent…" Click="OpenRecentMenu" AutomationProperties.Name="Recent projects"/>
-                <Button Content="Save…" Click="SaveProject"/>
-                <Button Content="Import folder…" Click="ImportFolder"/>
-                <Button Content="Import .NET project…" Click="ImportDotNet"/>
+                <Button Content="{DynamicResource StudioNew}" Click="NewProject"/>
+                <Button Content="{DynamicResource StudioOpen}" Click="OpenProject"/>
+                <Button Content="{DynamicResource StudioRecent}" Click="OpenRecentMenu" AutomationProperties.Name="Recent projects"/>
+                <Button Content="{DynamicResource StudioSave}" Click="SaveProject"/>
+                <Button Content="{DynamicResource StudioImportFolder}" Click="ImportFolder"/>
+                <Button Content="{DynamicResource StudioImportDotNet}" Click="ImportDotNet"/>
+                <ComboBox x:Name="InterfaceLanguage" MinWidth="112" VerticalAlignment="Center"
+                          AutomationProperties.Name="{DynamicResource StudioLanguage}"
+                          ToolTip="{DynamicResource StudioLanguage}" SelectionChanged="ChangeInterfaceLanguage">
+                    <ComboBoxItem Content="English"/>
+                    <ComboBoxItem Content="简体中文"/>
+                    <ComboBoxItem Content="繁體中文"/>
+                    <ComboBoxItem Content="日本語"/>
+                </ComboBox>
             </WrapPanel>
         </StackPanel>
         <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="106" Margin="0,12,0,0"
-                 IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Build log"/>
+                 IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="{DynamicResource StudioLog}"/>
         <TabControl x:Name="Pages" SelectionChanged="ChangePage">
-            <TabItem Header="Product">
+            <TabItem Header="{DynamicResource StudioProduct}">
                 <ScrollViewer>
                     <StackPanel Margin="18" MaxWidth="680" HorizontalAlignment="Stretch">
-                        <Label Content="Product ID" Target="{Binding ElementName=ProductId}"/>
+                        <Label Content="{DynamicResource StudioProductId}" Target="{Binding ElementName=ProductId}"/>
                         <TextBox x:Name="ProductId"/>
-                        <Label Content="Product name" Target="{Binding ElementName=ProductName}"/>
+                        <Label Content="{DynamicResource StudioProductName}" Target="{Binding ElementName=ProductName}"/>
                         <TextBox x:Name="ProductName"/>
-                        <Label Content="Version" Target="{Binding ElementName=ProductVersion}"/>
+                        <Label Content="{DynamicResource StudioVersion}" Target="{Binding ElementName=ProductVersion}"/>
                         <TextBox x:Name="ProductVersion"/>
-                        <Label Content="Publisher" Target="{Binding ElementName=Publisher}"/>
+                        <Label Content="{DynamicResource StudioPublisher}" Target="{Binding ElementName=Publisher}"/>
                         <TextBox x:Name="Publisher"/>
-                        <CheckBox x:Name="PortableZip" Content="Also create a portable ZIP"/>
-                        <CheckBox x:Name="RegisterInstalledApp" Content="Register in Windows Installed Apps (current user)"/>
-                        <Label Content="Payload compression" Target="{Binding ElementName=PayloadCompression}"/>
+                        <CheckBox x:Name="PortableZip" Content="{DynamicResource StudioPortable}"/>
+                        <CheckBox x:Name="RegisterInstalledApp" Content="{DynamicResource StudioRegistration}"/>
+                        <Label Content="{DynamicResource StudioCompression}" Target="{Binding ElementName=PayloadCompression}"/>
                         <ComboBox x:Name="PayloadCompression" SelectedValuePath="Tag" SelectedIndex="0">
-                            <ComboBoxItem Content="Balanced" Tag="optimal"/>
-                            <ComboBoxItem Content="Fastest build" Tag="fastest"/>
-                            <ComboBoxItem Content="Smallest output" Tag="smallestSize"/>
-                            <ComboBoxItem Content="No compression" Tag="none"/>
+                            <ComboBoxItem Content="{DynamicResource StudioBalanced}" Tag="optimal"/>
+                            <ComboBoxItem Content="{DynamicResource StudioFastest}" Tag="fastest"/>
+                            <ComboBoxItem Content="{DynamicResource StudioSmallest}" Tag="smallestSize"/>
+                            <ComboBoxItem Content="{DynamicResource StudioNoCompression}" Tag="none"/>
                         </ComboBox>
                         <Label Margin="0,12,0,0" Content="Runtime requirements (framework, minimum version, architecture)" Target="{Binding ElementName=Runtimes}"/>
                         <TextBox x:Name="Runtimes" AcceptsReturn="True" MinHeight="56"
                                  ToolTip="One requirement per line, for example Microsoft.WindowsDesktop.App, 11.0.0, x64"/>
-                        <Label Content="Default installation directory" Target="{Binding ElementName=InstallDirectoryTemplate}"/>
+                        <Label Content="{DynamicResource StudioInstallDir}" Target="{Binding ElementName=InstallDirectoryTemplate}"/>
                         <TextBox x:Name="InstallDirectoryTemplate" ToolTip="Example: {localAppData}/Programs/{productId}"/>
-                        <Label Content="Installation scope" Target="{Binding ElementName=SetupScope}"/>
+                        <Label Content="{DynamicResource StudioScope}" Target="{Binding ElementName=SetupScope}"/>
                         <ComboBox x:Name="SetupScope" SelectedIndex="0">
-                            <ComboBoxItem Content="Current user"/>
-                            <ComboBoxItem Content="All users (administrator)"/>
+                            <ComboBoxItem Content="{DynamicResource StudioCurrentUser}"/>
+                            <ComboBoxItem Content="{DynamicResource StudioAllUsers}"/>
                         </ComboBox>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem Header="Files">
+            <TabItem Header="{DynamicResource StudioFiles}">
                 <DockPanel Margin="18">
                     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
                         <Button Content="Add relative source…" Click="AddSource"/>
@@ -116,7 +124,7 @@
                 <TextBox x:Name="RawJson" Margin="12" FontFamily="Consolas" AcceptsReturn="True" AcceptsTab="True"
                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Project JSON"/>
             </TabItem>
-            <TabItem Header="Build">
+            <TabItem Header="{DynamicResource StudioBuild}">
                 <ScrollViewer>
                     <StackPanel Margin="18" MaxWidth="680">
                         <Label Content="Published Bootstrapper EXE" Target="{Binding ElementName=Engine}"/>
@@ -137,16 +145,16 @@
                             </StackPanel>
                         </Expander>
                         <WrapPanel>
-                            <Button Content="Validate and preview file plan" Click="PreviewPlan"/>
-                            <Button x:Name="BuildButton" Content="Build setup" Click="Build"
+                            <Button Content="{DynamicResource StudioValidate}" Click="PreviewPlan"/>
+                            <Button x:Name="BuildButton" Content="{DynamicResource StudioBuildSetup}" Click="Build"
                                     Background="#2452A1" BorderBrush="#2452A1" Foreground="White"/>
-                            <Button Content="Open output" Click="OpenOutput"/>
-                            <Button x:Name="PreviewButton" Content="Preview built setup" Click="PreviewSetup" IsEnabled="False"/>
+                            <Button Content="{DynamicResource StudioOpenOutput}" Click="OpenOutput"/>
+                            <Button x:Name="PreviewButton" Content="{DynamicResource StudioPreview}" Click="PreviewSetup" IsEnabled="False"/>
                         </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem Header="Licenses">
+            <TabItem Header="{DynamicResource StudioLicenses}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
                                Text="Add one row per language. Include en-US as the fallback."/>
@@ -166,7 +174,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Branding">
+            <TabItem Header="{DynamicResource StudioBranding}">
                 <DockPanel Margin="18">
                     <StackPanel DockPanel.Dock="Top">
                         <Label Content="Installer icon (project-relative .ico path)" Target="{Binding ElementName=InstallerIcon}"/>
@@ -185,7 +193,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Components">
+            <TabItem Header="{DynamicResource StudioComponents}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
                                Text="Define optional components, then assign sources by component ID on the Files tab."/>
@@ -200,7 +208,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Translations">
+            <TabItem Header="{DynamicResource StudioTranslations}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
                                Text="Set the name and description shown for each optional component and language."/>
@@ -216,7 +224,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Shortcuts">
+            <TabItem Header="{DynamicResource StudioShortcuts}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
                                Text="Use desktop or startMenu. The target must be a packaged .exe path."/>
@@ -231,7 +239,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Registry">
+            <TabItem Header="{DynamicResource StudioRegistry}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
                                Text="Use a Software/ key in HKCU. Leave Name empty for the default value."/>
@@ -246,7 +254,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Environment">
+            <TabItem Header="{DynamicResource StudioEnvironment}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
                                Text="Configure string environment variables for the current Windows user."/>
@@ -260,7 +268,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Actions">
+            <TabItem Header="{DynamicResource StudioActions}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" TextWrapping="Wrap"
                                Text="Phase: preInstall, postInstall, preUninstall, or postUninstall. Use a packaged .exe and a JSON array of arguments."/>
@@ -276,7 +284,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Services">
+            <TabItem Header="{DynamicResource StudioServices}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" TextWrapping="Wrap"
                                Text="Machine scope. Use ProductId.ServiceName and a required packaged .exe. Services use manual start and LocalService."/>
