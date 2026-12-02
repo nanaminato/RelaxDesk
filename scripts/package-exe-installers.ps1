@@ -50,7 +50,10 @@ try {
         $query=$query.Replace("'","''")
         $compilerOptions = @('--quiet')
         if($CheckOnly){$compilerOptions += '--output=no'}
-        & $iscc @compilerOptions ("--define=Role=$role") ("--define=Title=$title") ("--define=AppVersion="+$metadata.version) ("--define=FileVersion="+$metadata.file_version) ("--define=Release=$release") ("--define=Entry=$entryExe") ("--define=Payload=$payload") ("--define=Receipt=$receipt") ("--define=ReceiptHash="+(Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash.ToLowerInvariant()) ("--define=CompilerLicense=$license") ("--define=OutputDirectory=$output") ("--define=ProcessQuery=$query") (Join-Path $root 'packaging/installer/RelaxDesk.iss')
+        $receiptHash = (Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash.ToLowerInvariant()
+        $compileTimer = [Diagnostics.Stopwatch]::StartNew()
+        & $iscc @compilerOptions ("--define=Role=$role") ("--define=Title=$title") ("--define=AppVersion="+$metadata.version) ("--define=FileVersion="+$metadata.file_version) ("--define=Release=$release") ("--define=Entry=$entryExe") ("--define=Payload=$payload") ("--define=Receipt=$receipt") ("--define=ReceiptHash="+$receiptHash) ("--define=CompilerLicense=$license") ("--define=OutputDirectory=$output") ("--define=ProcessQuery=$query") (Join-Path $root 'packaging/installer/RelaxDesk.iss')
+        $compileTimer.Stop()
         if($LASTEXITCODE){throw "Installer compile failed: $role"}
         if($CheckOnly){
             $results += [pscustomobject]@{role=$role.ToLowerInvariant();status='COMPILE_CHECK_ONLY';package_version=$metadata.version;revision=$revision;source_archive_sha256=$archiveHash;compiler=$compilerVersion}
@@ -58,7 +61,7 @@ try {
         }
         $exe=Join-Path $output ("RelaxDesk-$role-Setup-x64.exe");$hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
         ($hash+' *'+[IO.Path]::GetFileName($exe)) | Set-Content -LiteralPath ($exe+'.sha256') -Encoding ascii
-        $results+= [pscustomobject]@{role=$role.ToLowerInvariant();file=$exe;sha256=$hash;bytes=(Get-Item -LiteralPath $exe).Length;package_version=$metadata.version;application_revision=$metadata.revision;release=$release;source_archive_sha256=$archiveHash;recipe_revision=$revision;compiler=$compilerVersion;compiler_pe_product_version=(Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion;compiler_sha256=(Get-FileHash -LiteralPath $iscc -Algorithm SHA256).Hash;signature='UNSIGNED_EXPERIMENTAL'}
+        $results+= [pscustomobject]@{role=$role.ToLowerInvariant();file=$exe;sha256=$hash;bytes=(Get-Item -LiteralPath $exe).Length;package_version=$metadata.version;application_revision=$metadata.revision;release=$release;source_archive_sha256=$archiveHash;recipe_revision=$revision;compiler=$compilerVersion;compiler_pe_product_version=(Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion;compiler_sha256=(Get-FileHash -LiteralPath $iscc -Algorithm SHA256).Hash;signature='UNSIGNED_EXPERIMENTAL';compile_milliseconds=[Math]::Round($compileTimer.Elapsed.TotalMilliseconds, 1)}
     }
     $currentRevision = & git rev-parse HEAD
     if ($LASTEXITCODE -or $currentRevision -cne $revision) { throw 'Installer recipe revision changed during compilation' }

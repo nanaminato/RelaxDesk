@@ -48,6 +48,7 @@ $comparison = foreach ($role in 'host', 'viewer') {
         innoBytes = $inno.bytes
         differenceBytes = $candidate.bytes - $inno.bytes
         relaxPackCompileMilliseconds = $candidate.compileMilliseconds
+        innoCompileMilliseconds = $inno.compile_milliseconds
         innoCompiler = $inno.compiler
     }
 }
