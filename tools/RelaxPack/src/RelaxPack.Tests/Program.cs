@@ -374,8 +374,20 @@ Require(restoredReceipt?.Product.Version == "1.0" && !Directory.Exists(root + ".
     "A failed registry update did not restore the prior installation");
 Require(Equals(userRegistry.Read(registryKey, ""), root) && userRegistry.Read(registryKey, "version") is null,
     "A failed registry update did not undo the partial write");
+userRegistry.WritesBeforeFailure = 1;
+userRegistry.WriteFailuresRemaining = 2;
+var interruptedRollback = Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "install"));
+Require(interruptedRollback.InnerException is AggregateException { InnerExceptions.Count: 2 },
+    "A rollback failure did not report both errors");
+string registryBackup = root + ".relaxpack-backup";
+var pendingReceipt = JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(root, Paths.ReceiptName)), PackJson.Default.Manifest);
+var backupReceipt = JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(registryBackup, Paths.ReceiptName)), PackJson.Default.Manifest);
+Require(pendingReceipt?.Product.Version == "2.0" && backupReceipt?.Product.Version == "1.0",
+    "A rollback failure discarded an installation receipt");
 ApplyRegistryTest(registryV2[0], "install");
-Require(Equals(userRegistry.Read(registryKey, ""), root + "/v2"), "Retry did not recover the registry update");
+Require(Equals(userRegistry.Read(registryKey, ""), root + "/v2")
+    && Equals(userRegistry.Read(registryKey, "version"), "2.0") && !Directory.Exists(registryBackup),
+    "Retry did not reconcile the registry and remove the verified backup");
 userRegistry.Write("Environment", "EXAMPLE_HOME", "changed-by-user");
 Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "uninstall"));
 Require(Directory.Exists(root) && Equals(userRegistry.Read("Environment", "EXAMPLE_HOME"), "changed-by-user"),
@@ -499,10 +511,10 @@ static void RunProcess(string setup, int expected, string[] options)
     Require(process.ExitCode == expected, $"Setup returned {process.ExitCode}; expected {expected}. {error}");
 }
 
-static void Expect<T>(Action action) where T : Exception
+static T Expect<T>(Action action) where T : Exception
 {
     try { action(); }
-    catch (T) { return; }
+    catch (T error) { return error; }
     throw new InvalidOperationException($"Expected {typeof(T).Name}.");
 }
 
@@ -516,6 +528,7 @@ sealed class AcceptanceRegistry : IUserRegistry
 {
     private readonly Dictionary<(string, string), string> values = [];
     public int? WritesBeforeFailure { get; set; }
+    public int WriteFailuresRemaining { get; set; } = 1;
     public int EnvironmentNotifications { get; private set; }
     public void NotifyEnvironmentChanged() => EnvironmentNotifications++;
     public object? Read(string key, string name) => values.GetValueOrDefault((key, name));
@@ -524,7 +537,11 @@ sealed class AcceptanceRegistry : IUserRegistry
     {
         if (WritesBeforeFailure == 0)
         {
-            WritesBeforeFailure = null;
+            if (--WriteFailuresRemaining == 0)
+            {
+                WritesBeforeFailure = null;
+                WriteFailuresRemaining = 1;
+            }
             throw new IOException("Test write failure.");
         }
         WritesBeforeFailure--;
