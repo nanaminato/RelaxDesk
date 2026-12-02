@@ -61,8 +61,10 @@ public static class PackageCompiler
         string projectDirectory = Path.GetDirectoryName(Path.GetFullPath(projectPath))!;
         var files = new SortedDictionary<string, PlannedFile>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in project.Sources)
+        for (int sourceIndex = 0; sourceIndex < project.Sources.Length; sourceIndex++)
         {
+            var source = project.Sources[sourceIndex];
+            string sourcePath = $"$.sources[{sourceIndex}]";
             string root = Path.GetFullPath(source.Directory, projectDirectory);
             var include = (source.Include ?? []).Select(CompileGlob).ToArray();
             var exclude = (source.Exclude ?? []).Select(CompileGlob).ToArray();
@@ -85,26 +87,30 @@ public static class PackageCompiler
                         || exclude.Any(glob => glob.IsMatch(relative)))
                         continue;
                     string destination = source.Destination.Length == 0 ? relative : $"{source.Destination}/{relative}";
-                    Paths.ValidatePayloadPath(destination);
+                    try { Paths.ValidatePayloadPath(destination); }
+                    catch (InvalidDataException error)
+                    {
+                        throw ProjectValidation.Error(sourcePath, $"{error.Message} Change the destination or exclude this file from the source.");
+                    }
                     if (!files.TryAdd(destination, new PlannedFile(item, destination, source.Component)) || directories.Contains(destination))
-                        throw new InvalidDataException($"Conflicting destination: {destination}");
+                        throw ProjectValidation.Error(sourcePath, $"Conflicting destination: {destination}. Use a different destination or exclude the overlapping file.");
                     for (int index = destination.IndexOf('/'); index >= 0; index = destination.IndexOf('/', index + 1))
                     {
                         string parent = destination[..index];
                         if (files.ContainsKey(parent))
-                            throw new InvalidDataException($"Destination is both a file and a directory: {parent}");
+                            throw ProjectValidation.Error(sourcePath, $"Destination is both a file and a directory: {parent}. Change the destination or exclude the overlapping file.");
                         directories.Add(parent);
                     }
                 }
             }
         }
         if (files.Count == 0)
-            throw new InvalidDataException("No files matched. Check source directories and filters.");
+            throw ProjectValidation.Error("$.sources", "No files matched. Check source directories and filters.");
         if (!files.Values.Any(file => file.Component is null))
-            throw new InvalidDataException("At least one file must be assigned to the base installation.");
+            throw ProjectValidation.Error("$.sources", "At least one file must be assigned to the base installation. Leave component unset for a source containing required files.");
         if (project.InstalledAppIcon is { } icon && (!files.TryGetValue(icon, out var iconFile)
             || iconFile.Component is not null || iconFile.Destination != icon))
-            throw new InvalidDataException("$.installedAppIcon must match a required base file destination, including its casing.");
+            throw ProjectValidation.Error("$.installedAppIcon", "$.installedAppIcon must match a required base file destination, including its casing.");
         foreach (var shortcut in project.Shortcuts ?? [])
             if (!files.ContainsKey(shortcut.Target))
                 throw new InvalidDataException($"Shortcut target is missing from the package: {shortcut.Target}");

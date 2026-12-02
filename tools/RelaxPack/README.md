@@ -70,7 +70,7 @@ Successful `compile` output includes `artifacts`, the ordered list of output pat
 
 For JSON parse and deserialization errors, the CLI sends `INVALID_PROJECT` to stderr with a `diagnostic` object. Its `path` is the JSON property path, and `line` and `byteColumn` are one-based UTF-8 positions. A coordinate may be `null` if the parser could not determine it. Use these fields to locate errors independently of the message text.
 
-Validation errors for schema version, product metadata, compression, installer icon and selected source fields also include `diagnostic.path`. For these errors, `line` and `byteColumn` are `null`.
+Validation errors for schema version, product metadata, compression, installer icon and selected source fields also include `diagnostic.path`. Conflicting file mappings identify the source entry that introduced the overlap. For these errors, `line` and `byteColumn` are `null`.
 
 `inspect --runtime-requirements` reads the Windows apphost architecture and the adjacent `.runtimeconfig.json` without executing the app or invoking MSBuild. It emits a JSON array of supported framework requirements or `null` when they cannot be inferred, including self-contained apps, missing sidecars, and explicit roll-forward settings.
 
