@@ -68,6 +68,8 @@ Successful operations write JSON to stdout except help. Errors use stderr and re
 
 Successful `compile` output includes `artifacts`, the ordered list of output paths, and `artifactDetails`, which gives each artifact's absolute `path`, size in `bytes`, and lowercase `sha256`. This includes `SHA256SUMS.txt` itself as well as the installer and any portable ZIP.
 
+For JSON parse and deserialization errors, the CLI sends `INVALID_PROJECT` to stderr with a `diagnostic` object. Its `path` is the JSON property path, and `line` and `byteColumn` are one-based UTF-8 positions. A coordinate may be `null` if the parser could not determine it. Use these fields to locate errors independently of the message text.
+
 `inspect --runtime-requirements` reads the Windows apphost architecture and the adjacent `.runtimeconfig.json` without executing the app or invoking MSBuild. It emits a JSON array of supported framework requirements or `null` when they cannot be inferred, including self-contained apps, missing sidecars, and explicit roll-forward settings.
 
 `plan --deployment` reports the files selected for a fresh install, the destination template, prerequisites, and operation access and failure behavior. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.

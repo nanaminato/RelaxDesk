@@ -136,7 +136,8 @@ try
 }
 catch (JsonException error)
 {
-    return Report(new("INVALID_PROJECT", $"{error.Path}, line {error.LineNumber + 1}: {error.Message}"), 3);
+    var location = new JsonDiagnostic(error.Path, error.LineNumber + 1, error.BytePositionInLine + 1);
+    return Report(new("INVALID_PROJECT", error.Message, Diagnostic: location), 3);
 }
 catch (InvalidDataException error)
 {
