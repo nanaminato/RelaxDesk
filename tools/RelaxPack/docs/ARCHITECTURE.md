@@ -15,6 +15,7 @@ Native AOT x64 is the default engine because a working native executable was sub
 | Upgrade or reinstall | Same | Verifies the existing receipt and files, probes whether Windows allows existing owned files to be opened for writing before replacement, keeps a sibling backup through the replacement, and restores on a failed replacement. On retry it restores a previous tree or completes verified backup cleanup. |
 | Repair | Same | The installed version's package restores missing files. Modified files require manual review. |
 | Uninstall | Same | Requires a matching ownership receipt and verified files. Locks, modifications and unexpected files stop removal. Use Setup.exe or, for user installs, the standalone engine with the product ID and absolute destination. A same-volume rename to a distinct removal directory commits uninstall. The engine can resume verified cleanup and restore a verified old tree when an upgrade stopped before replacing it. Conflicting transaction directories stop removal. |
+
 | Optional log | Write access to the specified external path | Creates a new log and records stage messages and errors. |
 | .NET prerequisites | Read access to standard system .NET directories | Rejects install or repair before changing the installation tree if a declared framework and architecture are missing. Uninstall skips the check. |
 | Per-user shortcuts | Write access to the user's Desktop and Programs folders | Checks collisions before commit, then reconciles owned shell links after the application tree rename. Interrupted upgrade and uninstall resume from their receipts. Reinstall or repair retries shortcut creation after an interrupted fresh install. |
@@ -25,6 +26,10 @@ Native AOT x64 is the default engine because a working native executable was sub
 | Machine-scope services | Administrator access to the local Service Control Manager | Reconciles owned manual-start LocalService registrations after file commit. Stops before replacement if a registered service is running or its managed settings diverge. Interrupted work retries from the package or retained receipt. |
 
 Cancel during staged extraction with Ctrl+C. Cancellation is checked before the commit. Recovery handles interrupted rename and ordinary partial backup cleanup. Process kill during staging can leave an orphan named `.relaxpack-stage-<id>`. Windows launch/file locks and custom install directory behavior must be tested on every supported OS. Reparse checks are path based and assume the parent has no hostile concurrent writers. Machine scope confines mutations to a dedicated Program Files container under a checked ACL and rejects pre-existing files or folders with untrusted owner or write permissions.
+
+### Installed uninstaller process
+
+On Windows build 26300, a local workspace test copied a Windows executable, launched it, and renamed the image while it was still running. Both ordinary file deletion and `SetFileInformationByHandle` with `FileDispositionInfoEx`, DELETE access, and POSIX delete flags returned access denied while the image was mapped. The result applies to the tested workspace and OS. A launcher placed inside the installation must exit before a worker outside the installation can remove and verify its image. The launcher and worker also need a way to report the actual uninstall exit status for silent deployment. See [Windows file disposition flags](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-_file_disposition_information_ex).
 
 ## Release gates still open
 
