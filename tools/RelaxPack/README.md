@@ -78,6 +78,16 @@ Omit `--timestamp` for offline signing. Verify the release signature with the Wi
 
 `Setup.exe` accepts `--silent`, `--gui`, `--directory PATH`, `--repair`, `--uninstall`, `--log NEW_FILE`, `--language TAG` and `--language-file FILE`. Opening Setup.exe without arguments and without redirected input shows native Windows confirmation and result dialogs. Use `--gui` with explicit options or `--silent` for automation. English, Simplified Chinese, Traditional Chinese and Japanese are available for top-level prompts and Studio forms. Detailed engine errors and Studio diagnostics currently use English. An external catalog is a JSON object mapping keys such as `confirmGui`, `complete` and `failed` to strings. Exit codes are 0 for success, 2 for usage, 4 for errors and 5 for cancellation.
 
+To ship a custom installer language, set `installerCatalogs` in project JSON. Studio preserves these catalogs when editing the project. For example, this entry adds a French completion message to Setup.exe.
+
+```json
+"installerCatalogs": [
+  { "language": "fr", "messages": { "complete": "Opération terminée." } }
+]
+```
+
+Setup selects the exact language tag, then its primary tag, then the matching built-in language tag or `en-US`. Missing messages use built-in strings. In user scope an explicit external catalog takes precedence over embedded messages. Project branding, component descriptions and licenses have their own translation fields.
+
 In graphical mode, setup advances the progress bar as it verifies files in staging. Cancel discards the staged files before the final commit. During repair or upgrade, the previous installation stays in place until commit begins.
 
 To require acceptance of a license, add translations in Studio's Licenses tab or use a `licenses` array with `language` and `text` entries in the project JSON. Include an `en-US` fallback. Setup uses the selected language or the fallback and displays the text before installing or repairing. For a deployment whose terms have already been accepted, supply `--silent --accept-license`. Uninstall never requires license acceptance.

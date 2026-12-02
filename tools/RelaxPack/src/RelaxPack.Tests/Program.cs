@@ -494,7 +494,10 @@ void ApplyShortcutTest(string setup, string action)
 }
 if (args.Length == 4)
 {
-    var signed = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "signed"),
+    var signed = PackageCompiler.Compile(project with
+    {
+        InstallerCatalogs = [new("fr", new() { ["complete"] = "Installation terminée." })]
+    }, projectPath, engine, Path.Combine(work, "signed"),
         new AuthenticodeOptions(args[2], args[3]));
     using (var executable = File.OpenRead(signed[0]))
     {
@@ -517,6 +520,20 @@ if (args.Length == 4)
     Run(signed[0], 0, "--uninstall");
     Console.WriteLine("PASS: Authenticode signed setup inspection and silent lifecycle.");
 }
+var customCatalogSetup = PackageCompiler.Compile(project with
+{
+    InstallerCatalogs = [new("fr", new() { ["complete"] = "Installation terminée." })]
+}, projectPath, engine, Path.Combine(work, "custom-catalog"));
+string frenchLog = Path.Combine(work, "catalog-fr.log");
+Run(customCatalogSetup[0], 0, "--language", "fr-CA", "--log", frenchLog);
+Require(File.ReadAllText(frenchLog).Contains("Installation terminée.", StringComparison.Ordinal),
+    "Package catalog did not fall back from fr-CA to fr");
+string catalogOverride = Path.Combine(work, "override.json");
+File.WriteAllText(catalogOverride, "{\"complete\":\"Uninstalled with the external catalog.\"}");
+string overrideLog = Path.Combine(work, "catalog-override.log");
+Run(customCatalogSetup[0], 0, "--uninstall", "--language", "fr-CA", "--language-file", catalogOverride, "--log", overrideLog);
+Require(File.ReadAllText(overrideLog).Contains("Uninstalled with the external catalog.", StringComparison.Ordinal),
+    "External catalog did not override the package catalog");
 Console.WriteLine($"PASS: packaging, reproducibility, silent lifecycle, recovery, data protection and tampering. Artifacts: {work}");
 return 0;
 

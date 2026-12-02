@@ -112,6 +112,7 @@ public static class Bundle
         RuntimeRequirement.Validate(manifest.RuntimeRequirements);
         LicenseText.Validate(manifest.Licenses);
         InstallerBranding.Validate(manifest.Branding);
+        InstallerCatalog.Validate(manifest.InstallerCatalogs);
         var components = Project.ValidateComponents(manifest.Components);
         Project.ValidateComponentTranslations(manifest.ComponentTranslations, components);
         InstallDirectory.ValidateScope(manifest.Scope, manifest.InstallDirectory, manifest.Product.Id,

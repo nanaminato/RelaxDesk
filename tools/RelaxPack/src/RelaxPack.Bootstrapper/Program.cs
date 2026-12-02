@@ -134,10 +134,12 @@ try
     bool machine = manifest.Scope == "machine";
     if (machine && (directory is not null || logPath is not null || languageFile is not null))
         throw new InvalidDataException("Machine packages use their fixed Program Files target and built-in language resources.");
-    catalog = new Catalog(language, languageFile);
+    string desiredLanguage = language ?? CultureInfo.CurrentUICulture.Name;
+    var builtIn = new Catalog(language);
+    var embedded = FindTranslation(manifest.InstallerCatalogs ?? [], item => item.Language, desiredLanguage, builtIn.DefaultLanguage);
+    catalog = new Catalog(language, languageFile, embedded?.Messages);
     if (preview && silent)
         return 0;
-    string desiredLanguage = language ?? CultureInfo.CurrentUICulture.Name;
     var branding = manifest.Branding is { } translations
         ? FindTranslation(translations, item => item.Language, desiredLanguage, catalog.DefaultLanguage)
         : null;
@@ -331,6 +333,7 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
 static T? FindTranslation<T>(T[] entries, Func<T, string> getLanguage, string preferred, string fallback) where T : class
 {
     return entries.FirstOrDefault(item => getLanguage(item).Equals(preferred, StringComparison.OrdinalIgnoreCase))
+        ?? entries.FirstOrDefault(item => getLanguage(item).Equals(preferred.Split('-')[0], StringComparison.OrdinalIgnoreCase))
         ?? entries.FirstOrDefault(item => getLanguage(item).Equals(fallback, StringComparison.OrdinalIgnoreCase))
         ?? entries.FirstOrDefault(item => getLanguage(item).Equals("en-US", StringComparison.OrdinalIgnoreCase));
 }

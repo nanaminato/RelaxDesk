@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ServiceRow> services = [];
     private readonly ObservableCollection<ComponentTranslationRow> componentTranslations = [];
     private readonly Dictionary<DataGridColumn, string> columnLabels = [];
+    private InstallerCatalog[]? installerCatalogs;
 
     public MainWindow()
     {
@@ -80,6 +81,7 @@ public partial class MainWindow : Window
 
     private void LoadForm(Project project)
     {
+        installerCatalogs = project.InstallerCatalogs;
         services.Clear();
         foreach (var entry in project.Services ?? [])
             services.Add(new ServiceRow { Name = entry.Name, DisplayName = entry.DisplayName, Executable = entry.Executable });
@@ -181,7 +183,7 @@ public partial class MainWindow : Window
             SetupScope.SelectedIndex == 1 ? "machine" : null,
             services.Count == 0 ? null : services.Select(row => new InstallService(row.Name.Trim(), row.DisplayName, row.Executable.Trim())).ToArray(),
             PayloadCompression.SelectedIndex > 0 ? (string)PayloadCompression.SelectedValue : null,
-            RegisterInstalledApp.IsChecked == true);
+            RegisterInstalledApp.IsChecked == true, installerCatalogs);
     }
 
     private RuntimeRequirement[]? ReadRuntimes()

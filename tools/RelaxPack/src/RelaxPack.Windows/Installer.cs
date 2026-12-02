@@ -386,6 +386,7 @@ public static class Installer
         if (receipt.Format != 1 || receipt.Product is null || !id.Equals(receipt.Product.Id, StringComparison.OrdinalIgnoreCase)
             || !Paths.IsVersion(receipt.Product.Version) || receipt.Files is not { Length: > 0 })
             throw new InvalidDataException("Installation receipt does not belong to this product.");
+        InstallerCatalog.Validate(receipt.InstallerCatalogs);
         InstallService.Validate(receipt.Services, id, receipt.Scope);
         foreach (var service in receipt.Services ?? [])
             if (!receipt.Files.Any(file => file?.Component is null && string.Equals(file?.Path, service.Executable, StringComparison.OrdinalIgnoreCase)))

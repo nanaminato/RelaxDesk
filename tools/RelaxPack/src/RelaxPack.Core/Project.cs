@@ -51,7 +51,8 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scope = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallService[]? Services = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Compression = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null)
 {
     public void Validate()
     {
@@ -78,6 +79,7 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
         RuntimeRequirement.Validate(RuntimeRequirements);
         LicenseText.Validate(Licenses);
         InstallerBranding.Validate(Branding);
+        InstallerCatalog.Validate(InstallerCatalogs);
         var components = ValidateComponents(Components);
         ValidateComponentTranslations(ComponentTranslations, components);
         if (Icon is not null && (Path.IsPathRooted(Icon)
@@ -138,7 +140,8 @@ public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallAction[]? Actions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scope = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallService[]? Services = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null);
 
 public sealed record InstallerBranding(string Language, string Title, string Description)
 {

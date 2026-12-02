@@ -50,9 +50,11 @@ public sealed class Catalog
     };
     private readonly int index;
     private readonly Dictionary<string, string>? external;
+    private readonly IReadOnlyDictionary<string, string>? embedded;
 
-    public Catalog(string? language = null, string? externalPath = null)
+    public Catalog(string? language = null, string? externalPath = null, IReadOnlyDictionary<string, string>? embedded = null)
     {
+        this.embedded = embedded;
         string name = language ?? CultureInfo.CurrentUICulture.Name;
         index = Array.FindIndex(Languages.ToArray(), item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (index == -1)
@@ -78,7 +80,9 @@ public sealed class Catalog
     public string DefaultLanguage => Languages[index];
 
     public string this[string key] => external is not null && external.TryGetValue(key, out string? value)
-        && !string.IsNullOrWhiteSpace(value) ? value : Messages[key][index];
+        && !string.IsNullOrWhiteSpace(value) ? value
+        : embedded is not null && embedded.TryGetValue(key, out string? translated) ? translated
+        : Messages[key][index];
 }
 
 [JsonSerializable(typeof(Dictionary<string, string>))]

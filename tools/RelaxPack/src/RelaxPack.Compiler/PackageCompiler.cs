@@ -156,7 +156,8 @@ public static class PackageCompiler
                     project.Licenses, project.Branding, project.Components, ComponentTranslations: project.ComponentTranslations,
                     InstallDirectory: project.InstallDirectory, Shortcuts: project.Shortcuts, Registry: project.Registry,
                     EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope,
-                    Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp);
+                    Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp,
+                    InstallerCatalogs: project.InstallerCatalogs);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }
@@ -192,6 +193,7 @@ public static class PackageCompiler
                     || signed.Manifest.InstallDirectory != manifest.InstallDirectory
                     || signed.Manifest.Scope != manifest.Scope
                     || signed.Manifest.RegisterInstalledApp != manifest.RegisterInstalledApp
+                    || !CatalogsMatch(signed.Manifest.InstallerCatalogs, manifest.InstallerCatalogs)
                     || !(signed.Manifest.Services ?? []).SequenceEqual(manifest.Services ?? [])
                     || !(signed.Manifest.Shortcuts ?? []).SequenceEqual(manifest.Shortcuts ?? [])
                     || !(signed.Manifest.Registry ?? []).SequenceEqual(manifest.Registry ?? [])
@@ -233,6 +235,10 @@ public static class PackageCompiler
                 Directory.Delete(staging, recursive: true);
         }
     }
+
+    private static bool CatalogsMatch(InstallerCatalog[]? left, InstallerCatalog[]? right) =>
+        (left?.Length ?? 0) == (right?.Length ?? 0) && (left ?? []).Zip(right ?? []).All(pair =>
+            pair.First.Language == pair.Second.Language && pair.First.Messages.SequenceEqual(pair.Second.Messages));
 
     private static bool ActionsMatch(InstallAction[]? left, InstallAction[]? right) =>
         (left ?? []).Length == (right ?? []).Length

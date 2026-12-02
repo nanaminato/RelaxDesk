@@ -136,6 +136,25 @@
       }
     },
     "icon": { "type": ["string", "null"], "pattern": "\\.[Ii][Cc][Oo]$" },
+    "installerCatalogs": {
+      "type": ["array", "null"],
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["language", "messages"],
+        "properties": {
+          "language": { "type": "string", "maxLength": 35, "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$" },
+          "messages": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 128,
+            "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}$" },
+            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "\\S" }
+          }
+        }
+      }
+    },
     "branding": {
       "type": ["array", "null"],
       "contains": { "properties": { "language": { "pattern": "^[eE][nN]-[uU][sS]$" } }, "required": ["language"] },
