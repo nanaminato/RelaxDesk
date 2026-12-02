@@ -6,27 +6,35 @@ namespace RelaxDesk.Windows;
 
 // Apartment-owned WASAPI shared streams. Create/use/dispose on one dedicated STA.
 // Host authorization and transport belong to the caller; construction opens a device.
-public sealed class WindowsAudio:IAudioEndpoint
+public sealed partial class WindowsAudio:IAudioEndpoint
 {
     readonly int owner=Environment.CurrentManagedThreadId;
-    readonly bool capture;
+    readonly bool capture, microphone;
+    readonly string? selectedDevice;
+    int SampleBytes => microphone ? 2 : AudioProtocol.FrameBytes;
     object? enumeratorObject,clientObject,service;
     IMMDevice? device;IAudioClient? client;uint capacity;bool started,disposed;
     long sequence;
     public string DeviceId{get;private set;}="";
-    public WindowsAudio(bool capture)
+    public WindowsAudio(bool capture) : this(capture, microphone: false, null) { }
+
+    WindowsAudio(bool capture, bool microphone, string? deviceId)
     {
         if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)throw new InvalidOperationException("Audio requires an owned STA thread");
         WindowsSessionAccess.EnsureAllowed();this.capture=capture;
+        this.microphone=microphone;selectedDevice=deviceId;
         try
         {
-            enumeratorObject=Activator.CreateInstance(Type.GetTypeFromCLSID(new("BCDE0395-E52F-467C-8E3D-C4579291692E"))!)!;
-            var enumerator=(IMMDeviceEnumerator)enumeratorObject;Check(enumerator.GetDefaultAudioEndpoint(0,0,out device));
+            enumeratorObject=CreateEnumerator();
+            var enumerator=(IMMDeviceEnumerator)enumeratorObject;
+            if (deviceId is null) Check(enumerator.GetDefaultAudioEndpoint(microphone ? 1 : 0, microphone ? 2 : 0, out device));
+            else Check(enumerator.GetDevice(deviceId, out device));
             Check(device.GetId(out string id));DeviceId=id;
             var iid=typeof(IAudioClient).GUID;Check(device.Activate(ref iid,23,0,out clientObject));client=(IAudioClient)clientObject;
-            var format=new WaveFormat{Tag=1,Channels=2,Rate=48000,AverageBytes=192000,Align=4,Bits=16};
+            var format=new WaveFormat{Tag=1,Channels=(ushort)(SampleBytes/2),Rate=48000,
+                AverageBytes=(uint)(48000*SampleBytes),Align=(ushort)SampleBytes,Bits=16};
             // Shared engine conversion, never exclusive mode or endpoint-volume mutation.
-            Check(client.Initialize(0,0x88000000u|(capture?0x00020000u:0),1_000_000,0,ref format,0));
+            Check(client.Initialize(0,0x88000000u|(capture&&!microphone?0x00020000u:0),1_000_000,0,ref format,0));
             Check(client.GetBufferSize(out capacity));if(capacity is 0 or >48000)throw new IOException("Unbounded audio endpoint buffer");
             iid=capture?typeof(IAudioCaptureClient).GUID:typeof(IAudioRenderClient).GUID;Check(client.GetService(ref iid,out service));
             Check(client.Start());started=true;
@@ -37,10 +45,24 @@ public sealed class WindowsAudio:IAudioEndpoint
     static void Check(int result){Marshal.ThrowExceptionForHR(result);}
     public bool IsDefaultDevice()
     {
-        Guard();var enumerator=(IMMDeviceEnumerator)enumeratorObject!;Check(enumerator.GetDefaultAudioEndpoint(0,0,out var current));
+        Guard();
+        if (selectedDevice is not null)
+        {
+            Check(device!.GetState(out uint state));
+            return state == 1;
+        }
+        var enumerator=(IMMDeviceEnumerator)enumeratorObject!;
+        Check(enumerator.GetDefaultAudioEndpoint(microphone ? 1 : 0, microphone ? 2 : 0, out var current));
         try{Check(current.GetId(out string id));return id==DeviceId;}finally{Marshal.ReleaseComObject(current);}
     }
     public AudioFrame? Read()
+    {
+        if (microphone) throw new InvalidOperationException("Use ReadMicrophone for mono capture");
+        var packet = ReadCapture();
+        return packet is { } value ? new(++sequence, value.Timestamp100ns, value.Discontinuity || sequence == 1, value.Bytes) : null;
+    }
+
+    (long Timestamp100ns, bool Discontinuity, byte[] Bytes)? ReadCapture()
     {
         try { Guard(); }
         catch (WindowsSessionUnavailableException error) when (error.Reason is "input-desktop-unavailable" or "input-desktop-unsupported")
@@ -51,11 +73,11 @@ public sealed class WindowsAudio:IAudioEndpoint
         try
         {
             if(frames is 0 or >AudioProtocol.MaximumFrames)throw new IOException("Audio capture packet exceeds 100ms limit");
-            byte[] bytes=new byte[checked((int)frames*AudioProtocol.FrameBytes)];
+            byte[] bytes=new byte[checked((int)frames*SampleBytes)];
             if((flags&2)==0){if(data==0)throw new IOException("Audio sample missing");Marshal.Copy(data,bytes,0,bytes.Length);}
             // WASAPI QPC position is already converted to 100ns, like media timestamps.
             long timestamp=(flags&4)==0&&clock<=long.MaxValue?(long)clock:checked((long)(Stopwatch.GetTimestamp()*(10_000_000d/Stopwatch.Frequency)));
-            return new(++sequence,timestamp,(flags&1)!=0||sequence==1,bytes);
+            return (timestamp, (flags & 1) != 0, bytes);
         }
         finally{Check(source.ReleaseBuffer(frames));}
     }
@@ -82,7 +104,7 @@ public sealed class WindowsAudio:IAudioEndpoint
     [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceEnumerator
     {
-        [PreserveSig]int EnumAudioEndpoints(int flow,uint mask,out nint collection);
+        [PreserveSig]int EnumAudioEndpoints(int flow,uint mask,out IMMDeviceCollection collection);
         [PreserveSig]int GetDefaultAudioEndpoint(int flow,int role,out IMMDevice endpoint);
         [PreserveSig]int GetDevice([MarshalAs(UnmanagedType.LPWStr)]string id,out IMMDevice endpoint);
         [PreserveSig]int RegisterEndpointNotificationCallback(nint callback);
@@ -92,7 +114,7 @@ public sealed class WindowsAudio:IAudioEndpoint
     interface IMMDevice
     {
         [PreserveSig]int Activate(ref Guid iid,uint context,nint parameters,[MarshalAs(UnmanagedType.IUnknown)]out object instance);
-        [PreserveSig]int OpenPropertyStore(uint access,out nint store);
+        [PreserveSig]int OpenPropertyStore(uint access,out IPropertyStore store);
         [PreserveSig]int GetId([MarshalAs(UnmanagedType.LPWStr)]out string id);
         [PreserveSig]int GetState(out uint state);
     }

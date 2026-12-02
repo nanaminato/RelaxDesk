@@ -53,6 +53,8 @@ if (args is ["--clipboard-pull", var pullFixtures])
     return;
 }
 if(args is["--file-clipboard-contracts",var fileClipboardFixtures]){try{await RelaxDesk.Windows.FileClipboardContracts.Run(fileClipboardFixtures);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
+if (args is ["--microphone-opus"]) { await MicrophoneSmoke.Run(); return; }
+if (args is ["--microphone-devices"]) { MicrophoneSmoke.ListDevices(); return; }
 if(args is ["--delayed-image-clipboard"] or ["--delayed-image-clipboard-if-empty"]){try{RelaxDesk.Windows.WindowsTextClipboard.VerifyDelayedImageClipboard(args[0].EndsWith("-if-empty", StringComparison.Ordinal));}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--clipboard-image-contracts"]){try{RelaxDesk.Windows.ClipboardImageContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--input-contracts"]){RelaxDesk.Windows.InputContracts.Run();return;}
