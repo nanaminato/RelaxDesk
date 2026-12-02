@@ -18,7 +18,8 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
         var selected = ComponentSelection.Resolve(project.Components, components);
         var deployed = files.Where(file => file.Component is null || selected.Contains(file.Component)).ToArray();
         var destinations = deployed.Select(file => file.Destination).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var shortcuts = (project.Shortcuts ?? []).Where(item => destinations.Contains(item.Target)).ToArray();
+        var shortcuts = (project.Shortcuts ?? []).Where(item => destinations.Contains(item.Target)
+            && (item.Component is null || selected.Contains(item.Component))).ToArray();
         bool machine = project.Scope == "machine";
         string directory = machine ? InstallDirectory.MachineDefault : project.InstallDirectory ?? InstallDirectory.Default;
         return new DeploymentPlan(1, project.Product, machine ? "machine" : "user", directory,

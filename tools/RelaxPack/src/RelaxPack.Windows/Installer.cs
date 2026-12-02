@@ -183,6 +183,7 @@ public static class Installer
         var deployed = manifest with
         {
             Files = manifest.Files.Where(file => file.Component is null || enabled.Contains(file.Component)).ToArray(),
+            Shortcuts = manifest.Shortcuts?.Where(item => item.Component is null || enabled.Contains(item.Component)).ToArray(),
             SelectedComponents = available.Length == 0 ? null : selected,
             OwnedRegistry = RegistryDeployment.Resolve(manifest.Registry, manifest.EnvironmentVariables, root)
         };

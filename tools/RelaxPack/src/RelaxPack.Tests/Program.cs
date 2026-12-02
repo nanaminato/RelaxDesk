@@ -415,6 +415,27 @@ ApplyShortcutTest(shortcutsV1[0], "install");
 Require(File.ReadAllBytes(desktopLink).SequenceEqual(previouslyGeneratedLink),
     "The shortcut collision fixture did not match the generated link");
 ApplyShortcutTest(shortcutsV1[0], "uninstall");
+var optionalShortcuts = shortcutPackage with
+{
+    Components = [new("desktop", "Desktop shortcut")],
+    Shortcuts = [shortcutPackage.Shortcuts![0] with { Component = "desktop" }, shortcutPackage.Shortcuts[1]]
+};
+Require(DeploymentPlan.Create(optionalShortcuts, projectPath).Shortcuts is [{ Location: "startMenu" }]
+    && DeploymentPlan.Create(optionalShortcuts, projectPath, ["desktop"]).Shortcuts.Length == 2,
+    "Shortcut plan ignored component selection");
+Expect<InvalidDataException>(() => PackageCompiler.Plan(optionalShortcuts with { Components = null }, projectPath));
+var optionalV1 = PackageCompiler.Compile(optionalShortcuts, projectPath, engine, Path.Combine(work, "optional-shortcut-v1"))[0];
+var optionalV2 = PackageCompiler.Compile(optionalShortcuts with { Product = project.Product with { Version = "2.0" } },
+    projectPath, engine, Path.Combine(work, "optional-shortcut-v2"))[0];
+ApplyShortcutTest(optionalV1, "install");
+Require(File.Exists(menuLink) && !File.Exists(desktopLink), "Default install created an unselected shortcut");
+ApplyShortcutTest(optionalV1, "install", ["desktop"]);
+ApplyShortcutTest(optionalV2, "install");
+File.Delete(desktopLink);
+ApplyShortcutTest(optionalV2, "repair");
+Require(File.Exists(desktopLink), "Upgrade or repair lost the selected desktop shortcut");
+ApplyShortcutTest(optionalV2, "uninstall");
+Require(!File.Exists(desktopLink) && !File.Exists(menuLink), "Optional shortcut uninstall left an owned link");
 
 const string registryKey = "Software/RelaxPack/Acceptance";
 var userRegistry = new AcceptanceRegistry();
@@ -546,11 +567,11 @@ void ApplyRegistryTest(string setup, string action)
     Installer.Apply(root, archive, Bundle.ReadManifest(archive), action, _ => { }, userRegistry: userRegistry);
 }
 
-void ApplyShortcutTest(string setup, string action)
+void ApplyShortcutTest(string setup, string action, string[]? components = null)
 {
     using var input = File.OpenRead(setup);
     using var archive = Bundle.Open(input);
-    Installer.Apply(root, archive, Bundle.ReadManifest(archive), action, _ => { }, shortcutFolders: folders);
+    Installer.Apply(root, archive, Bundle.ReadManifest(archive), action, _ => { }, requestedComponents: components, shortcutFolders: folders);
 }
 if (args.Length == 4)
 {

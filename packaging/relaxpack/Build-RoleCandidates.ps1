@@ -8,10 +8,12 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
     [switch] $RegisterInstalledApp,
     [switch] $CreateShortcuts,
+    [switch] $OptionalDesktopShortcut,
     [switch] $RegisterViewerRunAlias
 )
 
 $ErrorActionPreference = 'Stop'
+if ($OptionalDesktopShortcut -and !$CreateShortcuts) { throw '-OptionalDesktopShortcut requires -CreateShortcuts.' }
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if (!$SourceRevision) {
     $SourceRevision = (& git -C $repository rev-parse HEAD).Trim()
@@ -103,9 +105,18 @@ $results = foreach ($inputRole in $verified) {
         $project.installedAppIcon = $entry
     }
     if ($CreateShortcuts) {
+        if ($OptionalDesktopShortcut) {
+            $project.components = @(@{ id = 'desktop-shortcut'; name = 'Desktop shortcut' })
+            $project.componentTranslations = @(
+                @{ component = 'desktop-shortcut'; language = 'zh-CN'; name = '桌面快捷方式'; description = '在桌面上创建快捷方式。' }
+                @{ component = 'desktop-shortcut'; language = 'zh-TW'; name = '桌面捷徑'; description = '在桌面上建立捷徑。' }
+                @{ component = 'desktop-shortcut'; language = 'ja-JP'; name = 'デスクトップ ショートカット'; description = 'デスクトップにショートカットを作成します。' }
+            )
+        }
         $project.shortcuts = @(foreach ($location in 'startMenu', 'desktop') {
             $shortcut = @{ name = "RelaxDesk $role (RelaxPack candidate)"; location = $location; target = $entry }
             if ($location -eq 'startMenu') { $shortcut.group = 'RelaxDesk' }
+            if ($location -eq 'desktop' -and $OptionalDesktopShortcut) { $shortcut.component = 'desktop-shortcut' }
             $shortcut
         })
     }
@@ -144,6 +155,7 @@ $results = foreach ($inputRole in $verified) {
         sourceArchiveSha256 = $inputRole.ArchiveSha256
         sourceRevision = $metadata.revision
         installedAppIcon = $project.installedAppIcon
+        optionalDesktopShortcut = $OptionalDesktopShortcut.IsPresent
         sourceVersion = $metadata.version
         registerInstalledApp = $RegisterInstalledApp.IsPresent
         createShortcuts = $CreateShortcuts.IsPresent

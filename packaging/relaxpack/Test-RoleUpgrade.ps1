@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string] $OutputDirectory,
     [switch] $VerifyInstalledApps,
     [switch] $VerifyShortcuts,
+    [Parameter(ParameterSetName = 'Fresh')][switch] $SelectDesktopShortcut,
     [Parameter(ParameterSetName = 'Upgrade')][switch] $VerifyPreviousFlatShortcuts,
     [switch] $VerifyViewerRunAlias
 )
@@ -34,7 +35,8 @@ function Get-Candidate([string] $directory, [string] $role) {
         [IO.Path]::GetExtension($file) -ine '.exe' -or (Get-FileHash -LiteralPath $file).Hash -ine $entry[0].sha256) {
         throw "Invalid installer path or checksum for $role in $directory."
     }
-    return @{ File = $file; Revision = $entry[0].sourceRevision; Version = $entry[0].sourceVersion; Icon = $entry[0].installedAppIcon }
+    return @{ File = $file; Revision = $entry[0].sourceRevision; Version = $entry[0].sourceVersion; Icon = $entry[0].installedAppIcon;
+        OptionalDesktop = $entry[0].optionalDesktopShortcut -eq $true }
 }
 
 function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string[]] $extra = @()) {
@@ -121,7 +123,7 @@ if ($VerifyInstalledApps) {
         }
     }
 }
-if ($VerifyPreviousFlatShortcuts) { $VerifyShortcuts = $true }
+if ($VerifyPreviousFlatShortcuts -or $SelectDesktopShortcut) { $VerifyShortcuts = $true }
 if ($VerifyShortcuts) {
     foreach ($role in 'host', 'viewer') {
         $paths = @(Get-RoleShortcutPaths $role) + @(Get-RoleShortcutPaths $role -Flat)[0]
@@ -155,7 +157,9 @@ $results = foreach ($role in 'host', 'viewer') {
     [IO.File]::WriteAllText($sentinel, 'Preserve through every operation.')
     $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
     $initial = $before ?? $after
-    $install = Invoke-Setup $initial.File $target 0
+    if ($SelectDesktopShortcut -and !$after.OptionalDesktop) { throw "No optional desktop shortcut for $role." }
+    $selection = @(if ($SelectDesktopShortcut) { '--components'; 'desktop-shortcut' })
+    $install = Invoke-Setup $initial.File $target 0 $selection
     Assert-InstalledRevision $target $initial
     $flatLink = if ($VerifyShortcuts) { @(Get-RoleShortcutPaths $role -Flat)[0] }
     if ($VerifyPreviousFlatShortcuts -and !(Test-Path -LiteralPath $flatLink -PathType Leaf)) {
@@ -188,6 +192,10 @@ $results = foreach ($role in 'host', 'viewer') {
         $entry = if ($role -eq 'host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
         $expectedTarget = [IO.Path]::GetFullPath((Join-Path $target $entry))
         $verifiedLinks = @(Get-RoleShortcutPaths $role)
+        if ($after.OptionalDesktop -and !$SelectDesktopShortcut) {
+            if (Test-Path -LiteralPath $verifiedLinks[1]) { throw "Unselected desktop shortcut was created: $($verifiedLinks[1])" }
+            $verifiedLinks = @($verifiedLinks[0])
+        }
         foreach ($link in $verifiedLinks) {
             if (!(Test-Path -LiteralPath $link -PathType Leaf) -or $shell.CreateShortcut($link).TargetPath -ine $expectedTarget) {
                 throw "Missing or incorrect shortcut: $link"

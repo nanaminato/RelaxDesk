@@ -70,6 +70,8 @@ Successful operations write JSON to stdout except help. Errors use stderr and re
 
 The `installedApp` field in a deployment plan reports the registry hive, uninstall key, and optional icon destination when the project enables Installed Apps registration. It is `null` when registration is disabled in the project.
 
+A shortcut can reference a declared component through its `component` field. A desktop shortcut can therefore be optional even when its executable is required. The deployment plan and Setup both honor component selection. Silent callers can select components with `--components`, and Setup records the selection for repair and subsequent upgrades.
+
 ## Sign a package
 
 Compile with an unsigned bootstrapper and optionally pass signing options on the command line. Studio exposes the same options on its Build tab. Use the Windows SDK SignTool and a code-signing certificate with an accessible private key in the current user's Personal store. The thumbprint identifies the certificate. SignTool uses SHA-256 for the file digest and optional RFC 3161 timestamp digest.

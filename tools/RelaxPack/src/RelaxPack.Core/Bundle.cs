@@ -118,7 +118,7 @@ public static class Bundle
         InstallDirectory.ValidateScope(manifest.Scope, manifest.InstallDirectory, manifest.Product.Id,
             manifest.Shortcuts is { Length: > 0 } || manifest.Registry is { Length: > 0 }
             || manifest.EnvironmentVariables is { Length: > 0 } || manifest.Actions is { Length: > 0 });
-        Shortcut.Validate(manifest.Shortcuts);
+        Shortcut.Validate(manifest.Shortcuts, components);
         Project.ValidateInstalledAppIcon(manifest.InstalledAppIcon, manifest.RegisterInstalledApp);
         RegistryString.Validate(manifest.Registry);
         UserEnvironmentVariable.Validate(manifest.EnvironmentVariables);

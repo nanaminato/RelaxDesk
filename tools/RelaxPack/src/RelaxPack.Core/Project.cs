@@ -10,9 +10,10 @@ public sealed record Source(string Directory, string Destination = "", string[]?
 public sealed record InstallComponent(string Id, string Name, bool Default = false);
 public sealed record ComponentText(string Component, string Language, string Name, string Description);
 public sealed record Shortcut(string Name, string Location, string Target,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Group = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Group = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null)
 {
-    public static void Validate(Shortcut[]? shortcuts)
+    public static void Validate(Shortcut[]? shortcuts, IReadOnlySet<string>? components = null)
     {
         var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (shortcuts is { Length: > 32 })
@@ -23,6 +24,8 @@ public sealed record Shortcut(string Name, string Location, string Target,
                 || !destinations.Add($"{shortcut.Location}/{shortcut.Group}/{shortcut.Name}"))
                 throw new InvalidDataException("$.shortcuts has an invalid or duplicate destination.");
             Paths.ValidatePayloadPath(shortcut.Target);
+            if (shortcut.Component is not null && (components is null || !components.Contains(shortcut.Component)))
+                throw new InvalidDataException("$.shortcuts component must reference a declared component ID.");
             if (!Path.GetExtension(shortcut.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Shortcuts must point to a packaged .exe.");
         }
@@ -79,7 +82,6 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
         RelaxPack.Core.InstallDirectory.ValidateScope(Scope, InstallDirectory, Product.Id,
             Shortcuts is { Length: > 0 } || Registry is { Length: > 0 }
             || EnvironmentVariables is { Length: > 0 } || Actions is { Length: > 0 });
-        Shortcut.Validate(Shortcuts);
         ValidateInstalledAppIcon(InstalledAppIcon, RegisterInstalledApp);
         RegistryString.Validate(Registry);
         UserEnvironmentVariable.Validate(EnvironmentVariables);
@@ -92,6 +94,7 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
         InstallerBranding.Validate(Branding);
         InstallerCatalog.Validate(InstallerCatalogs);
         var components = ValidateComponents(Components);
+        Shortcut.Validate(Shortcuts, components);
         ValidateComponentTranslations(ComponentTranslations, components);
         if (Icon is not null && (Path.IsPathRooted(Icon)
             || !Path.GetExtension(Icon).Equals(".ico", StringComparison.OrdinalIgnoreCase)))

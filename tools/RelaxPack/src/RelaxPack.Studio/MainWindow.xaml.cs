@@ -104,7 +104,8 @@ public partial class MainWindow : Window
             registry.Add(new RegistryRow { Key = entry.Key, Name = entry.Name, Value = entry.Value });
         shortcuts.Clear();
         foreach (var entry in project.Shortcuts ?? [])
-            shortcuts.Add(new ShortcutRow { Name = entry.Name, Location = entry.Location, Target = entry.Target, Group = entry.Group ?? "" });
+            shortcuts.Add(new ShortcutRow { Name = entry.Name, Location = entry.Location, Target = entry.Target,
+                Group = entry.Group ?? "", Component = entry.Component ?? "" });
         InstallDirectoryTemplate.Text = project.InstallDirectory ?? "";
         SetupScope.SelectedIndex = project.Scope == "machine" ? 1 : 0;
         componentTranslations.Clear();
@@ -183,7 +184,8 @@ public partial class MainWindow : Window
                 new ComponentText(row.Component.Trim(), row.Language.Trim(), row.Name, row.Description)).ToArray(),
             string.IsNullOrWhiteSpace(InstallDirectoryTemplate.Text) ? null : InstallDirectoryTemplate.Text.Trim(),
             shortcuts.Count == 0 ? null : shortcuts.Select(row => new Shortcut(row.Name.Trim(), row.Location.Trim(), row.Target.Trim(),
-                string.IsNullOrWhiteSpace(row.Group) ? null : row.Group.Trim())).ToArray(),
+                string.IsNullOrWhiteSpace(row.Group) ? null : row.Group.Trim(),
+                string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
             registry.Count == 0 ? null : registry.Select(row => new RegistryString(row.Key.Trim(), row.Name, row.Value)).ToArray(),
             environment.Count == 0 ? null : environment.Select(row => new UserEnvironmentVariable(row.Name.Trim(), row.Value)).ToArray(),
             actions.Count == 0 ? null : actions.Select(row => new InstallAction(row.Phase.Trim(), row.Executable.Trim(),
@@ -243,7 +245,7 @@ public partial class MainWindow : Window
             LicenseText.Validate(project.Licenses);
             InstallerBranding.Validate(project.Branding);
             InstallerCatalog.Validate(project.InstallerCatalogs);
-            Shortcut.Validate(project.Shortcuts);
+            Shortcut.Validate(project.Shortcuts, project.Components?.Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
             RegistryString.Validate(project.Registry);
             UserEnvironmentVariable.Validate(project.EnvironmentVariables);
             InstallAction.Validate(project.Actions);
@@ -569,6 +571,7 @@ public partial class MainWindow : Window
 
     public sealed class ShortcutRow
     {
+        public string Component { get; set; } = "";
         public string Group { get; set; } = "";
         public string Name { get; set; } = "";
         public string Location { get; set; } = "startMenu";
