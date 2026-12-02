@@ -28,6 +28,12 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 当前环境未找到通过现有流程验签的 Inno Setup 7.1.1，也没有同载荷的 Inno 构建与测量记录。完整比较需要用同一提交的完整角色载荷、同硬件、同输出策略，分别测两次工具的构建耗时、EXE 大小、启动耗时及安装时峰值内存。应按 Windows 10/11 Home 专用账号分别跑首次安装、升级、静默卸载、快捷方式、rdesk、应用运行、已安装应用登记，以及与既有 Inno 版本的迁移。当前候选使用隔离目录，不适合覆盖既有正式安装。
 
+两套安装器出包后，用下面的命令生成逐角色的体积对照 JSON。脚本会核对源提交、角色 ZIP 的 SHA-256、版本、签名策略和实际 EXE 的哈希与字节数。Inno 清单没有编译计时字段，输出仅记录 RelaxPack 的编译耗时。
+
+```powershell
+.\packaging\relaxpack\Compare-RoleInstallers.ps1 -RelaxPackManifest build/relaxpack-role-candidates/candidates.json -InnoManifest build/inno-installers/installers.json
+```
+
 
 
 ## 复现 Viewer 实验
