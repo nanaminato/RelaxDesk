@@ -72,6 +72,12 @@ public partial class MainWindow : Window
             column.Header = Resources[key];
     }
 
+    private string Text(string key, params object[] values)
+    {
+        string message = (string)Resources[key];
+        return values.Length == 0 ? message : string.Format(message, values);
+    }
+
     private void LoadForm(Project project)
     {
         services.Clear();
@@ -186,7 +192,7 @@ public partial class MainWindow : Window
         return lines.Select(line => line.Split(',', StringSplitOptions.TrimEntries) switch
         {
             [var framework, var version, var architecture] => new RuntimeRequirement(framework, version, architecture),
-            _ => throw new InvalidDataException("Each runtime requirement needs a framework, version and architecture.")
+            _ => throw new InvalidDataException(Text("StudioRuntimeInvalid"))
         }).ToArray();
     }
 
@@ -201,13 +207,13 @@ public partial class MainWindow : Window
         if (!readingJson)
             return ReadForm();
         var project = JsonSerializer.Deserialize(RawJson.Text, PackJson.Default.Project)
-            ?? throw new InvalidDataException("The JSON must contain a project.");
+            ?? throw new InvalidDataException(Text("StudioJsonProject"));
         if (allowIncomplete)
         {
             if (project.SchemaVersion != 1 || project.Product is null || project.Sources is null
                 || project.Sources.Any(source => source is null) || project.Components?.Any(component => component is null) == true
                 || project.ComponentTranslations?.Any(entry => entry is null) == true)
-                throw new InvalidDataException("The form requires schema version 1, a product and a source list.");
+                throw new InvalidDataException(Text("StudioFormInvalid"));
             RuntimeRequirement.Validate(project.RuntimeRequirements);
             LicenseText.Validate(project.Licenses);
             InstallerBranding.Validate(project.Branding);
@@ -265,7 +271,7 @@ public partial class MainWindow : Window
             Reset();
     }
 
-    private bool ConfirmReplace() => MessageBox.Show(this, "Replace the current editor contents?",
+    private bool ConfirmReplace() => MessageBox.Show(this, Text("StudioReplace"),
         "RelaxPack Studio", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
 
     private void OpenProject(object sender, RoutedEventArgs args) => Attempt(() =>
@@ -308,7 +314,7 @@ public partial class MainWindow : Window
         try { recent?.Record(path); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            Log.Text += $"{Environment.NewLine}Could not save the recent-project list: {error.Message}";
+            Log.Text += Environment.NewLine + Text("StudioRecentFailure", error.Message);
         }
     }
 
@@ -332,7 +338,7 @@ public partial class MainWindow : Window
         File.WriteAllText(file.FileName, Serialize(project));
         SetProjectPath(file.FileName);
         LoadForm(project);
-        Log.Text = $"Saved {file.FileName}";
+        Log.Text = Text("StudioSaved", file.FileName);
         Remember(file.FileName);
     });
 
@@ -350,13 +356,13 @@ public partial class MainWindow : Window
 
     private void ImportFolder(object sender, RoutedEventArgs args) => Attempt(() =>
     {
-        string? folder = PickFolder("Select a published directory");
+        string? folder = PickFolder(Text("StudioPickPublished"));
         if (folder is null || !ConfirmReplace())
             return;
         string name = Path.GetFileName(folder);
         string id = Paths.IsProductId(name) ? name : "Example.Product";
         projectPath = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
-        ProjectLocation.Text = "Unsaved project";
+        ProjectLocation.SetResourceReference(TextBlock.TextProperty, "StudioUnsaved");
         LoadForm(new Project(1, new(id, name, "1.0", "My Company"), [new Source(name)]));
     });
 
@@ -364,10 +370,10 @@ public partial class MainWindow : Window
     {
         var file = new OpenFileDialog { Filter = "C# project|*.csproj" };
         if (file.ShowDialog(this) != true || !ConfirmReplace()
-            || MessageBox.Show(this, "Inspect this trusted project with MSBuild?", "RelaxPack Studio",
+            || MessageBox.Show(this, Text("StudioTrustMsBuild"), "RelaxPack Studio",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
-        string? folder = PickFolder("Select the matching dotnet publish output");
+        string? folder = PickFolder(Text("StudioPickPublishOutput"));
         if (folder is null)
             return;
         try
@@ -376,21 +382,21 @@ public partial class MainWindow : Window
             string path = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
             var project = DotNetProject.FromPublish(info, path, folder);
             projectPath = path;
-            ProjectLocation.Text = "Unsaved project";
+            ProjectLocation.SetResourceReference(TextBlock.TextProperty, "StudioUnsaved");
             LoadForm(project);
-            Log.Text = $"Imported {info.AssemblyName} ({info.TargetFramework})";
+            Log.Text = Text("StudioImported", info.AssemblyName, info.TargetFramework);
         }
         catch (Exception error) { Log.Text = error.Message; }
     }
 
     private void AddSource(object sender, RoutedEventArgs args) => Attempt(() =>
     {
-        string? folder = PickFolder("Select a source directory");
+        string? folder = PickFolder(Text("StudioPickSource"));
         if (folder is not null)
         {
             string relative = Path.GetRelativePath(Path.GetDirectoryName(projectPath)!, folder);
             if (Path.IsPathRooted(relative))
-                throw new IOException("Choose a source on the project drive.");
+                throw new IOException(Text("StudioSourceDrive"));
             sources.Add(new SourceRow { Directory = relative });
         }
     });
@@ -411,7 +417,7 @@ public partial class MainWindow : Window
     private void PreviewPlan(object sender, RoutedEventArgs args) => Attempt(() =>
     {
         var plan = DeploymentPlan.Create(ReadCurrent(), projectPath);
-        Log.Text = $"Fresh install: {plan.DirectoryTemplate}{Environment.NewLine}{plan.Files.Length} files{Environment.NewLine}"
+        Log.Text = Text("StudioPlanSummary", plan.DirectoryTemplate, plan.Files.Length) + Environment.NewLine
             + string.Join(Environment.NewLine, plan.Files.Take(100).Select(file => $"{file.Destination}  ←  {file.Source}"));
     });
 
@@ -424,7 +430,7 @@ public partial class MainWindow : Window
         {
             var project = ReadCurrent();
             if (string.IsNullOrWhiteSpace(Engine.Text) || string.IsNullOrWhiteSpace(Output.Text))
-                throw new InvalidDataException("Select an engine and enter a new output directory.");
+                throw new InvalidDataException(Text("StudioNeedEngine"));
             string path = projectPath;
             string engine = Engine.Text;
             string output = Output.Text;
@@ -433,10 +439,10 @@ public partial class MainWindow : Window
             string timestamp = Timestamp.Text.Trim();
             if ((signTool.Length == 0 && (certificate.Length != 0 || timestamp.Length != 0))
                 || (signTool.Length != 0 && certificate.Length == 0))
-                throw new InvalidDataException("Signing requires both a trusted SignTool path and a certificate thumbprint.");
+                throw new InvalidDataException(Text("StudioNeedSigning"));
             var signing = signTool.Length == 0 ? null
                 : new AuthenticodeOptions(signTool, certificate, timestamp.Length == 0 ? null : timestamp);
-            Log.Text = "Building…";
+            Log.Text = Text("StudioBuilding");
             var files = await Task.Run(() => PackageCompiler.Compile(project, path, engine, output, signing));
             previewSetupPath = files.Single(file => file.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase));
             PreviewButton.IsEnabled = true;
@@ -448,18 +454,20 @@ public partial class MainWindow : Window
 
     private void PreviewSetup(object sender, RoutedEventArgs args) => Attempt(() =>
     {
-        string setup = previewSetupPath ?? throw new InvalidOperationException("Build a package before previewing it.");
+        string setup = previewSetupPath ?? throw new InvalidOperationException(Text("StudioNeedBuild"));
         if (!File.Exists(setup))
-            throw new FileNotFoundException("The built setup was moved or deleted.", setup);
+            throw new FileNotFoundException(Text("StudioSetupMoved"), setup);
         var start = new ProcessStartInfo(setup) { UseShellExecute = false };
         start.ArgumentList.Add("--preview");
+        start.ArgumentList.Add("--language");
+        start.ArgumentList.Add(Catalog.Languages[InterfaceLanguage.SelectedIndex]);
         using var process = Process.Start(start);
     });
 
     private void OpenOutput(object sender, RoutedEventArgs args) => Attempt(() =>
     {
         if (!Directory.Exists(Output.Text))
-            throw new IOException("Build the package or enter an existing output directory.");
+            throw new IOException(Text("StudioNeedOutput"));
         Process.Start(new ProcessStartInfo(Path.GetFullPath(Output.Text)) { UseShellExecute = true });
     });
 
