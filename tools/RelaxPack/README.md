@@ -66,6 +66,8 @@ Successful operations write JSON to stdout except help. Errors use stderr and re
 
 `inspect --package` reads a Setup.exe without executing it. It verifies the embedded archive and each file digest and reports the manifest, executable SHA-256 and whether a PE certificate table is present. Use SignTool to verify publisher trust.
 
+Successful `compile` output includes `artifacts`, the ordered list of output paths, and `artifactDetails`, which gives each artifact's absolute `path`, size in `bytes`, and lowercase `sha256`. This includes `SHA256SUMS.txt` itself as well as the installer and any portable ZIP.
+
 `inspect --runtime-requirements` reads the Windows apphost architecture and the adjacent `.runtimeconfig.json` without executing the app or invoking MSBuild. It emits a JSON array of supported framework requirements or `null` when they cannot be inferred, including self-contained apps, missing sidecars, and explicit roll-forward settings.
 
 `plan --deployment` reports the files selected for a fresh install, the destination template, prerequisites, and operation access and failure behavior. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.

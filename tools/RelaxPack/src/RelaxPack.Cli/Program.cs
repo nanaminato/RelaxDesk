@@ -127,7 +127,8 @@ try
             && args[4] == "--sign-tool" && args[6] == "--certificate" && (args.Length == 8 || args[8] == "--timestamp")):
         {
             var signing = args.Length == 4 ? null : new AuthenticodeOptions(args[5], args[7], args.Length == 10 ? args[9] : null);
-            return Report(new("OK", catalog["built"], PackageCompiler.Compile(PackageCompiler.Load(args[1]), args[1], args[2], args[3], signing)));
+            var artifacts = PackageCompiler.CompileWithArtifacts(PackageCompiler.Load(args[1]), args[1], args[2], args[3], signing);
+            return Report(new("OK", catalog["built"], artifacts.Select(artifact => artifact.Path).ToArray(), artifacts));
         }
         default:
             return Report(new("USAGE", catalog["cliUsage"]), 2);

@@ -125,6 +125,10 @@ public static class PackageCompiler
     }
 
     public static string[] Compile(Project project, string projectPath, string enginePath, string outputPath,
+        AuthenticodeOptions? signing = null) => CompileWithArtifacts(project, projectPath, enginePath, outputPath, signing)
+        .Select(artifact => artifact.Path).ToArray();
+
+    public static BuildArtifact[] CompileWithArtifacts(Project project, string projectPath, string enginePath, string outputPath,
         AuthenticodeOptions? signing = null)
     {
         var plan = Plan(project, projectPath);
@@ -227,16 +231,18 @@ public static class PackageCompiler
             }
             File.Delete(payload);
             string checksums = "SHA256SUMS.txt";
-            File.WriteAllLines(Path.Combine(staging, checksums), artifacts.Select(name =>
+            BuildArtifact Describe(string name)
             {
-                if (name == installer && signedChecksum is not null)
-                    return $"{signedChecksum} *{name}";
                 using var stream = File.OpenRead(Path.Combine(staging, name));
-                return $"{Convert.ToHexStringLower(SHA256.HashData(stream))} *{name}";
-            }));
-            artifacts.Add(checksums);
+                if (name == installer && signedChecksum is not null)
+                    return new(Path.Combine(outputPath, name), stream.Length, signedChecksum);
+                return new(Path.Combine(outputPath, name), stream.Length, Convert.ToHexStringLower(SHA256.HashData(stream)));
+            }
+            var details = artifacts.Select(Describe).ToArray();
+            File.WriteAllLines(Path.Combine(staging, checksums), details.Select(item => $"{item.Sha256} *{Path.GetFileName(item.Path)}"));
+            var checksumArtifact = Describe(checksums);
             Directory.Move(staging, outputPath);
-            return artifacts.Select(name => Path.Combine(outputPath, name)).ToArray();
+            return [.. details, checksumArtifact];
         }
         finally
         {

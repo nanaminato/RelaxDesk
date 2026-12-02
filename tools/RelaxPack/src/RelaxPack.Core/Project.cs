@@ -229,7 +229,10 @@ public sealed record RuntimeRequirement(string Framework, string MinimumVersion,
 [JsonSerializable(typeof(CommandResult))]
 public partial class PackJson : JsonSerializerContext;
 
-public sealed record CommandResult(string Code, string Message, string[]? Artifacts = null);
+public sealed record BuildArtifact(string Path, long Bytes, string Sha256);
+
+public sealed record CommandResult(string Code, string Message, string[]? Artifacts = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BuildArtifact[]? ArtifactDetails = null);
 
 public static partial class Paths
 {
