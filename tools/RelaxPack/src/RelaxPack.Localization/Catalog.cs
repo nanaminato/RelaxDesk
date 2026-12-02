@@ -10,6 +10,12 @@ public sealed class Catalog
 
     private static readonly Dictionary<string, string[]> Messages = new(StringComparer.Ordinal)
     {
+        ["cliHelp"] = ["RelaxPack commands", "RelaxPack 命令", "RelaxPack 命令", "RelaxPack コマンド"],
+        ["cliUsage"] = ["Invalid command or argument count. Run relaxpack help.", "命令或参数数量无效。请运行 relaxpack help。", "命令或引數數量無效。請執行 relaxpack help。", "コマンドまたは引数の数が無効です。relaxpack help を実行してください。"],
+        ["cliLanguageOption"] = ["Specify each language option once, with a value before the command.", "请在命令前为每个语言选项指定一个值，且不要重复。", "請在命令前為每個語言選項指定一個值，且請勿重複。", "言語オプションはコマンドの前に値を付けて一度ずつ指定してください。"],
+        ["cliLanguageFile"] = ["Could not load the language file.", "无法加载语言文件。", "無法載入語言檔案。", "言語ファイルを読み込めませんでした。"],
+        ["cliOneProject"] = ["Choose one project for init-dotnet.", "请为 init-dotnet 选择一个项目。", "請為 init-dotnet 選擇一個專案。", "init-dotnet ではプロジェクトを一つ選択してください。"],
+        ["cliPublishOption"] = ["Unknown publish option.", "未知的发布选项。", "未知的發佈選項。", "不明な発行オプションです。"],
         ["install"] = ["Install", "安装", "安裝", "インストール"],
         ["repair"] = ["Repair", "修复", "修復", "修復"],
         ["uninstall"] = ["Uninstall", "卸载", "解除安裝", "アンインストール"],
@@ -50,10 +56,10 @@ public sealed class Catalog
         index = Array.FindIndex(Languages.ToArray(), item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (index == -1)
         {
-            string[] parts = name.Split('-');
-            index = parts[0].ToLowerInvariant() switch
+            string[] parts = name.ToLowerInvariant().Split('-');
+            index = parts[0] switch
             {
-                "zh" when parts.Any(part => part is "Hant" or "HK" or "MO" or "TW") => 2,
+                "zh" when parts.Any(part => part is "hant" or "hk" or "mo" or "tw") => 2,
                 "zh" => 1,
                 "ja" => 3,
                 _ => 0

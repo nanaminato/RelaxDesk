@@ -4,14 +4,44 @@ using RelaxPack.Core;
 using RelaxPack.DotNet;
 using RelaxPack.Localization;
 
+var catalog = new Catalog(Environment.GetEnvironmentVariable("RELAXPACK_LANGUAGE"));
 try
 {
-    var catalog = new Catalog(Environment.GetEnvironmentVariable("RELAXPACK_LANGUAGE"));
+    string? language = null;
+    string? catalogPath = null;
+    int index = 0;
+    while (index < args.Length && args[index] is "--language" or "--language-file")
+    {
+        string option = args[index++];
+        if (index == args.Length || args[index].StartsWith("--", StringComparison.Ordinal)
+            || (option == "--language" ? language is not null : catalogPath is not null))
+            return Report(new("USAGE", catalog["cliLanguageOption"]), 2);
+        if (option == "--language")
+            language = args[index++];
+        else
+            catalogPath = args[index++];
+    }
+    if (index != 0)
+    {
+        args = args[index..];
+        catalog = new Catalog(language ?? Environment.GetEnvironmentVariable("RELAXPACK_LANGUAGE"));
+        if (catalogPath is not null)
+        {
+            try { catalog = new Catalog(catalog.DefaultLanguage, catalogPath); }
+            catch (Exception error) when (error is JsonException or IOException or InvalidDataException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException)
+            {
+                return Report(new("INVALID_LANGUAGE_FILE", $"{catalog["cliLanguageFile"]} {error.Message}"), 4);
+            }
+        }
+    }
     string command = args.FirstOrDefault() ?? "help";
     switch (command)
     {
         case "help" when args.Length <= 1:
-            Console.WriteLine("RelaxPack: init PROJECT DIRECTORY ID NAME VERSION PUBLISHER | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --trusted PATH | init-dotnet --trusted PROJECT CSPROJ PUBLISHED | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
+            Console.WriteLine(catalog["cliHelp"]);
+            Console.WriteLine("relaxpack [--language TAG] [--language-file PATH] COMMAND");
+            Console.WriteLine("init PROJECT DIRECTORY ID NAME VERSION PUBLISHER | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --package SETUP | inspect --trusted PATH | init-dotnet --trusted PROJECT CSPROJ PUBLISHED | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
             return 0;
         case "version" when args.Length == 1:
             return Report(new("OK", "0.1.0"));
@@ -41,7 +71,7 @@ try
             string path = Path.GetFullPath(args[2]);
             var projects = await DotNetProject.InspectAsync(args[3]);
             if (projects.Length != 1)
-                return Report(new("USAGE", "Choose one project for init-dotnet."), 2);
+                return Report(new("USAGE", catalog["cliOneProject"]), 2);
             var project = DotNetProject.FromPublish(projects[0], path, args[4]);
             using var output = new FileStream(path, FileMode.CreateNew);
             JsonSerializer.Serialize(output, project, PackJson.Default.Project);
@@ -51,7 +81,7 @@ try
         {
             var flags = args[6..].ToHashSet(StringComparer.Ordinal);
             if (flags.Any(flag => flag is not ("--self-contained" or "--single-file" or "--ready-to-run")))
-                return Report(new("USAGE", "Unknown publish option."), 2);
+                return Report(new("USAGE", catalog["cliPublishOption"]), 2);
             var options = new PublishOptions(args[4] == "-" ? null : args[4], args[5] == "-" ? null : args[5],
                 flags.Contains("--self-contained"), flags.Contains("--single-file"), flags.Contains("--ready-to-run"));
             string log = await DotNetProject.PublishAsync(args[2], args[3], options);
@@ -79,7 +109,7 @@ try
             return Report(new("OK", catalog["built"], PackageCompiler.Compile(PackageCompiler.Load(args[1]), args[1], args[2], args[3], signing)));
         }
         default:
-            return Report(new("USAGE", "Invalid command or argument count. Run relaxpack help."), 2);
+            return Report(new("USAGE", catalog["cliUsage"]), 2);
     }
 }
 catch (JsonException error)
