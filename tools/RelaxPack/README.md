@@ -94,7 +94,7 @@ To ship a custom installer language, use Studio's **Installer messages** tab or 
 ]
 ```
 
-Setup selects the exact language tag, then its primary tag, then the matching built-in language tag or `en-US`. Missing messages use built-in strings. In user scope an explicit external catalog takes precedence over embedded messages. Project branding, component descriptions and licenses have their own translation fields.
+Setup looks up the exact language tag, progressively shorter parent tags, the matching built-in language tag and then `en-US`. Embedded installer messages inherit missing entries individually through that sequence before built-in strings supply the remaining entries. In user scope an explicit external catalog takes precedence over embedded messages. Project branding, component descriptions and licenses use the same sequence to select a translation.
 
 The graphical installer offers a language selector with the built-in choices and tags supplied by the project. The initial selection follows Windows. Pass `--language TAG` to choose in advance. Silent mode skips the dialog.
 

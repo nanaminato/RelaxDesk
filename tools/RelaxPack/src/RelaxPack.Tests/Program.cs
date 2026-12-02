@@ -603,12 +603,22 @@ if (args.Length == 4)
 }
 var customCatalogSetup = PackageCompiler.Compile(project with
 {
-    InstallerCatalogs = [new("fr", new() { ["complete"] = "Installation terminée." })]
+    InstallerCatalogs =
+    [
+        new("fr", new() { ["complete"] = "Installation terminée." }),
+        new("zh", new() { ["complete"] = "安装完成。" }),
+        new("zh-Hant", new() { ["complete"] = "安裝完成。" }),
+        new("zh-Hant-HK", new() { ["cancel"] = "已取消。" })
+    ]
 }, projectPath, engine, Path.Combine(work, "custom-catalog"));
 string frenchLog = Path.Combine(work, "catalog-fr.log");
 Run(customCatalogSetup[0], 0, "--language", "fr-CA", "--log", frenchLog);
 Require(File.ReadAllText(frenchLog).Contains("Installation terminée.", StringComparison.Ordinal),
     "Package catalog did not fall back from fr-CA to fr");
+string traditionalLog = Path.Combine(work, "catalog-traditional.log");
+Run(customCatalogSetup[0], 0, "--language", "zh-Hant-HK", "--repair", "--log", traditionalLog);
+Require(File.ReadAllText(traditionalLog).Contains("安裝完成。", StringComparison.Ordinal),
+    "Partial regional catalog did not inherit from the nearer script catalog");
 string catalogOverride = Path.Combine(work, "override.json");
 File.WriteAllText(catalogOverride, "{\"complete\":\"Uninstalled with the external catalog.\"}");
 string overrideLog = Path.Combine(work, "catalog-override.log");

@@ -160,8 +160,16 @@ try
         language = desiredLanguage = tags[selected];
         builtIn = new Catalog(language);
     }
-    var embedded = FindTranslation(manifest.InstallerCatalogs ?? [], item => item.Language, desiredLanguage, builtIn.DefaultLanguage);
-    catalog = new Catalog(language, languageFile, embedded?.Messages);
+    var embedded = new Dictionary<string, string>(StringComparer.Ordinal);
+    var catalogs = manifest.InstallerCatalogs ?? [];
+    foreach (string tag in LanguageFallback(desiredLanguage, builtIn.DefaultLanguage).Reverse())
+    {
+        var translation = catalogs.FirstOrDefault(item => item.Language.Equals(tag, StringComparison.OrdinalIgnoreCase));
+        if (translation is not null)
+            foreach (var (key, value) in translation.Messages)
+                embedded[key] = value;
+    }
+    catalog = new Catalog(language, languageFile, embedded);
     if (preview && silent)
         return 0;
     var branding = manifest.Branding is { } translations
@@ -368,10 +376,26 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
 
 static T? FindTranslation<T>(T[] entries, Func<T, string> getLanguage, string preferred, string fallback) where T : class
 {
-    return entries.FirstOrDefault(item => getLanguage(item).Equals(preferred, StringComparison.OrdinalIgnoreCase))
-        ?? entries.FirstOrDefault(item => getLanguage(item).Equals(preferred.Split('-')[0], StringComparison.OrdinalIgnoreCase))
-        ?? entries.FirstOrDefault(item => getLanguage(item).Equals(fallback, StringComparison.OrdinalIgnoreCase))
-        ?? entries.FirstOrDefault(item => getLanguage(item).Equals("en-US", StringComparison.OrdinalIgnoreCase));
+    foreach (string tag in LanguageFallback(preferred, fallback))
+    {
+        var translation = entries.FirstOrDefault(item => getLanguage(item).Equals(tag, StringComparison.OrdinalIgnoreCase));
+        if (translation is not null)
+            return translation;
+    }
+    return null;
+}
+
+static IEnumerable<string> LanguageFallback(string preferred, string fallback)
+{
+    while (preferred.Length != 0)
+    {
+        yield return preferred;
+        int separator = preferred.LastIndexOf('-');
+        if (separator < 0) break;
+        preferred = preferred[..separator];
+    }
+    yield return fallback;
+    yield return "en-US";
 }
 
 static int RelaunchElevated(string[] args, string? selectedLanguage = null)
