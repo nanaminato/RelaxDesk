@@ -255,7 +255,7 @@ try
             }
         }
         string? currentVersion = preview ? null : Installer.ReadInstalledVersion(directory, manifest.Product.Id);
-        string operationLabel = catalog[operation];
+        string operationLabel = catalog[preview ? "previewTitle" : operation];
         if (operation == "install" && currentVersion is not null)
         {
             int versionOrder = Version.Parse(currentVersion).CompareTo(Version.Parse(manifest.Product.Version));
@@ -270,7 +270,8 @@ try
             summary += $"\n\n{catalog["installedVersion"]}: {currentVersion}";
         if (branding is not null)
             summary = $"{branding.Description}\n\n{summary}";
-        if (!TextDialog.ConfirmOperation(dialogTitle, summary, operationLabel, operationLabel, catalog["cancelButton"]))
+        string confirmLabel = preview ? catalog["continueButton"] : operationLabel;
+        if (!TextDialog.ConfirmOperation(dialogTitle, summary, operationLabel, confirmLabel, catalog["cancelButton"]))
             return 5;
     }
     else if (!silent)
