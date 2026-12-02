@@ -51,7 +51,7 @@ After building, use **Preview built setup** to open the generated installer's in
 | --- | --- |
 | `init` | `PROJECT DIRECTORY ID NAME VERSION PUBLISHER` |
 | `inspect` | `--trusted CSPROJ_OR_SOLUTION` or `--package SETUP_EXE` |
-| `init-dotnet` | `--trusted PROJECT CSPROJ PUBLISHED_DIRECTORY` |
+| `init-dotnet` | `--trusted OUTPUT_CONFIG INPUT PUBLISHED_DIRECTORY [--project PATH]` |
 | `publish` | `--trusted CSPROJ OUTPUT TFM_OR_- RID_OR_- [--self-contained] [--single-file] [--ready-to-run]` |
 | `validate` | `PROJECT` |
 | `plan` | `PROJECT` or `--deployment PROJECT [--components ID,ID]` |
@@ -119,6 +119,8 @@ Use Studio's Translations tab or `componentTranslations` to set each component's
 Use Studio's Branding tab or the `branding` JSON array to localize the setup title and description. Each entry uses `language`, `title` and `description`. Include the `en-US` fallback. Omit the array to use the product name as the window title. Product identity and installed filenames are configured separately.
 
 Set `icon` to a project-relative `.ico` path to embed the icon in the generated Setup.exe. Studio's Branding tab edits the same setting. .NET imports pick up an existing `ApplicationIcon`. Use the published Native AOT bootstrapper for custom icons. Icon resources are written before the payload is appended and before signing.
+
+`init-dotnet` accepts a `.csproj`, `.sln`, or `.slnx` as INPUT. For solutions with multiple projects, use `inspect --trusted INPUT` to discover project paths, then pass `--project PATH` with an absolute path or a path relative to the solution directory.
 
 `init-dotnet` and Studio's .NET import read the named app's published `.runtimeconfig.json` and the native Windows apphost's architecture when both are present. Review the inferred requirements before building. Self-contained outputs use their bundled runtime. Explicit roll-forward settings, prerelease or custom frameworks, and outputs without an adjacent runtime configuration or native apphost leave requirements for the author to review and declare.
 

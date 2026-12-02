@@ -41,7 +41,7 @@ try
         case "help" when args.Length <= 1:
             Console.WriteLine(catalog["cliHelp"]);
             Console.WriteLine("relaxpack [--language TAG] [--language-file PATH] COMMAND");
-            Console.WriteLine("init PROJECT DIRECTORY ID NAME VERSION PUBLISHER | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --package SETUP | inspect --trusted PATH | init-dotnet --trusted PROJECT CSPROJ PUBLISHED | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
+            Console.WriteLine("init PROJECT DIRECTORY ID NAME VERSION PUBLISHER | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --package SETUP | inspect --trusted PATH | init-dotnet --trusted PROJECT INPUT PUBLISHED [--project PATH] | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
             return 0;
         case "version" when args.Length == 1:
             return Report(new("OK", "0.1.0"));
@@ -66,13 +66,28 @@ try
             Console.WriteLine(JsonSerializer.Serialize(await DotNetProject.InspectAsync(args[2]),
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
             return 0;
-        case "init-dotnet" when args is [_, "--trusted", _, _, _]:
+        case "init-dotnet" when args is [_, "--trusted", _, _, _] or [_, "--trusted", _, _, _, "--project", _]:
         {
             string path = Path.GetFullPath(args[2]);
-            var projects = await DotNetProject.InspectAsync(args[3]);
-            if (projects.Length != 1)
-                return Report(new("USAGE", catalog["cliOneProject"]), 2);
-            var project = DotNetProject.FromPublish(projects[0], path, args[4]);
+            string input = Path.GetFullPath(args[3]);
+            var projects = await DotNetProject.InspectAsync(input);
+            ProjectInfo selected;
+            if (args.Length == 7)
+            {
+                string selection = Path.GetFullPath(args[6], Path.GetDirectoryName(input)!);
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                var matches = projects.Where(project => project.Path.Equals(selection, comparison)).ToArray();
+                if (matches.Length != 1)
+                    return Report(new("USAGE", catalog["cliProjectNotFound"]), 2);
+                selected = matches[0];
+            }
+            else
+            {
+                if (projects.Length != 1)
+                    return Report(new("USAGE", catalog["cliOneProject"]), 2);
+                selected = projects[0];
+            }
+            var project = DotNetProject.FromPublish(selected, path, args[4]);
             using var output = new FileStream(path, FileMode.CreateNew);
             JsonSerializer.Serialize(output, project, PackJson.Default.Project);
             return Report(new("OK", catalog["created"], [path]));
