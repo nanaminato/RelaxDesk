@@ -42,6 +42,12 @@ Expect<JsonException>(() => PackageCompiler.Load(projectPath));
 var first = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "v1"));
 string receiptRoot = Path.Combine(work, "receipt-install");
 string receiptSetup = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "receipt-package"))[0];
+string extractedEngine = Path.Combine(work, "ExtractedEngine.exe");
+using (var setupInput = File.OpenRead(receiptSetup))
+using (var engineOutput = new FileStream(extractedEngine, FileMode.CreateNew))
+    Bundle.CopyUnsignedEngine(setupInput, engineOutput);
+Require(new FileInfo(receiptSetup).Length > new FileInfo(extractedEngine).Length, "Extracted engine still contains the payload");
+RunProcess(extractedEngine, 0, ["--version"]);
 RunProcess(receiptSetup, 0, ["--silent", "--directory", receiptRoot]);
 File.Delete(receiptSetup);
 if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
@@ -53,7 +59,7 @@ if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
     RunProcess(engine, 4, ReceiptArguments(project.Product.Id));
     Require(File.ReadAllText(unknown) == "preserve", "Receipt uninstall changed unowned data");
     File.Delete(unknown);
-    RunProcess(engine, 0, ReceiptArguments(project.Product.Id));
+    RunProcess(extractedEngine, 0, ReceiptArguments(project.Product.Id));
     Require(!Directory.Exists(receiptRoot), "Standalone engine failed to uninstall after deleting Setup");
     RunProcess(first[0], 0, ["--silent", "--directory", receiptRoot]);
     Directory.Move(receiptRoot, receiptRoot + ".relaxpack-removal");
@@ -156,6 +162,12 @@ using (var stream = File.OpenWrite(corrupt))
 }
 Run(corrupt, 4);
 Expect<InvalidDataException>(() => PackageCompiler.Inspect(corrupt));
+using (var invalidSetup = File.OpenRead(corrupt))
+using (var invalidEngine = new MemoryStream())
+{
+    Expect<InvalidDataException>(() => Bundle.CopyUnsignedEngine(invalidSetup, invalidEngine));
+    Require(invalidEngine.Length == 0, "A corrupt setup wrote engine bytes before validation");
+}
 string mismatched = Path.Combine(work, "mismatched-hash.exe");
 using (var payload = new MemoryStream())
 {

@@ -34,7 +34,9 @@ public static class Bundle
         output.Write(footer);
     }
 
-    public static ZipArchive Open(FileStream input)
+    public static ZipArchive Open(FileStream input) => Open(input, out _);
+
+    private static ZipArchive Open(FileStream input, out long payloadOffset)
     {
         long end = GetPayloadEnd(input);
         Span<byte> footer = stackalloc byte[FooterSize];
@@ -45,10 +47,21 @@ public static class Bundle
         long length = BinaryPrimitives.ReadInt64LittleEndian(footer);
         if (!footer[40..].SequenceEqual(Magic) || length <= 0 || length > end - FooterSize)
             throw new InvalidDataException("Package footer is invalid.");
-        using var view = new PayloadStream(input, end - FooterSize - length, length);
+        payloadOffset = end - FooterSize - length;
+        using var view = new PayloadStream(input, payloadOffset, length);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(view), footer[8..40]))
             throw new InvalidDataException("Package checksum mismatch.");
-        return new ZipArchive(new PayloadStream(input, end - FooterSize - length, length));
+        return new ZipArchive(new PayloadStream(input, payloadOffset, length));
+    }
+
+    public static void CopyUnsignedEngine(FileStream setup, Stream destination)
+    {
+        if (GetPayloadEnd(setup) != setup.Length)
+            throw new InvalidDataException("Extracting an engine prefix would invalidate the Setup signature.");
+        using var archive = Open(setup, out long payloadOffset);
+        ReadManifest(archive);
+        using var engine = new PayloadStream(setup, 0, payloadOffset);
+        engine.CopyTo(destination);
     }
 
     public static long GetPayloadEnd(FileStream input)

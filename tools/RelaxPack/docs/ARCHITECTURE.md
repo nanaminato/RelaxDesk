@@ -28,6 +28,8 @@ Cancel during staged extraction with Ctrl+C. Cancellation is checked before the 
 
 ### Installed uninstaller process
 
+The bundle can recover an unsigned engine from its validated PE prefix without a second compressed engine entry. The prefix includes up to seven alignment bytes. The acceptance harness runs the recovered executable and uses it for receipt-based uninstall. Signed Setup files are rejected by this extraction path because removing the package overlay would invalidate Authenticode.
+
 On Windows build 26300, a local workspace test copied a Windows executable, launched it, and renamed the image while it was still running. Both ordinary file deletion and `SetFileInformationByHandle` with `FileDispositionInfoEx`, DELETE access, and POSIX delete flags returned access denied while the image was mapped. The result applies to the tested workspace and OS. A launcher placed inside the installation must exit before a worker outside the installation can remove and verify its image. The launcher and worker also need a way to report the actual uninstall exit status for silent deployment. See [Windows file disposition flags](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-_file_disposition_information_ex).
 
 ## Release gates still open
