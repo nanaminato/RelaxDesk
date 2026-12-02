@@ -29,12 +29,12 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ServiceRow> services = [];
     private readonly ObservableCollection<ComponentTranslationRow> componentTranslations = [];
     private readonly Dictionary<DataGridColumn, string> columnLabels = [];
-    private InstallerCatalog[]? installerCatalogs;
+    private readonly ObservableCollection<InstallerMessageRow> installerMessages = [];
 
     public MainWindow()
     {
         InitializeComponent();
-        DataGrid[] grids = [Sources, Licenses, Branding, Components, ComponentTranslations, Shortcuts,
+        DataGrid[] grids = [Sources, Licenses, Branding, Components, ComponentTranslations, InstallerMessages, Shortcuts,
             RegistryEntries, EnvironmentEntries, InstallActions, ServiceEntries];
         foreach (var column in grids.SelectMany(grid => grid.Columns))
             columnLabels.Add(column, (string)column.Header);
@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         InstallActions.ItemsSource = actions;
         ServiceEntries.ItemsSource = services;
         ComponentTranslations.ItemsSource = componentTranslations;
+        InstallerMessages.ItemsSource = installerMessages;
         Reset();
     }
 
@@ -81,7 +82,10 @@ public partial class MainWindow : Window
 
     private void LoadForm(Project project)
     {
-        installerCatalogs = project.InstallerCatalogs;
+        installerMessages.Clear();
+        foreach (var entry in project.InstallerCatalogs ?? [])
+            foreach (var (key, message) in entry.Messages)
+                installerMessages.Add(new InstallerMessageRow { Language = entry.Language, Key = key, Message = message });
         services.Clear();
         foreach (var entry in project.Services ?? [])
             services.Add(new ServiceRow { Name = entry.Name, DisplayName = entry.DisplayName, Executable = entry.Executable });
@@ -163,6 +167,8 @@ public partial class MainWindow : Window
         ServiceEntries.CommitEdit(DataGridEditingUnit.Row, true);
         ComponentTranslations.CommitEdit(DataGridEditingUnit.Cell, true);
         ComponentTranslations.CommitEdit(DataGridEditingUnit.Row, true);
+        InstallerMessages.CommitEdit(DataGridEditingUnit.Cell, true);
+        InstallerMessages.CommitEdit(DataGridEditingUnit.Row, true);
         return new Project(1, new(ProductId.Text, ProductName.Text, ProductVersion.Text, Publisher.Text),
             sources.Select(row => new Source(row.Directory, row.Destination, ParseGlobs(row.Include), ParseGlobs(row.Exclude),
                 string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
@@ -183,7 +189,21 @@ public partial class MainWindow : Window
             SetupScope.SelectedIndex == 1 ? "machine" : null,
             services.Count == 0 ? null : services.Select(row => new InstallService(row.Name.Trim(), row.DisplayName, row.Executable.Trim())).ToArray(),
             PayloadCompression.SelectedIndex > 0 ? (string)PayloadCompression.SelectedValue : null,
-            RegisterInstalledApp.IsChecked == true, installerCatalogs);
+            RegisterInstalledApp.IsChecked == true, ReadInstallerCatalogs());
+    }
+
+    private InstallerCatalog[]? ReadInstallerCatalogs()
+    {
+        if (installerMessages.Count == 0)
+            return null;
+        return installerMessages.GroupBy(row => row.Language.Trim(), StringComparer.OrdinalIgnoreCase).Select(group =>
+        {
+            var messages = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var row in group)
+                if (!messages.TryAdd(row.Key.Trim(), row.Message))
+                    throw new InvalidDataException(Text("StudioDuplicateMessage", group.Key, row.Key));
+            return new InstallerCatalog(group.Key, messages);
+        }).ToArray();
     }
 
     private RuntimeRequirement[]? ReadRuntimes()
@@ -219,6 +239,7 @@ public partial class MainWindow : Window
             RuntimeRequirement.Validate(project.RuntimeRequirements);
             LicenseText.Validate(project.Licenses);
             InstallerBranding.Validate(project.Branding);
+            InstallerCatalog.Validate(project.InstallerCatalogs);
             Shortcut.Validate(project.Shortcuts);
             RegistryString.Validate(project.Registry);
             UserEnvironmentVariable.Validate(project.EnvironmentVariables);
@@ -556,6 +577,13 @@ public partial class MainWindow : Window
         public string Language { get; set; } = "";
         public string Name { get; set; } = "";
         public string Description { get; set; } = "";
+    }
+
+    public sealed class InstallerMessageRow
+    {
+        public string Language { get; set; } = "";
+        public string Key { get; set; } = "";
+        public string Message { get; set; } = "";
     }
 
     public sealed class ComponentRow

@@ -124,5 +124,10 @@ internal static class StudioStrings
         ["StudioChooseDotNet"] = ["Choose the application project", "选择要打包的应用项目", "選擇要封裝的應用程式專案", "アプリケーションプロジェクトを選択"],
         ["StudioSelectProject"] = ["Select project", "选择项目", "選擇專案", "プロジェクトを選択"],
         ["StudioCancel"] = ["Cancel", "取消", "取消", "キャンセル"],
+        ["StudioInstallerMessages"] = ["Installer messages", "安装器消息", "安裝程式訊息", "セットアップのメッセージ"],
+        ["StudioInstallerMessagesHint"] = ["Add one row per language and message key, such as complete. Missing keys use built-in text.", "每行填写一种语言和一个消息键，例如 complete。缺少的键使用内置文案。", "每列填寫一種語言和一個訊息鍵，例如 complete。缺少的鍵使用內建文字。", "complete など、言語とメッセージキーの組み合わせごとに 1 行追加します。未指定のキーには組み込みのテキストが使われます。"],
+        ["StudioMessageKey"] = ["Message key", "消息键", "訊息鍵", "メッセージキー"],
+        ["StudioMessageText"] = ["Message text", "消息文本", "訊息文字", "メッセージ本文"],
+        ["StudioDuplicateMessage"] = ["Message key {1} is listed more than once for {0}.", "{0} 的消息键 {1} 重复。", "{0} 的訊息鍵 {1} 重複。", "{0} のメッセージキー {1} が重複しています。"],
     };
 }

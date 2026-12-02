@@ -224,6 +224,21 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
+            <TabItem Header="{DynamicResource StudioInstallerMessages}">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" TextWrapping="Wrap"
+                               Text="{DynamicResource StudioInstallerMessagesHint}"/>
+                    <DataGrid x:Name="InstallerMessages" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="{DynamicResource StudioInstallerMessages}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="StudioLanguageTag" Binding="{Binding Language}" Width="*"/>
+                            <DataGridTextColumn Header="StudioMessageKey" Binding="{Binding Key}" Width="*"/>
+                            <DataGridTextColumn Header="StudioMessageText" Binding="{Binding Message}" Width="3*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
             <TabItem Header="{DynamicResource StudioShortcuts}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
