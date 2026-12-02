@@ -40,6 +40,7 @@ $packages = foreach ($version in '1.0', '2.0') {
         schemaVersion = 1
         scope = 'machine'
         registerInstalledApp = $true
+        installedAppIcon = 'Example.Service.exe'
         product = @{ id = $product; name = 'RelaxPack service fixture'; version = $version; publisher = 'Example' }
         sources = @(@{ directory = 'payload'; include = @('Example.Service.exe') })
         services = @(@{ name = $name; displayName = $display; executable = 'Example.Service.exe' })
@@ -91,6 +92,7 @@ try {
     $match = [regex]::Match($registration.QuietUninstallString, $pattern)
     $quietArguments = "--uninstall-machine-receipt --product-id $product --silent"
     if ($registration.DisplayVersion -cne '2.0' -or $registration.InstallLocation -cne $app -or !$match.Success -or
+        $registration.DisplayIcon -cne ('"{0}",0' -f (Join-Path $app 'Example.Service.exe')) -or
         $registration.QuietUninstallString.Substring($match.Length) -cne $quietArguments -or
         $registration.UninstallString -cne ($registration.QuietUninstallString -replace ' --silent$', ' --gui')) {
         throw 'Unexpected machine Installed Apps registration.'
@@ -105,7 +107,8 @@ try {
     if ((Get-Service -Name $name -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $app)) {
         throw 'The test service or installed app directory remained after uninstall.'
     }
-    if ((Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue).DisplayName) {
+    $removed = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
+    if ($removed.DisplayName -or $removed.DisplayIcon) {
         throw 'Machine Installed Apps registration remained after uninstall.'
     }
     $report.installedApps = 'passed'

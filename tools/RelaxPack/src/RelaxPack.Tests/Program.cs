@@ -371,6 +371,9 @@ var shortcutPackage = project with
 Expect<InvalidDataException>(() => Shortcut.Validate([new("Example app", "startMenu", "app.exe", "..")]));
 Expect<InvalidDataException>(() => Shortcut.Validate([new("Example app", "desktop", "app.exe", "Unexpected group")]));
 var shortcutsV1 = PackageCompiler.Compile(shortcutPackage, projectPath, engine, Path.Combine(work, "shortcuts-v1"));
+Require(DeploymentPlan.Create(shortcutPackage, projectPath).Operations.Any(operation =>
+    operation.Id == "reconcile-shortcuts" && operation.RequiredAccess == "write-current-user-shell-folders"),
+    "Plan omitted shortcut access");
 var shortcutsV2 = PackageCompiler.Compile(shortcutPackage with
 {
     Product = shortcutPackage.Product with { Version = "2.0" },
@@ -421,6 +424,9 @@ var registryProject = project with
     EnvironmentVariables = [new("EXAMPLE_HOME", "{installDir}")]
 };
 var registryV1 = PackageCompiler.Compile(registryProject, projectPath, engine, Path.Combine(work, "registry-v1"));
+var registryOperations = DeploymentPlan.Create(registryProject, projectPath).Operations;
+Require(registryOperations.Any(operation => operation.Id == "reconcile-registry")
+    && registryOperations.Any(operation => operation.Id == "reconcile-environment"), "Plan omitted user registry operations");
 var registryV2 = PackageCompiler.Compile(registryProject with
 {
     Product = registryProject.Product with { Version = "2.0" },
@@ -508,6 +514,9 @@ if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
 }
 var serviceFixture = new InstallService("Example.Acceptance.Worker", "Acceptance Worker", "app.exe");
 var withService = project with { Scope = "machine", Sources = [new("shortcut-app")], Services = [serviceFixture] };
+Require(DeploymentPlan.Create(withService, projectPath).Operations.Any(operation =>
+    operation.Id == "reconcile-services" && operation.RequiredAccess == "administer-local-service-control-manager"),
+    "Plan omitted service administration access");
 Expect<InvalidDataException>(() => PackageCompiler.Plan(withService with { Scope = "user" }, projectPath));
 var servicePackage = PackageCompiler.Compile(withService, projectPath, engine, Path.Combine(work, "service"));
 Require(PackageCompiler.Inspect(servicePackage[0]).Manifest.Services is [var declared] && declared == serviceFixture,

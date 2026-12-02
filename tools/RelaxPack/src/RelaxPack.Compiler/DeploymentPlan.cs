@@ -36,6 +36,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 new("replace-installation", ["upgrade", "repair"], "rename-in-install-parent", "restore-backup-if-replacement-fails"),
                 new("publish-new-installation", ["install"], "rename-in-install-parent", "discard-staging"),
                 new("remove-installation", ["uninstall"], "rename-in-install-parent", "resume-verified-cleanup-after-rename"),
+                .. IntegrationOperations(project, shortcuts.Length != 0),
                 .. project.RegisterInstalledApp ? new PlannedOperation[]
                 {
                     new("register-installed-app", ["install", "upgrade", "repair", "uninstall"],
@@ -45,5 +46,22 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
             ], project.RegisterInstalledApp
                 ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
                 : null);
+    }
+
+    private static IEnumerable<PlannedOperation> IntegrationOperations(Project project, bool hasSelectedShortcuts)
+    {
+        string[] lifecycle = ["install", "upgrade", "repair", "uninstall"];
+        const string recoverOwnedState = "revert-owned-state-on-upgrade-failure-or-reconcile-on-retry";
+        if (project.RuntimeRequirements is { Length: > 0 })
+            yield return new("verify-dotnet-runtime", ["install", "upgrade", "repair"],
+                "read-system-dotnet-directories", "abort-before-file-commit");
+        if (hasSelectedShortcuts)
+            yield return new("reconcile-shortcuts", lifecycle, "write-current-user-shell-folders", recoverOwnedState);
+        if (project.Registry is { Length: > 0 })
+            yield return new("reconcile-registry", lifecycle, "write-current-user-software-registry", recoverOwnedState);
+        if (project.EnvironmentVariables is { Length: > 0 })
+            yield return new("reconcile-environment", lifecycle, "write-current-user-environment-registry", recoverOwnedState);
+        if (project.Services is { Length: > 0 })
+            yield return new("reconcile-services", lifecycle, "administer-local-service-control-manager", recoverOwnedState);
     }
 }

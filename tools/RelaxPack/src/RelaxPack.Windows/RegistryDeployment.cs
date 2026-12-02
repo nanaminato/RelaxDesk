@@ -89,7 +89,7 @@ internal sealed class RegistryDeployment(IUserRegistry registry, string? machine
         if (machineProductId is not null && (before ?? []).Concat(after ?? []).Any(entry =>
             !entry.Key.Equals(InstalledAppRegistration.Key(machineProductId), StringComparison.OrdinalIgnoreCase)
             || entry.Name is not ("DisplayName" or "DisplayVersion" or "Publisher" or "InstallLocation"
-                or "UninstallString" or "QuietUninstallString")))
+                or "UninstallString" or "QuietUninstallString" or "DisplayIcon")))
             throw new InvalidDataException("Machine registry operations are limited to this product's Installed Apps entry.");
         var previous = (before ?? []).ToDictionary(Identity);
         var desired = (after ?? []).ToDictionary(Identity);
