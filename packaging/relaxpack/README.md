@@ -30,6 +30,10 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 ## 同载荷实测
 
+Windows 2025 托管对照从提交 `13964a8` 分别重建了框架依赖和自包含载荷。两种模式的 RelaxPack 均通过 Host 与 Viewer 的首次静默安装、程序版本检查、开始菜单及桌面快捷方式检查和静默卸载。两种模式的 Inno 均通过 52 项用户级断言。当前用户的 RelaxPack 应用登记需要标准用户令牌，因此沿用本机单独验收。托管 Shell 无法按名称定位 Inno 的 `rdesk.exe`，该项通过登记的绝对路径验证程序启动。[双模式报告](https://github.com/nanaminato/RelaxDesk/actions/runs/46920428853)
+
+框架依赖模式下，Host 的首次静默安装单次用时为 RelaxPack 1.81 秒和 Inno 11.17 秒。Viewer 分别为 0.69 秒和 4.05 秒。安装程序的直接启动进程工作集峰值样本分别为 Host 22.16 MB 和 18.36 MB、Viewer 18.34 MB 和 18.36 MB。样本仅覆盖直接启动的进程，两个安装器启用的登记功能有差异。
+
 框架依赖构建使用源提交 `33f4598f4e191308737fbf7e06a4fc8563cf62d2`。两套未签名安装器使用同一份角色 ZIP，比较脚本核对了输入和输出哈希。以下为本机单次编译计时。
 
 | 角色 | RelaxPack EXE | Inno 7.1.1 EXE | RelaxPack 编译 | Inno 编译 |
