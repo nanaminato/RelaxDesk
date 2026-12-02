@@ -155,7 +155,8 @@ public static class PackageCompiler
                 manifest = new Manifest(1, project.Product, WriteFiles(zip, plan, "files/", compression), project.RuntimeRequirements,
                     project.Licenses, project.Branding, project.Components, ComponentTranslations: project.ComponentTranslations,
                     InstallDirectory: project.InstallDirectory, Shortcuts: project.Shortcuts, Registry: project.Registry,
-                    EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope, Services: project.Services);
+                    EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope,
+                    Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }
@@ -190,6 +191,7 @@ public static class PackageCompiler
                     || !(signed.Manifest.ComponentTranslations ?? []).SequenceEqual(manifest.ComponentTranslations ?? [])
                     || signed.Manifest.InstallDirectory != manifest.InstallDirectory
                     || signed.Manifest.Scope != manifest.Scope
+                    || signed.Manifest.RegisterInstalledApp != manifest.RegisterInstalledApp
                     || !(signed.Manifest.Services ?? []).SequenceEqual(manifest.Services ?? [])
                     || !(signed.Manifest.Shortcuts ?? []).SequenceEqual(manifest.Shortcuts ?? [])
                     || !(signed.Manifest.Registry ?? []).SequenceEqual(manifest.Registry ?? [])

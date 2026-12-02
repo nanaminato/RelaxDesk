@@ -286,7 +286,7 @@ try
                     Console.WriteLine(prompt);
                     Console.Write(catalog["confirm"] + " ");
                     return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
-                }, registerInstalledApp: registerApp
+                }, registerInstalledApp: operation != "uninstall" && (registerApp || manifest.RegisterInstalledApp)
                     ? (root, installed) => InstalledApp.Prepare(executable!, installed, root)
                     : null);
         }

@@ -35,7 +35,7 @@ For a machine-scoped installation, run the standalone engine from an administrat
 .\RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id Example.Service --silent
 ```
 
-Pass `--register-app` during a non-elevated user install to publish an entry in Windows Installed Apps. Pass it again on upgrade or repair to keep the registration. The quiet and interactive uninstall commands use a content-addressed copy in `%LOCALAPPDATA%/RelaxPack/Uninstallers`, so uninstall can remove the application directory after the original Setup.exe is gone. Unsigned packages cache just the engine. Signed packages cache the complete setup to preserve its signature. The engine removes the owned registration values during uninstall. Cached executables are retained for reuse and currently have no automatic cleanup.
+Set `"registerInstalledApp": true` in a user-scoped project or enable **Register in Windows Installed Apps** in Studio. Setup applies the setting on install, upgrade and repair. The `--register-app` switch enables registration for a single Setup invocation. Run Setup without elevation. The quiet and interactive uninstall commands use a content-addressed copy in `%LOCALAPPDATA%/RelaxPack/Uninstallers`, so uninstall can remove the application directory after the original Setup.exe is gone. Unsigned packages cache just the engine. Signed packages cache the complete setup to preserve its signature. The engine removes the owned registration values during uninstall. Cached executables are retained for reuse and currently have no automatic cleanup.
 
 Studio edits product metadata and sources, switches between forms and JSON, can import published files and trusted .NET project metadata, previews the file plan, and builds with a published bootstrapper.
 

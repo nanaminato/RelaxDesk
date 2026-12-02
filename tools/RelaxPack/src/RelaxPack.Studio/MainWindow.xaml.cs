@@ -98,6 +98,7 @@ public partial class MainWindow : Window
         ProductVersion.Text = project.Product.Version;
         Publisher.Text = project.Product.Publisher;
         PortableZip.IsChecked = project.PortableZip;
+        RegisterInstalledApp.IsChecked = project.RegisterInstalledApp;
         PayloadCompression.SelectedValue = project.Compression ?? "optimal";
         Runtimes.Text = string.Join('\n', (project.RuntimeRequirements ?? []).Select(requirement =>
             $"{requirement.Framework}, {requirement.MinimumVersion}, {requirement.Architecture}"));
@@ -155,7 +156,8 @@ public partial class MainWindow : Window
                 JsonSerializer.Deserialize<string[]>(row.Arguments), row.TimeoutSeconds)).ToArray(),
             SetupScope.SelectedIndex == 1 ? "machine" : null,
             services.Count == 0 ? null : services.Select(row => new InstallService(row.Name.Trim(), row.DisplayName, row.Executable.Trim())).ToArray(),
-            PayloadCompression.SelectedIndex > 0 ? (string)PayloadCompression.SelectedValue : null);
+            PayloadCompression.SelectedIndex > 0 ? (string)PayloadCompression.SelectedValue : null,
+            RegisterInstalledApp.IsChecked == true);
     }
 
     private RuntimeRequirement[]? ReadRuntimes()

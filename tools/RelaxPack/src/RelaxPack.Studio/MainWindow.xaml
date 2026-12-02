@@ -71,6 +71,7 @@
                         <Label Content="Publisher" Target="{Binding ElementName=Publisher}"/>
                         <TextBox x:Name="Publisher"/>
                         <CheckBox x:Name="PortableZip" Content="Also create a portable ZIP"/>
+                        <CheckBox x:Name="RegisterInstalledApp" Content="Register in Windows Installed Apps (current user)"/>
                         <Label Content="Payload compression" Target="{Binding ElementName=PayloadCompression}"/>
                         <ComboBox x:Name="PayloadCompression" SelectedValuePath="Tag" SelectedIndex="0">
                             <ComboBoxItem Content="Balanced" Tag="optimal"/>

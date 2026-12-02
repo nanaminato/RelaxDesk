@@ -33,7 +33,12 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 new("stage-and-verify", ["install", "upgrade", "repair"], "write-install-parent", "discard-staging"),
                 new("replace-installation", ["upgrade", "repair"], "rename-in-install-parent", "restore-backup-if-replacement-fails"),
                 new("publish-new-installation", ["install"], "rename-in-install-parent", "discard-staging"),
-                new("remove-installation", ["uninstall"], "rename-in-install-parent", "resume-verified-cleanup-after-rename")
+                new("remove-installation", ["uninstall"], "rename-in-install-parent", "resume-verified-cleanup-after-rename"),
+                .. project.RegisterInstalledApp ? new PlannedOperation[]
+                {
+                    new("register-installed-app", ["install", "upgrade", "repair", "uninstall"],
+                        "write-current-user-registry-and-local-app-data", "reconcile-owned-registry-values-on-retry")
+                } : []
             ]);
     }
 }
