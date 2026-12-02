@@ -356,21 +356,45 @@ public partial class MainWindow : Window
             InitialDirectory = Path.GetDirectoryName(projectPath) };
         if (file.ShowDialog(this) != true)
             return;
+        string destination = Path.GetFullPath(file.FileName);
+        string destinationDirectory = Path.GetDirectoryName(destination)!;
         var rebased = project.Sources.Select(source =>
         {
             string original = Path.GetFullPath(source.Directory, Path.GetDirectoryName(projectPath)!);
-            return source with { Directory = Path.GetRelativePath(Path.GetDirectoryName(file.FileName)!, original) };
+            return source with { Directory = RebaseProjectPath(destinationDirectory, original) };
         }).ToArray();
-        string? icon = project.Icon is null ? null : Path.GetRelativePath(Path.GetDirectoryName(file.FileName)!,
+        string? icon = project.Icon is null ? null : RebaseProjectPath(destinationDirectory,
             Path.GetFullPath(project.Icon, Path.GetDirectoryName(projectPath)!));
         project = project with { Sources = rebased, Icon = icon };
         project.Validate();
-        File.WriteAllText(file.FileName, Serialize(project));
-        SetProjectPath(file.FileName);
+        Paths.NoLinks(destination);
+        string temporary = Path.Combine(destinationDirectory, $".relaxpack-save-{Guid.NewGuid():N}.tmp");
+        bool temporaryCreated = false;
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+            {
+                temporaryCreated = true;
+                JsonSerializer.Serialize(stream, project, PackJson.Default.Project);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, destination, overwrite: true);
+            temporaryCreated = false;
+        }
+        finally { if (temporaryCreated) File.Delete(temporary); }
+        SetProjectPath(destination);
         LoadForm(project);
-        Log.Text = Text("StudioSaved", file.FileName);
-        Remember(file.FileName);
+        Log.Text = Text("StudioSaved", destination);
+        Remember(destination);
     });
+
+    private string RebaseProjectPath(string destinationDirectory, string original)
+    {
+        string relative = Path.GetRelativePath(destinationDirectory, original);
+        if (Path.IsPathRooted(relative))
+            throw new InvalidDataException(Text("StudioSaveSameVolume", original));
+        return relative;
+    }
 
     private void SetProjectPath(string path)
     {

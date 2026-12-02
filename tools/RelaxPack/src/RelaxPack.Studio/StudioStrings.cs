@@ -110,6 +110,7 @@ internal static class StudioStrings
         ["StudioReplace"] = ["Replace the current editor contents?", "替换编辑器中的当前内容？", "取代編輯器中的目前內容？", "現在の編集内容を置き換えますか？"],
         ["StudioRecentFailure"] = ["Could not save the recent-project list. {0}", "无法保存最近项目列表。{0}", "無法儲存最近的專案清單。{0}", "最近のプロジェクト一覧を保存できませんでした。{0}"],
         ["StudioSaved"] = ["Saved {0}", "已保存 {0}", "已儲存 {0}", "{0} を保存しました"],
+        ["StudioSaveSameVolume"] = ["Save the project on the same drive as this source or icon: {0}", "请将项目保存到与此来源或图标相同的驱动器：{0}", "請將專案儲存到與此來源或圖示相同的磁碟機：{0}", "次のソースまたはアイコンと同じドライブにプロジェクトを保存してください。{0}"],
         ["StudioPickPublished"] = ["Select a published directory", "选择发布目录", "選擇發佈資料夾", "発行済みフォルダーを選択"],
         ["StudioTrustMsBuild"] = ["Inspect this trusted project with MSBuild?", "使用 MSBuild 分析此受信任的项目？", "使用 MSBuild 分析此受信任的專案？", "信頼済みのこのプロジェクトを MSBuild で調べますか？"],
         ["StudioPickPublishOutput"] = ["Select the matching dotnet publish output", "选择对应的 dotnet publish 输出目录", "選擇相符的 dotnet publish 輸出資料夾", "対応する dotnet publish 出力先を選択"],
