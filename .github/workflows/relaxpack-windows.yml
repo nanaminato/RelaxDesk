@@ -29,15 +29,26 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           global-json-file: tools/RelaxPack/global.json
-      - name: Build and run installer acceptance
+      - name: Export tracked RelaxPack sources outside the checkout
         shell: pwsh
-        working-directory: tools/RelaxPack
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'relaxpack-source.zip'
+          $source = Join-Path $env:RUNNER_TEMP 'relaxpack-standalone'
+          git archive --format=zip --output=$archive HEAD:tools/RelaxPack
+          if ($LASTEXITCODE) { throw 'RelaxPack source export failed' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $source
+          git -C $source rev-parse --show-toplevel 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'The exported sources are inside a Git worktree' }
+          exit 0
+      - name: Build exported sources and run installer acceptance
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/relaxpack-standalone
         run: |
           New-Item -ItemType Directory -Path out -Force | Out-Null
           ./verify.ps1 -Authenticode *>&1 | Tee-Object -FilePath out/acceptance.log
       - name: Exercise Windows Service Control Manager
         shell: pwsh
-        working-directory: tools/RelaxPack
+        working-directory: ${{ runner.temp }}/relaxpack-standalone
         run: |
           ./examples/windows-service/Test-ServicePackage.ps1 -RunElevated `
             -Cli src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll `
@@ -49,6 +60,6 @@ jobs:
         with:
           name: relaxpack-windows-acceptance-log
           path: |
-            tools/RelaxPack/out/acceptance.log
-            tools/RelaxPack/out/service-acceptance/service-result.json
+            ${{ runner.temp }}/relaxpack-standalone/out/acceptance.log
+            ${{ runner.temp }}/relaxpack-standalone/out/service-acceptance/service-result.json
           if-no-files-found: ignore
