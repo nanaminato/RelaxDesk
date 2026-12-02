@@ -64,7 +64,6 @@ public static class DotNetProject
         Paths.NoLinks(publishDirectory);
         if (!Directory.Exists(publishDirectory))
             throw new DirectoryNotFoundException($"Published directory does not exist: {publishDirectory}");
-        string source = Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(projectPath))!, Path.GetFullPath(publishDirectory));
         string? icon = null;
         if (!string.IsNullOrWhiteSpace(info.ApplicationIcon) && !string.IsNullOrWhiteSpace(info.Path))
         {
@@ -74,7 +73,7 @@ public static class DotNetProject
         }
         string version = info.Version.Split('-', '+')[0];
         var project = new Project(1, new Product(info.AssemblyName, Display(info.Product, info.AssemblyName),
-            version, Display(info.Company, info.AssemblyName)), [new Source(source)],
+            version, Display(info.Company, info.AssemblyName)), [Source.FromDirectory(publishDirectory, projectPath)],
             RuntimeRequirements: InspectRuntimeRequirements(Path.Combine(publishDirectory, info.AssemblyName + ".exe")), Icon: icon);
         project.Validate();
         return project;

@@ -52,16 +52,11 @@ try
         {
             string path = Path.GetFullPath(args[1]);
             string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[2]));
-            string source = Path.GetRelativePath(Path.GetDirectoryName(path)!, directory);
             string name = Path.GetFileName(directory);
             if (name.Length == 0) name = "Application";
             var product = args.Length == 7 ? new Product(args[3], args[4], args[5], args[6])
                 : new Product(Paths.IsProductId(name) ? name : "Example.Product", name, "1.0", "Unspecified");
-            string relativeProject = Path.GetRelativePath(directory, path);
-            bool projectInPayload = !Path.IsPathRooted(relativeProject) && relativeProject != ".."
-                && !relativeProject.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-            var project = new Project(1, product,
-                [new Source(source, Exclude: projectInPayload ? [relativeProject.Replace('\\', '/')] : null)]);
+            var project = new Project(1, product, [Source.FromDirectory(directory, path)]);
             project.Validate();
             using var output = new FileStream(path, FileMode.CreateNew);
             JsonSerializer.Serialize(output, project, PackJson.Default.Project);

@@ -6,7 +6,19 @@ namespace RelaxPack.Core;
 
 public sealed record Product(string Id, string Name, string Version, string Publisher);
 public sealed record Source(string Directory, string Destination = "", string[]? Include = null, string[]? Exclude = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null)
+{
+    public static Source FromDirectory(string directory, string projectPath)
+    {
+        directory = Path.GetFullPath(directory);
+        projectPath = Path.GetFullPath(projectPath);
+        string source = Path.GetRelativePath(Path.GetDirectoryName(projectPath)!, directory);
+        string relativeProject = Path.GetRelativePath(directory, projectPath);
+        bool projectInPayload = !Path.IsPathRooted(relativeProject) && relativeProject != ".."
+            && !relativeProject.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        return new Source(source, Exclude: projectInPayload ? [relativeProject.Replace('\\', '/')] : null);
+    }
+}
 public sealed record InstallComponent(string Id, string Name, bool Default = false);
 public sealed record ComponentText(string Component, string Language, string Name, string Description);
 public sealed record Shortcut(string Name, string Location, string Target,
