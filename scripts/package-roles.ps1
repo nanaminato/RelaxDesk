@@ -1,5 +1,6 @@
-﻿param([string]$OutputDirectory='', [string]$NativeBuildDirectory='build/native-roles', [switch]$SkipNativeBuild,
-    [string]$MsQuicOpenSslPackage='', [string]$MsQuicSchannelPackage='')
+param([string]$OutputDirectory='', [string]$NativeBuildDirectory='build/native-roles', [switch]$SkipNativeBuild,
+    [string]$MsQuicOpenSslPackage='', [string]$MsQuicSchannelPackage='', [switch]$SelfContained,
+    [string]$FfmpegArchive='')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Push-Location $root
@@ -63,20 +64,56 @@ try {
         Host=[ordered]@{Name='RelaxDesk-Host-win-x64';Projects=[ordered]@{'RelaxDesk.Host'='Host';'RelaxDesk.HostShell'='HostUi';'RelaxDesk.Service'='Service';'RelaxDesk.ElevatedInput'='ElevatedInput'};Launcher='Start-Host.cmd';Entry='Start-RelaxDesk-Host.cmd';Guide='HOST.md';LocalizedGuide='HOST.zh-CN.md'}
         Viewer=[ordered]@{Name='RelaxDesk-Viewer-win-x64';Projects=[ordered]@{'RelaxDesk.Viewer'='Viewer'};Launcher='Start-Viewer.cmd';Entry='Start-RelaxDesk-Viewer.cmd';Guide='VIEWER.md';LocalizedGuide='VIEWER.zh-CN.md'}
     }
+    $ffmpegVersion = '9.1'
+    $ffmpegHash = 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD'
+    if (!$FfmpegArchive) {
+        $FfmpegArchive = Join-Path $root "build/dependencies/ffmpeg-$ffmpegVersion-essentials_build.zip"
+        if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $FfmpegArchive))
+            $download = "$FfmpegArchive.$([Guid]::NewGuid().ToString('N')).download"
+            try {
+                Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$ffmpegVersion-essentials_build.zip" -OutFile $download
+                if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'FFmpeg archive SHA-256 mismatch' }
+                Move-Item -LiteralPath $download -Destination $FfmpegArchive
+            } finally {
+                if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
+            }
+        }
+    }
+    if ((Get-FileHash -LiteralPath $FfmpegArchive -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'Use the reviewed FFmpeg 9.1 Essentials archive' }
+
     $roleOutputs = @()
     foreach($role in $roles.Keys){
         $definition=$roles[$role];$package=Join-Path $output $definition.Name
         [void][IO.Directory]::CreateDirectory($package)
         foreach($project in $definition.Projects.Keys){
             Assert-PackageRevision
-            dotnet publish "src/$project/$project.csproj" --artifacts-path $artifacts -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false "-p:InformationalVersion=$version" "-p:FileVersion=$fileVersion" -p:IncludeSourceRevisionInInformationalVersion=false "-p:RelaxDeskNativePath=$native" -o (Join-Path $package $definition.Projects[$project])
+            $bundleRuntime = $SelfContained.IsPresent -or $project -in @("RelaxDesk.Service", "RelaxDesk.ElevatedInput")
+            dotnet publish "src/$project/$project.csproj" --artifacts-path $artifacts -c Release -r win-x64 --self-contained ($bundleRuntime.ToString().ToLowerInvariant()) -p:PublishSingleFile=false -p:PublishTrimmed=false "-p:InformationalVersion=$version" "-p:FileVersion=$fileVersion" -p:IncludeSourceRevisionInInformationalVersion=false "-p:RelaxDeskNativePath=$native" -o (Join-Path $package $definition.Projects[$project])
             if($LASTEXITCODE){throw "Publish failed: $project"}
             if ($project -in @('RelaxDesk.Host', 'RelaxDesk.Viewer')) {
                 $runtime = Join-Path (Join-Path $package $definition.Projects[$project]) 'msquic.dll'
-                if (!(Test-Path -LiteralPath $runtime -PathType Leaf)) { throw "Bundled MsQuic runtime missing: $project" }
                 if($quicAssets){Copy-Item -LiteralPath (Join-Path $quicAssets 'msquic.dll') -Destination $runtime -Force}
-                $quicVersion=(Get-Item -LiteralPath $runtime).VersionInfo.FileVersion
+                $quicVersion = if (Test-Path -LiteralPath $runtime -PathType Leaf) {
+                    (Get-Item -LiteralPath $runtime).VersionInfo.FileVersion
+                } elseif ($bundleRuntime) { throw "Bundled MsQuic runtime missing: $project" } else { $null }
+
+                $codec = Join-Path $package "$role/ffmpeg"
+                $codecNotices = Join-Path $package 'ThirdParty/FFmpeg'
+                [void][IO.Directory]::CreateDirectory($codec)
+                [void][IO.Directory]::CreateDirectory($codecNotices)
+                $ffmpegZip = [IO.Compression.ZipFile]::OpenRead($FfmpegArchive)
+                try {
+                    $prefix = "ffmpeg-$ffmpegVersion-essentials_build"
+                    foreach ($member in @('bin/ffmpeg.exe', 'LICENSE', 'README.txt')) {
+                        $entry = $ffmpegZip.GetEntry("$prefix/$member")
+                        if (!$entry) { throw "Missing FFmpeg archive member: $member" }
+                        $destination = if ($member -eq 'bin/ffmpeg.exe') { $codec } else { $codecNotices }
+                        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $destination ([IO.Path]::GetFileName($member))), $false)
+                    }
+                } finally { $ffmpegZip.Dispose() }
             }
+            if (!$bundleRuntime) { continue }
             $assets=Get-Content -LiteralPath "$artifacts/obj/$project/project.assets.json" -Raw | ConvertFrom-Json
             $packs=@($assets.project.frameworks.PSObject.Properties.Value.downloadDependencies | Where-Object {$_.name -match '^Microsoft\.(NETCore|WindowsDesktop)\.App\.Runtime\.win-x64$'})
             if(!$packs.Count){throw "Runtime redistribution inventory missing: $project"}
@@ -114,7 +151,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root ('packaging/'+$definition.Launcher)) -Destination (Join-Path $package $definition.Entry)
         Copy-Item -LiteralPath (Join-Path $root ('packaging/roles/'+$definition.Guide)) -Destination (Join-Path $package 'README.txt')
         Copy-Item -LiteralPath (Join-Path $root ('packaging/roles/'+$definition.LocalizedGuide)) -Destination (Join-Path $package 'README.zh-CN.txt')
-        [pscustomobject]@{format=1;role=$role.ToLowerInvariant();version=$version;file_version=$fileVersion;revision=$revision;working_tree_dirty=$false;built_at=(Get-Date -Format o);rid='win-x64';self_contained=$true;trimmed=$false;native_abi=2;quic_tls_provider=$quicProvider;quic_runtime_version=$quicVersion;quic_runtime_source=$quicRuntimeSource;entry=$definition.Entry;components=@($definition.Projects.Keys);home_physical_console='NOT_TESTED';signature='UNSIGNED_EXPERIMENTAL'} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $package 'package.json') -Encoding utf8
+        [pscustomobject]@{format=1;role=$role.ToLowerInvariant();version=$version;file_version=$fileVersion;revision=$revision;working_tree_dirty=$false;built_at=(Get-Date -Format o);rid='win-x64';self_contained=$SelfContained.IsPresent;service_self_contained=($role -eq "Host");ffmpeg_version=$ffmpegVersion;trimmed=$false;native_abi=2;quic_tls_provider=$quicProvider;quic_runtime_version=$quicVersion;quic_runtime_source=$(if (!$SelfContained -and !$quicAssets) { "shared-dotnet-runtime" } else { $quicRuntimeSource });entry=$definition.Entry;components=@($definition.Projects.Keys);home_physical_console='NOT_TESTED';signature='UNSIGNED_EXPERIMENTAL'} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $package 'package.json') -Encoding utf8
         $hashes=@(Get-ChildItem -LiteralPath $package -Recurse -File | Sort-Object FullName | ForEach-Object {
             [pscustomobject]@{path=$_.FullName.Substring($package.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash;bytes=$_.Length}
         })

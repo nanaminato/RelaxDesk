@@ -191,6 +191,7 @@ public sealed class SessionClient : IDisposable
     // Leave the existing Windows mixed-codec offer unchanged by default.
     public bool H264Only { get; init; }
     public bool DeflateOnly { get; init; }
+    public bool OfferH264444 { get; init; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
     public bool SupportsLockedConsoleSas { get; private set; }
@@ -328,7 +329,7 @@ public sealed class SessionClient : IDisposable
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,
                 Data: secret, Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token), ReconnectOnly: reconnectOnly,
-                Capabilities: DeflateOnly ? ["deflate"] : H264Only ? ["h264"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
+                Capabilities: DeflateOnly ? ["deflate"] : H264Only ? ["h264"] : OfferH264444 ? ["h264", "deflate", "h264-444"] : ["h264", "deflate"], PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
                 DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoScaling:RequestVideoScaling ? true : null,
                 Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
@@ -477,7 +478,7 @@ public sealed class SessionClient : IDisposable
         if(VideoSettings is not null&&VideoSettings.Generation!=1)throw new AuthenticationException("Invalid initial video generation");
         if(approval.FileResume&&(!requestResume||!Features.Contains(SessionCapabilities.FileTransfer)||approval.FileScope is not {Length:32}||!Guid.TryParseExact(approval.FileScope,"N",out _))||!approval.FileResume&&approval.FileScope is not null)throw new AuthenticationException("Unrequested/invalid file resume scope");
         SupportsFileResume=approval.FileResume;FileScope=approval.FileScope;
-        if (Capabilities.Any(c => c is not ("h264" or "deflate"))) throw new InvalidDataException("Unknown negotiated capability");
+        if (Capabilities.Any(c => c is not ("h264" or "deflate") && !(OfferH264444 && c == "h264-444"))) throw new InvalidDataException("Unknown negotiated capability");
         if(approval.Text is not {Length:64} || !approval.Text.All(char.IsAsciiHexDigit) ||
             (lockedConsole ? approval.DataTicket is not null :
                 approval.DataTicket is not {Length:64} || !approval.DataTicket.All(char.IsAsciiHexDigit) || approval.DataTicket==approval.Text))

@@ -1,6 +1,6 @@
 # Windows 安装、升级与卸载
 
-Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。自包含安装包不要求目标机安装 .NET SDK；源码构建要求见[项目 README](../README.md)。
+Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。日常包需要目标机安装 .NET 11 Desktop Runtime（x64）。正式发布用自包含包，目标机无需另装 .NET。两个包都随附 FFmpeg，应用从自身目录自动识别。源码构建要求见[项目 README](../README.md)。
 
 安装向导和错误提示内建英语、简体中文、日语、法语和西班牙语；系统语言匹配时自动选择，否则显示语言选择页。桌面与开始菜单快捷方式使用全球通用的英文名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`，不随安装语言改变，避免同一应用因切换语言产生多个入口。
 
@@ -47,7 +47,9 @@ $installers = "build/installers-$rev-$stamp"
 .\scripts\package-exe-installers.ps1 -RoleDirectory $roles -CompilerDirectory $compiler -OutputDirectory $installers
 ```
 
-第一步生成两个自包含便携 ZIP 和对应的 `.sha256` 文件。已有同一提交的两个 ZIP 和校验文件时，可以把 `$roles` 指向该目录并直接做第二步。两个输出路径都必须是 `build/` 下尚不存在的目录。打包失败后重试时使用新的输出路径。
+.NET 依赖模式为默认设置。正式发布时给第一条命令加 `-SelfContained`，让 Host 和 Viewer 携带 .NET 运行时。Host 的特权服务和输入辅助进程按现有部署契约始终携带自己的运行时。第一步生成两个便携 ZIP 和对应的 `.sha256` 文件。已有同一提交的两个 ZIP 和校验文件时，可以把 `$roles` 指向该目录并直接做第二步。两个输出路径都必须是 `build/` 下尚不存在的目录。打包失败后重试时使用新的输出路径。
+
+第一个脚本会缓存并校验 FFmpeg 9.1 Essentials ZIP。离线构建可用 `-FfmpegArchive` 指定同一归档。FFmpeg 的许可证和构建说明随包附带。公开分发时还需安排可获得与该二进制对应的完整源码，参考 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。
 
 第二步生成 `RelaxDesk-Host-Setup-x64.exe`、`RelaxDesk-Viewer-Setup-x64.exe`、各自的 `.sha256` 文件和 `installers.json`。交付时用 `installers.json` 核对版本、源码提交和 SHA-256。编译器的签名与产物的签名是两回事，当前脚本生成的 EXE 标记为 `UNSIGNED_EXPERIMENTAL`。
 

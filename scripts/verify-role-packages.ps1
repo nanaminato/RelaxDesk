@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview)
 $ErrorActionPreference='Stop'
 $repository=Split-Path $PSScriptRoot -Parent
 $output=[IO.Path]::GetFullPath($OutputDirectory)
@@ -13,6 +13,7 @@ function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int
     $info.FileName=if($applicationPath.EndsWith('.dll',[StringComparison]::OrdinalIgnoreCase)){'dotnet'}else{$applicationPath}
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
     if($info.FileName -eq 'dotnet'){$info.ArgumentList.Add($applicationPath)}
+    if ($Arguments -contains "--h264-444-probe") { [void]$info.Environment.Remove("RELAXDESK_FFMPEG_444") }
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$timer=[Diagnostics.Stopwatch]::StartNew()
     try {
@@ -41,7 +42,7 @@ try {
         Confirm ($metadata.role -in @('host','viewer')) 'Unknown role metadata'
         $manifest=(Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.json') -Raw | ConvertFrom-Json)
         Confirm (@(Get-ChildItem -LiteralPath $package -Recurse -File).Count -eq $manifest.Count+1) 'Unlisted package files'
-        Confirm ($metadata.self_contained -and !$metadata.working_tree_dirty -and $metadata.rid -eq 'win-x64') 'Unexpected package provenance/runtime'
+        Confirm ($metadata.self_contained -is [bool] -and !$metadata.working_tree_dirty -and $metadata.rid -eq 'win-x64') 'Unexpected package provenance/runtime'
         Confirm ($metadata.version -and $metadata.file_version -and $metadata.revision -cmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') 'Missing or invalid role build provenance'
         Confirm (Test-Path -LiteralPath (Join-Path $package $metadata.entry) -PathType Leaf) 'Role entry missing'
         $packages+= [pscustomobject]@{root=$package;metadata=$metadata;archive=$archive;sha256=$hash;bytes=(Get-Item -LiteralPath $archive).Length;manifest_files=$manifest.Count}
@@ -50,7 +51,7 @@ try {
     Confirm ($hostPackage.metadata.role -eq 'host' -and $viewerPackage.metadata.role -eq 'viewer') 'Wrong role assignments'
     Confirm ($hostPackage.metadata.version -ceq $viewerPackage.metadata.version -and
         $hostPackage.metadata.file_version -ceq $viewerPackage.metadata.file_version -and
-        $hostPackage.metadata.revision -ceq $viewerPackage.metadata.revision) 'Role build mismatch'
+        $hostPackage.metadata.revision -ceq $viewerPackage.metadata.revision -and $hostPackage.metadata.self_contained -eq $viewerPackage.metadata.self_contained) 'Role build mismatch'
     foreach($package in $packages){
         $null=Invoke-App ($package.metadata.role+'-manifest') $SmokeApplication @('--collect-package',$package.root,'--verify-only')
     }
@@ -59,7 +60,17 @@ try {
     Confirm (Test-Path -LiteralPath (Join-Path $hostPackage.root 'ElevatedInput/RelaxDesk.ElevatedInput.exe') -PathType Leaf) 'Administrator input worker missing from Host package'
     $hostExe=Join-Path $hostPackage.root 'Host/RelaxDesk.Host.exe';$shellExe=Join-Path $hostPackage.root 'HostUi/RelaxDesk.HostShell.exe';$serviceExe=Join-Path $hostPackage.root 'Service/RelaxDesk.Service.exe';$viewerExe=Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Viewer.exe'
     $deployment=Invoke-App 'host-runtime' $hostExe @('--deployment-info') | ConvertFrom-Json
-    Confirm ($deployment.x64 -and $deployment.runtime.StartsWith((Join-Path $hostPackage.root 'Host')+'\',[StringComparison]::OrdinalIgnoreCase) -and $deployment.version -ceq $hostPackage.metadata.version) 'Host did not use its matching bundled x64 runtime'
+    $usesBundledRuntime = $deployment.runtime.StartsWith((Join-Path $hostPackage.root 'Host')+'\',[StringComparison]::OrdinalIgnoreCase)
+    Confirm ($deployment.x64 -and $usesBundledRuntime -eq $hostPackage.metadata.self_contained -and $deployment.version -ceq $hostPackage.metadata.version) 'Host runtime does not match package metadata'
+    foreach ($package in $packages) {
+        $roleFolder = if ($package.metadata.role -eq 'host') { 'Host' } else { 'Viewer' }
+        Confirm (Test-Path -LiteralPath (Join-Path $package.root "$roleFolder/ffmpeg/ffmpeg.exe") -PathType Leaf) 'Bundled FFmpeg executable missing'
+        foreach ($notice in @('LICENSE','README.txt')) {
+            Confirm (Test-Path -LiteralPath (Join-Path $package.root "ThirdParty/FFmpeg/$notice") -PathType Leaf) 'FFmpeg license or build notice missing'
+        }
+    }
+    $null = Invoke-App 'host-ffmpeg' $hostExe @('--h264-444-probe')
+    $null = Invoke-App 'viewer-ffmpeg' $viewerExe @('--h264-444-probe')
     Confirm ((Invoke-App 'host-ui-version' $shellExe @('--version')).Trim() -ceq $hostPackage.metadata.version) 'Host UI version mismatch'
     Confirm ((Invoke-App 'viewer-version' $viewerExe @('--version')).Trim() -ceq $viewerPackage.metadata.version) 'Viewer version mismatch'
     Confirm ((Invoke-App 'service-version' $serviceExe @('--version')).Trim() -ceq ('v'+$hostPackage.metadata.version)) 'Service version mismatch'
@@ -67,18 +78,25 @@ try {
     Confirm (@($native | Select-Object -Unique).Count -eq 1) 'Native DLL mismatch'
     $hostQuic = Join-Path $hostPackage.root 'Host/msquic.dll'
     $viewerQuic = Join-Path $viewerPackage.root 'Viewer/msquic.dll'
-    Confirm ((Test-Path -LiteralPath $hostQuic -PathType Leaf) -and (Test-Path -LiteralPath $viewerQuic -PathType Leaf)) 'Bundled MsQuic runtime missing'
-    Confirm ((Get-FileHash -LiteralPath $hostQuic -Algorithm SHA256).Hash -ceq (Get-FileHash -LiteralPath $viewerQuic -Algorithm SHA256).Hash) 'Bundled MsQuic runtime mismatch'
+    $sharedQuic = $hostPackage.metadata.quic_runtime_source -ceq 'shared-dotnet-runtime'
+    if ($sharedQuic) {
+        Confirm (!(Test-Path -LiteralPath $hostQuic) -and !(Test-Path -LiteralPath $viewerQuic)) 'Unexpected bundled MsQuic in slim packages'
+    } else {
+        Confirm ((Test-Path -LiteralPath $hostQuic -PathType Leaf) -and (Test-Path -LiteralPath $viewerQuic -PathType Leaf)) 'Bundled MsQuic runtime missing'
+        Confirm ((Get-FileHash -LiteralPath $hostQuic -Algorithm SHA256).Hash -ceq (Get-FileHash -LiteralPath $viewerQuic -Algorithm SHA256).Hash) 'Bundled MsQuic runtime mismatch'
+    }
     $provider=$hostPackage.metadata.quic_tls_provider
     $runtimeSource=$hostPackage.metadata.quic_runtime_source
     if($runtimeSource -or $viewerPackage.metadata.quic_runtime_source){
-        Confirm ($runtimeSource -cin @('dotnet-runtime','microsoft-nuget') -and $runtimeSource -ceq $viewerPackage.metadata.quic_runtime_source) 'MsQuic runtime source mismatch'
+        Confirm ($runtimeSource -cin @('dotnet-runtime','microsoft-nuget','shared-dotnet-runtime') -and $runtimeSource -ceq $viewerPackage.metadata.quic_runtime_source) 'MsQuic runtime source mismatch'
     }
     if($provider -or $viewerPackage.metadata.quic_tls_provider){
         Confirm ($provider -cin @('schannel','openssl') -and $provider -ceq $viewerPackage.metadata.quic_tls_provider) 'MsQuic provider mismatch'
         Confirm ($deployment.quicTlsProvider -ceq $provider) 'Host loaded a different QUIC TLS provider than its manifest'
-        $hostQuicVersion=(Get-Item -LiteralPath $hostQuic).VersionInfo.FileVersion
-        Confirm ($hostQuicVersion -ceq $hostPackage.metadata.quic_runtime_version -and $hostQuicVersion -ceq $viewerPackage.metadata.quic_runtime_version) 'MsQuic version metadata mismatch'
+        if (!$sharedQuic) {
+            $hostQuicVersion=(Get-Item -LiteralPath $hostQuic).VersionInfo.FileVersion
+            Confirm ($hostQuicVersion -ceq $hostPackage.metadata.quic_runtime_version -and $hostQuicVersion -ceq $viewerPackage.metadata.quic_runtime_version) 'MsQuic version metadata mismatch'
+        }
         if($provider -ceq 'openssl'){
             Confirm ((Get-FileHash -LiteralPath $hostQuic -Algorithm SHA256).Hash -ceq '3FEA76E87287FEE7C5069D90BD4816BA8DB1F0712AB97215D4297749AEE31BE3') 'Unreviewed OpenSSL MsQuic binary'
             foreach($package in $packages){

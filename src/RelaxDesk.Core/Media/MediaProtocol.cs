@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Threading.Channels;
 namespace RelaxDesk.Core;
 
-public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2 }
+public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2, H264444 = 3 }
 public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp100ns, int Width, int Height,
     bool KeyFrame, bool HardwareEncoded, long CaptureMicroseconds, long EncodeMicroseconds, byte[] Metadata, byte[] Data,long DisplayGeneration=0,int VideoGeneration=0);
 
@@ -12,7 +12,7 @@ public static class MediaProtocol
     const uint Magic = 0x324D4452; // RDM2
     static void Validate(MediaFrame frame)
     {
-        if (frame.Codec is not (MediaCodec.DeflateBgra or MediaCodec.H264) || frame.Sequence <= 0 || frame.Timestamp100ns < 0 ||
+        if (frame.Codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444) || frame.Sequence <= 0 || frame.Timestamp100ns < 0 ||
             frame.Width <= 0 || frame.Height <= 0 || (long)frame.Width * frame.Height > 8_294_400 ||
             frame.Metadata.Length > MetadataLimit || frame.Data.Length is <= 0 or > PayloadLimit ||
             frame.CaptureMicroseconds < 0 || frame.EncodeMicroseconds < 0||frame.DisplayGeneration is <0 or >1_000_000||frame.VideoGeneration is <0 or >1_000_000)

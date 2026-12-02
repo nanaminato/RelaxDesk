@@ -90,6 +90,10 @@ internal static class VideoHostSession
                 return null;
             }
         }
+        var highChroma = !lockedConsole && backend is not ("test-deflate" or "test-oversized-udp") &&
+            capabilities.Contains("h264") && hello.Capabilities?.Contains("h264-444") == true
+            ? H264444Codec.Probe(decode: false, stop) : null;
+        if (highChroma is not null) capabilities = [.. capabilities, "h264-444"];
         bool offerQuic = datagrams is not null && (hello.IceVideo != true || iceVideo is not null);
         var quicTicket = !offerQuic ? null : new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var ticket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
@@ -133,7 +137,7 @@ internal static class VideoHostSession
 
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
         bool pointerSync = hello.PointerSync == true;
-        bool videoScaling = capabilities.Contains("h264") && hello.VideoScaling == true && video is not null && pointerSync && !lockedConsole;
+        bool videoScaling = highChroma is null && capabilities.Contains("h264") && hello.VideoScaling == true && video is not null && pointerSync && !lockedConsole;
         string diagnosticSessionId = CursorDiagnostics.SessionId(ticket.Value);
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");
@@ -703,7 +707,7 @@ internal static class VideoHostSession
                     if (DiagnosticLogSetting.Host.Enabled)
                         HostSessionLog.Write($"cursor_stage=capture session_id={diagnosticSessionId} source={source} {CursorDiagnostics.Describe(update)}");
                     pointerQueue.Write(PointerProtocol.Encode(update, displayVersion != 0));
-                }),
+                }, highChroma),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
@@ -988,7 +992,7 @@ internal static class VideoHostSession
         catch (Exception error) { if (!ct.IsCancellationRequested) failures.Record(worker, worker, 0, error); throw; }
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<VideoSettings>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<VideoSettings>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int attemptedBitrate = 0;
@@ -1238,8 +1242,9 @@ internal static class VideoHostSession
                     var (encodedWidth, encodedHeight) = VideoSettingsProtocol.EncodedSize(frame.Width, frame.Height, activeVideo.MaximumHeight);
                     bool scaled = encodedWidth != frame.Width || encodedHeight != frame.Height;
                     if (encoder is not null && (encoderSourceWidth != frame.Width || encoderSourceHeight != frame.Height)) { encoder.Dispose(); encoder = null; force = true; }
+                    if (serviceSecure && codec == MediaCodec.H264444) codec = MediaCodec.H264;
                     stage = "encoder-init";
-                    if (encoder is null && codec == MediaCodec.H264)
+                    if (encoder is null && codec == MediaCodec.H264 && (highChroma is null || serviceSecure))
                     {
                         try { encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: !forceSoftware && backend != "test-software" && (synthetic || capture is DxgiCaptureBackend),fps:activeVideo.FramesPerSecond,bitrate:desiredBitrate); }
                         catch (Exception e) when (!forceSoftware && e is (ExternalException or DllNotFoundException or BadImageFormatException))
@@ -1266,7 +1271,25 @@ internal static class VideoHostSession
                     if(video?.Pending==activeVideo&&++videoKeyAttempts>60)throw new InvalidDataException("Video settings keyframe boundary unavailable");
                     if (backend == "test-producer-failure" && sequence >= 4) throw new InvalidDataException("Injected producer failure after four frames");
                     if (backend == "test-runtime-fallback" && encoder?.Hardware == true && sequence >= 4) throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
-                    if (!serviceSecure && encoder is { Hardware: true } && capture is DxgiCaptureBackend) encoded = encoder.EncodeGpu(timestamp, force);
+                    if (highChroma is not null && !serviceSecure)
+                    {
+                        byte[] chromaPixels = frame.Bgra ?? capture!.ReadPixels(frame);
+                        try
+                        {
+                            byte[] data = highChroma.Encode(chromaPixels, frame.Width, frame.Height, ct);
+                            encoded = new(data, true, timestamp);
+                            codec = MediaCodec.H264444;
+                        }
+                        catch (Exception error) when (error is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
+                        {
+                            HostSessionLog.Write($"h264_444_fallback type={error.GetType().Name}");
+                            highChroma = null;
+                            codec = MediaCodec.H264;
+                            forceNextKeyFrame = true;
+                            continue;
+                        }
+                    }
+                    else if (!serviceSecure && encoder is { Hardware: true } && capture is DxgiCaptureBackend) encoded = encoder.EncodeGpu(timestamp, force);
                     else
                     {
                         byte[] encodePixels = frame.Bgra ?? capture!.ReadPixels(frame);
@@ -1307,7 +1330,7 @@ internal static class VideoHostSession
                     byte[] wireMetadata = pointerEncoder?.Encode(frameMetadata) ?? CaptureMetadataCodec.Encode(frameMetadata);
                     if (capture is DxgiCaptureBackend)
                         dxgiWirePointerBytes += BinaryPrimitives.ReadInt32LittleEndian(wireMetadata.AsSpan(12));
-                    var packet = new MediaFrame(codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight, encoded.KeyFrame, encoder?.Hardware == true,
+                    var packet = new MediaFrame(codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight, encoded.KeyFrame, codec == MediaCodec.H264 && encoder?.Hardware == true,
                         (long)(captureMs * 1000), (long)(encodeMs * 1000), wireMetadata, encoded.Data,displays?.Switch.Generation??0,video is null?0:activeVideo.Generation);
                     stage = "queue-publish"; queue.Write(new(packet, Stopwatch.GetTimestamp()));
                     if (recovery.FramePublished())

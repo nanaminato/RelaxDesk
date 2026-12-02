@@ -112,13 +112,13 @@ internal static class ToolbarVerification
                     var media = new RelaxDesk.Core.MediaFrame(RelaxDesk.Core.MediaCodec.H264, 1, 1, 64, 64, true, true, 0, 0, [], []);
                     if (testBar.MediaPathText != "等待首帧") throw new Exception("New session retained an old media path");
                     testBar.SetMediaPath(media, true);
-                    if (testBar.MediaPathText != "硬件编码 · GPU 显示") throw new Exception("Hardware path label missing");
+                    if (testBar.MediaPathText != "H.264 4:2:0 · 硬件编码 · GPU 显示") throw new Exception("Hardware path label missing");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, true);
-                    if (testBar.MediaPathText != "软件编码 · GPU 显示") throw new Exception("Host software fallback not visible");
+                    if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · GPU 显示") throw new Exception("Host software fallback not visible");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, false);
-                    if (testBar.MediaPathText != "软件编码 · CPU 显示") throw new Exception("Viewer CPU fallback not visible");
+                    if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · CPU 显示") throw new Exception("Viewer CPU fallback not visible");
                     testBar.SetMediaPath(media with { Codec = RelaxDesk.Core.MediaCodec.DeflateBgra }, false);
-                    if (testBar.MediaPathText != "图像兼容编码 · CPU 显示") throw new Exception("Image codec mislabeled hardware");
+                    if (testBar.MediaPathText != "RGB 像素无损 · CPU 显示") throw new Exception("Image codec mislabeled hardware");
                     testBar.SetSession("new session", true);
                     if (testBar.MediaPathText != "等待首帧") throw new Exception("Reconnect retained a stale media path");
                     if(releaseRequests!=1||testBar.TextInputAction.IsEnabled)throw new Exception("Toolbar reveal must release input; text commit requires negotiation");

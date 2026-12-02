@@ -13,10 +13,11 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "deflate" or "lossless" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":"test-hardware"})info.ArgumentList.Add(value);
+        if (mode == "h264-444-host-fallback") info.Environment.Remove(RelaxDesk.Windows.H264444Codec.PathVariable);
         using var host=Process.Start(info)??throw new IOException("Settings Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host closed");string pin=Read().Split(": ")[1],token=Read().Split(": ")[1];_=Read();
         var logs=Task.Run(async()=>
@@ -43,6 +44,8 @@ public sealed partial class ViewerWindow
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
+        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback")
+            window.pictureMode.SelectedIndex = 2;
         if (mode == "lossless")
         {
             window.pictureMode.SelectedIndex = 1;
@@ -56,6 +59,27 @@ public sealed partial class ViewerWindow
             try
             {
                 running=window.ConnectVideo();await Until(()=>window.videoSettingsSession?.Ready==true);
+                if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback")
+                {
+                    bool expected444 = mode == "h264-444";
+                    await Until(() => window.sessionToolbar is not null);
+                    string media = window.sessionToolbar!.MediaPathText;
+                    string? reason = mode switch
+                    {
+                        "h264-444-fallback" => "Viewer.Picture444LocalFallback",
+                        "h264-444-host-fallback" => "Viewer.Picture444HostFallback",
+                        _ => null
+                    };
+                    if (reason is not null && !media.Contains(RelaxDesk.Core.Localization.Strings.Get(reason), StringComparison.Ordinal))
+                        throw new IOException("Wrong 4:4:4 fallback reason: " + media);
+                    if (window.settingsCodec != (expected444 ? MediaCodec.H264444 : MediaCodec.H264) ||
+                        !media.Contains(expected444 ? "4:4:4" : "4:2:0", StringComparison.Ordinal) ||
+                        window.chromaNotice.IsVisible == expected444)
+                        throw new IOException("4:4:4 mode, fallback notice or actual format was incorrect: " + media);
+                    window.StopConnection(); await running;
+                    Console.WriteLine($"PASS {mode} negotiated and rendered: {media}");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode == "lossless" &&
                     (window.settingsCodec != MediaCodec.DeflateBgra || window.allowVideoScaling ||
                      window.videoSettingsSession?.Current.MaximumHeight is not null))

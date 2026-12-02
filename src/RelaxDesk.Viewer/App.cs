@@ -25,6 +25,11 @@ public sealed class App : Application
     {
         VerificationMode=args.Any(value=>value.StartsWith("--",StringComparison.Ordinal));
         if (args is ["--version"]) { Console.WriteLine(BuildIdentity.Version); return; }
+        if (args is ["--h264-444-probe"])
+        {
+            Environment.ExitCode = H264444Codec.Probe(decode: true, CancellationToken.None) is null ? 1 : 0;
+            return;
+        }
         ViewerSmokeSettings? smoke = null;
         if (args is ["--render-smoke"])
         {
@@ -228,7 +233,13 @@ public sealed partial class ViewerWindow : Window
             return WindowsQuicDatagrams.Connect(endpoint, certificate);
         }
         using var relay = target.Relay is null ? null : new DeviceRelayTransport(target.Relay);
-        using var connection = new SessionClient { ClientPlatform = "Windows", DeflateOnly = target.RgbLossless, Transport = relay, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        var highChroma = target.H264444
+            ? await Task.Run(() => H264444Codec.Probe(decode: true, cancellation.Token), cancellation.Token)
+            : null;
+        bool negotiated444 = false;
+        string? displayedChromaWarning = null;
+        chromaNotice.Visibility = Visibility.Collapsed;
+        using var connection = new SessionClient { ClientPlatform = "Windows", DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
@@ -257,6 +268,14 @@ public sealed partial class ViewerWindow : Window
         long heartbeatReplies = 0;
         var pacing = Stopwatch.StartNew(); double last = 0;
         System.Windows.Threading.DispatcherTimer? heartbeat = null;
+        async Task HideChromaNotice(string warning)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(8), cancellation.Token); }
+            catch (OperationCanceledException) { return; }
+            if (ReferenceEquals(session, cancellation) && displayedChromaWarning == warning)
+                chromaNotice.Visibility = Visibility.Collapsed;
+        }
+
         void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null)
         {
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
@@ -273,7 +292,19 @@ public sealed partial class ViewerWindow : Window
                 if(!AcceptVideoFrame(frame))return;
                 SetViewportVideoSize(frame.Width,frame.Height);if(gpu&&drawnViewport is not null)ViewportDrawn(drawnViewport);
                 LocalizedText.Bind(status,"Text","Viewer.StatusConnectedFormat",frame.Width,frame.Height,Strings.Get(gpu ? "Viewer.DisplayModeGpu" : "Viewer.DisplayModeCompat"));
-                sessionToolbar?.SetMediaPath(frame, gpu);
+                string? fallback = target.H264444 && frame.Codec != MediaCodec.H264444
+                    ? highChroma is null ? "Viewer.Picture444LocalFallback" : negotiated444
+                        ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"
+                    : null;
+                sessionToolbar?.SetMediaPath(frame, gpu, fallback);
+                if (fallback is not null && fallback != displayedChromaWarning)
+                {
+                    displayedChromaWarning = fallback;
+                    LocalizedText.Bind(chromaNoticeText, "Text", fallback);
+                    chromaNotice.Visibility = Visibility.Visible;
+                    _ = HideChromaNotice(fallback);
+                }
+                else if (fallback is null) chromaNotice.Visibility = Visibility.Collapsed;
                 DisplayPresented(frame);ExerciseWindow(count);
                 audioSession?.VideoPresented(frame.Timestamp100ns);
                 VideoSettingsPresented(frame);
@@ -423,6 +454,8 @@ public sealed partial class ViewerWindow : Window
                 var ping=new Packet("ping-v2",++sequence,QueryVideoQueue:true);roundTrip.Sent(ping.Sequence);if (!outgoing.Writer.TryWrite(ping)) cancellation.Cancel();
             };
             heartbeat.Start();
+        negotiated444 = connection.Capabilities.Contains("h264-444");
+        if (negotiated444) preferGpu = false;
         if (preferGpu)
         {
             try
@@ -564,7 +597,7 @@ public sealed partial class ViewerWindow : Window
                 void KeyFrame() => Dispatcher.BeginInvoke((Action)RequestKeyFrame);
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
-                MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? true); D3D11Renderer? renderer = null;
+                MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? true, highChroma, cancellation.Token); D3D11Renderer? renderer = null;
                 DecodedSurface? retained = null; Task<MediaFrame>? pendingRead = null; Task? ioNotification = null;
                 using var ioReady = new AutoResetEvent(false);
                 WaitHandle[] wake = [ioReady, repaintSignal, cancellation.Token.WaitHandle];
@@ -639,7 +672,7 @@ public sealed partial class ViewerWindow : Window
                         Interlocked.Add(ref videoReceivedBytes, frameBytes); metrics.Traffic(frameBytes);
                         metrics.Add("capture",frame.CaptureMicroseconds/1000d);metrics.Add("encode",frame.EncodeMicroseconds/1000d);
                         if(!AcceptVideoFrame(frame)){Interlocked.Increment(ref skipped);continue;}
-                        string capability = frame.Codec == MediaCodec.H264 ? "h264" : "deflate";
+                        string capability = frame.Codec switch { MediaCodec.H264 => "h264", MediaCodec.H264444 => "h264-444", _ => "deflate" };
                         if (!connection.Capabilities.Contains(capability)) throw new InvalidDataException("Unnegotiated codec");
                         if (smoke?.SimulateGap == true && !simulatedGap && receivedFrames == 15) { simulatedGap = true; continue; }
                         if (gpu)

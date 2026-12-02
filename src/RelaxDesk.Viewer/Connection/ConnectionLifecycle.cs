@@ -12,7 +12,7 @@ public sealed partial class ViewerWindow
     CancellationTokenSource? connectionRun;
     ConnectionPhase connectionPhase;
     int connectionGeneration;
-    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false)
+    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
     sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable, bool RequiresTcpRecovery);
     void StopConnection() { connectionRun?.Cancel(); session?.Cancel(); }
@@ -57,7 +57,8 @@ public sealed partial class ViewerWindow
         }
         if (pictureMode.SelectedIndex == 1)
             target = target with { RgbLossless = true, Network = NetworkMode.Tcp };
-        if (!target.RgbLossless && smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
+        if (pictureMode.SelectedIndex == 2) target = target with { H264444 = true, Network = NetworkMode.Tcp };
+        if (!target.RgbLossless && !target.H264444 && smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
         bool remember = rememberCredentials.IsChecked == true, credentialSaved = false;
         using var lifetime = new CancellationTokenSource(); connectionRun = lifetime;
         connectionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);

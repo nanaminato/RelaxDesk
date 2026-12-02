@@ -16,6 +16,8 @@ public sealed class MediaDecoder : IDisposable
     readonly Action requestKeyFrame;
     readonly Action<string> diagnostic;
     H264Decoder? decoder;
+    readonly H264444Codec? chroma444;
+    readonly CancellationToken cancellation;
     int width, height;
     MediaCodec codec;
     bool requested, disableHardware;
@@ -23,8 +25,8 @@ public sealed class MediaDecoder : IDisposable
     long displayGeneration;
     int videoGeneration;
     public int Generation { get; private set; }
-    public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true)
-    { this.requestKeyFrame = requestKeyFrame; this.diagnostic = diagnostic ?? (_ => { }); disableHardware = !preferHardware; }
+    public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true, H264444Codec? highChroma = null, CancellationToken cancellation = default)
+    { this.requestKeyFrame = requestKeyFrame; this.diagnostic = diagnostic ?? (_ => { }); disableHardware = !preferHardware; chroma444 = highChroma; this.cancellation = cancellation; }
     bool Prepare(MediaFrame frame)
     {
         bool reset = continuity.NeedsKeyFrame;
@@ -56,7 +58,12 @@ public sealed class MediaDecoder : IDisposable
         if (!Prepare(frame)) return null;
         var timer = Stopwatch.StartNew();
         byte[]? pixels;
-        if (frame.Codec == MediaCodec.DeflateBgra)
+        if (frame.Codec == MediaCodec.H264444)
+        {
+            if (chroma444 is null || !frame.KeyFrame) throw new InvalidDataException("H.264 4:4:4 decoder unavailable");
+            pixels = chroma444.Decode(frame.Data, frame.Width, frame.Height, cancellation);
+        }
+        else if (frame.Codec == MediaCodec.DeflateBgra)
         {
             pixels = new byte[checked(frame.Width * frame.Height * 4)];
             using var zip = new DeflateStream(new MemoryStream(frame.Data), CompressionMode.Decompress);

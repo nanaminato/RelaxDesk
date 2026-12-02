@@ -20,6 +20,7 @@ public sealed record ViewerPreferences
     public int? VideoMaximumHeight { get; init; }
     public bool AutomaticVideoQuality { get; init; }
     public bool RgbLossless { get; init; }
+    public bool H264444 { get; init; }
     public ViewerLoginName[] LoginNames { get; init; } = [];
 
     public void Validate()

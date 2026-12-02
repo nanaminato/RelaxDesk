@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$RoleDirectory,[Parameter(Mandatory)][string]$CompilerDirectory,[string]$OutputDirectory='', [switch]$CheckOnly)
+param([Parameter(Mandatory)][string]$RoleDirectory,[Parameter(Mandatory)][string]$CompilerDirectory,[string]$OutputDirectory='', [switch]$CheckOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Push-Location $root
@@ -25,7 +25,7 @@ try {
         $work=Join-Path $output ('source-'+$role);Expand-Archive -LiteralPath $archive -DestinationPath $work
         $payload=Join-Path $work ('RelaxDesk-'+$role+'-win-x64')
         $metadata=Get-Content -LiteralPath (Join-Path $payload 'package.json') -Raw | ConvertFrom-Json
-        if($metadata.role -cne $role.ToLowerInvariant() -or !$metadata.self_contained -or $metadata.rid -ne 'win-x64' -or $metadata.working_tree_dirty){throw 'Invalid role package metadata'}
+        if($metadata.role -cne $role.ToLowerInvariant() -or $metadata.self_contained -isnot [bool] -or $metadata.rid -ne 'win-x64' -or $metadata.working_tree_dirty){throw 'Invalid role package metadata'}
         if($metadata.revision -cne $revision){throw "Role package revision does not match the installer recipe: $role"}
         if(!$metadata.version -or !$metadata.file_version){throw "Role package version is missing: $role"}
         if($sharedVersion -and ($metadata.version -cne $sharedVersion -or $metadata.file_version -cne $sharedFileVersion)){throw 'Host/Viewer versions differ'}

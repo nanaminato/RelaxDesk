@@ -1,6 +1,6 @@
 RelaxDesk Host (Windows x64, experimental)
 
-1. Extract the whole ZIP into a new local folder and double-click "Start-RelaxDesk-Host.cmd". You do not need .NET or developer tools. Do not copy only the EXE.
+1. Extract the whole ZIP into a new local folder and double-click "Start-RelaxDesk-Host.cmd". The default package requires the .NET 11 Desktop Runtime (x64). Self-contained release packages include the runtime. Keep the complete directory.
 2. Open "Connection" > "Login settings" (from the login overview), then save a user name and password. Use 6-64 characters for the user name and 8-128 for the password. Choose a listening address and start sharing. You may explicitly select `0.0.0.0` to listen on every IPv4 interface or `::` for every IPv6 interface. In the Viewer, enter the actual IP address and port that can reach this server.
 3. On the first connection, the Viewer must verify the TLS fingerprint shown in "Login settings". After the password succeeds, check the device fingerprint in the approval window on the Host and approve it. Once approved, the Host provides clipboard and audio according to the Viewer's requests.
 4. Afterwards, the same device can connect directly with a valid password, including unattended reconnects after a network interruption. Revoke devices under "Trusted devices". Changing the password clears existing device approvals.

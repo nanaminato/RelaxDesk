@@ -50,6 +50,7 @@ internal sealed partial class SessionStatisticsWindow:Window
     readonly CancellationTokenSource lifetime=new();readonly Func<ViewerStatistics> source;
     readonly ViewerConnectionDetails connection;
     readonly Func<double> latestRtt;
+    readonly Func<string> mediaFormat;
     readonly string localOs = LocalOsDescription();
     public Task Completion{get;private set;}=Task.CompletedTask;
     internal string DisplayText=>ReportText.Text;
@@ -72,10 +73,10 @@ internal sealed partial class SessionStatisticsWindow:Window
         "udp-host-send-interrupted" => Strings.Get("Ui.SessionStatistics.Text509"),
         _ => Strings.Get("Ui.SessionStatistics.Text515")
     };
-    public SessionStatisticsWindow(Window owner,Func<ViewerStatistics> source,ViewerConnectionDetails connection, Func<double> latestRtt)
+    public SessionStatisticsWindow(Window owner,Func<ViewerStatistics> source,ViewerConnectionDetails connection, Func<double> latestRtt, Func<string> mediaFormat)
     {
         InitializeComponent();
-        Owner=owner;this.source=source;this.connection=connection;this.latestRtt=latestRtt;
+        Owner=owner;this.source=source;this.connection=connection;this.latestRtt=latestRtt;this.mediaFormat=mediaFormat;
         EndpointLabel.Text = connection.Endpoint;
         ReportScroll.MaxHeight = Math.Clamp(owner.ActualHeight - 190, 190, 460);
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyReport()));
@@ -168,7 +169,7 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string transport = sample.Transport + FallbackDescription(sample.Transport == "TCP/TLS" ? sample.Fallback : null);
                 string mediaSummary = route + "\n" + Strings.Format("Ui.SessionStatistics.Text429",transport,rtt,traffic,fps);
                 string videoDetails = Strings.Format("Ui.SessionStatistics.Text384",size,connection.InputVersion,connection.DisplayVersion,connection.VideoVersion) +
-                    Strings.Format("Ui.SessionStatistics.Text130",features);
+                    Strings.Format("Ui.SessionStatistics.Text130",features) + "\n" + mediaFormat() + "\n";
                 string header =
                     Strings.Format("Ui.SessionStatistics.Text499",DateTimeOffset.UtcNow,connection.ConnectedAt.UtcDateTime) +
                     Strings.Format("Ui.SessionStatistics.Text374",connection.ActivityId,BuildIdentity.Display,RuntimeInformation.ProcessArchitecture,localOs) +
@@ -204,7 +205,7 @@ public sealed partial class ViewerWindow
         if (statisticsWindow is { } existing) { if (existing.IsVisible) existing.Activate(); return; }
         ReleaseHeldInputs();
         var counters = toolbarStatisticsSource;
-        var window = new SessionStatisticsWindow(this, statisticsSource, connectionDetails, () => counters?.Invoke().ControlRtt ?? -1);
+        var window = new SessionStatisticsWindow(this, statisticsSource, connectionDetails, () => counters?.Invoke().ControlRtt ?? -1, () => sessionToolbar?.MediaPathText ?? "");
         statisticsWindow = window;
         window.Closed += (_, _) => { if (ReferenceEquals(statisticsWindow, window)) statisticsWindow = null; };
         _ = Dispatcher.BeginInvoke(() =>

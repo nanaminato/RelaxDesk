@@ -98,6 +98,11 @@ if (args.Length == 0)
     Console.Write("Port [48200]: "); string localPort = Console.ReadLine()?.Trim() ?? "";
     args = [localIp, string.IsNullOrEmpty(localPort) ? "48200" : localPort, "dxgi"];
 }
+if (args is ["--h264-444-probe"])
+{
+    Environment.ExitCode = H264444Codec.Probe(decode: false, CancellationToken.None) is null ? 1 : 0;
+    return;
+}
 if (args is ["--deployment-info"])
 {
     Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {

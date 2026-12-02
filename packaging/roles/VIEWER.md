@@ -1,6 +1,6 @@
 RelaxDesk Viewer (Windows x64, experimental)
 
-1. Extract the whole ZIP into a new local folder and double-click "Start-RelaxDesk-Viewer.cmd". You do not need .NET or developer tools. Do not copy only the EXE.
+1. Extract the whole ZIP into a new local folder and double-click "Start-RelaxDesk-Viewer.cmd". The default package requires the .NET 11 Desktop Runtime (x64). Self-contained release packages include the runtime. Keep the complete directory.
 2. Enter the IP address, port, and the user name and password configured on the Host. Before the first connection, compare the Host TLS fingerprint and wait for the Host to approve this device.
 3. An approved device can connect directly with the correct password. Unexpected network interruptions are retried a limited number of times; by default the password is kept only for this connection and its reconnects. With "Remember my credentials" checked, the successful user name and password are stored by Windows Credential Manager for the current Windows user only; clearing the check deletes the entry for that address.
 4. Click "Show options" and choose text, image, HTML, file clipboard and audio under "Local resources". After the connection is approved, copy files or folders in File Explorer on either side and paste on the other side when ready.

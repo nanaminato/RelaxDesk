@@ -103,6 +103,12 @@
                         <TextBlock TextWrapping="Wrap" Foreground="DimGray"><Run Text="{ui:Loc Viewer.DisplayUnavailableTitle}" /><LineBreak /><LineBreak /><Run Text="{ui:Loc Viewer.DisplayUnavailableBody}" /></TextBlock>
                     </Border>
                 </Grid>
+                <Border x:Name="chromaNotice" Visibility="Collapsed" Panel.ZIndex="1" IsHitTestVisible="False"
+                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16,42,16,0" MaxWidth="620"
+                        Background="#E6172740" CornerRadius="8" Padding="12,8">
+                    <TextBlock x:Name="chromaNoticeText" Foreground="White" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                </Border>
                 <ScrollBar x:Name="horizontalPan" Grid.Row="1" Orientation="Horizontal" Height="12" Visibility="Collapsed" />
                 <ScrollBar x:Name="verticalPan" Grid.Column="1" Orientation="Vertical" Width="12" Visibility="Collapsed" />
             </Grid>
@@ -173,6 +179,7 @@
                                     <ComboBox x:Name="pictureMode" SelectedIndex="0" Margin="0,0,0,12">
                                         <ComboBoxItem Content="{ui:Loc Viewer.PictureStandard}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.PictureLossless}" />
+                                        <ComboBoxItem Content="H.264 4:4:4" />
                                     </ComboBox>
                                     <TextBlock Text="{ui:Loc Viewer.PictureLosslessHint}" TextWrapping="Wrap"
                                                Foreground="#52647E" Margin="0,0,0,12" />
