@@ -82,15 +82,24 @@ try {
 
     foreach ($app in @(
         @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @() },
+        @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @('--native-smoke'); native = $true },
         @{ folder = 'dotnet-wpf'; name = 'Example.Wpf'; framework = 'Microsoft.WindowsDesktop.App'; arguments = @('--smoke') }
     )) {
-        $case = Join-Path $output $app.folder
+        $case = Join-Path $output $(if ($app.native) { 'dotnet-native-library' } else { $app.folder })
         $null = [IO.Directory]::CreateDirectory($case)
         $published = Join-Path $case 'publish'
         $project = Join-Path $case 'package.json'
         $csproj = Join-Path $PSScriptRoot "examples/$($app.folder)/$($app.name).csproj"
         & dotnet $cli publish --trusted $csproj $published '-' win-x64
         if ($LASTEXITCODE) { throw "Publish failed for $($app.name)." }
+        if ($app.native) {
+            $libraryProject = Join-Path $PSScriptRoot 'examples/native-library/Example.Native.csproj'
+            $libraryOutput = Join-Path $case 'native-build'
+            dotnet publish $libraryProject -c Release -r win-x64 -o $libraryOutput
+            if ($LASTEXITCODE) { throw 'Native library publish failed.' }
+            $nativeDirectory = [IO.Directory]::CreateDirectory((Join-Path $published 'native')).FullName
+            Copy-Item -LiteralPath (Join-Path $libraryOutput 'Example.Native.dll') -Destination $nativeDirectory
+        }
         & dotnet $cli init-dotnet --trusted $project $csproj $published
         if ($LASTEXITCODE) { throw "Project generation failed for $($app.name)." }
         $config = Get-Content -LiteralPath $project -Raw | ConvertFrom-Json
@@ -103,6 +112,13 @@ try {
         $target = Join-Path $case 'installed'
         & $setup --silent --directory $target
         if ($LASTEXITCODE) { throw "Setup failed for $($app.name)." }
+        if ($app.native) {
+            $nativeFile = 'native/Example.Native.dll'
+            if ((Get-FileHash -LiteralPath (Join-Path $published $nativeFile)).Hash -cne
+                (Get-FileHash -LiteralPath (Join-Path $target $nativeFile)).Hash) {
+                throw 'Installed native library does not match its published file.'
+            }
+        }
         $probe = [Diagnostics.ProcessStartInfo]::new((Join-Path $target "$($app.name).exe"))
         $probe.UseShellExecute = $false
         foreach ($argument in $app.arguments) { $probe.ArgumentList.Add($argument) }
@@ -122,7 +138,7 @@ try {
             & $setup --silent --directory $target --uninstall
         }
         if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw "Uninstall failed for $($app.name)." }
-        Write-Output "PASS: publish, initialize, install, run and uninstall $($app.name)."
+        Write-Output "PASS: publish, initialize, install, run and uninstall $(Split-Path $case -Leaf)."
     }
 } finally {
     try {
