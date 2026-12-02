@@ -403,7 +403,14 @@ public partial class MainWindow : Window
         var rebased = project.Sources.Select(source =>
         {
             string original = Path.GetFullPath(source.Directory, Path.GetDirectoryName(projectPath)!);
-            return source with { Directory = RebaseProjectPath(destinationDirectory, original) };
+            var mapping = Source.FromDirectory(original, destination);
+            if (Path.IsPathRooted(mapping.Directory))
+                throw new InvalidDataException(Text("StudioSaveSameVolume", original));
+            var exclusions = source.Exclude;
+            if (mapping.Exclude is [var projectFile]
+                && !(exclusions ?? []).Contains(projectFile, StringComparer.OrdinalIgnoreCase))
+                exclusions = [.. exclusions ?? [], projectFile];
+            return source with { Directory = mapping.Directory, Exclude = exclusions };
         }).ToArray();
         string? icon = project.Icon is null ? null : RebaseProjectPath(destinationDirectory,
             Path.GetFullPath(project.Icon, Path.GetDirectoryName(projectPath)!));

@@ -45,6 +45,8 @@ Studio edits product metadata and sources, switches between forms and JSON, can 
 
 When the Studio output directory already exists, Build creates a new child directory for the build. Earlier artifacts remain available and Open output opens the latest successful build for the selected project and output path.
 
+When you save a project JSON inside a source directory, Studio adds an exclusion for that file to the affected mappings. Save As also rebases the sources and installer icon relative to the new project path.
+
 Studio's Recent menu lists up to ten recently opened or saved project paths. The list is stored locally per Windows user.
 
 After building, use **Preview built setup** to open the generated installer's introduction, license, path editor, and component prompts as configured. The preview exits before staging and does not modify the installation. To preview a different language, run `Setup.exe --preview --language ja-JP`. With `--silent --preview`, setup validates its embedded manifest and exits without opening windows or performing any installation.
