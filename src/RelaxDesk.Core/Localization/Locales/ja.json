@@ -2,6 +2,9 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Host.ConnectionQr": "接続用 QR コード",
+    "Host.ConnectionQrHint": "Android で「PC を追加」から QR コードをスキャンし、接続先のアドレスまたは中継を選択します。",
+    "Host.ConnectionQrUnavailable": "共有できるアドレスまたは登録済みの中継デバイス ID がありません。",
     "Admission.NewTotpDevice": "認証アプリのコードで新しいデバイスを承認しました: {0}",
     "Admission.TotpRejected": "認証に失敗しました。コードを確認するか、ホストが利用可能になってから再接続してください。",
     "Admission.UpdateRequired": "両端末の RelaxDesk を更新してから再試行してください。",

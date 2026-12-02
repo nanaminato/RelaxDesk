@@ -2,6 +2,9 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
+    "Host.ConnectionQr": "Código QR de conexión",
+    "Host.ConnectionQrHint": "En Android, abre Añadir PC, escanea el código QR y elige una dirección o el servidor de retransmisión.",
+    "Host.ConnectionQrUnavailable": "No hay una dirección para compartir ni un ID de retransmisión registrado.",
     "Admission.NewTotpDevice": "Nuevo dispositivo autorizado con un código del autenticador: {0}",
     "Admission.TotpRejected": "Error de autenticación. Comprueba el código o vuelve a conectarte cuando el equipo remoto esté disponible.",
     "Admission.UpdateRequired": "Actualiza RelaxDesk en ambos dispositivos e inténtalo de nuevo.",

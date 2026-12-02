@@ -2,6 +2,9 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
+    "Host.ConnectionQr": "Code QR de connexion",
+    "Host.ConnectionQrHint": "Sur Android, ouvrez Ajouter un PC, scannez le code QR et choisissez une adresse ou le relais.",
+    "Host.ConnectionQrUnavailable": "Aucune adresse partageable ni aucun ID de relais enregistré.",
     "Admission.NewTotpDevice": "Nouvel appareil autorisé par un code d’authentification : {0}",
     "Admission.TotpRejected": "Échec de l’authentification. Vérifiez le code ou reconnectez-vous lorsque l’hôte est disponible.",
     "Admission.UpdateRequired": "Mettez RelaxDesk à jour sur les deux appareils, puis réessayez.",

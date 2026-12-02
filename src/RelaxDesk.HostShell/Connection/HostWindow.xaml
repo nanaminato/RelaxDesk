@@ -173,6 +173,8 @@
                             <DockPanel Margin="0,4,0,0">
                                 <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                                     <Button x:Name="start" Content="{ui:Loc Host.StartSharing}" Margin="0,4,12,4" />
+                                    <Button x:Name="connectionQrButton" Content="{ui:Loc Host.ConnectionQr}" Margin="0,4,12,4"
+                                            IsEnabled="False" />
                                 </WrapPanel>
                                 <TextBlock VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold">
                                     <Hyperlink x:Name="loginLink"><Run Text="{ui:Loc Host.ConfigureLogin}" /></Hyperlink>

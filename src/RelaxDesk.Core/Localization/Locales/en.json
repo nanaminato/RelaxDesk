@@ -2,6 +2,9 @@
   "code": "en",
   "displayName": "English",
   "strings": {
+    "Host.ConnectionQr": "Connection QR code",
+    "Host.ConnectionQrHint": "On Android, open Add PC, choose Scan QR code, then select an address or the relay.",
+    "Host.ConnectionQrUnavailable": "No shareable address or registered relay device ID is available.",
     "Admission.NewTotpDevice": "New device authorized with an authenticator code: {0}",
     "Admission.TotpRejected": "Authentication failed. Check the code or reconnect when the Host is available.",
     "Admission.UpdateRequired": "Update RelaxDesk on both devices and try again.",

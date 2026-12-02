@@ -2,6 +2,9 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
+    "Host.ConnectionQr": "连接二维码",
+    "Host.ConnectionQrHint": "在 Android 端打开「添加电脑」，选择「扫描二维码」，然后选择连接地址或中继。",
+    "Host.ConnectionQrUnavailable": "当前没有可分享的地址或已注册的中继设备 ID。",
     "Admission.NewTotpDevice": "已使用身份验证器验证码授权新设备：{0}",
     "Admission.TotpRejected": "身份验证失败。请检查验证码，或等待被控端可用后重连。",
     "Admission.UpdateRequired": "请更新两端的 RelaxDesk，然后重试。",
