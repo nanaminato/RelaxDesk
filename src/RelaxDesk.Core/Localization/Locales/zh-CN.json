@@ -654,6 +654,14 @@
     "Devices.PendingTrustReset": "保存时将重置信任。",
     "Devices.ClipboardBusy": "Windows 剪贴板正由另一个 RelaxDesk 会话使用。",
     "Viewer.PictureH264444": "H.264 4:4:4",
-    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del"
+    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del",
+    "Directory.SavedServers": "已保存的中心服务器",
+    "Directory.UseDevice": "使用此设备",
+    "Directory.ConfigureServer": "配置中心服务器",
+    "Directory.RouteSummary": "设备 ID {0}\n{1}\n服务器 UUID {2}",
+    "Directory.CertificateNotTrusted": "未信任此服务器证书。",
+    "Devices.Credentials": "登录凭据",
+    "Devices.ConnectionTab": "连接",
+    "Devices.HostAddress": "主机地址"
   }
 }

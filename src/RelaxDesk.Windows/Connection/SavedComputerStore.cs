@@ -32,7 +32,8 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
     }
 }
 
-public sealed record SavedComputers(int Format, SavedComputer[] Entries, bool SaveThumbnails = false, bool ListView = false);
+public sealed record SavedComputers(int Format, SavedComputer[] Entries, bool SaveThumbnails = false, bool ListView = false,
+    DeviceDirectorySettings[]? DirectoryServers = null);
 
 public sealed class SavedComputerStore(string file)
 {
@@ -65,10 +66,19 @@ public sealed class SavedComputerStore(string file)
         return value;
     }
 
+    static bool ValidDirectory(DeviceDirectorySettings? settings) =>
+        settings?.Origin is { IsAbsoluteUri: true } origin &&
+        DeviceDirectorySettings.Parse(origin.AbsoluteUri, settings.ServerId.ToString()) is not null &&
+        (settings.CertificateSha256 is null || DeviceDirectoryProtocol.IsHash(settings.CertificateSha256));
+
     static void Validate(SavedComputers value)
     {
         if (value.Format != 1) throw new NotSupportedException("Unsupported device collection version");
         if (value.Entries is null || value.Entries.Length > MaximumEntries) throw new InvalidDataException("Invalid device collection");
+        if (value.DirectoryServers is { } servers &&
+            (servers.Length > 100 || servers.Any(server => !ValidDirectory(server)) ||
+             servers.Select(server => (server.Origin, server.ServerId)).Distinct().Count() != servers.Length))
+            throw new InvalidDataException("Invalid directory server catalog");
         var ids = new HashSet<Guid>();
         foreach (var device in value.Entries)
         {

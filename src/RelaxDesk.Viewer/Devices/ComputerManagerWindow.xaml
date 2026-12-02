@@ -47,8 +47,81 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="DeviceMoreButton" TargetType="Button">
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Foreground" Value="#3A516C"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="chip" CornerRadius="7" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                            <TextBlock Text="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="chip" Property="Background" Value="#E4EFFD"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="chip" Property="Background" Value="#D2E4FC"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="chip" Property="BorderBrush" Value="#1869C8"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DeviceFlyout" TargetType="ContextMenu">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="MinWidth" Value="196"/>
+            <Setter Property="Padding" Value="5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Margin="7,4,7,9" Padding="{TemplateBinding Padding}" CornerRadius="10"
+                                Background="White" BorderBrush="#D7E2EF" BorderThickness="1" UseLayoutRounding="True">
+                            <Border.Effect><DropShadowEffect Color="#263D5C" BlurRadius="12" ShadowDepth="2" Opacity="0.20"/></Border.Effect>
+                            <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                            </ScrollViewer>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DeviceFlyoutItem" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#19283D"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="MinHeight" Value="34"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="row" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}"
+                                BorderBrush="Transparent" BorderThickness="1">
+                            <DockPanel LastChildFill="True">
+                                <ContentPresenter DockPanel.Dock="Left" ContentSource="Icon" Width="18" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="#EDF4FE"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="row" Property="BorderBrush" Value="#1869C8"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DeviceFlyoutDelete" TargetType="MenuItem" BasedOn="{StaticResource DeviceFlyoutItem}">
+            <Setter Property="Foreground" Value="#A9232D"/>
+        </Style>
+        <Style x:Key="DeviceFlyoutSeparator" TargetType="Separator">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Separator">
+                        <Border Background="#E2EAF3" Height="1" Margin="9,4"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <DataTemplate x:Key="DeviceTemplate">
-            <Grid x:Name="tile" Width="236" Margin="0,0,12,12" Background="Transparent" MouseRightButtonUp="DeviceRightClick">
+            <Grid x:Name="tile" Width="236" Margin="0,0,12,12" Background="Transparent" MouseRightButtonUp="DeviceRightClick" PreviewKeyDown="DeviceMenuKeyDown">
                 <Button Style="{StaticResource Card}" Click="DeviceClick" AutomationProperties.Name="{Binding Name}">
                     <Grid Margin="12">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -67,9 +140,9 @@
                         </StackPanel>
                     </Grid>
                 </Button>
-                <Button Content="&#x2026;" ToolTip="{ui:Loc Devices.More}" AutomationProperties.Name="{ui:Loc Devices.More}"
-                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,8,8" MinWidth="32" MinHeight="28"
-                        Padding="4,0" Click="DeviceMenu" />
+                <Button Style="{StaticResource DeviceMoreButton}" ToolTip="{ui:Loc Devices.More}" AutomationProperties.Name="{ui:Loc Devices.More}"
+                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,8,8"
+                        Click="DeviceMenu" />
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding ListView, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True">

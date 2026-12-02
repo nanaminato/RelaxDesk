@@ -23,7 +23,7 @@ public sealed partial class ViewerWindow
         InitializeComponent();
         openDirectory.Click += (_, _) =>
         {
-            if (connectionRun is not null) return;
+            if (managedComputer || connectionRun is not null) return;
             var preferences = new DirectoryPreferences(host: false);
             new DeviceDirectoryWindow(this, preferences.Write, preferences.Read(), viewer: true, selected: SetRelayTarget).ShowDialog();
         };

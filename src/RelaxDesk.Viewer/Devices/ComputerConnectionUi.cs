@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.SharedUI;
@@ -39,7 +40,8 @@ public sealed partial class ViewerWindow
         loginName.Text = device.UserName;
     }
 
-    internal ComputerEdit? EditComputer(Window owner, SavedComputer? device, ViewerCredential? credential, ViewerPreferences defaults)
+    internal ComputerEdit? EditComputer(Window owner, SavedComputer? device, ViewerCredential? credential, ViewerPreferences defaults,
+        IReadOnlyList<DeviceDirectorySettings>? directories = null, Func<DeviceDirectorySettings, Task>? rememberDirectory = null)
     {
         Owner = owner;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -72,28 +74,21 @@ public sealed partial class ViewerWindow
         port.TextChanged += (_, _) => EndpointChanged();
 
         var name = new TextBox { MaxLength = 96, Text = device?.Name ?? "" };
-        var nameLabel = LocalizedText.Bind(new Label { Target = name, Padding = new Thickness(0, 0, 0, 4) }, "Content", "Devices.Name");
-        var form = (StackPanel)signInForm;
-        form.Children.Insert(0, name);
-        form.Children.Insert(0, nameLabel);
-        name.Margin = new Thickness(0, 0, 0, 12);
 
         var height = new ComboBox { SelectedValuePath = "Tag", Margin = new Thickness(0, 0, 0, 10) };
         height.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Common.Automatic"));
         foreach (int pixels in new[] { 720, 1080, 1440, 2160 })
             height.Items.Add(new ComboBoxItem { Content = $"{pixels}p", Tag = pixels });
         height.SelectedValue = preferences.VideoMaximumHeight ?? 0;
-        var display = (StackPanel)((TabItem)connectionOptions.Items[1]).Content;
-        display.Children.Add(LocalizedText.Bind(new Label { Target = height, Padding = new Thickness(0, 8, 0, 4) }, "Content", "Devices.Resolution"));
-        display.Children.Add(height);
+        ConfigureComputerEditor(device, name, height, directories ?? [], rememberDirectory);
 
         connect.Visibility = Visibility.Collapsed;
         connect.IsDefault = false;
         var buttons = (StackPanel)connect.Parent;
         var save = LocalizedText.Bind(new Button(), "Content", "Devices.Save");
         var saveConnect = LocalizedText.Bind(new Button { Style = (Style)FindResource("ConnectAction") }, "Content", "Devices.SaveConnect");
-        buttons.Children.Insert(1, save);
-        buttons.Children.Insert(2, saveConnect);
+        buttons.Children.Add(save);
+        buttons.Children.Add(saveConnect);
         cancelConnection.IsCancel = true;
         save.IsDefault = true;
         ComputerEdit? result = null;
@@ -103,6 +98,7 @@ public sealed partial class ViewerWindow
             if (title.Length == 0)
             {
                 LocalizedText.Bind(status, "Text", "Devices.NameRequired");
+                connectionOptions.SelectedIndex = 0;
                 name.Focus();
                 return;
             }
@@ -110,6 +106,7 @@ public sealed partial class ViewerWindow
             if (relayTarget is null && (!int.TryParse(port.Text, out int tcpPort) ||
                 !ConnectionHistory.TryEndpoint(host.Text.Trim(), tcpPort, out endpoint)))
             {
+                connectionOptions.SelectedIndex = 0;
                 LocalizedText.Bind(status, "Text", "Ui.ConnectionLifecycle.Text461");
                 return;
             }
@@ -135,6 +132,120 @@ public sealed partial class ViewerWindow
         ShowDialog();
         token.Clear();
         return result;
+    }
+
+    void ConfigureComputerEditor(SavedComputer? device, TextBox name, ComboBox height,
+        IReadOnlyList<DeviceDirectorySettings> directories, Func<DeviceDirectorySettings, Task>? rememberDirectory)
+    {
+        static void Move(UIElement element, Panel target)
+        {
+            if (LogicalTreeHelper.GetParent(element) is Panel parent) parent.Children.Remove(element);
+            target.Children.Add(element);
+        }
+
+        static StackPanel Field(Control input, string label)
+        {
+            var field = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            field.Children.Add(LocalizedText.Bind(new Label { Target = input, Padding = new Thickness(0, 0, 0, 4) }, "Content", label));
+            Move(input, field);
+            return field;
+        }
+
+        static Grid Pair(UIElement first, UIElement second, GridLength secondWidth)
+        {
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = secondWidth });
+            row.Children.Add(first);
+            Grid.SetColumn(second, 2);
+            row.Children.Add(second);
+            return row;
+        }
+
+        openDirectory.Visibility = optionsButton.Visibility = Visibility.Collapsed;
+        var titleArea = ((Grid)windowToolbar.Child).Children.OfType<StackPanel>().Single();
+        var titles = titleArea.Children.OfType<TextBlock>().ToArray();
+        LocalizedText.Bind(titles[0], "Text", device is null ? "Devices.Add" : "Devices.Edit");
+        titles[1].Text = device?.Name ?? "";
+        titles[1].Visibility = device is null ? Visibility.Collapsed : Visibility.Visible;
+        titles[1].TextTrimming = TextTrimming.CharacterEllipsis;
+
+        SetOptionsExpanded(true);
+        Width = 624;
+        Height = Math.Min(610, SystemParameters.WorkArea.Height);
+        var form = signInForm;
+        var displayTab = (TabItem)connectionOptions.Items[1];
+        var advancedTab = (TabItem)connectionOptions.Items[2];
+        var display = new StackPanel { Margin = new Thickness(16, 13, 16, 10) };
+        var advanced = new StackPanel { Margin = display.Margin };
+
+        var direct = Pair(Field(host, "Devices.HostAddress"), Field(port, "Common.Port"), new GridLength(106));
+        var credentials = new StackPanel { Margin = new Thickness(3, 8, 3, 4) };
+        credentials.Children.Add(Pair(Field(loginName, "Viewer.UserName"), Field(token, "Viewer.Password"), new GridLength(1, GridUnitType.Star)));
+        rememberCredentials.Margin = new Thickness(0, 0, 0, 4);
+        Move(rememberCredentials, credentials);
+        var credentialPanel = LocalizedText.Bind(new Expander
+        {
+            Content = credentials, Margin = new Thickness(0, 12, 0, 0)
+        }, "Header", "Devices.Credentials");
+        token.MaxLength = PasswordVerifier.MaximumPasswordLength;
+        var chooseDirectory = LocalizedText.Bind(new Button(), "Content", "Directory.ConfigureServer");
+        var useDirect = LocalizedText.Bind(new Button(), "Content", "Directory.UseDirect");
+        var routeButtons = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        routeButtons.Children.Add(chooseDirectory);
+        routeButtons.Children.Add(useDirect);
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SlateGray };
+
+        form.Children.Clear();
+        form.Children.Add(Field(name, "Devices.Name"));
+        form.Children.Add(routeButtons);
+        form.Children.Add(direct);
+        form.Children.Add(summary);
+        form.Children.Add(credentialPanel);
+
+        var choices = directories.ToList();
+        var draftDirectory = relayTarget?.Directory;
+        void UpdateRoute()
+        {
+            direct.Visibility = relayTarget is null ? Visibility.Visible : Visibility.Collapsed;
+            useDirect.Visibility = summary.Visibility = relayTarget is null ? Visibility.Collapsed : Visibility.Visible;
+            if (relayTarget is { } target)
+                LocalizedText.Bind(summary, "Text", "Directory.RouteSummary", target.DeviceId,
+                    target.Directory.Origin.AbsoluteUri, target.Directory.ServerId.ToString("D"));
+        }
+        UpdateRoute();
+        chooseDirectory.Click += (_, _) =>
+        {
+            new DeviceDirectoryWindow(this, _ => { }, draftDirectory, viewer: true,
+                saved: server => draftDirectory = server, selected: target =>
+            {
+                draftDirectory = target.Directory;
+                if (target != relayTarget) SetRelayTarget(target);
+                UpdateRoute();
+            }, knownServers: choices.ToArray(), rememberServer: async server =>
+            {
+                if (rememberDirectory is not null) await rememberDirectory(server);
+                choices.RemoveAll(item => item.Origin == server.Origin && item.ServerId == server.ServerId);
+                choices.Insert(0, server);
+            }, currentDeviceId: relayTarget?.DeviceId).ShowDialog();
+        };
+        useDirect.Click += (_, _) =>
+        {
+            SetRelayTarget(null);
+            UpdateRoute();
+        };
+
+        display.Children.Add(Pair(Field(pictureMode, "Viewer.PictureMode"), Field(height, "Devices.Resolution"), new GridLength(1, GridUnitType.Star)));
+        display.Children.Add(Pair(Field(videoFrameRate, "Viewer.FrameRateLimit"), Field(videoBitrate, "Viewer.VideoBitrate"), new GridLength(1, GridUnitType.Star)));
+        Move(autoConnectionQuality, display);
+        Move(startFullScreen, display);
+        Move(gpuRendering, display);
+        advanced.Children.Add(Pair(Field(networkMode, "Viewer.MediaTransport"), Field(fileRateLimit, "Viewer.FileRateLimit"), new GridLength(1, GridUnitType.Star)));
+        Move(resetPin, advanced);
+        displayTab.Content = display;
+        advancedTab.Content = advanced;
+        LocalizedText.Bind(generalTab, "Header", "Devices.ConnectionTab");
     }
 
     internal async Task StartComputer(SavedComputer device, ViewerCredential credential, Action retry, Action edit)

@@ -654,6 +654,14 @@
     "Devices.PendingTrustReset": "La confiance de l’hôte sera réinitialisée à l’enregistrement.",
     "Devices.ClipboardBusy": "Le presse-papiers Windows est utilisé par une autre session RelaxDesk.",
     "Viewer.PictureH264444": "H.264 4:4:4",
-    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del"
+    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del",
+    "Directory.SavedServers": "Serveurs enregistrés",
+    "Directory.UseDevice": "Utiliser cet appareil",
+    "Directory.ConfigureServer": "Configurer le serveur d’annuaire",
+    "Directory.RouteSummary": "ID de l’appareil {0}\n{1}\nUUID du serveur {2}",
+    "Directory.CertificateNotTrusted": "Le certificat du serveur n’a pas été approuvé.",
+    "Devices.Credentials": "Identifiants de connexion",
+    "Devices.ConnectionTab": "Connexion",
+    "Devices.HostAddress": "Adresse de l’hôte"
   }
 }

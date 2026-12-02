@@ -85,6 +85,24 @@ internal sealed class ComputerLibrary(string directory)
     public Task<SavedComputers> Change(Func<SavedComputers, SavedComputers> change, bool replaceBackup = false) =>
         Task.Run(() => store.Update(current => change(current ?? throw new InvalidDataException("Device collection unavailable")), replaceBackup));
 
+    public static DeviceDirectorySettings[] DirectoryChoices(SavedComputers collection, DeviceDirectorySettings? legacy = null) =>
+        (collection.DirectoryServers ?? []).Concat(collection.Entries.Select(entry => entry.Relay?.Directory).OfType<DeviceDirectorySettings>())
+            .Concat(legacy is null ? [] : [legacy])
+            .DistinctBy(server => (server.Origin, server.ServerId)).ToArray();
+
+    public Task<SavedComputers> RememberDirectory(DeviceDirectorySettings server) => Change(current =>
+    {
+        var servers = current.DirectoryServers ?? [];
+        var previous = servers.FirstOrDefault(item => item.Origin == server.Origin && item.ServerId == server.ServerId);
+        if (previous?.CertificateSha256 is not null && server.CertificateSha256 is null)
+            server = previous;
+        return current with
+        {
+            DirectoryServers = [server, .. servers.Where(item =>
+                item.Origin != server.Origin || item.ServerId != server.ServerId).Take(99)]
+        };
+    });
+
     public async Task<SavedComputers> Delete(Guid id)
     {
         Guid? credential = null;

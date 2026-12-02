@@ -77,6 +77,13 @@ public sealed partial class ComputerManagerWindow
                 await Until(() => window.collection is not null);
                 Check(window.devices.Items.Count == 0 && window.empty.IsVisible, "first launch displays the empty device list");
                 Snapshot("empty.png");
+                var directory = new DeviceDirectorySettings(new Uri("https://fixture.example/"), Guid.NewGuid(), new string('C', 64));
+                var otherDirectory = directory with { ServerId = Guid.NewGuid(), CertificateSha256 = null };
+                await window.Write(() => window.library.RememberDirectory(directory));
+                await window.Write(() => window.library.RememberDirectory(otherDirectory));
+                await window.Write(() => window.library.RememberDirectory(directory with { CertificateSha256 = null }));
+                Check(ComputerLibrary.DirectoryChoices(fixtureStore.Load()!).SequenceEqual([directory, otherDirectory]),
+                    "saved servers persist with separate UUIDs and keep a confirmed certificate pin");
                 string? listening;
                 do
                 {
@@ -129,6 +136,14 @@ public sealed partial class ComputerManagerWindow
                 window.detailId = device.Id;
                 window.UpdateDetails();
                 Snapshot("cards.png");
+                var anchor = Children<Button>(window.devices).First(button => button.Style == window.FindResource("DeviceMoreButton"));
+                var flyout = window.ShowDeviceMenu(anchor, System.Windows.Controls.Primitives.PlacementMode.Bottom, keyboard: true)
+                    ?? throw new IOException("Device flyout did not open");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(flyout.IsOpen && flyout.Items.OfType<MenuItem>().All(item => item.Icon is TextBlock) &&
+                    Children<Border>(flyout).Any(border => border.CornerRadius.TopLeft == 10),
+                    "device flyout uses the rounded template and action icons");
+                flyout.IsOpen = false;
                 window.search.Text = "Office";
                 Check(window.devices.Items.Count == 1, "search matches one device");
                 window.search.Clear();

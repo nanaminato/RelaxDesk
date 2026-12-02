@@ -654,6 +654,14 @@
     "Devices.PendingTrustReset": "La confianza del host se restablecerá al guardar.",
     "Devices.ClipboardBusy": "Otra sesión de RelaxDesk está usando el portapapeles de Windows.",
     "Viewer.PictureH264444": "H.264 4:4:4",
-    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del"
+    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del",
+    "Directory.SavedServers": "Servidores guardados",
+    "Directory.UseDevice": "Usar este dispositivo",
+    "Directory.ConfigureServer": "Configurar el servidor de directorio",
+    "Directory.RouteSummary": "ID de dispositivo {0}\n{1}\nUUID del servidor {2}",
+    "Directory.CertificateNotTrusted": "No se ha confiado en el certificado del servidor.",
+    "Devices.Credentials": "Credenciales de inicio de sesión",
+    "Devices.ConnectionTab": "Conexión",
+    "Devices.HostAddress": "Dirección del host"
   }
 }

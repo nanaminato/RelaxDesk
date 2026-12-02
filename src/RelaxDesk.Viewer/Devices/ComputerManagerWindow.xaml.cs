@@ -200,7 +200,10 @@ public sealed partial class ComputerManagerWindow : Window
             await ReadCredential(device);
         var defaults = device?.Preferences ?? await Task.Run(library.DefaultPreferences);
         if (shutdown) return;
-        if (new ViewerWindow(null, managed: true).EditComputer(this, device, credential, defaults) is not { } result) return;
+        var legacyDirectory = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
+        var directories = ComputerLibrary.DirectoryChoices(collection, legacyDirectory);
+        if (new ViewerWindow(null, managed: true).EditComputer(this, device, credential, defaults,
+                directories, server => Write(() => library.RememberDirectory(server))) is not { } result) return;
         string oldAddress = device?.TrustKey ?? "";
         await Write(() => library.Save(result.Device, result.Password, result.Remember));
         if (result.TrustReset is { } reset)
@@ -354,38 +357,50 @@ public sealed partial class ComputerManagerWindow : Window
         await thumbnails.Delete(device.Id);
     }
 
-    void ShowDeviceMenu(FrameworkElement control)
+    ContextMenu? ShowDeviceMenu(FrameworkElement control, PlacementMode placement, bool keyboard = false)
     {
-        if (control.DataContext is not Card card) return;
+        if (control.DataContext is not Card card) return null;
         var device = card.Device;
-        var menu = new ContextMenu { PlacementTarget = control, Placement = PlacementMode.MousePoint };
-        void Item(string key, Func<Task> action)
+        var menu = new ContextMenu
         {
-            var item = LocalizedText.Bind(new MenuItem(), "Header", key);
+            PlacementTarget = control, Placement = placement, Style = (Style)FindResource("DeviceFlyout"),
+            FontFamily = FontFamily, FontSize = FontSize
+        };
+        void Item(string key, string glyph, Func<Task> action, bool destructive = false)
+        {
+            var item = LocalizedText.Bind(new MenuItem
+            {
+                Style = (Style)FindResource(destructive ? "DeviceFlyoutDelete" : "DeviceFlyoutItem"),
+                Icon = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15 }
+            }, "Header", key);
             item.Click += async (_, _) => await Perform(action);
             menu.Items.Add(item);
         }
 
-        Item("Viewer.Connect", () => Connect(device.Id));
+        Item("Viewer.Connect", "\uE7F4", () => Connect(device.Id));
         var phase = sessions.Phase(device.Id);
         if (phase is ConnectionPhase.Connecting or ConnectionPhase.Connected)
-            Item(phase == ConnectionPhase.Connected ? "Devices.Disconnect" : "Viewer.CancelConnection", () =>
+            Item(phase == ConnectionPhase.Connected ? "Devices.Disconnect" : "Viewer.CancelConnection", "\uE711", () =>
             {
                 sessions.Close(device.Id);
                 return Task.CompletedTask;
             });
-        Item("Devices.Edit", () => Edit(device));
-        Item("Devices.Rename", () => Rename(device));
-        Item(device.Favorite ? "Devices.Unfavorite" : "Devices.Favorite", () => ChangeDevice(device.Id, entry => entry with { Favorite = !entry.Favorite }));
+        Item("Devices.Edit", "\uE713", () => Edit(device));
+        Item("Devices.Rename", "\uE8AC", () => Rename(device));
+        Item(device.Favorite ? "Devices.Unfavorite" : "Devices.Favorite", device.Favorite ? "\uE735" : "\uE734", () => ChangeDevice(device.Id, entry => entry with { Favorite = !entry.Favorite }));
         if (ActualWidth >= 790)
-            Item("Devices.Details", () =>
+            Item("Devices.Details", "\uE946", () =>
             {
                 detailId = device.Id;
                 UpdateDetails();
                 return Task.CompletedTask;
             });
-        Item("Devices.Delete", () => Delete(device));
+        menu.Items.Add(new Separator { Style = (Style)FindResource("DeviceFlyoutSeparator") });
+        Item("Devices.Delete", "\uE74D", () => Delete(device), destructive: true);
+        if (keyboard)
+            menu.Opened += (_, _) => ((MenuItem)menu.Items[0]).Focus();
         menu.IsOpen = true;
+        return menu;
     }
 
     void UpdateDetails()
@@ -463,11 +478,17 @@ public sealed partial class ComputerManagerWindow : Window
             else await Perform(() => Connect(card.Device.Id));
         }
     }
-    void DeviceMenu(object sender, RoutedEventArgs args) => ShowDeviceMenu((FrameworkElement)sender);
+    void DeviceMenu(object sender, RoutedEventArgs args) => ShowDeviceMenu((FrameworkElement)sender, PlacementMode.Bottom, keyboard: ((FrameworkElement)sender).IsKeyboardFocused);
+    void DeviceMenuKeyDown(object sender, KeyEventArgs args)
+    {
+        if (args.Key != Key.Apps && (args.Key != Key.F10 || !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) return;
+        args.Handled = true;
+        ShowDeviceMenu((FrameworkElement)sender, PlacementMode.Bottom, keyboard: true);
+    }
     void DeviceRightClick(object sender, MouseButtonEventArgs args)
     {
         args.Handled = true;
-        ShowDeviceMenu((FrameworkElement)sender);
+        ShowDeviceMenu((FrameworkElement)sender, PlacementMode.MousePoint);
     }
 
     sealed class Card(SavedComputer device, ImageSource? thumbnail) : INotifyPropertyChanged

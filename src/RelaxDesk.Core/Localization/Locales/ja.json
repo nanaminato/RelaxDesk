@@ -654,6 +654,14 @@
     "Devices.PendingTrustReset": "保存時にホストの信頼設定をリセットします。",
     "Devices.ClipboardBusy": "Windows のクリップボードは別の RelaxDesk セッションが使用中です。",
     "Viewer.PictureH264444": "H.264 4:4:4",
-    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del"
+    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del",
+    "Directory.SavedServers": "保存済みサーバー",
+    "Directory.UseDevice": "このデバイスを使用",
+    "Directory.ConfigureServer": "ディレクトリサーバーを設定",
+    "Directory.RouteSummary": "デバイス ID {0}\n{1}\nサーバー UUID {2}",
+    "Directory.CertificateNotTrusted": "このサーバーの証明書は信頼されていません。",
+    "Devices.Credentials": "ログイン資格情報",
+    "Devices.ConnectionTab": "接続",
+    "Devices.HostAddress": "ホストアドレス"
   }
 }

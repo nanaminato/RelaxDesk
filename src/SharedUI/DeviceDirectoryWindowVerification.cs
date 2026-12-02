@@ -16,6 +16,7 @@ internal sealed partial class DeviceDirectoryWindow
             {
                 if (owner.FindName(entryName) is not Button) throw new InvalidOperationException("Directory entry is missing");
                 VerifyForm();
+                if (viewer) VerifySavedServers();
                 Console.WriteLine($"PASS {(viewer ? "Viewer" : "Host")} WPF directory entry and settings form");
             }
             catch (Exception error)
@@ -26,6 +27,38 @@ internal sealed partial class DeviceDirectoryWindow
             finally { owner.Close(); }
         };
         app.Run(owner);
+
+        void VerifySavedServers()
+        {
+            var first = new DeviceDirectorySettings(new Uri("https://first.example/"), Guid.NewGuid());
+            var second = new DeviceDirectorySettings(first.Origin, Guid.NewGuid(), new string('D', 64));
+            const string id = "100000001";
+            string fingerprint = new('E', 64);
+            DeviceDirectorySettings? remembered = null;
+            DeviceRelayTarget? chosen = null;
+            var dialog = new DeviceDirectoryWindow(owner, _ => throw new InvalidOperationException("Used legacy directory storage"),
+                first, viewer: true, selected: device => chosen = device, knownServers: [first, second], currentDeviceId: id,
+                rememberServer: server => { remembered = server; return Task.CompletedTask; },
+                verifyEndpoint: (server, _) => server == second
+                    ? Task.FromResult<DirectoryCertificate?>(null) : throw new InvalidOperationException("Used the wrong server UUID"),
+                lookupDevice: (server, deviceId, _) => remembered == second && server == second && deviceId == id
+                    ? Task.FromResult<DeviceDirectoryEntry?>(new(id, "test-key", fingerprint))
+                    : throw new InvalidOperationException("Lookup did not use and automatically save the selected server"));
+            Exception? failure = null;
+            dialog.Loaded += async (_, _) =>
+            {
+                try
+                {
+                    dialog.serverPicker!.SelectedIndex = 1;
+                    await dialog.Lookup();
+                    dialog.connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (chosen is null) dialog.Close();
+                }
+                catch (Exception error) { failure = error; dialog.Close(); }
+            };
+            if (dialog.ShowDialog() != true || chosen != new DeviceRelayTarget(second, id, fingerprint))
+                throw new InvalidOperationException("Saved server selection did not produce the expected route", failure);
+        }
 
         void VerifyForm()
         {

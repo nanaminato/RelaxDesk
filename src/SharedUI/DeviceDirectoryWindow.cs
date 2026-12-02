@@ -21,6 +21,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
     readonly TextBox fingerprint = new() { IsReadOnly = true, Visibility = Visibility.Collapsed };
     readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
     readonly Button lookup, save, connect;
+    readonly ComboBox? serverPicker;
+    readonly IReadOnlyList<DeviceDirectorySettings>? knownServers;
+    readonly Func<DeviceDirectorySettings, Task>? rememberServer;
     readonly Action<DeviceDirectorySettings?> writeSettings;
     readonly Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>> lookupDevice;
     readonly Action<DeviceDirectorySettings?>? saved;
@@ -36,7 +39,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
         Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>>? lookupDevice = null,
         Action<DeviceRelayTarget>? selected = null,
         Func<DeviceDirectorySettings, CancellationToken, Task<DirectoryCertificate?>>? verifyEndpoint = null,
-        Func<DeviceDirectorySettings, DirectoryCertificate, bool>? confirmCertificate = null)
+        Func<DeviceDirectorySettings, DirectoryCertificate, bool>? confirmCertificate = null,
+        IReadOnlyList<DeviceDirectorySettings>? knownServers = null,
+        Func<DeviceDirectorySettings, Task>? rememberServer = null, string? currentDeviceId = null)
     {
         Owner = owner;
         Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -50,6 +55,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
         this.lookupDevice = lookupDevice ?? LookupOnServer;
         this.verifyEndpoint = verifyEndpoint ?? DeviceDirectoryClient.VerifyEndpoint;
         this.confirmCertificate = confirmCertificate ?? ConfirmCertificate;
+        this.knownServers = knownServers;
+        this.rememberServer = rememberServer;
         remembered = current;
         LocalizedText.Bind(this, nameof(Title), "Directory.Title");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -60,9 +67,30 @@ internal sealed partial class DeviceDirectoryWindow : Window
         FontSize = owner.FontSize;
         var content = new StackPanel { Margin = new(20) };
         Content = content;
-        enabled.IsChecked = current is not null;
+        enabled.IsChecked = current is not null || rememberServer is not null;
         LocalizedText.Bind(enabled, nameof(Content), "Directory.UseServer");
-        content.Children.Add(enabled);
+        if (rememberServer is null) content.Children.Add(enabled);
+        if (knownServers is { Count: > 0 })
+        {
+            serverPicker = new ComboBox { MinHeight = 32 };
+            var label = LocalizedText.Bind(new Label { Target = serverPicker }, nameof(Content), "Directory.SavedServers");
+            content.Children.Add(label);
+            content.Children.Add(serverPicker);
+            foreach (var server in knownServers)
+                serverPicker.Items.Add(new ComboBoxItem
+                {
+                    Tag = server,
+                    Content = new TextBlock { Text = $"{server.Origin.AbsoluteUri}\n{server.ServerId:D}", TextWrapping = TextWrapping.Wrap }
+                });
+            serverPicker.SelectionChanged += (_, _) =>
+            {
+                if (serverPicker.SelectedItem is not ComboBoxItem { Tag: DeviceDirectorySettings selectedServer }) return;
+                remembered = selectedServer;
+                origin.Text = selectedServer.Origin.AbsoluteUri;
+                namespaceId.Text = selectedServer.ServerId.ToString("D");
+            };
+            serverPicker.SelectedItem = serverPicker.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, current));
+        }
         origin.Text = current?.Origin.AbsoluteUri ?? "";
         namespaceId.Text = current?.ServerId.ToString("D") ?? "";
         Field(content, origin, "Directory.Origin");
@@ -76,6 +104,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         lookup = ActionButton("Directory.Lookup");
         if (viewer)
         {
+            deviceId.Text = currentDeviceId ?? "";
             Field(content, deviceId, "Directory.DeviceId");
             content.Children.Add(lookup);
             content.Children.Add(fingerprint);
@@ -83,7 +112,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         content.Children.Add(status);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         save = ActionButton("Directory.Save");
-        connect = ActionButton("Directory.ConnectRelay");
+        connect = ActionButton(rememberServer is null ? "Directory.ConnectRelay" : "Directory.UseDevice");
         if (selected is not null) actions.Children.Add(connect);
         var cancel = ActionButton("Common.Cancel");
         cancel.IsCancel = true;
@@ -123,6 +152,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
     {
         bool idle = query is null;
         enabled.IsEnabled = save.IsEnabled = idle;
+        if (serverPicker is not null) serverPicker.IsEnabled = idle;
         origin.IsEnabled = namespaceId.IsEnabled = useSystemProxy.IsEnabled = deviceId.IsEnabled = lookup.IsEnabled = idle && enabled.IsChecked == true;
         connect.IsEnabled = idle && relayTarget is not null;
     }
@@ -142,9 +172,13 @@ internal sealed partial class DeviceDirectoryWindow : Window
     {
         var settings = DeviceDirectorySettings.Parse(origin.Text, namespaceId.Text);
         if (settings is null) return null;
-        string? pin = remembered?.Origin == settings.Origin && remembered.ServerId == settings.ServerId
-            ? remembered.CertificateSha256 : null;
-        return settings with { CertificateSha256 = pin, UseSystemProxy = useSystemProxy.IsChecked == true };
+        var match = remembered?.Origin == settings.Origin && remembered.ServerId == settings.ServerId
+            ? remembered : knownServers?.FirstOrDefault(server => server.Origin == settings.Origin && server.ServerId == settings.ServerId);
+        return settings with
+        {
+            CertificateSha256 = match?.CertificateSha256,
+            UseSystemProxy = rememberServer is null ? useSystemProxy.IsChecked == true : match?.UseSystemProxy ?? true
+        };
     }
 
     bool ConfirmCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate) =>
@@ -160,7 +194,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         if (certificate is null) return settings;
         if (!confirmCertificate(settings, certificate))
         {
-            SetStatus("Directory.CertificateDeclined");
+            SetStatus(rememberServer is null ? "Directory.CertificateDeclined" : "Directory.CertificateNotTrusted");
             return null;
         }
         cancellation.ThrowIfCancellationRequested();
@@ -189,6 +223,26 @@ internal sealed partial class DeviceDirectoryWindow : Window
         if (query is not null) return;
         var settings = enabled.IsChecked == true ? ReadSettings() : null;
         if (enabled.IsChecked == true && settings is null) { SetStatus("Directory.InvalidSettings"); return; }
+        if (settings is not null && rememberServer is not null)
+        {
+            using var cancellation = new CancellationTokenSource();
+            query = cancellation;
+            UpdateControls();
+            try
+            {
+                if (await Remember(settings) && !cancellation.IsCancellationRequested)
+                {
+                    saved?.Invoke(settings);
+                    DialogResult = true;
+                }
+            }
+            finally
+            {
+                query = null;
+                if (!cancellation.IsCancellationRequested) UpdateControls();
+            }
+            return;
+        }
         if (settings is not null)
         {
             using var cancellation = new CancellationTokenSource();
@@ -229,9 +283,12 @@ internal sealed partial class DeviceDirectoryWindow : Window
         UpdateControls();
         try
         {
+            if (!await Remember(settings)) return;
+            cancellation.Token.ThrowIfCancellationRequested();
             var verified = await VerifySettings(settings, cancellation.Token);
             if (verified is null) return;
-            if (verified != settings && !TrySaveSettings(verified)) return;
+            if (verified != settings && !(rememberServer is null ? TrySaveSettings(verified) : await Remember(verified))) return;
+            cancellation.Token.ThrowIfCancellationRequested();
             SetStatus("Directory.Searching");
             var entry = await lookupDevice(verified, id, cancellation.Token);
             if (cancellation.IsCancellationRequested) return;
@@ -251,6 +308,23 @@ internal sealed partial class DeviceDirectoryWindow : Window
         {
             query = null;
             if (!cancellation.IsCancellationRequested) UpdateControls();
+        }
+    }
+
+    async Task<bool> Remember(DeviceDirectorySettings settings)
+    {
+        if (rememberServer is null) return true;
+        try
+        {
+            await rememberServer(settings);
+            remembered = settings;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or SecurityException or
+            UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            SetStatus("Directory.SaveFailed");
+            return false;
         }
     }
 

@@ -654,6 +654,14 @@
     "Devices.PendingTrustReset": "Host trust will be reset when you save.",
     "Devices.ClipboardBusy": "The Windows clipboard is already in use by another RelaxDesk session.",
     "Viewer.PictureH264444": "H.264 4:4:4",
-    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del"
+    "Viewer.SecureAttentionShortcut": "Ctrl+Alt+Del",
+    "Directory.SavedServers": "Saved servers",
+    "Directory.UseDevice": "Use this device",
+    "Directory.ConfigureServer": "Configure directory server",
+    "Directory.RouteSummary": "Device ID {0}\n{1}\nServer UUID {2}",
+    "Directory.CertificateNotTrusted": "Certificate trust was declined.",
+    "Devices.Credentials": "Login credentials",
+    "Devices.ConnectionTab": "Connection",
+    "Devices.HostAddress": "Host address"
   }
 }
