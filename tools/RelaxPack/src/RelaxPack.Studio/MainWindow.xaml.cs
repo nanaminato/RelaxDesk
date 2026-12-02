@@ -19,7 +19,6 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<BrandingRow> branding = [];
     private string projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
     private bool readingJson;
-    private string? previewSetupPath;
     private readonly RecentProjects? recent;
     private readonly ObservableCollection<ComponentRow> components = [];
     private readonly ObservableCollection<ShortcutRow> shortcuts = [];
@@ -489,7 +488,6 @@ public partial class MainWindow : Window
     {
         BuildButton.IsEnabled = false;
         PreviewButton.IsEnabled = false;
-        previewSetupPath = null;
         try
         {
             var project = ReadCurrent();
@@ -508,25 +506,54 @@ public partial class MainWindow : Window
                 : new AuthenticodeOptions(signTool, certificate, timestamp.Length == 0 ? null : timestamp);
             Log.Text = Text("StudioBuilding");
             var files = await Task.Run(() => PackageCompiler.Compile(project, path, engine, output, signing));
-            previewSetupPath = files.Single(file => file.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase));
-            PreviewButton.IsEnabled = true;
             Log.Text = string.Join(Environment.NewLine, files);
         }
         catch (Exception error) { Log.Text = error.Message; }
-        finally { BuildButton.IsEnabled = true; }
+        finally { BuildButton.IsEnabled = PreviewButton.IsEnabled = true; }
     }
 
-    private void PreviewSetup(object sender, RoutedEventArgs args) => Attempt(() =>
+    private async void PreviewSetup(object sender, RoutedEventArgs args)
     {
-        string setup = previewSetupPath ?? throw new InvalidOperationException(Text("StudioNeedBuild"));
-        if (!File.Exists(setup))
-            throw new FileNotFoundException(Text("StudioSetupMoved"), setup);
-        var start = new ProcessStartInfo(setup) { UseShellExecute = false };
-        start.ArgumentList.Add("--preview");
-        start.ArgumentList.Add("--language");
-        start.ArgumentList.Add(Catalog.Languages[InterfaceLanguage.SelectedIndex]);
-        using var process = Process.Start(start);
-    });
+        BuildButton.IsEnabled = PreviewButton.IsEnabled = false;
+        string output = Path.Combine(Path.GetTempPath(), "RelaxPack-preview-" + Guid.NewGuid().ToString("N"));
+        string[] artifacts = [];
+        try
+        {
+            if (string.IsNullOrWhiteSpace(Engine.Text))
+                throw new InvalidDataException(Text("StudioPreviewEngine"));
+            var project = ReadCurrent() with { PortableZip = false };
+            string path = projectPath;
+            string engine = Engine.Text;
+            string language = Catalog.Languages[InterfaceLanguage.SelectedIndex];
+            Log.Text = Text("StudioBuilding");
+            artifacts = await Task.Run(() => PackageCompiler.Compile(project, path, engine, output));
+            string setup = artifacts.Single(file => file.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase));
+            var start = new ProcessStartInfo(setup) { UseShellExecute = false };
+            foreach (string argument in new[] { "--preview", "--gui", "--language", language })
+                start.ArgumentList.Add(argument);
+            using var process = Process.Start(start) ?? throw new IOException(Text("StudioPreviewFailed", "?"));
+            await process.WaitForExitAsync();
+            Log.Text = process.ExitCode switch
+            {
+                0 => Text("StudioPreviewComplete"),
+                5 => Text("StudioPreviewCancelled"),
+                _ => Text("StudioPreviewFailed", process.ExitCode)
+            };
+        }
+        catch (Exception error) { Log.Text = error.Message; }
+        finally
+        {
+            BuildButton.IsEnabled = PreviewButton.IsEnabled = true;
+            Attempt(() =>
+            {
+                if (artifacts.Length == 0) return;
+                Paths.NoLinks(output);
+                foreach (string artifact in artifacts)
+                    File.Delete(artifact);
+                Directory.Delete(output);
+            });
+        }
+    }
 
     private void OpenOutput(object sender, RoutedEventArgs args) => Attempt(() =>
     {

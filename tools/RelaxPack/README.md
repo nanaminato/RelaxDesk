@@ -98,7 +98,7 @@ Setup looks up embedded messages by exact language tag, progressively shorter pa
 
 The graphical installer offers a language selector with the built-in choices and tags supplied by the project. The initial selection follows Windows. Pass `--language TAG` to choose in advance. Silent mode skips the dialog.
 
-The graphical preview reports the selected components and the number of files and shortcuts that Setup would install. Both graphical and silent preview validate component IDs supplied with `--components`.
+Studio builds a temporary unsigned preview from the current editor contents using the selected bootstrapper and removes the preview artifacts when Setup exits. Preview uses its own temporary directory and requires no release output directory. The graphical preview reports the selected components and the number of files and shortcuts that Setup would install. Both graphical and silent preview validate component IDs supplied with `--components`.
 
 The confirmation page shows the publisher, installation scope, destination, and requested version. For an existing installation, Setup reads its receipt to distinguish upgrade from reinstall and show the current version. The installation transaction still verifies ownership before making changes.
 

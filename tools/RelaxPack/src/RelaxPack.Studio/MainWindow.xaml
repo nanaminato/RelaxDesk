@@ -151,7 +151,7 @@
                             <Button x:Name="BuildButton" Content="{DynamicResource StudioBuildSetup}" Click="Build"
                                     Background="#2452A1" BorderBrush="#2452A1" Foreground="White"/>
                             <Button Content="{DynamicResource StudioOpenOutput}" Click="OpenOutput"/>
-                            <Button x:Name="PreviewButton" Content="{DynamicResource StudioPreview}" Click="PreviewSetup" IsEnabled="False"/>
+                            <Button x:Name="PreviewButton" Content="{DynamicResource StudioPreview}" Click="PreviewSetup"/>
                         </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
