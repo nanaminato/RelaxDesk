@@ -372,7 +372,13 @@ public static class Installer
         Directory.Delete(backup);
     }
 
-    private static Manifest? ReadInstallation(string root, string id, bool allowMissing)
+    public static string? ReadInstalledVersion(string root, string productId)
+    {
+        Paths.NoLinks(root);
+        return ReadReceipt(root, productId)?.Product.Version;
+    }
+
+    private static Manifest? ReadReceipt(string root, string id)
     {
         if (!Directory.Exists(root))
             return null;
@@ -391,6 +397,14 @@ public static class Installer
         if (receipt.Format != 1 || receipt.Product is null || !id.Equals(receipt.Product.Id, StringComparison.OrdinalIgnoreCase)
             || !Paths.IsVersion(receipt.Product.Version) || receipt.Files is not { Length: > 0 })
             throw new InvalidDataException("Installation receipt does not belong to this product.");
+        return receipt;
+    }
+
+    private static Manifest? ReadInstallation(string root, string id, bool allowMissing)
+    {
+        var receipt = ReadReceipt(root, id);
+        if (receipt is null)
+            return null;
         InstallerCatalog.Validate(receipt.InstallerCatalogs);
         InstallService.Validate(receipt.Services, id, receipt.Scope);
         foreach (var service in receipt.Services ?? [])

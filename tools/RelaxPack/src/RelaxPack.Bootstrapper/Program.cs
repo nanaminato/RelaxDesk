@@ -239,10 +239,23 @@ try
                 break;
             }
         }
-        string summary = $"{catalog[operation]}: {manifest.Product.Name} {manifest.Product.Version}\n{manifest.Product.Publisher}\n\n{directory}";
+        string? currentVersion = preview ? null : Installer.ReadInstalledVersion(directory, manifest.Product.Id);
+        string operationLabel = catalog[operation];
+        if (operation == "install" && currentVersion is not null)
+        {
+            int versionOrder = Version.Parse(currentVersion).CompareTo(Version.Parse(manifest.Product.Version));
+            if (versionOrder > 0)
+                throw new InvalidDataException(catalog["downgradeBlocked"]);
+            operationLabel = catalog[versionOrder < 0 ? "upgrade" : "reinstall"];
+        }
+        string shownVersion = operation == "uninstall" ? currentVersion ?? manifest.Product.Version : manifest.Product.Version;
+        string summary = $"{manifest.Product.Name} {shownVersion}\n{catalog["publisher"]}: {manifest.Product.Publisher}"
+            + $"\n{catalog["scope"]}: {catalog[machine ? "allUsers" : "currentUser"]}\n\n{catalog["selectDirectory"]}:\n{directory}";
+        if (currentVersion is not null && operation == "install")
+            summary += $"\n\n{catalog["installedVersion"]}: {currentVersion}";
         if (branding is not null)
             summary = $"{branding.Description}\n\n{summary}";
-        if (!InstallerDialogs.Confirm(dialogTitle, $"{summary}\n\n{catalog["confirmGui"]}"))
+        if (!TextDialog.ConfirmOperation(dialogTitle, summary, operationLabel, operationLabel, catalog["cancelButton"]))
             return 5;
     }
     else if (!silent)

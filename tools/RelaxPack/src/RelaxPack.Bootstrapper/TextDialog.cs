@@ -14,6 +14,9 @@ internal static unsafe partial class TextDialog
     public static bool ShowLicense(string title, string text, string heading, string accept, string decline) =>
         Show(title, text.ReplaceLineEndings("\r\n"), heading, accept, decline, null) == AcceptId;
 
+    public static bool ConfirmOperation(string title, string details, string heading, string action, string cancel) =>
+        Show(title, details.ReplaceLineEndings("\r\n"), heading, action, cancel, null) == AcceptId;
+
     public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline)
     {
         var edited = new char[32768];

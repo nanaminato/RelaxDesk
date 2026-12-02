@@ -90,6 +90,8 @@ Setup selects the exact language tag, then its primary tag, then the matching bu
 
 The graphical installer offers a language selector with the built-in choices and tags supplied by the project. The initial selection follows Windows. Pass `--language TAG` to choose in advance. Silent mode skips the dialog.
 
+The confirmation page shows the publisher, installation scope, destination, and requested version. For an existing installation, Setup reads its receipt to distinguish upgrade from reinstall and show the current version. The installation transaction still verifies ownership before making changes.
+
 In graphical mode, setup advances the progress bar as it verifies files in staging. Cancel discards the staged files before the final commit. During repair or upgrade, the previous installation stays in place until commit begins.
 
 To require acceptance of a license, add translations in Studio's Licenses tab or use a `licenses` array with `language` and `text` entries in the project JSON. Include an `en-US` fallback. Setup uses the selected language or the fallback and displays the text before installing or repairing. For a deployment whose terms have already been accepted, supply `--silent --accept-license`. Uninstall never requires license acceptance.
