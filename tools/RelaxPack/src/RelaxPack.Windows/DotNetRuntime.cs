@@ -5,15 +5,14 @@ namespace RelaxPack.Windows;
 
 public static class DotNetRuntime
 {
-    public static RuntimeRequirement? FindMissing(IEnumerable<RuntimeRequirement>? requirements)
+    public static IEnumerable<RuntimeRequirement> FindMissing(IEnumerable<RuntimeRequirement>? requirements)
     {
         foreach (var requirement in requirements ?? [])
         {
             string? root = GetStandardRoot(requirement.Architecture);
             if (root is null || !IsInstalled(root, requirement))
-                return requirement;
+                yield return requirement;
         }
-        return null;
     }
 
     private static string? GetStandardRoot(string architecture)

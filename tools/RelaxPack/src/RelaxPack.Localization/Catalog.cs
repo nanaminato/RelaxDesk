@@ -54,7 +54,7 @@ public sealed class Catalog
         ["cancel"] = ["Operation canceled.", "操作已取消。", "操作已取消。", "操作をキャンセルしました。"],
         ["failed"] = ["Operation failed", "操作失败", "操作失敗", "操作に失敗しました"],
         ["complete"] = ["Operation complete.", "操作已完成。", "操作已完成。", "操作が完了しました。"],
-        ["runtimeRequired"] = ["Install the .NET runtime below or a newer patch in the same release, then retry.", "请安装下列 .NET 运行时或同一发行分支中更新的补丁版本，然后重试。", "請安裝下列 .NET 執行階段或同一版本分支中較新的修補版本，然後再試一次。", "以下の .NET ランタイム、または同じリリースの新しいパッチをインストールしてから、再試行してください。"],
+        ["runtimeRequired"] = ["Install the listed .NET runtimes or newer patches in the same releases, then retry.", "请安装下列 .NET 运行时或同一发行分支中更新的补丁版本，然后重试。", "請安裝下列 .NET 執行階段或同一版本分支中較新的修補版本，然後再試一次。", "以下の .NET ランタイム、または同じリリースの新しいパッチをインストールしてから、再試行してください。"],
         ["verified"] = ["Verified", "已校验", "已驗證", "検証済み"],
         ["ready"] = ["Project and source mappings are valid.", "项目与文件映射有效。", "專案與檔案對應有效。", "プロジェクトとファイルの割り当ては有効です。"],
         ["created"] = ["Project created.", "项目已创建。", "專案已建立。", "プロジェクトを作成しました。"],

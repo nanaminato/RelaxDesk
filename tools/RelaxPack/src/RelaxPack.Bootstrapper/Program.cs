@@ -330,8 +330,13 @@ try
     try
     {
         Log($"{operation} {manifest.Product.Id} {manifest.Product.Version} at {directory}");
-        if (operation != "uninstall" && DotNetRuntime.FindMissing(manifest.RuntimeRequirements) is { } runtime)
-            throw new InvalidDataException($"{catalog["runtimeRequired"]}\n{runtime.Framework} {runtime.MinimumVersion} ({runtime.Architecture})\nhttps://dotnet.microsoft.com/download/dotnet");
+        if (operation != "uninstall")
+        {
+            var missing = DotNetRuntime.FindMissing(manifest.RuntimeRequirements)
+                .Select(runtime => $"{runtime.Framework} {runtime.MinimumVersion} ({runtime.Architecture})").ToArray();
+            if (missing.Length != 0)
+                throw new InvalidDataException($"{catalog["runtimeRequired"]}\n{string.Join('\n', missing)}\nhttps://dotnet.microsoft.com/download/dotnet");
+        }
         InstallerProgress? progress = null;
         try
         {
