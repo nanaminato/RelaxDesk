@@ -42,6 +42,35 @@ try {
     }
     dotnet @testArguments
     if ($LASTEXITCODE) { throw "Installer acceptance failed ($LASTEXITCODE)." }
+
+    $cli = Join-Path $PSScriptRoot 'src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+    $invalidProject = Join-Path $output 'invalid-project.json'
+    $diagnosticFile = Join-Path $output 'invalid-project.stderr.json'
+    Set-Content -LiteralPath $invalidProject -Encoding utf8 -Value @('{', '  "schemaVersion": "一"', '}')
+    $unexpectedOutput = & dotnet $cli validate $invalidProject 2> $diagnosticFile
+    if ($LASTEXITCODE -ne 3 -or $unexpectedOutput) { throw 'Invalid JSON did not produce the expected CLI exit and output streams.' }
+    $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+    if ($diagnostic.code -cne 'INVALID_PROJECT' -or $diagnostic.diagnostic.path -cne '$.schemaVersion' -or
+        $diagnostic.diagnostic.line -ne 2 -or $diagnostic.diagnostic.byteColumn -ne 25) {
+        throw 'CLI did not report the expected one-based UTF-8 error position.'
+    }
+
+    $example = Join-Path $PSScriptRoot 'examples/files/project.json'
+    $report = & dotnet $cli compile $example $engine (Join-Path $output 'cli-example')
+    if ($LASTEXITCODE) { throw "CLI example compile failed ($LASTEXITCODE)." }
+    $compiled = $report | ConvertFrom-Json
+    if ($compiled.code -cne 'OK' -or $compiled.artifacts.Count -ne 3 -or $compiled.artifactDetails.Count -ne 3) {
+        throw 'The installer, portable ZIP and checksum file must all appear in the CLI report.'
+    }
+    for ($index = 0; $index -lt $compiled.artifacts.Count; $index++) {
+        $artifact = $compiled.artifactDetails[$index]
+        if ($artifact.path -cne $compiled.artifacts[$index] -or
+            $artifact.bytes -ne (Get-Item -LiteralPath $artifact.path).Length -or
+            $artifact.sha256 -cne (Get-FileHash -LiteralPath $artifact.path).Hash.ToLowerInvariant()) {
+            throw "CLI artifact details do not match the published file: $($artifact.path)"
+        }
+    }
+    Write-Output 'PASS: CLI JSON diagnostics and build artifact metadata.'
 } finally {
     try {
         if ($certificate) {
