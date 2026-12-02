@@ -108,6 +108,7 @@ $results = foreach ($inputRole in $verified) {
         if ($OptionalDesktopShortcut) {
             $project.components = @(@{ id = 'desktop-shortcut'; name = 'Desktop shortcut' })
             $project.componentTranslations = @(
+                @{ component = 'desktop-shortcut'; language = 'en-US'; name = 'Desktop shortcut'; description = 'Create a shortcut on the desktop.' }
                 @{ component = 'desktop-shortcut'; language = 'zh-CN'; name = '桌面快捷方式'; description = '在桌面上创建快捷方式。' }
                 @{ component = 'desktop-shortcut'; language = 'zh-TW'; name = '桌面捷徑'; description = '在桌面上建立捷徑。' }
                 @{ component = 'desktop-shortcut'; language = 'ja-JP'; name = 'デスクトップ ショートカット'; description = 'デスクトップにショートカットを作成します。' }
