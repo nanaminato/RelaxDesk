@@ -4,11 +4,13 @@ namespace RelaxPack.Compiler;
 
 public sealed record PlannedOperation(string Id, string[] AppliesTo, string RequiredAccess, string FailureBehavior);
 public sealed record PlannedAction(InstallAction Action, string RequiredAccess, string FailureBehavior);
+public sealed record PlannedInstalledApp(string RegistryHive, string RegistryKey, string? IconDestination);
 
 public sealed record DeploymentPlan(int FormatVersion, Product Product, string Scope, string DirectoryTemplate,
     string ResolvedRelativeDirectory, string[] SelectedComponents, RuntimeRequirement[] RuntimeRequirements,
     bool RequiresLicenseAcceptance, PlannedFile[] Files, Shortcut[] Shortcuts, RegistryString[] Registry,
-    UserEnvironmentVariable[] EnvironmentVariables, PlannedAction[] ExternalActions, InstallService[] Services, PlannedOperation[] Operations)
+    UserEnvironmentVariable[] EnvironmentVariables, PlannedAction[] ExternalActions, InstallService[] Services, PlannedOperation[] Operations,
+    PlannedInstalledApp? InstalledApp = null)
 {
     public static DeploymentPlan Create(Project project, string projectPath, string[]? components = null)
     {
@@ -40,6 +42,8 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                         machine ? "write-machine-registry-and-program-files" : "write-current-user-registry-and-local-app-data",
                         "reconcile-owned-registry-values-on-retry")
                 } : []
-            ]);
+            ], project.RegisterInstalledApp
+                ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
+                : null);
     }
 }

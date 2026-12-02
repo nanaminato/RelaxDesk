@@ -272,6 +272,23 @@ var componentProject = project with
 var componentV1 = PackageCompiler.Compile(componentProject, projectPath, engine, Path.Combine(work, "component-v1"));
 var defaultPlan = DeploymentPlan.Create(componentProject, projectPath);
 var expandedPlan = DeploymentPlan.Create(componentProject, projectPath, ["MANUAL"]);
+Require(defaultPlan.InstalledApp is null, "Plan reported registration without project opt-in");
+var registrationProject = componentProject with
+{
+    Sources = [.. project.Sources, new Source("extras", "extras")],
+    RegisterInstalledApp = true,
+    InstalledAppIcon = "extras/mapped.exe"
+};
+var registrationPlan = DeploymentPlan.Create(registrationProject, projectPath);
+Require(registrationPlan.InstalledApp is
+    { RegistryHive: "HKCU", RegistryKey: "Software/Microsoft/Windows/CurrentVersion/Uninstall/RelaxPack.Example.Acceptance",
+        IconDestination: "extras/mapped.exe" }
+    && registrationPlan.Operations.Any(item => item.Id == "register-installed-app"), "Plan omitted user registration details");
+Require(DeploymentPlan.Create(registrationProject with { Scope = "machine", InstallDirectory = null }, projectPath)
+    .InstalledApp?.RegistryHive == "HKLM", "Machine registration plan used the wrong hive");
+Expect<InvalidDataException>(() => DeploymentPlan.Create(registrationProject with { RegisterInstalledApp = false }, projectPath));
+Expect<InvalidDataException>(() => DeploymentPlan.Create(componentProject with
+    { RegisterInstalledApp = true, InstalledAppIcon = "extras/mapped.exe" }, projectPath, ["manual"]));
 Require(defaultPlan.SelectedComponents.Length == 0 && defaultPlan.Files.All(item => item.Component is null),
     "Default deployment plan selected an optional component");
 Require(expandedPlan.SelectedComponents is ["manual"] && expandedPlan.Files.Any(item => item.Destination == "extras/manual.txt")

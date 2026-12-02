@@ -36,7 +36,7 @@ internal static class InstalledApp
                     throw new InvalidDataException("The cached uninstaller was modified.");
             }
 
-            string key = "Software/Microsoft/Windows/CurrentVersion/Uninstall/RelaxPack." + manifest.Product.Id;
+            string key = InstalledAppRegistration.Key(manifest.Product.Id);
             string arguments = machine ? $"--uninstall-machine-receipt --product-id {manifest.Product.Id}"
                 : $"--uninstall-receipt --product-id {manifest.Product.Id} --directory \"{root}\"";
             return

@@ -69,9 +69,6 @@ internal sealed partial class WindowsRegistry(bool machine) : IUserRegistry
 
 internal sealed class RegistryDeployment(IUserRegistry registry, string? machineProductId = null)
 {
-    public static string InstalledAppKey(string productId) =>
-        "Software/Microsoft/Windows/CurrentVersion/Uninstall/RelaxPack." + productId;
-
     public static RegistryString[]? Resolve(RegistryString[]? entries, UserEnvironmentVariable[]? environment, string root)
     {
         if (entries is null && environment is null)
@@ -90,7 +87,7 @@ internal sealed class RegistryDeployment(IUserRegistry registry, string? machine
         RegistryString.Validate(before, allowEnvironment: true);
         RegistryString.Validate(after, allowEnvironment: true);
         if (machineProductId is not null && (before ?? []).Concat(after ?? []).Any(entry =>
-            !entry.Key.Equals(InstalledAppKey(machineProductId), StringComparison.OrdinalIgnoreCase)
+            !entry.Key.Equals(InstalledAppRegistration.Key(machineProductId), StringComparison.OrdinalIgnoreCase)
             || entry.Name is not ("DisplayName" or "DisplayVersion" or "Publisher" or "InstallLocation"
                 or "UninstallString" or "QuietUninstallString")))
             throw new InvalidDataException("Machine registry operations are limited to this product's Installed Apps entry.");
