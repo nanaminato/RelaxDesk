@@ -71,6 +71,13 @@
                         <Label Content="Publisher" Target="{Binding ElementName=Publisher}"/>
                         <TextBox x:Name="Publisher"/>
                         <CheckBox x:Name="PortableZip" Content="Also create a portable ZIP"/>
+                        <Label Content="Payload compression" Target="{Binding ElementName=PayloadCompression}"/>
+                        <ComboBox x:Name="PayloadCompression" SelectedValuePath="Tag" SelectedIndex="0">
+                            <ComboBoxItem Content="Balanced" Tag="optimal"/>
+                            <ComboBoxItem Content="Fastest build" Tag="fastest"/>
+                            <ComboBoxItem Content="Smallest output" Tag="smallestSize"/>
+                            <ComboBoxItem Content="No compression" Tag="none"/>
+                        </ComboBox>
                         <Label Margin="0,12,0,0" Content="Runtime requirements (framework, minimum version, architecture)" Target="{Binding ElementName=Runtimes}"/>
                         <TextBox x:Name="Runtimes" AcceptsReturn="True" MinHeight="56"
                                  ToolTip="One requirement per line, for example Microsoft.WindowsDesktop.App, 11.0.0, x64"/>

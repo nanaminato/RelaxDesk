@@ -120,6 +120,13 @@ public static class PackageCompiler
         AuthenticodeOptions? signing = null)
     {
         var plan = Plan(project, projectPath);
+        var compression = project.Compression switch
+        {
+            "fastest" => CompressionLevel.Fastest,
+            "smallestSize" => CompressionLevel.SmallestSize,
+            "none" => CompressionLevel.NoCompression,
+            _ => CompressionLevel.Optimal
+        };
         enginePath = Path.GetFullPath(enginePath);
         outputPath = Path.GetFullPath(outputPath);
         Paths.NoLinks(enginePath);
@@ -145,7 +152,7 @@ public static class PackageCompiler
             Manifest manifest;
             using (var zip = ZipFile.Open(payload, ZipArchiveMode.Create))
             {
-                manifest = new Manifest(1, project.Product, WriteFiles(zip, plan, "files/"), project.RuntimeRequirements,
+                manifest = new Manifest(1, project.Product, WriteFiles(zip, plan, "files/", compression), project.RuntimeRequirements,
                     project.Licenses, project.Branding, project.Components, ComponentTranslations: project.ComponentTranslations,
                     InstallDirectory: project.InstallDirectory, Shortcuts: project.Shortcuts, Registry: project.Registry,
                     EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope, Services: project.Services);
@@ -200,7 +207,7 @@ public static class PackageCompiler
                 foreach (var file in inputZip.Entries.Where(entry => entry.FullName.StartsWith("files/", StringComparison.Ordinal)))
                 {
                     using var input = file.Open();
-                    using var output = CreateEntry(portableZip, file.FullName[6..]).Open();
+                    using var output = CreateEntry(portableZip, file.FullName[6..], compression).Open();
                     input.CopyTo(output);
                 }
                 artifacts.Add(portable);
@@ -231,7 +238,7 @@ public static class PackageCompiler
             (pair.First with { Arguments = null }) == (pair.Second with { Arguments = null })
             && (pair.First.Arguments ?? []).SequenceEqual(pair.Second.Arguments ?? []));
 
-    private static PayloadFile[] WriteFiles(ZipArchive zip, PlannedFile[] plan, string prefix)
+    private static PayloadFile[] WriteFiles(ZipArchive zip, PlannedFile[] plan, string prefix, CompressionLevel compression)
     {
         var result = new List<PayloadFile>(plan.Length);
         var buffer = new byte[128 * 1024];
@@ -239,7 +246,7 @@ public static class PackageCompiler
         {
             Paths.NoLinks(file.Source);
             using var input = File.OpenRead(file.Source);
-            using var entry = CreateEntry(zip, prefix + file.Destination).Open();
+            using var entry = CreateEntry(zip, prefix + file.Destination, compression).Open();
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             int count;
             long length = 0;
@@ -254,9 +261,9 @@ public static class PackageCompiler
         return result.ToArray();
     }
 
-    private static ZipArchiveEntry CreateEntry(ZipArchive zip, string name)
+    private static ZipArchiveEntry CreateEntry(ZipArchive zip, string name, CompressionLevel compression = CompressionLevel.Optimal)
     {
-        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        var entry = zip.CreateEntry(name, compression);
         entry.LastWriteTime = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
         return entry;
     }

@@ -21,6 +21,8 @@ dotnet run --project src/RelaxPack.Studio -c Release
 
 Run from a fresh output directory each time. The installer matches an installed application's receipt by ID and operates at the same directory. Keep the matching Setup.exe for repair. Apps should store mutable user data in a separate user-data directory. If unexpected or modified files appear inside the install root, the engine stops and preserves them.
 
+Set `compression` in project JSON or use **Payload compression** in Studio. The default `optimal` uses balanced Deflate. Choose `fastest` to favor build time, `smallestSize` to favor output size, or `none` to store application files without compression. The setting applies to Setup payload files and the optional portable ZIP.
+
 If the original Setup.exe is unavailable, a standard Windows user can uninstall a user-scoped copy with the standalone published engine. Supply the product ID and absolute installation path. The engine uses the receipt in that directory to determine ownership and to resume interrupted removal.
 
 ```powershell

@@ -34,6 +34,7 @@
       }
     },
     "portableZip": { "type": "boolean", "default": false },
+    "compression": { "enum": ["optimal", "fastest", "smallestSize", "none", null], "default": "optimal" },
     "scope": { "enum": ["user", "machine", null], "default": "user" },
     "services": {
       "type": ["array", "null"],
