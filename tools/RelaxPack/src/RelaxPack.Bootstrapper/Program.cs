@@ -171,18 +171,25 @@ try
     }
     catalog = new Catalog(language, languageFile, embedded);
     if (preview && silent)
+    {
+        ComponentSelection.Resolve(manifest.Components, components);
         return 0;
+    }
     var branding = manifest.Branding is { } translations
         ? FindTranslation(translations, item => item.Language, desiredLanguage, catalog.DefaultLanguage)
         : null;
     dialogTitle = branding?.Title ?? manifest.Product.Name;
     if (preview)
         dialogTitle = $"{catalog["previewTitle"]} — {dialogTitle}";
-    bool ChooseOptionalComponent(InstallComponent component, bool selected)
+    ComponentText? DescribeComponent(InstallComponent component)
     {
         var entries = (manifest.ComponentTranslations ?? []).Where(item =>
             item.Component.Equals(component.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
-        var translation = FindTranslation(entries, item => item.Language, desiredLanguage, catalog.DefaultLanguage);
+        return FindTranslation(entries, item => item.Language, desiredLanguage, catalog.DefaultLanguage);
+    }
+    bool ChooseOptionalComponent(InstallComponent component, bool selected)
+    {
+        var translation = DescribeComponent(component);
         string label = translation is null ? component.Name : $"{translation.Name}\n{translation.Description}";
         return InstallerDialogs.ChooseComponent(dialogTitle, $"{label}\n\n{catalog["selectComponent"]}", selected);
     }
@@ -282,12 +289,26 @@ try
 
     if (preview)
     {
+        var available = manifest.Components ?? [];
+        var selected = ComponentSelection.Resolve(available, components);
         if (showDialogs)
         {
             if (components is null)
-                foreach (var component in manifest.Components ?? [])
-                    ChooseOptionalComponent(component, component.Default);
-            InstallerDialogs.Show(dialogTitle, catalog["previewComplete"]);
+                foreach (var component in available)
+                {
+                    if (ChooseOptionalComponent(component, selected.Contains(component.Id)))
+                        selected.Add(component.Id);
+                    else
+                        selected.Remove(component.Id);
+                }
+            var files = manifest.Files.Where(file => file.Component is null || selected.Contains(file.Component))
+                .Select(file => file.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            int shortcutCount = (manifest.Shortcuts ?? []).Count(shortcut => files.Contains(shortcut.Target)
+                && (shortcut.Component is null || selected.Contains(shortcut.Component)));
+            string summary = $"{catalog["previewComplete"]}\n\n{catalog["previewFiles"]}: {files.Count}\n{catalog["previewShortcuts"]}: {shortcutCount}";
+            foreach (var component in available.Where(component => selected.Contains(component.Id)))
+                summary += $"\n• {DescribeComponent(component)?.Name ?? component.Name}";
+            InstallerDialogs.Show(dialogTitle, summary);
         }
         return 0;
     }

@@ -32,6 +32,8 @@ public sealed class Catalog
         ["confirmGui"] = ["Continue?", "是否继续？", "是否繼續？", "続行しますか？"],
         ["previewTitle"] = ["Preview", "预览", "預覽", "プレビュー"],
         ["previewComplete"] = ["Preview complete. No files were installed.", "预览已结束，未安装文件。", "預覽已結束，未安裝檔案。", "プレビューが完了しました。ファイルはインストールされていません。"],
+        ["previewFiles"] = ["Files selected for installation", "选中的安装文件", "選取的安裝檔案", "インストール対象のファイル"],
+        ["previewShortcuts"] = ["Shortcuts selected for installation", "选中的快捷方式", "選取的捷徑", "作成対象のショートカット"],
         ["confirmActions"] = ["Allow setup to run these packaged programs?", "允许安装器运行以下随包程序吗？", "允許安裝程式執行以下隨附程式嗎？", "以下の同梱プログラムの実行を許可しますか？"],
         ["actionsSilent"] = ["Silent setup requires --allow-actions for this package.", "此包的静默部署需指定 --allow-actions。", "此套件的靜默部署需指定 --allow-actions。", "このパッケージのサイレント実行には --allow-actions が必要です。"],
         ["machineConfirm"] = ["This package is installed for all users. Request administrator approval?", "此包面向所有用户安装。是否请求管理员授权？", "此套件供所有使用者使用。是否要求系統管理員授權？", "このパッケージはすべてのユーザー向けです。管理者の承認を要求しますか？"],

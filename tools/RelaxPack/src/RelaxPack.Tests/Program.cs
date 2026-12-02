@@ -308,6 +308,9 @@ Require(embeddedTranslations is [{ Language: "ja-JP", Description: "オフライ
 string manual = Path.Combine(root, "extras", "manual.txt");
 Run(componentV1[0], 4, "--components", "unknown");
 Require(!Directory.Exists(root), "An unknown component changed the target");
+Run(componentV1[0], 4, "--preview", "--components", "unknown");
+Run(componentV1[0], 0, "--preview", "--components", "manual");
+Require(!Directory.Exists(root), "Component preview created an installation directory");
 Run(componentV1[0], 0);
 Require(!File.Exists(manual), "An optional component installed by default");
 Run(componentV1[0], 0, "--components", "manual");
