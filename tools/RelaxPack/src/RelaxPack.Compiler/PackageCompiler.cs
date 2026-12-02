@@ -44,6 +44,11 @@ public static class PackageCompiler
     public static Project Load(string path)
     {
         using var input = File.OpenRead(path);
+        return Load(input);
+    }
+
+    public static Project Load(Stream input)
+    {
         var project = JsonSerializer.Deserialize(input, PackJson.Default.Project)
             ?? throw new InvalidDataException("Project JSON must contain an object.");
         project.Validate();

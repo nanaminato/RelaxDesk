@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,7 +20,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<LicenseRow> licenses = [];
     private readonly ObservableCollection<BrandingRow> branding = [];
     private string projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
-    private bool hasProjectFile;
+    private string? projectFileHash;
     private bool readingJson;
     private string? savedJson;
     private string? savedForm;
@@ -65,7 +66,7 @@ public partial class MainWindow : Window
     private void Reset()
     {
         projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
-        hasProjectFile = false;
+        projectFileHash = null;
         ProjectLocation.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty, "StudioUnsaved");
         LoadCleanProject(new Project(1, new("Example.Product", "My App", "1.0", "My Company"), []));
     }
@@ -345,8 +346,10 @@ public partial class MainWindow : Window
 
     private void LoadProjectFile(string path)
     {
-        var project = PackageCompiler.Load(path);
-        SetProjectPath(path);
+        using var input = File.OpenRead(path);
+        var project = PackageCompiler.Load(input);
+        input.Position = 0;
+        SetProjectPath(path, Convert.ToHexString(SHA256.HashData(input)));
         LoadCleanProject(project);
         Remember(path);
     }
@@ -387,7 +390,7 @@ public partial class MainWindow : Window
         var project = ReadCurrent();
         project.Validate();
         string destination = projectPath;
-        if (saveAs || !hasProjectFile)
+        if (saveAs || projectFileHash is null)
         {
             var file = new SaveFileDialog { Filter = "RelaxPack JSON|*.json", FileName = Path.GetFileName(projectPath),
                 InitialDirectory = Path.GetDirectoryName(projectPath) };
@@ -409,19 +412,28 @@ public partial class MainWindow : Window
         Paths.NoLinks(destination);
         string temporary = Path.Combine(destinationDirectory, $".relaxpack-save-{Guid.NewGuid():N}.tmp");
         bool temporaryCreated = false;
+        string savedHash;
         try
         {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite))
             {
                 temporaryCreated = true;
                 JsonSerializer.Serialize(stream, project, PackJson.Default.Project);
                 stream.Flush(flushToDisk: true);
+                stream.Position = 0;
+                savedHash = Convert.ToHexString(SHA256.HashData(stream));
+            }
+            if (projectFileHash is { } originalHash && destination.Equals(projectPath, StringComparison.OrdinalIgnoreCase))
+            {
+                using var current = File.OpenRead(destination);
+                if (Convert.ToHexString(SHA256.HashData(current)) != originalHash)
+                    throw new IOException(Text("StudioProjectChanged", destination));
             }
             File.Move(temporary, destination, overwrite: true);
             temporaryCreated = false;
         }
         finally { if (temporaryCreated) File.Delete(temporary); }
-        SetProjectPath(destination);
+        SetProjectPath(destination, savedHash);
         LoadCleanProject(project);
         Log.Text = Text("StudioSaved", destination);
         Remember(destination);
@@ -436,10 +448,10 @@ public partial class MainWindow : Window
         return relative;
     }
 
-    private void SetProjectPath(string path)
+    private void SetProjectPath(string path, string hash)
     {
         projectPath = path;
-        hasProjectFile = true;
+        projectFileHash = hash;
         ProjectLocation.Text = path;
     }
 
@@ -457,7 +469,7 @@ public partial class MainWindow : Window
         string name = Path.GetFileName(folder);
         string id = Paths.IsProductId(name) ? name : "Example.Product";
         projectPath = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
-        hasProjectFile = false;
+        projectFileHash = null;
         ProjectLocation.SetResourceReference(TextBlock.TextProperty, "StudioUnsaved");
         LoadForm(new Project(1, new(id, name, "1.0", "My Company"), [new Source(name)]));
         savedJson = savedForm = null;
@@ -484,7 +496,7 @@ public partial class MainWindow : Window
             string path = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
             var project = DotNetProject.FromPublish(info, path, folder);
             projectPath = path;
-            hasProjectFile = false;
+            projectFileHash = null;
             ProjectLocation.SetResourceReference(TextBlock.TextProperty, "StudioUnsaved");
             LoadForm(project);
             savedJson = savedForm = null;

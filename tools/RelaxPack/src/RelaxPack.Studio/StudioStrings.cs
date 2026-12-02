@@ -111,6 +111,7 @@ internal static class StudioStrings
         ["StudioReplace"] = ["Save project changes before continuing? Choose No to discard the changes.", "是否保存项目修改后继续？选择“否”将放弃修改。", "是否儲存專案變更後繼續？選擇「否」將捨棄變更。", "続行する前にプロジェクトの変更を保存しますか？変更を破棄するには「いいえ」を選択してください。"],
         ["StudioRecentFailure"] = ["Could not save the recent-project list. {0}", "无法保存最近项目列表。{0}", "無法儲存最近的專案清單。{0}", "最近のプロジェクト一覧を保存できませんでした。{0}"],
         ["StudioSaved"] = ["Saved {0}", "已保存 {0}", "已儲存 {0}", "{0} を保存しました"],
+        ["StudioProjectChanged"] = ["The project file changed on disk. Save your edits to a new file: {0}", "磁盘上的项目文件已更改。请将编辑内容另存为新文件：{0}", "磁碟上的專案檔案已變更。請將編輯內容另存新檔：{0}", "ディスク上のプロジェクトが変更されました。編集内容を新しいファイルに保存してください。{0}"],
         ["StudioSaveSameVolume"] = ["Save the project on the same drive as this source or icon: {0}", "请将项目保存到与此来源或图标相同的驱动器：{0}", "請將專案儲存到與此來源或圖示相同的磁碟機：{0}", "次のソースまたはアイコンと同じドライブにプロジェクトを保存してください。{0}"],
         ["StudioPickPublished"] = ["Select a published directory", "选择发布目录", "選擇發佈資料夾", "発行済みフォルダーを選択"],
         ["StudioTrustMsBuild"] = ["Inspect this trusted project with MSBuild?", "使用 MSBuild 分析此受信任的项目？", "使用 MSBuild 分析此受信任的專案？", "信頼済みのこのプロジェクトを MSBuild で調べますか？"],
