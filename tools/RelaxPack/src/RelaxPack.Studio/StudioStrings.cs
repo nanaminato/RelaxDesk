@@ -120,5 +120,9 @@ internal static class StudioStrings
         ["StudioNeedBuild"] = ["Build a package before previewing it.", "请先生成安装包，再打开预览。", "請先建立安裝套件，再開啟預覽。", "プレビューする前にインストールパッケージを作成してください。"],
         ["StudioSetupMoved"] = ["The built setup was moved or deleted.", "生成的安装器已移动或删除。", "產生的安裝程式已移動或刪除。", "作成したセットアップは移動または削除されました。"],
         ["StudioNeedOutput"] = ["Build the package or enter an existing output directory.", "请生成安装包，或输入已存在的输出目录。", "請建立安裝套件，或輸入現有的輸出資料夾。", "パッケージを作成するか、既存の出力先を入力してください。"],
+        ["StudioDotNetFiles"] = [".NET projects and solutions", ".NET 项目和解决方案", ".NET 專案與方案", ".NET プロジェクトとソリューション"],
+        ["StudioChooseDotNet"] = ["Choose the application project", "选择要打包的应用项目", "選擇要封裝的應用程式專案", "アプリケーションプロジェクトを選択"],
+        ["StudioSelectProject"] = ["Select project", "选择项目", "選擇專案", "プロジェクトを選択"],
+        ["StudioCancel"] = ["Cancel", "取消", "取消", "キャンセル"],
     };
 }

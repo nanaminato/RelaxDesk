@@ -46,4 +46,6 @@ On Windows build 26300, a local workspace test copied a Windows executable, laun
 
 ## Studio desktop acceptance
 
-On Windows x64 build 26300, Studio imported a plain payload directory, enabled current-user Installed Apps registration, selected smallest-output compression, saved the project, and built Setup.exe from the Build tab. The CLI validated the saved JSON and built the same project using the same Native AOT engine. Both installers had SHA-256 `12FEE09E9EA274738A953E998F5EC179AC9B37419B0C736FE020D26B923C3281`. This run covered the folder import and build workflow. Separate desktop checks remain for .NET import, signing, and localized Studio pages.
+On Windows x64 build 26300, Studio imported a plain payload directory, enabled current-user Installed Apps registration, selected smallest-output compression, saved the project, and built Setup.exe from the Build tab. The CLI validated the saved JSON and built the same project using the same Native AOT engine. Both installers had SHA-256 `12FEE09E9EA274738A953E998F5EC179AC9B37419B0C736FE020D26B923C3281`.
+
+For .NET import, Studio opened a two-project `.slnx`, selected the second project, and saved its metadata and relative publish source. The CLI compiled the saved project and the resulting installer installed, ran, and uninstalled the selected console application. The legacy `.sln` filter and signing controls still need separate desktop checks.

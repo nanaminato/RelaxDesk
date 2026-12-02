@@ -368,17 +368,22 @@ public partial class MainWindow : Window
 
     private async void ImportDotNet(object sender, RoutedEventArgs args)
     {
-        var file = new OpenFileDialog { Filter = "C# project|*.csproj" };
-        if (file.ShowDialog(this) != true || !ConfirmReplace()
+        var file = new OpenFileDialog { Filter = $"{Text("StudioDotNetFiles")}|*.csproj;*.sln;*.slnx" };
+        if (file.ShowDialog(this) != true
             || MessageBox.Show(this, Text("StudioTrustMsBuild"), "RelaxPack Studio",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
-        string? folder = PickFolder(Text("StudioPickPublishOutput"));
-        if (folder is null)
-            return;
+        var button = (Button)sender;
+        button.IsEnabled = false;
         try
         {
-            var info = (await DotNetProject.InspectAsync(file.FileName)).Single();
+            var projects = await DotNetProject.InspectAsync(file.FileName);
+            var info = projects.Length == 1 ? projects[0] : ChooseDotNetProject(projects, Path.GetDirectoryName(file.FileName)!);
+            if (info is null)
+                return;
+            string? folder = PickFolder(Text("StudioPickPublishOutput"));
+            if (folder is null || !ConfirmReplace())
+                return;
             string path = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
             var project = DotNetProject.FromPublish(info, path, folder);
             projectPath = path;
@@ -387,8 +392,39 @@ public partial class MainWindow : Window
             Log.Text = Text("StudioImported", info.AssemblyName, info.TargetFramework);
         }
         catch (Exception error) { Log.Text = error.Message; }
+        finally { button.IsEnabled = true; }
     }
 
+    private ProjectInfo? ChooseDotNetProject(ProjectInfo[] projects, string solutionDirectory)
+    {
+        var dialog = new Window
+        {
+            Owner = this, Title = Text("StudioChooseDotNet"), WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 620, Height = 350, MinWidth = 450, MinHeight = 280
+        };
+        var list = new ListBox
+        {
+            ItemsSource = projects.Select(project => Path.GetRelativePath(solutionDirectory, project.Path)).ToArray(),
+            SelectedIndex = 0
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Auto);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var select = new Button { Content = Text("StudioSelectProject"), IsDefault = true, Padding = new Thickness(12, 5, 12, 5) };
+        select.Click += (_, _) => dialog.DialogResult = true;
+        buttons.Children.Add(select);
+        buttons.Children.Add(new Button
+        {
+            Content = Text("StudioCancel"), IsCancel = true,
+            Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 5, 12, 5)
+        });
+        var layout = new DockPanel { Margin = new Thickness(16) };
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        buttons.Margin = new Thickness(0, 12, 0, 0);
+        layout.Children.Add(buttons);
+        layout.Children.Add(list);
+        dialog.Content = layout;
+        return dialog.ShowDialog() == true && list.SelectedIndex >= 0 ? projects[list.SelectedIndex] : null;
+    }
     private void AddSource(object sender, RoutedEventArgs args) => Attempt(() =>
     {
         string? folder = PickFolder(Text("StudioPickSource"));
