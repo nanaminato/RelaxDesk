@@ -203,7 +203,8 @@ try
         {
             if (silent)
                 throw new UnauthorizedAccessException(catalog["machineSilent"]);
-            if (!showDialogs || !InstallerDialogs.Confirm(dialogTitle, catalog["machineConfirm"]))
+            if (!showDialogs || !TextDialog.ConfirmOperation(dialogTitle, catalog["machineConfirm"], catalog["allUsers"],
+                    catalog["continueButton"], catalog["cancelButton"]))
                 return 5;
             return RelaunchElevated(args, language);
         }
@@ -248,7 +249,7 @@ try
                     return 5;
                 if (!Path.IsPathFullyQualified(selected))
                 {
-                    InstallerDialogs.Show(dialogTitle, catalog["requireAbsoluteDirectory"], failed: true);
+                    ShowResult(dialogTitle, catalog, "failed", catalog["requireAbsoluteDirectory"]);
                     continue;
                 }
                 directory = Path.GetFullPath(selected);
@@ -362,7 +363,8 @@ try
                     string summary = string.Join(Environment.NewLine, actions.Select(action => $"{action.Phase}: {action.Executable}"));
                     string prompt = $"{catalog["confirmActions"]}\n\n{summary}";
                     if (showDialogs)
-                        return InstallerDialogs.Confirm(dialogTitle, prompt);
+                        return TextDialog.ConfirmOperation(dialogTitle, summary, catalog["confirmActions"],
+                            catalog["allowActionsButton"], catalog["cancelButton"]);
                     Console.WriteLine(prompt);
                     Console.Write(catalog["confirm"] + " ");
                     return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);

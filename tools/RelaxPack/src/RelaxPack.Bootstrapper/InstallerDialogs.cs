@@ -4,15 +4,8 @@ namespace RelaxPack.Bootstrapper;
 
 internal static partial class InstallerDialogs
 {
-    private const uint YesNo = 0x4;
-    private const uint DefaultSecond = 0x100;
     private const uint Information = 0x40;
     private const uint Error = 0x10;
-    private const int Yes = 6;
-
-    public static bool Confirm(string title, string message) =>
-        MessageBox(0, message, title, YesNo | DefaultSecond | Information) == Yes;
-
     public static void Show(string title, string message, bool failed = false) =>
         MessageBox(0, message, title, failed ? Error : Information);
 

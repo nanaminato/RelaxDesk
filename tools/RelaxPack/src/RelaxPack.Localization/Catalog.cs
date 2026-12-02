@@ -44,6 +44,7 @@ public sealed class Catalog
         ["continueButton"] = ["Continue", "继续", "繼續", "続行"],
         ["cancelButton"] = ["Cancel", "取消", "取消", "キャンセル"],
         ["closeButton"] = ["Close", "关闭", "關閉", "閉じる"],
+        ["allowActionsButton"] = ["Allow", "允许", "允許", "許可する"],
         ["includeComponent"] = ["Include", "选择", "選取", "追加する"],
         ["skipComponent"] = ["Skip", "跳过", "略過", "スキップ"],
         ["selectComponent"] = ["Install this optional component?", "是否安装此可选组件？", "是否安裝此選用元件？", "この追加コンポーネントをインストールしますか？"],
