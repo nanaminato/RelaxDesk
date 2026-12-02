@@ -16,46 +16,66 @@ public sealed partial class MainActivity
     const string DirectoryPrefs = "relaxdesk_device_directory_v1";
     AlertDialog? directoryDialog;
 
-    void ShowDirectoryDialog()
+    void ShowDirectoryDialog(SavedHostEntry? existing = null, ConnectionQrRelay? scanned = null)
     {
         if (directoryDialog is not null) return;
         using var prefs = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
-        var current = DeviceDirectorySettings.Parse(prefs.GetString("origin", "") ?? "", prefs.GetString("server_id", "") ?? "");
-        string? storedPin = prefs.GetString("certificate_sha256", null);
-        if (current is not null && DeviceDirectoryProtocol.IsHash(storedPin))
-            current = current with { CertificateSha256 = storedPin };
+        var defaults = existing ?? ConnectionStore.Load(this).FirstOrDefault(entry => entry.Relay is { } relay &&
+            (scanned is null || relay.Directory.Origin == scanned.Server.Origin &&
+                relay.Directory.ServerId == scanned.Server.ServerId));
+        var current = defaults?.Relay?.Directory;
+        if (current is null)
+        {
+            current = DeviceDirectorySettings.Parse(prefs.GetString("origin", "") ?? "", prefs.GetString("server_id", "") ?? "");
+            string? storedPin = prefs.GetString("certificate_sha256", null);
+            if (current is not null && DeviceDirectoryProtocol.IsHash(storedPin))
+                current = current with { CertificateSha256 = storedPin };
+        }
         var builder = AndroidTheme.CreateDialogBuilder(this);
         var context = builder.Context!;
         var palette = AndroidTheme.GetPalette(this);
         var fields = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
         fields.SetPadding(Dp(20), 0, Dp(20), Dp(12));
-        var enabled = new CheckBox(context) { Text = AndroidStrings.Get("Directory.UseServer"), Checked = current is not null };
-        enabled.SetTextColor(palette.PrimaryText);
-        fields.AddView(enabled);
+        var name = AddDialogField(context, fields, palette, AndroidStrings.Get("hint_name"), existing?.Name ?? "");
+        var initial = scanned?.Server ?? current;
         var origin = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Origin"),
-            current?.Origin.AbsoluteUri ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
-        var serverId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.ServerId"), current?.ServerId.ToString("D") ?? "");
+            initial?.Origin.AbsoluteUri ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
+        var serverId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.ServerId"), initial?.ServerId.ToString("D") ?? "");
+        string? initialStun = defaults is not null ? defaults.StunHost :
+            scanned is null || current?.Origin == scanned.Server.Origin && current.ServerId == scanned.Server.ServerId
+                ? prefs.GetString("stun_host", "") : null;
         var stunHost = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.StunHost"),
-            prefs.GetString("stun_host", "") ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
-        var deviceId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"), "", InputTypes.ClassNumber);
+            initialStun ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
+        var deviceId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"),
+            scanned?.DeviceId ?? existing?.Relay?.DeviceId ?? "", InputTypes.ClassNumber);
         deviceId.SetFilters([new InputFilterLengthFilter(9)]);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
-        var connect = new Button(context) { Text = AndroidStrings.Get("Directory.ConnectRelay") };
         var feedback = new TextView(context);
         feedback.SetTextColor(palette.PrimaryText);
         feedback.SetTextIsSelectable(true);
         fields.AddView(lookup);
         fields.AddView(feedback);
-        fields.AddView(connect);
         var scroll = new ScrollView(context);
         scroll.AddView(fields);
-        var dialog = builder.SetTitle(AndroidStrings.Get("Directory.Title"))!
-            .SetView(scroll)!.SetPositiveButton(AndroidStrings.Get("Directory.Save"), (_, _) => { })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!.Create()!;
+        builder.SetTitle(AndroidStrings.Get(existing is null ? "Directory.ViewerEntry" : "dialog_edit_pc"))!
+            .SetView(scroll)!.SetPositiveButton(AndroidStrings.Get(scanned is null ? "save" : "qr_save_connect"), (_, _) => { })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { });
+        if (existing is not null)
+            builder.SetNeutralButton(AndroidStrings.Get("delete"), (_, _) =>
+            {
+                try
+                {
+                    ConnectionStore.Delete(this, existing);
+                    PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username, existing.Relay);
+                    RefreshPcList();
+                }
+                catch (IOException) { Toast.MakeText(this, AndroidStrings.Get("Directory.SaveFailed"), ToastLength.Long)?.Show(); }
+            });
+        var dialog = builder.Create()!;
         directoryDialog = dialog;
         CancellationTokenSource? search = null;
         Button? save = null;
-        DeviceRelayTarget? target = null;
+        DeviceRelayTarget? target = existing?.Relay;
 
         DeviceDirectorySettings? Read()
         {
@@ -66,50 +86,25 @@ public sealed partial class MainActivity
         void Refresh()
         {
             bool idle = search is null;
-            enabled.Enabled = idle;
-            origin.Enabled = serverId.Enabled = stunHost.Enabled = deviceId.Enabled = lookup.Enabled = idle && enabled.Checked;
-            if (save is not null) save.Enabled = idle;
-            connect.Enabled = idle && target is not null;
+            name.Enabled = origin.Enabled = serverId.Enabled = stunHost.Enabled = deviceId.Enabled = lookup.Enabled = idle;
+            if (save is not null) save.Enabled = idle && target is not null;
+            if (dialog.GetButton((int)DialogButtonType.Neutral) is { } delete) delete.Enabled = idle;
         }
         void Notice(string key) => feedback.Text = AndroidStrings.Get(key);
         string ReadStun() => (stunHost.Text ?? "").Trim();
         static bool ValidStun(string host) => host.Length == 0 || host.Length <= 253 && Uri.CheckHostName(host) != UriHostNameType.Unknown;
-        void ResetLookup() { target = null; feedback.Text = ""; Refresh(); }
-        bool SaveSettings(DeviceDirectorySettings? settings, string stun)
+        void ResetLookup()
         {
-            using var local = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
-            using var edit = local.Edit()!;
-            edit.PutString("origin", settings?.Origin.AbsoluteUri);
-            edit.PutString("server_id", settings?.ServerId.ToString("D"));
-            edit.PutString("certificate_sha256", settings?.CertificateSha256);
-            edit.PutString("stun_host", settings is null || stun.Length == 0 ? null : stun);
-            if (!edit.Commit()) { Notice("Directory.SaveFailed"); return false; }
-            current = settings;
-            return true;
+            var settings = Read();
+            var saved = existing?.Relay;
+            target = saved is not null && settings == saved.Directory && deviceId.Text == saved.DeviceId ? saved : null;
+            feedback.Text = target?.HostFingerprint ?? "";
+            Refresh();
         }
 
-        enabled.CheckedChange += (_, _) => ResetLookup();
         origin.TextChanged += (_, _) => ResetLookup();
         serverId.TextChanged += (_, _) => ResetLookup();
-        stunHost.TextChanged += (_, _) => ResetLookup();
         deviceId.TextChanged += (_, _) => ResetLookup();
-        connect.Click += (_, _) =>
-        {
-            if (target is not { } route || openingSession) return;
-            string stun = ReadStun();
-            if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
-            openingSession = true;
-            var intent = new Intent(this, typeof(RemoteSessionActivity));
-            intent.PutExtra(RemoteSessionActivity.ExtraRelayOrigin, route.Directory.Origin.AbsoluteUri);
-            intent.PutExtra(RemoteSessionActivity.ExtraRelayNamespace, route.Directory.ServerId.ToString("D"));
-            intent.PutExtra(RemoteSessionActivity.ExtraRelayDevice, route.DeviceId);
-            intent.PutExtra(RemoteSessionActivity.ExtraRelayFingerprint, route.HostFingerprint);
-            if (route.Directory.CertificateSha256 is { } directoryPin)
-                intent.PutExtra(RemoteSessionActivity.ExtraRelayDirectoryFingerprint, directoryPin);
-            if (stun.Length > 0) intent.PutExtra(RemoteSessionActivity.ExtraStunHost, stun);
-            dialog.Dismiss();
-            StartActivity(intent);
-        };
         lookup.Click += async (_, _) =>
         {
             if (search is not null) return;
@@ -139,7 +134,7 @@ public sealed partial class MainActivity
                     var replacement = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
                     cancellation.Token.ThrowIfCancellationRequested();
                     if (replacement is not null) { Notice("Directory.Unavailable"); return; }
-                    if (!SaveSettings(settings, stun)) return;
+                    current = settings;
                 }
                 Notice("Directory.Searching");
                 using var client = new DeviceDirectoryClient(settings);
@@ -148,6 +143,14 @@ public sealed partial class MainActivity
                 Notice(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
                 if (entry is not null)
                 {
+                    var saved = existing?.Relay;
+                    if (saved is not null && saved.Directory.Origin == settings.Origin &&
+                        saved.Directory.ServerId == settings.ServerId && saved.DeviceId == entry.DeviceId &&
+                        !saved.MatchesFingerprint(entry.HostFingerprint))
+                    {
+                        Notice("Directory.HostFingerprintChanged");
+                        return;
+                    }
                     target = new(settings, entry.DeviceId, entry.HostFingerprint);
                     feedback.Text += "\n" + entry.HostFingerprint;
                 }
@@ -167,13 +170,31 @@ public sealed partial class MainActivity
         save = dialog.GetButton((int)DialogButtonType.Positive)!;
         save.Click += (_, _) =>
         {
-            var settings = enabled.Checked ? Read() : null;
-            if (enabled.Checked && settings is null) { Notice("Directory.InvalidSettings"); return; }
+            if (target is not { } route) return;
             string stun = ReadStun();
-            if (enabled.Checked && !ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
-            if (SaveSettings(settings, stun)) dialog.Dismiss();
+            if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
+            string alias = (name.Text ?? "").Trim();
+            if (alias.Length == 0) alias = route.DeviceId;
+            try
+            {
+                var entry = new SavedHostEntry(alias, route.DeviceId, 0, "", "", DateTime.UtcNow.Ticks)
+                {
+                    Relay = route,
+                    StunHost = stun
+                };
+                var previous = ConnectionStore.FindRelay(this, route);
+                if (previous is not null)
+                    entry = entry with { Fingerprint = previous.Fingerprint, Username = previous.Username };
+                ConnectionStore.SaveOrUpdate(this, entry, existing);
+                if (existing?.Relay is { } oldRoute && !ConnectionStore.SameRelayEndpoint(oldRoute, route))
+                    PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username, oldRoute);
+                RefreshPcList();
+                dialog.Dismiss();
+                if (scanned is not null) LaunchSession(entry);
+            }
+            catch (IOException) { Notice("Directory.SaveFailed"); }
         };
-        Refresh();
+        ResetLookup();
     }
 
     async Task<bool> ConfirmDirectoryCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate,

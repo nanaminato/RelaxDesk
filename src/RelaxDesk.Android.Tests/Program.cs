@@ -26,6 +26,8 @@ if (args is ["--serve-recovery-probe", var recoveryAsset])
     return;
 }
 
+ConnectionQrChecks.Run();
+
 int checks = 0;
 void Check(bool pass, string message)
 {

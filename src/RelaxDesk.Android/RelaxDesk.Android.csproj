@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Otp.NET" Version="1.4.1" GeneratePathProperty="true" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" GeneratePathProperty="true" />
     <AndroidAsset Include="$(PkgOtp_NET)/LICENSE.txt" Link="ThirdParty/Otp.NET/LICENSE.txt" />
     <ProjectReference Include="../RelaxDesk.Android.Media/RelaxDesk.Android.Media.csproj" />
     <AndroidNativeLibrary Include="$(RelaxDeskMobileNativeDir)/arm64-v8a/*.so"
