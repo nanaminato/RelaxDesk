@@ -330,8 +330,8 @@ try
     try
     {
         Log($"{operation} {manifest.Product.Id} {manifest.Product.Version} at {directory}");
-        if (operation != "uninstall")
-            DotNetRuntime.Check(manifest.RuntimeRequirements);
+        if (operation != "uninstall" && DotNetRuntime.FindMissing(manifest.RuntimeRequirements) is { } runtime)
+            throw new InvalidDataException($"{catalog["runtimeRequired"]}\n{runtime.Framework} {runtime.MinimumVersion} ({runtime.Architecture})\nhttps://dotnet.microsoft.com/download/dotnet");
         InstallerProgress? progress = null;
         try
         {

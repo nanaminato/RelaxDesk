@@ -5,15 +5,15 @@ namespace RelaxPack.Windows;
 
 public static class DotNetRuntime
 {
-    public static void Check(IEnumerable<RuntimeRequirement>? requirements)
+    public static RuntimeRequirement? FindMissing(IEnumerable<RuntimeRequirement>? requirements)
     {
         foreach (var requirement in requirements ?? [])
         {
             string? root = GetStandardRoot(requirement.Architecture);
             if (root is null || !IsInstalled(root, requirement))
-                throw new InvalidDataException(
-                    $"Install {requirement.Framework} {requirement.MinimumVersion} or a newer patch in the same release ({requirement.Architecture}), then retry. https://dotnet.microsoft.com/download/dotnet");
+                return requirement;
         }
+        return null;
     }
 
     private static string? GetStandardRoot(string architecture)

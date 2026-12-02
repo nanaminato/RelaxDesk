@@ -238,7 +238,12 @@ var requiringRuntime = PackageCompiler.Compile(project with
 }, projectPath, engine, Path.Combine(work, "runtime-required"));
 Require(PackageCompiler.Inspect(requiringRuntime[0]).Manifest.RuntimeRequirements is [var requirement]
     && requirement == unavailable, "Runtime requirement did not survive packaging");
-Run(requiringRuntime[0], 4);
+string runtimeLog = Path.Combine(work, "runtime-required-ja.log");
+Run(requiringRuntime[0], 4, "--language", "ja-JP", "--log", runtimeLog);
+string runtimeError = File.ReadAllText(runtimeLog);
+Require(runtimeError.Contains("以下の .NET ランタイム", StringComparison.Ordinal)
+    && runtimeError.Contains("Microsoft.NETCore.App 999.0.0 (x64)", StringComparison.Ordinal),
+    "Missing runtime did not show localized guidance and the exact runtime identity");
 Require(!Directory.Exists(root), "A missing runtime modified the installation directory");
 Run(first[0], 0);
 Run(requiringRuntime[0], 0, "--uninstall");
