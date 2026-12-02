@@ -117,9 +117,16 @@ $results = foreach ($inputRole in $verified) {
         })
     }
     if (!$metadata.self_contained) {
-        $project.runtimeRequirements = @(foreach ($framework in 'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App') {
-            @{ framework = $framework; minimumVersion = '11.0.0'; architecture = 'x64' }
-        })
+        $runtimeEntries = @($entry)
+        if ($role -eq 'Host') { $runtimeEntries += 'Host/RelaxDesk.Host.exe' }
+        $requirements = foreach ($runtimeEntry in $runtimeEntries) {
+            $report = & dotnet $Cli inspect --runtime-requirements (Join-Path $output "$($inputRole.Name)/$runtimeEntry")
+            if ($LASTEXITCODE) { throw "Could not inspect .NET prerequisites for $role/$runtimeEntry." }
+            $items = $report | ConvertFrom-Json
+            if (!$items) { throw "No supported .NET prerequisites found for framework-dependent $role/$runtimeEntry." }
+            $items
+        }
+        $project.runtimeRequirements = @($requirements | Sort-Object framework, minimumVersion, architecture -Unique)
     }
     $projectPath = Join-Path $output "$role.json"
     $project | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $projectPath -Encoding utf8

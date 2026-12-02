@@ -41,7 +41,7 @@ try
         case "help" when args.Length <= 1:
             Console.WriteLine(catalog["cliHelp"]);
             Console.WriteLine("relaxpack [--language TAG] [--language-file PATH] COMMAND");
-            Console.WriteLine("init PROJECT DIRECTORY ID NAME VERSION PUBLISHER | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --package SETUP | inspect --trusted PATH | init-dotnet --trusted PROJECT INPUT PUBLISHED [--project PATH] | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
+            Console.WriteLine("init PROJECT DIRECTORY ID NAME VERSION PUBLISHER | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --package SETUP | inspect --trusted PATH | inspect --runtime-requirements EXE | init-dotnet --trusted PROJECT INPUT PUBLISHED [--project PATH] | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
             return 0;
         case "version" when args.Length == 1:
             return Report(new("OK", "0.1.0"));
@@ -60,6 +60,12 @@ try
         }
         case "inspect" when args is [_, "--package", _]:
             Console.WriteLine(JsonSerializer.Serialize(PackageCompiler.Inspect(args[2]),
+                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
+            return 0;
+        case "inspect" when args is [_, "--runtime-requirements", _]:
+            if (!File.Exists(args[2]))
+                throw new FileNotFoundException("Windows apphost was not found.", args[2]);
+            Console.WriteLine(JsonSerializer.Serialize(DotNetProject.InspectRuntimeRequirements(args[2]),
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
             return 0;
         case "inspect" when args is [_, "--trusted", _]:

@@ -75,15 +75,17 @@ public static class DotNetProject
         string version = info.Version.Split('-', '+')[0];
         var project = new Project(1, new Product(info.AssemblyName, Display(info.Product, info.AssemblyName),
             version, Display(info.Company, info.AssemblyName)), [new Source(source)],
-            RuntimeRequirements: GetRuntimeRequirements(publishDirectory, info.AssemblyName), Icon: icon);
+            RuntimeRequirements: InspectRuntimeRequirements(Path.Combine(publishDirectory, info.AssemblyName + ".exe")), Icon: icon);
         project.Validate();
         return project;
     }
 
-    private static RuntimeRequirement[]? GetRuntimeRequirements(string directory, string assemblyName)
+    public static RuntimeRequirement[]? InspectRuntimeRequirements(string executable)
     {
-        string configPath = Path.Combine(directory, assemblyName + ".runtimeconfig.json");
-        string executable = Path.Combine(directory, assemblyName + ".exe");
+        executable = Path.GetFullPath(executable);
+        if (!Path.GetExtension(executable).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Select a Windows .exe apphost for runtime inspection.");
+        string configPath = Path.ChangeExtension(executable, ".runtimeconfig.json");
         Paths.NoLinks(configPath);
         Paths.NoLinks(executable);
         if (!File.Exists(configPath) || !File.Exists(executable))
