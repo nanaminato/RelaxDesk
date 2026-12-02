@@ -232,6 +232,7 @@ public static class Installer
             checkCancellation?.Invoke();
             if (old is not null)
                 CheckReplaceableFiles(root, old);
+            shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts, verifyOnly: true);
             registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry, verifyOnly: true);
             services?.Update(old?.Services, deployed.Services, verifyOnly: true);
             beginCommit?.Invoke();

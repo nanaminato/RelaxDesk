@@ -336,6 +336,7 @@ Require(!Directory.Exists(root) && File.ReadAllText(desktopLink) == "unowned" &&
 File.Delete(desktopLink);
 ApplyShortcutTest(shortcutsV1[0], "install");
 Require(File.Exists(desktopLink) && File.Exists(menuLink), "Install did not create both shortcuts");
+byte[] previouslyGeneratedLink = File.ReadAllBytes(desktopLink);
 File.Delete(menuLink);
 ApplyShortcutTest(shortcutsV1[0], "repair");
 Require(File.Exists(menuLink), "Repair did not recreate the missing shortcut");
@@ -344,6 +345,15 @@ Require(!File.Exists(desktopLink) && File.Exists(menuLink), "Upgrade did not rem
 Directory.Move(root, root + ".relaxpack-removal");
 ApplyShortcutTest(shortcutsV2[0], "uninstall");
 Require(!File.Exists(menuLink) && !Directory.Exists(root + ".relaxpack-removal"), "Resumed uninstall left shortcut state");
+File.WriteAllBytes(desktopLink, previouslyGeneratedLink);
+Expect<IOException>(() => ApplyShortcutTest(shortcutsV1[0], "install"));
+Require(!Directory.Exists(root) && File.ReadAllBytes(desktopLink).SequenceEqual(previouslyGeneratedLink),
+    "Setup adopted an existing shortcut without a receipt");
+File.Delete(desktopLink);
+ApplyShortcutTest(shortcutsV1[0], "install");
+Require(File.ReadAllBytes(desktopLink).SequenceEqual(previouslyGeneratedLink),
+    "The shortcut collision fixture did not match the generated link");
+ApplyShortcutTest(shortcutsV1[0], "uninstall");
 
 const string registryKey = "Software/RelaxPack/Acceptance";
 var userRegistry = new AcceptanceRegistry();

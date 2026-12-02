@@ -54,10 +54,13 @@ internal sealed class ShortcutDeployment(ShortcutFolders folders)
                     throw new IOException($"A shortcut is already in use by another application: {path}");
                 var bytes = new byte[(int)input.Length];
                 input.ReadExactly(bytes);
-                if (updated is not null && bytes.AsSpan().SequenceEqual(updated))
+                bool alreadyDesired = updated is not null && bytes.AsSpan().SequenceEqual(updated);
+                if (!verifyOnly && alreadyDesired)
                     continue;
                 if (old is null || !bytes.AsSpan().SequenceEqual(old))
                     throw new IOException($"An existing shortcut is unowned or was modified: {path}");
+                if (alreadyDesired)
+                    continue;
             }
             if (exists || updated is not null)
                 changes.Add((path, exists, updated));
