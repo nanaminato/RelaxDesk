@@ -191,7 +191,8 @@ try
     {
         var translation = DescribeComponent(component);
         string label = translation is null ? component.Name : $"{translation.Name}\n{translation.Description}";
-        return InstallerDialogs.ChooseComponent(dialogTitle, $"{label}\n\n{catalog["selectComponent"]}", selected);
+        return TextDialog.ChooseComponent(dialogTitle, label, catalog["selectComponent"], catalog["includeComponent"],
+            catalog["skipComponent"], catalog["cancelButton"], selected);
     }
     if (machine)
     {

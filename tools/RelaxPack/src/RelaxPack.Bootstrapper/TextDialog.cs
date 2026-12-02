@@ -7,6 +7,7 @@ internal static unsafe partial class TextDialog
 {
     private const ushort AcceptId = 1;
     private const ushort DeclineId = 2;
+    private const ushort SkipId = 3;
     private const ushort DocumentId = 100;
     private const ushort CaptionId = 101;
     private const int ChoiceResultBase = 1000;
@@ -16,6 +17,15 @@ internal static unsafe partial class TextDialog
 
     public static bool ConfirmOperation(string title, string details, string heading, string action, string cancel) =>
         Show(title, details.ReplaceLineEndings("\r\n"), heading, action, cancel, null) == AcceptId;
+
+    public static bool ChooseComponent(string title, string details, string heading, string include, string skip,
+        string cancel, bool selected) => Show(title, details.ReplaceLineEndings("\r\n"), heading, include, cancel,
+            null, skip: skip, includeByDefault: selected) switch
+    {
+        AcceptId => true,
+        SkipId => false,
+        _ => throw new OperationCanceledException()
+    };
 
     public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline)
     {
@@ -36,9 +46,10 @@ internal static unsafe partial class TextDialog
     }
 
     private static nint Show(string title, string text, string heading, string accept, string decline, char[]? edited,
-        nint choices = 0, int selected = 0)
+        nint choices = 0, int selected = 0, string? skip = null, bool includeByDefault = false)
     {
-        byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null, choose: choices != 0);
+        byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null, choose: choices != 0,
+            skip, includeByDefault);
         fixed (char* content = text)
         fixed (char* destination = edited)
         fixed (byte* layout = template)
@@ -56,7 +67,8 @@ internal static unsafe partial class TextDialog
 
     private readonly record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices, int Selected);
 
-    private static byte[] BuildTemplate(string title, string heading, string accept, string decline, bool editable, bool choose)
+    private static byte[] BuildTemplate(string title, string heading, string accept, string decline, bool editable, bool choose,
+        string? skip, bool includeByDefault)
     {
         const uint dialogStyle = 0x80C80000; // WS_POPUP | WS_CAPTION | WS_SYSMENU
         const uint centerWithFont = 0x0840; // DS_CENTER | DS_SETFONT
@@ -75,7 +87,7 @@ internal static unsafe partial class TextDialog
         using var writer = new BinaryWriter(buffer);
         writer.Write(dialogStyle | centerWithFont);
         writer.Write(0u);
-        writer.Write((ushort)4);
+        writer.Write((ushort)(skip is null ? 4 : 5));
         bool compact = editable || choose;
         Bounds(0, 0, 330, compact ? (short)80 : (short)235);
         writer.Write((ushort)0); // No menu, use the standard dialog class.
@@ -91,8 +103,11 @@ internal static unsafe partial class TextDialog
             Item(control | tabStop | (editable ? autoHorizontalScroll : multilineReadOnlyEdit),
                 clientEdge, 10, 29, 310, editable ? (short)14 : (short)175, DocumentId, editClass, "");
         short buttonY = compact ? (short)55 : (short)213;
-        Item(control | tabStop | (compact ? 1u : 0), 0, 150, buttonY, 80, 14, AcceptId, buttonClass, accept);
-        Item(control | tabStop | (compact ? 0u : 1), 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
+        Item(control | tabStop | (compact || includeByDefault ? 1u : 0), 0, skip is null ? (short)150 : (short)60,
+            buttonY, 80, 14, AcceptId, buttonClass, accept);
+        if (skip is not null)
+            Item(control | tabStop | (includeByDefault ? 0u : 1), 0, 150, buttonY, 80, 14, SkipId, buttonClass, skip);
+        Item(control | tabStop | (!compact && skip is null ? 1u : 0), 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
         return buffer.ToArray();
 
         void Bounds(short x, short y, short width, short height)
@@ -169,7 +184,7 @@ internal static unsafe partial class TextDialog
             EndDialog(window, DeclineId);
             return 1;
         }
-        if (message == command && (wParam == AcceptId || wParam == DeclineId))
+        if (message == command && (wParam == AcceptId || wParam == DeclineId || wParam == SkipId))
         {
             if (wParam == AcceptId)
             {

@@ -13,18 +13,6 @@ internal static partial class InstallerDialogs
     public static bool Confirm(string title, string message) =>
         MessageBox(0, message, title, YesNo | DefaultSecond | Information) == Yes;
 
-    public static bool ChooseComponent(string title, string message, bool selected)
-    {
-        const uint yesNoCancel = 0x3;
-        const int no = 7;
-        return MessageBox(0, message, title, yesNoCancel | Information | (selected ? 0 : DefaultSecond)) switch
-        {
-            Yes => true,
-            no => false,
-            _ => throw new OperationCanceledException()
-        };
-    }
-
     public static void Show(string title, string message, bool failed = false) =>
         MessageBox(0, message, title, failed ? Error : Information);
 
