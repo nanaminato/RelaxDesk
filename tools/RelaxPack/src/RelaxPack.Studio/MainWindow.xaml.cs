@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<BrandingRow> branding = [];
     private string projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
     private bool readingJson;
+    private string? savedJson;
+    private string? savedForm;
     private bool previewInProgress;
     private (string Project, string Requested, string Actual)? latestBuildOutput;
     private readonly RecentProjects? recent;
@@ -63,7 +65,7 @@ public partial class MainWindow : Window
     {
         projectPath = Path.Combine(Environment.CurrentDirectory, "project.json");
         ProjectLocation.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty, "StudioUnsaved");
-        LoadForm(new Project(1, new("Example.Product", "My App", "1.0", "My Company"), []));
+        LoadCleanProject(new Project(1, new("Example.Product", "My App", "1.0", "My Company"), []));
     }
 
     private void ChangeInterfaceLanguage(object sender, SelectionChangedEventArgs args)
@@ -301,8 +303,25 @@ public partial class MainWindow : Window
             Reset();
     }
 
-    private bool ConfirmReplace() => MessageBox.Show(this, Text("StudioReplace"),
-        "RelaxPack Studio", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+    private void LoadCleanProject(Project project)
+    {
+        LoadForm(project);
+        savedJson = Serialize(project);
+        savedForm = Serialize(ReadForm());
+    }
+
+    private bool ConfirmReplace()
+    {
+        try
+        {
+            string current = Serialize(ReadCurrent(allowIncomplete: true));
+            if (current == savedForm || (readingJson && current == savedJson))
+                return true;
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException) { }
+        return MessageBox.Show(this, Text("StudioReplace"), "RelaxPack Studio", MessageBoxButton.YesNo,
+            MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    }
 
     private void OpenProject(object sender, RoutedEventArgs args) => Attempt(() =>
     {
@@ -316,7 +335,7 @@ public partial class MainWindow : Window
     {
         var project = PackageCompiler.Load(path);
         SetProjectPath(path);
-        LoadForm(project);
+        LoadCleanProject(project);
         Remember(path);
     }
 
@@ -383,7 +402,7 @@ public partial class MainWindow : Window
         }
         finally { if (temporaryCreated) File.Delete(temporary); }
         SetProjectPath(destination);
-        LoadForm(project);
+        LoadCleanProject(project);
         Log.Text = Text("StudioSaved", destination);
         Remember(destination);
     });
@@ -418,6 +437,7 @@ public partial class MainWindow : Window
         projectPath = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
         ProjectLocation.SetResourceReference(TextBlock.TextProperty, "StudioUnsaved");
         LoadForm(new Project(1, new(id, name, "1.0", "My Company"), [new Source(name)]));
+        savedJson = savedForm = null;
     });
 
     private async void ImportDotNet(object sender, RoutedEventArgs args)
@@ -443,6 +463,7 @@ public partial class MainWindow : Window
             projectPath = path;
             ProjectLocation.SetResourceReference(TextBlock.TextProperty, "StudioUnsaved");
             LoadForm(project);
+            savedJson = savedForm = null;
             Log.Text = Text("StudioImported", info.AssemblyName, info.TargetFramework);
         }
         catch (Exception error) { Log.Text = error.Message; }
@@ -596,6 +617,8 @@ public partial class MainWindow : Window
             args.Cancel = true;
             Log.Text = Text("StudioClosePreview");
         }
+        else if (!args.Cancel && !ConfirmReplace())
+            args.Cancel = true;
     }
 
     private void OpenOutput(object sender, RoutedEventArgs args) => Attempt(() =>
