@@ -50,7 +50,7 @@
             <WrapPanel>
                 <Button Content="{DynamicResource StudioNew}" Click="NewProject"/>
                 <Button Content="{DynamicResource StudioOpen}" Click="OpenProject"/>
-                <Button Content="{DynamicResource StudioRecent}" Click="OpenRecentMenu" AutomationProperties.Name="Recent projects"/>
+                <Button Content="{DynamicResource StudioRecent}" Click="OpenRecentMenu" AutomationProperties.Name="{DynamicResource StudioRecentProjects}"/>
                 <Button Content="{DynamicResource StudioSave}" Click="SaveProject"/>
                 <Button Content="{DynamicResource StudioImportFolder}" Click="ImportFolder"/>
                 <Button Content="{DynamicResource StudioImportDotNet}" Click="ImportDotNet"/>
@@ -87,11 +87,11 @@
                             <ComboBoxItem Content="{DynamicResource StudioSmallest}" Tag="smallestSize"/>
                             <ComboBoxItem Content="{DynamicResource StudioNoCompression}" Tag="none"/>
                         </ComboBox>
-                        <Label Margin="0,12,0,0" Content="Runtime requirements (framework, minimum version, architecture)" Target="{Binding ElementName=Runtimes}"/>
+                        <Label Margin="0,12,0,0" Content="{DynamicResource StudioRuntime}" Target="{Binding ElementName=Runtimes}"/>
                         <TextBox x:Name="Runtimes" AcceptsReturn="True" MinHeight="56"
-                                 ToolTip="One requirement per line, for example Microsoft.WindowsDesktop.App, 11.0.0, x64"/>
+                                 ToolTip="{DynamicResource StudioRuntimeHint}"/>
                         <Label Content="{DynamicResource StudioInstallDir}" Target="{Binding ElementName=InstallDirectoryTemplate}"/>
-                        <TextBox x:Name="InstallDirectoryTemplate" ToolTip="Example: {localAppData}/Programs/{productId}"/>
+                        <TextBox x:Name="InstallDirectoryTemplate" ToolTip="{DynamicResource StudioInstallDirHint}"/>
                         <Label Content="{DynamicResource StudioScope}" Target="{Binding ElementName=SetupScope}"/>
                         <ComboBox x:Name="SetupScope" SelectedIndex="0">
                             <ComboBoxItem Content="{DynamicResource StudioCurrentUser}"/>
@@ -103,18 +103,18 @@
             <TabItem Header="{DynamicResource StudioFiles}">
                 <DockPanel Margin="18">
                     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
-                        <Button Content="Add relative source…" Click="AddSource"/>
-                        <Button Content="Remove selected" Click="RemoveSource"/>
+                        <Button Content="{DynamicResource StudioAddSource}" Click="AddSource"/>
+                        <Button Content="{DynamicResource StudioRemove}" Click="RemoveSource"/>
                     </StackPanel>
                     <DataGrid x:Name="Sources" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                               SelectionMode="Single" HeadersVisibility="Column">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Source directory" Binding="{Binding Directory}" Width="2*"/>
-                            <DataGridTextColumn Header="Destination" Binding="{Binding Destination}" Width="*"/>
-                            <DataGridTextColumn Header="Component ID" Binding="{Binding Component}" Width="*"/>
-                            <DataGridTextColumn Header="Include (one glob per line)" Binding="{Binding Include}" Width="*"
+                            <DataGridTextColumn Header="StudioSourceDir" Binding="{Binding Directory}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioDestination" Binding="{Binding Destination}" Width="*"/>
+                            <DataGridTextColumn Header="StudioComponentId" Binding="{Binding Component}" Width="*"/>
+                            <DataGridTextColumn Header="StudioInclude" Binding="{Binding Include}" Width="*"
                                                 EditingElementStyle="{StaticResource GlobEditor}"/>
-                            <DataGridTextColumn Header="Exclude (one glob per line)" Binding="{Binding Exclude}" Width="*"
+                            <DataGridTextColumn Header="StudioExclude" Binding="{Binding Exclude}" Width="*"
                                                 EditingElementStyle="{StaticResource GlobEditor}"/>
                         </DataGrid.Columns>
                     </DataGrid>
@@ -122,25 +122,25 @@
             </TabItem>
             <TabItem Header="JSON">
                 <TextBox x:Name="RawJson" Margin="12" FontFamily="Consolas" AcceptsReturn="True" AcceptsTab="True"
-                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Project JSON"/>
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="{DynamicResource StudioProjectJson}"/>
             </TabItem>
             <TabItem Header="{DynamicResource StudioBuild}">
                 <ScrollViewer>
                     <StackPanel Margin="18" MaxWidth="680">
-                        <Label Content="Published Bootstrapper EXE" Target="{Binding ElementName=Engine}"/>
+                        <Label Content="{DynamicResource StudioEngine}" Target="{Binding ElementName=Engine}"/>
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseEngine" Margin="8,2,0,10"/>
+                            <Button DockPanel.Dock="Right" Content="{DynamicResource StudioBrowse}" Click="BrowseEngine" Margin="8,2,0,10"/>
                             <TextBox x:Name="Engine"/>
                         </DockPanel>
-                        <Label Content="New output directory" Target="{Binding ElementName=Output}"/>
+                        <Label Content="{DynamicResource StudioOutputDir}" Target="{Binding ElementName=Output}"/>
                         <TextBox x:Name="Output"/>
-                        <Expander Header="Authenticode signing" Margin="0,0,0,12">
+                        <Expander Header="{DynamicResource StudioSigning}" Margin="0,0,0,12">
                             <StackPanel Margin="0,8,0,0">
-                                <Label Content="Trusted Windows SDK SignTool path" Target="{Binding ElementName=SignTool}"/>
+                                <Label Content="{DynamicResource StudioSignTool}" Target="{Binding ElementName=SignTool}"/>
                                 <TextBox x:Name="SignTool"/>
-                                <Label Content="Current-user signing certificate thumbprint" Target="{Binding ElementName=Certificate}"/>
+                                <Label Content="{DynamicResource StudioCert}" Target="{Binding ElementName=Certificate}"/>
                                 <TextBox x:Name="Certificate"/>
-                                <Label Content="Optional RFC 3161 timestamp URL" Target="{Binding ElementName=Timestamp}"/>
+                                <Label Content="{DynamicResource StudioTimestamp}" Target="{Binding ElementName=Timestamp}"/>
                                 <TextBox x:Name="Timestamp"/>
                             </StackPanel>
                         </Expander>
@@ -157,18 +157,18 @@
             <TabItem Header="{DynamicResource StudioLicenses}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
-                               Text="Add one row per language. Include en-US as the fallback."/>
+                               Text="{DynamicResource StudioLicenseHint}"/>
                     <DataGrid x:Name="Licenses" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="License translations">
+                              AutomationProperties.Name="{DynamicResource StudioLicenseTranslations}">
                         <DataGrid.RowStyle>
                             <Style TargetType="DataGridRow">
                                 <Setter Property="MaxHeight" Value="120"/>
                             </Style>
                         </DataGrid.RowStyle>
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Language tag" Binding="{Binding Language}" Width="140"/>
-                            <DataGridTextColumn Header="License text" Binding="{Binding Text}" Width="*"
+                            <DataGridTextColumn Header="StudioLanguageTag" Binding="{Binding Language}" Width="140"/>
+                            <DataGridTextColumn Header="StudioLicenseText" Binding="{Binding Text}" Width="*"
                                                 EditingElementStyle="{StaticResource GlobEditor}"/>
                         </DataGrid.Columns>
                     </DataGrid>
@@ -177,18 +177,18 @@
             <TabItem Header="{DynamicResource StudioBranding}">
                 <DockPanel Margin="18">
                     <StackPanel DockPanel.Dock="Top">
-                        <Label Content="Installer icon (project-relative .ico path)" Target="{Binding ElementName=InstallerIcon}"/>
+                        <Label Content="{DynamicResource StudioIcon}" Target="{Binding ElementName=InstallerIcon}"/>
                         <TextBox x:Name="InstallerIcon"/>
                     </StackPanel>
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
-                               Text="Set the installer title and description for each language. Include en-US as the fallback."/>
+                               Text="{DynamicResource StudioBrandingHint}"/>
                     <DataGrid x:Name="Branding" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="Installer branding translations">
+                              AutomationProperties.Name="{DynamicResource StudioBrandingTranslations}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Language tag" Binding="{Binding Language}" Width="140"/>
-                            <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*"/>
-                            <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioLanguageTag" Binding="{Binding Language}" Width="140"/>
+                            <DataGridTextColumn Header="StudioTitle" Binding="{Binding Title}" Width="*"/>
+                            <DataGridTextColumn Header="StudioDescription" Binding="{Binding Description}" Width="2*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -196,14 +196,14 @@
             <TabItem Header="{DynamicResource StudioComponents}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
-                               Text="Define optional components, then assign sources by component ID on the Files tab."/>
+                               Text="{DynamicResource StudioComponentsHint}"/>
                     <DataGrid x:Name="Components" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="Optional installation components">
+                              AutomationProperties.Name="{DynamicResource StudioOptionalComponents}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="*"/>
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*"/>
-                            <DataGridCheckBoxColumn Header="Selected by default" Binding="{Binding Default}" Width="140"/>
+                            <DataGridTextColumn Header="StudioId" Binding="{Binding Id}" Width="*"/>
+                            <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="2*"/>
+                            <DataGridCheckBoxColumn Header="StudioSelectedDefault" Binding="{Binding Default}" Width="140"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -211,15 +211,15 @@
             <TabItem Header="{DynamicResource StudioTranslations}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
-                               Text="Set the name and description shown for each optional component and language."/>
+                               Text="{DynamicResource StudioTranslationsHint}"/>
                     <DataGrid x:Name="ComponentTranslations" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="Optional component translations">
+                              AutomationProperties.Name="{DynamicResource StudioComponentTranslations}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Component ID" Binding="{Binding Component}" Width="*"/>
-                            <DataGridTextColumn Header="Language tag" Binding="{Binding Language}" Width="*"/>
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
-                            <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioComponentId" Binding="{Binding Component}" Width="*"/>
+                            <DataGridTextColumn Header="StudioLanguageTag" Binding="{Binding Language}" Width="*"/>
+                            <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="StudioDescription" Binding="{Binding Description}" Width="2*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -227,14 +227,14 @@
             <TabItem Header="{DynamicResource StudioShortcuts}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
-                               Text="Use desktop or startMenu. The target must be a packaged .exe path."/>
+                               Text="{DynamicResource StudioShortcutsHint}"/>
                     <DataGrid x:Name="Shortcuts" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="Per-user shortcuts">
+                              AutomationProperties.Name="{DynamicResource StudioUserShortcuts}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*"/>
-                            <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="*"/>
-                            <DataGridTextColumn Header="Target" Binding="{Binding Target}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioLocation" Binding="{Binding Location}" Width="*"/>
+                            <DataGridTextColumn Header="StudioTarget" Binding="{Binding Target}" Width="2*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -242,14 +242,14 @@
             <TabItem Header="{DynamicResource StudioRegistry}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
-                               Text="Use a Software/ key in HKCU. Leave Name empty for the default value."/>
+                               Text="{DynamicResource StudioRegistryHint}"/>
                     <DataGrid x:Name="RegistryEntries" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="Per-user registry strings">
+                              AutomationProperties.Name="{DynamicResource StudioUserRegistry}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Key" Binding="{Binding Key}" Width="2*"/>
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
-                            <DataGridTextColumn Header="String value" Binding="{Binding Value}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioKey" Binding="{Binding Key}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="StudioStringValue" Binding="{Binding Value}" Width="2*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -257,13 +257,13 @@
             <TabItem Header="{DynamicResource StudioEnvironment}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
-                               Text="Configure string environment variables for the current Windows user."/>
+                               Text="{DynamicResource StudioEnvironmentHint}"/>
                     <DataGrid x:Name="EnvironmentEntries" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="Per-user environment variables">
+                              AutomationProperties.Name="{DynamicResource StudioUserEnvironment}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Variable" Binding="{Binding Name}" Width="*"/>
-                            <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioVariable" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="StudioValue" Binding="{Binding Value}" Width="2*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -271,15 +271,15 @@
             <TabItem Header="{DynamicResource StudioActions}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" TextWrapping="Wrap"
-                               Text="Phase: preInstall, postInstall, preUninstall, or postUninstall. Use a packaged .exe and a JSON array of arguments."/>
+                               Text="{DynamicResource StudioActionsHint}"/>
                     <DataGrid x:Name="InstallActions" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="Installation actions">
+                              AutomationProperties.Name="{DynamicResource StudioInstallActions}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Phase" Binding="{Binding Phase}" Width="*"/>
-                            <DataGridTextColumn Header="Executable" Binding="{Binding Executable}" Width="2*"/>
-                            <DataGridTextColumn Header="Arguments" Binding="{Binding Arguments}" Width="2*"/>
-                            <DataGridTextColumn Header="Timeout (s)" Binding="{Binding TimeoutSeconds}" Width="100"/>
+                            <DataGridTextColumn Header="StudioPhase" Binding="{Binding Phase}" Width="*"/>
+                            <DataGridTextColumn Header="StudioExecutable" Binding="{Binding Executable}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioArguments" Binding="{Binding Arguments}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioTimeout" Binding="{Binding TimeoutSeconds}" Width="100"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -287,14 +287,14 @@
             <TabItem Header="{DynamicResource StudioServices}">
                 <DockPanel Margin="18">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" TextWrapping="Wrap"
-                               Text="Machine scope. Use ProductId.ServiceName and a required packaged .exe. Services use manual start and LocalService."/>
+                               Text="{DynamicResource StudioServicesHint}"/>
                     <DataGrid x:Name="ServiceEntries" AutoGenerateColumns="False" CanUserAddRows="True"
                               CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
-                              AutomationProperties.Name="Windows services">
+                              AutomationProperties.Name="{DynamicResource StudioWindowsServices}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
-                            <DataGridTextColumn Header="Display name" Binding="{Binding DisplayName}" Width="*"/>
-                            <DataGridTextColumn Header="Executable" Binding="{Binding Executable}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="StudioDisplayName" Binding="{Binding DisplayName}" Width="*"/>
+                            <DataGridTextColumn Header="StudioExecutable" Binding="{Binding Executable}" Width="2*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>

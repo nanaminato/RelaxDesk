@@ -28,10 +28,15 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ActionRow> actions = [];
     private readonly ObservableCollection<ServiceRow> services = [];
     private readonly ObservableCollection<ComponentTranslationRow> componentTranslations = [];
+    private readonly Dictionary<DataGridColumn, string> columnLabels = [];
 
     public MainWindow()
     {
         InitializeComponent();
+        DataGrid[] grids = [Sources, Licenses, Branding, Components, ComponentTranslations, Shortcuts,
+            RegistryEntries, EnvironmentEntries, InstallActions, ServiceEntries];
+        foreach (var column in grids.SelectMany(grid => grid.Columns))
+            columnLabels.Add(column, (string)column.Header);
         var catalog = new Catalog(Environment.GetEnvironmentVariable("RELAXPACK_LANGUAGE"));
         InterfaceLanguage.SelectedIndex = Array.IndexOf(Catalog.Languages.ToArray(), catalog.DefaultLanguage);
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -59,9 +64,12 @@ public partial class MainWindow : Window
 
     private void ChangeInterfaceLanguage(object sender, SelectionChangedEventArgs args)
     {
-        if (sender is ComboBox { SelectedIndex: >= 0 } selection)
-            foreach (var (key, messages) in StudioStrings.Messages)
-                Resources[key] = messages[selection.SelectedIndex];
+        if (sender is not ComboBox { SelectedIndex: >= 0 } selection)
+            return;
+        foreach (var (key, messages) in StudioStrings.Messages)
+            Resources[key] = messages[selection.SelectedIndex];
+        foreach (var (column, key) in columnLabels)
+            column.Header = Resources[key];
     }
 
     private void LoadForm(Project project)
