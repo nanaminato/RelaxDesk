@@ -39,6 +39,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 Inno 工作集只采样由测试脚本直接启动的进程，未统计其子进程。本次 runner 仅采集了 Inno 安装运行数据，不能和其他机器上的 RelaxPack 内存数据直接比较。
 
+新版对照工作流也从同一 runner 运行 RelaxPack 首次安装和卸载，保存 `fresh-results.json`。本地可用 `Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates <候选输出目录> -OutputDirectory <新的测试目录>` 复测，脚本还会核对已安装应用版本和目录外数据。两套报告的内存均仅覆盖直接启动的进程。
+
 同步 `main` 的 `c9718b9` 后，在合并提交 `427d7822aab902ac39d19ce467efdeb248f5e9c2` 重新发布自包含角色载荷。应用源码与该 main 提交一致，原生模块源码无差异，因此复用了前一次构建的 x64 DLL。两个打包器使用同一对已校验的角色 ZIP。
 
 | 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 | RelaxPack 静默升级 |

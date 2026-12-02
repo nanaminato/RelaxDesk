@@ -1,7 +1,8 @@
 #Requires -Version 7.0
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Upgrade')]
 param(
-    [Parameter(Mandatory)][string] $PreviousCandidates,
+    [Parameter(Mandatory, ParameterSetName = 'Upgrade')][string] $PreviousCandidates,
+    [Parameter(Mandatory, ParameterSetName = 'Fresh')][switch] $FreshOnly,
     [Parameter(Mandatory)][string] $NextCandidates,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [switch] $VerifyInstalledApps,
@@ -142,25 +143,29 @@ if ($VerifyViewerRunAlias) {
 }
 
 $results = foreach ($role in 'host', 'viewer') {
-    $before = Get-Candidate $PreviousCandidates $role
     $after = Get-Candidate $NextCandidates $role
-    if ($before.Revision -ceq $after.Revision) { throw 'Choose candidates built from different source commits.' }
+    $before = if (!$FreshOnly) { Get-Candidate $PreviousCandidates $role }
+    if ($before -and $before.Revision -ceq $after.Revision) { throw 'Choose candidates built from different source commits.' }
     $target = Join-Path $output "$role-app"
     $sentinel = Join-Path $output "$role-user-data.txt"
     [IO.File]::WriteAllText($sentinel, 'Preserve through every operation.')
     $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
-    $install = Invoke-Setup $before.File $target 0
-    Assert-InstalledRevision $target $before
-    $installedMetadata = Join-Path $target 'package.json'
-    $lock = [IO.File]::Open($installedMetadata, 'Open', 'ReadWrite', 'None')
-    try { $null = Invoke-Setup $after.File $target 4 } finally { $lock.Dispose() }
-    Assert-InstalledRevision $target $before
-    $upgrade = Invoke-Setup $after.File $target 0
-    Assert-InstalledRevision $target $after
-    $null = Invoke-Setup $before.File $target 4
-    Assert-InstalledRevision $target $after
-    Remove-Item -LiteralPath $installedMetadata
-    $repair = Invoke-Setup $after.File $target 0 @('--repair')
+    $initial = $before ?? $after
+    $install = Invoke-Setup $initial.File $target 0
+    Assert-InstalledRevision $target $initial
+    $upgrade = $repair = $null
+    if ($before) {
+        $installedMetadata = Join-Path $target 'package.json'
+        $lock = [IO.File]::Open($installedMetadata, 'Open', 'ReadWrite', 'None')
+        try { $null = Invoke-Setup $after.File $target 4 } finally { $lock.Dispose() }
+        Assert-InstalledRevision $target $before
+        $upgrade = Invoke-Setup $after.File $target 0
+        Assert-InstalledRevision $target $after
+        $null = Invoke-Setup $before.File $target 4
+        Assert-InstalledRevision $target $after
+        Remove-Item -LiteralPath $installedMetadata
+        $repair = Invoke-Setup $after.File $target 0 @('--repair')
+    }
     Assert-InstalledRevision $target $after
     $applicationVersions = [ordered]@{}
     $executables = if ($role -eq 'host') {
@@ -261,10 +266,11 @@ $results = foreach ($role in 'host', 'viewer') {
             repair = $repair
             uninstall = $uninstall
         }
-        rejectedLockedFile = $true
-        rejectedDowngrade = $true
+        rejectedLockedFile = if ($before) { $true } else { $null }
+        rejectedDowngrade = if ($before) { $true } else { $null }
         preservedExternalData = $true
     }
 }
-$results | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'upgrade-results.json') -Encoding utf8
+$reportName = if ($FreshOnly) { 'fresh-results.json' } else { 'upgrade-results.json' }
+$results | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output $reportName) -Encoding utf8
 $results

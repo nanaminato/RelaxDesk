@@ -47,6 +47,10 @@ jobs:
           ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe
           ./packaging/relaxpack/Compare-RoleInstallers.ps1 build/comparison-relaxpack/candidates.json build/comparison-inno/installers.json |
             Set-Content -LiteralPath build/comparison.json -Encoding utf8
+      - name: Exercise RelaxPack application install and uninstall
+        shell: pwsh
+        run: |
+          ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates build/comparison-relaxpack -OutputDirectory build/comparison-relaxpack-test
       - name: Exercise Inno per-user installer lifecycle
         shell: pwsh
         run: |
@@ -59,4 +63,5 @@ jobs:
           path: |
             build/comparison.json
             build/comparison-inno-test/result.json
+            build/comparison-relaxpack-test/fresh-results.json
           if-no-files-found: ignore
