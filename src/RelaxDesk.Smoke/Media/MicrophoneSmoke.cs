@@ -59,6 +59,9 @@ internal static class MicrophoneSmoke
         listener.Start();
         using var certificate = SessionCertificate.Create();
         string fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        var admission = new MicrophoneAdmission();
+        var target = new MicrophoneScope(Guid.NewGuid(), 1, "S-1-5-21-1-2-3-1001", 123);
+        var offer = admission.Offer(target, hostApproved: true, viewerStarted: true)!;
         bool sinkSilent = true;
         var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -67,11 +70,16 @@ internal static class MicrophoneSmoke
             using var socket = await listener.AcceptTcpClientAsync(timeout.Token);
             using var tls = new SslStream(socket.GetStream());
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, timeout.Token);
+            var binding = await Wire.Read(tls, timeout.Token, 2048);
+            if (binding != new Packet("microphone-bind-v1", Text: binding.Text) ||
+                !admission.TryAttach(offer, target, binding.Text))
+                throw new UnauthorizedAccessException("Unbound microphone stream");
+            await Wire.Write(tls, new Packet("microphone-bound-v1"), timeout.Token);
             await MicrophoneReceiveWorker.Run(tls, pcm =>
             {
                 sinkSilent = !pcm.ContainsAnyExcept((short)0);
                 if (!sinkSilent) heard.TrySetResult();
-            }, timeout.Token);
+            }, () => admission.CanWrite(offer, target), timeout.Token);
         }
 
         var receiver = Receive();
@@ -82,14 +90,19 @@ internal static class MicrophoneSmoke
             using var tls = new SslStream(socket.GetStream(), false, (_, remote, _, _) =>
                 remote?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint);
             await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "RelaxDesk" }, timeout.Token);
+            await Wire.Write(tls, new Packet("microphone-bind-v1", Text: offer.Ticket), timeout.Token);
+            if (await Wire.Read(tls, timeout.Token, 2048) != new Packet("microphone-bound-v1"))
+                throw new UnauthorizedAccessException("Microphone binding failed");
             long sentAt = Stopwatch.GetTimestamp();
             for (int i = 0; i < 3; i++)
                 await MicrophoneProtocol.Write(tls, new(i + 1, i * 200000, encoder.Encode(signal)), timeout.Token);
             await heard.Task.WaitAsync(timeout.Token);
             loopbackMs = Stopwatch.GetElapsedTime(sentAt).TotalMilliseconds;
+            admission.Revoke(offer);
             await tls.ShutdownAsync().WaitAsync(timeout.Token);
         }
         await receiver.WaitAsync(timeout.Token);
+        if (!admission.Release(offer)) throw new IOException("Microphone lease was not released");
         if (!sinkSilent) throw new IOException("Microphone sink was not cleared on disconnect");
 
         string library = Path.Combine(AppContext.BaseDirectory, "opus.dll");

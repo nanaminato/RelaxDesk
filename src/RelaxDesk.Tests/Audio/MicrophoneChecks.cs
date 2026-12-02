@@ -8,6 +8,7 @@ internal static class MicrophoneChecks
         public long Timestamp;
         public override long TimestampFrequency => 1000;
         public override long GetTimestamp() => Timestamp;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddMilliseconds(Timestamp);
     }
 
     public static async Task<int> Run()
@@ -18,6 +19,29 @@ internal static class MicrophoneChecks
             if (!matched) throw new InvalidOperationException($"Microphone check {checks + 1} failed");
             checks++;
         }
+        var admissionClock = new TestClock();
+        var admission = new MicrophoneAdmission(admissionClock);
+        var scope = new MicrophoneScope(Guid.NewGuid(), 2, "S-1-5-21-1-2-3-1001", 1234);
+        Check(admission.Offer(scope, hostApproved: false, viewerStarted: true) is null);
+        Check(admission.Offer(scope, hostApproved: true, viewerStarted: false) is null);
+        var grant = admission.Offer(scope, hostApproved: true, viewerStarted: true)!;
+        Check(!admission.CanWrite(grant, scope));
+        Check(!admission.TryAttach(grant, scope with { ControlSession = Guid.NewGuid() }, grant.Ticket));
+        Check(!admission.TryAttach(grant, scope with { WindowsSession = 3 }, grant.Ticket));
+        Check(!admission.TryAttach(grant, scope with { LogonId = 1235 }, grant.Ticket));
+        Check(!admission.TryAttach(grant, scope with { UserSid = "S-1-5-21-1-2-3-1002" }, grant.Ticket));
+        Check(admission.TryAttach(grant, scope, grant.Ticket) && !admission.TryAttach(grant, scope, grant.Ticket));
+        Check(admission.CanWrite(grant, scope) && !admission.CanWrite(grant, scope with { LogonId = 1235 }));
+        Check(!admission.Release(grant));
+        admission.Revoke(grant);
+        Check(!admission.CanWrite(grant, scope) && admission.Offer(scope, true, true) is null);
+        Check(admission.Release(grant));
+        var replacement = admission.Offer(scope, true, true)!;
+        Check(grant.Epoch != replacement.Epoch && !admission.TryAttach(grant, scope, grant.Ticket));
+        Check(!admission.TryAttach(replacement, scope, grant.Ticket));
+        admissionClock.Timestamp += 8000;
+        Check(!admission.TryAttach(replacement, scope, replacement.Ticket));
+
         var first = new MicrophoneFrame(7, 120_000, [1, 2, 3]);
         using var stream = new MemoryStream();
         await MicrophoneProtocol.Write(stream, first);
@@ -68,7 +92,7 @@ internal static class MicrophoneChecks
         framer.Append(pcm, 301_000, false, 1, true, Collect);
         framer.Append(pcm, 401_000, false, 1, true, Collect);
         Check(samples.Count == 2 && samples[1].Timestamp == 301_000 && samples[1].Slices.All(value => value == 0));
-        Console.WriteLine($"PASS {checks} microphone framing, gain, mute, bounded reorder and loss checks");
+        Console.WriteLine($"PASS {checks} microphone authorization, framing, gain, mute, bounded reorder and loss checks");
         return checks;
     }
 }

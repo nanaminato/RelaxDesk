@@ -7,9 +7,11 @@ public delegate void MicrophoneSamples(ReadOnlySpan<short> samples);
 /// <summary>Plays one independently bound microphone epoch into its owning sink.</summary>
 public static class MicrophoneReceiveWorker
 {
-    public static async Task Run(Stream stream, MicrophoneSamples write, CancellationToken lifetime)
+    public static async Task Run(Stream stream, MicrophoneSamples write, Func<bool> authorized, CancellationToken lifetime)
     {
         ArgumentNullException.ThrowIfNull(write);
+        ArgumentNullException.ThrowIfNull(authorized);
+        if (!authorized()) throw new UnauthorizedAccessException("Microphone attachment is not authorized");
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         var buffer = new MicrophoneJitterBuffer();
         using var decoder = new MicrophoneOpusDecoder();
@@ -42,6 +44,7 @@ public static class MicrophoneReceiveWorker
             while (await timer.WaitForNextTickAsync(stop.Token))
             {
                 stop.Token.ThrowIfCancellationRequested();
+                if (!authorized()) return;
                 var operation = buffer.Take(out var frame);
                 switch (operation)
                 {
@@ -50,6 +53,7 @@ public static class MicrophoneReceiveWorker
                     default: Array.Clear(pcm); break;
                 }
                 stop.Token.ThrowIfCancellationRequested();
+                if (!authorized()) return;
                 write(pcm);
             }
         }
