@@ -96,6 +96,8 @@ public sealed class SessionClient : IDisposable
         }
     }
     public bool RequestClipboardPull { get; init; }
+    public bool RequestClipboardImagePull { get; init; }
+    public bool SupportsClipboardImagePull { get; private set; }
     public SslStream? ClipboardPullData { get; private set; }
     public bool RequestClipboardRecovery { get; init; }
     public bool SupportsClipboardRecovery { get; private set; }
@@ -335,6 +337,7 @@ public sealed class SessionClient : IDisposable
                 Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
+                ClipboardImagePull: RequestClipboardImagePull && requestedFeatures.Contains(SessionCapabilities.ClipboardImage) ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
                 QuicFile: requestQuicFile ? true : null, QuicAttachments: requestQuicAttachments ? true : null, QuicControl: requestQuicControl ? true : null,
                 DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? "",
@@ -504,6 +507,10 @@ public sealed class SessionClient : IDisposable
         if (approval.ClipboardRecovery is not null && (approval.ClipboardRecovery != true || !RequestClipboardRecovery || !richClipboard))
             throw new AuthenticationException("Unexpected clipboard recovery capability");
         SupportsClipboardRecovery = approval.ClipboardRecovery == true;
+        if (approval.ClipboardImagePull is not null && (approval.ClipboardImagePull != true || !RequestClipboardImagePull ||
+            !richClipboard || !Features.Contains(SessionCapabilities.ClipboardImage)))
+            throw new InvalidDataException("Invalid clipboard image pull approval");
+        SupportsClipboardImagePull = approval.ClipboardImagePull == true;
         if (approval.Pointer is not null || approval.PointerSync is not null && (approval.PointerSync != true || !RequestPointerSync))
             throw new AuthenticationException("Unexpected pointer sync capability");
         SupportsPointerSync = approval.PointerSync == true;

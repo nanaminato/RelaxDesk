@@ -8,7 +8,8 @@ namespace RelaxDesk.Core;
 // the input control queue. Each header is bounded before any payload allocation.
 public static class ClipboardContentWire
 {
-    sealed record Header(string Kind,long Sequence,string Origin,long Revision,int TextBytes,int PngBytes,int HtmlBytes,bool Clear,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]int? FilesBytes=null);
+    sealed record Header(string Kind,long Sequence,string Origin,long Revision,int TextBytes,int PngBytes,int HtmlBytes,bool Clear,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]int? FilesBytes=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]Guid? ImageOffer=null);
     static readonly JsonSerializerOptions Json=new(){UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
     public const int MaximumHeaderBytes=2048;
     const int WriteChunkBytes=16*1024;
@@ -27,7 +28,16 @@ public static class ClipboardContentWire
         if(sequence<=0||!ClipboardContentRules.Valid(update))throw new InvalidDataException("Invalid rich clipboard message");
         byte[]? text=update.Content.Text is null?null:ClipboardContentRules.Utf8.GetBytes(update.Content.Text),html=update.Content.Html is null?null:ClipboardContentRules.Utf8.GetBytes(update.Content.Html);
         byte[]? files=update.Content.Files is null?null:JsonSerializer.SerializeToUtf8Bytes(update.Content.Files.Paths);
-        var metadata=new Header("clipboard-content-v2",sequence,update.Origin,update.Revision,text?.Length??-1,update.Content.Png?.Length??-1,html?.Length??-1,update.Content.Clear,files?.Length);
+        string kind = update.ImageOperation switch
+        {
+            ClipboardImageOperation.None => "clipboard-content-v2",
+            ClipboardImageOperation.Request => "clipboard-image-request-v1",
+            ClipboardImageOperation.Response => "clipboard-image-response-v1",
+            _ => throw new InvalidDataException("Invalid clipboard image operation")
+        };
+        if (update.ImageOperation != ClipboardImageOperation.None && !ValidImageOperation(update))
+            throw new InvalidDataException("Invalid clipboard image transfer");
+        var metadata=new Header(kind,sequence,update.Origin,update.Revision,text?.Length??-1,update.Content.Png?.Length??-1,html?.Length??-1,update.Content.Clear,files?.Length,update.Content.ImageOffer);
         byte[] header=JsonSerializer.SerializeToUtf8Bytes(metadata,Json),length=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(length,header.Length);
         using var idle=CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
@@ -59,7 +69,7 @@ public static class ClipboardContentWire
     }
 
     internal static async Task<(long Sequence,ClipboardContentUpdate Update)?> ReadFrame(
-        Stream stream,bool heartbeat,CancellationToken ct,TimeSpan? transferTimeout=null)
+        Stream stream,bool heartbeat,CancellationToken ct,TimeSpan? transferTimeout=null,bool delayedImages=false, Func<Guid,bool>? acceptsImageResponse=null)
     {
         var budget=IdleBudget(transferTimeout);
         using var idle=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -86,11 +96,16 @@ public static class ClipboardContentWire
         {
             await ReadPart(length.AsMemory(1));
             if(heartbeat&&BinaryPrimitives.ReadInt32LittleEndian(length)==0)return null;
-            return await ReadBody(length,ReadPart);
+            return await ReadBody(length,ReadPart,delayedImages,acceptsImageResponse);
         }
         catch(OperationCanceledException)when(!ct.IsCancellationRequested){throw new IOException("Clipboard content read stalled");}
     }
-    static async Task<(long Sequence,ClipboardContentUpdate Update)> ReadBody(byte[] length,Func<Memory<byte>,Task> read)
+    static bool ValidImageOperation(ClipboardContentUpdate update) =>
+        update.Revision == 1 && update.Content.Text is null && update.Content.Html is null &&
+        update.Content.Files is null && update.Content.ImageOffer is null &&
+        (update.ImageOperation != ClipboardImageOperation.Request || update.Content.Clear);
+
+    static async Task<(long Sequence,ClipboardContentUpdate Update)> ReadBody(byte[] length,Func<Memory<byte>,Task> read,bool delayedImages, Func<Guid,bool>? acceptsImageResponse)
     {
         int size=BinaryPrimitives.ReadInt32LittleEndian(length);
         if(size is <2 or >MaximumHeaderBytes)throw new InvalidDataException("Invalid clipboard header length");
@@ -99,15 +114,46 @@ public static class ClipboardContentWire
         {
             if(document.RootElement.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("Invalid clipboard header object");
             var names=document.RootElement.EnumerateObject().Select(property=>property.Name).ToArray();
-            if(names.Length is not (8 or 9)||names.Distinct(StringComparer.Ordinal).Count()!=names.Length||new[]{"Kind","Sequence","Origin","Revision","TextBytes","PngBytes","HtmlBytes","Clear"}.Any(name=>!names.Contains(name))||names.Length==9&&(!names.Contains("FilesBytes")||document.RootElement.GetProperty("FilesBytes").ValueKind!=JsonValueKind.Number))throw new InvalidDataException("Ambiguous clipboard header");
+            if(names.Distinct(StringComparer.Ordinal).Count()!=names.Length||
+                new[]{"Kind","Sequence","Origin","Revision","TextBytes","PngBytes","HtmlBytes","Clear"}.Any(name=>!names.Contains(name))||
+                (names.Contains("FilesBytes") && document.RootElement.GetProperty("FilesBytes").ValueKind!=JsonValueKind.Number)||
+                (names.Contains("ImageOffer") && (!delayedImages || document.RootElement.GetProperty("ImageOffer").ValueKind!=JsonValueKind.String)))
+                throw new InvalidDataException("Ambiguous clipboard header");
         }
         var header=JsonSerializer.Deserialize<Header>(bytes,Json);
-        if(header is null||header.Kind!="clipboard-content-v2"||header.Sequence<=0||header.Revision<=0||!Guid.TryParseExact(header.Origin,"N",out var origin)||header.Origin!=origin.ToString("N")||!Size(header.TextBytes,ClipboardTextProtocol.MaximumBytes)||!Size(header.PngBytes,ClipboardContentRules.MaximumPngBytes)||!Size(header.HtmlBytes,ClipboardContentRules.MaximumHtmlBytes)||header.FilesBytes is <1 or >ClipboardFiles.MaximumBytes||header.FilesBytes is not null&&(header.TextBytes>=0||header.PngBytes>=0||header.HtmlBytes>=0)||header.Clear!=(header.TextBytes<0&&header.PngBytes<0&&header.HtmlBytes<0&&header.FilesBytes is null))throw new InvalidDataException("Invalid clipboard content header");
+        var operation = header?.Kind switch
+        {
+            "clipboard-content-v2" => ClipboardImageOperation.None,
+            "clipboard-image-request-v1" when delayedImages => ClipboardImageOperation.Request,
+            "clipboard-image-response-v1" when delayedImages => ClipboardImageOperation.Response,
+            _ => throw new InvalidDataException("Unexpected clipboard frame")
+        };
+        if(header is null||header.Sequence<=0||header.Revision<=0||!Guid.TryParseExact(header.Origin,"N",out var origin)||header.Origin!=origin.ToString("N")||!Size(header.TextBytes,ClipboardTextProtocol.MaximumBytes)||!Size(header.PngBytes,ClipboardContentRules.MaximumPngBytes)||!Size(header.HtmlBytes,ClipboardContentRules.MaximumHtmlBytes)||header.FilesBytes is <1 or >ClipboardFiles.MaximumBytes||header.FilesBytes is not null&&(header.TextBytes>=0||header.PngBytes>=0||header.HtmlBytes>=0||header.ImageOffer is not null)||
+            delayedImages && operation == ClipboardImageOperation.None && header.PngBytes >= 0 ||
+            header.ImageOffer == Guid.Empty || header.ImageOffer is not null && header.PngBytes >= 0 ||
+            header.Clear!=(header.TextBytes<0&&header.PngBytes<0&&header.HtmlBytes<0&&header.FilesBytes is null&&header.ImageOffer is null) ||
+            operation != ClipboardImageOperation.None && (header.Revision != 1 || header.TextBytes >= 0 ||
+                header.HtmlBytes >= 0 || header.FilesBytes is not null || header.ImageOffer is not null ||
+                operation == ClipboardImageOperation.Request && !header.Clear))throw new InvalidDataException("Invalid clipboard content header");
+        if (operation == ClipboardImageOperation.Response && header.PngBytes >= 0 && acceptsImageResponse?.Invoke(origin) != true)
+        {
+            // The local paste may have expired in flight. Drain without
+            // allocating the peer's announced image buffer.
+            byte[] discard = new byte[Math.Min(header.PngBytes, WriteChunkBytes)];
+            int remaining = header.PngBytes;
+            while (remaining > 0)
+            {
+                int count = Math.Min(remaining, discard.Length);
+                await read(discard.AsMemory(0, count));
+                remaining -= count;
+            }
+            return (header.Sequence, new(header.Origin, header.Revision, new(Clear: true), operation));
+        }
         async Task<byte[]?> Part(int count){if(count<0)return null;byte[] result=new byte[count];await read(result);return result;}
         byte[]? text=await Part(header.TextBytes),png=await Part(header.PngBytes),html=await Part(header.HtmlBytes),files=await Part(header.FilesBytes??-1);
         try
         {
-            var update=new ClipboardContentUpdate(header.Origin,header.Revision,new(text is null?null:ClipboardContentRules.Utf8.GetString(text),png,html is null?null:ClipboardContentRules.Utf8.GetString(html),header.Clear,files is null?null:new ClipboardFiles(JsonSerializer.Deserialize<string[]>(files,Json)??[])));
+            var update=new ClipboardContentUpdate(header.Origin,header.Revision,new(text is null?null:ClipboardContentRules.Utf8.GetString(text),png,html is null?null:ClipboardContentRules.Utf8.GetString(html),header.Clear,files is null?null:new ClipboardFiles(JsonSerializer.Deserialize<string[]>(files,Json)??[]),header.ImageOffer),operation);
             if(!ClipboardContentRules.Valid(update))throw new InvalidDataException("Invalid clipboard content payload");return(header.Sequence,update);
         }
         catch(System.Text.DecoderFallbackException){throw new InvalidDataException("Invalid clipboard content encoding");}

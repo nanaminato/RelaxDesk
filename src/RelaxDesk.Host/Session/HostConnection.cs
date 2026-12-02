@@ -116,6 +116,8 @@ internal static class HostConnection
             throw new AuthenticationException("Invalid QUIC attachment capability");
         if (hello.ClipboardPull is not null && (hello.ClipboardPull != "v1" || !requestedFeatures.Contains(SessionCapabilities.ClipboardFiles)))
             throw new AuthenticationException("Invalid clipboard pull capability");
+        if (hello.ClipboardImagePull is not null && (hello.ClipboardImagePull != true || !requestedFeatures.Contains(SessionCapabilities.ClipboardImage)))
+            throw new AuthenticationException("Invalid clipboard image pull offer");
         if (hello.ClipboardRecovery is not null && (hello.ClipboardRecovery != true || !SessionCapabilities.RichClipboard(requestedFeatures)))
             throw new AuthenticationException("Invalid clipboard recovery capability");
         if (hello.PointerBrotli is not null && hello.PointerBrotli != true)
