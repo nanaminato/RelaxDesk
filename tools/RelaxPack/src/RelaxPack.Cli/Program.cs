@@ -141,7 +141,8 @@ catch (JsonException error)
 }
 catch (InvalidDataException error)
 {
-    return Report(new("INVALID_PROJECT", error.Message), 3);
+    string? path = ProjectValidation.FieldPath(error);
+    return Report(new("INVALID_PROJECT", error.Message, Diagnostic: path is null ? null : new(path, null, null)), 3);
 }
 catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
 {

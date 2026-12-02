@@ -70,15 +70,19 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     public void Validate()
     {
         if (SchemaVersion != 1)
-            throw new InvalidDataException("$.schemaVersion must be 1.");
+            throw ProjectValidation.Error("$.schemaVersion", "$.schemaVersion must be 1.");
         if (Compression is not (null or "optimal" or "fastest" or "smallestSize" or "none"))
-            throw new InvalidDataException("$.compression must be optimal, fastest, smallestSize, or none.");
-        if (Product is null || !Paths.IsProductId(Product.Id))
-            throw new InvalidDataException("$.product.id must be 1–80 ASCII letters, digits, dots, or hyphens.");
-        if (string.IsNullOrWhiteSpace(Product.Name) || string.IsNullOrWhiteSpace(Product.Publisher))
-            throw new InvalidDataException("$.product.name and $.product.publisher are required.");
+            throw ProjectValidation.Error("$.compression", "$.compression must be optimal, fastest, smallestSize, or none.");
+        if (Product is null)
+            throw ProjectValidation.Error("$.product", "$.product must contain id, name, version and publisher.");
+        if (!Paths.IsProductId(Product.Id))
+            throw ProjectValidation.Error("$.product.id", "$.product.id must be 1–80 ASCII letters, digits, dots, or hyphens.");
+        if (string.IsNullOrWhiteSpace(Product.Name))
+            throw ProjectValidation.Error("$.product.name", "$.product.name is required.");
+        if (string.IsNullOrWhiteSpace(Product.Publisher))
+            throw ProjectValidation.Error("$.product.publisher", "$.product.publisher is required.");
         if (!Paths.IsVersion(Product.Version))
-            throw new InvalidDataException("$.product.version must have 2–4 numeric parts.");
+            throw ProjectValidation.Error("$.product.version", "$.product.version must have 2–4 numeric parts.");
         RelaxPack.Core.InstallDirectory.ValidateScope(Scope, InstallDirectory, Product.Id,
             Shortcuts is { Length: > 0 } || Registry is { Length: > 0 }
             || EnvironmentVariables is { Length: > 0 } || Actions is { Length: > 0 });
@@ -88,7 +92,7 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
         InstallAction.Validate(Actions);
         InstallService.Validate(Services, Product.Id, Scope);
         if (Sources is null || Sources.Length == 0)
-            throw new InvalidDataException("$.sources must contain at least one file source.");
+            throw ProjectValidation.Error("$.sources", "$.sources must contain at least one file source.");
         RuntimeRequirement.Validate(RuntimeRequirements);
         LicenseText.Validate(Licenses);
         InstallerBranding.Validate(Branding);
@@ -98,16 +102,16 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
         ValidateComponentTranslations(ComponentTranslations, components);
         if (Icon is not null && (Path.IsPathRooted(Icon)
             || !Path.GetExtension(Icon).Equals(".ico", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("$.icon must be a project-relative .ico file.");
+            throw ProjectValidation.Error("$.icon", "$.icon must be a project-relative .ico file.");
         for (int index = 0; index < Sources.Length; index++)
         {
             Source source = Sources[index];
             if (source is null || string.IsNullOrWhiteSpace(source.Directory) || Path.IsPathRooted(source.Directory))
-                throw new InvalidDataException($"$.sources[{index}].directory must be relative to the project.");
+                throw ProjectValidation.Error($"$.sources[{index}].directory", $"$.sources[{index}].directory must be relative to the project.");
             if (source.Destination != "")
                 Paths.ValidateRelative(source.Destination);
             if (source.Component is not null && !components.Contains(source.Component))
-                throw new InvalidDataException($"$.sources[{index}].component refers to an unknown component.");
+                throw ProjectValidation.Error($"$.sources[{index}].component", $"$.sources[{index}].component refers to an unknown component.");
             foreach (string pattern in (source.Include ?? []).Concat(source.Exclude ?? []))
                 if (string.IsNullOrWhiteSpace(pattern) || pattern.Contains('\\') || pattern.Contains(':'))
                     throw new InvalidDataException($"$.sources[{index}] patterns must use forward slashes.");

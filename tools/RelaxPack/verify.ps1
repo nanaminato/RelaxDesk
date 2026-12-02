@@ -54,6 +54,14 @@ try {
         $diagnostic.diagnostic.line -ne 2 -or $diagnostic.diagnostic.byteColumn -ne 25) {
         throw 'CLI did not report the expected one-based UTF-8 error position.'
     }
+    Set-Content -LiteralPath $invalidProject -Encoding utf8 -Value '{"schemaVersion":2}'
+    $unexpectedOutput = & dotnet $cli validate $invalidProject 2> $diagnosticFile
+    if ($LASTEXITCODE -ne 3 -or $unexpectedOutput) { throw 'Invalid schema version did not produce the expected CLI exit and output streams.' }
+    $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+    if ($diagnostic.code -cne 'INVALID_PROJECT' -or $diagnostic.diagnostic.path -cne '$.schemaVersion' -or
+        $null -ne $diagnostic.diagnostic.line -or $null -ne $diagnostic.diagnostic.byteColumn) {
+        throw 'CLI did not report the expected semantic field path.'
+    }
 
     $example = Join-Path $PSScriptRoot 'examples/files/project.json'
     $report = & dotnet $cli compile $example $engine (Join-Path $output 'cli-example')
