@@ -356,7 +356,7 @@ var registryV1 = PackageCompiler.Compile(registryProject, projectPath, engine, P
 var registryV2 = PackageCompiler.Compile(registryProject with
 {
     Product = registryProject.Product with { Version = "2.0" },
-    Registry = [new(registryKey, "", "{installDir}/v2")]
+    Registry = [new(registryKey, "", "{installDir}/v2"), new(registryKey, "version", "2.0")]
 }, projectPath, engine, Path.Combine(work, "registry-v2"));
 userRegistry.Write(registryKey, "", root);
 Expect<IOException>(() => ApplyRegistryTest(registryV1[0], "install"));
@@ -367,9 +367,13 @@ ApplyRegistryTest(registryV1[0], "install");
 Require(Equals(userRegistry.Read(registryKey, ""), root), "Setup did not expand the registry value");
 Require(Equals(userRegistry.Read("Environment", "EXAMPLE_HOME"), root) && userRegistry.EnvironmentNotifications == 1,
     "Setup did not publish the user environment");
-userRegistry.FailWrite = true;
+userRegistry.WritesBeforeFailure = 1;
 Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "install"));
-Require(Directory.Exists(root + ".relaxpack-backup"), "A failed registry update dropped the recovery receipt");
+var restoredReceipt = JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(root, Paths.ReceiptName)), PackJson.Default.Manifest);
+Require(restoredReceipt?.Product.Version == "1.0" && !Directory.Exists(root + ".relaxpack-backup"),
+    "A failed registry update did not restore the prior installation");
+Require(Equals(userRegistry.Read(registryKey, ""), root) && userRegistry.Read(registryKey, "version") is null,
+    "A failed registry update did not undo the partial write");
 ApplyRegistryTest(registryV2[0], "install");
 Require(Equals(userRegistry.Read(registryKey, ""), root + "/v2"), "Retry did not recover the registry update");
 userRegistry.Write("Environment", "EXAMPLE_HOME", "changed-by-user");
@@ -382,6 +386,11 @@ Require(userRegistry.Read(registryKey, "") is null && Equals(userRegistry.Read(r
     "Uninstall did not limit registry cleanup to the owned value");
 Require(userRegistry.Read("Environment", "EXAMPLE_HOME") is null && userRegistry.EnvironmentNotifications > 1,
     "Uninstall did not clean up or notify the user environment");
+userRegistry.WritesBeforeFailure = 1;
+Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "install"));
+Require(!Directory.Exists(root) && userRegistry.Read(registryKey, "") is null
+    && Equals(userRegistry.Read(registryKey, "unrelated"), "keep"),
+    "A failed first install left an owned file or registry value");
 var actionsProject = project with
 {
     Sources = [new("shortcut-app")],
@@ -506,18 +515,19 @@ static void Require(bool result, string reason)
 sealed class AcceptanceRegistry : IUserRegistry
 {
     private readonly Dictionary<(string, string), string> values = [];
-    public bool FailWrite { get; set; }
+    public int? WritesBeforeFailure { get; set; }
     public int EnvironmentNotifications { get; private set; }
     public void NotifyEnvironmentChanged() => EnvironmentNotifications++;
     public object? Read(string key, string name) => values.GetValueOrDefault((key, name));
     public void CheckWriteAccess(string key) { }
     public void Write(string key, string name, string value)
     {
-        if (FailWrite)
+        if (WritesBeforeFailure == 0)
         {
-            FailWrite = false;
+            WritesBeforeFailure = null;
             throw new IOException("Test write failure.");
         }
+        WritesBeforeFailure--;
         values[(key, name)] = value;
     }
     public void Delete(string key, string name) => values.Remove((key, name));

@@ -197,6 +197,7 @@ public static class Installer
 
         string staging = root + ".relaxpack-stage-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(staging);
+        bool discardStaging = true;
         try
         {
             int completed = 0;
@@ -246,9 +247,36 @@ public static class Installer
                     Directory.Move(backup, root);
                 throw;
             }
-            shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts);
-            registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry);
-            services?.Update(old?.Services, deployed.Services);
+            try
+            {
+                shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts);
+                registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry);
+                services?.Update(old?.Services, deployed.Services);
+            }
+            catch (Exception integrationError) when (integrationError is IOException or UnauthorizedAccessException
+                or InvalidDataException or System.ComponentModel.Win32Exception or System.Security.SecurityException)
+            {
+                try
+                {
+                    services?.Update(deployed.Services, old?.Services);
+                    registry.Update(deployed.OwnedRegistry, old?.OwnedRegistry);
+                    shortcuts.Update(deployed.OwnedShortcuts, old?.OwnedShortcuts);
+                    discardStaging = false;
+                    Directory.Move(root, staging);
+                    if (old is not null)
+                        Directory.Move(backup, root);
+                    RemoveBackup(staging, manifest.Product.Id);
+                    log("Restored installation state after a Windows integration failure.");
+                }
+                catch (Exception rollbackError) when (rollbackError is IOException or UnauthorizedAccessException
+                    or InvalidDataException or System.ComponentModel.Win32Exception or System.Security.SecurityException)
+                {
+                    throw new IOException($"Windows integration failed: {integrationError.Message} "
+                        + $"Rollback could not finish: {rollbackError.Message} Preserve the transaction directories and retry.",
+                        new AggregateException(integrationError, rollbackError));
+                }
+                throw;
+            }
             try
             {
                 if (operation == "install")
@@ -263,7 +291,7 @@ public static class Installer
         }
         finally
         {
-            if (Directory.Exists(staging))
+            if (discardStaging && Directory.Exists(staging))
                 Directory.Delete(staging, recursive: true);
         }
     }
