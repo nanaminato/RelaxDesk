@@ -37,7 +37,8 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 .. project.RegisterInstalledApp ? new PlannedOperation[]
                 {
                     new("register-installed-app", ["install", "upgrade", "repair", "uninstall"],
-                        "write-current-user-registry-and-local-app-data", "reconcile-owned-registry-values-on-retry")
+                        machine ? "write-machine-registry-and-program-files" : "write-current-user-registry-and-local-app-data",
+                        "reconcile-owned-registry-values-on-retry")
                 } : []
             ]);
     }

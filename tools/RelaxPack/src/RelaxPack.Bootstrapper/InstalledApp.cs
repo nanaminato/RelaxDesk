@@ -7,10 +7,8 @@ internal static class InstalledApp
 {
     public static RegistryString[] Prepare(FileStream setup, Manifest manifest, string root)
     {
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!Path.IsPathFullyQualified(local))
-            throw new IOException("Windows did not provide a local application data directory.");
-        string cache = Path.Combine(local, "RelaxPack", "Uninstallers");
+        bool machine = manifest.Scope == "machine";
+        string cache = machine ? Path.Combine(Path.GetDirectoryName(root)!, "Uninstallers") : UserCache();
         if (Contains(root, cache) || Contains(cache, root))
             throw new IOException("Choose an installation directory outside the RelaxPack uninstaller cache.");
         Paths.NoLinks(cache);
@@ -44,7 +42,8 @@ internal static class InstalledApp
             }
 
             string key = "Software/Microsoft/Windows/CurrentVersion/Uninstall/RelaxPack." + manifest.Product.Id;
-            string arguments = $"--uninstall-receipt --product-id {manifest.Product.Id} --directory \"{root}\"";
+            string arguments = machine ? $"--uninstall-machine-receipt --product-id {manifest.Product.Id}"
+                : $"--uninstall-receipt --product-id {manifest.Product.Id} --directory \"{root}\"";
             return
             [
                 new(key, "DisplayName", manifest.Product.Name),
@@ -56,6 +55,14 @@ internal static class InstalledApp
             ];
         }
         finally { File.Delete(temporary); }
+    }
+
+    private static string UserCache()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!Path.IsPathFullyQualified(local))
+            throw new IOException("Windows did not provide a local application data directory.");
+        return Path.Combine(local, "RelaxPack", "Uninstallers");
     }
 
     private static bool Contains(string parent, string child)

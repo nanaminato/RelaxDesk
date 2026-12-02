@@ -104,8 +104,6 @@ public static class Bundle
         InstallerBranding.Validate(manifest.Branding);
         var components = Project.ValidateComponents(manifest.Components);
         Project.ValidateComponentTranslations(manifest.ComponentTranslations, components);
-        if (manifest.RegisterInstalledApp && manifest.Scope == "machine")
-            throw new InvalidDataException("Installed Apps registration currently requires user scope.");
         InstallDirectory.ValidateScope(manifest.Scope, manifest.InstallDirectory, manifest.Product.Id,
             manifest.Shortcuts is { Length: > 0 } || manifest.Registry is { Length: > 0 }
             || manifest.EnvironmentVariables is { Length: > 0 } || manifest.Actions is { Length: > 0 });

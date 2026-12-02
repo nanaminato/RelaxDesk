@@ -4,8 +4,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "product", "sources"],
-  "if": { "required": ["scope"], "properties": { "scope": { "const": "machine" } } },
-  "then": { "properties": { "registerInstalledApp": { "const": false } } },
   "properties": {
     "schemaVersion": { "const": 1 },
     "product": {
@@ -38,7 +36,7 @@
     "portableZip": { "type": "boolean", "default": false },
     "compression": { "enum": ["optimal", "fastest", "smallestSize", "none", null], "default": "optimal" },
     "scope": { "enum": ["user", "machine", null], "default": "user" },
-    "registerInstalledApp": { "type": "boolean", "default": false, "description": "Register the current-user installation in Windows Installed Apps." },
+    "registerInstalledApp": { "type": "boolean", "default": false, "description": "Register the installation in Windows Installed Apps for the selected scope." },
     "services": {
       "type": ["array", "null"],
       "maxItems": 16,

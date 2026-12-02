@@ -15,41 +15,42 @@ public interface IUserRegistry
 }
 
 [SupportedOSPlatform("windows")]
-internal sealed partial class CurrentUserRegistry : IUserRegistry
+internal sealed partial class WindowsRegistry(bool machine) : IUserRegistry
 {
+    private RegistryKey Root => machine ? Registry.LocalMachine : Registry.CurrentUser;
     public void CheckWriteAccess(string key)
     {
         string candidate = key.Replace('/', '\\');
         while (candidate.Length != 0)
         {
-            using var parent = Registry.CurrentUser.OpenSubKey(candidate, writable: true);
+            using var parent = Root.OpenSubKey(candidate, writable: true);
             if (parent is not null)
                 return;
             int separator = candidate.LastIndexOf('\\');
             candidate = separator < 0 ? "" : candidate[..separator];
         }
-        using var root = Registry.CurrentUser.OpenSubKey("", writable: true);
+        using var root = Root.OpenSubKey("", writable: true);
         if (root is null)
             throw new IOException("The per-user registry root is unavailable.");
     }
 
     public object? Read(string key, string name)
     {
-        using var parent = Registry.CurrentUser.OpenSubKey(key.Replace('/', '\\'));
+        using var parent = Root.OpenSubKey(key.Replace('/', '\\'));
         object? value = parent?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
         return value is null || parent!.GetValueKind(name) == RegistryValueKind.String ? value : RegistryValueKind.Unknown;
     }
 
     public void Write(string key, string name, string value)
     {
-        using var parent = Registry.CurrentUser.CreateSubKey(key.Replace('/', '\\'));
+        using var parent = Root.CreateSubKey(key.Replace('/', '\\'));
         parent.SetValue(name, value, RegistryValueKind.String);
         parent.Flush();
     }
 
     public void Delete(string key, string name)
     {
-        using var parent = Registry.CurrentUser.OpenSubKey(key.Replace('/', '\\'), writable: true);
+        using var parent = Root.OpenSubKey(key.Replace('/', '\\'), writable: true);
         parent?.DeleteValue(name, throwOnMissingValue: false);
         parent?.Flush();
     }
@@ -66,8 +67,11 @@ internal sealed partial class CurrentUserRegistry : IUserRegistry
         uint flags, uint timeout, out nuint result);
 }
 
-internal sealed class RegistryDeployment(IUserRegistry registry)
+internal sealed class RegistryDeployment(IUserRegistry registry, string? machineProductId = null)
 {
+    public static string InstalledAppKey(string productId) =>
+        "Software/Microsoft/Windows/CurrentVersion/Uninstall/RelaxPack." + productId;
+
     public static RegistryString[]? Resolve(RegistryString[]? entries, UserEnvironmentVariable[]? environment, string root)
     {
         if (entries is null && environment is null)
@@ -85,6 +89,11 @@ internal sealed class RegistryDeployment(IUserRegistry registry)
     {
         RegistryString.Validate(before, allowEnvironment: true);
         RegistryString.Validate(after, allowEnvironment: true);
+        if (machineProductId is not null && (before ?? []).Concat(after ?? []).Any(entry =>
+            !entry.Key.Equals(InstalledAppKey(machineProductId), StringComparison.OrdinalIgnoreCase)
+            || entry.Name is not ("DisplayName" or "DisplayVersion" or "Publisher" or "InstallLocation"
+                or "UninstallString" or "QuietUninstallString")))
+            throw new InvalidDataException("Machine registry operations are limited to this product's Installed Apps entry.");
         var previous = (before ?? []).ToDictionary(Identity);
         var desired = (after ?? []).ToDictionary(Identity);
         var changes = new List<(RegistryString Address, string? Replacement)>();
@@ -99,7 +108,7 @@ internal sealed class RegistryDeployment(IUserRegistry registry)
                 if (!verifyOnly && updated is not null && Equals(current, updated.Value))
                     continue;
                 if (old is null || !Equals(current, old.Value))
-                    throw new IOException($"Registry value is unowned or was modified: HKCU/{address.Key} ({address.Name}).");
+                    throw new IOException($"Registry value is unowned or was modified: {(machineProductId is null ? "HKCU" : "HKLM")}/{address.Key} ({address.Name}).");
             }
             if (current is not null || updated is not null)
             {

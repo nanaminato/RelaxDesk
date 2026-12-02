@@ -32,12 +32,14 @@ $product = 'Example.Service.' + [Guid]::NewGuid().ToString('N')
 $name = "$product.Worker"
 $container = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "RelaxPack.$product"
 $app = Join-Path $container 'App'
+$uninstallKey = "HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/RelaxPack.$product"
 $packages = foreach ($version in '1.0', '2.0') {
     $display = "RelaxPack test worker $version ($product)"
     $projectPath = Join-Path $output "project-$version.json"
     [ordered]@{
         schemaVersion = 1
         scope = 'machine'
+        registerInstalledApp = $true
         product = @{ id = $product; name = 'RelaxPack service fixture'; version = $version; publisher = 'Example' }
         sources = @(@{ directory = 'payload'; include = @('Example.Service.exe') })
         services = @(@{ name = $name; displayName = $display; executable = 'Example.Service.exe' })
@@ -83,12 +85,30 @@ try {
     (Get-Service -Name $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
     Invoke-Setup $packages[1] 0
     Assert-Service $packages[1]
+    $registration = Get-ItemProperty -LiteralPath $uninstallKey
+    $cache = Join-Path $container 'Uninstallers'
+    $pattern = '^"' + [regex]::Escape($cache) + '[\\/]([0-9a-f]{64})\.exe" '
+    $match = [regex]::Match($registration.QuietUninstallString, $pattern)
+    $quietArguments = "--uninstall-machine-receipt --product-id $product --silent"
+    if ($registration.DisplayVersion -cne '2.0' -or $registration.InstallLocation -cne $app -or !$match.Success -or
+        $registration.QuietUninstallString.Substring($match.Length) -cne $quietArguments -or
+        $registration.UninstallString -cne ($registration.QuietUninstallString -replace ' --silent$', ' --gui')) {
+        throw 'Unexpected machine Installed Apps registration.'
+    }
+    $cachedEngine = Join-Path $cache ($match.Groups[1].Value + '.exe')
+    if ((Get-FileHash -LiteralPath $cachedEngine).Hash -ine $match.Groups[1].Value) {
+        throw 'Cached machine uninstaller hash mismatch.'
+    }
     foreach ($package in $packages) { Remove-Item -LiteralPath $package.Setup }
-    & $enginePath --silent --uninstall-machine-receipt --product-id $product
+    & $cachedEngine --silent --uninstall-machine-receipt --product-id $product
     if ($LASTEXITCODE) { throw "Independent machine uninstall exited $LASTEXITCODE." }
     if ((Get-Service -Name $name -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $app)) {
         throw 'The test service or installed app directory remained after uninstall.'
     }
+    if ((Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue).DisplayName) {
+        throw 'Machine Installed Apps registration remained after uninstall.'
+    }
+    $report.installedApps = 'passed'
     $report.scm = 'passed'
 } catch {
     $report.scm = 'failed'

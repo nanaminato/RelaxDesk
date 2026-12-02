@@ -90,14 +90,14 @@ try
             default:
                 Console.Error.WriteLine("Usage: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--register-app] [--components ID,ID] [--directory PATH] [--repair | --uninstall] [--language TAG] [--language-file FILE] [--log NEW_FILE]");
                 Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id ID --directory ABSOLUTE_PATH [--silent | --gui]");
-                Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id ID --silent");
+                Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id ID [--silent | --gui]");
                 return 2;
         }
     }
     if (receiptUninstall ? productId is null || (machineReceipt ? directory is not null || logPath is not null
-        || languageFile is not null || !silent : directory is null) : productId is not null)
+        || languageFile is not null || (!silent && !gui) : directory is null) : productId is not null)
     {
-        Console.Error.WriteLine("User receipt uninstall requires --product-id and --directory. Machine receipt uninstall requires --product-id and --silent and uses the fixed Program Files directory.");
+        Console.Error.WriteLine("User receipt uninstall requires --product-id and --directory. Machine receipt uninstall requires --product-id and either --silent or --gui, and uses the fixed Program Files directory.");
         return 2;
     }
     if ((silent && gui) || (components is not null && operation != "install"))
@@ -116,6 +116,12 @@ try
         return 2;
     }
     showDialogs = OperatingSystem.IsWindows() && !silent && (preview || gui || (args.Length == 0 && !Console.IsInputRedirected));
+    if (machineReceipt && showDialogs && OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
+    {
+        if (!Paths.IsProductId(productId))
+            throw new InvalidDataException("Invalid product ID.");
+        return RelaunchElevated(args);
+    }
 
     using var executable = receiptUninstall ? null : File.OpenRead(Environment.ProcessPath!);
     using var zip = executable is null ? null : Bundle.Open(executable);
@@ -124,8 +130,6 @@ try
             : Installer.ReadUserUninstallReceipt(directory!, productId!)
         : Bundle.ReadManifest(zip!);
     bool machine = manifest.Scope == "machine";
-    if (registerApp && machine)
-        throw new InvalidDataException("Installed Apps registration currently supports user scope only.");
     if (machine && (directory is not null || logPath is not null || languageFile is not null))
         throw new InvalidDataException("Machine packages use their fixed Program Files target and built-in language resources.");
     catalog = new Catalog(language, languageFile);

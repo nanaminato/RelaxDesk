@@ -29,7 +29,7 @@ internal static class StudioStrings
         ["StudioVersion"] = ["Version", "版本", "版本", "バージョン"],
         ["StudioPublisher"] = ["Publisher", "发布者", "發行者", "発行元"],
         ["StudioPortable"] = ["Also create a portable ZIP", "同时生成便携 ZIP", "同時建立可攜式 ZIP", "ポータブル ZIP も作成する"],
-        ["StudioRegistration"] = ["Register in Windows Installed Apps (current user)", "在 Windows 已安装的应用中登记（当前用户）", "在 Windows 已安裝的應用程式中登錄（目前使用者）", "Windows のインストールされているアプリに登録（現在のユーザー）"],
+        ["StudioRegistration"] = ["Register in Windows Installed Apps", "在 Windows 已安装的应用中登记", "在 Windows 已安裝的應用程式中登錄", "Windows のインストールされているアプリに登録"],
         ["StudioCompression"] = ["Payload compression", "载荷压缩", "承載檔案壓縮", "ファイルの圧縮"],
         ["StudioBalanced"] = ["Balanced", "均衡", "平衡", "バランス"],
         ["StudioFastest"] = ["Fastest build", "最快构建", "最快建置", "ビルド速度優先"],

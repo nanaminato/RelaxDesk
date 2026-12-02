@@ -99,12 +99,14 @@ public static class Installer
             foreach (string directory in new[] { root, backup, removal }.Where(Directory.Exists))
             {
                 var receipt = ReadPendingInstallation(directory, manifest.Product.Id);
-                if (receipt is not null && (receipt.Scope != "machine" || receipt.OwnedRegistry is { Length: > 0 }
+                if (receipt is not null && (receipt.Scope != "machine"
                     || receipt.OwnedShortcuts is { Length: > 0 } || receipt.Actions is { Length: > 0 }))
                     throw new InvalidDataException("An existing receipt is incompatible with machine scope.");
             }
         var shortcuts = new ShortcutDeployment(shortcutFolders ?? ShortcutFolders.CurrentUser());
-        var registry = new RegistryDeployment(userRegistry ?? new CurrentUserRegistry());
+        var registry = machine
+            ? new RegistryDeployment(new WindowsRegistry(machine: true), manifest.Product.Id)
+            : new RegistryDeployment(userRegistry ?? new WindowsRegistry(machine: false));
         var services = machine ? new ServiceDeployment(new WindowsServiceRegistry(), root, manifest.Product.Id) : null;
         bool resumedUninstall = Directory.Exists(removal);
         if (resumedUninstall)
@@ -185,7 +187,7 @@ public static class Installer
         };
         if (registerInstalledApp is not null)
         {
-            if (machine || MachineInstall.IsAdministrator())
+            if (!machine && MachineInstall.IsAdministrator())
                 throw new UnauthorizedAccessException("Current-user app registration requires a non-elevated user installation.");
             deployed = deployed with { OwnedRegistry = [.. deployed.OwnedRegistry ?? [], .. registerInstalledApp(root, deployed)] };
         }

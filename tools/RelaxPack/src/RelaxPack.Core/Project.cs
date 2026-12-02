@@ -59,8 +59,6 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
             throw new InvalidDataException("$.schemaVersion must be 1.");
         if (Compression is not (null or "optimal" or "fastest" or "smallestSize" or "none"))
             throw new InvalidDataException("$.compression must be optimal, fastest, smallestSize, or none.");
-        if (RegisterInstalledApp && Scope == "machine")
-            throw new InvalidDataException("$.registerInstalledApp currently requires user scope.");
         if (Product is null || !Paths.IsProductId(Product.Id))
             throw new InvalidDataException("$.product.id must be 1–80 ASCII letters, digits, dots, or hyphens.");
         if (string.IsNullOrWhiteSpace(Product.Name) || string.IsNullOrWhiteSpace(Product.Publisher))
