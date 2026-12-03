@@ -1,5 +1,6 @@
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 
 namespace RelaxDesk.Core;
 
@@ -48,6 +49,12 @@ internal static class ControlPathRace
             try
             {
                 if (await direct is { } path && path != selected?.Direct) path.Stream.Dispose();
+            }
+            catch (AuthenticationException) when (selected?.Relay is not null)
+            {
+                selected.Relay.Dispose();
+                cancellation.ThrowIfCancellationRequested();
+                throw;
             }
             catch when (direct.IsFaulted || direct.IsCanceled) { }
             if (relay is not null)

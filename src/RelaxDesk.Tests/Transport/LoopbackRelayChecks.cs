@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using RelaxDesk.Core;
 
@@ -114,6 +115,22 @@ static class LoopbackRelayChecks
             catch (OperationCanceledException) when (!budget.IsCancellationRequested) { cancelledDuringCleanup = true; }
             Check(cancelledDuringCleanup && !lateDirect.CanRead && !selectedRelay.CanRead,
                 "Cancellation during loser cleanup returned a selected stream or leaked either stream");
+
+            using var rejectedRelay = new SslStream(new MemoryStream());
+            var identityProbe = new TaskCompletionSource<PinnedControlCandidates.Path?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cleaningRejectedPath = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var rejectedRace = ControlPathRace.Open(async token =>
+            {
+                using var registration = token.Register(() => cleaningRejectedPath.TrySetResult());
+                return await identityProbe.Task;
+            }, _ => Task.FromResult(rejectedRelay), budget.Token, (_, _) => Task.CompletedTask);
+            await cleaningRejectedPath.Task.WaitAsync(budget.Token);
+            identityProbe.SetException(new AuthenticationException("Host certificate mismatch"));
+            bool identityRejectedDuringCleanup = false;
+            try { await rejectedRace.WaitAsync(budget.Token); }
+            catch (AuthenticationException) { identityRejectedDuringCleanup = true; }
+            Check(identityRejectedDuringCleanup && !rejectedRelay.CanRead,
+                "A late identity rejection returned or leaked the provisional Relay stream");
         }
 
         // Invalid endpoints never start a listener.
