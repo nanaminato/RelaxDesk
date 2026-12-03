@@ -61,7 +61,7 @@ static class LoopbackRelayChecks
             var ready = new TaskCompletionSource<PinnedControlCandidates.Path?>(TaskCreationOptions.RunContinuationsAsynchronously);
             var preferenceStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var losingRelay = new SslStream(new MemoryStream());
-            var path = new PinnedControlCandidates.Path(directStream, IPAddress.Loopback, 48200);
+            var path = new PinnedControlCandidates.Path(directStream, IPAddress.Loopback, 48200, new("127.0.0.1", 48200));
             var selection = ControlPathRace.Open(token => ready.Task.WaitAsync(token), _ => Task.FromResult(losingRelay),
                 budget.Token, (duration, token) =>
             {
@@ -231,6 +231,31 @@ static class LoopbackRelayChecks
                     controlPath.Port == validControl.Port, "Verified direct control did not retain the selected TLS stream");
             }
             await right;
+
+            using var staleListener = new TcpListener(IPAddress.Loopback, 0);
+            staleListener.Start();
+            var cachedControl = new ConnectionEndpoint("127.0.0.1", ((IPEndPoint)staleListener.LocalEndpoint).Port);
+            var staleEvaluated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int staleChecks = 0;
+            var stale = Serve(staleListener, certificate, 17);
+            var configuredServer = ServeConfigured();
+            using (var chosenControl = await PinnedControlCandidates.Probe([cachedControl, validControl], pin, directDeadline.Token, source =>
+            {
+                if (source != cachedControl || Interlocked.Increment(ref staleChecks) == 1) return true;
+                staleEvaluated.TrySetResult();
+                return false;
+            }))
+            {
+                Check(chosenControl?.Source == validControl && staleChecks == 2,
+                    "The stale verified cache hint prevented the configured endpoint from winning");
+            }
+            await Task.WhenAll(stale, configuredServer);
+
+            async Task ServeConfigured()
+            {
+                await staleEvaluated.Task.WaitAsync(directDeadline.Token);
+                await Serve(correct, certificate, 42);
+            }
 
             var localhost = (await Dns.GetHostAddressesAsync("localhost", directDeadline.Token))
                 .Where(IPAddress.IsLoopback).DistinctBy(address => address.AddressFamily).ToArray();

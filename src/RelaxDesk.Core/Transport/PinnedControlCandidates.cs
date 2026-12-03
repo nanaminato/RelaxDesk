@@ -8,13 +8,13 @@ namespace RelaxDesk.Core;
 
 internal static class PinnedControlCandidates
 {
-    internal sealed record Path(SslStream Stream, IPAddress Address, int Port) : IDisposable
+    internal sealed record Path(SslStream Stream, IPAddress Address, int Port, ConnectionEndpoint Source) : IDisposable
     {
         public void Dispose() => Stream.Dispose();
     }
 
     internal static async Task<Path?> Probe(IEnumerable<ConnectionEndpoint> endpoints, string fingerprint,
-        CancellationToken cancellation)
+        CancellationToken cancellation, Func<ConnectionEndpoint, bool>? isEligible = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         stop.CancelAfter(TimeSpan.FromMilliseconds(900));
@@ -29,6 +29,7 @@ internal static class PinnedControlCandidates
                     new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = stop.Token },
                     async (endpoint, token) =>
                     {
+                        if (isEligible?.Invoke(endpoint) == false) return;
                         Path? path = null;
                         try
                         {
@@ -38,6 +39,7 @@ internal static class PinnedControlCandidates
                             path = families.Length > 1
                                 ? await DirectTcpSessionTransport.RaceFamilies(families, DialPinned, token)
                                 : await DialPinned(addresses, token);
+                            if (isEligible?.Invoke(endpoint) == false) return;
                             if (Interlocked.CompareExchange(ref winner, path, null) is null)
                             {
                                 path = null;
@@ -60,14 +62,15 @@ internal static class PinnedControlCandidates
                                     tls = new SslStream(candidate.Stream, false, (_, certificate, _, _) =>
                                     {
                                         bool matches = certificate?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint;
-                                        if (!matches) Interlocked.Exchange(ref rejectedCertificate, 1);
+                                        if (!matches && isEligible?.Invoke(endpoint) != false)
+                                            Interlocked.Exchange(ref rejectedCertificate, 1);
                                         return matches;
                                     });
                                     await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                                     {
                                         TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
                                     }, dialToken);
-                                    var verified = new Path(tls, candidate.DirectPeerAddress!, endpoint.Port);
+                                    var verified = new Path(tls, candidate.DirectPeerAddress!, endpoint.Port, endpoint);
                                     tls = null;
                                     return verified;
                                 }

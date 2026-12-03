@@ -542,16 +542,23 @@ public sealed class SessionClient : IDisposable
         if (RequiredDirectEndpoint is null && !relayOnly && !relayOnlyRecovery && expected.Length != 0 &&
             (additional.Count > 0 || cached is not null || queryTarget is not null))
         {
-            IEnumerable<ConnectionEndpoint> endpoints = Transport is null ? additional.Prepend(new(host, port)) : additional;
+            var configured = (Transport is null ? additional.Prepend(new(host, port)) : additional).ToArray();
+            IEnumerable<ConnectionEndpoint> endpoints = configured;
             if (cached is not null) endpoints = endpoints.Prepend(cached);
+            bool Eligible(ConnectionEndpoint source) => source != cached || configured.Contains(source) || cache!.IsCurrent(observedGeneration);
             ConnectionStepChanged?.Invoke("control-direct-candidates");
             async Task<PinnedControlCandidates.Path?> OpenDirect(CancellationToken token)
             {
                 PinnedControlCandidates.Path? path;
                 try
                 {
-                    path = await PinnedControlCandidates.Probe(endpoints, expected, token);
-                    if (path is null && queryTarget is not null)
+                    path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible);
+                    if (path is not null && !Eligible(path.Source))
+                    {
+                        path.Dispose();
+                        path = await PinnedControlCandidates.Probe(configured, expected, token);
+                    }
+                    if (path is null && queryTarget is not null && cache?.IsCurrent(observedGeneration) != false)
                     {
                         IPEndPoint[] discovered;
                         try
@@ -564,7 +571,13 @@ public sealed class SessionClient : IDisposable
                                 OperationCanceledException or CryptographicException)
                         { discovered = []; }
                         path = await PinnedControlCandidates.Probe(discovered.Where(endpoint => DirectTcpCandidates.IsAdvertisable(endpoint.Address))
-                            .Select(endpoint => new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port)), expected, token);
+                            .Select(endpoint => new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port)), expected, token,
+                            _ => cache?.IsCurrent(observedGeneration) != false);
+                        if (path is not null && cache?.IsCurrent(observedGeneration) == false)
+                        {
+                            path.Dispose();
+                            path = null;
+                        }
                     }
                 }
                 catch (AuthenticationException)
@@ -572,9 +585,7 @@ public sealed class SessionClient : IDisposable
                     if (cached is not null) cache!.Forget(DeviceProfileId);
                     throw;
                 }
-                if (path is null || cached is null || cache!.IsCurrent(observedGeneration)) return path;
-                path.Stream.Dispose();
-                return null;
+                return path;
             }
             var selection = PathPreference == ConnectionPathPreference.Automatic && Transport is DeviceRelayTransport relay
                 ? await ControlPathRace.Open(OpenDirect, token => Open(SessionStreamKind.Control, "control",
