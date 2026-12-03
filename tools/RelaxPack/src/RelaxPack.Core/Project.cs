@@ -27,19 +27,42 @@ public sealed record Shortcut(string Name, string Location, string Target,
 {
     public static void Validate(Shortcut[]? shortcuts, IReadOnlySet<string>? components = null)
     {
+        if (shortcuts is null)
+            return;
+        if (shortcuts.Length > 32)
+            throw ProjectValidation.Error("$.shortcuts", "Configure at most 32 shortcuts.");
         var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (shortcuts is { Length: > 32 })
-            throw new InvalidDataException("At most 32 shortcuts are supported.");
-        foreach (var shortcut in shortcuts ?? [])
+        for (int index = 0; index < shortcuts.Length; index++)
         {
-            if (shortcut is null || !IsDestination(shortcut.Name, shortcut.Location, shortcut.Group)
-                || !destinations.Add($"{shortcut.Location}/{shortcut.Group}/{shortcut.Name}"))
-                throw new InvalidDataException("$.shortcuts has an invalid or duplicate destination.");
-            Paths.ValidatePayloadPath(shortcut.Target);
+            var shortcut = shortcuts[index];
+            string field = $"$.shortcuts[{index}]";
+            if (shortcut is null)
+                throw ProjectValidation.Error(field, "Supply a shortcut object or remove this entry.");
+            bool validDestination;
+            try
+            {
+                validDestination = IsDestination(shortcut.Name, shortcut.Location, shortcut.Group);
+            }
+            catch (InvalidDataException error)
+            {
+                throw ProjectValidation.Error(field, error.Message);
+            }
+            if (!validDestination)
+                throw ProjectValidation.Error(field, "Choose desktop or startMenu and use a single Windows filename for the name and optional Start menu group.");
+            if (!destinations.Add($"{shortcut.Location}/{shortcut.Group}/{shortcut.Name}"))
+                throw ProjectValidation.Error(field + ".name", "Choose a unique shortcut name at this location.");
+            try
+            {
+                Paths.ValidatePayloadPath(shortcut.Target);
+            }
+            catch (InvalidDataException error)
+            {
+                throw ProjectValidation.Error(field + ".target", error.Message);
+            }
             if (shortcut.Component is not null && (components is null || !components.Contains(shortcut.Component)))
-                throw new InvalidDataException("$.shortcuts component must reference a declared component ID.");
+                throw ProjectValidation.Error(field + ".component", "Choose a declared component ID or omit the component.");
             if (!Path.GetExtension(shortcut.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Shortcuts must point to a packaged .exe.");
+                throw ProjectValidation.Error(field + ".target", "Choose a packaged .exe for the shortcut.");
         }
     }
 
@@ -123,12 +146,32 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
             if (source is null || string.IsNullOrWhiteSpace(source.Directory) || Path.IsPathRooted(source.Directory))
                 throw ProjectValidation.Error($"$.sources[{index}].directory", $"$.sources[{index}].directory must be relative to the project.");
             if (source.Destination != "")
-                Paths.ValidateRelative(source.Destination);
+            {
+                try
+                {
+                    Paths.ValidateRelative(source.Destination);
+                }
+                catch (InvalidDataException error)
+                {
+                    throw ProjectValidation.Error($"$.sources[{index}].destination", error.Message);
+                }
+            }
             if (source.Component is not null && !components.Contains(source.Component))
                 throw ProjectValidation.Error($"$.sources[{index}].component", $"$.sources[{index}].component refers to an unknown component.");
-            foreach (string pattern in (source.Include ?? []).Concat(source.Exclude ?? []))
-                if (string.IsNullOrWhiteSpace(pattern) || pattern.Contains('\\') || pattern.Contains(':'))
-                    throw new InvalidDataException($"$.sources[{index}] patterns must use forward slashes.");
+            ValidatePatterns(source.Include, $"$.sources[{index}].include");
+            ValidatePatterns(source.Exclude, $"$.sources[{index}].exclude");
+        }
+    }
+
+    private static void ValidatePatterns(string[]? patterns, string path)
+    {
+        if (patterns is null)
+            return;
+        for (int index = 0; index < patterns.Length; index++)
+        {
+            string pattern = patterns[index];
+            if (string.IsNullOrWhiteSpace(pattern) || pattern.Contains('\\') || pattern.Contains(':'))
+                throw ProjectValidation.Error($"{path}[{index}]", "Use a nonempty relative pattern with forward slashes.");
         }
     }
 

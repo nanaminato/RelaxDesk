@@ -86,7 +86,10 @@ try {
         @{ Inputs = @{ environmentVariables = @(@{ name = 'RP_FIXTURE'; value = 'first' }, @{ name = 'rp_fixture'; value = 'second' }) }; Path = '$.environmentVariables[1].name' },
         @{ Inputs = @{ services = @(@{ name = 'Example.PlainFiles.Worker'; displayName = 'Worker'; executable = 'worker.exe' }) }; Path = '$.scope' },
         @{ Inputs = @{ scope = 'machine'; services = @(@{ name = 'Other.Worker'; displayName = 'Worker'; executable = 'worker.exe' }) }; Path = '$.services[0].name' },
-        @{ Inputs = @{ scope = 'machine'; services = @(@{ name = 'Example.PlainFiles.Worker'; displayName = 'Worker'; executable = '../worker.exe' }) }; Path = '$.services[0].executable' }
+        @{ Inputs = @{ scope = 'machine'; services = @(@{ name = 'Example.PlainFiles.Worker'; displayName = 'Worker'; executable = '../worker.exe' }) }; Path = '$.services[0].executable' },
+        @{ Inputs = @{ sources = @(@{ directory = 'payload'; destination = '../escape' }) }; Path = '$.sources[0].destination' },
+        @{ Inputs = @{ sources = @(@{ directory = 'payload'; exclude = @('*.tmp', 'folder\*.tmp') }) }; Path = '$.sources[0].exclude[1]' },
+        @{ Inputs = @{ shortcuts = @(@{ name = 'Example'; location = 'desktop'; target = '../example.exe' }) }; Path = '$.shortcuts[0].target' }
     )) {
         $project = Get-Content -LiteralPath $example -Raw | ConvertFrom-Json -AsHashtable
         foreach ($field in $scenario.Inputs.Keys) { $project[$field] = $scenario.Inputs[$field] }
