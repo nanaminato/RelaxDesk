@@ -59,7 +59,7 @@ if (Test-Path -LiteralPath $target) { throw 'Choose an unused install directory'
 
 已完成同载荷的单次构建比较。发布前仍需在 Windows 10/11 Home 专用账号上比较启动与安装时的内存，以及首次安装、升级、静默卸载、快捷方式、rdesk、应用运行、已安装应用登记和与既有 Inno 版本的迁移。当前候选使用隔离目录。
 
-迁移验收前从目标 Windows 账户运行 `./packaging/relaxpack/Get-RoleMigrationState.ps1`。此命令只读取当前用户的 Inno 安装登记和收据根路径，以及 RelaxPack 的已安装应用登记。输出 JSON 按角色标明检测到的登记，便于记录迁移前后的状态。静默候选包可能未启用已安装应用登记，因此 `NO_REGISTRATION` 只表示没有找到登记，仍须检查目标目录和收据。脚本不会执行已登记的卸载命令。
+迁移验收前从目标 Windows 账户运行 `./packaging/relaxpack/Get-RoleMigrationState.ps1`。输出 JSON 按角色列出当前用户的安装登记和 Inno 收据根路径。Viewer 的 `viewerRunAliases` 列出当前用户和系统范围的 `rdesk.exe` 与 `relaxpack-rdesk.exe` 登记。空数组表示未找到别名键，`target: null` 表示键存在但没有默认目标值，仍需在验收前核对。静默候选包可能未启用已安装应用登记，因此 `NO_REGISTRATION` 仍须结合目标目录和收据判断。脚本执行只读查询。
 
 在 Windows 2025 托管验收中，框架依赖和自包含两种模式各验证了 Host 与 Viewer 的 Inno 目录保护。针对真实 Inno 安装目录运行同载荷 RelaxPack 包时，四次尝试均因缺少 RelaxPack 收据返回退出码 `4`。测试核对 Inno 收据登记、载荷和快捷方式，随后完成正常卸载。此结果覆盖拒绝覆盖这一迁移保护；用户数据迁移和发布切换仍待验证。[双模式验收](https://github.com/nanaminato/RelaxDesk/actions/runs/46999307450)
 
