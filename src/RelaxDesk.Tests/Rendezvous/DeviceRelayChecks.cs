@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -17,11 +18,11 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool SameSessionFileRecovery = false, bool SameSessionControlFallback = false, bool ControlIdleSoak = false,
     bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
     bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false,
-    bool ExpectLegacyControl = false, bool SequentialDirectControlSessions = false);
+    bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null);
 
 internal static class DeviceRelayChecks
 {
-    sealed record HostResourceSample(double CpuMs, long WorkingSetBytes, long PrivateBytes, int Handles);
+    sealed record HostResourceSample(double CpuMs, long WorkingSetBytes, long PrivateBytes, int Handles, int Threads);
     sealed class RejectVideoUpgrade(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation) =>
@@ -568,7 +569,8 @@ internal static class DeviceRelayChecks
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        string backend = ice?.WpfDirectControlViewer is null ? "test-clipboard-files" : "test-udp-unavailable";
+        string backend = ice?.SequentialCodec == "software" ? "test-software" :
+            ice?.WpfDirectControlViewer is null ? "test-clipboard-files" : "test-udp-unavailable";
         if (managedHost) start.ArgumentList.Add(hostApplication);
         foreach (string arg in new[] { "--shell", "--file-root", root, "127.0.0.1",
             endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), backend }) start.ArgumentList.Add(arg);
@@ -581,6 +583,7 @@ internal static class DeviceRelayChecks
         Task? bridge = null;
         bool inputReachedHost = false, heldInputsReleased = false, hostIceCancelled = false, handoffReleased = false;
         bool? nativeResourcesReleased = null;
+        bool? hardwareVideoEncoder = null;
         string? hostSessionEnd = null;
         try
         {
@@ -606,11 +609,18 @@ internal static class DeviceRelayChecks
             }
             await StartBridge();
 
-            if (ice?.SequentialDirectControlSessions == true)
+            if (ice is { SequentialDirectControlSessions: > 0 } sequential)
             {
-                const int sessions = 10;
+                int sessions = sequential.SequentialDirectControlSessions;
                 var idle = ReadHostResources();
                 string scenario = ice.MoveControlToDirectTcp ? "direct-control-migration" : "relay-control";
+                MediaCodec? requestedCodec = sequential.SequentialCodec switch
+                {
+                    "deflate" => MediaCodec.DeflateBgra,
+                    "software" => MediaCodec.H264,
+                    _ => null
+                };
+                MediaCodec? codec = null;
                 var deviceKey = viewerKey.ExportParameters(true);
                 for (int iteration = 1; iteration <= sessions; iteration++)
                 {
@@ -623,10 +633,12 @@ internal static class DeviceRelayChecks
                         Transport = sessionTransport,
                         RequestDirectTcp = true,
                         RequestDirectControlMigration = ice.MoveControlToDirectTcp,
+                        DeflateOnly = requestedCodec == MediaCodec.DeflateBgra,
                         AllowLoopbackDirectCandidatesForTests = true,
                         OpenDeviceKey = () => ECDsa.Create(deviceKey)
                     };
                     nativeResourcesReleased = null;
+                    hardwareVideoEncoder = null;
                     var sessionConnect = client.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
                         (_, _) => throw new IOException("A pinned session requested fresh trust"), token);
                     var consent = await Event("approval-request");
@@ -636,6 +648,9 @@ internal static class DeviceRelayChecks
                     var data = client.Data ?? throw new IOException("Sequential session has no file attachment");
                     var oldControl = client.Control;
                     var firstFrame = await video.Read(token);
+                    codec ??= firstFrame.Codec;
+                    if (firstFrame.Codec != codec || requestedCodec is { } required && firstFrame.Codec != required)
+                        throw new IOException("Sequential sessions did not retain the requested codec");
                     if (firstFrame.Data.Length == 0 || client.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay))
                         throw new IOException("Sequential session did not start on Relay with direct video");
                     var pending = client.ReadControl(token);
@@ -668,16 +683,24 @@ internal static class DeviceRelayChecks
                         throw new IOException($"Host did not confirm native resource cleanup after session {iteration}");
                     Console.WriteLine("ADAPTIVE_CONTROL_CLEANUP " + JsonSerializer.Serialize(new
                     {
-                        Scenario = scenario,
+                        Scenario = scenario, Codec = codec.ToString(), HostBackend = backend,
                         Session = iteration, HostIdle = idle, HostAfterDisconnect = ReadHostResources(),
-                        HostNativeResourcesReleased = nativeResourcesReleased
+                        HostNativeResourcesReleased = nativeResourcesReleased,
+                        HostHardwareVideoEncoder = hardwareVideoEncoder,
+                        HostTcpStates = ReadHostTcpStates()
                     }));
                 }
                 await StopBridge();
-                await Task.Delay(TimeSpan.FromSeconds(3), ct);
+                int idleSeconds = sessions > 10 ? 20 : 3;
+                await Task.Delay(TimeSpan.FromSeconds(idleSeconds), ct);
+                var tcpAfterIdle = ReadHostTcpStates();
+                if (tcpAfterIdle.Keys.Any(state => state is not (TcpState.TimeWait or TcpState.Closed)))
+                    throw new IOException("A connected Host TCP socket remained after the sequential sessions ended");
                 Console.WriteLine("ADAPTIVE_CONTROL_IDLE " + JsonSerializer.Serialize(new
                 {
-                    Scenario = scenario, HostIdle = idle, HostAfterThreeSecondsIdle = ReadHostResources()
+                    Scenario = scenario, Codec = codec.ToString(), HostBackend = backend, IdleSeconds = idleSeconds,
+                    HostIdle = idle, HostAfterIdle = ReadHostResources(),
+                    HostTcpStates = tcpAfterIdle
                 }));
                 await Send("STOP");
                 await process.WaitForExitAsync(ct);
@@ -1665,6 +1688,8 @@ internal static class DeviceRelayChecks
                 if (line.StartsWith("session_end worker=", StringComparison.Ordinal)) hostSessionEnd = line;
                 if (line.StartsWith("session_cleanup native_live_resources=", StringComparison.Ordinal))
                     nativeResourcesReleased = line.StartsWith("session_cleanup native_live_resources=0 ", StringComparison.Ordinal);
+                if (line.StartsWith("backend=", StringComparison.Ordinal) && line.Contains(" hardware_encode=", StringComparison.Ordinal))
+                    hardwareVideoEncoder = line.Contains(" hardware_encode=True ", StringComparison.OrdinalIgnoreCase);
                 if (!line.StartsWith("RD_EVENT ", StringComparison.Ordinal)) continue;
                 using var json = JsonDocument.Parse(line[9..]);
                 string? actual = json.RootElement.GetProperty("type").GetString();
@@ -1677,8 +1702,14 @@ internal static class DeviceRelayChecks
         HostResourceSample ReadHostResources()
         {
             process.Refresh();
-            return new(process.TotalProcessorTime.TotalMilliseconds, process.WorkingSet64, process.PrivateMemorySize64, process.HandleCount);
+            return new(process.TotalProcessorTime.TotalMilliseconds, process.WorkingSet64, process.PrivateMemorySize64,
+                process.HandleCount, process.Threads.Count);
         }
+
+        Dictionary<TcpState, int> ReadHostTcpStates() => IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections()
+            .Where(connection => connection.LocalEndPoint.Equals(endpoint))
+            .GroupBy(connection => connection.State)
+            .ToDictionary(group => group.Key, group => group.Count());
 
         async Task Send(string command)
         {

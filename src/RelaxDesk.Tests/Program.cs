@@ -85,12 +85,18 @@ if (args is ["--relay-direct-control-idle", var idleDirectControlHost])
         MoveControlToDirectTcp: true, ControlIdleSoak: true));
     return;
 }
-if (args.Length is 2 or 3 && args[0] == "--relay-direct-control-sequential" &&
-    (args.Length == 2 || args[2] == "baseline"))
+if (args is ["--relay-direct-control-sequential", var sequentialHost, .. var sequentialOptions])
 {
-    await DeviceDirectoryChecks.Run(args[1], new(() => null,
+    bool migrate = sequentialOptions.Length == 0 || sequentialOptions[0] == "migration";
+    int sessions = 10;
+    if (sequentialOptions.Length > 3 || sequentialOptions.Length > 0 && sequentialOptions[0] is not ("baseline" or "migration") ||
+        sequentialOptions.Length >= 2 && (!int.TryParse(sequentialOptions[1], NumberStyles.None, CultureInfo.InvariantCulture, out sessions) ||
+            sessions is < 1 or > 30) || sequentialOptions.Length == 3 && sequentialOptions[2] is not ("deflate" or "software"))
+        throw new ArgumentException("Expected optional mode baseline|migration, session count 1–30 and codec deflate|software");
+    await DeviceDirectoryChecks.Run(sequentialHost, new(() => null,
         (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
-        MoveControlToDirectTcp: args.Length == 2, SequentialDirectControlSessions: true));
+        MoveControlToDirectTcp: migrate, SequentialDirectControlSessions: sessions,
+        SequentialCodec: sequentialOptions.Length == 3 ? sequentialOptions[2] : null));
     return;
 }
 #if WINDOWS
