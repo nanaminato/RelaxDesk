@@ -38,7 +38,8 @@ public static class DotNetRuntime
         var required = Version.Parse(requirement.MinimumVersion);
         foreach (string directory in Directory.EnumerateDirectories(shared))
             if (Version.TryParse(Path.GetFileName(directory), out var version)
-                && version.Major == required.Major && version.Minor == required.Minor && version.Build >= required.Build
+                && version.Major == required.Major && version.Minor == required.Minor
+                && (requirement.ExactVersion ? version.Build == required.Build : version.Build >= required.Build)
                 && version.Revision == -1
                 && File.Exists(Path.Combine(directory, requirement.Framework + ".deps.json")))
                 return true;

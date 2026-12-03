@@ -204,7 +204,8 @@
         "properties": {
           "framework": { "enum": ["Microsoft.NETCore.App", "Microsoft.WindowsDesktop.App", "Microsoft.AspNetCore.App"] },
           "minimumVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
-          "architecture": { "enum": ["x64", "x86", "arm64"] }
+          "architecture": { "enum": ["x64", "x86", "arm64"] },
+          "exactVersion": { "type": "boolean", "default": false, "description": "Require the specified patch version exactly." }
         }
       }
     }

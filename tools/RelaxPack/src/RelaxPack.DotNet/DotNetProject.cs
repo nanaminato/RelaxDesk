@@ -97,8 +97,7 @@ public static class DotNetProject
             || !document.RootElement.TryGetProperty("runtimeOptions", out var options)
             || options.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException($"Missing runtimeOptions object in {configPath}.");
-        if (options.TryGetProperty("includedFrameworks", out _)
-            || HasExplicitRollForward(options))
+        if (options.TryGetProperty("includedFrameworks", out _) || !TryReadRollForward(options, null, out string? globalPolicy))
             return null;
 
         using var appHostFile = File.OpenRead(executable);
@@ -143,18 +142,29 @@ public static class DotNetProject
                 || !framework.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String
                 || !framework.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.String)
                 throw new InvalidDataException($"Invalid framework declaration in {configPath}.");
-            if (HasExplicitRollForward(framework)
+            if (!TryReadRollForward(framework, globalPolicy, out string? policy)
                 || name.GetString() is not ("Microsoft.NETCore.App" or "Microsoft.WindowsDesktop.App" or "Microsoft.AspNetCore.App")
                 || version.GetString()!.Contains('-'))
                 return null;
-            requirements.Add(new RuntimeRequirement(name.GetString()!, version.GetString()!, architecture));
+            requirements.Add(new RuntimeRequirement(name.GetString()!, version.GetString()!, architecture,
+                ExactVersion: string.Equals(policy, "Disable", StringComparison.OrdinalIgnoreCase)));
         }
         return requirements.Count == 0 ? null : requirements.Distinct().ToArray();
     }
 
-    private static bool HasExplicitRollForward(JsonElement options) =>
-        options.TryGetProperty("rollForward", out _) || options.TryGetProperty("applyPatches", out _)
-        || options.TryGetProperty("rollForwardOnNoCandidateFx", out _);
+    private static bool TryReadRollForward(JsonElement options, string? inherited, out string? policy)
+    {
+        policy = inherited;
+        if (options.TryGetProperty("applyPatches", out _) || options.TryGetProperty("rollForwardOnNoCandidateFx", out _))
+            return false;
+        if (!options.TryGetProperty("rollForward", out var configured))
+            return true;
+        if (configured.ValueKind != JsonValueKind.String)
+            return false;
+        policy = configured.GetString();
+        return string.Equals(policy, "Disable", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(policy, "LatestPatch", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string Display(string value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;
 

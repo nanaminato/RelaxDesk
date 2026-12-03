@@ -268,11 +268,18 @@ File.WriteAllText(runtimeConfig, """
 Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is
     [{ Framework: "Microsoft.NETCore.App", MinimumVersion: "11.0.0" }], "Framework requirement was not inferred");
 File.WriteAllText(runtimeConfig, """
+    {"runtimeOptions":{"rollForward":"Disable","frameworks":[
+      {"name":"Microsoft.NETCore.App","version":"11.0.0"},
+      {"name":"Microsoft.WindowsDesktop.App","version":"11.0.0","rollForward":"LatestPatch"}]}}
+    """);
+Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is
+    [{ ExactVersion: true }, { ExactVersion: false }], "Explicit framework policies were not inherited or overridden correctly");
+File.WriteAllText(runtimeConfig, """
     {"runtimeOptions":{"rollForward":"LatestMajor","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
     """);
 Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is null,
     "Import inferred a requirement despite a custom roll-forward policy");
-var unavailable = new RuntimeRequirement("Microsoft.NETCore.App", "999.0.0", "x64");
+var unavailable = new RuntimeRequirement("Microsoft.NETCore.App", "999.0.0", "x64", ExactVersion: true);
 var unavailableDesktop = new RuntimeRequirement("Microsoft.WindowsDesktop.App", "999.0.0", "x64");
 var requiringRuntime = PackageCompiler.Compile(project with
 {
@@ -284,7 +291,7 @@ string runtimeLog = Path.Combine(work, "runtime-required-ja.log");
 Run(requiringRuntime[0], 4, "--language", "ja-JP", "--log", runtimeLog);
 string runtimeError = File.ReadAllText(runtimeLog);
 Require(runtimeError.Contains("以下の .NET ランタイム", StringComparison.Ordinal)
-    && runtimeError.Contains("Microsoft.NETCore.App 999.0.0 (x64)", StringComparison.Ordinal)
+    && runtimeError.Contains("Microsoft.NETCore.App 999.0.0 (x64) [厳密に一致するバージョン]", StringComparison.Ordinal)
     && runtimeError.Contains("Microsoft.WindowsDesktop.App 999.0.0 (x64)", StringComparison.Ordinal),
     "Missing runtime did not show localized guidance and the exact runtime identity");
 Require(!Directory.Exists(root), "A missing runtime modified the installation directory");

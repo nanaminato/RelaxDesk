@@ -231,7 +231,8 @@ public sealed record LicenseText(string Language, string Text)
     }
 }
 
-public sealed record RuntimeRequirement(string Framework, string MinimumVersion, string Architecture)
+public sealed record RuntimeRequirement(string Framework, string MinimumVersion, string Architecture,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExactVersion = false)
 {
     public static void Validate(RuntimeRequirement[]? requirements)
     {
