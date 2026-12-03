@@ -81,6 +81,25 @@ def summarize_attempt_paths(keys, frames, path_history):
     return {"logged_starts": len(keys), **channels}
 
 
+def summarize_first_direct_after_relay(group_frames, path_history):
+    result = {}
+    for index, channel in enumerate(("video", "control"), 1):
+        times = []
+        relay_at_first_frame = 0
+        for key, frame in group_frames.items():
+            if frame[index + 2] != "Relay":
+                continue
+            relay_at_first_frame += 1
+            first_frame_ms = frame[1]
+            observed = min((row[0] for row in path_history.get(key, ())
+                            if row[0] >= first_frame_ms and row[index] in DIRECT_PATHS), default=None)
+            if observed is not None:
+                times.append(observed - first_frame_ms)
+        result[channel] = {"relay_at_first_frame": relay_at_first_frame, "observed_upgrades": len(times),
+                           "observed_after_first_frame_ms": percentiles(times)}
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description="Summarize one scenario's observed Viewer first frames as JSON.")
     parser.add_argument("logs", nargs="+", type=Path, help="UTF-8 Viewer diagnostics or Android logcat exports")
@@ -122,7 +141,8 @@ def main():
     groups = []
     for platform in ("Windows", "Android"):
         for reconnect in (False, True):
-            rows = [row for (source, _), row in frames.items() if source == platform and row[0] == reconnect]
+            group_frames = {key: row for key, row in frames.items() if key[0] == platform and row[0] == reconnect}
+            rows = group_frames.values()
             group_starts = [key for key, row in starts.items() if key[0] == platform and row[0] == reconnect]
             reasons = Counter((row[1], row[2]) for key, row in failures.items()
                               if key[0] == platform and row[0] == reconnect and key not in frames)
@@ -141,6 +161,7 @@ def main():
                            "attempt_ms": percentiles(row[2] for row in rows),
                            "attempts_with_path_samples": len(histories),
                            "paths_observed_on_logged_starts": summarize_attempt_paths(group_starts, frames, path_history),
+                           "first_direct_after_relay_first_frame": summarize_first_direct_after_relay(group_frames, path_history),
                            "observed_path_changes": summarize_path_changes(histories),
                            "first_frame_paths": [{"video": video, "control": control, "count": count}
                                                  for (video, control), count in sorted(paths.items())]})
