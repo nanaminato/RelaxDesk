@@ -176,7 +176,9 @@ public static class Installer
             beginCommit?.Invoke();
             // The rename is the commit. The distinct destination makes any
             // interrupted cleanup distinguishable from an interrupted upgrade.
+            log("Committing uninstall.");
             Directory.Move(root, removal);
+            log("Uninstall committed; removing owned integrations and files.");
             shortcuts.Update(old?.OwnedShortcuts, null);
             registry.Update(old?.OwnedRegistry, null);
             services?.Update(old?.Services, null);

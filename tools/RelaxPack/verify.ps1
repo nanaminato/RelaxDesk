@@ -155,14 +155,16 @@ try {
             }
             if ($process.ExitCode) { throw "Application smoke test failed for $($app.name)." }
         } finally { $process.Dispose() }
-        # Windows can briefly retain a process image or an antivirus scan after the probe exits.
-        # Keep failures in the log while allowing a bounded retry of the ownership-verified operation.
+        # WaitForExit above confirms the smoke process finished. Keep a separate
+        # log for each attempt so a transient failure remains visible in the report.
         for ($attempt = 0; $attempt -lt 6; $attempt++) {
             if ($attempt -gt 0) { Start-Sleep -Seconds 1 }
-            & $setup --silent --directory $target --uninstall
+            $uninstallLog = Join-Path $case "uninstall-attempt-$($attempt + 1).log"
+            & $setup --silent --directory $target --uninstall --log $uninstallLog
             if ($LASTEXITCODE -ne 4 -or !(Test-Path -LiteralPath $target)) { break }
+            Write-Warning "Uninstall exit 4, attempt $($attempt + 1) for $caseName. See $uninstallLog."
         }
-        if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw "Uninstall failed for $($app.name)." }
+        if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw "Uninstall failed for $caseName. See $uninstallLog." }
         Write-Output "PASS: publish, initialize, install, run and uninstall $(Split-Path $case -Leaf)."
     }
 } finally {
