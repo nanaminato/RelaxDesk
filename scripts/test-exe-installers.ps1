@@ -7,6 +7,7 @@ if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::O
 [void][IO.Directory]::CreateDirectory($output)
 $installers=(Get-Content -LiteralPath (Join-Path $InstallerDirectory 'installers.json') -Raw | ConvertFrom-Json)
 $candidateFiles=@{}
+$verifyProductionAlias = $false
 if ($RelaxPackCandidates) {
     $candidateRoot = (Resolve-Path -LiteralPath $RelaxPackCandidates).Path
     $candidates = @(Get-Content -LiteralPath (Join-Path $candidateRoot 'candidates.json') -Raw | ConvertFrom-Json)
@@ -19,12 +20,16 @@ if ($RelaxPackCandidates) {
             [IO.Path]::GetExtension($candidateFile) -ine '.exe' -or
             (Get-FileHash -LiteralPath $candidateFile).Hash -ine $candidate[0].sha256) { throw 'Invalid RelaxPack candidate file' }
         $candidateFiles[$baseline.role] = $candidateFile
+        if ($baseline.role -ceq 'viewer' -and $candidate[0].viewerRunAlias -ceq 'rdesk.exe') {
+            $verifyProductionAlias = $true
+        }
     }
 }
 $runAliasLookup='NOT_TESTED';$checks=0;$steps=[Collections.Generic.List[object]]::new();$state='FAIL';$roles=@();$launched=$null;$restorePath=$null;$restoreBytes=$null
 $viewerPreferences = $null
 $viewerDevices = $null
 $viewerMigrationStatus = if ($VerifyViewerPreferencesMigration) { 'INCOMPLETE' } else { 'NOT_REQUESTED' }
+$viewerAliasMigrationStatus = if ($verifyProductionAlias) { 'INCOMPLETE' } else { 'NOT_REQUESTED' }
 function Check([bool]$Value,[string]$Message){if(!$Value){throw $Message};$script:checks++}
 function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$true){
     $info=[Diagnostics.ProcessStartInfo]::new($Exe);$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.WindowStyle='Hidden'
@@ -313,6 +318,11 @@ try {
             Check ($receipt.product.id -ceq "RelaxDesk.$($role.name)" -and
                 (Test-Path -LiteralPath (Join-Path $role.root $role.entry) -PathType Leaf) -and
                 !(Test-Path -LiteralPath $role.registration)) 'RelaxPack did not install to the former Inno fixture root'
+            if ($verifyProductionAlias -and $role.name -eq 'Viewer') {
+                $aliasTarget = Join-Path $role.root 'Viewer/rdesk.exe'
+                $registeredTarget = (Get-Item -LiteralPath $aliasKey).GetValue('')
+                Check ($registeredTarget -ieq $aliasTarget -and (Test-Path -LiteralPath $aliasTarget -PathType Leaf)) 'RelaxPack Viewer did not take ownership of the released rdesk alias'
+            }
             if ($viewerDevices -and $role.name -eq 'Viewer') {
                 $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $role.root $role.entry))
                 $info.UseShellExecute = $false
@@ -326,6 +336,11 @@ try {
             Run ($role.name+'-remove-relaxpack-after-inno') $candidate @('--silent','--directory',$role.root,'--uninstall')
             Check (!(Test-Path -LiteralPath $role.root) -and
                 (Get-FileHash -LiteralPath $retainedData).Hash -ceq $retainedHash) 'RelaxPack uninstall left files or changed retained test data'
+            if ($verifyProductionAlias -and $role.name -eq 'Viewer') {
+                $remainingAlias = Get-Item -LiteralPath $aliasKey -ErrorAction SilentlyContinue
+                Check ($null -eq $remainingAlias -or $null -eq $remainingAlias.GetValue('')) 'RelaxPack uninstall left an executable target for rdesk'
+                $viewerAliasMigrationStatus = 'VERIFIED'
+            }
             if ($viewerDevices -and $role.name -eq 'Viewer') {
                 Check ((Get-FileHash -LiteralPath $viewerPreferences).Hash -ceq $originalViewerPreferences -and
                     (Get-FileHash -LiteralPath $viewerDevices).Hash -ceq $originalViewerDevices) 'Installer switch changed Viewer preferences or the imported device library'
@@ -339,7 +354,8 @@ try {
     if($restorePath -and $restoreBytes){[IO.File]::WriteAllBytes($restorePath,$restoreBytes)}
     # On failure, leave receipts/logs for inspection instead of forcing deletion.
     [pscustomobject]@{status=$state;assertions=$checks;steps=$steps.ToArray();fixture=$output;run_alias_lookup=$runAliasLookup
-        viewer_preferences_migration=$viewerMigrationStatus;real_scm_or_uac='NOT_TESTED';home_dual_pc='NOT_TESTED'
+        viewer_preferences_migration=$viewerMigrationStatus;viewer_alias_migration=$viewerAliasMigrationStatus
+        real_scm_or_uac='NOT_TESTED';home_dual_pc='NOT_TESTED'
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 }
 Write-Host "PASS actual EXE installer lifecycle: $checks checks; $output/result.json"
