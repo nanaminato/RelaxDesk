@@ -68,6 +68,8 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/test-exe-installers.ps1 -InstallerDirectory build/comparison-inno -OutputDirectory build/comparison-inno-test -RunUserIntegration -SkipMachineServicePreview -AllowHostedRunAliasLookupFailure -RelaxPackCandidates build/comparison-relaxpack -VerifyViewerPreferencesMigration
+          $result = Get-Content -LiteralPath build/comparison-inno-test/result.json -Raw | ConvertFrom-Json
+          if ($result.viewer_preferences_migration -cne 'VERIFIED') { throw 'Viewer preference migration was not verified.' }
       - name: Upload comparison evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

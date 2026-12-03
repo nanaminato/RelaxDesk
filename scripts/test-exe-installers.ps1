@@ -24,6 +24,7 @@ if ($RelaxPackCandidates) {
 $runAliasLookup='NOT_TESTED';$checks=0;$steps=[Collections.Generic.List[object]]::new();$state='FAIL';$roles=@();$launched=$null;$restorePath=$null;$restoreBytes=$null
 $viewerPreferences = $null
 $viewerDevices = $null
+$viewerMigrationStatus = if ($VerifyViewerPreferencesMigration) { 'INCOMPLETE' } else { 'NOT_REQUESTED' }
 function Check([bool]$Value,[string]$Message){if(!$Value){throw $Message};$script:checks++}
 function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$true){
     $info=[Diagnostics.ProcessStartInfo]::new($Exe);$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.WindowStyle='Hidden'
@@ -326,6 +327,7 @@ try {
             if ($viewerDevices -and $role.name -eq 'Viewer') {
                 Check ((Get-FileHash -LiteralPath $viewerPreferences).Hash -ceq $originalViewerPreferences -and
                     (Get-FileHash -LiteralPath $viewerDevices).Hash -ceq $originalViewerDevices) 'Installer switch changed Viewer preferences or the imported device library'
+                $viewerMigrationStatus = 'VERIFIED'
             }
         }
     }
@@ -334,6 +336,8 @@ try {
     if($launched){try{if(!$launched.HasExited){$null=$launched.CloseMainWindow();$null=$launched.WaitForExit(10000)}}finally{$launched.Dispose()}}
     if($restorePath -and $restoreBytes){[IO.File]::WriteAllBytes($restorePath,$restoreBytes)}
     # On failure, leave receipts/logs for inspection instead of forcing deletion.
-    [pscustomobject]@{status=$state;assertions=$checks;steps=$steps.ToArray();fixture=$output;run_alias_lookup=$runAliasLookup;real_scm_or_uac='NOT_TESTED';home_dual_pc='NOT_TESTED'} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
+    [pscustomobject]@{status=$state;assertions=$checks;steps=$steps.ToArray();fixture=$output;run_alias_lookup=$runAliasLookup
+        viewer_preferences_migration=$viewerMigrationStatus;real_scm_or_uac='NOT_TESTED';home_dual_pc='NOT_TESTED'
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 }
 Write-Host "PASS actual EXE installer lifecycle: $checks checks; $output/result.json"
