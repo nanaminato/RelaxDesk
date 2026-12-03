@@ -62,7 +62,7 @@ jobs:
         run: |
           # Hosted runners have an elevated token. RelaxPack user-scope Apps registration requires a standard user.
           ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates build/comparison-relaxpack -OutputDirectory build/comparison-relaxpack-test -VerifyShortcuts
-      - name: Exercise Inno per-user installer lifecycle
+      - name: Exercise Inno lifecycle and switch to RelaxPack
         if: ${{ !cancelled() && steps.build_installers.outcome == 'success' }}
         shell: pwsh
         run: |

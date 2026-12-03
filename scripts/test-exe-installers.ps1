@@ -265,6 +265,23 @@ try {
     }
     Check (!(Test-Path $viewerRole.desktop) -and !(Test-Path $viewerRole.menu) -and !(Test-Path $viewerRole.registration)) 'Viewer left owned integration'
     Check (!(Test-Path -LiteralPath $aliasKey)) 'Viewer left its Run alias after uninstall'
+    if ($candidateFiles.Count) {
+        $retainedData = Join-Path $output 'retained-host-notes.txt'
+        $retainedHash = (Get-FileHash -LiteralPath $unknown).Hash
+        Move-Item -LiteralPath $unknown -Destination $retainedData
+        foreach ($role in $roles) {
+            Check (!(Get-ChildItem -LiteralPath $role.root -Force -ErrorAction SilentlyContinue)) 'Inno test root still contains files'
+            $candidate = $candidateFiles[$role.name]
+            Run ($role.name+'-install-relaxpack-after-inno') $candidate @('--silent','--directory',$role.root)
+            $receipt = Get-Content -LiteralPath (Join-Path $role.root '.relaxpack.json') -Raw | ConvertFrom-Json
+            Check ($receipt.product.id -ceq "RelaxDesk.$($role.name)" -and
+                (Test-Path -LiteralPath (Join-Path $role.root $role.entry) -PathType Leaf) -and
+                !(Test-Path -LiteralPath $role.registration)) 'RelaxPack did not install to the former Inno fixture root'
+            Run ($role.name+'-remove-relaxpack-after-inno') $candidate @('--silent','--directory',$role.root,'--uninstall')
+            Check (!(Test-Path -LiteralPath $role.root) -and
+                (Get-FileHash -LiteralPath $retainedData).Hash -ceq $retainedHash) 'RelaxPack uninstall left files or changed retained test data'
+        }
+    }
     $state=if($SkipMachineServicePreview){'PASS_ACTUAL_PER_USER_INSTALLER_LIFECYCLE_MACHINE_PREVIEW_SKIPPED'}else{'PASS_ACTUAL_PER_USER_INSTALLER_LIFECYCLE'}
 } finally {
     if($launched){try{if(!$launched.HasExited){$null=$launched.CloseMainWindow();$null=$launched.WaitForExit(10000)}}finally{$launched.Dispose()}}
