@@ -38,6 +38,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
             project.Services ?? [],
             [
                 new("verify-package", ["install", "upgrade", "repair", "uninstall"], "read-package", "abort-before-transaction"),
+                .. ConsentOperations(project, machine),
                 new("verify-installed-files", ["upgrade", "repair", "uninstall"], "read-and-probe-owned-files", "abort-before-replacement"),
                 new("check-staging-space", ["install", "upgrade", "repair"], "read-destination-volume", "abort-before-staging"),
                 new("stage-and-verify", ["install", "upgrade", "repair"], "write-install-parent", "discard-staging"),
@@ -50,10 +51,25 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                     new("register-installed-app", ["install", "upgrade", "repair", "uninstall"],
                         machine ? "write-machine-registry-and-program-files" : "write-current-user-registry-and-local-app-data",
                         "reconcile-owned-registry-values-on-retry")
+                } : [],
+                .. project.LaunchAfterInstall is not null ? new PlannedOperation[]
+                {
+                    new("offer-launch", ["install", "upgrade"], "graphical-non-elevated-user-confirmation",
+                        "report-launch-error-and-retain-installed-application")
                 } : []
             ], project.RegisterInstalledApp
                 ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
                 : null, project.LaunchAfterInstall, payloadBytes);
+    }
+
+    private static IEnumerable<PlannedOperation> ConsentOperations(Project project, bool machine)
+    {
+        if (machine)
+            yield return new("authorize-machine-installation", ["install", "upgrade", "repair", "uninstall"],
+                "administrator-token-via-uac-or-pre-elevated-silent-process", "abort-before-transaction");
+        if (project.Licenses is not null)
+            yield return new("accept-license", ["install", "upgrade", "repair"],
+                "interactive-consent-or-silent-accept-license-option", "cancel-before-transaction");
     }
 
     private static IEnumerable<PlannedOperation> IntegrationOperations(Project project, bool hasSelectedShortcuts)

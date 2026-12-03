@@ -324,6 +324,9 @@ InstallerBranding[] branding = [new("en-US", "Example Setup", "English branding"
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Licenses = [licenseTexts[1]] }, projectPath));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Branding = [branding[1]] }, projectPath));
 var licensed = PackageCompiler.Compile(project with { Licenses = licenseTexts, Branding = branding }, projectPath, engine, Path.Combine(work, "licensed"));
+Require(DeploymentPlan.Create(project with { Licenses = licenseTexts }, projectPath).Operations
+    .Single(operation => operation.Id == "accept-license").AppliesTo.SequenceEqual(["install", "upgrade", "repair"]),
+    "Deployment plan did not describe license consent for the applicable operations");
 var licensedManifest = PackageCompiler.Inspect(licensed[0]).Manifest;
 Require(licensedManifest.Licenses!.SequenceEqual(licenseTexts), "License content was lost");
 Require(licensedManifest.Branding!.SequenceEqual(branding), "Installer branding was lost");
@@ -451,6 +454,9 @@ var launchSetup = PackageCompiler.Compile(launchProject, projectPath, engine, Pa
 var launchManifest = PackageCompiler.Inspect(launchSetup).Manifest;
 Require(launchManifest.LaunchAfterInstall == "app.exe"
     && DeploymentPlan.Create(launchProject, projectPath).LaunchAfterInstall == "app.exe", "Launch target was omitted from the package or plan");
+Require(DeploymentPlan.Create(launchProject, projectPath).Operations
+    .Single(operation => operation.Id == "offer-launch").RequiredAccess == "graphical-non-elevated-user-confirmation",
+    "Deployment plan did not identify the launch prompt's session requirements");
 Expect<InvalidDataException>(() => PackageCompiler.Plan(launchProject with { Scope = "machine" }, projectPath));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(launchProject with { LaunchAfterInstall = "missing.exe" }, projectPath));
 Run(launchSetup, 0, "--preview");
@@ -666,6 +672,9 @@ var machinePackage = PackageCompiler.Compile(machineProject, projectPath, engine
 Require(PackageCompiler.Inspect(machinePackage[0]).Manifest.Scope == "machine"
     && DeploymentPlan.Create(machineProject, projectPath).DirectoryTemplate == InstallDirectory.MachineDefault,
     "Machine scope did not survive packaging or planning");
+Require(DeploymentPlan.Create(machineProject, projectPath).Operations
+    .Single(operation => operation.Id == "authorize-machine-installation").AppliesTo.Contains("uninstall"),
+    "Deployment plan did not identify elevation requirements for machine uninstall");
 Run(machinePackage[0], 4);
 Require(!Directory.Exists(root), "Machine setup accepted an arbitrary directory override");
 if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
