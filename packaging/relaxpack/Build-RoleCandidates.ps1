@@ -100,6 +100,29 @@ if ($verified[0].Metadata.version -cne $verified[1].Metadata.version -or
     throw 'Host and Viewer must have matching package versions and runtime deployment modes.'
 }
 
+if ($StandardLayout) {
+    $brandPaths = [ordered]@{
+        Host = 'src/RelaxDesk.HostShell/Assets/host.ico'
+        Viewer = 'src/RelaxDesk.Viewer/Assets/viewer.ico'
+    }
+    $brandArchive = Join-Path $output 'installer-icons.zip'
+    $paths = @($brandPaths.Values)
+    try {
+        & git -C $repository archive --format=zip "--output=$brandArchive" $SourceRevision -- @paths
+        if ($LASTEXITCODE) { throw "Could not export installer icons from $SourceRevision." }
+        $zip = [IO.Compression.ZipFile]::OpenRead($brandArchive)
+        try {
+            foreach ($role in $brandPaths.Keys) {
+                $item = $zip.GetEntry($brandPaths[$role])
+                if ($null -eq $item) { throw "Installer icon for $role is missing from $SourceRevision." }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($item, (Join-Path $output "$role.ico"))
+            }
+        } finally { $zip.Dispose() }
+    } finally {
+        if (Test-Path -LiteralPath $brandArchive -PathType Leaf) { Remove-Item -LiteralPath $brandArchive }
+    }
+}
+
 $results = foreach ($inputRole in $verified) {
     $role = $inputRole.Role
     $metadata = $inputRole.Metadata
@@ -109,7 +132,10 @@ $results = foreach ($inputRole in $verified) {
         sources = @(@{ directory = $inputRole.Name })
     }
     $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
-    if ($StandardLayout) { $project.installDirectory = "{localAppData}/Programs/RelaxDesk/$role" }
+    if ($StandardLayout) {
+        $project.installDirectory = "{localAppData}/Programs/RelaxDesk/$role"
+        $project.icon = "$role.ico"
+    }
     if ($OfferLaunchAfterInstall) { $project.launchAfterInstall = $entry }
     if ($RegisterInstalledApp) {
         $project.registerInstalledApp = $true
