@@ -7,6 +7,7 @@ on:
       - 'scripts/test-exe-installers.ps1'
       - 'scripts/package-roles.ps1'
       - 'scripts/package-exe-installers.ps1'
+      - 'scripts/package-installers.ps1'
       - 'scripts/package-relaxpack-installers.ps1'
       - 'packaging/installer/**'
       - 'packaging/relaxpack/**'
@@ -106,7 +107,7 @@ jobs:
       - name: Build standard RelaxPack delivery
         shell: pwsh
         run: |
-          ./scripts/package-relaxpack-installers.ps1 -RoleDirectory build/comparison-roles -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory build/standard-relaxpack-installers
+          ./scripts/package-installers.ps1 -RoleDirectory build/comparison-roles -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory build/standard-relaxpack-installers
       - name: Upload standard RelaxPack delivery
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

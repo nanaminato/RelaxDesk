@@ -15,6 +15,21 @@
 | 权限、服务和启动行为 | PrivilegesRequired=lowest。普通安装流程没有防火墙或 SCM 操作。Host 的独立服务维护入口负责提权。交互安装支持可选启动，静默安装跳过。 |
 | CI 和发布 | session-admission-preview.yml 在指定 release 分支验证 Inno 编译器和两个角色安装器，执行用户级生命周期测试，跳过机器服务预览，然后校验哈希并发布特定预览版。此变更没有切换发布链路。 |
 
+## 常规安装包构建
+
+从仓库根目录运行。常规打包入口默认使用 RelaxPack，生成两个 Setup.exe、`SHA256SUMS.txt` 和 `candidates.json`。对照 CI 也通过该入口生成标准交付包。
+
+```powershell
+./scripts/package-roles.ps1 -OutputDirectory build/release-roles
+./scripts/package-installers.ps1 -RoleDirectory build/release-roles -OutputDirectory build/release-installers
+```
+
+需要回退或打包包含虚拟麦克风驱动的角色时，提供已验证的 Inno Setup 7.1.1 编译器目录，使用另一个输出目录。历史预览版工作流仍保留原有发布规则。
+
+```powershell
+./scripts/package-installers.ps1 -RoleDirectory build/release-roles -OutputDirectory build/inno-installers -UseInno -CompilerDirectory C:/Tools/Inno-7.1.1
+```
+
 ## 本地实验结果
 
 Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目录生成未签名的框架依赖候选包，并使用已有原生 DLL。静默安装及卸载成功，安装后的原生 DLL SHA-256 匹配输入。候选源采用直接 dotnet publish，体积和行为不代表含 FFmpeg、收据及角色发布元数据的正式安装包。
