@@ -40,6 +40,7 @@ public sealed partial class MainActivity : Activity
     bool openingSession;
     bool presenceForeground;
     CancellationTokenSource? presenceScan;
+    AndroidDefaultNetworkWatch? presenceNetwork;
     readonly SemaphoreSlim presenceSlots = new(4);
     const int ScanConnectionQrRequest = 21;
 
@@ -84,6 +85,12 @@ public sealed partial class MainActivity : Activity
     {
         base.OnResume();
         presenceForeground = true;
+        AndroidDefaultNetworkWatch? watch = null;
+        watch = AndroidDefaultNetworkWatch.Start(this, () => true, () => RunOnUiThread(() =>
+        {
+            if (presenceForeground && ReferenceEquals(presenceNetwork, watch)) RefreshPcList();
+        }));
+        presenceNetwork = watch;
         openingSession = false;
         AndroidStrings.Init(this);
         AndroidTheme.Init(this);
@@ -96,6 +103,8 @@ public sealed partial class MainActivity : Activity
     protected override void OnPause()
     {
         presenceForeground = false;
+        presenceNetwork?.Dispose();
+        presenceNetwork = null;
         presenceScan?.Cancel();
         presenceScan?.Dispose();
         presenceScan = null;
