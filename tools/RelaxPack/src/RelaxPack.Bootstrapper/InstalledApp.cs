@@ -50,20 +50,31 @@ internal static class InstalledApp
         }
 
         string temporary = Path.Combine(cache, Guid.NewGuid().ToString("N") + ".tmp");
+        bool ownsTemporary = false;
         try
         {
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                ownsTemporary = true;
                 image.Position = 0;
                 image.CopyTo(output);
                 output.Flush(flushToDisk: true);
             }
+            VerifyImage(temporary, hash);
             Paths.NoLinks(engine);
-            try { File.Move(temporary, engine); }
+            try
+            {
+                File.Move(temporary, engine);
+                ownsTemporary = false;
+            }
             catch (IOException) when (File.Exists(engine)) { VerifyImage(engine, hash); }
             return engine;
         }
-        finally { File.Delete(temporary); }
+        finally
+        {
+            if (ownsTemporary)
+                File.Delete(temporary);
+        }
     }
 
     private static void VerifyImage(string engine, byte[] hash)

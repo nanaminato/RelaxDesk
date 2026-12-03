@@ -716,6 +716,14 @@ if (args.Length == 4)
         }
         Require(File.ReadAllBytes(cachedSetup).AsSpan().SequenceEqual(File.ReadAllBytes(signed[0])),
             "Cached uninstaller did not preserve the signed setup bytes");
+        File.AppendAllText(cachedSetup, "modified");
+        try
+        {
+            Run(signed[0], 4, "--repair", "--register-app");
+            Require(Directory.Exists(root) && File.ReadAllBytes(cachedSetup).Length > new FileInfo(signed[0]).Length,
+                "Repair replaced a modified cached uninstaller or removed the application");
+        }
+        finally { File.Copy(signed[0], cachedSetup, overwrite: true); }
         Run(signed[0], 0, "--repair", "--register-app");
         RunProcess(cachedSetup, 0, uninstall);
         using var removedRegistration = Registry.CurrentUser.OpenSubKey(key);
