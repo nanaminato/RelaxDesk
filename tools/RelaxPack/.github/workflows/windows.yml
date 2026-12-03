@@ -1,0 +1,41 @@
+name: Windows acceptance
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          global-json-file: global.json
+      - name: Build and test
+        shell: pwsh
+        run: ./verify.ps1 -Authenticode
+      - name: Exercise Windows Service Control Manager
+        shell: pwsh
+        run: |
+          ./examples/windows-service/Test-ServicePackage.ps1 -RunElevated `
+            -Cli src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll `
+            -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe `
+            -OutputDirectory out/service-acceptance
+      - name: Publish Windows tools
+        shell: pwsh
+        run: |
+          ./publish-tools.ps1 -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe
+          $bundle = 'out/tools-win-x64'
+          & "$bundle/cli/RelaxPack.Cli.exe" compile "$bundle/example/project.json" "$bundle/engine/RelaxPack.Bootstrapper.exe" 'out/tools-smoke'
+          if ($LASTEXITCODE) { throw 'The published CLI failed to compile the bundled example.' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-tools-win-x64
+          path: out/tools-win-x64/
+          if-no-files-found: error
+          retention-days: 14
