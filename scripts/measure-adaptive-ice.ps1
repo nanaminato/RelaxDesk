@@ -41,6 +41,14 @@ try {
                     throw "Run $run included an invalid $scenario/$metric sample. See $log"
                 }
             }
+            foreach ($metric in 'RelayVideoBytesAtUpgrade', 'RelayVideoBytesDuringUpgrade') {
+                $value = $row.$metric
+                if ($scenario -eq 'nomination-rejected') {
+                    if ($null -ne $value) { throw "Run $run unexpectedly measured $scenario/$metric. See $log" }
+                } elseif (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0) {
+                    throw "Run $run included an invalid $scenario/$metric sample. See $log"
+                }
+            }
             $row | Add-Member -NotePropertyName Run -NotePropertyValue $run
             $results.Add($row)
         }
@@ -69,12 +77,30 @@ $summary = foreach ($scenario in $scenarios) {
         }
     }
 }
+$relaySummary = foreach ($scenario in $scenarios) {
+    $rows = @($results | Where-Object { $_.Scenario -ceq $scenario -and $null -ne $_.RelayVideoBytesDuringUpgrade })
+    if ($rows.Count -eq 0) { continue }
+    $before = @($rows.RelayVideoBytesAtUpgrade | Sort-Object)
+    $after = @($rows.RelayVideoBytesDuringUpgrade | Sort-Object)
+    [pscustomobject]@{
+        Scenario = $scenario
+        Samples = $rows.Count
+        P50BytesAtUpgrade = Get-Percentile $before 0.50
+        P95BytesAtUpgrade = Get-Percentile $before 0.95
+        P50BytesAfterUpgrade = Get-Percentile $after 0.50
+        P95BytesAfterUpgrade = Get-Percentile $after 0.95
+        ZeroByteWindows = @($after | Where-Object { $_ -eq 0 }).Count
+        ViewerFallbackReasons = @($rows | Group-Object ViewerFallbackReason | Select-Object Name, Count)
+        HostFallbackReasons = @($rows | Group-Object HostFallbackReason | Select-Object Name, Count)
+    }
+}
 [pscustomobject]@{
     Scope = 'Synthetic Windows loopback; frame received by SessionClient'
     OS = [Environment]::OSVersion.VersionString
     Inputs = $inputs
     Percentile = 'Nearest rank'
     Summary = @($summary)
+    RelaySummary = @($relaySummary)
     Samples = $results.ToArray()
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output.FullName 'result.json') -Encoding utf8
 $summary | Format-Table -AutoSize
