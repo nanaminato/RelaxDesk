@@ -17,7 +17,9 @@ if (![OperatingSystem]::IsWindows() -or
 
 Push-Location $PSScriptRoot
 $certificate = $null
+$originalConsoleEncoding = [Console]::OutputEncoding
 try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     dotnet build RelaxPack.slnx -c Release
     if ($LASTEXITCODE) { throw "Release build failed ($LASTEXITCODE)." }
 
@@ -210,8 +212,10 @@ try {
                 $before = (Get-FileHash -LiteralPath $installedExe).Hash
                 foreach ($operation in '--repair', '--uninstall') {
                     $lockedLog = Join-Path $case "occupied$operation.log"
-                    & $setup --silent --directory $target $operation --log $lockedLog
+                    $failure = (& $setup --silent --language ja-JP --directory $target $operation --log $lockedLog 2>&1) -join "`n"
                     if ($LASTEXITCODE -ne 4 -or
+                        $failure -notmatch 'ファイルは使用中です。' -or
+                        $failure -notmatch 'Example\.Console\.(exe|dll)' -or
                         (Get-Content -LiteralPath $lockedLog -Raw) -notmatch 'Cannot replace Example\.Console\.(exe|dll)\.' -or
                         (Get-FileHash -LiteralPath $installedExe).Hash -cne $before -or $process.HasExited) {
                         throw "Setup did not preserve the running installation during $operation. See $lockedLog."
@@ -262,5 +266,8 @@ try {
         if ($certificate) {
             Remove-Item -LiteralPath "Cert:/CurrentUser/My/$($certificate.Thumbprint)" -DeleteKey
         }
-    } finally { Pop-Location }
+    } finally {
+        [Console]::OutputEncoding = $originalConsoleEncoding
+        Pop-Location
+    }
 }

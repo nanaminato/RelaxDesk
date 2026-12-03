@@ -356,9 +356,13 @@ public static class Installer
                 // A read probe can succeed while Windows maps an executable image.
                 using var probe = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
             }
+            catch (IOException error) when ((error.HResult & 0xFFFF) is 32 or 33)
+            {
+                throw new InstallFileInUseException(file.Path, error);
+            }
             catch (IOException error)
             {
-                throw new IOException($"Cannot replace {file.Path}. Close the application and retry. {error.Message}", error);
+                throw new IOException($"Cannot replace {file.Path}. {error.Message}", error);
             }
         }
     }

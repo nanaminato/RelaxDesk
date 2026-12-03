@@ -66,6 +66,7 @@ public sealed class Catalog
         ["cancelInProgress"] = ["Cancelling and cleaning up…", "正在取消并清理…", "正在取消並清理…", "キャンセルして後処理しています…"],
         ["cancel"] = ["Operation canceled.", "操作已取消。", "操作已取消。", "操作をキャンセルしました。"],
         ["failed"] = ["Operation failed", "操作失败", "操作失敗", "操作に失敗しました"],
+        ["fileInUse"] = ["A file is in use. Close the application and retry.", "文件正在使用。请关闭应用程序后重试。", "檔案正在使用中。請關閉應用程式後再試。", "ファイルは使用中です。アプリケーションを閉じてから再試行してください。"],
         ["complete"] = ["Operation complete.", "操作已完成。", "操作已完成。", "操作が完了しました。"],
         ["runtimeRequired"] = ["Install the listed .NET runtimes and retry.", "请安装下列 .NET 运行时后重试。", "請安裝下列 .NET 執行階段後重試。", "以下の .NET ランタイムをインストールしてから再試行してください。"],
         ["runtimeExact"] = ["exact version", "精确版本", "精確版本", "厳密に一致するバージョン"],

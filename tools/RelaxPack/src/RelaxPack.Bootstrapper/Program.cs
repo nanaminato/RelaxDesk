@@ -425,9 +425,12 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
     or System.ComponentModel.Win32Exception
     or ArgumentException or NotSupportedException or System.Text.Json.JsonException or System.Security.SecurityException)
 {
-    Console.Error.WriteLine($"{catalog["failed"]}: {error.Message}");
+    string details = error is InstallFileInUseException occupied
+        ? $"{catalog["fileInUse"]}\n{occupied.RelativePath}"
+        : error.Message;
+    Console.Error.WriteLine($"{catalog["failed"]}: {details}");
     if (showDialogs)
-        ShowResult(dialogTitle, catalog, "failed", error.Message);
+        ShowResult(dialogTitle, catalog, "failed", details);
     return 4;
 }
 
