@@ -121,6 +121,7 @@ internal static class StudioStrings
         ["StudioRuntimeInvalid"] = ["Each runtime requirement needs a framework, version and architecture.", "每项运行时要求都需要框架、版本和架构。", "每項執行階段需求都需要框架、版本和架構。", "ランタイム要件にはフレームワーク、バージョン、アーキテクチャが必要です。"],
         ["StudioJsonProject"] = ["The JSON must contain a project.", "JSON 必须包含项目。", "JSON 必須包含專案。", "JSON にプロジェクトが必要です。"],
         ["StudioFormInvalid"] = ["The form requires schema version 1, a product and a source list.", "表单需要规范版本 1、产品和文件源列表。", "表單需要規格版本 1、產品與來源清單。", "フォームにはスキーマバージョン 1、製品、ソース一覧が必要です。"],
+        ["StudioJsonErrorLocation"] = ["{0} (line {1}, UTF-8 byte {2})", "{0}（第 {1} 行，UTF-8 字节 {2}）", "{0}（第 {1} 行，UTF-8 位元組 {2}）", "{0}（{1} 行、UTF-8 バイト {2}）"],
         ["StudioReplace"] = ["Save project changes before continuing? Choose No to discard the changes.", "是否保存项目修改后继续？选择“否”将放弃修改。", "是否儲存專案變更後繼續？選擇「否」將捨棄變更。", "続行する前にプロジェクトの変更を保存しますか？変更を破棄するには「いいえ」を選択してください。"],
         ["StudioRecentFailure"] = ["Could not save the recent-project list. {0}", "无法保存最近项目列表。{0}", "無法儲存最近的專案清單。{0}", "最近のプロジェクト一覧を保存できませんでした。{0}"],
         ["StudioSaved"] = ["Saved {0}", "已保存 {0}", "已儲存 {0}", "{0} を保存しました"],

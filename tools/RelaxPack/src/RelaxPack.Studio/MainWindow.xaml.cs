@@ -328,7 +328,7 @@ public partial class MainWindow : Window
             }
             catch (Exception error)
             {
-                Log.Text = error.Message;
+                ShowError(error);
                 Pages.SelectedIndex = 2;
             }
         }
@@ -341,7 +341,7 @@ public partial class MainWindow : Window
             }
             catch (Exception error) when (error is InvalidDataException or JsonException)
             {
-                Log.Text = error.Message;
+                ShowError(error);
                 Pages.SelectedIndex = 0;
             }
         }
@@ -378,7 +378,7 @@ public partial class MainWindow : Window
         try { return SaveCurrentProject(); }
         catch (Exception error)
         {
-            Log.Text = error.Message;
+            ShowError(error);
             return false;
         }
     }
@@ -585,7 +585,7 @@ public partial class MainWindow : Window
             if (publishLog is not null)
                 Log.AppendText(Environment.NewLine + publishLog);
         }
-        catch (Exception error) { Log.Text = error.Message; }
+        catch (Exception error) { ShowError(error); }
         finally { ImportDotNetButton.IsEnabled = PublishDotNetButton.IsEnabled = true; }
     }
 
@@ -744,7 +744,7 @@ public partial class MainWindow : Window
             latestBuildOutput = (path, requestedOutput, output);
             Log.Text = string.Join(Environment.NewLine, files);
         }
-        catch (Exception error) { Log.Text = error.Message; }
+        catch (Exception error) { ShowError(error); }
         finally { BuildButton.IsEnabled = PreviewButton.IsEnabled = true; }
     }
 
@@ -777,7 +777,7 @@ public partial class MainWindow : Window
                 _ => Text("StudioPreviewFailed", process.ExitCode)
             };
         }
-        catch (Exception error) { Log.Text = error.Message; }
+        catch (Exception error) { ShowError(error); }
         finally
         {
             Attempt(() =>
@@ -821,7 +821,21 @@ public partial class MainWindow : Window
     private void Attempt(Action action)
     {
         try { action(); }
-        catch (Exception error) { Log.Text = error.Message; }
+        catch (Exception error) { ShowError(error); }
+    }
+
+    private void ShowError(Exception error)
+    {
+        string? path = error switch
+        {
+            JsonException json => json.Path,
+            InvalidDataException project => ProjectValidation.FieldPath(project),
+            _ => null
+        };
+        string? location = error is JsonException { LineNumber: long line, BytePositionInLine: long column }
+            ? Text("StudioJsonErrorLocation", path ?? "$", line + 1, column + 1)
+            : path;
+        Log.Text = location is null ? error.Message : $"{location}{Environment.NewLine}{error.Message}";
     }
 
     public sealed class ServiceRow
