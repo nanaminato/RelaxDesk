@@ -5,7 +5,10 @@ from pathlib import Path
 import re
 
 
-EVENT = re.compile(r"(?:^|\s)(operation=first-frame|first_frame_presented|operation=connect-start|connect_start)(?=\s|$)")
+KINDS = {"operation=first-frame": "frame", "first_frame_presented": "frame",
+         "operation=connect-start": "start", "connect_start": "start",
+         "operation=first-frame-failure": "failure", "first_frame_failure": "failure"}
+EVENT = re.compile(r"(?:^|\s)(" + "|".join(KINDS) + r")(?=\s|$)")
 FIELD = re.compile(r"(?:^|\s)([a-z_]+)=([^\s]+)")
 PATHS = {"DirectTcp", "DirectQuic", "PeerTcp", "PeerQuic", "Relay"}
 
@@ -18,8 +21,13 @@ def parse(line, event):
         raise ValueError("invalid attempt identity")
     platform = "Windows" if event.startswith("operation=") else "Android"
     key = platform, token
-    if event in ("operation=connect-start", "connect_start"):
+    if KINDS[event] == "start":
         return key, (reconnect == "true",)
+    if KINDS[event] == "failure":
+        stage, error = fields["stage"], fields["error_type"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", stage) or not re.fullmatch(r"[A-Za-z0-9_`]{1,96}", error):
+            raise ValueError("invalid failure fields")
+        return key, (reconnect == "true", stage, error)
     elapsed = int(fields["after_connect_ms"])
     attempt = int(fields["attempt_ms"])
     video, control = fields["video_path"], fields["control_path"]
@@ -42,6 +50,9 @@ def main():
     args = parser.parse_args()
     frames = {}
     starts = {}
+    failures = {}
+    attempt_modes = {}
+    by_kind = {"frame": frames, "start": starts, "failure": failures}
     duplicates = 0
     for log in args.logs:
         with log.open(encoding="utf-8-sig") as lines:
@@ -55,28 +66,32 @@ def main():
                     key, value = parse(line, event.group(1))
                 except (KeyError, ValueError):
                     parser.error(f"{log}:{number}: invalid connection record")
-                records = starts if len(value) == 1 else frames
-                other = frames if records is starts else starts
-                if key in other and other[key][0] != value[0]:
+                records = by_kind[KINDS[event.group(1)]]
+                if attempt_modes.setdefault(key, value[0]) != value[0]:
                     parser.error(f"{log}:{number}: conflicting reconnect markers for one connection attempt")
                 if key in records:
                     if records[key] != value:
                         parser.error(f"{log}:{number}: conflicting records for one connection attempt")
                     duplicates += 1
                 records[key] = value
-    if not frames and not starts:
+    if not attempt_modes:
         parser.error("no connection records found")
     groups = []
     for platform in ("Windows", "Android"):
         for reconnect in (False, True):
             rows = [row for (source, _), row in frames.items() if source == platform and row[0] == reconnect]
             group_starts = [key for key, row in starts.items() if key[0] == platform and row[0] == reconnect]
-            if not rows and not group_starts:
+            reasons = Counter((row[1], row[2]) for key, row in failures.items()
+                              if key[0] == platform and row[0] == reconnect and key not in frames)
+            if not rows and not group_starts and not reasons:
                 continue
             paths = Counter((row[3], row[4]) for row in rows)
             groups.append({"platform": platform, "reconnect": reconnect, "observed_first_frames": len(rows),
                            "logged_starts": len(group_starts),
                            "starts_without_first_frame": sum(key not in frames for key in group_starts),
+                           "starts_without_outcome": sum(key not in frames and key not in failures for key in group_starts),
+                           "failures_without_first_frame": [{"stage": stage, "error_type": error, "count": count}
+                                                            for (stage, error), count in sorted(reasons.items())],
                            "after_connect_ms": percentiles(row[1] for row in rows),
                            "attempt_ms": percentiles(row[2] for row in rows),
                            "first_frame_paths": [{"video": video, "control": control, "count": count}
