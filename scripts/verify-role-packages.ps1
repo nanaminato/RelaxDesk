@@ -263,6 +263,9 @@ try {
             $changed.Contains('PASS loss of the nominated UDP path switches to Relay in the same approved session')) 'Packaged ICE network-change evidence missing'
         $rollback = Invoke-App 'packaged-ice-rollback' $TestsApplication @('--relay-background-ice-disabled', $hostExe) -IceLibrary $iceLibrary
         Confirm ($rollback.Contains('PASS background ICE rollback retains startup ICE, pinned QUIC video, and the approved Relay session')) 'Packaged ICE rollback evidence missing'
+        $attachmentFailure = Invoke-App 'packaged-ice-quic-failure' $TestsApplication @('--relay-background-ice-quic-failure', $hostExe) -IceLibrary $iceLibrary
+        Confirm ($attachmentFailure.Contains('ice_recovery_quic result=failed') -and
+            $attachmentFailure.Contains('PASS an unsuccessful background ICE attempt leaves TCP video and business channels active')) 'Packaged ICE attachment failure evidence missing'
     } else {
         $steps.Add([pscustomobject]@{name='packaged-adaptive-ice';status='NOT_TESTED';reason='Native adaptive ICE verification was not requested'})
     }
