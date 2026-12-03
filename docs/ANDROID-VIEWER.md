@@ -54,6 +54,8 @@ dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r androi
 
 也可在 GitHub Actions 手动运行 `RelaxDesk Android ARM64 ICE package`。Linux runner 会记录 NDK 版本，构建并校验 ARM64 APK 的原生库、许可证、16 KiB 对齐和签名。通过后可下载 `relaxdesk-android-arm64-ice` 测试产物，用于真机连接验收。
 
+安装后，在「设置 → 诊断 → 检查原生 ICE 和 QUIC」运行本机自检。该操作用 libjuice 收集回环候选并读取 QUIC 库 ABI。`adb logcat -d -s RelaxDesk:I` 中的 `ice_runtime_check` 可确认结果。自检只访问本机回环，跨设备提名及切换仍需按真机矩阵测试。
+
 ```powershell
 dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
 ```
