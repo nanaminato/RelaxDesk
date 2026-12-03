@@ -196,6 +196,39 @@ try {
             }
             if ($process.ExitCode) { throw "Application smoke test failed for $($app.name)." }
         } finally { $process.Dispose() }
+        if ($caseName -eq 'dotnet-console') {
+            $probe.RedirectStandardInput = $true
+            $probe.RedirectStandardOutput = $true
+            $probe.ArgumentList.Add('--wait-for-input')
+            $process = [Diagnostics.Process]::Start($probe)
+            try {
+                $ready = $process.StandardOutput.ReadLineAsync()
+                if (!$ready.Wait(15000) -or $ready.Result -cne 'Hello from a .NET console app.') {
+                    throw 'The installed executable did not start for the file occupancy check.'
+                }
+                $installedExe = Join-Path $target "$($app.name).exe"
+                $before = (Get-FileHash -LiteralPath $installedExe).Hash
+                foreach ($operation in '--repair', '--uninstall') {
+                    $lockedLog = Join-Path $case "occupied$operation.log"
+                    & $setup --silent --directory $target $operation --log $lockedLog
+                    if ($LASTEXITCODE -ne 4 -or
+                        (Get-Content -LiteralPath $lockedLog -Raw) -notmatch 'Cannot replace Example\.Console\.(exe|dll)\.' -or
+                        (Get-FileHash -LiteralPath $installedExe).Hash -cne $before -or $process.HasExited) {
+                        throw "Setup did not preserve the running installation during $operation. See $lockedLog."
+                    }
+                }
+                $process.StandardInput.Close()
+                if (!$process.WaitForExit(15000) -or $process.ExitCode) {
+                    throw 'The occupancy fixture did not exit cleanly.'
+                }
+            } finally {
+                if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+                $process.Dispose()
+            }
+            & $setup --silent --directory $target --repair
+            if ($LASTEXITCODE) { throw 'Repair failed after the installed executable exited.' }
+            Write-Output 'PASS: running executable blocks repair and uninstall; both can be retried after exit.'
+        }
         $uninstallLog = Join-Path $case 'uninstall.log'
         & $setup --silent --directory $target --uninstall --log $uninstallLog
         if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw "Uninstall failed for $caseName. See $uninstallLog." }

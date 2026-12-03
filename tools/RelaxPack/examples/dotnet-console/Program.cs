@@ -15,6 +15,8 @@ if (args is ["--native-smoke"])
 }
 
 Console.WriteLine("Hello from a .NET console app.");
+if (args is ["--wait-for-input"])
+    Console.ReadLine();
 return 0;
 
 [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
