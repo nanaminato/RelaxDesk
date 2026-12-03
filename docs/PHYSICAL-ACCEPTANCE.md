@@ -67,6 +67,8 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 
 Windows `d0f6787` 包完成 90 项解包断言，Host ZIP 为 126,599,251 字节，Viewer ZIP 为 43,726,284 字节。报告 `build/adaptive-mf-fallback-role-verification/result.json` 将 Home 双机、UAC/SCM 操作和物理捕获输入标记为未测。Android 的 ARM64 发布构建和预签名 APK 检查已在本机执行，带原生 ICE 的安装、自检及切网仍待设备或 Linux runner 验证。模拟器 API 35 尝试受离线及 WHPX 分区错误阻塞，详见 `build/adaptive-api35-emulator/result.json`。
 
+包含证书交接修复的 Windows `5522068` 包完成 87 项解包断言，跳过机器级服务预览。Host ZIP 为 126,246,544 字节，Viewer ZIP 为 43,373,291 字节。报告为 `build/adaptive-final-identity-full-verification/result.json`，涵盖原生 ICE、切网后重新提名、IPv6 文件续传、控制迁移与回退、审批拒绝和首帧统计。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
