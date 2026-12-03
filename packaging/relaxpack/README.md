@@ -40,7 +40,7 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 同一份 CI 产物下载到 Windows Home x64 后，框架依赖版和自包含版分别在新建的标准账户中通过 75 项检查。两轮均验证了 Inno → RelaxPack → Inno、Viewer 偏好和设备库保留、正式别名登记接管与清理，以及 Inno 的 Shell 别名启动。临时账户和配置文件已清理，原账户仍保留两个 Inno 安装登记。本轮为静默迁移验收，跳过了机器级预览和 Windows 设置中的图形卸载。
 
-复测时检查 `result.json` 中的 `relaxpack_run_alias_lookup`。Windows Home 的 RelaxPack 别名启动以 `PASS_SHELL_EXECUTE` 为通过。托管运行器若返回 `FAILED_HOSTED_SHELL_FILE_NOT_FOUND`，仍会按完整路径验证 Viewer 窗口启动，该结果只覆盖托管环境的应用启动。
+使用 `56f8a73` 的 CI 迁移套件，在 Windows Home x64 的两个临时标准账户中复测。框架依赖和自包含各通过 82 项检查。两份报告的 `run_alias_lookup` 和 `relaxpack_run_alias_lookup` 均为 `PASS_SHELL_EXECUTE`，确认切换前后的 `rdesk.exe` 均通过 Windows Shell 启动正确的 Viewer 并打开窗口。两份报告也确认偏好保留和 Inno 回退，临时账户和配置文件均已清理。对应托管运行器各通过 81 项检查，使用完整路径验证窗口启动并分别记录 Shell 查找结果。[CI 套件与托管报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47130071325#artifacts)
 
 ### 图形安装与完成页验收
 
@@ -238,7 +238,7 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 Windows 2025 托管对照在 Inno 卸载后安装带正式别名的 RelaxPack 候选。框架依赖与自包含各通过 71 项检查，确认 `rdesk.exe` 登记指向新安装目录中的可执行文件、卸载清除目标值，以及 Viewer 偏好和设备库继续保留。[托管迁移报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47102237877#artifacts)
 
-后续 Windows Home 标准账户复测的两份 `result.json` 均记录 75 项断言通过、`VERIFIED_WITH_INNO_FALLBACK` 和 `PASS_SHELL_EXECUTE`。脚本在切换前通过 Windows Shell 解析 Inno 登记的 `rdesk.exe` 并打开 Viewer。切换到 RelaxPack 后，脚本核对正式别名登记及目标文件，并直接启动 Viewer。切换后的正式别名仍需通过 Windows Shell 启动验证。
+首轮 Windows Home 标准账户复测各通过 75 项断言，当时仅在切换前通过 Windows Shell 解析 Inno 登记的 `rdesk.exe`。上述 82 项复测补齐了切换后的 Shell 启动检查。
 
 `b8336eb` 的后续对照增加了反向回退。两种部署模式各通过 75 项检查。卸载 RelaxPack 后，Inno 在原测试目录重新安装 Viewer，恢复 `rdesk.exe` 登记，再次卸载后清除了别名和已安装应用登记。整轮同时通过 Viewer 偏好迁移检查。[回退报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47103911476#artifacts)
 
