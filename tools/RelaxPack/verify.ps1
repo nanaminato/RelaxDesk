@@ -10,10 +10,11 @@ $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
 if (Test-Path -LiteralPath $output) {
     throw 'Choose a fresh acceptance output directory.'
 }
-if (![OperatingSystem]::IsWindows() -or
-    [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne [Runtime.InteropServices.Architecture]::X64) {
-    throw 'The acceptance suite requires Windows x64.'
+$architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+if (![OperatingSystem]::IsWindows() -or $architecture -notin @('x64', 'arm64')) {
+    throw 'The acceptance suite requires Windows x64 or ARM64.'
 }
+$runtime = "win-$architecture"
 
 Push-Location $PSScriptRoot
 $certificate = $null
@@ -24,7 +25,7 @@ try {
     if ($LASTEXITCODE) { throw "Release build failed ($LASTEXITCODE)." }
 
     $engineDirectory = Join-Path $output 'engine'
-    & (Join-Path $PSScriptRoot 'publish-engine.ps1') -Output $engineDirectory
+    & (Join-Path $PSScriptRoot 'publish-engine.ps1') -Runtime $runtime -Output $engineDirectory
     $engine = Join-Path $engineDirectory 'RelaxPack.Bootstrapper.exe'
     $tests = Join-Path $PSScriptRoot 'src/RelaxPack.Tests/bin/Release/net11.0/RelaxPack.Tests.dll'
     $testArguments = @($tests, $engine, (Join-Path $output 'tests'))
@@ -33,10 +34,10 @@ try {
         $signTool = Get-ChildItem -LiteralPath $sdk -Directory |
             Where-Object { $_.Name -as [version] } |
             Sort-Object { [version]$_.Name } -Descending |
-            ForEach-Object { Join-Path $_.FullName 'x64/signtool.exe' } |
+            ForEach-Object { Join-Path $_.FullName "$architecture/signtool.exe" } |
             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
             Select-Object -First 1
-        if (!$signTool) { throw 'Windows SDK x64 SignTool is required for Authenticode acceptance.' }
+        if (!$signTool) { throw "Windows SDK $architecture SignTool is required for Authenticode acceptance." }
         $subject = 'CN=RelaxPack Acceptance ' + [guid]::NewGuid().ToString('N')
         $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject `
             -CertStoreLocation Cert:/CurrentUser/My -NotAfter (Get-Date).AddHours(2)
@@ -154,12 +155,12 @@ try {
         $project = Join-Path $case 'package.json'
         $csproj = Join-Path $PSScriptRoot "examples/$($app.folder)/$($app.name).csproj"
         $publishOptions = @(if ($app.singleFile) { '--self-contained'; '--single-file'; '--ready-to-run' })
-        & dotnet $cli publish --trusted $csproj $published '-' win-x64 @publishOptions
+        & dotnet $cli publish --trusted $csproj $published '-' $runtime @publishOptions
         if ($LASTEXITCODE) { throw "Publish failed for $($app.name)." }
         if ($app.native) {
             $libraryProject = Join-Path $PSScriptRoot 'examples/native-library/Example.Native.csproj'
             $libraryOutput = Join-Path $case 'native-build'
-            dotnet publish $libraryProject -c Release -r win-x64 -o $libraryOutput
+            dotnet publish $libraryProject -c Release -r $runtime -o $libraryOutput
             if ($LASTEXITCODE) { throw 'Native library publish failed.' }
             $nativeDirectory = [IO.Directory]::CreateDirectory((Join-Path $published 'native')).FullName
             Copy-Item -LiteralPath (Join-Path $libraryOutput 'Example.Native.dll') -Destination $nativeDirectory
@@ -171,8 +172,8 @@ try {
             if ($config.runtimeRequirements -or (Test-Path -LiteralPath (Join-Path $published "$($app.name).dll"))) {
                 throw 'Expected a bundled application assembly and no external runtime requirement.'
             }
-        } elseif (!($config.runtimeRequirements | Where-Object { $_.framework -ceq $app.framework -and $_.architecture -ceq 'x64' })) {
-            throw "Expected x64 runtime requirement was not inferred for $($app.name)."
+        } elseif (!($config.runtimeRequirements | Where-Object { $_.framework -ceq $app.framework -and $_.architecture -ceq $architecture })) {
+            throw "Expected $architecture runtime requirement was not inferred for $($app.name)."
         }
         $result = & dotnet $cli compile $project $engine (Join-Path $case 'package') | ConvertFrom-Json
         if ($LASTEXITCODE) { throw "Package build failed for $($app.name)." }

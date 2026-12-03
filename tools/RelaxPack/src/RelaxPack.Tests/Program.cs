@@ -100,7 +100,8 @@ if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
 var inspected = PackageCompiler.Inspect(first[0]);
 Require(!inspected.HasCertificateTable && inspected.Manifest.Product == project.Product
     && inspected.Manifest.Files.Length == 2, "Inspection did not return the package manifest");
-Require(inspected.EngineArchitecture == "x64", "Inspection did not report the x64 bootstrapper architecture");
+string nativeArchitecture = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
+Require(inspected.EngineArchitecture == nativeArchitecture, "Inspection did not report the native bootstrapper architecture");
 Require(File.ReadAllLines(first[^1])[0] == $"{inspected.Sha256} *{Path.GetFileName(first[0])}",
     "Inspection reported the wrong package checksum");
 using (var input = File.OpenRead(first[0]))

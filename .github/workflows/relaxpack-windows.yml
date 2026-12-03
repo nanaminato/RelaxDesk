@@ -20,7 +20,15 @@ concurrency:
 
 jobs:
   acceptance:
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            architecture: x64
+          - runner: windows-11-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -45,8 +53,11 @@ jobs:
         working-directory: ${{ runner.temp }}/relaxpack-standalone
         run: |
           New-Item -ItemType Directory -Path out -Force | Out-Null
-          ./verify.ps1 -Authenticode *>&1 | Tee-Object -FilePath out/acceptance.log
+          $native = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+          if ($native -cne '${{ matrix.architecture }}') { throw "Unexpected runner architecture: $native" }
+          ./verify.ps1 -Authenticode:($native -eq 'x64') *>&1 | Tee-Object -FilePath out/acceptance.log
       - name: Exercise Windows Service Control Manager
+        if: matrix.architecture == 'x64'
         shell: pwsh
         working-directory: ${{ runner.temp }}/relaxpack-standalone
         run: |
@@ -58,12 +69,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: relaxpack-windows-acceptance-log
+          name: relaxpack-windows-acceptance-log-${{ matrix.architecture }}
           path: |
             ${{ runner.temp }}/relaxpack-standalone/out/acceptance.log
             ${{ runner.temp }}/relaxpack-standalone/out/service-acceptance/service-result.json
           if-no-files-found: ignore
       - name: Publish a standalone Windows tools bundle
+        if: matrix.architecture == 'x64'
         shell: pwsh
         working-directory: ${{ runner.temp }}/relaxpack-standalone
         run: |
@@ -72,6 +84,7 @@ jobs:
           & "$bundle/cli/RelaxPack.Cli.exe" compile "$bundle/example/project.json" "$bundle/engine/RelaxPack.Bootstrapper.exe" 'out/tools-smoke'
           if ($LASTEXITCODE) { throw 'The published CLI failed to compile the bundled example.' }
       - name: Upload standalone Windows tools
+        if: matrix.architecture == 'x64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: relaxpack-tools-win-x64
