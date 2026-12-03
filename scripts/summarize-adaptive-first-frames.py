@@ -1,5 +1,5 @@
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import re
@@ -7,7 +7,8 @@ import re
 
 KINDS = {"operation=first-frame": "frame", "first_frame_presented": "frame",
          "operation=connect-start": "start", "connect_start": "start",
-         "operation=first-frame-failure": "failure", "first_frame_failure": "failure"}
+         "operation=first-frame-failure": "failure", "first_frame_failure": "failure",
+         "operation=adaptive_path": "path", "adaptive_path": "path"}
 EVENT = re.compile(r"(?:^|\s)(" + "|".join(KINDS) + r")(?=\s|$)")
 FIELD = re.compile(r"(?:^|\s)([a-z_]+)=([^\s]+)")
 PATHS = {"DirectTcp", "DirectQuic", "PeerTcp", "PeerQuic", "Relay"}
@@ -16,11 +17,19 @@ PATHS = {"DirectTcp", "DirectQuic", "PeerTcp", "PeerQuic", "Relay"}
 def parse(line, event):
     fields = dict(FIELD.findall(line))
     token = fields["correlation_id"].lower()
-    reconnect = fields["reconnect"].lower()
-    if not re.fullmatch(r"[0-9a-f]{32}", token) or reconnect not in ("true", "false"):
+    if not re.fullmatch(r"[0-9a-f]{32}", token):
         raise ValueError("invalid attempt identity")
     platform = "Windows" if event.startswith("operation=") else "Android"
     key = platform, token
+    if KINDS[event] == "path":
+        elapsed = int(fields["after_connect_ms"])
+        video, control = fields["video_path"], fields["control_path"]
+        if elapsed < 0 or video not in PATHS or control not in PATHS:
+            raise ValueError("invalid path fields")
+        return key, (elapsed, video, control)
+    reconnect = fields["reconnect"].lower()
+    if reconnect not in ("true", "false"):
+        raise ValueError("invalid reconnect marker")
     if KINDS[event] == "start":
         return key, (reconnect == "true",)
     if KINDS[event] == "failure":
@@ -44,6 +53,19 @@ def percentiles(values):
             for percentile in (50, 95)}
 
 
+def summarize_path_changes(histories):
+    changes = defaultdict(list)
+    for history in histories:
+        ordered = sorted(history, key=lambda row: row[0])
+        for previous, current in zip(ordered, ordered[1:]):
+            for index, channel in ((1, "video"), (2, "control")):
+                if previous[index] != current[index]:
+                    changes[channel, previous[index], current[index]].append(current[0])
+    return [{"channel": channel, "from": source, "to": destination, "count": len(times),
+             "observed_after_connect_ms": percentiles(times)}
+            for (channel, source, destination), times in sorted(changes.items())]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Summarize one scenario's observed Viewer first frames as JSON.")
     parser.add_argument("logs", nargs="+", type=Path, help="UTF-8 Viewer diagnostics or Android logcat exports")
@@ -51,6 +73,7 @@ def main():
     frames = {}
     starts = {}
     failures = {}
+    path_history = defaultdict(dict)
     attempt_modes = {}
     by_kind = {"frame": frames, "start": starts, "failure": failures}
     duplicates = 0
@@ -66,6 +89,11 @@ def main():
                     key, value = parse(line, event.group(1))
                 except (KeyError, ValueError):
                     parser.error(f"{log}:{number}: invalid connection record")
+                if KINDS[event.group(1)] == "path":
+                    history = path_history[key]
+                    duplicates += value in history
+                    history[value] = None
+                    continue
                 records = by_kind[KINDS[event.group(1)]]
                 if attempt_modes.setdefault(key, value[0]) != value[0]:
                     parser.error(f"{log}:{number}: conflicting reconnect markers for one connection attempt")
@@ -86,6 +114,8 @@ def main():
             if not rows and not group_starts and not reasons:
                 continue
             paths = Counter((row[3], row[4]) for row in rows)
+            histories = [history for key, history in path_history.items()
+                         if key[0] == platform and attempt_modes.get(key) == reconnect]
             groups.append({"platform": platform, "reconnect": reconnect, "observed_first_frames": len(rows),
                            "logged_starts": len(group_starts),
                            "starts_without_first_frame": sum(key not in frames for key in group_starts),
@@ -94,9 +124,13 @@ def main():
                                                             for (stage, error), count in sorted(reasons.items())],
                            "after_connect_ms": percentiles(row[1] for row in rows),
                            "attempt_ms": percentiles(row[2] for row in rows),
+                           "attempts_with_path_samples": len(histories),
+                           "observed_path_changes": summarize_path_changes(histories),
                            "first_frame_paths": [{"video": video, "control": control, "count": count}
                                                  for (video, control), count in sorted(paths.items())]})
-    print(json.dumps({"scope": "Observed connection records only", "duplicate_records": duplicates, "groups": groups}, indent=2))
+    print(json.dumps({"scope": "Observed connection records only", "duplicate_records": duplicates,
+                      "unassociated_path_records": sum(len(history) for key, history in path_history.items() if key not in attempt_modes),
+                      "groups": groups}, indent=2))
 
 
 if __name__ == "__main__":

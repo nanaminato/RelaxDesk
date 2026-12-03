@@ -41,6 +41,8 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 
 汇总中的 `failures_without_first_frame` 按阶段和异常类型统计明确的首帧前失败，`starts_without_outcome` 统计既无首帧又无明确错误的起点。后者包括取消或日志截断，需与现场记录核对。
 
+`observed_path_changes` 按视频或控制汇总同一个连接内观察到的路径变化，并按会话协商完成后的时间给出 p50/p95。首条路径记录是观测起点，重连使用新关联 ID，无法关联的记录另计。切换耗时仍需与断网或恢复的操作时刻配对。
+
 `dotnet <RelaxDesk.Tests.dll> --relay-wpf-denied-first-frame <Host.exe> <Viewer.exe>` 在本机合成 Host 上拒绝首次审批。测试要求 WPF 不呈现任何帧，并核对起点和 `awaiting-approval` 失败日志使用同一关联 ID。
 
 校验 Windows 角色 ZIP 时，可向 `scripts/verify-role-packages.ps1` 同时传入 `-TestsApplication` 和 `-VerifyFirstFrameDiagnostics`，在解包后的版本上运行上述用例。
