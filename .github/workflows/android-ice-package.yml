@@ -49,7 +49,7 @@ jobs:
             -p:RelaxDeskMobileNativeDir="$PWD/build/android-native" \
             -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
           apk="$PWD/build/arm64-ice-package/bin/RelaxDesk.Android/release_android-arm64/com.relaxdesk.viewer.probe-Signed.apk"
-          pwsh -NoProfile -File scripts/verify-android-ice-package.ps1 -Apk "$apk"
+          pwsh -NoProfile -File scripts/verify-android-ice-package.ps1 -Apk "$apk" -ReadElf readelf
           python3 scripts/check-android-apk-pages.py "$apk" "$ANDROID_HOME/build-tools/37.0.0/zipalign"
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
           sha256sum "$apk"

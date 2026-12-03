@@ -86,7 +86,7 @@ jobs:
           apk="$PWD/src/RelaxDesk.Android/bin/Debug/net11.0-android37.0/android-x64/com.relaxdesk.viewer.probe-Signed.apk"
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
           if [[ "$REQUIRE_NATIVE_ICE" == true ]]; then
-            pwsh -NoProfile -File scripts/verify-android-ice-package.ps1 -Apk "$apk" -Abi x86_64
+            pwsh -NoProfile -File scripts/verify-android-ice-package.ps1 -Apk "$apk" -Abi x86_64 -ReadElf readelf
           fi
           dotnet build src/RelaxDesk.Android.Tests -c Release -m:1
           echo "PROBE_APK=$apk" >> "$GITHUB_ENV"

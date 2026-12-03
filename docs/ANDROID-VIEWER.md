@@ -66,7 +66,7 @@ dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r androi
 dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
 ```
 
-用 `scripts/verify-android-ice-package.ps1 -Apk <APK路径> -Abi arm64-v8a` 检查最终 APK 中的 ELF 架构、原生库和通知文件。实际加载与 UDP 视频升级仍需在设备上验收。
+用 `scripts/verify-android-ice-package.ps1 -Apk <APK路径> -Abi arm64-v8a` 检查最终 APK 中的 ELF 架构、原生库和通知文件。传入 `-ReadElf` 并指定 GNU `readelf` 或 NDK 的 `llvm-readelf.exe`，还可校验 Viewer 调用的原生函数均已导出。两个 Android 工作流均启用此检查。实际加载与 UDP 视频升级仍需在设备上验收。
 
 Windows 可从 Git Bash 或 MSYS2 运行同一原生构建脚本。将 `ANDROID_NDK_HOME` 指向 Windows NDK，并将原生 Windows CMake、Ninja、MSYS 兼容的 Perl 和 GNU Make 加入 `PATH`。若 Git for Windows 的 Perl 安装缺少核心模块，使用同版本的模块补全其 `PERL5LIB`，路径使用 MSYS 格式。脚本在 Windows 生成的 Ninja 文件中显式通过 Perl 执行 QuicTLS 配置，第三方源仍保持锁定版本。
 

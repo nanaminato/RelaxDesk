@@ -1,10 +1,15 @@
 param(
     [Parameter(Mandatory)][string]$Apk,
-    [ValidateSet('arm64-v8a', 'x86_64')][string]$Abi = 'arm64-v8a'
+    [ValidateSet('arm64-v8a', 'x86_64')][string]$Abi = 'arm64-v8a',
+    [string]$ReadElf
 )
 $ErrorActionPreference = 'Stop'
 $path = (Resolve-Path -LiteralPath $Apk).Path
 $machine = if ($Abi -eq 'arm64-v8a') { 183 } else { 62 }
+$managedBindings = @{
+    'libjuice.so' = 'LibjuiceIceVideoPath.cs'
+    'librelaxdesk_quic_client.so' = 'MobileQuicDatagrams.cs'
+}
 $archive = [IO.Compression.ZipFile]::OpenRead($path)
 try {
     function Get-RequiredEntry([string]$Name) {
@@ -26,10 +31,29 @@ try {
             [BitConverter]::ToUInt16($header,16) -ne 3 -or [BitConverter]::ToUInt16($header,18) -ne $machine) {
             throw "$library does not contain a $Abi ELF shared library"
         }
+        if ($ReadElf) {
+            $bindingPath = Join-Path $PSScriptRoot "../src/RelaxDesk.Core/Transport/$($managedBindings[$library])"
+            $requiredExports = [regex]::Matches((Get-Content -LiteralPath $bindingPath -Raw), 'EntryPoint\s*=\s*"(\w+)"')
+            if (!$requiredExports.Count) { throw "No managed entry points found in $bindingPath" }
+            $temporaryLibrary = [IO.Path]::GetTempFileName()
+            try {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $temporaryLibrary, $true)
+                $symbols = & $ReadElf --wide --dyn-syms $temporaryLibrary
+                if ($LASTEXITCODE -ne 0) { throw "Could not read dynamic symbols from $library" }
+                foreach ($match in $requiredExports) {
+                    $symbol = $match.Groups[1].Value
+                    if (-not ($symbols -cmatch "\bFUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+$symbol(?:@@?\S+)?\s*$")) {
+                        throw "$library is missing managed entry point $symbol"
+                    }
+                }
+            }
+            finally { Remove-Item -LiteralPath $temporaryLibrary }
+        }
     }
     foreach ($notice in @('libjuice-LICENSE', 'MsQuic-LICENSE', 'MsQuic-THIRD-PARTY-NOTICES', 'QuicTLS-LICENSE')) {
         $null = Get-RequiredEntry "assets/ThirdParty/$notice"
     }
     Write-Output "PASS APK $Abi ICE and QUIC native payloads and redistribution notices"
+    if ($ReadElf) { Write-Output "PASS APK $Abi ICE and QUIC managed entry points" }
 }
 finally { $archive.Dispose() }
