@@ -42,6 +42,12 @@ $engine = 'tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe'
 
 标准名称的框架依赖 Host 和 Viewer 已在 Windows Home 的干净标准账户中通过验收。静默安装未指定目录，确认了默认位置、显式选择桌面组件后的两类快捷方式、已安装应用登记、Viewer 的 `rdesk.exe` Shell 启动，以及缓存卸载后的清理。该次验收验证的是本地构建产物。
 
+使用干净的 Windows 标准账户复测交付目录。脚本会操作该账户的默认 RelaxDesk 目录、快捷方式、应用登记和 Viewer 别名。存在同名安装或登记时会停止。
+
+```powershell
+./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -VerifyStandardDelivery -NextCandidates build/release-installers -OutputDirectory build/standard-delivery-test
+```
+
 ## 使用 Inno Setup 构建回退包
 
 在 Windows x64 构建机的 PowerShell 中，从仓库根目录执行。准备 README 所列的 .NET SDK 和 C++20 工具链。两个打包脚本都要求当前提交已提交且工作区干净（`git status --short` 无输出）。便携包和安装器必须基于同一个提交。

@@ -9,11 +9,17 @@ param(
     [switch] $VerifyInstalledSize,
     [switch] $VerifyShortcuts,
     [Parameter(ParameterSetName = 'Fresh')][switch] $SelectDesktopShortcut,
+    [Parameter(ParameterSetName = 'Fresh')][switch] $VerifyStandardDelivery,
     [Parameter(ParameterSetName = 'Upgrade')][switch] $VerifyPreviousFlatShortcuts,
     [switch] $VerifyViewerRunAlias
 )
 
 $ErrorActionPreference = 'Stop'
+if ($VerifyStandardDelivery) {
+    $VerifyInstalledSize = $true
+    $SelectDesktopShortcut = $true
+    $VerifyViewerRunAlias = $true
+}
 if ($VerifyInstalledSize) { $VerifyInstalledApps = $true }
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
@@ -47,14 +53,21 @@ function Get-Candidate([string] $directory, [string] $role) {
         throw "Invalid installer size or checksum for $role in $directory."
     }
     return @{ File = $file; Revision = $entry[0].sourceRevision; Version = $entry[0].sourceVersion; Icon = $entry[0].installedAppIcon;
-        OptionalDesktop = $entry[0].optionalDesktopShortcut -eq $true }
+        OptionalDesktop = $entry[0].optionalDesktopShortcut -eq $true; StandardLayout = $entry[0].standardLayout -eq $true;
+        RegisterInstalledApp = $entry[0].registerInstalledApp -eq $true; InstallDirectory = $entry[0].installDirectory;
+        ViewerRunAlias = $entry[0].viewerRunAlias }
 }
 
 function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string[]] $extra = @()) {
     $start = [Diagnostics.ProcessStartInfo]::new($file)
     $start.UseShellExecute = $false
     $start.RedirectStandardError = $true
-    foreach ($argument in @('--silent', '--directory', $target) + $extra) { $start.ArgumentList.Add($argument) }
+    $start.ArgumentList.Add('--silent')
+    if ($target) {
+        $start.ArgumentList.Add('--directory')
+        $start.ArgumentList.Add($target)
+    }
+    foreach ($argument in $extra) { $start.ArgumentList.Add($argument) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $process = [Diagnostics.Process]::Start($start)
     try {
@@ -119,13 +132,14 @@ function Confirm-ApplicationVersion([string] $file, [string] $version) {
 
 function Get-RoleShortcutPaths([string] $role, [switch] $Flat) {
     $title = if ($role -eq 'host') { 'Host' } else { 'Viewer' }
+    $name = if ($VerifyStandardDelivery) { "RelaxDesk $title.lnk" } else { "RelaxDesk $title (RelaxPack candidate).lnk" }
     foreach ($folder in 'Programs', 'DesktopDirectory') {
         $directory = [Environment]::GetFolderPath($folder)
         if (![IO.Path]::IsPathFullyQualified($directory) -or !(Test-Path -LiteralPath $directory -PathType Container)) {
             throw "Windows shortcut folder unavailable: $folder"
         }
         if ($folder -eq 'Programs' -and !$Flat) { $directory = Join-Path $directory 'RelaxDesk' }
-        Join-Path $directory "RelaxDesk $title (RelaxPack candidate).lnk"
+        Join-Path $directory $name
     }
 }
 
@@ -151,7 +165,7 @@ if ($VerifyShortcuts) {
     $shell = New-Object -ComObject WScript.Shell
 }
 $appPaths = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/App Paths'
-$candidateAlias = 'relaxpack-rdesk.exe'
+$candidateAlias = if ($VerifyStandardDelivery) { 'rdesk.exe' } else { 'relaxpack-rdesk.exe' }
 $candidateAliasKey = Join-Path $appPaths $candidateAlias
 $existingAliasKey = Join-Path $appPaths 'rdesk.exe'
 function Get-DefaultRegistryValue([string] $key) {
@@ -162,6 +176,9 @@ if ($VerifyViewerRunAlias) {
         (Get-Command $candidateAlias -ErrorAction SilentlyContinue)) {
         throw 'An existing command occupies the Viewer candidate alias.'
     }
+    if ($VerifyStandardDelivery -and $null -ne (Get-DefaultRegistryValue 'HKLM:/Software/Microsoft/Windows/CurrentVersion/App Paths/rdesk.exe')) {
+        throw 'An existing machine registration occupies the standard Viewer alias.'
+    }
     $originalViewerAlias = Get-DefaultRegistryValue $existingAliasKey
 }
 
@@ -170,20 +187,34 @@ $roleCases = foreach ($role in 'host', 'viewer') {
     $before = if (!$FreshOnly) { Get-Candidate $PreviousCandidates $role }
     if ($before -and $before.Revision -ceq $after.Revision) { throw 'Choose candidates built from different source commits.' }
     if ($SelectDesktopShortcut -and !$after.OptionalDesktop) { throw "No optional desktop shortcut for $role." }
-    [pscustomobject]@{ Role = $role; Before = $before; After = $after }
+    $target = Join-Path $output "$role-app"
+    if ($VerifyStandardDelivery) {
+        $title = if ($role -eq 'host') { 'Host' } else { 'Viewer' }
+        $relative = "Programs/RelaxDesk/$title"
+        if (!$after.StandardLayout -or !$after.RegisterInstalledApp -or
+            $after.InstallDirectory -cne "{localAppData}/$relative" -or
+            ($role -eq 'viewer' -and $after.ViewerRunAlias -cne $candidateAlias)) {
+            throw "Package does not describe the standard delivery for $role."
+        }
+        $local = [Environment]::GetFolderPath('LocalApplicationData')
+        if (![IO.Path]::IsPathFullyQualified($local)) { throw 'Local Application Data is unavailable.' }
+        $target = Join-Path $local $relative
+        if (Test-Path -LiteralPath $target) { throw "Existing installation at $target. Use a dedicated test account." }
+    }
+    [pscustomobject]@{ Role = $role; Before = $before; After = $after; Target = $target }
 }
 
 $results = foreach ($case in $roleCases) {
     $role = $case.Role
     $after = $case.After
     $before = $case.Before
-    $target = Join-Path $output "$role-app"
+    $target = $case.Target
     $sentinel = Join-Path $output "$role-user-data.txt"
     [IO.File]::WriteAllText($sentinel, 'Preserve through every operation.')
     $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
     $initial = $before ?? $after
     $selection = @(if ($SelectDesktopShortcut) { '--components'; 'desktop-shortcut' })
-    $install = Invoke-Setup $initial.File $target 0 $selection
+    $install = Invoke-Setup $initial.File $(if (!$VerifyStandardDelivery) { $target }) 0 $selection
     Assert-InstalledRevision $target $initial
     $product = if ($role -eq 'host') { 'RelaxDesk.Host' } else { 'RelaxDesk.Viewer' }
     $key = Join-Path $registrationRoot "RelaxPack.$product"
