@@ -12,6 +12,7 @@ KINDS = {"operation=first-frame": "frame", "first_frame_presented": "frame",
 EVENT = re.compile(r"(?:^|\s)(" + "|".join(KINDS) + r")(?=\s|$)")
 FIELD = re.compile(r"(?:^|\s)([a-z_]+)=([^\s]+)")
 PATHS = {"DirectTcp", "DirectQuic", "PeerTcp", "PeerQuic", "Relay"}
+DIRECT_PATHS = PATHS - {"Relay"}
 
 
 def parse(line, event):
@@ -64,6 +65,20 @@ def summarize_path_changes(histories):
     return [{"channel": channel, "from": source, "to": destination, "count": len(times),
              "observed_after_connect_ms": percentiles(times)}
             for (channel, source, destination), times in sorted(changes.items())]
+
+
+def summarize_attempt_paths(keys, frames, path_history):
+    channels = {"video": Counter(any_direct=0), "control": Counter(any_direct=0)}
+    for key in keys:
+        observed = [(video, control) for _, video, control in path_history.get(key, ())]
+        if key in frames:
+            observed.append(frames[key][3:5])
+        for index, counts in enumerate(channels.values()):
+            paths = {row[index] for row in observed}
+            counts.update(paths)
+            if paths & DIRECT_PATHS:
+                counts["any_direct"] += 1
+    return {"logged_starts": len(keys), **channels}
 
 
 def main():
@@ -125,6 +140,7 @@ def main():
                            "after_connect_ms": percentiles(row[1] for row in rows),
                            "attempt_ms": percentiles(row[2] for row in rows),
                            "attempts_with_path_samples": len(histories),
+                           "paths_observed_on_logged_starts": summarize_attempt_paths(group_starts, frames, path_history),
                            "observed_path_changes": summarize_path_changes(histories),
                            "first_frame_paths": [{"video": video, "control": control, "count": count}
                                                  for (video, control), count in sorted(paths.items())]})

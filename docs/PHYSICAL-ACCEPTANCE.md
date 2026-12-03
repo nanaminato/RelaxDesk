@@ -45,6 +45,8 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 
 `observed_path_changes` 按视频或控制汇总同一个连接内观察到的路径变化，并按会话协商完成后的时间给出 p50/p95。首条路径记录是观测起点，重连使用新关联 ID，无法关联的记录另计。切换耗时仍需与断网或恢复的操作时刻配对。
 
+`paths_observed_on_logged_starts` 以同组有起点记录的尝试为分母，按视频和控制统计曾观察到各路径的尝试数。`any_direct` 合计每条通道至少观察到一次直连的尝试，同一尝试切换到多种直连路径也只计一次。先用现场逐次记录核对起点、未出画记录和观测窗口，再用这些计数计算该场景的直连成功率。
+
 `dotnet <RelaxDesk.Tests.dll> --relay-wpf-denied-first-frame <Host.exe> <Viewer.exe>` 在本机合成 Host 上拒绝首次审批。测试要求 WPF 不呈现任何帧，并核对起点和 `awaiting-approval` 失败日志使用同一关联 ID。
 
 校验 Windows 角色 ZIP 时，可向 `scripts/verify-role-packages.ps1` 同时传入 `-TestsApplication` 和 `-VerifyFirstFrameDiagnostics`，在解包后的版本上运行上述用例。
