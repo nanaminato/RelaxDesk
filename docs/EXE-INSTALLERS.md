@@ -38,7 +38,9 @@ $engine = 'tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe'
 ./scripts/package-relaxpack-installers.ps1 -RoleDirectory $roles -Cli $cli -Engine $engine -OutputDirectory build/release-installers
 ```
 
-交付目录根下有两份固定名称的 EXE、`SHA256SUMS.txt` 和 `candidates.json`。`work` 下是构建中间文件。标准包启用已安装应用登记、开始菜单、可选桌面快捷方式、完成页打开应用和 Viewer 的 `rdesk.exe` 别名。应用发布文件和设备配置继续分开存放。当前入口生成未签名产物。
+交付目录根下有两份固定名称的 EXE、`SHA256SUMS.txt` 和 `candidates.json`。`work` 下是构建中间文件。标准包启用已安装应用登记、开始菜单、可选桌面快捷方式、完成页打开应用和 Viewer 的 `rdesk.exe` 别名。应用发布文件和设备配置继续分开存放。
+
+默认生成未签名产物。需要 Authenticode 时，将 `-SignTool` 和 `-CertificateThumbprint` 传给 `package-relaxpack-installers.ps1`，可另外提供 RFC 3161 时间戳服务 `-TimestampUrl`。脚本在签名完成后生成校验文件，清单以 `AUTHENTICODE_SIGNED` 标出签名包。分发前应按 Windows Authenticode 策略验证签名链。
 
 两个 Setup.exe 和安装对话框使用对应角色的图标。构建脚本从角色载荷标注的提交读取图标，避免混用当前工作区的品牌资源。
 

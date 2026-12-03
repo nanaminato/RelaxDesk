@@ -5,7 +5,10 @@ param(
     [Parameter(Mandatory)][string] $Cli,
     [Parameter(Mandatory)][string] $Engine,
     [Parameter(Mandatory)][string] $OutputDirectory,
-    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
+    [string] $SignTool,
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $CertificateThumbprint,
+    [string] $TimestampUrl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +29,9 @@ $parameters = @{
     ViewerRunAlias = 'rdesk.exe'
 }
 if ($SourceRevision) { $parameters.SourceRevision = $SourceRevision }
+if ($SignTool) { $parameters.SignTool = $SignTool }
+if ($CertificateThumbprint) { $parameters.CertificateThumbprint = $CertificateThumbprint }
+if ($TimestampUrl) { $parameters.TimestampUrl = $TimestampUrl }
 $packages = @(& $builder @parameters)
 if ($packages.Count -ne 2 -or @($packages | Where-Object engineArchitecture -CEQ x64).Count -ne 2) {
     throw 'Expected two standard Windows x64 installers.'

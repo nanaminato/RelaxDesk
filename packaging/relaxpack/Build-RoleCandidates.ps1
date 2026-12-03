@@ -12,7 +12,10 @@ param(
     [switch] $OfferLaunchAfterInstall,
     [switch] $RegisterViewerRunAlias,
     [ValidateSet('relaxpack-rdesk.exe', 'rdesk.exe')][string] $ViewerRunAlias = 'relaxpack-rdesk.exe',
-    [switch] $StandardLayout
+    [switch] $StandardLayout,
+    [string] $SignTool,
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $CertificateThumbprint,
+    [string] $TimestampUrl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +23,13 @@ if ($OptionalDesktopShortcut -and !$CreateShortcuts) { throw '-OptionalDesktopSh
 if ($PSBoundParameters.ContainsKey('ViewerRunAlias') -and !$RegisterViewerRunAlias) {
     throw '-ViewerRunAlias requires -RegisterViewerRunAlias.'
 }
+$signingArguments = @()
+if ($SignTool -or $CertificateThumbprint -or $TimestampUrl) {
+    if (!$SignTool -or !$CertificateThumbprint) { throw 'Signing requires both -SignTool and -CertificateThumbprint.' }
+    $signingArguments = @('--sign-tool', (Resolve-Path -LiteralPath $SignTool).Path, '--certificate', $CertificateThumbprint)
+    if ($TimestampUrl) { $signingArguments += @('--timestamp', $TimestampUrl) }
+}
+$signed = $signingArguments.Count -ne 0
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if (!$SourceRevision) {
     $SourceRevision = (& git -C $repository rev-parse HEAD).Trim()
@@ -182,7 +192,7 @@ $results = foreach ($inputRole in $verified) {
     $project | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $projectPath -Encoding utf8
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $packageDirectory = Join-Path $output "$role-package"
-    $report = & dotnet $Cli compile $projectPath $Engine $packageDirectory
+    $report = & dotnet $Cli compile $projectPath $Engine $packageDirectory @signingArguments
     $clock.Stop()
     if ($LASTEXITCODE) { throw "RelaxPack compilation failed: $role" }
     $compiled = $report | ConvertFrom-Json
@@ -194,7 +204,7 @@ $results = foreach ($inputRole in $verified) {
     }
     $inspection = & dotnet $Cli inspect --package $exe | ConvertFrom-Json
     if ($LASTEXITCODE -or $inspection.sha256 -cne $detail[0].sha256 -or $inspection.bytes -ne $detail[0].bytes -or
-        $inspection.hasCertificateTable -or $inspection.engineArchitecture -notin @('x64', 'arm64') -or
+        $inspection.hasCertificateTable -ne $signed -or $inspection.engineArchitecture -notin @('x64', 'arm64') -or
         $inspection.manifest.product.id -cne $project.product.id -or
         $inspection.manifest.product.version -cne $project.product.version) {
         throw "Compiled installer did not match the candidate identity or build report: $role"
@@ -218,7 +228,7 @@ $results = foreach ($inputRole in $verified) {
         registerInstalledApp = $manifest.registerInstalledApp -eq $true
         createShortcuts = $manifest.shortcuts.Count -gt 0
         viewerRunAlias = if ($RegisterViewerRunAlias -and $role -eq 'Viewer') { $ViewerRunAlias } else { $null }
-        signature = 'UNSIGNED_EXPERIMENTAL'
+        signature = if ($signed) { 'AUTHENTICODE_SIGNED' } else { 'UNSIGNED_EXPERIMENTAL' }
     }
 }
 $results | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'candidates.json') -Encoding utf8
