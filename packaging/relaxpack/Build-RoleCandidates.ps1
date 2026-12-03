@@ -163,6 +163,14 @@ $results = foreach ($inputRole in $verified) {
         $detail[0].sha256 -cnotmatch '^[0-9a-f]{64}$' -or $detail[0].bytes -ne (Get-Item -LiteralPath $exe).Length) {
         throw "Invalid RelaxPack artifact report: $role"
     }
+    $inspection = & dotnet $Cli inspect --package $exe | ConvertFrom-Json
+    if ($LASTEXITCODE -or $inspection.sha256 -cne $detail[0].sha256 -or $inspection.bytes -ne $detail[0].bytes -or
+        $inspection.hasCertificateTable -or $inspection.engineArchitecture -notin @('x64', 'arm64') -or
+        $inspection.manifest.product.id -cne $project.product.id -or
+        $inspection.manifest.product.version -cne $project.product.version) {
+        throw "Compiled installer did not match the candidate identity or build report: $role"
+    }
+    $manifest = $inspection.manifest
     [pscustomobject]@{
         role = $role.ToLowerInvariant()
         setup = [IO.Path]::GetRelativePath($output, $exe)
@@ -171,11 +179,13 @@ $results = foreach ($inputRole in $verified) {
         compileMilliseconds = [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
         sourceArchiveSha256 = $inputRole.ArchiveSha256
         sourceRevision = $metadata.revision
-        installedAppIcon = $project.installedAppIcon
+        engineArchitecture = $inspection.engineArchitecture
+        installedAppIcon = $manifest.installedAppIcon
+        launchAfterInstall = $manifest.launchAfterInstall
         optionalDesktopShortcut = $OptionalDesktopShortcut.IsPresent
         sourceVersion = $metadata.version
-        registerInstalledApp = $RegisterInstalledApp.IsPresent
-        createShortcuts = $CreateShortcuts.IsPresent
+        registerInstalledApp = $manifest.registerInstalledApp -eq $true
+        createShortcuts = $manifest.shortcuts.Count -gt 0
         viewerRunAlias = if ($RegisterViewerRunAlias -and $role -eq 'Viewer') { $ViewerRunAlias } else { $null }
         signature = 'UNSIGNED_EXPERIMENTAL'
     }
