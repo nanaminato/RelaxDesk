@@ -177,6 +177,8 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 启用 `-RegisterInstalledApp` 后，候选包将各角色入口程序登记为已安装应用图标。本机静默安装和卸载验证了两个角色的 `DisplayIcon` 值、目标文件和登记清理。Windows 设置中的图标视觉显示未手动核验。
 
+升级验收可使用 `-VerifyInstalledSize`，同时核对 Windows 登记和缓存卸载。Windows Home 上从无体积登记的 `91cd625` 候选升级到用新引擎打包的 `33f4598` 载荷后，Host 和 Viewer 分别写入 288,337 KiB 和 111,494 KiB，均与安装收据的载荷大小匹配。缓存卸载后两条体积登记均已清除。
+
 框架依赖候选包从 Host、HostShell 和 Viewer 的发布产物读取运行时要求。源提交 `91cd625` 的实包均检测到 x64 的 `Microsoft.NETCore.App` 和 `Microsoft.WindowsDesktop.App`，最低版本为 `11.0.0`。本机已安装所需运行时，两个角色均通过静默安装、程序版本检查、快捷方式和已安装应用登记检查及静默卸载。本次未在缺少运行时的 Windows Home 环境运行这两个实包。
 
 用 `-RegisterViewerRunAlias` 构建的 Viewer 候选包通过 HKCU App Paths 登记 `relaxpack-rdesk.exe`。用 `-VerifyViewerRunAlias` 验收时，脚本核对别名目标，用 Windows Shell 按名称运行一次 `--version`，并检查卸载清除了候选别名且保留原有 `rdesk.exe` 登记。三项验收已用同一对真实角色候选包同时通过。

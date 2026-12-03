@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string] $NextCandidates,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [switch] $VerifyInstalledApps,
+    [switch] $VerifyInstalledSize,
     [switch] $VerifyShortcuts,
     [Parameter(ParameterSetName = 'Fresh')][switch] $SelectDesktopShortcut,
     [Parameter(ParameterSetName = 'Upgrade')][switch] $VerifyPreviousFlatShortcuts,
@@ -13,6 +14,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($VerifyInstalledSize) { $VerifyInstalledApps = $true }
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
 $buildRoot = Join-Path $repository 'build'
@@ -161,6 +163,13 @@ $results = foreach ($role in 'host', 'viewer') {
     $selection = @(if ($SelectDesktopShortcut) { '--components'; 'desktop-shortcut' })
     $install = Invoke-Setup $initial.File $target 0 $selection
     Assert-InstalledRevision $target $initial
+    $product = if ($role -eq 'host') { 'RelaxDesk.Host' } else { 'RelaxDesk.Viewer' }
+    $key = Join-Path $registrationRoot "RelaxPack.$product"
+    $previousInstalledSize = if ($before -and $VerifyInstalledSize -and (Test-Path -LiteralPath $key)) {
+        $previousRegistration = Get-Item -LiteralPath $key
+        try { $previousRegistration.GetValue('EstimatedSize') }
+        finally { $previousRegistration.Dispose() }
+    }
     $flatLink = if ($VerifyShortcuts) { @(Get-RoleShortcutPaths $role -Flat)[0] }
     if ($VerifyPreviousFlatShortcuts -and !(Test-Path -LiteralPath $flatLink -PathType Leaf)) {
         throw "Previous installer did not create its flat Start menu link: $flatLink"
@@ -222,10 +231,18 @@ $results = foreach ($role in 'host', 'viewer') {
         } catch { $runAliasError = $_ }
     }
     $registrationVerified = $false
+    $installedSize = $null
     if ($VerifyInstalledApps) {
-        $product = if ($role -eq 'host') { 'RelaxDesk.Host' } else { 'RelaxDesk.Viewer' }
-        $key = Join-Path $registrationRoot "RelaxPack.$product"
         $registration = Get-ItemProperty -LiteralPath $key
+        if ($VerifyInstalledSize) {
+            $receipt = Get-Content -LiteralPath (Join-Path $target '.relaxpack.json') -Raw | ConvertFrom-Json
+            $expectedSize = [Math]::Min([uint32]::MaxValue, [Math]::Ceiling(($receipt.files.bytes | Measure-Object -Sum).Sum / 1KB))
+            if ($null -eq $registration.EstimatedSize -or (Get-Item -LiteralPath $key).GetValueKind('EstimatedSize') -ne 'DWord') {
+                throw "Missing Installed Apps DWORD size for $product."
+            }
+            $installedSize = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$registration.EstimatedSize), 0)
+            if ($installedSize -ne $expectedSize) { throw "Unexpected Installed Apps size for $product." }
+        }
         if ($after.Icon) {
             $icon = [IO.Path]::GetFullPath((Join-Path $target $after.Icon))
             if ($registration.DisplayIcon -cne ('"{0}",0' -f $icon) -or !(Test-Path -LiteralPath $icon -PathType Leaf)) {
@@ -281,6 +298,8 @@ $results = foreach ($role in 'host', 'viewer') {
         uninstallMs = $uninstall.elapsedMs
         applicationVersions = $applicationVersions
         installedAppsRegistrationVerified = $registrationVerified
+        previousInstalledSizeKiB = $previousInstalledSize
+        installedSizeKiB = $installedSize
         shortcutCountVerified = $verifiedLinks.Count
         viewerRunAliasVerified = $runAliasVerified
         memory = [ordered]@{
