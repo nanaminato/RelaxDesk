@@ -186,7 +186,7 @@ $results = foreach ($inputRole in $verified) {
             if (!$items) { throw "No supported .NET prerequisites found for framework-dependent $role/$runtimeEntry." }
             $items
         }
-        $project.runtimeRequirements = @($requirements | Sort-Object framework, minimumVersion, architecture -Unique)
+        $project.runtimeRequirements = @($requirements | Sort-Object framework, minimumVersion, architecture, exactVersion, rollForward -Unique)
     }
     $projectPath = Join-Path $output "$role.json"
     $project | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $projectPath -Encoding utf8

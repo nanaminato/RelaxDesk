@@ -35,12 +35,9 @@ public static class DotNetRuntime
         string shared = Path.Combine(root, "shared", requirement.Framework);
         if (!File.Exists(Path.Combine(root, "dotnet.exe")) || !Directory.Exists(shared))
             return false;
-        var required = Version.Parse(requirement.MinimumVersion);
         foreach (string directory in Directory.EnumerateDirectories(shared))
             if (Version.TryParse(Path.GetFileName(directory), out var version)
-                && version.Major == required.Major && version.Minor == required.Minor
-                && (requirement.ExactVersion ? version.Build == required.Build : version.Build >= required.Build)
-                && version.Revision == -1
+                && requirement.Accepts(version)
                 && File.Exists(Path.Combine(directory, requirement.Framework + ".deps.json")))
                 return true;
         return false;

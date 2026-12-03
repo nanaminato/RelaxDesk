@@ -232,8 +232,29 @@ public sealed record LicenseText(string Language, string Text)
 }
 
 public sealed record RuntimeRequirement(string Framework, string MinimumVersion, string Architecture,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExactVersion = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExactVersion = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RollForward = null)
 {
+    private static readonly string[] Policies = ["Disable", "LatestPatch", "Minor", "LatestMinor", "Major", "LatestMajor"];
+
+    public static string? CanonicalPolicy(string? policy) =>
+        Policies.FirstOrDefault(value => value.Equals(policy, StringComparison.OrdinalIgnoreCase));
+
+    public bool Accepts(Version installed)
+    {
+        if (installed.Build < 0 || installed.Revision != -1)
+            return false;
+        var minimum = Version.Parse(MinimumVersion);
+        if (ExactVersion)
+            return installed == minimum;
+        return installed >= minimum && (RollForward switch
+        {
+            "Major" or "LatestMajor" => true,
+            "Minor" or "LatestMinor" => installed.Major == minimum.Major,
+            _ => installed.Major == minimum.Major && installed.Minor == minimum.Minor
+        });
+    }
+
     public static void Validate(RuntimeRequirement[]? requirements)
     {
         var seen = new HashSet<RuntimeRequirement>();
@@ -243,6 +264,10 @@ public sealed record RuntimeRequirement(string Framework, string MinimumVersion,
                 || requirement.Architecture is not ("x64" or "x86" or "arm64")
                 || !Paths.IsVersion(requirement.MinimumVersion) || requirement.MinimumVersion.Count(c => c == '.') != 2)
                 throw new InvalidDataException($"$.runtimeRequirements[{seen.Count}] needs a supported framework, major.minor.patch version and architecture.");
+            if (requirement.RollForward is not (null or "Minor" or "LatestMinor" or "Major" or "LatestMajor")
+                || (requirement.ExactVersion && requirement.RollForward is not null))
+                throw ProjectValidation.Error($"$.runtimeRequirements[{seen.Count}].rollForward",
+                    "Choose Minor, LatestMinor, Major, or LatestMajor, or omit rollForward. Do not combine it with exactVersion.");
             if (!seen.Add(requirement))
                 throw new InvalidDataException($"Duplicate runtime requirement: {requirement.Framework} {requirement.MinimumVersion} ({requirement.Architecture}).");
         }

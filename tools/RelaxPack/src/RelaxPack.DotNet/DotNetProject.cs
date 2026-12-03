@@ -98,7 +98,7 @@ public static class DotNetProject
             || !document.RootElement.TryGetProperty("runtimeOptions", out var options)
             || options.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException($"Missing runtimeOptions object in {configPath}.");
-        if (options.TryGetProperty("includedFrameworks", out _) || !TryReadRollForward(options, null, out string? globalPolicy))
+        if (options.TryGetProperty("includedFrameworks", out _) || !TryReadRollForward(options, "Minor", out string? globalPolicy))
             return null;
 
         using var appHostFile = File.OpenRead(executable);
@@ -148,7 +148,7 @@ public static class DotNetProject
                 || version.GetString()!.Contains('-'))
                 return null;
             requirements.Add(new RuntimeRequirement(name.GetString()!, version.GetString()!, architecture,
-                ExactVersion: string.Equals(policy, "Disable", StringComparison.OrdinalIgnoreCase)));
+                ExactVersion: policy == "Disable", RollForward: policy is "Disable" or "LatestPatch" ? null : policy));
         }
         return requirements.Count == 0 ? null : requirements.Distinct().ToArray();
     }
@@ -162,9 +162,8 @@ public static class DotNetProject
             return true;
         if (configured.ValueKind != JsonValueKind.String)
             return false;
-        policy = configured.GetString();
-        return string.Equals(policy, "Disable", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(policy, "LatestPatch", StringComparison.OrdinalIgnoreCase);
+        policy = RuntimeRequirement.CanonicalPolicy(configured.GetString());
+        return policy is not null;
     }
 
     private static string Display(string value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;

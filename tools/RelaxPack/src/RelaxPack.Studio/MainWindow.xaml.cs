@@ -182,7 +182,8 @@ public partial class MainWindow : Window
         LaunchAfterInstall.Text = project.LaunchAfterInstall ?? "";
         PayloadCompression.SelectedValue = project.Compression ?? "optimal";
         Runtimes.Text = string.Join('\n', (project.RuntimeRequirements ?? []).Select(requirement =>
-            $"{requirement.Framework}, {requirement.MinimumVersion}, {requirement.Architecture}{(requirement.ExactVersion ? ", exact" : "")}"));
+            $"{requirement.Framework}, {requirement.MinimumVersion}, {requirement.Architecture}"
+            + (requirement.ExactVersion ? ", exact" : requirement.RollForward is { } policy ? $", {policy}" : "")));
         sources.Clear();
         foreach (var source in project.Sources)
             sources.Add(new SourceRow
@@ -271,6 +272,7 @@ public partial class MainWindow : Window
         {
             [var framework, var version, var architecture] => new RuntimeRequirement(framework, version, architecture),
             [var framework, var version, var architecture, "exact"] => new RuntimeRequirement(framework, version, architecture, ExactVersion: true),
+            [var framework, var version, var architecture, var policy] => new RuntimeRequirement(framework, version, architecture, RollForward: policy),
             _ => throw new InvalidDataException(Text("StudioRuntimeInvalid"))
         }).ToArray();
     }

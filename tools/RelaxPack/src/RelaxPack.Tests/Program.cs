@@ -287,19 +287,33 @@ File.WriteAllText(runtimeConfig, """
     {"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
     """);
 Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is
-    [{ Framework: "Microsoft.NETCore.App", MinimumVersion: "11.0.0" }], "Framework requirement was not inferred");
+    [{ Framework: "Microsoft.NETCore.App", MinimumVersion: "11.0.0", RollForward: "Minor" }], "Default framework requirement was not inferred");
 File.WriteAllText(runtimeConfig, """
     {"runtimeOptions":{"rollForward":"Disable","frameworks":[
       {"name":"Microsoft.NETCore.App","version":"11.0.0"},
       {"name":"Microsoft.WindowsDesktop.App","version":"11.0.0","rollForward":"LatestPatch"}]}}
     """);
 Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is
-    [{ ExactVersion: true }, { ExactVersion: false }], "Explicit framework policies were not inherited or overridden correctly");
+    [{ ExactVersion: true, RollForward: null }, { ExactVersion: false, RollForward: null }],
+    "Explicit framework policies were not inherited or overridden correctly");
 File.WriteAllText(runtimeConfig, """
     {"runtimeOptions":{"rollForward":"LatestMajor","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
     """);
+Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is [{ RollForward: "LatestMajor" }],
+    "Explicit major roll-forward policy was not inferred");
+File.WriteAllText(runtimeConfig, """
+    {"runtimeOptions":{"rollForward":"Unrecognized","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
+    """);
 Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is null,
     "Import inferred a requirement despite a custom roll-forward policy");
+var patchRequirement = new RuntimeRequirement("Microsoft.NETCore.App", "11.2.5", "x64");
+var minorRequirement = patchRequirement with { RollForward = "Minor" };
+var majorRequirement = patchRequirement with { RollForward = "LatestMajor" };
+Require(patchRequirement.Accepts(new Version(11, 2, 6)) && !patchRequirement.Accepts(new Version(11, 3, 0))
+    && minorRequirement.Accepts(new Version(11, 3, 0)) && !minorRequirement.Accepts(new Version(12, 0, 0))
+    && majorRequirement.Accepts(new Version(12, 0, 0)) && !majorRequirement.Accepts(new Version(11, 2, 4)),
+    "Runtime acceptance did not respect the minimum version and allowed branch");
+Expect<InvalidDataException>(() => RuntimeRequirement.Validate([minorRequirement with { ExactVersion = true }]));
 var unavailable = new RuntimeRequirement("Microsoft.NETCore.App", "999.0.0", "x64", ExactVersion: true);
 var unavailableDesktop = new RuntimeRequirement("Microsoft.WindowsDesktop.App", "999.0.0", "x64");
 var requiringRuntime = PackageCompiler.Compile(project with

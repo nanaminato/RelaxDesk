@@ -59,7 +59,7 @@ internal static class StudioStrings
         ["StudioLog"] = ["Build log", "构建日志", "建置記錄", "ビルドログ"],
         ["StudioRecentEmpty"] = ["No recent projects", "没有最近项目", "沒有最近的專案", "最近のプロジェクトはありません"],
         ["StudioRuntime"] = ["Runtime requirements (framework, minimum version, architecture)", "运行时要求（框架、最低版本、架构）", "執行階段需求（框架、最低版本、架構）", "ランタイム要件（フレームワーク、最低バージョン、アーキテクチャ）"],
-        ["StudioRuntimeHint"] = ["One requirement per line. Append , exact to require the exact version.", "每行一项要求。要求精确版本时，在行尾添加 , exact。", "每行一項需求。要求精確版本時，在行尾加上 , exact。", "1 行に 1 件。厳密に一致させるには末尾に , exact を付けます。"],
+        ["StudioRuntimeHint"] = ["One requirement per line. Optional policy: exact, Minor, LatestMinor, Major, or LatestMajor.", "每行一项要求，可选策略为 exact、Minor、LatestMinor、Major 或 LatestMajor。", "每行一項需求，可選策略為 exact、Minor、LatestMinor、Major 或 LatestMajor。", "1 行に 1 件。任意のポリシーは exact、Minor、LatestMinor、Major、LatestMajor です。"],
         ["StudioInstallDirHint"] = ["Example: {localAppData}/Programs/{productId}", "示例：{localAppData}/Programs/{productId}", "範例：{localAppData}/Programs/{productId}", "例：{localAppData}/Programs/{productId}"],
         ["StudioAddSource"] = ["Add relative source…", "添加相对路径源…", "新增相對路徑來源…", "相対パスのソースを追加…"],
         ["StudioRemove"] = ["Remove selected", "移除选中项", "移除選取項目", "選択項目を削除"],

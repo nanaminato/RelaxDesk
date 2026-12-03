@@ -341,7 +341,8 @@ try
         if (operation != "uninstall")
         {
             var missing = DotNetRuntime.FindMissing(manifest.RuntimeRequirements)
-                .Select(runtime => $"{runtime.Framework} {runtime.MinimumVersion} ({runtime.Architecture}){(runtime.ExactVersion ? $" [{catalog["runtimeExact"]}]" : "")}")
+                .Select(runtime => $"{runtime.Framework} {runtime.MinimumVersion} ({runtime.Architecture})"
+                    + (runtime.ExactVersion ? $" [{catalog["runtimeExact"]}]" : runtime.RollForward is { } policy ? $" [{policy}]" : ""))
                 .ToArray();
             if (missing.Length != 0)
                 throw new InvalidDataException($"{catalog["runtimeRequired"]}\n{string.Join('\n', missing)}\nhttps://dotnet.microsoft.com/download/dotnet");
