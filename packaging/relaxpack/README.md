@@ -36,6 +36,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 ### 图形安装与完成页验收
 
+角色对照 CI 通过后，以 `relaxpack-role-installers-framework-dependent` 和 `relaxpack-role-installers-self-contained` 上传未签名 Host、Viewer 候选包及校验清单。每个候选包包含完成页启动选项，可用于测试该入口。CI 候选包使用固定的桌面快捷方式，且默认不登记到「已安装的应用」。要同时验收可选桌面组件和应用登记，请使用下述组合候选配置。
+
 在非提权的 Windows Home 测试账号中，使用带 `-OfferLaunchAfterInstall -CreateShortcuts -OptionalDesktopShortcut -RegisterInstalledApp` 的候选包。下面的命令从候选清单定位 Viewer 并复核哈希，然后打开实际安装界面。使用本机独立测试目录，并先确认该目录不存在。
 
 ```powershell

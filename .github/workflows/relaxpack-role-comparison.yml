@@ -55,7 +55,7 @@ jobs:
           dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
           if ($LASTEXITCODE) { throw 'RelaxPack build failed' }
           ./tools/RelaxPack/publish-engine.ps1
-          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall
           ./packaging/relaxpack/Compare-RoleInstallers.ps1 build/comparison-relaxpack/candidates.json build/comparison-inno/installers.json |
             Set-Content -LiteralPath build/comparison.json -Encoding utf8
       - name: Exercise RelaxPack application install and uninstall
@@ -70,6 +70,17 @@ jobs:
           ./scripts/test-exe-installers.ps1 -InstallerDirectory build/comparison-inno -OutputDirectory build/comparison-inno-test -RunUserIntegration -SkipMachineServicePreview -AllowHostedRunAliasLookupFailure -RelaxPackCandidates build/comparison-relaxpack -VerifyViewerPreferencesMigration
           $result = Get-Content -LiteralPath build/comparison-inno-test/result.json -Raw | ConvertFrom-Json
           if ($result.viewer_preferences_migration -cne 'VERIFIED') { throw 'Viewer preference migration was not verified.' }
+      - name: Upload verified RelaxPack candidate installers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-role-installers-${{ matrix.deployment }}
+          path: |
+            build/comparison-relaxpack/candidates.json
+            build/comparison-relaxpack/Host-package
+            build/comparison-relaxpack/Viewer-package
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
       - name: Upload comparison evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
