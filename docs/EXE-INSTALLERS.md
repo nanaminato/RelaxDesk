@@ -2,7 +2,7 @@
 
 Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。日常包需要目标机安装 .NET 11 Desktop Runtime（x64）。正式发布用自包含包，目标机无需另装 .NET。两个包都随附 FFmpeg，应用从自身目录自动识别。源码构建要求见[项目 README](../README.md)。
 
-安装向导和错误提示内建英语、简体中文、日语、法语和西班牙语；系统语言匹配时自动选择，否则显示语言选择页。桌面与开始菜单快捷方式使用全球通用的英文名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`，不随安装语言改变，避免同一应用因切换语言产生多个入口。
+RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌面与开始菜单快捷方式使用固定名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`。
 
 ## 安装
 
@@ -18,11 +18,29 @@ Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe`
 
 关闭对应程序后安装新版本或重新安装。文件被占用、被修改或收据不匹配时先检查提示，不要强制覆盖未知文件。配置、设备信任、日志等数据与程序目录分开，卸载应用不意味着清空全部个人数据。
 
+从 Inno 版本切换至 RelaxPack 时，先按角色卸载原安装，再运行新安装包。安装程序复用默认目录。回退时先卸载 RelaxPack，再按角色安装 Inno 版本。两种部署模式已在 Windows Home 的干净标准账户中完成静默切换、Viewer 数据保留和回退验收。[迁移验收](../packaging/relaxpack/README.md)
+
 从旧的中文快捷方式版本升级时，安装器会在确认旧快捷方式指向本次安装目录后将其移除，避免旧版本文件清理后留下失效入口；不指向本安装目录的快捷方式不会被改动。
 
 在 Windows“应用和功能”中按角色卸载。不再使用系统服务时，先在 Host 中明确卸载服务，再卸载 Host 应用；卸载普通应用不会代替机器级服务维护。
 
-## 从源码构建 EXE 安装包
+## 从源码构建标准 RelaxPack 安装包
+
+在 Windows x64 上从仓库根目录执行以下命令。发布时先用 `-SelfContained` 生成两个角色 ZIP，再交给独立的 RelaxPack CLI 和安装引擎。
+
+```powershell
+$roles = 'build/release-roles'
+./scripts/package-roles.ps1 -OutputDirectory $roles -SelfContained
+dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
+./tools/RelaxPack/publish-engine.ps1
+$cli = 'tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+$engine = 'tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe'
+./scripts/package-relaxpack-installers.ps1 -RoleDirectory $roles -Cli $cli -Engine $engine -OutputDirectory build/release-installers
+```
+
+交付目录根下有两份固定名称的 EXE、`SHA256SUMS.txt` 和 `candidates.json`。`work` 下是构建中间文件。标准包启用已安装应用登记、开始菜单、可选桌面快捷方式、完成页打开应用和 Viewer 的 `rdesk.exe` 别名。应用发布文件和设备配置继续分开存放。当前入口生成未签名产物。
+
+## 使用 Inno Setup 构建回退包
 
 在 Windows x64 构建机的 PowerShell 中，从仓库根目录执行。准备 README 所列的 .NET SDK 和 C++20 工具链。两个打包脚本都要求当前提交已提交且工作区干净（`git status --short` 无输出）。便携包和安装器必须基于同一个提交。
 
@@ -58,16 +76,6 @@ $installers = "build/installers-$rev-$stamp"
 ```powershell
 .\scripts\test-exe-installers.ps1 -InstallerDirectory $installers -OutputDirectory "build/installer-test-$rev-$stamp" -RunUserIntegration -SkipMachineServicePreview
 ```
-
-## C# 专用安装器预研
-
-状态为待排期。现阶段发布继续使用上面的 Inno Setup 流程。
-
-第一轮拟新增一个 C# 安装器项目，复用 `package-roles.ps1` 生成的 Host 和 Viewer ZIP，分别嵌入对应的 ZIP、SHA-256、角色、版本和 Git 提交号，发布为两个自包含的 Windows x64 EXE。安装器先校验内嵌 ZIP，再解压到当前用户安装目录下的临时目录，检查路径越界、重复条目和包内文件哈希。校验完成后放入版本目录，创建桌面和开始菜单快捷方式。检测到已有 Inno 安装时，提示用户并退出。
-
-第一轮验收是在干净的 Windows 测试账号中，用同一提交的 ZIP 生成两个 EXE，分别完成首次安装并通过快捷方式启动 Host 和 Viewer。记录构建命令、产物 SHA-256 和实测结果。
-
-正式接替前再实现并验证同角色并发安装保护、文件占用处理、升级中断恢复、卸载和旧 Inno 版本迁移。卸载按安装收据清理并保留配置、设备信任和日志。还需补齐“已安装的应用”条目、Viewer 的 Win+R `rdesk` 命令及多语言支持，并在 Windows 10/11 Home 验证安装、升级和卸载。系统服务仍由 Host 管理。
 
 ## 发行限制
 
