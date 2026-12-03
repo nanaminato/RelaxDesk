@@ -147,6 +147,8 @@ In graphical mode, setup advances the progress bar as it verifies files in stagi
 
 Confirmation dialogs initially focus **Cancel**. On Windows Home x64, the plain-files installer was opened in graphical mode with a fresh destination. Pressing Enter at the confirmation returned exit code 5 and left the destination absent.
 
+The user-scoped WPF example completed a Simplified Chinese graphical installation on Windows Home x64. **Open application** on the completion page opened the WPF window from the isolated installation directory. The installed executable matched the receipt hash, Setup returned 0, and silent uninstall removed the target directory. This run did not request elevation or register an Installed Apps entry.
+
 To require acceptance of a license, add translations in Studio's Licenses tab or use a `licenses` array with `language` and `text` entries in the project JSON. Include an `en-US` fallback. Setup uses the selected language or the fallback and displays the text before installing or repairing. For a deployment whose terms have already been accepted, supply `--silent --accept-license`. Uninstall never requires license acceptance.
 
 ## Project format
