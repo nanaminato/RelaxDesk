@@ -26,6 +26,12 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 ## 尚未达成发布门槛
 
+在专用 Windows Home 测试账号中，用同一组角色 ZIP 构建 Inno 和 RelaxPack 产物，再从仓库根目录运行以下命令。测试用虚构连接历史触发 Viewer 导入，核对切换前后的偏好与设备库哈希。遇到既有安装、快捷方式、运行别名或 Viewer 夹具文件时，脚本会在安装前停止。测试会留下供核对的 Viewer 数据。
+
+```powershell
+./scripts/test-exe-installers.ps1 -InstallerDirectory build/comparison-inno -OutputDirectory build/home-inno-migration -RunUserIntegration -SkipMachineServicePreview -RelaxPackCandidates build/comparison-relaxpack -VerifyViewerPreferencesMigration
+```
+
 已完成同载荷的单次构建比较。发布前仍需在 Windows 10/11 Home 专用账号上比较启动与安装时的内存，以及首次安装、升级、静默卸载、快捷方式、rdesk、应用运行、已安装应用登记和与既有 Inno 版本的迁移。当前候选使用隔离目录。
 
 迁移验收前从目标 Windows 账户运行 `./packaging/relaxpack/Get-RoleMigrationState.ps1`。此命令只读取当前用户的 Inno 安装登记和收据根路径，以及 RelaxPack 的已安装应用登记。输出 JSON 按角色标明检测到的登记，便于记录迁移前后的状态。静默候选包可能未启用已安装应用登记，因此 `NO_REGISTRATION` 只表示没有找到登记，仍须检查目标目录和收据。脚本不会执行已登记的卸载命令。

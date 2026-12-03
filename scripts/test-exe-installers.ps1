@@ -1,6 +1,7 @@
-﻿param([Parameter(Mandatory)][string]$InstallerDirectory,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$RunUserIntegration,[switch]$SkipMachineServicePreview,[switch]$AllowHostedRunAliasLookupFailure,[string]$RelaxPackCandidates)
+﻿param([Parameter(Mandatory)][string]$InstallerDirectory,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$RunUserIntegration,[switch]$SkipMachineServicePreview,[switch]$AllowHostedRunAliasLookupFailure,[string]$RelaxPackCandidates,[switch]$VerifyViewerPreferencesMigration)
 $ErrorActionPreference='Stop'
 if(!$RunUserIntegration){throw 'Explicit -RunUserIntegration required: temporary current-user Apps entries, shortcuts and the Viewer Run alias will be exercised'}
+if ($VerifyViewerPreferencesMigration -and !$RelaxPackCandidates) { throw '-VerifyViewerPreferencesMigration requires -RelaxPackCandidates' }
 $repository=Split-Path $PSScriptRoot -Parent;$output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh workspace/build fixture'}
 [void][IO.Directory]::CreateDirectory($output)
@@ -135,12 +136,16 @@ try {
         $roles+= [pscustomobject]@{name=$role;installer=$item.file;root=(Join-Path $output ($role+' 中文 & (Apps)'));key=$key;registration=$registration;desktop=$desktop;menu=$menu;release=$item.release;entry=$entry}
     }
     $hostRole=$roles | Where-Object name -EQ Host;$viewerRole=$roles | Where-Object name -EQ Viewer
-    if ($candidateFiles.Count -and $env:GITHUB_ACTIONS -eq 'true') {
+    if ($VerifyViewerPreferencesMigration) {
         $preferencesDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RelaxDesk/preferences'
         $preferencesPath = Join-Path $preferencesDirectory 'viewer.json'
         $historyPath = Join-Path $preferencesDirectory 'connections.json'
         $devicesPath = Join-Path $preferencesDirectory 'devices.json'
-        if (Test-Path -LiteralPath $devicesPath) { throw 'Viewer device library already exists on the test runner' }
+        foreach ($fixturePath in @($preferencesPath, $historyPath, $devicesPath)) {
+            if (Test-Path -LiteralPath $fixturePath) {
+                throw "Viewer data already exists; use a dedicated Windows test account: $fixturePath"
+            }
+        }
         $null = [IO.Directory]::CreateDirectory($preferencesDirectory)
         $fixture = [Text.Encoding]::UTF8.GetBytes('{"Format":1,"FullScreen":false,"FramesPerSecond":60}')
         $stream = [IO.File]::Open($preferencesPath, [IO.FileMode]::CreateNew)
