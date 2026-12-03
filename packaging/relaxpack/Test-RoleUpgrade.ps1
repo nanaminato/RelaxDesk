@@ -34,8 +34,17 @@ function Get-Candidate([string] $directory, [string] $role) {
     if ($entry.Count -ne 1) { throw "Expected one $role candidate in $directory." }
     $file = [IO.Path]::GetFullPath($entry[0].setup, $directory)
     if (!$file.StartsWith($directory + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
-        [IO.Path]::GetExtension($file) -ine '.exe' -or (Get-FileHash -LiteralPath $file).Hash -ine $entry[0].sha256) {
-        throw "Invalid installer path or checksum for $role in $directory."
+        [IO.Path]::GetExtension($file) -ine '.exe' -or !(Test-Path -LiteralPath $file -PathType Leaf)) {
+        throw "Invalid installer path for $role in $directory."
+    }
+    for ($path = $file; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+        if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Candidate installer path contains a reparse point: $path"
+        }
+    }
+    if ((Get-Item -LiteralPath $file).Length -ne $entry[0].bytes -or
+        (Get-FileHash -LiteralPath $file).Hash -ine $entry[0].sha256) {
+        throw "Invalid installer size or checksum for $role in $directory."
     }
     return @{ File = $file; Revision = $entry[0].sourceRevision; Version = $entry[0].sourceVersion; Icon = $entry[0].installedAppIcon;
         OptionalDesktop = $entry[0].optionalDesktopShortcut -eq $true }
