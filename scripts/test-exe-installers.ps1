@@ -33,6 +33,7 @@ $viewerPreferences = $null
 $viewerDevices = $null
 $viewerMigrationStatus = if ($VerifyViewerPreferencesMigration) { 'INCOMPLETE' } else { 'NOT_REQUESTED' }
 $viewerAliasMigrationStatus = if ($verifyProductionAlias) { 'INCOMPLETE' } else { 'NOT_REQUESTED' }
+$relaxPackAliasLookup = 'NOT_TESTED'
 function Check([bool]$Value,[string]$Message){if(!$Value){throw $Message};$script:checks++}
 function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$true){
     $info=[Diagnostics.ProcessStartInfo]::new($Exe);$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.WindowStyle='Hidden'
@@ -337,12 +338,39 @@ try {
                 $registeredTarget = (Get-Item -LiteralPath $aliasKey).GetValue('')
                 Check ($registeredTarget -ieq $aliasTarget -and (Test-Path -LiteralPath $aliasTarget -PathType Leaf)) 'RelaxPack Viewer did not take ownership of the released rdesk alias'
             }
-            if ($viewerDevices -and $role.name -eq 'Viewer') {
-                $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $role.root $role.entry))
-                $info.UseShellExecute = $false
-                $launched = [Diagnostics.Process]::Start($info)
+            if (($viewerDevices -or $verifyProductionAlias) -and $role.name -eq 'Viewer') {
+                if ($verifyProductionAlias) {
+                    $info = [Diagnostics.ProcessStartInfo]::new('rdesk.exe')
+                    $info.UseShellExecute = $true
+                    $info.Verb = 'open'
+                    $info.WorkingDirectory = $output
+                    try {
+                        $aliasProcess = [Diagnostics.Process]::Start($info)
+                    } catch {
+                        $cause = $_.Exception.GetBaseException()
+                        if (!$AllowHostedRunAliasLookupFailure -or $env:GITHUB_ACTIONS -ne 'true' -or
+                            $cause -isnot [ComponentModel.Win32Exception] -or $cause.NativeErrorCode -ne 2) { throw }
+                        $relaxPackAliasLookup = 'FAILED_HOSTED_SHELL_FILE_NOT_FOUND'
+                        Write-Warning 'Hosted Windows Shell could not resolve the RelaxPack alias. Launching its verified target directly.'
+                    }
+                    if ($relaxPackAliasLookup -ne 'FAILED_HOSTED_SHELL_FILE_NOT_FOUND') {
+                        try {
+                            Check ($null -ne $aliasProcess -and $aliasProcess.MainModule.FileName -ieq $aliasTarget) 'Shell resolved the RelaxPack Viewer alias to a different executable'
+                            $launched = $aliasProcess
+                        } finally {
+                            if ($aliasProcess -and !$launched) { $aliasProcess.Dispose() }
+                        }
+                        $relaxPackAliasLookup = 'PASS_SHELL_EXECUTE'
+                    }
+                }
+                if (!$launched) {
+                    $entry = if ($verifyProductionAlias) { $aliasTarget } else { Join-Path $role.root $role.entry }
+                    $info = [Diagnostics.ProcessStartInfo]::new($entry)
+                    $info.UseShellExecute = $false
+                    $launched = [Diagnostics.Process]::Start($info)
+                }
                 Until { $launched.Refresh(); $launched.HasExited -or $launched.MainWindowHandle -ne 0 }
-                Check (!$launched.HasExited) 'RelaxPack Viewer did not open its WPF window'
+                Check (!$launched.HasExited -and $launched.MainWindowHandle -ne 0) 'RelaxPack Viewer did not open its WPF window'
                 $null = $launched.CloseMainWindow()
                 if (!$launched.WaitForExit(15000)) { throw 'RelaxPack Viewer did not exit cleanly' }
                 $launched.Dispose(); $launched = $null
@@ -381,6 +409,7 @@ try {
     # On failure, leave receipts/logs for inspection instead of forcing deletion.
     [pscustomobject]@{status=$state;assertions=$checks;steps=$steps.ToArray();fixture=$output;run_alias_lookup=$runAliasLookup
         viewer_preferences_migration=$viewerMigrationStatus;viewer_alias_migration=$viewerAliasMigrationStatus
+        relaxpack_run_alias_lookup=$relaxPackAliasLookup
         real_scm_or_uac='NOT_TESTED';home_dual_pc='NOT_TESTED'
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 }
