@@ -89,7 +89,12 @@ try {
         @{ Inputs = @{ scope = 'machine'; services = @(@{ name = 'Example.PlainFiles.Worker'; displayName = 'Worker'; executable = '../worker.exe' }) }; Path = '$.services[0].executable' },
         @{ Inputs = @{ sources = @(@{ directory = 'payload'; destination = '../escape' }) }; Path = '$.sources[0].destination' },
         @{ Inputs = @{ sources = @(@{ directory = 'payload'; exclude = @('*.tmp', 'folder\*.tmp') }) }; Path = '$.sources[0].exclude[1]' },
-        @{ Inputs = @{ shortcuts = @(@{ name = 'Example'; location = 'desktop'; target = '../example.exe' }) }; Path = '$.shortcuts[0].target' }
+        @{ Inputs = @{ shortcuts = @(@{ name = 'Example'; location = 'desktop'; target = '../example.exe' }) }; Path = '$.shortcuts[0].target' },
+        @{ Inputs = @{ components = @(@{ id = 'extras'; name = 'Extras' }, @{ id = 'Extras'; name = 'Duplicate' }) }; Path = '$.components[1].id' },
+        @{ Inputs = @{ branding = @(@{ language = 'en-US'; title = 'Example'; description = 'Test' }, @{ language = 'en-us'; title = 'Duplicate'; description = 'Test' }) }; Path = '$.branding[1].language' },
+        @{ Inputs = @{ licenses = @(@{ language = 'ja-JP'; text = 'License' }) }; Path = '$.licenses' },
+        @{ Inputs = @{ installerCatalogs = @(@{ language = 'ja-JP'; messages = @{ complete = '' } }) }; Path = '$.installerCatalogs[0].messages.complete' },
+        @{ Inputs = @{ runtimeRequirements = @(@{ framework = 'Microsoft.NETCore.App'; minimumVersion = '11.0'; architecture = 'x64' }) }; Path = '$.runtimeRequirements[0].minimumVersion' }
     )) {
         $project = Get-Content -LiteralPath $example -Raw | ConvertFrom-Json -AsHashtable
         foreach ($field in $scenario.Inputs.Keys) { $project[$field] = $scenario.Inputs[$field] }

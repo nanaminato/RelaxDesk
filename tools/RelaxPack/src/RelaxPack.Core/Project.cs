@@ -196,9 +196,15 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     {
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var component in components ?? [])
-            if (component is null || !Paths.IsProductId(component.Id) || !ids.Add(component.Id)
-                || string.IsNullOrWhiteSpace(component.Name) || component.Name.Any(char.IsControl))
-                throw new InvalidDataException("$.components requires unique valid IDs and display names.");
+        {
+            string field = $"$.components[{ids.Count}]";
+            if (component is null)
+                throw ProjectValidation.Error(field, "Supply a component object or remove this entry.");
+            if (!Paths.IsProductId(component.Id) || !ids.Add(component.Id))
+                throw ProjectValidation.Error(field + ".id", "Choose a unique component ID using letters, digits, dots, or hyphens.");
+            if (string.IsNullOrWhiteSpace(component.Name) || component.Name.Any(char.IsControl))
+                throw ProjectValidation.Error(field + ".name", "Enter a component name without control characters.");
+        }
         return ids;
     }
 
@@ -210,7 +216,7 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
                 || string.IsNullOrWhiteSpace(entry.Name) || entry.Name.Length > 100 || entry.Name.Any(char.IsControl)
                 || string.IsNullOrWhiteSpace(entry.Description) || entry.Description.Length > 500 || entry.Description.Any(char.IsControl)
                 || !keys.Add($"{entry.Component}/{entry.Language}"))
-                throw new InvalidDataException("$.componentTranslations needs a known component, unique language, name and description.");
+                throw ProjectValidation.Error($"$.componentTranslations[{keys.Count}]", "Choose a declared component and a unique language for it, and supply a single-line name and description.");
     }
 }
 
@@ -244,13 +250,21 @@ public sealed record InstallerBranding(string Language, string Title, string Des
         if (branding is null)
             return;
         var languages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in branding)
-            if (entry is null || !Paths.IsLanguageTag(entry.Language) || !languages.Add(entry.Language)
-                || string.IsNullOrWhiteSpace(entry.Title) || entry.Title.Length > 100 || entry.Title.Any(char.IsControl)
-                || string.IsNullOrWhiteSpace(entry.Description) || entry.Description.Length > 500 || entry.Description.Any(char.IsControl))
-                throw new InvalidDataException("$.branding entries need unique language tags, a title (up to 100 characters), and a description (up to 500 characters). Use single-line text.");
+        for (int index = 0; index < branding.Length; index++)
+        {
+            var entry = branding[index];
+            string field = $"$.branding[{index}]";
+            if (entry is null)
+                throw ProjectValidation.Error(field, "Supply a branding entry or remove it.");
+            if (!Paths.IsLanguageTag(entry.Language) || !languages.Add(entry.Language))
+                throw ProjectValidation.Error(field + ".language", "Use a unique language tag.");
+            if (string.IsNullOrWhiteSpace(entry.Title) || entry.Title.Length > 100 || entry.Title.Any(char.IsControl))
+                throw ProjectValidation.Error(field + ".title", "Enter a single-line title of up to 100 characters.");
+            if (string.IsNullOrWhiteSpace(entry.Description) || entry.Description.Length > 500 || entry.Description.Any(char.IsControl))
+                throw ProjectValidation.Error(field + ".description", "Enter a single-line description of up to 500 characters.");
+        }
         if (!languages.Contains("en-US"))
-            throw new InvalidDataException("$.branding requires an en-US fallback.");
+            throw ProjectValidation.Error("$.branding", "Add an en-US branding entry as fallback.");
     }
 }
 
@@ -267,10 +281,10 @@ public sealed record LicenseText(string Language, string Text)
                 || string.IsNullOrWhiteSpace(license.Text) || license.Text.Length > 64 * 1024
                 || license.Text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))
                 || !languages.Add(license.Language))
-                throw new InvalidDataException("$.licenses requires unique language tags and nonempty plain text up to 64 Ki characters.");
+                throw ProjectValidation.Error($"$.licenses[{languages.Count}]", "Use a unique language tag and nonempty plain text up to 64 Ki characters.");
         }
         if (!languages.Contains("en-US"))
-            throw new InvalidDataException("$.licenses requires an en-US fallback.");
+            throw ProjectValidation.Error("$.licenses", "Add an en-US license entry as fallback.");
     }
 }
 
@@ -303,16 +317,21 @@ public sealed record RuntimeRequirement(string Framework, string MinimumVersion,
         var seen = new HashSet<RuntimeRequirement>();
         foreach (var requirement in requirements ?? [])
         {
-            if (requirement is null || requirement.Framework is not ("Microsoft.NETCore.App" or "Microsoft.WindowsDesktop.App" or "Microsoft.AspNetCore.App")
-                || requirement.Architecture is not ("x64" or "x86" or "arm64")
-                || !Paths.IsVersion(requirement.MinimumVersion) || requirement.MinimumVersion.Count(c => c == '.') != 2)
-                throw new InvalidDataException($"$.runtimeRequirements[{seen.Count}] needs a supported framework, major.minor.patch version and architecture.");
+            string field = $"$.runtimeRequirements[{seen.Count}]";
+            if (requirement is null)
+                throw ProjectValidation.Error(field, "Supply a runtime requirement object or remove this entry.");
+            if (requirement.Framework is not ("Microsoft.NETCore.App" or "Microsoft.WindowsDesktop.App" or "Microsoft.AspNetCore.App"))
+                throw ProjectValidation.Error(field + ".framework", "Choose Microsoft.NETCore.App, Microsoft.WindowsDesktop.App, or Microsoft.AspNetCore.App.");
+            if (requirement.Architecture is not ("x64" or "x86" or "arm64"))
+                throw ProjectValidation.Error(field + ".architecture", "Choose x64, x86, or arm64.");
+            if (!Paths.IsVersion(requirement.MinimumVersion) || requirement.MinimumVersion.Count(c => c == '.') != 2)
+                throw ProjectValidation.Error(field + ".minimumVersion", "Use a runtime version in major.minor.patch form.");
             if (requirement.RollForward is not (null or "Minor" or "LatestMinor" or "Major" or "LatestMajor")
                 || (requirement.ExactVersion && requirement.RollForward is not null))
-                throw ProjectValidation.Error($"$.runtimeRequirements[{seen.Count}].rollForward",
+                throw ProjectValidation.Error(field + ".rollForward",
                     "Choose Minor, LatestMinor, Major, or LatestMajor, or omit rollForward. Do not combine it with exactVersion.");
             if (!seen.Add(requirement))
-                throw new InvalidDataException($"Duplicate runtime requirement: {requirement.Framework} {requirement.MinimumVersion} ({requirement.Architecture}).");
+                throw ProjectValidation.Error(field, "Remove the duplicate runtime requirement.");
         }
     }
 }
