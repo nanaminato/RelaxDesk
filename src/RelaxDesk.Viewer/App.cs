@@ -85,6 +85,10 @@ public sealed class App : Application
             else if(args is ["--unified-session-contracts",var unifiedHost,var unifiedOutput])ViewerWindow.VerifyUnifiedSession(app,unifiedHost,unifiedOutput);
             else if (args is ["--file-reattach-contracts", var fileReattachHost, var fileReattachOutput])
                 ViewerWindow.VerifyFileReattach(app, fileReattachHost, fileReattachOutput);
+            else if (args is ["--control-fallback-contracts", var controlFallbackHost, var controlFallbackOutput])
+                ViewerWindow.VerifyFileReattach(app, controlFallbackHost, controlFallbackOutput, controlFallback: true);
+            else if (args is ["--relay-direct-control-contracts"])
+                ViewerWindow.VerifyRelayDirectControl(app);
             else if(args is ["--audio-session-contracts",var audioHost])ViewerWindow.VerifyAudioSession(app,audioHost);
             else if(args is ["--remote-audio-probe",var audioAddress,var audioPort,var audioUser])ViewerWindow.VerifyRemoteAudio(app,audioAddress,int.Parse(audioPort),audioUser);
             else if(args is ["--history-contracts",var historyHost,var historyFixtures])ViewerWindow.VerifyConnectionHistory(app,historyHost,historyFixtures);
@@ -232,11 +236,16 @@ public sealed partial class ViewerWindow : Window
         lastChannelTraffic = null;
         managedClipboardBusy = false;
         TrafficAccountingStream? controlTraffic = null, fileTraffic = null, clipboardTraffic = null, audioTraffic = null;
+        var controlCounters = new TrafficAccountingCounters();
         var fileCounters = new TrafficAccountingCounters();
         Task fileRecovery = Task.CompletedTask;
         Task fileFailureWatch = Task.CompletedTask;
         long videoReceivedBytes = 0;
         StopLocalPreview(); connectionCard.IsEnabled = false; disconnect.IsEnabled = true; connect.IsEnabled = false; using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime); session = cancellation; sequence = 0; ResetInputState();
+        void OnControlFallback() => Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(session, cancellation) && !cancellation.IsCancellationRequested) ReleaseHeldInputs();
+        });
         ++connectionGeneration; Exception? attemptError=null; bool established=false,restoreFullScreen=target.FullScreen; string[] retryFeatures=target.Features;long connectedAt=0;
         while (outgoing.Reader.TryRead(out _)) { }
         int quicAttempts = 0, recoveryTcpFrames = 0, recoveryUdpFrames = 0;
@@ -259,7 +268,8 @@ public sealed partial class ViewerWindow : Window
         bool negotiated444 = false;
         string? displayedChromaWarning = null;
         chromaNotice.Visibility = Visibility.Collapsed;
-        using var connection = new SessionClient { ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverIceAfterTcpReconnect = target.RecoverIceAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverIceAfterTcpReconnect && relay is not null && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        bool localRelayFixture = App.VerificationMode && relayControlMigrationForVerification && target.Relay is { Directory.Origin.IsLoopback: true, Directory.CertificateSha256: not null };
+        using var connection = new SessionClient { AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverIceAfterTcpReconnect = target.RecoverIceAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverIceAfterTcpReconnect && relay is not null && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
@@ -441,7 +451,7 @@ public sealed partial class ViewerWindow : Window
             lockedConsoleInput = connection.SupportsLockedConsoleSas;
             StartDisplaySession(connection);
             BeginVideoSettings(connection);
-            controlTraffic = new(connection.Control, leaveOpen: true);
+            controlTraffic = new(connection.Control, leaveOpen: true, sharedCounters: controlCounters);
             fileTraffic = connection.Data is null ? null : new(connection.Data, sharedCounters: fileCounters);
             var clipboardCounters = new TrafficAccountingCounters();
             clipboardTraffic = connection.ClipboardData is null ? null : new(connection.ClipboardData, sharedCounters: clipboardCounters);
@@ -458,7 +468,7 @@ public sealed partial class ViewerWindow : Window
                 if (App.VerificationMode) fileConnectionForVerification?.Invoke(connection);
             }
             var clipboardOffers = clipboardTraffic is null ? null :
-                StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token);
+                StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token,localRelayFixture);
             StartAudio(connection,audioTraffic,permissionGate,cancellation.Token);
             sessionSupportsMicrophone = connection.SupportsMicrophone;
             microphoneStatus = sessionSupportsMicrophone ? "Microphone.Off" : StatusResource(connection.MicrophoneUnavailable);
@@ -569,14 +579,20 @@ public sealed partial class ViewerWindow : Window
         FocusRemoteSurface();
 
             void ObserveQueue(Packet packet, double elapsed) => metrics.Add(packet.Kind is "input" or "input-v2" ? "input_queue" : "control_queue", elapsed);
-            var writer = Task.Run(() => Observe(async () => { await foreach (var packet in outgoing.Reader.ReadAllAsync(cancellation.Token, ObserveQueue)) await Wire.Write(controlTraffic, packet, cancellation.Token); }, "control-write", "control-write"));
+            var writer = Task.Run(() => Observe(async () =>
+            {
+                await foreach (var packet in outgoing.Reader.ReadAllAsync(cancellation.Token, ObserveQueue))
+                    if (connection.SupportsControlFallback) await connection.WriteControl(packet, cancellation.Token);
+                    else await Wire.Write(controlTraffic, packet, cancellation.Token);
+            }, "control-write", "control-write"));
             Task recoveryProbe = Task.CompletedTask;
             Task audioRecovery = Task.CompletedTask;
             var control = Task.Run(() => Observe(async () =>
             {
                 while (true)
                 {
-                    var packet = await SessionControl.Read(controlTraffic, cancellation.Token);
+                    var packet = await (connection.SupportsControlFallback
+                        ? connection.ReadControl(cancellation.Token) : SessionControl.Read(controlTraffic, cancellation.Token));
                     if(ConnectionRecovery.IsExplicitEnd(packet))throw new RemoteSessionEndedException(packet.EndReason);
                     if (packet.Kind is MicrophoneControl.Offer or MicrophoneControl.Status)
                     {

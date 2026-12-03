@@ -14,7 +14,9 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool ExpectUdp, Action? CutUdp = null, bool RequestFile = false, bool ExpectQuicFile = false, bool RequestControl = false, bool ExpectQuicControl = false,
     bool BackgroundRecovery = false, bool TcpReconnect = false, Func<SessionClient, CancellationToken, Task>? ValidateRecovered = null,
     bool InterruptHostProbe = false, bool StartWithDirectTcp = false, bool StandbyUnavailable = false, bool DirectTcpSoak = false,
-    bool SameSessionFileRecovery = false, bool SameSessionControlFallback = false);
+    bool SameSessionFileRecovery = false, bool SameSessionControlFallback = false, bool ControlIdleSoak = false,
+    bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
+    bool DropDirectControlBinding = false);
 
 internal static class DeviceRelayChecks
 {
@@ -557,15 +559,20 @@ internal static class DeviceRelayChecks
         string root = Path.Combine(folder, "host");
         Directory.CreateDirectory(Path.Combine(root, "host-copy"));
         await File.WriteAllTextAsync(Path.Combine(root, "host-copy", "remote.txt"), "relay clipboard fixture", ct);
-        var start = new ProcessStartInfo("dotnet")
+        string hostApplication = Path.GetFullPath(hostPath);
+        bool managedHost = hostApplication.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+        var start = new ProcessStartInfo(managedHost ? "dotnet" : hostApplication)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        foreach (string arg in new[] { Path.GetFullPath(hostPath), "--shell", "--file-root", root, "127.0.0.1",
-            endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), "test-clipboard-files" }) start.ArgumentList.Add(arg);
+        string backend = ice?.WpfDirectControlViewer is null ? "test-clipboard-files" : "test-udp-unavailable";
+        if (managedHost) start.ArgumentList.Add(hostApplication);
+        foreach (string arg in new[] { "--shell", "--file-root", root, "127.0.0.1",
+            endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), backend }) start.ArgumentList.Add(arg);
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         if (ice?.InterruptHostProbe == true) start.Environment["RELAXDESK_TEST_ICE_NETWORK_CHANGE"] = "1";
+        if (ice?.DropDirectControlBinding == true) start.Environment["RELAXDESK_TEST_DROP_DIRECT_CONTROL_BIND"] = "1";
         using var process = Process.Start(start) ?? throw new IOException("Could not start synthetic Windows Host");
         var errors = process.StandardError.ReadToEndAsync();
         CancellationTokenSource? bridgeStop = null;
@@ -596,6 +603,45 @@ internal static class DeviceRelayChecks
             }
             await StartBridge();
 
+            if (ice?.WpfDirectControlViewer is { } viewerPath)
+            {
+                string executable = Path.GetFullPath(viewerPath);
+                bool managed = executable.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+                var viewerStart = new ProcessStartInfo(managed ? "dotnet" : executable)
+                {
+                    UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+                };
+                if (managed) viewerStart.ArgumentList.Add(executable);
+                viewerStart.ArgumentList.Add("--relay-direct-control-contracts");
+                viewerStart.Environment["RELAXDESK_TEST_RELAY_TARGET"] = JsonSerializer.Serialize(route);
+                viewerStart.Environment["RELAXDESK_TEST_RELAY_PASSWORD"] = password;
+                using var wpf = Process.Start(viewerStart) ?? throw new IOException("Could not start WPF Viewer");
+                try
+                {
+                    var output = wpf.StandardOutput.ReadToEndAsync(ct);
+                    var viewerErrors = wpf.StandardError.ReadToEndAsync(ct);
+                    var wpfApproval = Event("approval-request");
+                    if (await Task.WhenAny(wpfApproval, wpf.WaitForExitAsync(ct)) != wpfApproval)
+                        throw new IOException($"WPF Viewer exited before Host approval: {await viewerErrors}");
+                    await Send("APPROVE " + (await wpfApproval).GetProperty("sessionId").GetString());
+                    await wpf.WaitForExitAsync(ct);
+                    string report = await output;
+                    Console.Write(report);
+                    if (wpf.ExitCode != 0 || !report.Contains("PASS WPF Relay direct control", StringComparison.Ordinal))
+                        throw new IOException(await viewerErrors);
+                    await Event("session-ended", rejectApproval: true);
+                    await Send("STOP");
+                    await process.WaitForExitAsync(ct);
+                    if (process.ExitCode != 0) throw new IOException(await errors);
+                    return;
+                }
+                finally
+                {
+                    if (!wpf.HasExited) wpf.Kill(entireProcessTree: true);
+                    await wpf.WaitForExitAsync();
+                }
+            }
+
             var changed = route with { HostFingerprint = new string(fingerprint[0] == 'A' ? 'B' : 'A', 64) };
             using (var wrongTransport = new DeviceRelayTransport(changed, handler(), sockets))
             using (var rejected = new SessionClient { Transport = wrongTransport,
@@ -624,6 +670,7 @@ internal static class DeviceRelayChecks
                 RequestQuicRecovery = ice?.BackgroundRecovery == true,
                 RequestFileRecovery = ice?.SameSessionFileRecovery == true,
                 RequestControlFallback = ice?.SameSessionControlFallback == true,
+                RequestDirectControlMigration = ice is { MoveControlToDirectTcp: true } or { DropDirectControlBinding: true },
                 RecoverIceAfterTcpReconnect = tcpReconnect,
                 OpenRecoveryIceVideo = tcpReconnect ? _ => ice!.Open() : null,
                 AdditionalDirectEndpoints = stalledDirect is null ? null :
@@ -637,11 +684,13 @@ internal static class DeviceRelayChecks
             bool pinConfirmed = false;
             bool relaySelected = false;
             bool standbyDeclined = false;
+            bool directControlUnavailable = false;
             var directAttachments = new HashSet<string>(StringComparer.Ordinal);
             viewer.ConnectionStepChanged += step =>
             {
                 relaySelected |= step == "control-relay-selected";
                 standbyDeclined |= step == "media-fallback-unavailable";
+                directControlUnavailable |= step == "direct-control-unavailable";
                 if (step is "file-direct-selected" or "clipboard-direct-selected" or "audio-direct-selected")
                     directAttachments.Add(step);
             };
@@ -671,15 +720,23 @@ internal static class DeviceRelayChecks
                 catch (OperationCanceledException) when (report.IsCancellationRequested) { }
                 throw;
             }
-            var frame = await viewer.Video.Read(ct);
+            MediaFrame frame;
+            try { frame = await viewer.Video.Read(ct); }
+            catch (Exception error) when (ice?.MoveControlToDirectTcp == true && !ct.IsCancellationRequested)
+            {
+                await Event("session-ended");
+                throw new IOException($"Host stopped before presenting the first migration fixture frame: {hostSessionEnd}", error);
+            }
             long firstFrameAt = Stopwatch.GetTimestamp();
             double? upgradeMs = null, fallbackMs = null;
             double? directToRelayMs = null, relayToUpgradeMs = null;
             long? relayVideoBytesAtUpgrade = null, relayVideoBytesDuringUpgrade = null;
             string? viewerFallbackReason = null, hostFallbackReason = null;
+            ClipboardFiles? clipboardOfferBeforeSoak = null;
             bool initialUdp = ice is { ExpectUdp: true, BackgroundRecovery: false };
             if (frame.Data.Length == 0 || viewer.Video.TransportName != (initialUdp ? "UDP" : "TCP/TLS") || viewer.UsesDirectTcpVideo != expectDirectTcp ||
-                viewer.UsesIceVideo != initialUdp || ice is { ExpectUdp: false, BackgroundRecovery: false, StandbyUnavailable: false, SameSessionFileRecovery: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
+                viewer.UsesIceVideo != initialUdp || ice is { ExpectUdp: false, BackgroundRecovery: false, StandbyUnavailable: false,
+                    SameSessionFileRecovery: false, MoveControlToDirectTcp: false, DropDirectControlBinding: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
                 viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All))
                 throw new IOException($"Unexpected Relay session: video={viewer.Video.TransportName}, fallback={viewer.VideoFallback}, ICE={viewer.UsesIceVideo}, " +
@@ -692,18 +749,49 @@ internal static class DeviceRelayChecks
                     throw new IOException("Unavailable standby did not preserve the approved direct video path");
                 Console.WriteLine("PASS standby Relay unavailable: authenticated direct TCP video continues with the original control connection");
             }
-            await Wire.Write(viewer.Control, new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
-            await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
-            await Wire.Write(viewer.Control, new Packet("ping-v2", 3), ct);
+            if (ice?.MoveControlToDirectTcp == true && viewer.ReadSessionPaths().Control != SessionPath.Relay)
+                throw new IOException("Control did not start on Relay");
+            if (ice?.DropDirectControlBinding == true && Volatile.Read(ref directControlUnavailable))
+                throw new IOException("First frame waited for the delayed direct control binding");
+            await viewer.WriteControl(new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
+            long firstPing = 3;
+            if (ice?.MoveControlToDirectTcp == true)
+            {
+                await viewer.WriteControl(InputProtocol.Encode(new("key", VirtualKey: 65, ScanCode: 30), 2, frame.DisplayGeneration), ct);
+                await viewer.WriteControl(InputProtocol.Encode(new("button", Button: 1), 3, frame.DisplayGeneration), ct);
+                firstPing = 4;
+            }
+            else await viewer.WriteControl(InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
+            await viewer.WriteControl(new Packet("ping-v2", firstPing), ct);
             Packet? upgrade = null;
+            Task<Packet>? migrationRead = null;
             long iceProbePing = 4;
             await using var files = new FileTransferClient(viewer.Data!, ct, maximumBytesPerSecond: 512 * 1024,
                 supportsResume: viewer.SupportsFileResume);
             while (true)
             {
-                var packet = await Wire.Read(viewer.Control, ct);
+                var packet = await viewer.ReadControl(ct);
                 if (packet.Kind == QuicRecoveryProtocol.IceOfferKind) upgrade = packet;
                 if (packet.Kind == "pong-v2") break;
+            }
+            if (ice?.DropDirectControlBinding == true)
+            {
+                if (!directControlUnavailable || viewer.MigratedControlStream is not null ||
+                    viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay))
+                    throw new IOException("A dropped direct control binding did not preserve Relay control and direct video");
+                Console.WriteLine($"PASS lost direct control binding preserved the approved session; approval-to-first-frame {Stopwatch.GetElapsedTime(approvedAt, firstFrameAt).TotalMilliseconds:F2} ms");
+            }
+            if (ice?.MoveControlToDirectTcp == true)
+            {
+                while (!viewer.UsesMigratedDirectControl)
+                {
+                    migrationRead = viewer.ReadControl(ct);
+                    while (!viewer.UsesMigratedDirectControl && !migrationRead.IsCompleted) await Task.Delay(10, ct);
+                    if (!migrationRead.IsCompleted) break;
+                    await migrationRead;
+                    migrationRead = null;
+                }
+                Console.WriteLine($"ADAPTIVE_CONTROL_SAMPLE first_frame_to_direct_ms={Stopwatch.GetElapsedTime(firstFrameAt).TotalMilliseconds:F2}");
             }
             if (ice?.BackgroundRecovery == true)
             {
@@ -796,6 +884,41 @@ internal static class DeviceRelayChecks
                     while (Stopwatch.GetElapsedTime(observationAt) < TimeSpan.FromMilliseconds(250));
                     if (viewer.Video.TransportName != "UDP") throw new IOException("Background ICE did not remain active during the measurement window");
                     relayVideoBytesDuringUpgrade = transport.VideoRelayReceivedBytes - relayVideoBytesAtUpgrade.Value;
+                    if (ice.BackgroundIdleSoak)
+                    {
+                        clipboardOfferBeforeSoak = (await ClipboardContentWire.Read(viewer.ClipboardData!, ct)).Update.Content.Files;
+                        if (clipboardOfferBeforeSoak is null) throw new IOException("Initial clipboard offer was missing");
+                        var endAudioDrain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        async Task DrainAudioWhileSoaking()
+                        {
+                            var stream = viewer.AudioData ?? throw new IOException("Audio stream is missing");
+                            while (!endAudioDrain.Task.IsCompleted) await AudioProtocol.Read(stream, ct);
+                        }
+                        var audioDrain = DrainAudioWhileSoaking();
+                        try
+                        {
+                            long healthyAt = Stopwatch.GetTimestamp();
+                            long lastPingAt = healthyAt;
+                            do
+                            {
+                                await viewer.Video.Read(ct);
+                                if (viewer.Video.TransportName != "UDP") throw new IOException("Recovered ICE video switched before UDP was cut");
+                                long now = Stopwatch.GetTimestamp();
+                                if (Stopwatch.GetElapsedTime(lastPingAt, now) < TimeSpan.FromSeconds(5)) continue;
+                                long heartbeatSequence = ++iceProbePing;
+                                await Wire.Write(viewer.Control, new("ping-v2", Sequence: heartbeatSequence), ct);
+                                while (await Wire.Read(viewer.Control, ct) is not { Kind: "pong-v2" } pong || pong.Sequence != heartbeatSequence) { }
+                                lastPingAt = now;
+                            } while (Stopwatch.GetElapsedTime(healthyAt) < TimeSpan.FromSeconds(35));
+                        }
+                        finally
+                        {
+                            endAudioDrain.TrySetResult();
+                            await audioDrain.WaitAsync(ct);
+                        }
+                        if (transport.VideoRelayReceivedBytes != relayVideoBytesAtUpgrade + relayVideoBytesDuringUpgrade)
+                            throw new IOException("Relay forwarded video while the recovered UDP path was healthy");
+                    }
                     if (ice.ValidateRecovered is { } validate) await validate(viewer, ct);
                 }
                 else if (result.Width != 0 || (await viewer.Video.Read(ct)).Data.Length == 0 || viewer.Video.TransportName != "TCP/TLS")
@@ -866,20 +989,22 @@ internal static class DeviceRelayChecks
                     hostFallbackReason = response.VideoFallbackReason;
                 }
                 Console.WriteLine("PASS loss of the nominated UDP path switches to Relay in the same approved session");
+                if (ice.BackgroundIdleSoak)
+                    Console.WriteLine("PASS Relay video standby survives 35 seconds after background ICE upgrade with a 30-second Relay idle limit");
             }
 
             var audio = await AudioProtocol.Read(viewer.AudioData ?? throw new IOException("Audio stream is missing"), ct);
             if (audio.Data.Length == 0) throw new IOException("Audio is empty");
-            var clipboard = await ClipboardContentWire.Read(viewer.ClipboardData!, ct);
-            if (clipboard.Update.Content.Files is null) throw new IOException("Host clipboard offer was missing");
+            if (clipboardOfferBeforeSoak is null && (await ClipboardContentWire.Read(viewer.ClipboardData!, ct)).Update.Content.Files is null)
+                throw new IOException("Host clipboard offer was missing");
             if (expectDirectTcp)
             {
                 if (!directAttachments.SetEquals(["file-direct-selected", "clipboard-direct-selected", "audio-direct-selected"]))
                     throw new IOException("Business attachments did not use the approved direct TCP path");
                 if (viewer.FilePath != SessionPath.PeerTcp || viewer.ClipboardPath != SessionPath.PeerTcp ||
-                    viewer.AudioPath != SessionPath.PeerTcp || viewer.ReadSessionPaths().Control != SessionPath.Relay)
+                    viewer.AudioPath != SessionPath.PeerTcp || ice?.MoveControlToDirectTcp != true && viewer.ReadSessionPaths().Control != SessionPath.Relay)
                     throw new IOException("Mixed session statistics mislabeled the active business channels");
-                Console.WriteLine("PASS file, clipboard and audio use pinned direct TCP with Relay control");
+                Console.WriteLine($"PASS file, clipboard and audio use pinned direct TCP with {viewer.ReadSessionPaths().Control} control");
             }
             else if (directAttachments.Count != 0) throw new IOException("A direct attachment used an unverified route");
             if (ice?.RequestFile == true) Console.WriteLine(viewer.AudioUsesQuic
@@ -896,10 +1021,11 @@ internal static class DeviceRelayChecks
                 await inFlight.Task.WaitAsync(ct);
                 using var controlDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 controlDeadline.CancelAfter(TimeSpan.FromSeconds(1));
-                long pingSequence = ice?.BackgroundRecovery == true ? iceProbePing + 1 : 4;
-                await Wire.Write(viewer.Control, new Packet("ping-v2", pingSequence), controlDeadline.Token);
-                while (await Wire.Read(viewer.Control, controlDeadline.Token) is not { Kind: "pong-v2" } pong ||
-                    pong.Sequence != pingSequence) { }
+                long pingSequence = ice?.BackgroundRecovery == true ? iceProbePing + 1 : firstPing + 1;
+                await viewer.WriteControl(new Packet("ping-v2", pingSequence), controlDeadline.Token);
+                var response = await (migrationRead?.WaitAsync(controlDeadline.Token) ?? viewer.ReadControl(controlDeadline.Token));
+                while (response.Kind != "pong-v2" || response.Sequence != pingSequence)
+                    response = await viewer.ReadControl(controlDeadline.Token);
                 if (viewer.FileUsesQuic && (await viewer.Video.Read(controlDeadline.Token)).Data.Length == 0)
                     throw new IOException("Video did not deliver a frame during the QUIC upload");
                 if (transferring.IsCompleted) throw new IOException("Control was checked only after the file completed");
@@ -932,27 +1058,111 @@ internal static class DeviceRelayChecks
                     Console.WriteLine("PASS production QUIC download with concurrent QUIC control pong and video");
                 }
             }
-            if (ice?.SameSessionControlFallback == true)
+            if (ice?.MoveControlToDirectTcp == true)
             {
+                var videoBefore = viewer.Video;
+                var fileBefore = viewer.Data;
+                if (!viewer.UsesMigratedDirectControl || viewer.ReadSessionPaths().Control != SessionPath.PeerTcp)
+                    throw new IOException("The staged connection never became the active direct control path");
+                long sequence = 5;
+                async Task PingDirect(CancellationToken token)
+                {
+                    long next = ++sequence;
+                    await viewer.WriteControl(new("ping-v2", Sequence: next), token);
+                    while (await viewer.ReadControl(token) is not { Kind: "pong-v2" } pong || pong.Sequence != next) { }
+                    if (!viewer.UsesMigratedDirectControl)
+                        throw new IOException("Control switched away from direct TCP before the injected cut");
+                }
+                if (ice.ControlIdleSoak)
+                {
+                    await PingDirect(ct);
+                    long started = Stopwatch.GetTimestamp();
+                    long lastPing = started;
+                    while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(35))
+                    {
+                        await viewer.Video.Read(ct);
+                        if (Stopwatch.GetElapsedTime(lastPing) < TimeSpan.FromSeconds(5)) continue;
+                        await PingDirect(ct);
+                        lastPing = Stopwatch.GetTimestamp();
+                    }
+                }
+                using var handoff = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                handoff.CancelAfter(TimeSpan.FromSeconds(8));
+                var handoffToken = handoff.Token;
+                await PingDirect(handoffToken);
+                long relayPing = ++sequence;
+                long cutAt = Stopwatch.GetTimestamp();
+                (viewer.MigratedControlStream ?? throw new IOException("Direct control stream missing")).Dispose();
+                var pending = viewer.ReadControl(handoffToken);
+                while (viewer.UsesMigratedDirectControl && !pending.IsCompleted) await Task.Delay(10, handoffToken);
+                await viewer.WriteControl(new("ping-v2", Sequence: relayPing), handoffToken);
+                var reply = await pending;
+                while (reply.Kind != "pong-v2" || reply.Sequence != relayPing) reply = await viewer.ReadControl(handoffToken);
+                double relayResponseMs = Stopwatch.GetElapsedTime(cutAt).TotalMilliseconds;
+                if (viewer.ReadSessionPaths().Control != SessionPath.Relay || !ReferenceEquals(videoBefore, viewer.Video) ||
+                    !ReferenceEquals(fileBefore, viewer.Data) || (await viewer.Video.Read(handoffToken)).Sequence <= frame.Sequence)
+                    throw new IOException("Direct control loss did not restore the original Relay control session");
+                Console.WriteLine("PASS active Relay control migrated to pinned direct TCP, then recovered on the original Relay stream with video and files intact");
+                if (ice.ControlIdleSoak)
+                    Console.WriteLine("PASS migrated direct control preserved the original Relay after 35 seconds under a 30-second Relay idle timeout");
+                Console.WriteLine($"ADAPTIVE_CONTROL_SAMPLE direct_cut_to_relay_pong_ms={relayResponseMs:F2}");
+            }
+            else if (ice?.SameSessionControlFallback == true)
+            {
+                long controlSequence = 5;
+                async Task CheckPong(CancellationToken token)
+                {
+                    long sequence = ++controlSequence;
+                    await viewer.WriteControl(new("ping-v2", Sequence: sequence), token);
+                    while (await viewer.ReadControl(token) is not { Kind: "pong-v2" } pong || pong.Sequence != sequence) { }
+                }
+                if (ice.ControlIdleSoak)
+                {
+                    await CheckPong(ct);
+                    long heldAt = Stopwatch.GetTimestamp();
+                    long lastPingAt = heldAt;
+                    do
+                    {
+                        await viewer.Video.Read(ct);
+                        long now = Stopwatch.GetTimestamp();
+                        if (Stopwatch.GetElapsedTime(lastPingAt, now) < TimeSpan.FromSeconds(5)) continue;
+                        await CheckPong(ct);
+                        lastPingAt = now;
+                    } while (Stopwatch.GetElapsedTime(heldAt) < TimeSpan.FromSeconds(35));
+                    if (!viewer.ControlUsesQuic || viewer.Video.TransportName != "UDP")
+                        throw new IOException("The original control or video switched early during the idle standby test");
+                }
                 using var handoffDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 handoffDeadline.CancelAfter(TimeSpan.FromSeconds(8));
                 var handoffToken = handoffDeadline.Token;
-                await viewer.WriteControl(InputProtocol.Encode(new("key", VirtualKey: 65, ScanCode: 30), 6, frame.DisplayGeneration), handoffToken);
-                await viewer.WriteControl(InputProtocol.Encode(new("button", Button: 1), 7, frame.DisplayGeneration), handoffToken);
-                await viewer.WriteControl(new("ping-v2", Sequence: 8), handoffToken);
-                while (await viewer.ReadControl(handoffToken) is not { Kind: "pong-v2", Sequence: 8 }) { }
+                await viewer.WriteControl(InputProtocol.Encode(new("key", VirtualKey: 65, ScanCode: 30), ++controlSequence, frame.DisplayGeneration), handoffToken);
+                await viewer.WriteControl(InputProtocol.Encode(new("button", Button: 1), ++controlSequence, frame.DisplayGeneration), handoffToken);
+                await CheckPong(handoffToken);
                 var originalVideo = viewer.Video;
                 viewer.Control.Dispose();
                 var pending = viewer.ReadControl(handoffToken);
                 while (viewer.ControlUsesQuic && !pending.IsCompleted) await Task.Delay(10, handoffToken);
-                await viewer.WriteControl(new("ping-v2", Sequence: 9), handoffToken);
+                long handoffPing = ++controlSequence;
+                await viewer.WriteControl(new("ping-v2", Sequence: handoffPing), handoffToken);
                 var response = await pending;
-                while (response is not { Kind: "pong-v2", Sequence: 9 }) response = await viewer.ReadControl(handoffToken);
+                while (response.Kind != "pong-v2" || response.Sequence != handoffPing) response = await viewer.ReadControl(handoffToken);
                 var continued = await viewer.Video.Read(handoffToken);
                 if (viewer.ControlUsesQuic || !ReferenceEquals(viewer.Video, originalVideo) || continued.Sequence <= frame.Sequence ||
                     viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerQuic, SessionPath.Relay))
                     throw new IOException("Control fallback did not retain the same QUIC video session");
                 Console.WriteLine("PASS failed QUIC control moves to the original pinned Relay TLS while the same QUIC video stream continues");
+                if (ice.ControlIdleSoak)
+                {
+                    Console.WriteLine("PASS original TLS control survived a 35-second standby under a 30-second Relay idle timeout");
+                    ice.CutUdp!();
+                    MediaFrame relayFrame;
+                    do { relayFrame = await viewer.Video.Read(handoffToken); }
+                    while (viewer.Video.TransportName == "UDP");
+                    if (!relayFrame.KeyFrame || viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
+                        throw new IOException("The idle video standby did not deliver a Relay key frame after loss of ICE");
+                    await CheckPong(handoffToken);
+                    Console.WriteLine("PASS the idle TLS video standby also restores a key frame without losing the recovered control path");
+                }
             }
             else if (viewer.ControlUsesQuic)
             {
@@ -997,7 +1207,7 @@ internal static class DeviceRelayChecks
                 }
                 catch (IOException) when (resume.Available) { }
             }
-            else await CutUdpAndRecover();
+            else if (ice?.ControlIdleSoak != true) await CutUdpAndRecover();
             if (ice is null)
             {
                 if (!viewer.SupportsVideoScaling || viewer.VideoSettings is not { } current)
@@ -1139,7 +1349,7 @@ internal static class DeviceRelayChecks
             viewer.Dispose();
             await Event("session-ended");
             if (!inputReachedHost) throw new IOException("Synthetic Host did not accept the remote input through Relay");
-            if (ice?.SameSessionControlFallback == true)
+            if (ice is { SameSessionControlFallback: true } or { MoveControlToDirectTcp: true })
             {
                 if (!handoffReleased) throw new IOException("The Host did not release both held inputs at control handoff");
                 Console.WriteLine("PASS control handoff released the held key and mouse button before accepting TCP control");
@@ -1253,7 +1463,7 @@ internal static class DeviceRelayChecks
                     RelayVideoBytesDuringUpgrade = relayVideoBytesDuringUpgrade
                 }));
             Console.WriteLine("PASS real synthetic Windows Host through device ID and Relay: first approval, password/device proof, inner TLS, video, input, file, clipboard, audio, disconnect");
-            if (ice is { BackgroundRecovery: false, StandbyUnavailable: false, SameSessionFileRecovery: false }) Console.WriteLine(ice.ExpectUdp
+            if (ice is { BackgroundRecovery: false, StandbyUnavailable: false, SameSessionFileRecovery: false, MoveControlToDirectTcp: false, DropDirectControlBinding: false }) Console.WriteLine(ice.ExpectUdp
                 ? "PASS ICE-nominated peer carries certificate-pinned QUIC video with " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control"
                 : "PASS ICE nomination timeout falls back to Relay video within the same approved session");
         }

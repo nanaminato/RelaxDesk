@@ -8,9 +8,21 @@ using RelaxDesk.Windows;
 
 internal static class WindowsIceRelayChecks
 {
-    public static Task RunControlFallback(string hostPath) =>
-        DeviceDirectoryChecks.Run(hostPath, new(() => LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect, true,
-            RequestControl: true, ExpectQuicControl: true, SameSessionControlFallback: true));
+    public static Task RunIdleBackgroundRecovery(string hostPath, bool tcpReconnect)
+    {
+        LibjuiceIceVideoPath? active = null;
+        return DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(),
+            WindowsQuicDatagrams.Connect, true, () => active!.Dispose(), BackgroundRecovery: true,
+            TcpReconnect: tcpReconnect, BackgroundIdleSoak: true));
+    }
+
+    public static Task RunControlFallback(string hostPath, bool idleSoak = false)
+    {
+        LibjuiceIceVideoPath? active = null;
+        return DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+            true, CutUdp: idleSoak ? () => active!.Dispose() : null, RequestControl: true, ExpectQuicControl: true,
+            SameSessionControlFallback: true, ControlIdleSoak: idleSoak));
+    }
 
     public static Task RunDirectTcpThenIce(string hostPath, bool soak = false)
     {

@@ -170,9 +170,10 @@ internal static class VideoHostSession
         using var audioSlot = audioTicket is null ? null : attachments?.Register("audio-v2", audioTicket);
         var listening = (IPEndPoint)listener.LocalEndpoint;
         bool offerDirectTcp = hello.DirectTcp == true && !lockedConsole && (synthetic || !IPAddress.IsLoopback(listening.Address));
+        bool offerDirectControl = offerDirectTcp && hello.Capabilities?.Contains(DirectControlMigration.Capability) == true;
         bool offerTcpFallback = offerDirectTcp &&
             hello.Capabilities?.Contains(TcpVideoFallbackProtocol.Capability) == true;
-        bool offerStandbyKeepAlive = offerTcpFallback &&
+        bool offerStandbyKeepAlive = (offerTcpFallback || recoverVideo || hello.Network == NetworkMode.Auto && offerQuic) &&
             hello.Capabilities?.Contains(TcpVideoFallbackProtocol.KeepAliveCapability) == true;
 
         async Task<IncomingConnection> Attach(AttachmentRouter.Slot? slot, int limit, CancellationToken ct)
@@ -238,9 +239,13 @@ internal static class VideoHostSession
         if (audioRecovery) approvedCodecs = [.. approvedCodecs, AudioRecoveryProtocol.Capability];
         bool offerControlFallback = hello.QuicControl == true && !lockedConsole &&
             hello.Capabilities?.Contains(ControlFallbackChannel.Capability) == true;
+        bool offerControlKeepAlive = offerControlFallback &&
+            hello.Capabilities?.Contains(ControlFallbackChannel.KeepAliveCapability) == true;
         if (offerControlFallback) approvedCodecs = [.. approvedCodecs, ControlFallbackChannel.Capability];
+        if (offerControlKeepAlive) approvedCodecs = [.. approvedCodecs, ControlFallbackChannel.KeepAliveCapability];
         if (fileRecovery && dataTicket is not null) approvedCodecs = [.. approvedCodecs, FileRecoveryProtocol.Capability];
         if (offerTcpFallback) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.Capability];
+        if (offerDirectControl) approvedCodecs = [.. approvedCodecs, DirectControlMigration.Capability];
         if (offerStandbyKeepAlive) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.KeepAliveCapability];
 
         await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: approvedCodecs, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneAvailable ? MicrophoneProtocol.Format : null), stop);
@@ -460,9 +465,66 @@ internal static class VideoHostSession
         }
         using var ownedAudio = audioConnection;
         var audioData = audioConnection?.Stream;
-        if (attachments is null && !microphoneFixture && !fileRecovery) listener.Stop();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
+        bool prepareDirectControl = offerDirectControl && quicControl is null;
+        bool stopAttachmentListener = attachments is null && !microphoneFixture && !fileRecovery;
+        if (stopAttachmentListener && !prepareDirectControl) listener.Stop();
+        async Task<IncomingConnection?> PrepareDirectControl()
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(attach.Token, session.Token);
+            var select = await Wire.Read(control, deadline.Token, 2048);
+            if (select.Width is < 0 or > 1 || select != new Packet(DirectControlMigration.SelectKind, Width: select.Width))
+                throw new AuthenticationException("Invalid direct control selection");
+            if (select.Width == 0) return null;
+
+            deadline.CancelAfter(DirectControlMigration.PrepareLimit + TimeSpan.FromSeconds(1));
+            var ticket = new SessionTicket(DateTimeOffset.UtcNow + DirectControlMigration.PrepareLimit);
+            using var slot = attachments?.Register(DirectControlMigration.BindKind, ticket);
+            await Wire.Write(control, new(DirectControlMigration.TicketKind, 1, Text: ticket.Value), deadline.Token);
+            var binding = Bind();
+            bool attached = false;
+            try
+            {
+                var prepared = await Wire.Read(control, deadline.Token, 2048);
+                if (prepared.Width is < 0 or > 1 || prepared != new Packet(DirectControlMigration.PreparedKind, Width: prepared.Width))
+                    throw new AuthenticationException("Invalid direct control preparation result");
+                if (prepared.Width == 0) return null;
+                var incoming = await binding;
+                slot?.Detach();
+                attached = true;
+                return incoming;
+            }
+            finally
+            {
+                if (!attached)
+                {
+                    await deadline.CancelAsync();
+                    try { (await binding).Dispose(); }
+                    catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+                    catch (Exception error) when (ConnectionRecovery.IsTransient(error)) { }
+                }
+            }
+
+            async Task<IncomingConnection> Bind()
+            {
+                var incoming = await Attach(slot, 2048, deadline.Token);
+                try
+                {
+                    if (!DirectControlMigration.IsTicket(incoming.First, DirectControlMigration.BindKind) ||
+                        !ticket.Consume(incoming.First.Text, DateTimeOffset.UtcNow))
+                        throw new AuthenticationException("Direct control attachment binding rejected");
+                    if (synthetic && Environment.GetEnvironmentVariable("RELAXDESK_TEST_DROP_DIRECT_CONTROL_BIND") == "1")
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
+                        throw new IOException("Synthetic direct control channel closed before acknowledgement");
+                    }
+                    await Wire.Write(incoming.Stream, new(DirectControlMigration.BoundKind, 1), deadline.Token);
+                    return incoming;
+                }
+                catch { incoming.Dispose(); throw; }
+            }
+        }
         void RetireInitialVideoPath()
         {
             if (directTcpStandby) mediaConnection?.Dispose();
@@ -475,8 +537,13 @@ internal static class VideoHostSession
         var controlCounters = new TrafficAccountingCounters();
         var controlTraffic = new TrafficAccountingStream(quicControl ?? control, leaveOpen: quicControl is null, sharedCounters: controlCounters);
         ControlFallbackChannel? controlFallback = null;
-        Task WriteControlPacket(Packet packet, CancellationToken token) =>
-            controlFallback?.Write(packet, token) ?? Wire.Write(controlTraffic, packet, token);
+        var directControlReady = prepareDirectControl
+            ? new TaskCompletionSource<DirectControlMigration?>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        async Task WriteControlPacket(Packet packet, CancellationToken token)
+        {
+            var migration = directControlReady is null ? null : await directControlReady.Task.WaitAsync(token);
+            await (migration?.Write(packet, token) ?? controlFallback?.Write(packet, token) ?? Wire.Write(controlTraffic, packet, token));
+        }
         var fileCounters = new TrafficAccountingCounters();
         var dataTraffic = data is null ? null : new TrafficAccountingStream(data, sharedCounters: fileCounters);
         var clipboardCounters = new TrafficAccountingCounters();
@@ -489,6 +556,7 @@ internal static class VideoHostSession
         using var controlWrite = new SemaphoreSlim(1);
         async Task WriteControl(Packet packet)
         {
+            if (directControlReady is not null) await directControlReady.Task.WaitAsync(session.Token);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token); deadline.CancelAfter(TimeSpan.FromSeconds(2));
             await controlWrite.WaitAsync(deadline.Token);
             try { await WriteControlPacket(packet, deadline.Token); }
@@ -888,13 +956,14 @@ internal static class VideoHostSession
             {
                 Packet request;
                 try { request = await Wire.Read(standbyMedia!, session.Token, 2048); }
-                catch (Exception error) when (directTcpStandby && !session.IsCancellationRequested &&
+                catch (Exception error) when ((directTcpStandby || quicBudget != 0 || Volatile.Read(ref activeRecovered) is not null) &&
+                    !session.IsCancellationRequested &&
                     error is IOException or SocketException)
                 {
-                    // The optional standby can fail independently of healthy direct video.
+                    // An active video path can outlive its optional standby.
                     break;
                 }
-                if (directTcpStandby && offerStandbyKeepAlive && request == new Packet(TcpVideoFallbackProtocol.KeepAlive))
+                if (offerStandbyKeepAlive && request == new Packet(TcpVideoFallbackProtocol.KeepAlive))
                     continue;
                 if (request != new Packet("media-fallback-v2"))
                     throw new InvalidDataException("Invalid TCP media fallback request");
@@ -952,14 +1021,15 @@ internal static class VideoHostSession
             if (elevated is not null) elevated.Release(session.Token).GetAwaiter().GetResult();
             else inputDesktop?.ReleaseAll();
         }
+        void ReleaseControlInput()
+        {
+            int held = synthetic ? inputDesktop?.HeldCount ?? 0 : 0;
+            ReleaseDisplayInput();
+            if (synthetic) HostSessionLog.Write($"test_control_handoff_release before={held} after={inputDesktop?.HeldCount ?? 0}");
+        }
         if (offerControlFallback && quicControl is not null)
             controlFallback = new(controlTraffic, new TrafficAccountingStream(control, leaveOpen: true, sharedCounters: controlCounters),
-                host: true, session.Token, () =>
-                {
-                    int held = synthetic ? inputDesktop?.HeldCount ?? 0 : 0;
-                    ReleaseDisplayInput();
-                    if (synthetic) HostSessionLog.Write($"test_control_handoff_release before={held} after={inputDesktop?.HeldCount ?? 0}");
-                });
+                host: true, session.Token, ReleaseControlInput, keepStandbyAlive: offerControlKeepAlive);
         bool elevatedInputForwarded = false;
         int ignoredDisplayInputs=0;
         bool ordinaryInputBlocked = false;
@@ -968,9 +1038,20 @@ internal static class VideoHostSession
             ? new(initialDesktop.Epoch, displays!.Switch.Generation) : null;
         var input = Task.Run(async () =>
         {
+            using var directControl = prepareDirectControl ? await PrepareDirectControl() : null;
+            if (prepareDirectControl && stopAttachmentListener) listener.Stop();
+            var directControlMigration = directControl is null ? null : new DirectControlMigration(controlTraffic,
+                new TrafficAccountingStream(directControl.Stream, sharedCounters: controlCounters), host: true, session.Token, ReleaseControlInput);
+            directControlReady?.TrySetResult(directControlMigration);
+            if (directControlMigration is not null)
+            {
+                await firstFrameSent.Task.WaitAsync(session.Token);
+                await directControlMigration.OfferAfterFirstFrame(session.Token);
+            }
             while (true)
             {
-                var packet = await (controlFallback?.Read(session.Token) ?? SessionControl.Read(controlTraffic, session.Token));
+                var packet = await (directControlMigration?.Read(session.Token) ?? controlFallback?.Read(session.Token) ??
+                    SessionControl.Read(controlTraffic, session.Token));
                 if (packet.Kind == QuicRecoveryProtocol.IceDescriptionKind)
                 {
                     var pendingIce = Volatile.Read(ref currentProbe);

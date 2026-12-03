@@ -102,7 +102,7 @@ internal static class DeviceDirectoryChecks
              "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
              verifyQuota ? "131072" : "17179869184",
              "--Relay:PairTimeoutSeconds", verifyQuota ? "1" : "12",
-             "--Relay:IdleSeconds", verifyQuota || ice?.DirectTcpSoak == true ? "30" : "3600",
+             "--Relay:IdleSeconds", verifyQuota || ice?.DirectTcpSoak == true || ice?.ControlIdleSoak == true || ice?.BackgroundIdleSoak == true ? "30" : "3600",
              "--Relay:MaxSessions", verifyQuota || soak ? "3" : "128",
              "--Relay:MaxPendingChannels", verifyQuota ? "1" : "256"], time);
 

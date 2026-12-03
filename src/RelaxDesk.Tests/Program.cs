@@ -30,6 +30,7 @@ if (args is ["--relay-soak", var soakSeconds])
 }
 if (args is ["--video-settings"]) { Console.WriteLine($"PASS {await VideoSettingsChecks.Run() + AutomaticVideoQualityChecks.Run()} video settings and automatic quality checks"); return; }
 if (args is ["--quic-streams"]) { await QuicStreamChecks.Run(); return; }
+if (args is ["--control-fallback"]) { await ControlFallbackChecks.Run(); return; }
 if (args is ["--relay-host", var relayHostPath]) { await DeviceDirectoryChecks.Run(relayHostPath); return; }
 if (args is ["--relay-standby-unavailable", var unavailableStandbyHostPath])
 {
@@ -43,10 +44,40 @@ if (args is ["--relay-file-reattach", var fileRecoveryHostPath])
         (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true, SameSessionFileRecovery: true));
     return;
 }
+if (args.Length is 2 or 3 && args[0] == "--relay-direct-control-migration")
+{
+    await DeviceDirectoryChecks.Run(args[1], new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
+        MoveControlToDirectTcp: true, WpfDirectControlViewer: args.Length == 3 ? args[2] : null));
+    return;
+}
+if (args is ["--relay-direct-control-bind-loss", var bindLossHost])
+{
+    await DeviceDirectoryChecks.Run(bindLossHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true, DropDirectControlBinding: true));
+    return;
+}
+if (args is ["--relay-direct-control-idle", var idleDirectControlHost])
+{
+    await DeviceDirectoryChecks.Run(idleDirectControlHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
+        MoveControlToDirectTcp: true, ControlIdleSoak: true));
+    return;
+}
 #if WINDOWS
+if (args is ["--relay-background-ice-idle", var backgroundIdleHostPath, "initial" or "reconnect"])
+{
+    await WindowsIceRelayChecks.RunIdleBackgroundRecovery(backgroundIdleHostPath, tcpReconnect: args[2] == "reconnect");
+    return;
+}
 if (args is ["--relay-control-fallback", var controlFallbackHostPath])
 {
     await WindowsIceRelayChecks.RunControlFallback(controlFallbackHostPath);
+    return;
+}
+if (args is ["--relay-control-fallback-idle", var idleControlFallbackHostPath])
+{
+    await WindowsIceRelayChecks.RunControlFallback(idleControlFallbackHostPath, idleSoak: true);
     return;
 }
 if (args is ["--relay-direct-tcp-then-ice-idle", var idleDirectTcpHostPath])
@@ -99,6 +130,7 @@ await HostListenChecks.Run();
 IceCandidateChecks.Run();
 await DeviceDirectoryChecks.Run();
 await QuicStreamChecks.Run();
+await ControlFallbackChecks.Run();
 await SessionAttachmentChecks.Run();
 await LoopbackRelayChecks.Run();
 int count = await SessionAdmissionChecks.Run();

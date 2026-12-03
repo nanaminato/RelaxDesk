@@ -14,7 +14,7 @@ public sealed partial class ViewerWindow
 {
     Action<SessionClient>? fileConnectionForVerification;
 
-    internal static void VerifyFileReattach(Application app, string hostPath, string output)
+    internal static void VerifyFileReattach(Application app, string hostPath, string output, bool controlFallback = false)
     {
         const string user = "file-recovery-fixture";
         string password = Guid.NewGuid().ToString("N");
@@ -86,13 +86,31 @@ public sealed partial class ViewerWindow
             {
                 string pin = await ready.Task.WaitAsync(ct);
                 var target = new ConnectionTarget("127.0.0.1", port, true, pin, password,
-                    SessionCapabilities.All, Network: NetworkMode.Tcp, FullControl: true, UserName: user, RgbLossless: true);
+                    SessionCapabilities.All, Network: controlFallback ? NetworkMode.Auto : NetworkMode.Tcp,
+                    FullControl: true, UserName: user, RgbLossless: true);
                 running = window.ConnectVideoAttempt(target, null, ct, () => { });
                 await Until(() => window.smokeFrames > 0 && window.fileQueue is not null && connection is not null);
                 if (connection is not { SupportsFileRecovery: true, Data: { } oldFile })
                     throw new IOException("Viewer did not negotiate file reattachment");
                 var oldControl = connection.Control;
                 var oldVideo = connection.Video;
+                if (controlFallback)
+                {
+                    if (!connection.SupportsControlFallback || !connection.ControlUsesQuic || oldVideo.TransportName != "UDP")
+                        throw new IOException("Viewer did not negotiate QUIC control fallback");
+                    int before = window.smokeFrames;
+                    long controlCutAt = Stopwatch.GetTimestamp();
+                    oldControl.Dispose();
+                    await Until(() => !connection.ControlUsesQuic);
+                    double handoffMs = Stopwatch.GetElapsedTime(controlCutAt).TotalMilliseconds;
+                    await Until(() => window.smokeFrames > before + 3);
+                    if (connection.Video.TransportName != "UDP" || !ReferenceEquals(connection.Video, oldVideo) ||
+                        !ReferenceEquals(connection.Data, oldFile) || Volatile.Read(ref approvals) != 1)
+                        throw new IOException("WPF did not preserve video and files during control fallback");
+                    Console.WriteLine($"PASS WPF replaced failed QUIC control with original TLS in {handoffMs:F1} ms while UDP video and file attachment continued");
+                    await Finish();
+                    return;
+                }
                 var originalQueue = window.fileQueue!;
                 var id = (await originalQueue.EnqueueUploads([source], "", ct)).Single();
                 await Until(() => originalQueue.Snapshot().Any(job => job.Id == id && job.CompletedBytes >= 128 * 1024));
@@ -112,12 +130,7 @@ public sealed partial class ViewerWindow
                         $"new_file={!ReferenceEquals(connection.Data, oldFile)}, same_control={ReferenceEquals(connection.Control, oldControl)}, " +
                         $"same_video={ReferenceEquals(connection.Video, oldVideo)}, frames_after_cut={window.smokeFrames - frameAtCut}, approvals={Volatile.Read(ref approvals)}");
                 Console.WriteLine($"PASS WPF kept the same upload job, resumed at byte {restored.ResumedFrom}, and matched SHA-256 in {Stopwatch.GetElapsedTime(cutAt).TotalMilliseconds:F1} ms with live video and original control");
-                window.StopConnection();
-                await running;
-                await host.StandardInput.WriteLineAsync("STOP");
-                await host.StandardInput.FlushAsync(ct);
-                window.Close();
-                app.Shutdown();
+                await Finish();
             }
             catch (Exception error)
             {
@@ -129,6 +142,16 @@ public sealed partial class ViewerWindow
                 app.Shutdown(1);
             }
         };
+
+        async Task Finish()
+        {
+            window.StopConnection();
+            await running!;
+            await host.StandardInput.WriteLineAsync("STOP");
+            await host.StandardInput.FlushAsync(ct);
+            window.Close();
+            app.Shutdown();
+        }
 
         try
         {

@@ -190,6 +190,9 @@ internal sealed class RemoteDesktopSession : IDisposable
             RequestQuicRecovery = datagrams && relay is not null,
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicControl = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
+            RequestControlFallback = true,
+            RequestDirectControlMigration = allowLocalCandidates,
+            ControlFallbackCommitted = ReleaseAllInputs,
             OpenIceVideo = datagrams && relay is not null ? () => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) : null,
             OpenRecoveryIceVideo = datagrams && relay is not null ? attempt => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost, stunAttempt: attempt) : null,
             RecoverIceAfterTcpReconnect = preferTcp && datagrams,
@@ -294,7 +297,7 @@ internal sealed class RemoteDesktopSession : IDisposable
 
         StatusChanged?.Invoke(AndroidStrings.Get("status_connected_receiving"));
 
-        var controlWriteTask = RunControlWriterAsync(client.Control, activeCts.Token);
+        var controlWriteTask = RunControlWriterAsync(client, activeCts.Token);
         var heartbeatTask = ControlHeartbeat.Run(token =>
         {
             long seq = Interlocked.Increment(ref sequence);
@@ -315,6 +318,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             while (true)
             {
                 await Task.Delay(TimeSpan.FromSeconds(1), activeCts.Token).ConfigureAwait(false);
+                UpdateSessionPaths(client);
                 videoSettings.Pump();
                 if (++ticks % 5 == 0)
                 {
@@ -336,6 +340,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
         finally
         {
+            RequiresTcpRecovery = client.RequiresTcpRecovery;
             ReleaseAllInputs();
             activeCts.Cancel();
             videoQueue.Complete();
@@ -356,7 +361,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
     }
 
-    async Task RunControlWriterAsync(Stream controlStream, CancellationToken ct)
+    async Task RunControlWriterAsync(SessionClient client, CancellationToken ct)
     {
         long writtenSequence = 0;
         await foreach (var packet in controlQueue.ReadAllAsync(ct).ConfigureAwait(false))
@@ -368,7 +373,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                 if (ordered.QueryVideoQueue is null) networkProbe.Sent(ordered.Sequence);
                 pendingPings[ordered.Sequence] = Stopwatch.GetTimestamp();
             }
-            await Wire.Write(controlStream, ordered, ct).ConfigureAwait(false);
+            await client.WriteControl(ordered, ct).ConfigureAwait(false);
         }
     }
 
@@ -463,7 +468,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         {
             while (!ct.IsCancellationRequested)
             {
-                var packet = await SessionControl.Read(client.Control, ct).ConfigureAwait(false);
+                var packet = await client.ReadControl(ct).ConfigureAwait(false);
                 if (recovery.IsCompleted) await recovery.ConfigureAwait(false);
                 if (packet.Kind is QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind)
                 {

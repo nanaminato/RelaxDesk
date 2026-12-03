@@ -77,7 +77,9 @@ Relay 控制会话的直连 TCP 视频完成绑定后，新建的文件、剪贴
 
 备用连接在发送绑定票据前遇到传输故障或超过 4 秒连接时限，Viewer 会在原控制流上放弃该备用流。Host 取消待绑定连接并继续提供已认证的直连画面。身份不匹配和绑定拒绝仍按认证错误处理。`--relay-standby-unavailable <Host.dll>` 模拟 Relay 暂停接收视频连接，并验证直连视频和业务通道继续工作。
 
-双方协商 `tcp-video-standby-keepalive-v1` 时，Viewer 每 10 秒通过原 TLS 备用流发送一次保活。保活与回退请求串行写入，两秒内无法写入即关闭备用流。关闭视频时取消保活。`--relay-direct-tcp-then-ice-idle <Host.dll>` 在 Relay 空闲上限设为 30 秒时维持直连视频至少 35 秒，再切断直连并验证原备用流仍能传输关键帧。
+双方协商 `tcp-video-standby-keepalive-v1` 时，Viewer 每 10 秒通过原 TLS 备用流发送一次保活。直连 TCP 或 QUIC 视频活跃期间均可维持备用流。保活与回退请求串行写入，两秒内无法写入即关闭备用流。关闭视频时取消保活。`--relay-direct-tcp-then-ice-idle <Host.dll>` 在 Relay 空闲上限设为 30 秒时维持直连视频至少 35 秒，再切断直连并验证原备用流仍能传输关键帧。
+
+使用账号及设备证明的后台 ICE 会话也协商同一保活能力，包括先经 Relay 出画和故障后通过 TCP 重连的会话。首次本机审批的旧握手继续使用原编解码器列表。`--relay-background-ice-idle <Host.dll> initial|reconnect` 在 30 秒 Relay 空闲上限下，让后台升级后的 UDP 视频运行至少 35 秒，再验证原 TLS 视频流能恢复画面。
 
 建议 Core/Transport 下 ConnectionOrchestrator、CandidateGatherer、PathMonitor，复用 DirectTcpCandidates、DeviceRelayTransport、SessionClient、ConnectionRecovery、ICE/QUIC 附件；不让 UI 或媒体直接选路。状态 Discover -> Probe -> Verify -> Admit -> Active -> Recover/Upgrade -> Closed。并行探测不等于并行登录：先验证 Host 证书及路径可用性，单一赢家提交密码/设备证明/审批，输家取消并释放 socket、票据和容量。Relay 信令与数据路径分开。
 
@@ -108,6 +110,24 @@ Windows Host 收到网络地址或可用性变化通知时，取消尚未提交�
 Windows 角色包默认附带 libjuice、许可证和源码链接，包验证会实际加载 DLL 并运行候选收集。Android 的 ICE 构建使用 `RelaxDeskRequireIce=true` 检查目标 ABI 的原生库和随附通知，构建步骤见 [Android Viewer](ANDROID-VIEWER.md)。
 
 先完成 P0 的新连接选路，再做活跃会话迁移。会话身份独立于 transport；复用现有 reconnect-only、QUIC 可靠流、附件票据及视频回退机制。设计版本化 path-offer/accept/commit/abort，绑定 session ID、双方身份、generation、短期一次性票据；新路径完成 TLS 和业务通道验证后才提交，旧路径保持至双方确认。每代只有一个有效控制写入者，禁止重复输入；切换释放按键/鼠标状态或按现有清理规则重建，视频丢弃旧代队列并请求关键帧，音频/剪贴板去重，文件用已有续传票据和偏移校验。不能安全迁移的通道先保留原路径，或明确有界重连，不宣称无感。
+
+Windows Viewer 与 Host 协商 `control-fallback-v1` 后，初始 QUIC 控制流失效时可以回到同一会话最初已认证的 TCP/TLS 控制流。Host 退役旧控制流并释放已按住的键鼠输入，再在备用流上确认切换。切换保留原控制序号窗口，发送结果未知的旧消息不重放。`--control-fallback` 验证已到达旧流但写入返回失败的消息不会重复送达；`--relay-control-fallback <Host.dll>` 验证原生 QUIC 控制断流后 TLS 应答、输入释放及原 QUIC 视频继续；WPF 的 `--control-fallback-contracts <Host.dll> <output>` 验证实际界面会话。
+
+在自动模式下，支持 `direct-control-migration-v1` 的 Relay 控制会话可使用已验证的直连 TCP 视频地址准备新控制流。新连接单独校验原 Host 指纹，并绑定同会话的短期一次性票据。Host 成功发送首帧后，通过原控制流提出切换；Viewer 接受后等待提交，Host 释放按住的键鼠再启用新流。控制序号窗口沿用原会话，Relay 控制保留为备用。`--relay-direct-control-migration <Host.dll>` 覆盖 Relay 到直连，以及直连中断后回到原 Relay；两次切换都沿用视频和文件连接。当前每会话最多主动迁移一次。
+
+运行 `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-migration <Host.dll> <RelaxDesk.Viewer.dll>` 可验证同一流程的 WPF 表现。测试启动本机 HTTPS/WSS Relay 和合成画面的 Windows Host，记录一次授权并等待工具栏显示直连控制。测试只关闭直连控制流，随后检查工具栏更新为 Relay、原视频和文件通道仍在、窗口继续呈现新帧，并检查会话正常结束。工具栏测量包含界面刷新耗时。跨设备与物理桌面测试需在目标机器上另行执行。
+
+核心测试入口 `--control-fallback` 还覆盖直连流准备完成后、迁移提议发出前已经关闭的情况，确认双方仍可在原 Relay 控制流上完成一次请求和应答。
+
+`--relay-direct-control-bind-loss <Host.dll>` 在 Host 消费一次性票据后延迟一秒，再在发送绑定应答前中断直连。测试验证视频在该准备阶段结束前已收到首帧，随后原 Relay 控制流正常应答。候选连接与绑定共用最多 5 秒预算，普通控制消息等待准备结果以保持原协议顺序。传输中断或用尽该预算时保留原会话，收到无效绑定应答时拒绝认证。
+
+`--relay-direct-control-idle <Host.dll>` 将 Relay 空闲上限设为 30 秒。控制迁到已验证的直连 TCP 后，测试持续读视频并在直连控制上定期验证心跳，至少维持 35 秒。之后只切断直连控制，验证原 Relay 控制可以应答，视频和文件连接仍保留在同一会话内。
+
+角色包可用 `scripts/verify-role-packages.ps1` 的 `-TestsApplication <RelaxDesk.Tests.dll>` 选项验证直连控制迁移。该检查直接启动从 ZIP 解压的 Host 和 Viewer EXE。
+
+Android Viewer 在允许本地候选的自动模式中也会请求直连 TCP 控制迁移，并在支持可靠 QUIC 流时协商 QUIC 控制回退。提交切换时释放本地按住的输入状态，HUD 每秒按实际控制路径更新，即使画面静止也会刷新。Android 真机验收需使用已授权 Host，分别验证首帧后迁移、只断开直连控制后的 Relay 回退，以及触摸或按键在切换后正常释放。
+
+双方协商 `control-standby-keepalive-v1` 时，Viewer 在 QUIC 控制流活跃期间每 10 秒向原 TCP/TLS 备用流发送保活。此消息只用于维持备用连接，不进入按键鼠标或业务控制队列，也不消耗控制序号。`--relay-control-fallback-idle <Host.dll>` 把 Relay 空闲上限设为 30 秒，等待至少 35 秒后依次切断 QUIC 控制和视频，验证两条备用流接管后仍能收到控制回执和视频关键帧。
 
 协商文件续传的 Windows Viewer 会在传输故障后短期保留队列，只有重连后的 Host 指纹和文件范围都匹配时才恢复，并保留原任务 ID。Host 将续传记录绑定到已证明的 Viewer 设备指纹，其他设备无法认领或删除该记录。用户结束或耗尽重连预算时释放队列。启用真实剪贴板文件来源的 Host 会话仍不协商续传。可用 `--relay-host <Host.dll>` 验证合成 Host 的 Relay 上传中断、非零偏移续传及 SHA-256 完整性，`--file-resume-contracts <output>` 覆盖跨设备票据拒绝及 Windows 文件队列接管。
 

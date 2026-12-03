@@ -43,7 +43,7 @@ internal sealed class AutoFallbackVideoChannel(
             {
                 MediaFrame tcpFrame;
                 try { tcpFrame = await pendingStandby; }
-                catch (Exception error) when (initialDirectTcp && !cancellation.IsCancellationRequested &&
+                catch (Exception error) when ((initialDirectTcp || standbyWriter is not null) && !cancellation.IsCancellationRequested &&
                     error is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
                 {
                     standbyUnavailable = true;
