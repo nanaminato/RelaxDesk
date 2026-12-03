@@ -224,7 +224,9 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 用 `-RegisterViewerRunAlias` 构建的 Viewer 候选包通过 HKCU App Paths 登记 `relaxpack-rdesk.exe`。用 `-VerifyViewerRunAlias` 验收时，脚本核对别名目标，用 Windows Shell 按名称运行一次 `--version`，并检查卸载清除了候选别名且保留原有 `rdesk.exe` 登记。三项验收已用同一对真实角色候选包同时通过。
 
-验证正式别名时，可另外指定 `-ViewerRunAlias rdesk.exe`。候选清单会在 Viewer 条目中记录选定的别名。应先使用迁移预检确认当前用户和系统范围内的别名状态，再在专用账户验证首次登记及卸载。本机的冲突测试确认，已有 Inno Viewer 的 HKCU `rdesk.exe` 目标保持不变，候选安装返回退出码 4，指定安装目录未提交。正式别名的首次登记仍待干净账户验证。
+验证正式别名时，可另外指定 `-ViewerRunAlias rdesk.exe`。候选清单会在 Viewer 条目中记录选定的别名。应先使用迁移预检确认当前用户和系统范围内的别名状态。本机的冲突测试确认，已有 Inno Viewer 的 HKCU `rdesk.exe` 目标保持不变，候选安装返回退出码 4，指定安装目录未提交。
+
+Windows 2025 hosted 对照在 Inno 卸载后安装带正式别名的 RelaxPack 候选。框架依赖与自包含各通过 71 项检查，确认 `rdesk.exe` 登记指向新安装目录中的可执行文件、卸载清除目标值，以及 Viewer 偏好和设备库继续保留。该项检查核对登记与目标文件。Windows Home 干净账户的正式别名迁移和 Shell 启动仍待实测。[迁移报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47102237877#artifacts)
 
 本机使用历史提交 `fc7a9bf` 和 `761cfe2` 的完整角色载荷通过了上述验收。Host 单次升级用时 4,540.7 ms，Viewer 用时 2,882.1 ms。锁定测试使用独占打开的 `package.json`，用户数据测试使用安装目录外的隔离哨兵文件。
 
