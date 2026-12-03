@@ -43,9 +43,14 @@ internal sealed class RemoteDesktopSession : IDisposable
     string sessionPathStatus = "";
     public string SessionPathStatus => Volatile.Read(ref sessionPathStatus);
 
-    void UpdateSessionPaths(SessionClient client) => Volatile.Write(ref sessionPathStatus,
-        client.ReadSessionPaths().Describe((video, control) => AndroidStrings.Format("Viewer.SessionPaths", video, control),
+    SessionPaths UpdateSessionPaths(SessionClient client)
+    {
+        var paths = client.ReadSessionPaths();
+        Volatile.Write(ref sessionPathStatus, paths.Describe(
+            (video, control) => AndroidStrings.Format("Viewer.SessionPaths", video, control),
             AndroidStrings.Get("Viewer.PathDirect")));
+        return paths;
+    }
 
     public AndroidPipelineTelemetry Telemetry => telemetry;
     public bool AudioMuted { get { lock (audioLock) return audioMuted; } }
@@ -171,6 +176,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             throw new AuthenticationException("Invalid host or port.");
 
         ct.ThrowIfCancellationRequested();
+        long attemptStarted = Stopwatch.GetTimestamp();
+        string diagnosticId = Guid.NewGuid().ToString("N");
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
@@ -242,6 +249,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                 : AndroidStrings.Format("err_timeout_step", connectStep)); }
         }
 
+        long connectedAt = Stopwatch.GetTimestamp();
         SupportsSecureAttention = client.SupportsLockedConsoleSas;
         SupportsVideoScaling = client.SupportsVideoScaling;
         if (!string.IsNullOrEmpty(client.VerifiedFingerprint))
@@ -287,7 +295,9 @@ internal sealed class RemoteDesktopSession : IDisposable
                     if (DiagnosticLogPreference.Enabled)
                     {
                         uint quicRtt = client.ReadVideoNetworkStatistics()?.Quic?.RttMicroseconds ?? 0;
-                        global::Android.Util.Log.Info("RelaxDesk", $"first_frame_presented transport={client.Video.TransportName} quic_rtt_us={quicRtt}");
+                        var paths = client.ReadSessionPaths();
+                        global::Android.Util.Log.Info("RelaxDesk", FormattableString.Invariant(
+                            $"first_frame_presented transport={client.Video.TransportName} quic_rtt_us={quicRtt} correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds:F0} reconnect={reconnectOnly} video_path={paths.Video} control_path={paths.Control}"));
                     }
                     FirstFramePresented?.Invoke();
                 }
@@ -315,10 +325,17 @@ internal sealed class RemoteDesktopSession : IDisposable
         var telemetryTask = Task.Run(async () =>
         {
             int ticks = 0;
+            SessionPaths? loggedPaths = null;
             while (true)
             {
+                var paths = UpdateSessionPaths(client);
+                if (DiagnosticLogPreference.Enabled && paths != loggedPaths)
+                {
+                    loggedPaths = paths;
+                    global::Android.Util.Log.Info("RelaxDesk", FormattableString.Invariant(
+                        $"adaptive_path correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} video_path={paths.Video} control_path={paths.Control}"));
+                }
                 await Task.Delay(TimeSpan.FromSeconds(1), activeCts.Token).ConfigureAwait(false);
-                UpdateSessionPaths(client);
                 videoSettings.Pump();
                 if (++ticks % 5 == 0)
                 {
