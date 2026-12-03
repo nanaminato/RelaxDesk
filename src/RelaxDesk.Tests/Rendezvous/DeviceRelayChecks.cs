@@ -817,6 +817,7 @@ internal static class DeviceRelayChecks
                             "video_path=PeerTcp control_path=Relay", StringComparison.Ordinal)))
                         throw new IOException("Viewer diagnostic log omitted the recovered route");
                     foreach (string line in diagnosticLines.Where(line => line.Contains("operation=first-frame ", StringComparison.Ordinal) ||
+                        line.Contains("operation=connect-start reconnect=", StringComparison.Ordinal) ||
                         line.Contains("operation=adaptive_path ", StringComparison.Ordinal)))
                         Console.WriteLine(line);
                     Console.WriteLine("PASS WPF diagnostics record first-frame timing and active routes without the fixture password or device ID");

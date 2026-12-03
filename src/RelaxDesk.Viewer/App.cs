@@ -241,6 +241,7 @@ public sealed partial class ViewerWindow : Window
         using var diagnosticScope=DiagnosticCorrelation.Begin();
         string diagnosticId = DiagnosticCorrelation.Current;
         long attemptStarted = Stopwatch.GetTimestamp();
+        ViewerSessionLog.Record($"connect-start reconnect={previousPin is not null}", correlationId: diagnosticId);
         lastChannelTraffic = null;
         managedClipboardBusy = false;
         TrafficAccountingStream? controlTraffic = null, fileTraffic = null, clipboardTraffic = null, audioTraffic = null;
@@ -412,7 +413,6 @@ public sealed partial class ViewerWindow : Window
         CompositionTarget.Rendering += Rendering;
         try
         {
-            if (smoke is null) ViewerSessionLog.Record("connect-start");
             LocalizedText.Bind(status,"Text","Viewer.StatusConnecting");
             using(var connecting=CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token))
             {

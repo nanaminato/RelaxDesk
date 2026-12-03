@@ -178,6 +178,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         ct.ThrowIfCancellationRequested();
         long attemptStarted = Stopwatch.GetTimestamp();
         string diagnosticId = Guid.NewGuid().ToString("N");
+        if (DiagnosticLogPreference.Enabled)
+            global::Android.Util.Log.Info("RelaxDesk", $"connect_start correlation_id={diagnosticId} reconnect={reconnectOnly}");
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
