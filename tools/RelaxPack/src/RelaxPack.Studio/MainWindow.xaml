@@ -317,6 +317,7 @@
                             <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="*"/>
                             <DataGridTextColumn Header="StudioDisplayName" Binding="{Binding DisplayName}" Width="*"/>
                             <DataGridTextColumn Header="StudioExecutable" Binding="{Binding Executable}" Width="2*"/>
+                            <DataGridCheckBoxColumn Header="StudioServiceAutomaticStart" Binding="{Binding AutomaticStart}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>

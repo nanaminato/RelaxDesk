@@ -620,10 +620,13 @@ Expect<IOException>(() => serviceDeployment.Update(null, [serviceFixture], verif
 scm.State = scm.State! with { Stopped = false };
 Expect<IOException>(() => serviceDeployment.Update([serviceFixture], null, verifyOnly: true));
 scm.State = scm.State! with { Stopped = true };
-var modifiedService = serviceFixture with { DisplayName = "Updated Worker" };
+var modifiedService = serviceFixture with { DisplayName = "Updated Worker", AutomaticStart = true };
 serviceDeployment.Update([serviceFixture], [modifiedService]);
 serviceDeployment.Update([serviceFixture], [modifiedService]); // replay after SCM change and before cleanup
-Require(scm.State?.Registration.DisplayName == modifiedService.DisplayName, "Service recovery did not retain the update");
+Require(scm.State?.Registration is { AutomaticStart: true } updated && updated.DisplayName == modifiedService.DisplayName,
+    "Service recovery did not retain the update");
+Expect<IOException>(() => serviceDeployment.Update([serviceFixture with { DisplayName = modifiedService.DisplayName }],
+    null, verifyOnly: true));
 serviceDeployment.Update([modifiedService], null);
 Require(scm.State is null, "Service uninstall did not remove the owned registration");
 

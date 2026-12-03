@@ -51,7 +51,8 @@
         "properties": {
           "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" },
           "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
-          "executable": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$" }
+          "executable": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$" },
+          "automaticStart": { "type": "boolean", "default": false, "description": "Start with Windows. Setup leaves the service stopped after registering it." }
         }
       }
     },

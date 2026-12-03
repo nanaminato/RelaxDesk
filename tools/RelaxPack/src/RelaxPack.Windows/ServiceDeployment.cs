@@ -2,7 +2,7 @@ using RelaxPack.Core;
 
 namespace RelaxPack.Windows;
 
-public sealed record ServiceRegistration(string BinaryCommand, string DisplayName);
+public sealed record ServiceRegistration(string BinaryCommand, string DisplayName, bool AutomaticStart = false);
 public sealed record ServiceSnapshot(ServiceRegistration Registration, bool StandardSettings, bool Stopped);
 
 public interface IServiceRegistry
@@ -57,10 +57,11 @@ public sealed class ServiceDeployment(IServiceRegistry registry, string root, st
     }
 
     private ServiceRegistration Register(InstallService service) =>
-        new($"\"{Paths.Under(root, service.Executable)}\"", service.DisplayName);
+        new($"\"{Paths.Under(root, service.Executable)}\"", service.DisplayName, service.AutomaticStart);
 
     private static bool Matches(ServiceSnapshot current, ServiceRegistration? expected) =>
         expected is not null && current.StandardSettings
         && current.Registration.BinaryCommand.Equals(expected.BinaryCommand, StringComparison.OrdinalIgnoreCase)
-        && current.Registration.DisplayName == expected.DisplayName;
+        && current.Registration.DisplayName == expected.DisplayName
+        && current.Registration.AutomaticStart == expected.AutomaticStart;
 }

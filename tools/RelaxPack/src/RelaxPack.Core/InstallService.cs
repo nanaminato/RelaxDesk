@@ -1,6 +1,9 @@
+using System.Text.Json.Serialization;
+
 namespace RelaxPack.Core;
 
-public sealed record InstallService(string Name, string DisplayName, string Executable)
+public sealed record InstallService(string Name, string DisplayName, string Executable,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AutomaticStart = false)
 {
     public static void Validate(InstallService[]? services, string productId, string? scope)
     {

@@ -43,7 +43,7 @@ $packages = foreach ($version in '1.0', '2.0') {
         installedAppIcon = 'Example.Service.exe'
         product = @{ id = $product; name = 'RelaxPack service fixture'; version = $version; publisher = 'Example' }
         sources = @(@{ directory = 'payload'; include = @('Example.Service.exe') })
-        services = @(@{ name = $name; displayName = $display; executable = 'Example.Service.exe' })
+        services = @(@{ name = $name; displayName = $display; executable = 'Example.Service.exe'; automaticStart = $version -eq '2.0' })
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $projectPath -Encoding utf8
     $result = dotnet $cliPath compile $projectPath $enginePath (Join-Path $output "setup-$version") | ConvertFrom-Json
     if ($LASTEXITCODE) { throw "Setup build failed for version $version." }
@@ -65,7 +65,8 @@ function Invoke-Setup($package, [int] $expected, [string[]] $options = @()) {
 
 function Assert-Service($package) {
     $service = Get-CimInstance Win32_Service -Filter "Name = '$name'"
-    if (!$service -or $service.DisplayName -cne $package.Display -or $service.StartMode -ne 'Manual' -or
+    $expectedMode = if ($package.Version -eq '2.0') { 'Auto' } else { 'Manual' }
+    if (!$service -or $service.DisplayName -cne $package.Display -or $service.StartMode -ne $expectedMode -or
         $service.StartName -ine 'NT AUTHORITY\LocalService' -or $service.PathName -ine ('"' + (Join-Path $app 'Example.Service.exe') + '"')) {
         throw "Unexpected SCM registration for $name."
     }
@@ -86,6 +87,7 @@ try {
     (Get-Service -Name $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
     Invoke-Setup $packages[1] 0
     Assert-Service $packages[1]
+    if ((Get-Service -Name $name).Status -ne 'Stopped') { throw 'Setup unexpectedly started the automatically configured service.' }
     $registration = Get-ItemProperty -LiteralPath $uninstallKey
     $cache = Join-Path $container 'Uninstallers'
     $pattern = '^"' + [regex]::Escape($cache) + '[\\/]([0-9a-f]{64})\.exe" '

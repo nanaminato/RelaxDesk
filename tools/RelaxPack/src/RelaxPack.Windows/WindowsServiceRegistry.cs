@@ -7,7 +7,9 @@ internal sealed unsafe partial class WindowsServiceRegistry : IServiceRegistry
 {
     private const string LocalService = @"NT AUTHORITY\LocalService";
     private const uint OwnProcess = 0x10;
+    private const uint AutoStart = 2;
     private const uint DemandStart = 3;
+    private const uint DelayedAutoStartInfo = 3;
     private const uint NormalError = 1;
     private const uint ServiceStopped = 1;
     private const uint ScmConnect = 1;
@@ -39,12 +41,15 @@ internal sealed unsafe partial class WindowsServiceRegistry : IServiceRegistry
                 var config = *(ServiceConfig*)buffer;
                 string binary = Marshal.PtrToStringUni(config.BinaryPath) ?? "";
                 string display = Marshal.PtrToStringUni(config.DisplayName) ?? "";
-                bool standard = config.ServiceType == OwnProcess && config.StartType == DemandStart
+                if (QueryServiceConfig2(service, DelayedAutoStartInfo, out int delayed, sizeof(int), out _) == 0)
+                    throw Error(name);
+                bool standard = config.ServiceType == OwnProcess && (config.StartType is DemandStart or AutoStart) && delayed == 0
                     && config.ErrorControl == NormalError && config.Tag == 0
                     && string.IsNullOrEmpty(Marshal.PtrToStringUni(config.LoadGroup))
                     && string.IsNullOrEmpty(Marshal.PtrToStringUni(config.Dependencies))
                     && string.Equals(Marshal.PtrToStringUni(config.Account), LocalService, StringComparison.OrdinalIgnoreCase);
-                return new ServiceSnapshot(new ServiceRegistration(binary, display), standard, state.CurrentState == ServiceStopped);
+                return new ServiceSnapshot(new ServiceRegistration(binary, display, config.StartType == AutoStart),
+                    standard, state.CurrentState == ServiceStopped);
             }
             finally { CloseServiceHandle(service); }
         }
@@ -72,14 +77,15 @@ internal sealed unsafe partial class WindowsServiceRegistry : IServiceRegistry
         nint manager = OpenManager(exists ? ScmConnect : ScmCreate);
         try
         {
+            uint startType = registration.AutomaticStart ? AutoStart : DemandStart;
             nint service = exists ? OpenService(manager, name, ChangeConfig)
-                : CreateService(manager, name, registration.DisplayName, QueryConfig, OwnProcess, DemandStart,
+                : CreateService(manager, name, registration.DisplayName, QueryConfig, OwnProcess, startType,
                     NormalError, registration.BinaryCommand, 0, 0, 0, LocalService, "");
             if (service == 0)
                 throw Error(name);
             try
             {
-                if (exists && ChangeServiceConfig(service, uint.MaxValue, uint.MaxValue, uint.MaxValue,
+                if (exists && ChangeServiceConfig(service, uint.MaxValue, startType, uint.MaxValue,
                     registration.BinaryCommand, 0, 0, 0, 0, 0, registration.DisplayName) == 0)
                     throw Error(name);
             }
@@ -142,6 +148,8 @@ internal sealed unsafe partial class WindowsServiceRegistry : IServiceRegistry
         nint group, nint tag, nint dependencies, nint account, nint password, string display);
     [LibraryImport("advapi32.dll", EntryPoint = "QueryServiceConfigW", SetLastError = true)]
     private static partial int QueryServiceConfig(nint service, byte* buffer, uint size, out uint needed);
+    [LibraryImport("advapi32.dll", EntryPoint = "QueryServiceConfig2W", SetLastError = true)]
+    private static partial int QueryServiceConfig2(nint service, uint level, out int value, uint size, out uint needed);
     [LibraryImport("advapi32.dll", SetLastError = true)]
     private static partial int QueryServiceStatus(nint service, out ServiceStatus status);
     [LibraryImport("advapi32.dll", SetLastError = true)]

@@ -98,7 +98,8 @@ public partial class MainWindow : Window
                 installerMessages.Add(new InstallerMessageRow { Language = entry.Language, Key = key, Message = message });
         services.Clear();
         foreach (var entry in project.Services ?? [])
-            services.Add(new ServiceRow { Name = entry.Name, DisplayName = entry.DisplayName, Executable = entry.Executable });
+            services.Add(new ServiceRow { Name = entry.Name, DisplayName = entry.DisplayName, Executable = entry.Executable,
+                AutomaticStart = entry.AutomaticStart });
         actions.Clear();
         foreach (var entry in project.Actions ?? [])
             actions.Add(new ActionRow
@@ -202,7 +203,8 @@ public partial class MainWindow : Window
             actions.Count == 0 ? null : actions.Select(row => new InstallAction(row.Phase.Trim(), row.Executable.Trim(),
                 JsonSerializer.Deserialize<string[]>(row.Arguments), row.TimeoutSeconds)).ToArray(),
             SetupScope.SelectedIndex == 1 ? "machine" : null,
-            services.Count == 0 ? null : services.Select(row => new InstallService(row.Name.Trim(), row.DisplayName, row.Executable.Trim())).ToArray(),
+            services.Count == 0 ? null : services.Select(row => new InstallService(row.Name.Trim(), row.DisplayName, row.Executable.Trim(),
+                row.AutomaticStart)).ToArray(),
             PayloadCompression.SelectedIndex > 0 ? (string)PayloadCompression.SelectedValue : null,
             RegisterInstalledApp.IsChecked == true, ReadInstallerCatalogs(),
             string.IsNullOrWhiteSpace(InstalledAppIcon.Text) ? null : InstalledAppIcon.Text.Trim(),
@@ -690,6 +692,7 @@ public partial class MainWindow : Window
 
     public sealed class ServiceRow
     {
+        public bool AutomaticStart { get; set; }
         public string Name { get; set; } = "";
         public string DisplayName { get; set; } = "";
         public string Executable { get; set; } = "";
