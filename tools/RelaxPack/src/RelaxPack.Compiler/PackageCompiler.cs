@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -7,7 +8,8 @@ using RelaxPack.Core;
 namespace RelaxPack.Compiler;
 
 public sealed record PlannedFile(string Source, string Destination, string? Component = null);
-public sealed record InspectedPackage(string Path, long Bytes, string Sha256, bool HasCertificateTable, Manifest Manifest);
+public sealed record InspectedPackage(string Path, long Bytes, string Sha256, bool HasCertificateTable, Manifest Manifest,
+    string EngineArchitecture = "unknown");
 
 public static class PackageCompiler
 {
@@ -16,7 +18,14 @@ public static class PackageCompiler
         path = Path.GetFullPath(path);
         Paths.NoLinks(path);
         using var input = File.OpenRead(path);
-        bool hasCertificateTable = Bundle.GetPayloadEnd(input) < input.Length;
+        bool hasCertificateTable = Bundle.GetPayloadEnd(input, out Machine machine) < input.Length;
+        string architecture = machine switch
+        {
+            Machine.Amd64 => "x64",
+            Machine.Arm64 => "arm64",
+            Machine.I386 => "x86",
+            _ => "unknown"
+        };
         using var archive = Bundle.Open(input);
         var manifest = Bundle.ReadManifest(archive);
         var buffer = new byte[128 * 1024];
@@ -38,7 +47,8 @@ public static class PackageCompiler
                 throw new InvalidDataException($"Payload verification failed: {file.Path}");
         }
         input.Position = 0;
-        return new InspectedPackage(path, input.Length, Convert.ToHexStringLower(SHA256.HashData(input)), hasCertificateTable, manifest);
+        return new InspectedPackage(path, input.Length, Convert.ToHexStringLower(SHA256.HashData(input)),
+            hasCertificateTable, manifest, architecture);
     }
 
     public static Project Load(string path)

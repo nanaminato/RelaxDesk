@@ -74,7 +74,9 @@ public static class Bundle
         engine.CopyTo(destination);
     }
 
-    public static long GetPayloadEnd(FileStream input)
+    public static long GetPayloadEnd(FileStream input) => GetPayloadEnd(input, out _);
+
+    public static long GetPayloadEnd(FileStream input, out Machine machine)
     {
         input.Position = 0;
         using var reader = new PEReader(input, PEStreamOptions.LeaveOpen);
@@ -83,6 +85,7 @@ public static class Bundle
         {
             var header = reader.PEHeaders.PEHeader ?? throw new BadImageFormatException();
             certificate = header.CertificateTableDirectory;
+            machine = reader.PEHeaders.CoffHeader.Machine;
         }
         catch (BadImageFormatException error)
         {
