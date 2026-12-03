@@ -91,6 +91,13 @@ if (args is ["--relay-direct-control-standby-loss", var standbyLossHost])
         MoveControlToDirectTcp: true, CutControlStandbyFirst: true));
     return;
 }
+if (args is ["--relay-direct-control-wpf-reconnect", var wpfRecoveryHost, var wpfRecoveryViewer])
+{
+    await DeviceDirectoryChecks.Run(wpfRecoveryHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
+        WpfDirectControlViewer: wpfRecoveryViewer, WpfReconnectAfterControlLoss: true));
+    return;
+}
 if (args is ["--relay-direct-control-traffic", var trafficHost, "baseline" or "migration"])
 {
     bool migrate = args[2] == "migration";

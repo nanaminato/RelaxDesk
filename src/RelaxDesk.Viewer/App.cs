@@ -91,6 +91,8 @@ public sealed class App : Application
                 ViewerWindow.VerifyFileReattach(app, ipv6Host, ipv6Output, controlFallback: args[0] == "--control-fallback-contracts", ipv6: true);
             else if (args is ["--relay-direct-control-contracts"])
                 ViewerWindow.VerifyRelayDirectControl(app);
+            else if (args is ["--relay-direct-control-contracts", "reconnect"])
+                ViewerWindow.VerifyRelayDirectControl(app, reconnect: true);
             else if(args is ["--audio-session-contracts",var audioHost])ViewerWindow.VerifyAudioSession(app,audioHost);
             else if(args is ["--remote-audio-probe",var audioAddress,var audioPort,var audioUser])ViewerWindow.VerifyRemoteAudio(app,audioAddress,int.Parse(audioPort),audioUser);
             else if(args is ["--history-contracts",var historyHost,var historyFixtures])ViewerWindow.VerifyConnectionHistory(app,historyHost,historyFixtures);

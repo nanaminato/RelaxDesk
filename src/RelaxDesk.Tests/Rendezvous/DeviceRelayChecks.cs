@@ -19,7 +19,8 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
     bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false,
     bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
-    bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false);
+    bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false,
+    bool WpfReconnectAfterControlLoss = false);
 
 internal static class DeviceRelayChecks
 {
@@ -734,25 +735,51 @@ internal static class DeviceRelayChecks
                 bool managed = executable.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
                 var viewerStart = new ProcessStartInfo(managed ? "dotnet" : executable)
                 {
-                    UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+                    UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
+                    RedirectStandardInput = ice.WpfReconnectAfterControlLoss
                 };
                 if (managed) viewerStart.ArgumentList.Add(executable);
                 viewerStart.ArgumentList.Add("--relay-direct-control-contracts");
+                if (ice.WpfReconnectAfterControlLoss) viewerStart.ArgumentList.Add("reconnect");
                 viewerStart.Environment["RELAXDESK_TEST_RELAY_TARGET"] = JsonSerializer.Serialize(route);
                 viewerStart.Environment["RELAXDESK_TEST_RELAY_PASSWORD"] = password;
                 using var wpf = Process.Start(viewerStart) ?? throw new IOException("Could not start WPF Viewer");
                 try
                 {
-                    var output = wpf.StandardOutput.ReadToEndAsync(ct);
                     var viewerErrors = wpf.StandardError.ReadToEndAsync(ct);
                     var wpfApproval = Event("approval-request");
                     if (await Task.WhenAny(wpfApproval, wpf.WaitForExitAsync(ct)) != wpfApproval)
                         throw new IOException($"WPF Viewer exited before Host approval: {await viewerErrors}");
-                    await Send("APPROVE " + (await wpfApproval).GetProperty("sessionId").GetString());
+                    var initialConsent = await wpfApproval;
+                    await Send("APPROVE " + initialConsent.GetProperty("sessionId").GetString());
+                    string passMarker = "PASS WPF Relay direct control";
+                    if (ice.WpfReconnectAfterControlLoss)
+                    {
+                        string? line;
+                        while ((line = await wpf.StandardOutput.ReadLineAsync(ct)) is not null && line != "WPF_DIRECT_CONTROL_ACTIVE")
+                            Console.WriteLine(line);
+                        if (line is null) throw new IOException($"WPF exited before migrating control: {await viewerErrors}");
+                        await StopBridge();
+                        await wpf.StandardInput.WriteLineAsync("RELAY_STOPPED");
+                        await wpf.StandardInput.FlushAsync(ct);
+                        await Event("session-ended", rejectApproval: true);
+                        await Event("listening", rejectApproval: true);
+                        await StartBridge();
+                        var recoveringConsent = Event("approval-request");
+                        if (await Task.WhenAny(recoveringConsent, wpf.WaitForExitAsync(ct)) != recoveringConsent)
+                            throw new IOException($"WPF exited before requesting reconnect: {await viewerErrors}");
+                        var reconnectConsent = await recoveringConsent;
+                        if (!reconnectConsent.GetProperty("reconnectOnly").GetBoolean() ||
+                            reconnectConsent.GetProperty("deviceFingerprint").GetString() != initialConsent.GetProperty("deviceFingerprint").GetString())
+                            throw new IOException("WPF recovery changed the device identity or requested fresh approval");
+                        await Send("APPROVE " + reconnectConsent.GetProperty("sessionId").GetString());
+                        passMarker = "PASS WPF automatically recovered video and control";
+                    }
+                    var output = wpf.StandardOutput.ReadToEndAsync(ct);
                     await wpf.WaitForExitAsync(ct);
                     string report = await output;
                     Console.Write(report);
-                    if (wpf.ExitCode != 0 || !report.Contains("PASS WPF Relay direct control", StringComparison.Ordinal))
+                    if (wpf.ExitCode != 0 || !report.Contains(passMarker, StringComparison.Ordinal))
                         throw new IOException(await viewerErrors);
                     await Event("session-ended", rejectApproval: true);
                     await Send("STOP");

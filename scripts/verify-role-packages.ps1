@@ -240,6 +240,8 @@ try {
     if ($TestsApplication) {
         $directControl = Invoke-App 'packaged-direct-control-migration' $TestsApplication @('--relay-direct-control-migration', $hostExe, $viewerExe)
         Confirm ($directControl -match '(?m)^PASS WPF Relay direct control returned to the same Relay session .*with video still presenting') 'Packaged Relay to direct control migration evidence missing'
+        $reconnectedControl = Invoke-App 'packaged-direct-control-reconnect' $TestsApplication @('--relay-direct-control-wpf-reconnect', $hostExe, $viewerExe)
+        Confirm ($reconnectedControl.Contains('PASS WPF automatically recovered video and control on pinned Relay after both control paths closed')) 'Packaged dual-path control recovery evidence missing'
         $rollbackControl = Invoke-App 'packaged-direct-control-rollback' $TestsApplication @('--relay-direct-control-disabled', $hostExe)
         Confirm ($rollbackControl.Contains('PASS Host rollback keeps authorized Relay control and direct TCP video')) 'Packaged direct control rollback evidence missing'
     }

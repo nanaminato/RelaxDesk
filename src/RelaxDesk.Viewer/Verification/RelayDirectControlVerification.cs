@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using RelaxDesk.Core;
@@ -10,7 +11,7 @@ public sealed partial class ViewerWindow
 {
     bool relayControlMigrationForVerification;
 
-    internal static void VerifyRelayDirectControl(Application app)
+    internal static void VerifyRelayDirectControl(Application app, bool reconnect = false)
     {
         var route = JsonSerializer.Deserialize<DeviceRelayTarget>(
             Environment.GetEnvironmentVariable("RELAXDESK_TEST_RELAY_TARGET") ?? "null");
@@ -21,6 +22,9 @@ public sealed partial class ViewerWindow
 
         var window = new ViewerWindow { ShowActivated = false, relayControlMigrationForVerification = true };
         window.ConfigureManagedSessionFixture();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var deviceKey = key.ExportParameters(true);
+        window.sessionDeviceKeyForVerification = () => ECDsa.Create(deviceKey);
         window.gpuRendering.IsChecked = false;
         SessionClient? client = null;
         bool startedOnRelay = false;
@@ -35,7 +39,15 @@ public sealed partial class ViewerWindow
             var ct = deadline.Token;
             var target = new ConnectionTarget(route.DeviceId, 48200, true, route.HostFingerprint, password,
                 SessionCapabilities.All, FullControl: true, UserName: "relay-fixture", Relay: route, RgbLossless: true);
-            var running = window.ConnectVideoAttempt(target, null, ct, () => { });
+            int attempts = 0;
+            Task<AttemptResult>? attempt = null;
+            Task<AttemptResult> Connect(ConnectionTarget active, string? pin, CancellationToken token, Action connected)
+            {
+                if (++attempts > 1 && (active.Network != NetworkMode.Tcp || pin != route.HostFingerprint || active.Relay != route))
+                    throw new IOException("WPF did not retry with the same pinned Relay identity and TCP");
+                return attempt = window.ConnectVideoAttempt(active, pin, token, connected);
+            }
+            Task running = reconnect ? window.RunConnection(target, Connect) : Connect(target, null, ct, () => { });
             int exit = 0;
             try
             {
@@ -46,6 +58,25 @@ public sealed partial class ViewerWindow
                 var relay = client.Control;
                 string directLabel = window.sessionToolbar!.EndpointText;
                 int before = window.smokeFrames;
+                if (reconnect)
+                {
+                    var original = client;
+                    Console.WriteLine("WPF_DIRECT_CONTROL_ACTIVE");
+                    if (await Console.In.ReadLineAsync(ct) != "RELAY_STOPPED")
+                        throw new IOException("Fixture did not confirm the Relay interruption");
+                    before = window.smokeFrames;
+                    await Until(() => window.smokeFrames > before + 3);
+                    if (!ReferenceEquals(client, original) || !client.UsesMigratedDirectControl || attempts != 1)
+                        throw new IOException("Standby loss interrupted the active WPF direct session");
+                    before = window.smokeFrames;
+                    await direct.ShutdownAsync().WaitAsync(ct);
+                    await Until(() => client is not null && !ReferenceEquals(client, original) &&
+                        client.ReadSessionPaths() == new SessionPaths(SessionPath.Relay, SessionPath.Relay) &&
+                        Shows(SessionPath.Relay) && window.smokeFrames > before + 3 &&
+                        window.sessionToolbar?.ConnectionTimingText.EndsWith(" ms", StringComparison.Ordinal) == true);
+                    Console.WriteLine("PASS WPF automatically recovered video and control on pinned Relay after both control paths closed");
+                    return;
+                }
                 long cut = Stopwatch.GetTimestamp();
                 direct.Dispose();
                 await Until(() => !client.UsesMigratedDirectControl && Shows(SessionPath.Relay));
@@ -64,7 +95,8 @@ public sealed partial class ViewerWindow
             finally
             {
                 window.StopConnection();
-                await running;
+                try { await running; }
+                catch (Exception error) { Console.Error.WriteLine(error); exit = 1; }
                 window.Close();
                 app.Shutdown(exit);
             }
@@ -77,12 +109,13 @@ public sealed partial class ViewerWindow
                 while (!ready())
                 {
                     if (running.IsCompleted)
-                        throw new IOException("Viewer stopped before control migration or fallback completed", (await running).Error);
+                        throw new IOException("Viewer stopped before control migration or recovery completed",
+                            attempt?.IsCompletedSuccessfully == true ? attempt.Result.Error : running.Exception);
                     await Task.Delay(15, ct);
                 }
             }
         };
-        window.Show();
-        app.Run();
+        try { window.Show(); app.Run(); }
+        finally { CryptographicOperations.ZeroMemory(deviceKey.D!); }
     }
 }
