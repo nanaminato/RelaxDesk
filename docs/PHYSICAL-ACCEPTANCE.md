@@ -41,6 +41,8 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 
 汇总中的 `failures_without_first_frame` 按阶段和异常类型统计明确的首帧前失败，`starts_without_outcome` 统计既无首帧又无明确错误的起点。后者包括取消或日志截断，需与现场记录核对。
 
+`dotnet <RelaxDesk.Tests.dll> --relay-wpf-denied-first-frame <Host.exe> <Viewer.exe>` 在本机合成 Host 上拒绝首次审批。测试要求 WPF 不呈现任何帧，并核对起点和 `awaiting-approval` 失败日志使用同一关联 ID。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。

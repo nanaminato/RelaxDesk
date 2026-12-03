@@ -12,7 +12,7 @@ public sealed partial class ViewerWindow
 {
     bool relayControlMigrationForVerification;
 
-    internal static void VerifyRelayDirectControl(Application app, bool reconnect = false, bool fileReattach = false)
+    internal static void VerifyRelayDirectControl(Application app, bool reconnect = false, bool fileReattach = false, bool rejectApproval = false)
     {
         var route = JsonSerializer.Deserialize<DeviceRelayTarget>(
             Environment.GetEnvironmentVariable("RELAXDESK_TEST_RELAY_TARGET") ?? "null");
@@ -55,6 +55,14 @@ public sealed partial class ViewerWindow
             int exit = 0;
             try
             {
+                if (rejectApproval)
+                {
+                    await running.WaitAsync(ct);
+                    if (attempt?.Result.Error is not HostConsentRejectedException || window.smokeFrames != 0)
+                        throw new IOException("Rejected approval did not stop the Viewer before its first frame");
+                    Console.WriteLine("PASS WPF Host approval rejection stopped before the first frame");
+                    return;
+                }
                 await Until(() => window.smokeFrames > 0 && client is { UsesMigratedDirectControl: true } && Shows(SessionPath.PeerTcp));
                 if (!startedOnRelay || client is not { MigratedControlStream: { } direct, Data: { } files })
                     throw new IOException("Viewer did not start on Relay and migrate control");

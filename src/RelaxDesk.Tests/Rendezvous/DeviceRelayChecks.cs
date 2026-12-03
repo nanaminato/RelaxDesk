@@ -21,7 +21,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
     bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false,
     bool WpfReconnectAfterControlLoss = false, bool WpfFileReattachWithDirectControl = false,
-    bool DisableBackgroundIce = false, Func<long, IIceVideoPath?>? OpenRecoveryPath = null);
+    bool DisableBackgroundIce = false, Func<long, IIceVideoPath?>? OpenRecoveryPath = null, bool WpfRejectApproval = false);
 
 internal static class DeviceRelayChecks
 {
@@ -745,6 +745,7 @@ internal static class DeviceRelayChecks
                 if (managed) viewerStart.ArgumentList.Add(executable);
                 viewerStart.ArgumentList.Add("--relay-direct-control-contracts");
                 if (ice.WpfReconnectAfterControlLoss) viewerStart.ArgumentList.Add("reconnect");
+                if (ice.WpfRejectApproval) viewerStart.ArgumentList.Add("reject-approval");
                 string? uploadSource = null;
                 if (ice.WpfFileReattachWithDirectControl)
                 {
@@ -765,6 +766,28 @@ internal static class DeviceRelayChecks
                     if (await Task.WhenAny(wpfApproval, wpf.WaitForExitAsync(ct)) != wpfApproval)
                         throw new IOException($"WPF Viewer exited before Host approval: {await viewerErrors}");
                     var initialConsent = await wpfApproval;
+                    if (ice.WpfRejectApproval)
+                    {
+                        await Send("DENY " + initialConsent.GetProperty("sessionId").GetString());
+                        var deniedOutput = wpf.StandardOutput.ReadToEndAsync(ct);
+                        await wpf.WaitForExitAsync(ct);
+                        if (wpf.ExitCode != 0 || !(await deniedOutput).Contains("PASS WPF Host approval rejection stopped before the first frame", StringComparison.Ordinal))
+                            throw new IOException(await viewerErrors);
+                        var lines = await File.ReadAllLinesAsync(viewerLog, ct);
+                        var startLine = lines.Single(line => line.Contains("operation=connect-start reconnect=False", StringComparison.Ordinal));
+                        var failureLine = lines.Single(line => line.Contains("operation=first-frame-failure stage=awaiting-approval reconnect=False error_type=HostConsentRejectedException", StringComparison.Ordinal));
+                        string correlation = startLine.Split(' ').Single(field => field.StartsWith("correlation_id=", StringComparison.Ordinal));
+                        if (!failureLine.Split(' ').Contains(correlation) || correlation == "correlation_id=none" ||
+                            lines.Any(line => line.Contains("operation=first-frame ", StringComparison.Ordinal) ||
+                                line.Contains(password, StringComparison.Ordinal) || line.Contains(route.DeviceId, StringComparison.Ordinal)))
+                            throw new IOException("WPF rejection diagnostic contained private data or did not match its attempt");
+                        Console.WriteLine(startLine);
+                        Console.WriteLine(failureLine);
+                        await Send("STOP");
+                        await process.WaitForExitAsync(ct);
+                        if (process.ExitCode != 0) throw new IOException(await errors);
+                        return;
+                    }
                     await Send("APPROVE " + initialConsent.GetProperty("sessionId").GetString());
                     string passMarker = ice.WpfFileReattachWithDirectControl ?
                         "PASS WPF reattached files through Relay" : "PASS WPF Relay direct control";
