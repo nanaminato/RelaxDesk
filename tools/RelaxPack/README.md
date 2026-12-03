@@ -193,7 +193,7 @@ Use Studio's Translations tab or `componentTranslations` to set each component's
 
 Use Studio's Branding tab or the `branding` JSON array to localize the setup title and description. Each entry uses `language`, `title` and `description`. Include the `en-US` fallback. Omit the array to use the product name as the window title. Product identity and installed filenames are configured separately.
 
-Set `icon` to a project-relative `.ico` path to embed the icon in the generated Setup.exe. Studio's Branding tab edits the same setting. .NET imports pick up an existing `ApplicationIcon`. Use the published Native AOT bootstrapper for custom icons. Icon resources are written before the payload is appended and before signing.
+Set `icon` to a project-relative `.ico` path to embed the icon in the generated Setup.exe and show it in native installation dialog title bars. Studio's Branding tab edits the same setting. .NET imports pick up an existing `ApplicationIcon`. Use the published Native AOT bootstrapper for custom icons. Icon resources are written before the payload is appended and before signing.
 
 `init-dotnet` accepts a `.csproj`, `.sln`, or `.slnx` as INPUT. For solutions with multiple projects, use `inspect --trusted INPUT` to discover project paths, then pass `--project PATH` with an absolute path or a path relative to the solution directory.
 

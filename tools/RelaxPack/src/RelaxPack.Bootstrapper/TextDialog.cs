@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using RelaxPack.Core;
 
 namespace RelaxPack.Bootstrapper;
 
@@ -60,18 +61,36 @@ internal static unsafe partial class TextDialog
         fixed (char* destination = edited)
         fixed (byte* layout = template)
         {
-            var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0,
-                choices, selected);
-            nint result = DialogBoxIndirectParam(GetModuleHandle(0), layout, 0, &HandleMessage, (nint)(&documentData));
-            if (result == -1)
-                throw new IOException("Could not open the installer dialog.", new Win32Exception(Marshal.GetLastPInvokeError()));
-            if (result == -2)
-                throw new IOException("Could not read or display the complete installer dialog text.");
-            return result;
+            nint module = GetModuleHandle(0);
+            const uint imageIcon = 1;
+            const int smallIconWidth = 49, smallIconHeight = 50, iconWidth = 11, iconHeight = 12;
+            nint smallIcon = LoadImage(module, Bundle.InstallerIconResourceId, imageIcon,
+                GetSystemMetrics(smallIconWidth), GetSystemMetrics(smallIconHeight), 0);
+            nint largeIcon = LoadImage(module, Bundle.InstallerIconResourceId, imageIcon,
+                GetSystemMetrics(iconWidth), GetSystemMetrics(iconHeight), 0);
+            try
+            {
+                var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0,
+                    choices, selected, smallIcon, largeIcon);
+                nint result = DialogBoxIndirectParam(module, layout, 0, &HandleMessage, (nint)(&documentData));
+                if (result == -1)
+                    throw new IOException("Could not open the installer dialog.", new Win32Exception(Marshal.GetLastPInvokeError()));
+                if (result == -2)
+                    throw new IOException("Could not read or display the complete installer dialog text.");
+                return result;
+            }
+            finally
+            {
+                if (smallIcon != 0)
+                    DestroyIcon(smallIcon);
+                if (largeIcon != 0)
+                    DestroyIcon(largeIcon);
+            }
         }
     }
 
-    private readonly record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices, int Selected);
+    private readonly record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices,
+        int Selected, nint SmallIcon, nint LargeIcon);
 
     private static byte[] BuildTemplate(string title, string heading, string? accept, string decline, bool editable, bool choose,
         string? skip, bool includeByDefault, bool focusDecline)
@@ -165,11 +184,16 @@ internal static unsafe partial class TextDialog
         const uint addChoice = 0x0143;
         const uint getChoice = 0x0147;
         const uint setChoice = 0x014E;
+        const uint setIcon = 0x0080;
         int dialogUser = 2 * sizeof(nint); // DWLP_USER
         if (message == initDialog)
         {
             var data = *(DocumentData*)lParam;
             SetWindowLongPtr(window, dialogUser, lParam);
+            if (data.SmallIcon != 0)
+                SendMessage(window, setIcon, 0, data.SmallIcon);
+            if (data.LargeIcon != 0)
+                SendMessage(window, setIcon, 1, data.LargeIcon);
             if (data.Choices != 0)
             {
                 var options = (string[])GCHandle.FromIntPtr(data.Choices).Target!;
@@ -221,6 +245,18 @@ internal static unsafe partial class TextDialog
 
     [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleW")]
     private static partial nint GetModuleHandle(nint moduleName);
+
+    [LibraryImport("user32.dll", EntryPoint = "LoadImageW")]
+    private static partial nint LoadImage(nint module, nint name, uint type, int width, int height, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetrics(int index);
+
+    [LibraryImport("user32.dll")]
+    private static partial int DestroyIcon(nint icon);
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static partial nint SendMessage(nint window, uint message, nint wParam, nint lParam);
 
     [LibraryImport("user32.dll", EntryPoint = "DialogBoxIndirectParamW", SetLastError = true)]
     private static partial nint DialogBoxIndirectParam(nint module, byte* layout, nint owner,

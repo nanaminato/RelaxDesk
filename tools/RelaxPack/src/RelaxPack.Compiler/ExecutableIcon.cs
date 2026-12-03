@@ -57,7 +57,7 @@ internal static class ExecutableIcon
             for (int i = 0; i < count; i++)
                 if (!UpdateResource(update, 3, ImageId(i), 0, images[i], (uint)images[i].Length))
                     throw ResourceError();
-            if (!UpdateResource(update, 14, 1, 0, group, (uint)group.Length))
+            if (!UpdateResource(update, 14, Bundle.InstallerIconResourceId, 0, group, (uint)group.Length))
                 throw ResourceError();
         }
         catch

@@ -11,6 +11,7 @@ public static class Bundle
     private static ReadOnlySpan<byte> Magic => "RelaxPack-v1!!!!"u8;
     private const int FooterSize = 56;
     public const string ManifestName = "manifest.json";
+    public const ushort InstallerIconResourceId = 1;
 
     public static void Append(FileStream output, Stream zip)
     {
