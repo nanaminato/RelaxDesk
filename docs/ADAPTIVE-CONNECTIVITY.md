@@ -131,6 +131,8 @@ Windows Viewer 与 Host 协商 `control-fallback-v1` 后，初始 QUIC 控制流
 
 `--relay-direct-control-wpf-reconnect <Host.exe> <Viewer.exe>` 对相同故障顺序运行 WPF 的实际会话恢复流程。窗口保留直连直到第二条控制路径中断，随后自动选择固定指纹的 TCP Relay，并等待新画面、路径标签及控制心跳 RTT。回环 Host 仍由脚本提供本机批准，重连请求须使用原 Viewer 设备证明。
 
+`--relay-direct-control-wpf-file-reattach <Host.exe> <Viewer.exe>` 在 WPF 控制迁到直连后单独切断正在上传的文件通道。测试确认同一个上传任务改走 Relay，从已有字节偏移继续，最终文件 SHA-256 一致。原直连控制和视频流继续工作，全程只批准一次。
+
 角色包可用 `scripts/verify-role-packages.ps1` 的 `-TestsApplication <RelaxDesk.Tests.dll>` 选项验证直连控制迁移。该检查直接启动从 ZIP 解压的 Host 和 Viewer EXE。
 
 Host 的 `--direct-control-ticket-contract` 使用固定证书的本机 TLS 验证附件路由。格式错误和跨通道的绑定不会占用待绑定控制槽，重复绑定及已消费票据在槽移除后均被拒绝。角色包验证也执行此检查。

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
@@ -11,7 +12,7 @@ public sealed partial class ViewerWindow
 {
     bool relayControlMigrationForVerification;
 
-    internal static void VerifyRelayDirectControl(Application app, bool reconnect = false)
+    internal static void VerifyRelayDirectControl(Application app, bool reconnect = false, bool fileReattach = false)
     {
         var route = JsonSerializer.Deserialize<DeviceRelayTarget>(
             Environment.GetEnvironmentVariable("RELAXDESK_TEST_RELAY_TARGET") ?? "null");
@@ -22,6 +23,7 @@ public sealed partial class ViewerWindow
 
         var window = new ViewerWindow { ShowActivated = false, relayControlMigrationForVerification = true };
         window.ConfigureManagedSessionFixture();
+        if (fileReattach) window.SelectFileRateForVerification(2);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var deviceKey = key.ExportParameters(true);
         window.sessionDeviceKeyForVerification = () => ECDsa.Create(deviceKey);
@@ -58,6 +60,29 @@ public sealed partial class ViewerWindow
                 var relay = client.Control;
                 string directLabel = window.sessionToolbar!.EndpointText;
                 int before = window.smokeFrames;
+                if (fileReattach)
+                {
+                    string source = Environment.GetEnvironmentVariable("RELAXDESK_TEST_RELAY_UPLOAD")
+                        ?? throw new IOException("Missing fixture upload");
+                    if (client.FilePath != SessionPath.PeerTcp)
+                        throw new IOException("Fixture file attachment did not use direct TCP");
+                    var queue = window.fileQueue ?? throw new IOException("Fixture session has no file queue");
+                    var job = (await queue.EnqueueUploads([source], "", ct)).Single();
+                    await Until(() => queue.Snapshot().Any(item => item.Id == job && item.CompletedBytes >= 128 * 1024));
+                    before = window.smokeFrames;
+                    files.Dispose();
+                    await Until(() => window.fileQueue is { } resumedQueue && !ReferenceEquals(resumedQueue, queue) &&
+                        resumedQueue.Snapshot().Any(item => item.Id == job && item.State == TransferJobState.Completed));
+                    var resumed = window.fileQueue!.Snapshot().Single(item => item.Id == job);
+                    await Until(() => window.smokeFrames > before + 3 && Shows(SessionPath.PeerTcp));
+                    if (resumed.ResumedFrom <= 0 || resumed.ResumedFrom >= new FileInfo(source).Length ||
+                        !ReferenceEquals(client.Control, relay) || !ReferenceEquals(client.Video, video) ||
+                        !ReferenceEquals(client.MigratedControlStream, direct) || !client.UsesMigratedDirectControl ||
+                        client.FilePath != SessionPath.Relay)
+                        throw new IOException("File recovery did not preserve the migrated control and video session");
+                    Console.WriteLine($"PASS WPF reattached files through Relay at byte {resumed.ResumedFrom} while direct control and video remained active");
+                    return;
+                }
                 if (reconnect)
                 {
                     var original = client;

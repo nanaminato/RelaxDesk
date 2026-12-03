@@ -98,6 +98,13 @@ if (args is ["--relay-direct-control-wpf-reconnect", var wpfRecoveryHost, var wp
         WpfDirectControlViewer: wpfRecoveryViewer, WpfReconnectAfterControlLoss: true));
     return;
 }
+if (args is ["--relay-direct-control-wpf-file-reattach", var wpfFileRecoveryHost, var wpfFileRecoveryViewer])
+{
+    await DeviceDirectoryChecks.Run(wpfFileRecoveryHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
+        WpfDirectControlViewer: wpfFileRecoveryViewer, WpfFileReattachWithDirectControl: true));
+    return;
+}
 if (args is ["--relay-direct-control-traffic", var trafficHost, "baseline" or "migration"])
 {
     bool migrate = args[2] == "migration";

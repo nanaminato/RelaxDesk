@@ -20,7 +20,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false,
     bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
     bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false,
-    bool WpfReconnectAfterControlLoss = false);
+    bool WpfReconnectAfterControlLoss = false, bool WpfFileReattachWithDirectControl = false);
 
 internal static class DeviceRelayChecks
 {
@@ -741,6 +741,14 @@ internal static class DeviceRelayChecks
                 if (managed) viewerStart.ArgumentList.Add(executable);
                 viewerStart.ArgumentList.Add("--relay-direct-control-contracts");
                 if (ice.WpfReconnectAfterControlLoss) viewerStart.ArgumentList.Add("reconnect");
+                string? uploadSource = null;
+                if (ice.WpfFileReattachWithDirectControl)
+                {
+                    viewerStart.ArgumentList.Add("file-reattach");
+                    uploadSource = Path.Combine(folder, "direct-control-upload.bin");
+                    await File.WriteAllBytesAsync(uploadSource, RandomNumberGenerator.GetBytes(3 * 1024 * 1024), ct);
+                    viewerStart.Environment["RELAXDESK_TEST_RELAY_UPLOAD"] = uploadSource;
+                }
                 viewerStart.Environment["RELAXDESK_TEST_RELAY_TARGET"] = JsonSerializer.Serialize(route);
                 viewerStart.Environment["RELAXDESK_TEST_RELAY_PASSWORD"] = password;
                 using var wpf = Process.Start(viewerStart) ?? throw new IOException("Could not start WPF Viewer");
@@ -752,7 +760,8 @@ internal static class DeviceRelayChecks
                         throw new IOException($"WPF Viewer exited before Host approval: {await viewerErrors}");
                     var initialConsent = await wpfApproval;
                     await Send("APPROVE " + initialConsent.GetProperty("sessionId").GetString());
-                    string passMarker = "PASS WPF Relay direct control";
+                    string passMarker = ice.WpfFileReattachWithDirectControl ?
+                        "PASS WPF reattached files through Relay" : "PASS WPF Relay direct control";
                     if (ice.WpfReconnectAfterControlLoss)
                     {
                         string? line;
@@ -781,6 +790,16 @@ internal static class DeviceRelayChecks
                     Console.Write(report);
                     if (wpf.ExitCode != 0 || !report.Contains(passMarker, StringComparison.Ordinal))
                         throw new IOException(await viewerErrors);
+                    if (uploadSource is not null)
+                    {
+                        await using var source = File.OpenRead(uploadSource);
+                        await using var destination = File.OpenRead(Path.Combine(root, Path.GetFileName(uploadSource)));
+                        byte[] expectedHash = await SHA256.HashDataAsync(source, ct);
+                        byte[] actualHash = await SHA256.HashDataAsync(destination, ct);
+                        if (!expectedHash.AsSpan().SequenceEqual(actualHash))
+                            throw new IOException("WPF upload resumed with a different content hash");
+                        Console.WriteLine("PASS WPF reattached upload matches the original SHA-256");
+                    }
                     await Event("session-ended", rejectApproval: true);
                     await Send("STOP");
                     await process.WaitForExitAsync(ct);
