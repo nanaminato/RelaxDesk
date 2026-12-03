@@ -19,7 +19,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
     bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false,
     bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
-    bool DisableDirectControlMigration = false);
+    bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false);
 
 internal static class DeviceRelayChecks
 {
@@ -587,6 +587,20 @@ internal static class DeviceRelayChecks
         bool? nativeResourcesReleased = null;
         bool? hardwareVideoEncoder = null;
         bool migrationDisabledByHost = false;
+        int delayRelayControl = 0;
+        int delayedViewerWrites = 0, delayedHostWrites = 0;
+        const int relayDelayMs = 180;
+        Task DelayControlWrite(CancellationToken token, bool viewerSide)
+        {
+            if (Volatile.Read(ref delayRelayControl) == 0) return Task.CompletedTask;
+            if (viewerSide) Interlocked.Increment(ref delayedViewerWrites);
+            else Interlocked.Increment(ref delayedHostWrites);
+            return Task.Delay(relayDelayMs, token);
+        }
+        Func<CancellationToken, Task>? delayViewerWrite = ice?.DelayRelayControlFallback == true
+            ? token => DelayControlWrite(token, viewerSide: true) : null;
+        Func<CancellationToken, Task>? delayHostWrite = ice?.DelayRelayControlFallback == true
+            ? token => DelayControlWrite(token, viewerSide: false) : null;
         string? hostSessionEnd = null;
         try
         {
@@ -600,7 +614,7 @@ internal static class DeviceRelayChecks
             async Task StartBridge()
             {
                 bridgeStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                bridge = DeviceRelayHost.Run(directory, settings, endpoint, () => ECDsa.Create(privateKey), bridgeStop.Token, sockets);
+                bridge = DeviceRelayHost.Run(directory, settings, endpoint, () => ECDsa.Create(privateKey), bridgeStop.Token, sockets, delayHostWrite);
                 for (int attempt = 0; ; attempt++)
                 {
                     using var probe = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
@@ -771,7 +785,8 @@ internal static class DeviceRelayChecks
 
             using var unavailableStandbySockets = ice?.StandbyUnavailable == true ? new HttpMessageInvoker(new RejectVideoUpgrade(handler())) : null;
             using var transport = new DeviceRelayTransport(route, handler(), unavailableStandbySockets ?? sockets,
-                measureVideo: ice is null || ice.BackgroundRecovery, measureControl: ice?.MeasureControlTraffic == true);
+                measureVideo: ice is null || ice.BackgroundRecovery, measureControl: ice?.MeasureControlTraffic == true,
+                delayControlWriteForTests: delayViewerWrite);
             var pathCache = ice is null && !relayOnly ? new ApprovedDirectPathCache(TimeProvider.System, allowLoopbackForTests: true) : null;
             var profile = Guid.NewGuid();
             using var stalledDirect = pathCache is not null ? new TcpListener(IPAddress.Loopback, 0) : null;
@@ -1282,6 +1297,7 @@ internal static class DeviceRelayChecks
                 await PingDirect(handoffToken);
                 long relayPing = ++sequence;
                 long cutAt = Stopwatch.GetTimestamp();
+                if (ice.DelayRelayControlFallback) Volatile.Write(ref delayRelayControl, 1);
                 (viewer.MigratedControlStream ?? throw new IOException("Direct control stream missing")).Dispose();
                 var pending = viewer.ReadControl(handoffToken);
                 while (viewer.UsesMigratedDirectControl && !pending.IsCompleted) await Task.Delay(10, handoffToken);
@@ -1289,6 +1305,14 @@ internal static class DeviceRelayChecks
                 var reply = await pending;
                 while (reply.Kind != "pong-v2" || reply.Sequence != relayPing) reply = await viewer.ReadControl(handoffToken);
                 double relayResponseMs = Stopwatch.GetElapsedTime(cutAt).TotalMilliseconds;
+                Volatile.Write(ref delayRelayControl, 0);
+                if (ice.DelayRelayControlFallback)
+                {
+                    if (relayResponseMs < 2 * relayDelayMs || delayedViewerWrites == 0 || delayedHostWrites == 0)
+                        throw new IOException("Control recovered before the injected Relay round-trip delay");
+                    Console.WriteLine($"PASS original Relay control recovered with {relayDelayMs} ms per directional message write " +
+                        $"(Viewer writes={delayedViewerWrites}, Host writes={delayedHostWrites})");
+                }
                 if (viewer.ReadSessionPaths().Control != SessionPath.Relay || !ReferenceEquals(videoBefore, viewer.Video) ||
                     !ReferenceEquals(fileBefore, viewer.Data) || (await viewer.Video.Read(handoffToken)).Sequence <= frame.Sequence)
                     throw new IOException("Direct control loss did not restore the original Relay control session");

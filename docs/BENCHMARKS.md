@@ -39,6 +39,8 @@ The 2026-12-04 run with the packaged x64 Host from revision `999a966` completed 
 
 A separate set of 30 alternating pairs on the same packaged Host measured first frame at 503.70/512.02 ms (p50/p95) with Relay control and 508.06/517.75 ms with migration enabled. The within-pair migration-minus-baseline differences were +3.18 ms p50 and +21.99 ms p95. These are descriptive loopback results, with no established non-inferiority margin.
 
+`dotnet <RelaxDesk.Tests.dll> --relay-direct-control-delayed-relay <Host.exe>` adds 180 ms to each control WebSocket message write in both directions immediately before cutting direct control. The fixture verifies injected delay on both sides, acknowledgment on the original Relay stream, and continuous video with the same file attachment. The measurement includes handoff signaling and the subsequent heartbeat. It models serialized control writes on loopback, with media and other attachment paths outside the delay injection.
+
 To measure steady-state control carriage, run `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-traffic <Host.exe> baseline` and repeat with `migration`. Each run checks that direct TCP video advances and the expected control route stays active while 12 control heartbeats receive matching replies over roughly 12 seconds. The counters cover inner TLS bytes carried on the Viewer-side Relay control WebSocket, including standby keepalive traffic. They exclude the initial route setup, WebSocket framing, outer TLS, TCP/IP, and other channels.
 
 One loopback pair on revision `999a966` measured 5,598 bytes in each direction for Relay control, compared with zero incoming and 482 outgoing bytes during direct control with Relay standby. This pair measures the fixed heartbeat workload only.

@@ -18,6 +18,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     readonly ECDsa viewerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     readonly TrafficAccountingCounters? videoTraffic;
     readonly TrafficAccountingCounters? controlTraffic;
+    readonly Func<CancellationToken, Task>? delayControlWriteForTests;
     long sequence;
     string? session;
 
@@ -41,11 +42,12 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     }
 
     internal DeviceRelayTransport(DeviceRelayTarget target, HttpMessageHandler handler, HttpMessageInvoker? sockets,
-        bool measureVideo = false, bool measureControl = false)
+        bool measureVideo = false, bool measureControl = false, Func<CancellationToken, Task>? delayControlWriteForTests = null)
     {
         this.target = target;
         videoTraffic = measureVideo ? new TrafficAccountingCounters() : null;
         controlTraffic = measureControl ? new TrafficAccountingCounters() : null;
+        this.delayControlWriteForTests = delayControlWriteForTests;
         if (sockets is null && target.Directory.CertificateSha256 is not null)
             pinnedSockets = new HttpMessageInvoker(handler, disposeHandler: false);
         this.sockets = sockets ?? pinnedSockets;
@@ -124,7 +126,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
                 session, deadline.Token, kind, sockets, viewerKey, Interlocked.Increment(ref sequence),
                 classifyAuthenticationFailure: true).ConfigureAwait(false);
             opened = true;
-            var stream = new RelaySocketStream(socket);
+            var stream = new RelaySocketStream(socket, kind == SessionStreamKind.Control ? delayControlWriteForTests : null);
             var counters = kind switch
             {
                 SessionStreamKind.Video => videoTraffic,
