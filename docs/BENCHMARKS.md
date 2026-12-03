@@ -33,9 +33,11 @@ The Windows test runner also accepts `--relay-background-ice-delay <Host.dll>`. 
 scripts/measure-adaptive-control.ps1 -TestsDll $testsDll -HostApplication $hostExe -OutputDirectory build/adaptive-control-timing -Samples 30
 ```
 
-The runner starts a fresh synthetic Host and authenticated HTTPS/WSS Relay fixture for each run. It records approval submission to first frame received by SessionClient, first frame to the test's observation of direct TCP control, and direct control cut to the matching pong on the original Relay stream. The observation includes the initial control round trip and the test's polling interval. It writes per-run logs, raw measurements, and nearest-rank p50/p95 to a fresh directory. Each run must pass the session and attachment assertions before entering the summary. These measurements describe Windows loopback. Physical presentation, NAT success rates, and comparisons against a fixed baseline require separate runs.
+The runner starts a fresh synthetic Host and authenticated HTTPS/WSS Relay fixture for each run. A sample pairs two sessions from the same build. Both use direct TCP video and start with Relay control. The baseline keeps control on Relay, and the other session requests direct control migration. The runner reverses the order for each successive pair. It records approval submission to first frame received by SessionClient for both sessions, and records first frame to observed direct control and direct cut to the matching Relay pong for the migration session. Observation includes the initial control round trip and test polling. The report contains per-run logs, raw measurements, paired first-frame differences, and nearest-rank p50/p95. A run must pass the session and attachment assertions before entering the summary. Physical presentation and NAT success rates require separate tests.
 
 The 2026-12-04 run with the packaged x64 Host from revision `999a966` completed 30 of 30 loopback runs. Approval to first frame measured 503.31/516.50 ms (p50/p95), first frame to observed direct control 19.77/20.78 ms, and direct cut to Relay pong 13.81/14.69 ms.
+
+A separate set of 30 alternating pairs on the same packaged Host measured first frame at 503.70/512.02 ms (p50/p95) with Relay control and 508.06/517.75 ms with migration enabled. The within-pair migration-minus-baseline differences were +3.18 ms p50 and +21.99 ms p95. These are descriptive loopback results, with no established non-inferiority margin.
 
 ## Device-manager verification
 

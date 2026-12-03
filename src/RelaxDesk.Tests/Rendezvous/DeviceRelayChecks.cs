@@ -16,7 +16,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool InterruptHostProbe = false, bool StartWithDirectTcp = false, bool StandbyUnavailable = false, bool DirectTcpSoak = false,
     bool SameSessionFileRecovery = false, bool SameSessionControlFallback = false, bool ControlIdleSoak = false,
     bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
-    bool DropDirectControlBinding = false);
+    bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false);
 
 internal static class DeviceRelayChecks
 {
@@ -736,7 +736,8 @@ internal static class DeviceRelayChecks
             bool initialUdp = ice is { ExpectUdp: true, BackgroundRecovery: false };
             if (frame.Data.Length == 0 || viewer.Video.TransportName != (initialUdp ? "UDP" : "TCP/TLS") || viewer.UsesDirectTcpVideo != expectDirectTcp ||
                 viewer.UsesIceVideo != initialUdp || ice is { ExpectUdp: false, BackgroundRecovery: false, StandbyUnavailable: false,
-                    SameSessionFileRecovery: false, MoveControlToDirectTcp: false, DropDirectControlBinding: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
+                    SameSessionFileRecovery: false, MoveControlToDirectTcp: false, DropDirectControlBinding: false,
+                    MeasureRelayControlBaseline: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
                 viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All))
                 throw new IOException($"Unexpected Relay session: video={viewer.Video.TransportName}, fallback={viewer.VideoFallback}, ICE={viewer.UsesIceVideo}, " +
@@ -781,6 +782,17 @@ internal static class DeviceRelayChecks
                     viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay))
                     throw new IOException("A dropped direct control binding did not preserve Relay control and direct video");
                 Console.WriteLine($"PASS lost direct control binding preserved the approved session; approval-to-first-frame {Stopwatch.GetElapsedTime(approvedAt, firstFrameAt).TotalMilliseconds:F2} ms");
+            }
+            if (ice?.MeasureRelayControlBaseline == true)
+            {
+                if (viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay) ||
+                    viewer.MigratedControlStream is not null)
+                    throw new IOException("The baseline did not retain direct video and Relay control");
+                Console.WriteLine("ADAPTIVE_CONTROL_SAMPLE " + JsonSerializer.Serialize(new
+                {
+                    Scenario = "relay-control",
+                    ApprovalToFirstFrameMs = Stopwatch.GetElapsedTime(approvedAt, firstFrameAt).TotalMilliseconds
+                }));
             }
             if (ice?.MoveControlToDirectTcp == true)
             {
@@ -1108,6 +1120,7 @@ internal static class DeviceRelayChecks
                     Console.WriteLine("PASS migrated direct control preserved the original Relay after 35 seconds under a 30-second Relay idle timeout");
                 Console.WriteLine("ADAPTIVE_CONTROL_SAMPLE " + JsonSerializer.Serialize(new
                 {
+                    Scenario = "direct-control-migration",
                     ApprovalToFirstFrameMs = Stopwatch.GetElapsedTime(approvedAt, firstFrameAt).TotalMilliseconds,
                     FirstFrameToDirectControlMs = firstFrameToDirectControlMs,
                     DirectCutToRelayPongMs = relayResponseMs
@@ -1469,7 +1482,8 @@ internal static class DeviceRelayChecks
                     RelayVideoBytesDuringUpgrade = relayVideoBytesDuringUpgrade
                 }));
             Console.WriteLine("PASS real synthetic Windows Host through device ID and Relay: first approval, password/device proof, inner TLS, video, input, file, clipboard, audio, disconnect");
-            if (ice is { BackgroundRecovery: false, StandbyUnavailable: false, SameSessionFileRecovery: false, MoveControlToDirectTcp: false, DropDirectControlBinding: false }) Console.WriteLine(ice.ExpectUdp
+            if (ice is { BackgroundRecovery: false, StandbyUnavailable: false, SameSessionFileRecovery: false,
+                MoveControlToDirectTcp: false, DropDirectControlBinding: false, MeasureRelayControlBaseline: false }) Console.WriteLine(ice.ExpectUdp
                 ? "PASS ICE-nominated peer carries certificate-pinned QUIC video with " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control"
                 : "PASS ICE nomination timeout falls back to Relay video within the same approved session");
         }

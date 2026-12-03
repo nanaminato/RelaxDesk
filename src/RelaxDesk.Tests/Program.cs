@@ -57,6 +57,12 @@ if (args is ["--relay-direct-control-bind-loss", var bindLossHost])
         (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true, DropDirectControlBinding: true));
     return;
 }
+if (args is ["--relay-direct-control-baseline", var baselineControlHost])
+{
+    await DeviceDirectoryChecks.Run(baselineControlHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true, MeasureRelayControlBaseline: true));
+    return;
+}
 if (args is ["--relay-direct-control-idle", var idleDirectControlHost])
 {
     await DeviceDirectoryChecks.Run(idleDirectControlHost, new(() => null,
