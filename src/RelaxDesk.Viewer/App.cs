@@ -239,6 +239,7 @@ public sealed partial class ViewerWindow : Window
     async Task<AttemptResult> ConnectVideoAttempt(ConnectionTarget target, string? previousPin, CancellationToken lifetime, Action onConnected)
     {
         using var diagnosticScope=DiagnosticCorrelation.Begin();
+        string diagnosticId = DiagnosticCorrelation.Current;
         long attemptStarted = Stopwatch.GetTimestamp();
         lastChannelTraffic = null;
         managedClipboardBusy = false;
@@ -336,7 +337,8 @@ public sealed partial class ViewerWindow : Window
             {
                 var paths = connection.ReadSessionPaths();
                 ViewerSessionLog.Record(FormattableString.Invariant(
-                    $"first-frame after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds:F0} reconnect={previousPin is not null} width={frame.Width} height={frame.Height} transport={transport ?? connection.Video.TransportName} video_path={paths.Video} control_path={paths.Control}"));
+                    $"first-frame after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds:F0} reconnect={previousPin is not null} width={frame.Width} height={frame.Height} transport={transport ?? connection.Video.TransportName} video_path={paths.Video} control_path={paths.Control}"),
+                    correlationId: diagnosticId);
             }
             metrics.Frame(0); double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;
             int count = Interlocked.Increment(ref smokeFrames);
@@ -514,7 +516,8 @@ public sealed partial class ViewerWindow : Window
                 {
                     observedPaths = paths;
                     ViewerSessionLog.Record(FormattableString.Invariant(
-                        $"adaptive_path after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} video_path={paths.Video} control_path={paths.Control}"));
+                        $"adaptive_path after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} video_path={paths.Video} control_path={paths.Control}"),
+                        correlationId: diagnosticId);
                 }
                 return new(metrics.ReadCounters(), transport, connection.VideoTransportRevision,
                     Volatile.Read(ref latestControlRtt), paths, AttachmentPaths());

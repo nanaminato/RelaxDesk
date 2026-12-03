@@ -793,6 +793,14 @@ internal static class DeviceRelayChecks
                     if (wpf.ExitCode != 0 || !report.Contains(passMarker, StringComparison.Ordinal))
                         throw new IOException(await viewerErrors);
                     var diagnosticLines = await File.ReadAllLinesAsync(viewerLog, ct);
+                    string Correlation(string line) => line.Split(' ').Single(field => field.StartsWith("correlation_id=", StringComparison.Ordinal));
+                    var firstFrameIds = diagnosticLines.Where(line => line.Contains("operation=first-frame ", StringComparison.Ordinal))
+                        .Select(Correlation).ToHashSet();
+                    var routeIds = diagnosticLines.Where(line => line.Contains("operation=adaptive_path ", StringComparison.Ordinal))
+                        .Select(Correlation).ToHashSet();
+                    if (firstFrameIds.Count != (ice.WpfReconnectAfterControlLoss ? 2 : 1) ||
+                        firstFrameIds.Contains("correlation_id=none") || !firstFrameIds.IsSubsetOf(routeIds))
+                        throw new IOException("Viewer first-frame records did not correlate with their attempt routes");
                     if (!diagnosticLines.Any(line => line.Contains("operation=first-frame after_connect_ms=", StringComparison.Ordinal) &&
                             line.Contains(" attempt_ms=", StringComparison.Ordinal)) ||
                         !diagnosticLines.Any(line => line.Contains("operation=adaptive_path ", StringComparison.Ordinal) &&
