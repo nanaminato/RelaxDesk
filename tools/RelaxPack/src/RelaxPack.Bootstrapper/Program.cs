@@ -313,7 +313,7 @@ try
             foreach (var component in available.Where(component => selected.Contains(component.Id)))
                 summary += $"\n• {DescribeComponent(component)?.Name ?? component.Name}";
             if (manifest.LaunchAfterInstall is not null)
-                TextDialog.ConfirmOperation(dialogTitle, $"{summary}\n\n{catalog["previewLaunchHint"]}", catalog["previewTitle"],
+                TextDialog.OfferLaunch(dialogTitle, $"{summary}\n\n{catalog["previewLaunchHint"]}", catalog["previewTitle"],
                     catalog["launchInstalled"], catalog["closeButton"]);
             else
                 TextDialog.Notify(dialogTitle, catalog["previewTitle"], summary, catalog["closeButton"]);
@@ -387,7 +387,7 @@ try
             if (operation == "install" && manifest.LaunchAfterInstall is { } application && OperatingSystem.IsWindows()
                 && !MachineInstall.IsAdministrator())
             {
-                if (TextDialog.ConfirmOperation(dialogTitle, manifest.Product.Name, catalog["complete"],
+                if (TextDialog.OfferLaunch(dialogTitle, manifest.Product.Name, catalog["complete"],
                     catalog["launchInstalled"], catalog["closeButton"]))
                 {
                     try

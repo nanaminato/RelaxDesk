@@ -18,6 +18,9 @@ internal static unsafe partial class TextDialog
     public static bool ConfirmOperation(string title, string details, string heading, string action, string cancel) =>
         Show(title, details.ReplaceLineEndings("\r\n"), heading, action, cancel, null) == AcceptId;
 
+    public static bool OfferLaunch(string title, string details, string heading, string launch, string close) =>
+        Show(title, details.ReplaceLineEndings("\r\n"), heading, launch, close, null, focusDecline: true) == AcceptId;
+
     public static void Notify(string title, string heading, string details, string close) =>
         Show(title, details.ReplaceLineEndings("\r\n"), heading, null, close, null);
 
@@ -49,10 +52,10 @@ internal static unsafe partial class TextDialog
     }
 
     private static nint Show(string title, string text, string heading, string? accept, string decline, char[]? edited,
-        nint choices = 0, int selected = 0, string? skip = null, bool includeByDefault = false)
+        nint choices = 0, int selected = 0, string? skip = null, bool includeByDefault = false, bool focusDecline = false)
     {
         byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null, choose: choices != 0,
-            skip, includeByDefault);
+            skip, includeByDefault, focusDecline);
         fixed (char* content = text)
         fixed (char* destination = edited)
         fixed (byte* layout = template)
@@ -71,7 +74,7 @@ internal static unsafe partial class TextDialog
     private readonly record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices, int Selected);
 
     private static byte[] BuildTemplate(string title, string heading, string? accept, string decline, bool editable, bool choose,
-        string? skip, bool includeByDefault)
+        string? skip, bool includeByDefault, bool focusDecline)
     {
         const uint dialogStyle = 0x80C80000; // WS_POPUP | WS_CAPTION | WS_SYSMENU
         const uint centerWithFont = 0x0840; // DS_CENTER | DS_SETFONT
@@ -99,19 +102,24 @@ internal static unsafe partial class TextDialog
         writer.Write((ushort)9);
         WriteText("Segoe UI");
 
+        short buttonY = compact ? (short)55 : (short)213;
+        uint declineStyle = control | tabStop | (!compact && skip is null ? 1u : 0);
+        // Windows initially focuses the first enabled tab stop in template order.
+        if (focusDecline)
+            Item(declineStyle, 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
         Item(control | 0x80, 0, 10, 10, 310, 18, CaptionId, staticClass, heading); // SS_NOPREFIX
         if (choose)
             Item(control | tabStop | dropDownList, 0, 10, 29, 310, 100, DocumentId, comboBoxClass, "");
         else
             Item(control | tabStop | (editable ? autoHorizontalScroll : multilineReadOnlyEdit),
                 clientEdge, 10, 29, 310, editable ? (short)14 : (short)175, DocumentId, editClass, "");
-        short buttonY = compact ? (short)55 : (short)213;
         if (accept is not null)
             Item(control | tabStop | (compact || includeByDefault ? 1u : 0), 0, skip is null ? (short)150 : (short)60,
                 buttonY, 80, 14, AcceptId, buttonClass, accept);
         if (skip is not null)
             Item(control | tabStop | (includeByDefault ? 0u : 1), 0, 150, buttonY, 80, 14, SkipId, buttonClass, skip);
-        Item(control | tabStop | (!compact && skip is null ? 1u : 0), 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
+        if (!focusDecline)
+            Item(declineStyle, 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
         return buffer.ToArray();
 
         void Bounds(short x, short y, short width, short height)
