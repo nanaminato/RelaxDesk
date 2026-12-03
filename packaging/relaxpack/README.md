@@ -234,7 +234,9 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 验证正式别名时，可另外指定 `-ViewerRunAlias rdesk.exe`。候选清单会在 Viewer 条目中记录选定的别名。应先使用迁移预检确认当前用户和系统范围内的别名状态。本机的冲突测试确认，已有 Inno Viewer 的 HKCU `rdesk.exe` 目标保持不变，候选安装返回退出码 4，指定安装目录未提交。
 
-Windows 2025 hosted 对照在 Inno 卸载后安装带正式别名的 RelaxPack 候选。框架依赖与自包含各通过 71 项检查，确认 `rdesk.exe` 登记指向新安装目录中的可执行文件、卸载清除目标值，以及 Viewer 偏好和设备库继续保留。该项检查核对登记与目标文件。Windows Home 干净账户的正式别名迁移和 Shell 启动仍待实测。[迁移报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47102237877#artifacts)
+Windows 2025 托管对照在 Inno 卸载后安装带正式别名的 RelaxPack 候选。框架依赖与自包含各通过 71 项检查，确认 `rdesk.exe` 登记指向新安装目录中的可执行文件、卸载清除目标值，以及 Viewer 偏好和设备库继续保留。[托管迁移报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47102237877#artifacts)
+
+后续 Windows Home 标准账户复测的两份 `result.json` 均记录 75 项断言通过、`VERIFIED_WITH_INNO_FALLBACK` 和 `PASS_SHELL_EXECUTE`。脚本在切换前通过 Windows Shell 解析 Inno 登记的 `rdesk.exe` 并打开 Viewer。切换到 RelaxPack 后，脚本核对正式别名登记及目标文件，并直接启动 Viewer。切换后的正式别名仍需通过 Windows Shell 启动验证。
 
 `b8336eb` 的后续对照增加了反向回退。两种部署模式各通过 75 项检查。卸载 RelaxPack 后，Inno 在原测试目录重新安装 Viewer，恢复 `rdesk.exe` 登记，再次卸载后清除了别名和已安装应用登记。整轮同时通过 Viewer 偏好迁移检查。[回退报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47103911476#artifacts)
 
