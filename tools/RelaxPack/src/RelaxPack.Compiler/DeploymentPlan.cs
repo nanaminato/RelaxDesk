@@ -10,13 +10,19 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
     string ResolvedRelativeDirectory, string[] SelectedComponents, RuntimeRequirement[] RuntimeRequirements,
     bool RequiresLicenseAcceptance, PlannedFile[] Files, Shortcut[] Shortcuts, RegistryString[] Registry,
     UserEnvironmentVariable[] EnvironmentVariables, PlannedAction[] ExternalActions, InstallService[] Services, PlannedOperation[] Operations,
-    PlannedInstalledApp? InstalledApp = null, string? LaunchAfterInstall = null)
+    PlannedInstalledApp? InstalledApp = null, string? LaunchAfterInstall = null, long PayloadBytes = 0)
 {
     public static DeploymentPlan Create(Project project, string projectPath, string[]? components = null)
     {
         var files = PackageCompiler.Plan(project, projectPath);
         var selected = ComponentSelection.Resolve(project.Components, components);
         var deployed = files.Where(file => file.Component is null || selected.Contains(file.Component)).ToArray();
+        long payloadBytes;
+        try { payloadBytes = deployed.Sum(file => new FileInfo(file.Source).Length); }
+        catch (OverflowException)
+        {
+            throw ProjectValidation.Error("$.sources", "Selected payload exceeds the supported size. Split the files into smaller packages.");
+        }
         var destinations = deployed.Select(file => file.Destination).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var shortcuts = (project.Shortcuts ?? []).Where(item => destinations.Contains(item.Target)
             && (item.Component is null || selected.Contains(item.Component))).ToArray();
@@ -46,7 +52,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 } : []
             ], project.RegisterInstalledApp
                 ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
-                : null, project.LaunchAfterInstall);
+                : null, project.LaunchAfterInstall, payloadBytes);
     }
 
     private static IEnumerable<PlannedOperation> IntegrationOperations(Project project, bool hasSelectedShortcuts)

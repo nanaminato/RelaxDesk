@@ -602,6 +602,7 @@ public partial class MainWindow : Window
         var lines = new List<string>
         {
             Text("StudioPlanSummary", plan.DirectoryTemplate, plan.Files.Length),
+            Text("StudioPlanPayloadBytes", plan.PayloadBytes),
             Text("StudioPlanOperations")
         };
         foreach (var operation in plan.Operations)

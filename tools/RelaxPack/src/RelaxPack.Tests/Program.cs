@@ -311,6 +311,11 @@ var componentProject = project with
 var componentV1 = PackageCompiler.Compile(componentProject, projectPath, engine, Path.Combine(work, "component-v1"));
 var defaultPlan = DeploymentPlan.Create(componentProject, projectPath);
 var expandedPlan = DeploymentPlan.Create(componentProject, projectPath, ["MANUAL"]);
+var componentFiles = PackageCompiler.Inspect(componentV1[0]).Manifest.Files;
+Require(defaultPlan.PayloadBytes == componentFiles.Where(file => file.Component is null).Sum(file => file.Bytes)
+    && expandedPlan.PayloadBytes == componentFiles.Sum(file => file.Bytes)
+    && expandedPlan.PayloadBytes > defaultPlan.PayloadBytes,
+    "Deployment plan byte totals did not match the selected files in Setup");
 Require(defaultPlan.InstalledApp is null, "Plan reported registration without project opt-in");
 var registrationProject = componentProject with
 {

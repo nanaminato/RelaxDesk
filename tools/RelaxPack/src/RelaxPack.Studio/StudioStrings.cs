@@ -124,6 +124,7 @@ internal static class StudioStrings
         ["StudioSourceDrive"] = ["Choose a source on the project drive.", "请选择与项目位于同一驱动器的文件源。", "請選擇與專案位於同一磁碟機的來源。", "プロジェクトと同じドライブにあるソースを選択してください。"],
         ["StudioPlanSummary"] = ["Fresh install at {0}\nFiles: {1}", "全新安装到 {0}\n文件数：{1}", "全新安裝到 {0}\n檔案數：{1}", "{0} への新規インストール\nファイル数：{1}"],
         ["StudioPlanOperations"] = ["Operations (required access → failure handling)", "操作（所需权限 → 失败处理）", "操作（所需權限 → 失敗處理）", "操作（必要なアクセス権 → 失敗時の処理）"],
+        ["StudioPlanPayloadBytes"] = ["Selected payload: {0:N0} bytes", "所选载荷：{0:N0} 字节", "所選承載內容：{0:N0} 位元組", "選択したペイロード：{0:N0} バイト"],
         ["StudioPlanFiles"] = ["File mappings ({0} of {1})", "文件映射（显示 {0} / {1}）", "檔案對應（顯示 {0} / {1}）", "ファイルの割り当て（{1} 件中 {0} 件）"],
         ["StudioNeedEngine"] = ["Select an engine and enter an output directory.", "请选择安装引擎并输入输出目录。", "請選擇安裝引擎並輸入輸出資料夾。", "エンジンを選択し、出力先を入力してください。"],
         ["StudioNeedSigning"] = ["Signing requires both a trusted SignTool path and a certificate thumbprint.", "签名需要受信任的 SignTool 路径和证书指纹。", "簽章需要受信任的 SignTool 路徑與憑證指紋。", "署名には信頼できる SignTool のパスと証明書の拇印が必要です。"],

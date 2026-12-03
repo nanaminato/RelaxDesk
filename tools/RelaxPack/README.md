@@ -97,7 +97,7 @@ Validation errors for schema version, product metadata, compression, installer i
 
 `inspect --runtime-requirements` reads the Windows apphost architecture and the adjacent `.runtimeconfig.json` without executing the app or invoking MSBuild. It emits a JSON array of supported framework requirements or `null` when they cannot be inferred, including self-contained apps, missing sidecars, and explicit roll-forward settings.
 
-`plan --deployment` reports the files selected for a fresh install, the destination template, prerequisites, and operation access and failure behavior. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
+`plan --deployment` reports the files selected for a fresh install, their combined uncompressed length in `payloadBytes`, the destination template, prerequisites, and operation access and failure behavior. The size describes the selected source files at planning time. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
 
 The `installedApp` field in a deployment plan reports the registry hive, uninstall key, and optional icon destination when the project enables Installed Apps registration. It is `null` when registration is disabled in the project.
 
