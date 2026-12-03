@@ -171,6 +171,11 @@ internal static class VideoHostSession
         var listening = (IPEndPoint)listener.LocalEndpoint;
         bool offerDirectTcp = hello.DirectTcp == true && !lockedConsole && (synthetic || !IPAddress.IsLoopback(listening.Address));
         bool offerDirectControl = offerDirectTcp && hello.Capabilities?.Contains(DirectControlMigration.Capability) == true;
+        if (offerDirectControl && Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_DIRECT_CONTROL_MIGRATION") == "1")
+        {
+            offerDirectControl = false;
+            HostSessionLog.Write("direct_control_migration result=disabled");
+        }
         bool offerTcpFallback = offerDirectTcp &&
             hello.Capabilities?.Contains(TcpVideoFallbackProtocol.Capability) == true;
         bool offerStandbyKeepAlive = (offerTcpFallback || recoverVideo || hello.Network == NetworkMode.Auto && offerQuic) &&

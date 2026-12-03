@@ -70,6 +70,13 @@ if (args is ["--relay-direct-control-legacy-host", var legacyControlHost])
         ExpectLegacyControl: true));
     return;
 }
+if (args is ["--relay-direct-control-disabled", var disabledControlHost])
+{
+    await DeviceDirectoryChecks.Run(disabledControlHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
+        ExpectLegacyControl: true, DisableDirectControlMigration: true));
+    return;
+}
 if (args is ["--relay-direct-control-traffic", var trafficHost, "baseline" or "migration"])
 {
     bool migrate = args[2] == "migration";

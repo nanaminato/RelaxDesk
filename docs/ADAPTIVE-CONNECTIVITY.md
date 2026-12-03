@@ -133,6 +133,8 @@ Host 的 `--direct-control-ticket-contract` 使用固定证书的本机 TLS 验�
 
 用 `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-legacy-host <旧版 Host.exe>` 验证混合版本。测试客户端照常提供迁移能力，确认旧 Host 忽略该能力后仍可完成审批、通过直连 TCP 出画，并在原 Relay 控制流上应答。已用角色包 `0.4.2-roles.20261203-233456.g832ecc6` 通过该检查。反向能力协商可用 `--relay-direct-control-baseline <新版 Host.exe>` 验证，客户端在该用例省略迁移能力。
 
+在启动 Host 的进程环境中设置 `RELAXDESK_DISABLE_DIRECT_CONTROL_MIGRATION=1`，可让新会话在协商时关闭这项主动迁移。清除变量并重新启动 Host 即可恢复默认行为。认证、授权、直连视频和原有 QUIC 回退仍按各自的能力协商。用 `--relay-direct-control-disabled <Host.exe>` 验证作用范围，角色包测试在提供 `-TestsApplication` 时也运行该用例。
+
 Android Viewer 在允许本地候选的自动模式中也会请求直连 TCP 控制迁移，并在支持可靠 QUIC 流时协商 QUIC 控制回退。提交切换时释放本地按住的输入状态，HUD 每秒按实际控制路径更新，即使画面静止也会刷新。Android 真机验收需使用已授权 Host，分别验证首帧后迁移、只断开直连控制后的 Relay 回退，以及触摸或按键在切换后正常释放。
 
 双方协商 `control-standby-keepalive-v1` 时，Viewer 在 QUIC 控制流活跃期间每 10 秒向原 TCP/TLS 备用流发送保活。此消息只用于维持备用连接，不进入按键鼠标或业务控制队列，也不消耗控制序号。`--relay-control-fallback-idle <Host.dll>` 把 Relay 空闲上限设为 30 秒，等待至少 35 秒后依次切断 QUIC 控制和视频，验证两条备用流接管后仍能收到控制回执和视频关键帧。

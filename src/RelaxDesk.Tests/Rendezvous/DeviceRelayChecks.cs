@@ -18,7 +18,8 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool SameSessionFileRecovery = false, bool SameSessionControlFallback = false, bool ControlIdleSoak = false,
     bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
     bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false,
-    bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null);
+    bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
+    bool DisableDirectControlMigration = false);
 
 internal static class DeviceRelayChecks
 {
@@ -577,6 +578,7 @@ internal static class DeviceRelayChecks
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         if (ice?.InterruptHostProbe == true) start.Environment["RELAXDESK_TEST_ICE_NETWORK_CHANGE"] = "1";
         if (ice?.DropDirectControlBinding == true) start.Environment["RELAXDESK_TEST_DROP_DIRECT_CONTROL_BIND"] = "1";
+        start.Environment["RELAXDESK_DISABLE_DIRECT_CONTROL_MIGRATION"] = ice?.DisableDirectControlMigration == true ? "1" : "0";
         using var process = Process.Start(start) ?? throw new IOException("Could not start synthetic Windows Host");
         var errors = process.StandardError.ReadToEndAsync();
         CancellationTokenSource? bridgeStop = null;
@@ -584,6 +586,7 @@ internal static class DeviceRelayChecks
         bool inputReachedHost = false, heldInputsReleased = false, hostIceCancelled = false, handoffReleased = false;
         bool? nativeResourcesReleased = null;
         bool? hardwareVideoEncoder = null;
+        bool migrationDisabledByHost = false;
         string? hostSessionEnd = null;
         try
         {
@@ -897,8 +900,9 @@ internal static class DeviceRelayChecks
             {
                 if (viewer.SupportsControlFallback || viewer.MigratedControlStream is not null ||
                     viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay))
-                    throw new IOException("Expected the older Host to keep direct video and the original Relay control");
-                Console.WriteLine("PASS older Host ignores the direct control capability and retains authorized Relay control with direct TCP video");
+                    throw new IOException("Expected direct video and the original Relay control without migration");
+                if (!ice.DisableDirectControlMigration)
+                    Console.WriteLine("PASS older Host ignores the direct control capability and retains authorized Relay control with direct TCP video");
             }
             if (ice?.MeasureRelayControlBaseline == true)
             {
@@ -1540,6 +1544,12 @@ internal static class DeviceRelayChecks
             else await StopBridge();
             viewer.Dispose();
             await Event("session-ended");
+            if (ice?.DisableDirectControlMigration == true)
+            {
+                if (!migrationDisabledByHost)
+                    throw new IOException("Host did not confirm that the migration rollback switch was applied");
+                Console.WriteLine("PASS Host rollback keeps authorized Relay control and direct TCP video");
+            }
             if (!inputReachedHost) throw new IOException("Synthetic Host did not accept the remote input through Relay");
             if (ice is { SameSessionControlFallback: true } or { MoveControlToDirectTcp: true })
             {
@@ -1686,6 +1696,7 @@ internal static class DeviceRelayChecks
                 if (line.Contains("test_control_handoff_release before=2 after=0", StringComparison.Ordinal)) handoffReleased = true;
                 if (line.Contains("ice_recovery_probe result=network-changed", StringComparison.Ordinal)) hostIceCancelled = true;
                 if (line.StartsWith("session_end worker=", StringComparison.Ordinal)) hostSessionEnd = line;
+                if (line.StartsWith("direct_control_migration result=disabled ", StringComparison.Ordinal)) migrationDisabledByHost = true;
                 if (line.StartsWith("session_cleanup native_live_resources=", StringComparison.Ordinal))
                     nativeResourcesReleased = line.StartsWith("session_cleanup native_live_resources=0 ", StringComparison.Ordinal);
                 if (line.StartsWith("backend=", StringComparison.Ordinal) && line.Contains(" hardware_encode=", StringComparison.Ordinal))
