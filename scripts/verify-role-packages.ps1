@@ -1,6 +1,7 @@
-param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics)
 $ErrorActionPreference='Stop'
 if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
+if ($VerifyFirstFrameDiagnostics -and !$TestsApplication) { throw 'First-frame verification requires -TestsApplication.' }
 $repository=Split-Path $PSScriptRoot -Parent
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh verification directory under repository/build'}
@@ -264,6 +265,10 @@ try {
         Confirm ($rollback.Contains('PASS background ICE rollback retains startup ICE, pinned QUIC video, and the approved Relay session')) 'Packaged ICE rollback evidence missing'
     } else {
         $steps.Add([pscustomobject]@{name='packaged-adaptive-ice';status='NOT_TESTED';reason='Native adaptive ICE verification was not requested'})
+    }
+    if ($VerifyFirstFrameDiagnostics) {
+        $deniedFrame = Invoke-App 'packaged-denied-first-frame' $TestsApplication @('--relay-wpf-denied-first-frame', $hostExe, $viewerExe)
+        Confirm ($deniedFrame.Contains('operation=first-frame-failure stage=awaiting-approval reconnect=False error_type=HostConsentRejectedException')) 'Packaged Viewer rejection diagnostic evidence missing'
     }
 
     $fallbackStatistics = Invoke-App 'packaged-viewer-fallback-statistics' $viewerExe @('--statistics-contracts', $hostExe, (Join-Path $output 'fallback-statistics-fixtures'), 'oversized') 150
