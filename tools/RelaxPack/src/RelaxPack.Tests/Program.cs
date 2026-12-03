@@ -595,7 +595,14 @@ if (OperatingSystem.IsWindows())
         Require(key is not null && key.GetValueKind(valueName) == RegistryValueKind.DWord && Equals(key.GetValue(valueName), -1),
             "Setup did not write the full unsigned DWORD range");
         key!.SetValue(valueName, maximum, RegistryValueKind.String);
-        Run(dwordSetup, 4, "--uninstall");
+        string conflictLog = Path.Combine(work, "registry-conflict.log");
+        string conflict = RunProcess(dwordSetup, 4,
+            ["--silent", "--directory", root, "--uninstall", "--language", "en-US", "--log", conflictLog]);
+        Require(conflict.Contains("An existing registry value conflicts with this operation.", StringComparison.Ordinal)
+            && conflict.Contains($"HKCU/{dwordKey}", StringComparison.Ordinal)
+            && conflict.Contains(valueName, StringComparison.Ordinal)
+            && File.ReadAllText(conflictLog).Contains("Registry value is unowned or was modified", StringComparison.Ordinal),
+            "Registry conflict did not report the registry address and original diagnostic");
         Require(Equals(key.GetValue(valueName), maximum) && Directory.Exists(root), "Uninstall overwrote a changed registry type");
         key.SetValue(valueName, -1, RegistryValueKind.DWord);
         Run(dwordSetup, 0, "--uninstall");
