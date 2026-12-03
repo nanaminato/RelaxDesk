@@ -91,6 +91,8 @@ For the `b057a6b` x64 Host package, 30 Deflate baseline sessions and 30 Deflate 
 
 Two more 30-session migration groups used the same package with hardware and software H.264. Every session released tracked native resources, and neither listener retained connected TCP sockets after 20 seconds. The hardware group continued growing through the last ten sessions, from 981 handles at session 20 to 1,084 at session 30 and 1,041 after idle. The software group went from 661 to 643 and ended at 599. Deflate migration went from 616 to 617 and ended at 577. The comparison reproduces the greater handle retention with hardware encoding on this machine. It leaves the handle types and their lifetime unresolved. See `build/adaptive-current-resource-comparison/codec-comparison.json`.
 
+An isolated `b057a6b` Host run of `--codec-lifetime create same-thread` passed all 30 hardware encoder lifecycles without opening a network session or submitting frames. Windows Process Snapshotting sampled handle types at 175 ms and 31.06 s from launch. The largest increases were `WaitCompletionPacket` (+119), `Event` (+107), `IRTimer` (+47), `TpWorkerFactory` (+24) and `IoCompletion` (+23). The earliest snapshot was taken after process launch and includes some initialization. The snapshots classify handles without identifying their creating component or determining whether the objects are retained indefinitely. See `build/adaptive-handle-types/type-comparison.json`. [Windows Process Snapshotting API](https://learn.microsoft.com/en-us/windows/win32/api/_proc_snap/)
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.
