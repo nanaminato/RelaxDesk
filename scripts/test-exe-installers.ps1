@@ -348,6 +348,15 @@ try {
             }
         }
     }
+    if ($verifyProductionAlias) {
+        Install $viewerRole 'viewer-restore-inno-after-relaxpack' $viewerRole.root
+        $restoredTarget = (Get-Item -LiteralPath $aliasKey).GetValue('')
+        $expectedRestoredTarget = Join-Path $viewerRole.root "$($viewerRole.release)/Viewer/rdesk.exe"
+        Check ($restoredTarget -ieq $expectedRestoredTarget -and (Test-Path -LiteralPath $restoredTarget -PathType Leaf)) 'Inno fallback did not restore the Viewer alias'
+        Uninstall $viewerRole 'viewer-remove-restored-inno'
+        Check (!(Test-Path -LiteralPath $aliasKey) -and !(Test-Path -LiteralPath $viewerRole.key)) 'Inno fallback left Viewer registration after uninstall'
+        $viewerAliasMigrationStatus = 'VERIFIED_WITH_INNO_FALLBACK'
+    }
     $state=if($SkipMachineServicePreview){'PASS_ACTUAL_PER_USER_INSTALLER_LIFECYCLE_MACHINE_PREVIEW_SKIPPED'}else{'PASS_ACTUAL_PER_USER_INSTALLER_LIFECYCLE'}
 } finally {
     if($launched){try{if(!$launched.HasExited){$null=$launched.CloseMainWindow();$null=$launched.WaitForExit(10000)}}finally{$launched.Dispose()}}

@@ -480,6 +480,14 @@ begin
 end;
 
 #if Role == "Viewer"
+function EmptyViewerRunAliasKey: Boolean;
+var Names: TArrayOfString;
+begin
+  { RelaxPack removes the target value and leaves the container key. }
+  Result := RegGetValueNames(HKCU, '{#ViewerRunKey}', Names) and (GetArrayLength(Names) = 0) and
+    RegGetSubkeyNames(HKCU, '{#ViewerRunKey}', Names) and (GetArrayLength(Names) = 0);
+end;
+
 function OwnedViewerRunAlias(Root, Index: String): Boolean;
 var Target, Item, Release: String;
 begin
@@ -642,8 +650,8 @@ begin
   if Result <> '' then exit;
 #endif
 #if Role == "Viewer"
-  if not OwnedViewerRunAlias(Root, Existing) or
-     (not RegKeyExists(HKCU, '{#ViewerRunKey}') and
+  if (not OwnedViewerRunAlias(Root, Existing) and not EmptyViewerRunAliasKey) or
+     (not RegValueExists(HKCU, '{#ViewerRunKey}', '') and
        (RegKeyExists(HKLM64, '{#ViewerRunKey}') or RegKeyExists(HKLM32, '{#ViewerRunKey}'))) then begin
     Result := CM('ErrRunAliasConflict'); exit;
   end;

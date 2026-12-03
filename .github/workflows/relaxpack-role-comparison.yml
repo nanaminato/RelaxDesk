@@ -76,7 +76,7 @@ jobs:
           ./scripts/test-exe-installers.ps1 -InstallerDirectory build/comparison-inno -OutputDirectory build/comparison-inno-test -RunUserIntegration -SkipMachineServicePreview -AllowHostedRunAliasLookupFailure -RelaxPackCandidates build/comparison-relaxpack-migration -VerifyViewerPreferencesMigration
           $result = Get-Content -LiteralPath build/comparison-inno-test/result.json -Raw | ConvertFrom-Json
           if ($result.viewer_preferences_migration -cne 'VERIFIED') { throw 'Viewer preference migration was not verified.' }
-          if ($result.viewer_alias_migration -cne 'VERIFIED') { throw 'Viewer alias migration was not verified.' }
+          if ($result.viewer_alias_migration -cne 'VERIFIED_WITH_INNO_FALLBACK') { throw 'Viewer alias migration and Inno fallback were not verified.' }
       - name: Upload verified RelaxPack candidate installers
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
