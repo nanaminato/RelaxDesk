@@ -78,6 +78,8 @@ if (Test-Path -LiteralPath $target) { throw 'Choose an unused install directory'
 | 自包含 | Host | 238,608,224 B | 167,757,340 B | 12.306 s | 58.231 s |
 | 自包含 | Viewer | 116,119,288 B | 81,441,340 B | 5.986 s | 28.351 s |
 
+实际下载的四个标准候选包也在 Windows Home 上完成了从 `7e8acd4` 到 `7754e5b` 的同部署模式升级。框架依赖 Host／Viewer 单次升级用时 2.609／1.066 s，自包含用时 4.022／2.004 s。四条路径均通过文件占用与降级拦截、修复、两类快捷方式、程序版本、静默卸载和外部数据保留检查。
+
 在 Windows Home 上，用下载的 `7e8acd4` 候选包验证了两个角色的跨部署模式升级。框架依赖版 `91cd625` 升至自包含版时，Host 和 Viewer 单次升级分别用时 4.034 s 和 1.554 s。自包含版 `427d782` 升至框架依赖版时，分别用时 2.879 s 和 1.461 s。四条升级路径均通过文件占用与降级拦截、修复、程序版本、双快捷方式、卸载及外部数据保留检查。两组源版本不同，计时只代表各自单次运行。
 
 使用 `33f4598` 框架依赖角色载荷和含完成页可选启动功能的引擎，在 Windows Home 上重新构建组合候选。首次静默安装显式选中桌面组件。Host 和 Viewer 均通过双快捷方式、已安装应用登记及图标、版本和缓存卸载验收。Viewer 通过 Windows Shell 按 `relaxpack-rdesk.exe` 名称执行版本检查，卸载清理了候选 App Paths 登记，原有 `rdesk.exe` 登记保持不变。候选包和报告位于本机 `build/relaxpack-home-combined-candidates` 和 `build/relaxpack-home-combined-validation`。本轮只执行静默路径。
