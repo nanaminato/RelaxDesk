@@ -316,7 +316,7 @@ public partial class MainWindow : Window
     {
         if (!IsInitialized || args.Source != Pages)
             return;
-        bool showJson = Pages.SelectedIndex == 2;
+        bool showJson = Pages.SelectedItem == JsonPage;
         if (showJson == readingJson)
             return;
         if (!showJson)
@@ -329,7 +329,7 @@ public partial class MainWindow : Window
             catch (Exception error)
             {
                 ShowError(error);
-                Pages.SelectedIndex = 2;
+                Pages.SelectedItem = JsonPage;
             }
         }
         else
@@ -342,7 +342,7 @@ public partial class MainWindow : Window
             catch (Exception error) when (error is InvalidDataException or JsonException)
             {
                 ShowError(error);
-                Pages.SelectedIndex = 0;
+                Pages.SelectedItem = ProductPage;
             }
         }
     }

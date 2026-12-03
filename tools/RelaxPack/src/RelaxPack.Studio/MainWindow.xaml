@@ -70,7 +70,7 @@
         <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="106" Margin="0,12,0,0"
                  IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="{DynamicResource StudioLog}"/>
         <TabControl x:Name="Pages" SelectionChanged="ChangePage">
-            <TabItem Header="{DynamicResource StudioProduct}">
+            <TabItem x:Name="ProductPage" Header="{DynamicResource StudioProduct}">
                 <ScrollViewer>
                     <StackPanel Margin="18" MaxWidth="680" HorizontalAlignment="Stretch">
                         <Label Content="{DynamicResource StudioProductId}" Target="{Binding ElementName=ProductId}"/>
@@ -81,29 +81,33 @@
                         <TextBox x:Name="ProductVersion"/>
                         <Label Content="{DynamicResource StudioPublisher}" Target="{Binding ElementName=Publisher}"/>
                         <TextBox x:Name="Publisher"/>
-                        <CheckBox x:Name="PortableZip" Content="{DynamicResource StudioPortable}"/>
-                        <CheckBox x:Name="RegisterInstalledApp" Content="{DynamicResource StudioRegistration}"/>
-                        <Label Content="{DynamicResource StudioRegistrationIcon}" Target="{Binding ElementName=InstalledAppIcon}"/>
-                        <TextBox x:Name="InstalledAppIcon"/>
-                        <Label Content="{DynamicResource StudioLaunchAfterInstall}" Target="{Binding ElementName=LaunchAfterInstall}"/>
-                        <TextBox x:Name="LaunchAfterInstall"/>
-                        <Label Content="{DynamicResource StudioCompression}" Target="{Binding ElementName=PayloadCompression}"/>
-                        <ComboBox x:Name="PayloadCompression" SelectedValuePath="Tag" SelectedIndex="0">
-                            <ComboBoxItem Content="{DynamicResource StudioBalanced}" Tag="optimal"/>
-                            <ComboBoxItem Content="{DynamicResource StudioFastest}" Tag="fastest"/>
-                            <ComboBoxItem Content="{DynamicResource StudioSmallest}" Tag="smallestSize"/>
-                            <ComboBoxItem Content="{DynamicResource StudioNoCompression}" Tag="none"/>
-                        </ComboBox>
-                        <Label Margin="0,12,0,0" Content="{DynamicResource StudioRuntime}" Target="{Binding ElementName=Runtimes}"/>
-                        <TextBox x:Name="Runtimes" AcceptsReturn="True" MinHeight="56"
-                                 ToolTip="{DynamicResource StudioRuntimeHint}"/>
-                        <Label Content="{DynamicResource StudioInstallDir}" Target="{Binding ElementName=InstallDirectoryTemplate}"/>
-                        <TextBox x:Name="InstallDirectoryTemplate" ToolTip="{DynamicResource StudioInstallDirHint}"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="{DynamicResource StudioInstallationPage}">
+                <ScrollViewer>
+                    <StackPanel Margin="18" MaxWidth="680">
                         <Label Content="{DynamicResource StudioScope}" Target="{Binding ElementName=SetupScope}"/>
                         <ComboBox x:Name="SetupScope" SelectedIndex="0">
                             <ComboBoxItem Content="{DynamicResource StudioCurrentUser}"/>
                             <ComboBoxItem Content="{DynamicResource StudioAllUsers}"/>
                         </ComboBox>
+                        <Label Content="{DynamicResource StudioInstallDir}" Target="{Binding ElementName=InstallDirectoryTemplate}"/>
+                        <TextBox x:Name="InstallDirectoryTemplate" ToolTip="{DynamicResource StudioInstallDirHint}"/>
+                        <CheckBox x:Name="RegisterInstalledApp" Content="{DynamicResource StudioRegistration}"/>
+                        <Label Content="{DynamicResource StudioRegistrationIcon}" Target="{Binding ElementName=InstalledAppIcon}"/>
+                        <TextBox x:Name="InstalledAppIcon"/>
+                        <Label Content="{DynamicResource StudioLaunchAfterInstall}" Target="{Binding ElementName=LaunchAfterInstall}"/>
+                        <TextBox x:Name="LaunchAfterInstall"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="{DynamicResource StudioRuntimePage}">
+                <ScrollViewer>
+                    <StackPanel Margin="18" MaxWidth="680">
+                        <Label Content="{DynamicResource StudioRuntime}" Target="{Binding ElementName=Runtimes}"/>
+                        <TextBlock Text="{DynamicResource StudioRuntimeHint}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <TextBox x:Name="Runtimes" AcceptsReturn="True" MinHeight="140" VerticalScrollBarVisibility="Auto"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
@@ -127,7 +131,7 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="JSON">
+            <TabItem x:Name="JsonPage" Header="JSON">
                 <TextBox x:Name="RawJson" Margin="12" FontFamily="Consolas" AcceptsReturn="True" AcceptsTab="True"
                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="{DynamicResource StudioProjectJson}"/>
             </TabItem>
@@ -144,6 +148,14 @@
                             <Button DockPanel.Dock="Right" Content="{DynamicResource StudioBrowse}" Click="BrowseOutput" Margin="8,2,0,10"/>
                             <TextBox x:Name="Output"/>
                         </DockPanel>
+                        <CheckBox x:Name="PortableZip" Content="{DynamicResource StudioPortable}"/>
+                        <Label Content="{DynamicResource StudioCompression}" Target="{Binding ElementName=PayloadCompression}"/>
+                        <ComboBox x:Name="PayloadCompression" SelectedValuePath="Tag" SelectedIndex="0" Margin="0,2,0,10">
+                            <ComboBoxItem Content="{DynamicResource StudioBalanced}" Tag="optimal"/>
+                            <ComboBoxItem Content="{DynamicResource StudioFastest}" Tag="fastest"/>
+                            <ComboBoxItem Content="{DynamicResource StudioSmallest}" Tag="smallestSize"/>
+                            <ComboBoxItem Content="{DynamicResource StudioNoCompression}" Tag="none"/>
+                        </ComboBox>
                         <Expander Header="{DynamicResource StudioSigning}" Margin="0,0,0,12">
                             <StackPanel Margin="0,8,0,0">
                                 <Label Content="{DynamicResource StudioSignTool}" Target="{Binding ElementName=SignTool}"/>

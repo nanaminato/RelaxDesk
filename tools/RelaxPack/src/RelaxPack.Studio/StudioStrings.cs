@@ -50,6 +50,8 @@ internal static class StudioStrings
         ["StudioNoCompression"] = ["No compression", "无压缩", "不壓縮", "圧縮なし"],
         ["StudioInstallDir"] = ["Default installation directory", "默认安装目录", "預設安裝資料夾", "既定のインストール先"],
         ["StudioScope"] = ["Installation scope", "安装范围", "安裝範圍", "インストール範囲"],
+        ["StudioInstallationPage"] = ["Installation", "安装设置", "安裝設定", "インストール設定"],
+        ["StudioRuntimePage"] = ["Runtimes", "运行时", "執行階段", "ランタイム"],
         ["StudioCurrentUser"] = ["Current user", "当前用户", "目前使用者", "現在のユーザー"],
         ["StudioAllUsers"] = ["All users (administrator)", "所有用户（管理员）", "所有使用者（系統管理員）", "すべてのユーザー（管理者）"],
         ["StudioValidate"] = ["Validate and preview file plan", "校验并预览文件计划", "驗證並預覽檔案計畫", "検証してファイル計画を表示"],
