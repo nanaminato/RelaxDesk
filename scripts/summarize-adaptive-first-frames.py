@@ -10,9 +10,11 @@ KINDS = {"operation=first-frame": "frame", "first_frame_presented": "frame",
          "operation=first-frame-failure": "failure", "first_frame_failure": "failure",
          "operation=adaptive_path": "path", "adaptive_path": "path"}
 EVENT = re.compile(r"(?:^|\s)(" + "|".join(KINDS) + r")(?=\s|$)")
-ICE_EVENT = re.compile(r"(?:^|\s)(operation=)?ice_recovery_(agent|gather|nomination|quic)(?=\s|$)")
-ICE_RESULTS = {"agent": {"unavailable"}, "gather": {"ready", "timeout", "no-usable-description"},
-               "nomination": {"nominated", "failed"}, "quic": {"staged"}}
+ICE_EVENT = re.compile(r"(?:^|\s)(operation=)?ice_recovery_(agent|gather|description|nomination|quic)(?=\s|$)")
+ICE_RESULTS = {"agent": {"unavailable", "failed", "timeout"},
+               "gather": {"ready", "timeout", "no-usable-description", "failed"},
+               "description": {"failed", "timeout"},
+               "nomination": {"nominated", "failed", "timeout"}, "quic": {"staged", "failed", "timeout"}}
 FIELD = re.compile(r"(?:^|\s)([a-z_]+)=([^\s]+)")
 PATHS = {"DirectTcp", "DirectQuic", "PeerTcp", "PeerQuic", "Relay"}
 DIRECT_PATHS = PATHS - {"Relay"}

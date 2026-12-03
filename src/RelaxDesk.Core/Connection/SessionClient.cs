@@ -357,24 +357,29 @@ public sealed class SessionClient : IDisposable
             throw new AuthenticationException("Unexpected QUIC recovery offer");
         IIceVideoPath? recoveryIce = null;
         var diagnostic = supportsIceRecovery ? IceRecoveryDiagnostic : null;
+        string stage = "agent";
         void Report(string message) => diagnostic?.Invoke($"{message} attempt={offer.Sequence}");
         try
         {
             if (supportsIceRecovery)
             {
                 recoveryIce = OpenRecoveryIceVideo is { } openRecovery ? openRecovery(offer.Sequence - 1) : OpenIceVideo?.Invoke();
+                stage = "gather";
                 string? description = recoveryIce is null ? null :
                     await IceVideoProtocol.GatherRecoveryDescription(recoveryIce, cancellation, diagnostic is null ? null : Report);
                 if (recoveryIce is null) Report("ice_recovery_agent result=unavailable");
+                stage = "description";
                 sendDescription!(QuicRecoveryProtocol.IceDescription(offer.Sequence, description));
                 using var nomination = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                 nomination.CancelAfter(QuicRecoveryProtocol.IceNominationLimit);
                 if (description is null)
                     return QuicRecoveryProtocol.Result(offer.Sequence, 0);
+                stage = "nomination";
                 bool nominated = await recoveryIce!.Nominate(IceVideoProtocol.FilterDescription(offer.Text)!, nomination.Token);
                 Report(nominated ? "ice_recovery_nomination result=nominated" : "ice_recovery_nomination result=failed");
                 if (!nominated) return QuicRecoveryProtocol.Result(offer.Sequence, 0);
             }
+            stage = "quic";
             var (candidate, budget) = await ProbeQuicMedia(offer.QuicPort, offer.QuicTicket!, cancellation, recoveryIce?.LocalProxy);
             var channel = new DatagramVideoChannel(budget, candidate.SendAsync, candidate.ReceiveAsync,
                 DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke());
@@ -404,6 +409,7 @@ public sealed class SessionClient : IDisposable
         }
         catch (Exception error) when (!cancellation.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
         {
+            Report($"ice_recovery_{stage} result={(error is OperationCanceledException ? "timeout" : "failed")}");
             return QuicRecoveryProtocol.Result(offer.Sequence, 0);
         }
         finally { recoveryIce?.Dispose(); }

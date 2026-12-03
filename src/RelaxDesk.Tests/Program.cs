@@ -194,6 +194,14 @@ if (args is ["--relay-background-ice-delay", var delayedRecoveryHostPath])
     await WindowsIceRelayChecks.RunDelayedBackgroundRecovery(delayedRecoveryHostPath);
     return;
 }
+if (args is ["--relay-background-ice-quic-failure", var failedQuicRecoveryHostPath])
+{
+    await DeviceDirectoryChecks.Run(failedQuicRecoveryHostPath,
+        new(() => LibjuiceIceVideoPath.TryOpen() ?? throw new IOException("ICE agent missing"),
+            (_, _) => throw new IOException("Simulated QUIC attachment failure"), false,
+            BackgroundRecovery: true, FailQuicAfterNomination: true));
+    return;
+}
 if (args is ["--device-profile-migration"]) { DeviceProfileMigrationChecks.Run(); return; }
 if (args is ["--native-quic-streams"]) { await WindowsNativeQuicStreams.Run(); return; }
 if (args is ["--relay-host-ice", var iceHostPath])

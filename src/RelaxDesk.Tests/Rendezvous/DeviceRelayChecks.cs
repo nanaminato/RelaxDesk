@@ -21,7 +21,8 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
     bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false,
     bool WpfReconnectAfterControlLoss = false, bool WpfFileReattachWithDirectControl = false,
-    bool DisableBackgroundIce = false, Func<long, IIceVideoPath?>? OpenRecoveryPath = null, bool WpfRejectApproval = false);
+    bool DisableBackgroundIce = false, Func<long, IIceVideoPath?>? OpenRecoveryPath = null, bool WpfRejectApproval = false,
+    bool FailQuicAfterNomination = false);
 
 internal static class DeviceRelayChecks
 {
@@ -917,7 +918,8 @@ internal static class DeviceRelayChecks
             bool directControlUnavailable = false;
             var directAttachments = new HashSet<string>(StringComparer.Ordinal);
             var iceDiagnostics = new List<string>();
-            if (ice?.InterruptHostProbe == true) viewer.IceRecoveryDiagnostic += iceDiagnostics.Add;
+            if (ice is { InterruptHostProbe: true } or { FailQuicAfterNomination: true })
+                viewer.IceRecoveryDiagnostic += iceDiagnostics.Add;
             viewer.ConnectionStepChanged += step =>
             {
                 relaySelected |= step == "control-relay-selected";
@@ -1251,6 +1253,13 @@ internal static class DeviceRelayChecks
                 }
                 else if (result.Width != 0 || (await viewer.Video.Read(ct)).Data.Length == 0 || viewer.Video.TransportName != "TCP/TLS")
                     throw new IOException("A rejected ICE upgrade interrupted the TCP video path");
+                if (ice.FailQuicAfterNomination)
+                {
+                    foreach (string message in iceDiagnostics) Console.WriteLine(message);
+                    if (!iceDiagnostics.Contains($"ice_recovery_nomination result=nominated attempt={upgrade.Sequence}") ||
+                        !iceDiagnostics.Contains($"ice_recovery_quic result=failed attempt={upgrade.Sequence}"))
+                        throw new IOException("Viewer ICE diagnostics did not identify the failed QUIC attachment");
+                }
                 if (viewer.ControlUsesQuic ||
                     !ReferenceEquals(viewer.Control, controlBefore) || !ReferenceEquals(viewer.Data, dataBefore) ||
                     !ReferenceEquals(viewer.AudioData, audioBefore) || !ReferenceEquals(viewer.ClipboardData, clipboardBefore))
@@ -1894,7 +1903,7 @@ internal static class DeviceRelayChecks
                 Console.WriteLine("ADAPTIVE_SAMPLE " + JsonSerializer.Serialize(new
                 {
                     Scenario = ice.StartWithDirectTcp ? "direct-tcp-then-ice" : ice.InterruptHostProbe ? "network-change" : tcpReconnect ? "tcp-reconnect" : ice.ValidateRecovered is not null ? "background-upgrade-delay" :
-                        ice.ExpectUdp ? "background-upgrade" : "nomination-rejected",
+                        ice.ExpectUdp ? "background-upgrade" : ice.FailQuicAfterNomination ? "quic-attachment-failed" : "nomination-rejected",
                     ApprovalToFirstFrameMs = Stopwatch.GetElapsedTime(approvedAt, firstFrameAt).TotalMilliseconds,
                     FirstFrameToUpgradeMs = upgradeMs,
                     CutToFallbackMs = fallbackMs,
