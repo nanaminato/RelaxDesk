@@ -103,13 +103,25 @@
                 </ScrollViewer>
             </TabItem>
             <TabItem Header="{DynamicResource StudioRuntimePage}">
-                <ScrollViewer>
-                    <StackPanel Margin="18" MaxWidth="680">
-                        <Label Content="{DynamicResource StudioRuntime}" Target="{Binding ElementName=Runtimes}"/>
-                        <TextBlock Text="{DynamicResource StudioRuntimeHint}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                        <TextBox x:Name="Runtimes" AcceptsReturn="True" MinHeight="140" VerticalScrollBarVisibility="Auto"/>
+                <DockPanel Margin="18">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                        <Button Content="{DynamicResource StudioAddRuntime}" Click="AddRuntime"/>
+                        <Button Content="{DynamicResource StudioRemove}" Click="RemoveRuntime"/>
                     </StackPanel>
-                </ScrollViewer>
+                    <DataGrid x:Name="Runtimes" AutoGenerateColumns="False" CanUserAddRows="False"
+                              CanUserDeleteRows="False" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="{DynamicResource StudioRuntimePage}">
+                        <DataGrid.Columns>
+                            <DataGridComboBoxColumn x:Name="RuntimeFramework" Header="StudioTargetFramework"
+                                                    SelectedItemBinding="{Binding Framework}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioRuntimeMinimum" Binding="{Binding MinimumVersion}" Width="*"/>
+                            <DataGridComboBoxColumn x:Name="RuntimeArchitecture" Header="StudioRuntimeArchitecture"
+                                                    SelectedItemBinding="{Binding Architecture}" Width="*"/>
+                            <DataGridComboBoxColumn x:Name="RuntimePolicy" Header="StudioRuntimePolicy"
+                                                    SelectedItemBinding="{Binding Policy}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
             </TabItem>
             <TabItem Header="{DynamicResource StudioFiles}">
                 <DockPanel Margin="18">

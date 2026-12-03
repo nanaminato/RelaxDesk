@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ComponentTranslationRow> componentTranslations = [];
     private readonly Dictionary<DataGridColumn, string> columnLabels = [];
     private readonly ObservableCollection<InstallerMessageRow> installerMessages = [];
+    private readonly ObservableCollection<RuntimeRow> runtimes = [];
 
     public MainWindow()
     {
@@ -47,7 +48,7 @@ public partial class MainWindow : Window
         if (File.Exists(bundledEngine))
             Engine.Text = bundledEngine;
         DataGrid[] grids = [Sources, Licenses, Branding, Components, ComponentTranslations, InstallerMessages, Shortcuts,
-            RegistryEntries, EnvironmentEntries, InstallActions, ServiceEntries];
+            RegistryEntries, EnvironmentEntries, InstallActions, ServiceEntries, Runtimes];
         foreach (var column in grids.SelectMany(grid => grid.Columns))
             columnLabels.Add(column, (string)column.Header);
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -69,6 +70,10 @@ public partial class MainWindow : Window
         ServiceEntries.ItemsSource = services;
         ComponentTranslations.ItemsSource = componentTranslations;
         InstallerMessages.ItemsSource = installerMessages;
+        RuntimeFramework.ItemsSource = new[] { "Microsoft.NETCore.App", "Microsoft.WindowsDesktop.App", "Microsoft.AspNetCore.App" };
+        RuntimeArchitecture.ItemsSource = new[] { "x64", "x86", "arm64" };
+        RuntimePolicy.ItemsSource = new[] { "LatestPatch", "Disable", "Minor", "LatestMinor", "Major", "LatestMajor" };
+        Runtimes.ItemsSource = runtimes;
         Reset();
         LoadInterfaceLanguage();
     }
@@ -181,9 +186,15 @@ public partial class MainWindow : Window
         InstalledAppIcon.Text = project.InstalledAppIcon ?? "";
         LaunchAfterInstall.Text = project.LaunchAfterInstall ?? "";
         PayloadCompression.SelectedValue = project.Compression ?? "optimal";
-        Runtimes.Text = string.Join('\n', (project.RuntimeRequirements ?? []).Select(requirement =>
-            $"{requirement.Framework}, {requirement.MinimumVersion}, {requirement.Architecture}"
-            + (requirement.ExactVersion ? ", exact" : requirement.RollForward is { } policy ? $", {policy}" : "")));
+        runtimes.Clear();
+        foreach (var requirement in project.RuntimeRequirements ?? [])
+            runtimes.Add(new RuntimeRow
+            {
+                Framework = requirement.Framework,
+                MinimumVersion = requirement.MinimumVersion,
+                Architecture = requirement.Architecture,
+                Policy = requirement.ExactVersion ? "Disable" : requirement.RollForward ?? "LatestPatch"
+            });
         sources.Clear();
         foreach (var source in project.Sources)
             sources.Add(new SourceRow
@@ -221,6 +232,8 @@ public partial class MainWindow : Window
         ComponentTranslations.CommitEdit(DataGridEditingUnit.Row, true);
         InstallerMessages.CommitEdit(DataGridEditingUnit.Cell, true);
         InstallerMessages.CommitEdit(DataGridEditingUnit.Row, true);
+        Runtimes.CommitEdit(DataGridEditingUnit.Cell, true);
+        Runtimes.CommitEdit(DataGridEditingUnit.Row, true);
         return new Project(1, new(ProductId.Text, ProductName.Text, ProductVersion.Text, Publisher.Text),
             sources.Select(row => new Source(row.Directory, row.Destination, ParseGlobs(row.Include), ParseGlobs(row.Exclude),
                 string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
@@ -263,18 +276,30 @@ public partial class MainWindow : Window
         }).ToArray();
     }
 
-    private RuntimeRequirement[]? ReadRuntimes()
+    private RuntimeRequirement[]? ReadRuntimes() => runtimes.Count == 0 ? null : runtimes.Select(row =>
+        new RuntimeRequirement(row.Framework, row.MinimumVersion.Trim(), row.Architecture, row.Policy == "Disable",
+            row.Policy is "Disable" or "LatestPatch" ? null : row.Policy)).ToArray();
+
+    private void AddRuntime(object sender, RoutedEventArgs args)
     {
-        string[] lines = Runtimes.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length == 0)
-            return null;
-        return lines.Select(line => line.Split(',', StringSplitOptions.TrimEntries) switch
-        {
-            [var framework, var version, var architecture] => new RuntimeRequirement(framework, version, architecture),
-            [var framework, var version, var architecture, "exact"] => new RuntimeRequirement(framework, version, architecture, ExactVersion: true),
-            [var framework, var version, var architecture, var policy] => new RuntimeRequirement(framework, version, architecture, RollForward: policy),
-            _ => throw new InvalidDataException(Text("StudioRuntimeInvalid"))
-        }).ToArray();
+        var row = new RuntimeRow();
+        runtimes.Add(row);
+        Runtimes.SelectedItem = row;
+        Runtimes.ScrollIntoView(row);
+    }
+
+    private void RemoveRuntime(object sender, RoutedEventArgs args)
+    {
+        if (Runtimes.SelectedItem is RuntimeRow row)
+            runtimes.Remove(row);
+    }
+
+    public sealed class RuntimeRow
+    {
+        public string Framework { get; set; } = "Microsoft.NETCore.App";
+        public string MinimumVersion { get; set; } = "";
+        public string Architecture { get; set; } = "x64";
+        public string Policy { get; set; } = "LatestPatch";
     }
 
     private static string[]? ParseGlobs(string text)
