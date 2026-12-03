@@ -271,6 +271,10 @@ try {
         Move-Item -LiteralPath $unknown -Destination $retainedData
         foreach ($role in $roles) {
             Check (!(Get-ChildItem -LiteralPath $role.root -Force -ErrorAction SilentlyContinue)) 'Inno test root still contains files'
+            if (Test-Path -LiteralPath $role.root) {
+                # Remove only the empty, explicitly constructed fixture root.
+                [IO.Directory]::Delete($role.root)
+            }
             $candidate = $candidateFiles[$role.name]
             Run ($role.name+'-install-relaxpack-after-inno') $candidate @('--silent','--directory',$role.root)
             $receipt = Get-Content -LiteralPath (Join-Path $role.root '.relaxpack.json') -Raw | ConvertFrom-Json

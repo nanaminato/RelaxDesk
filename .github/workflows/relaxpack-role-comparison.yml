@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/relaxpack-role-comparison.yml'
+      - 'scripts/test-exe-installers.ps1'
   workflow_dispatch:
 
 permissions:
