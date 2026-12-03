@@ -158,6 +158,8 @@ Select `scope: "machine"` or **All users (administrator)** for deployment under 
 
 Use `services` or Studio's Services tab for executables that implement the Windows service contract. Entries contain `name` (prefixed with the product ID and a dot), `displayName`, and a packaged base `.exe` path. Services run under the built-in LocalService account. Manual start is the default. Set `automaticStart` to `true` or check **Start with Windows** to start the service at system boot. Setup leaves services stopped after configuring them. Stop a running service before upgrading or uninstalling. Setup reconciles service registrations after file commit and refuses to change an existing name whose managed settings do not match its receipt.
 
+Windows hosted acceptance verified a real SCM upgrade from manual to automatic startup, confirmed the service stayed stopped after upgrade, and removed it through the registered cached uninstaller. On Windows Home, Studio opened the automatic-start example and saved it with manual startup selected. The CLI accepted the saved project and its deployment plan reflected the edit. Boot-time startup was not exercised. [SCM acceptance](https://github.com/nanaminato/RelaxDesk/actions/runs/47011305293)
+
 The [Windows service example](examples/windows-service) builds a self-contained Native AOT service and two Setup.exe versions. From this directory, use the harness below to build the fixtures. On a disposable Windows test machine, add `-RunElevated` from an administrator PowerShell session to exercise SCM registration, start/stop, running-service rejection, upgrade and uninstall. The harness emits `service-result.json` with the unique test product ID, paths and outcome.
 
 ```powershell
