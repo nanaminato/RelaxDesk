@@ -109,6 +109,9 @@ public static class PackageCompiler
                         string parent = destination[..index];
                         if (files.ContainsKey(parent))
                             throw ProjectValidation.Error(sourcePath, $"Destination is both a file and a directory: {parent}. Change the destination or exclude the overlapping file.");
+                        if (directories.TryGetValue(parent, out string? existingParent) && existingParent != parent)
+                            throw ProjectValidation.Error(sourcePath,
+                                $"Directory destinations differ only by case: {existingParent} and {parent}. Use identical casing in every source mapping.");
                         directories.Add(parent);
                     }
                 }

@@ -197,6 +197,8 @@ Use `exactVersion: true` to require a specific patch, or append `, exact` to the
 
 [JSON Schema](relaxpack.schema.json) describes version 1. Sources use paths relative to the project file and may point to sibling directories. Destinations use forward slashes and are relative to the installation root. A missing destination writes to the root. Empty or omitted include lists match all files. Excludes take precedence. `*` matches within one segment, `?` matches one character, and `**` crosses directories. Matching is case-insensitive. The compiler reports destination collisions and reparse points. Empty directories are omitted. Product IDs should stay stable across versions.
 
+Use the same spelling and casing when multiple sources map into a shared destination directory. For example, `Tools` and `tools` refer to the same directory on a typical Windows installation but can produce separate directories when extracting a portable ZIP.
+
 ## Independent repository
 
 Copy this whole directory, including the local build configuration and examples. Omit generated `bin`, `obj`, and `out` directories. The local Directory.Build files isolate the solution from parent build policies. The solution has no dependency on any application being packaged.

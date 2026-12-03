@@ -36,6 +36,17 @@ var project = new Project(1, new Product("Example.Acceptance", "Acceptance", "1.
 foreach (string path in new[] { "../x", "aux.txt", "name:stream", "c:/foo", "a/..", @"a\b", "a." })
     Expect<InvalidDataException>(() => Paths.ValidateRelative(path));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files"), new("files")] }, projectPath));
+var caseConflict = Expect<InvalidDataException>(() => PackageCompiler.Plan(project with
+{
+    Sources = [new("files", "Tools", Include: ["keep.txt"]), new("files", "tools", Include: ["**/app.txt"])]
+}, projectPath));
+Require(caseConflict.Message.Contains("Tools and tools", StringComparison.Ordinal)
+    && ProjectValidation.FieldPath(caseConflict) == "$.sources[1]",
+    "Case-only directory conflict did not identify the source mapping and both spellings");
+Require(PackageCompiler.Plan(project with
+{
+    Sources = [new("files", "Tools", Include: ["keep.txt"]), new("files", "Tools", Include: ["**/app.txt"])]
+}, projectPath).Length == 2, "Consistently cased directory mappings should merge");
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files", ".relaxpack.json")] }, projectPath));
 File.WriteAllText(projectPath, "{\"schemaVersion\":1,\"unexpected\":true}");
 Expect<JsonException>(() => PackageCompiler.Load(projectPath));
