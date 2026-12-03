@@ -36,13 +36,13 @@ On Windows build 26300, a local workspace test copied a Windows executable, laun
 
 ## Release gates still open
 
-- Elevated machine-scope and interactive UAC acceptance on clean Windows 10/11 Home. Graphical Settings acceptance is still open.
-- Other registry value types, machine-scope shell and registry integration, and PATH merging. Elevated service lifecycle, restart and local account compatibility need real SCM acceptance. Per-user registry and shortcut deployment use forward recovery after application commit. Desktop and Start-menu folder redirection changes during an existing installation remain unverified. Optional file components support CLI selection, localized graphical prompts and a recorded selection for upgrade and repair.
+- Interactive UAC and graphical Windows Settings acceptance on clean Windows 10/11 Home remain open. The elevated Windows runner exercised service registration and removal against the real Service Control Manager.
+- Other registry value types, machine-scope shell and registry integration, and PATH merging. Automatic service restart and service accounts other than the supported LocalService remain outside the verified scope. Per-user registry and shortcut deployment use forward recovery after application commit. Desktop and Start-menu folder redirection changes during an existing installation remain unverified. Optional file components support CLI selection, localized graphical prompts and a recorded selection for upgrade and repair.
 - A full installation wizard and package-specific visual assets. The Bootstrapper supports localized titles and descriptions, a scrollable localized license dialog, native confirmation, cancellable progress during staging, and result dialogs, plus console interaction and silent operation.
 - Studio's tabs, forms, help, table headers, confirmation prompts and application-level diagnostics support English, Simplified Chinese, Traditional Chinese and Japanese. Underlying SDK, compiler and operating system messages retain their original wording. The selection follows the UI culture or `RELAXPACK_LANGUAGE` at launch, can be changed for the session, and is forwarded to the built installer's preview.
 - Prerequisite inference for custom runtime policies or embedded runtime configuration, custom .NET runtime locations, and a broader publish compatibility matrix.
 - Authenticode acceptance with a trusted release certificate and timestamp service, and complete interruption/power-loss coverage.
-- Matched Inno Setup comparison, full application role packages and Windows 10/11 Home validation. Keep existing releases on their existing recipe until parity is verified.
+- Matched Inno Setup builds using both deployment modes have been compared using the same application payloads. Framework-dependent roles also passed silent install, upgrade, repair, and uninstall on Windows Home x64 build 26300. Cross-installer migration and graphical installation on clean Windows 10/11 Home remain open. Existing releases retain their Inno Setup recipe pending parity verification.
 
 ## Studio desktop acceptance
 
