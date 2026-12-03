@@ -10,11 +10,15 @@ param(
     [switch] $CreateShortcuts,
     [switch] $OptionalDesktopShortcut,
     [switch] $OfferLaunchAfterInstall,
-    [switch] $RegisterViewerRunAlias
+    [switch] $RegisterViewerRunAlias,
+    [ValidateSet('relaxpack-rdesk.exe', 'rdesk.exe')][string] $ViewerRunAlias = 'relaxpack-rdesk.exe'
 )
 
 $ErrorActionPreference = 'Stop'
 if ($OptionalDesktopShortcut -and !$CreateShortcuts) { throw '-OptionalDesktopShortcut requires -CreateShortcuts.' }
+if ($PSBoundParameters.ContainsKey('ViewerRunAlias') -and !$RegisterViewerRunAlias) {
+    throw '-ViewerRunAlias requires -RegisterViewerRunAlias.'
+}
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if (!$SourceRevision) {
     $SourceRevision = (& git -C $repository rev-parse HEAD).Trim()
@@ -128,7 +132,7 @@ $results = foreach ($inputRole in $verified) {
     }
     if ($RegisterViewerRunAlias -and $role -eq 'Viewer') {
         $project.registry = @(@{
-            key = 'Software/Microsoft/Windows/CurrentVersion/App Paths/relaxpack-rdesk.exe'
+            key = "Software/Microsoft/Windows/CurrentVersion/App Paths/$ViewerRunAlias"
             name = ''
             value = '{installDir}\Viewer\rdesk.exe'
         })
@@ -172,6 +176,7 @@ $results = foreach ($inputRole in $verified) {
         sourceVersion = $metadata.version
         registerInstalledApp = $RegisterInstalledApp.IsPresent
         createShortcuts = $CreateShortcuts.IsPresent
+        viewerRunAlias = if ($RegisterViewerRunAlias -and $role -eq 'Viewer') { $ViewerRunAlias } else { $null }
         signature = 'UNSIGNED_EXPERIMENTAL'
     }
 }

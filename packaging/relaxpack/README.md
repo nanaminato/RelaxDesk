@@ -224,6 +224,8 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 用 `-RegisterViewerRunAlias` 构建的 Viewer 候选包通过 HKCU App Paths 登记 `relaxpack-rdesk.exe`。用 `-VerifyViewerRunAlias` 验收时，脚本核对别名目标，用 Windows Shell 按名称运行一次 `--version`，并检查卸载清除了候选别名且保留原有 `rdesk.exe` 登记。三项验收已用同一对真实角色候选包同时通过。
 
+验证正式别名时，可另外指定 `-ViewerRunAlias rdesk.exe`。候选清单会在 Viewer 条目中记录选定的别名。应先使用迁移预检确认当前用户和系统范围内的别名状态，再在专用账户验证首次登记及卸载。本机的冲突测试确认，已有 Inno Viewer 的 HKCU `rdesk.exe` 目标保持不变，候选安装返回退出码 4，指定安装目录未提交。正式别名的首次登记仍待干净账户验证。
+
 本机使用历史提交 `fc7a9bf` 和 `761cfe2` 的完整角色载荷通过了上述验收。Host 单次升级用时 4,540.7 ms，Viewer 用时 2,882.1 ms。锁定测试使用独占打开的 `package.json`，用户数据测试使用安装目录外的隔离哨兵文件。
 
 从仓库根目录运行。先通过现有 build-native.ps1 生成原生 DLL，或提供已构建的 x64 DLL。使用未占用的输出目录。
