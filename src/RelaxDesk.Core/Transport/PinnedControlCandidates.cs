@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -19,7 +20,7 @@ internal static class PinnedControlCandidates
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         stop.CancelAfter(TimeSpan.FromMilliseconds(900));
         Path? winner = null;
-        int rejectedCertificate = 0;
+        var rejectedEndpoints = new ConcurrentDictionary<ConnectionEndpoint, byte>();
         bool retained = false;
         try
         {
@@ -63,7 +64,7 @@ internal static class PinnedControlCandidates
                                     {
                                         bool matches = certificate?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint;
                                         if (!matches && isEligible?.Invoke(endpoint) != false)
-                                            Interlocked.Exchange(ref rejectedCertificate, 1);
+                                            rejectedEndpoints.TryAdd(endpoint, 0);
                                         return matches;
                                     });
                                     await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
@@ -83,7 +84,7 @@ internal static class PinnedControlCandidates
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             cancellation.ThrowIfCancellationRequested();
-            if (winner is null && rejectedCertificate != 0)
+            if (winner is null && rejectedEndpoints.Keys.Any(endpoint => isEligible?.Invoke(endpoint) != false))
                 throw new AuthenticationException("A direct endpoint presented an unexpected Host certificate.");
             retained = true;
             return winner;

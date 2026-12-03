@@ -240,6 +240,15 @@ static class LoopbackRelayChecks
             catch (System.Security.Authentication.AuthenticationException) { identityRejected = true; }
             await wrong;
             Check(identityRejected, "A wrong certificate was treated as ordinary direct unavailability");
+
+            // The endpoint is eligible when its certificate is rejected, then expires before probe arbitration.
+            int rejectedHintChecks = 0;
+            wrong = Serve(impostor, wrongCertificate, 17);
+            using (var expired = await PinnedControlCandidates.Probe([invalidControl], pin, directDeadline.Token,
+                _ => Interlocked.Increment(ref rejectedHintChecks) <= 2))
+                Check(expired is null && rejectedHintChecks == 3, "A stale certificate rejection prevented fallback");
+            await wrong;
+
             right = Serve(correct, certificate, 42);
             var controlPath = await PinnedControlCandidates.Probe([validControl], pin, directDeadline.Token);
             using (var pinned = controlPath?.Stream)
