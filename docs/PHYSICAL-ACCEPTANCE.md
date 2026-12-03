@@ -30,3 +30,5 @@
 在 Android Viewer 打开诊断日志后，可用 `adb logcat -d -s RelaxDesk:I` 读取 `first_frame_presented` 与 `adaptive_path`。用同一 `correlation_id` 配对。一轮重连生成新的关联 ID，首帧行以 `reconnect=True` 标识。路径每秒观察一次，短于采样周期的变化可能不会单独出现。
 
 Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination` 和 `ice_recovery_quic` 使用同一连接关联 ID，并记录 ICE 提议序号。`result=staged` 表示 QUIC 视频通道已准备就绪，实际出画路径仍以 `adaptive_path` 为准。
+
+同一场景的 Viewer 日志可用 `python scripts/summarize-adaptive-first-frames.py <log> [<log> ...]` 汇总。输出按平台及首次连接或重连分组，给出观察到的首帧样本数、p50/p95 和首帧时的路径分布。导出 Android 日志请使用 UTF-8。另行记录未出画的连接、失败阶段和切换操作时刻，才能统计成功率和切换耗时。
