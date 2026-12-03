@@ -57,7 +57,6 @@ jobs:
           if ($native -cne '${{ matrix.architecture }}') { throw "Unexpected runner architecture: $native" }
           ./verify.ps1 -Authenticode:($native -eq 'x64') *>&1 | Tee-Object -FilePath out/acceptance.log
       - name: Exercise Windows Service Control Manager
-        if: matrix.architecture == 'x64'
         shell: pwsh
         working-directory: ${{ runner.temp }}/relaxpack-standalone
         run: |

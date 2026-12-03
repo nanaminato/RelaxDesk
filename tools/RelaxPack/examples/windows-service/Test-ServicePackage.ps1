@@ -8,6 +8,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+if (![OperatingSystem]::IsWindows() -or $architecture -notin @('x64', 'arm64')) {
+    throw 'Service acceptance requires Windows x64 or ARM64.'
+}
+$runtime = "win-$architecture"
 $cliPath = (Resolve-Path -LiteralPath $Cli).Path
 $enginePath = (Resolve-Path -LiteralPath $Engine).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
@@ -22,7 +27,7 @@ if ($RunElevated) {
 }
 $null = [IO.Directory]::CreateDirectory($output)
 $payload = Join-Path $output 'payload'
-dotnet publish (Join-Path $PSScriptRoot 'Example.Service.csproj') -c Release -r win-x64 -p:PublishAot=true -p:DebugType=None --disable-build-servers -m:1 -o $payload
+dotnet publish (Join-Path $PSScriptRoot 'Example.Service.csproj') -c Release -r $runtime -p:PublishAot=true -p:DebugType=None --disable-build-servers -m:1 -o $payload
 if ($LASTEXITCODE) { throw 'Native AOT service publish failed.' }
 $exe = Join-Path $payload 'Example.Service.exe'
 & $exe --version
@@ -47,10 +52,15 @@ $packages = foreach ($version in '1.0', '2.0') {
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $projectPath -Encoding utf8
     $result = dotnet $cliPath compile $projectPath $enginePath (Join-Path $output "setup-$version") | ConvertFrom-Json
     if ($LASTEXITCODE) { throw "Setup build failed for version $version." }
-    [pscustomobject]@{ Setup = $result.artifacts[0]; Display = $display; Version = $version }
+    $setup = $result.artifacts[0]
+    $inspection = dotnet $cliPath inspect --package $setup | ConvertFrom-Json
+    if ($LASTEXITCODE -or $inspection.engineArchitecture -cne $architecture) {
+        throw "Expected a native $architecture setup for service acceptance."
+    }
+    [pscustomobject]@{ Setup = $setup; Display = $display; Version = $version }
 }
 $report = [ordered]@{
-    productId = $product; serviceName = $name; packages = $packages; scm = 'not-run'
+    productId = $product; serviceName = $name; architecture = $architecture; packages = $packages; scm = 'not-run'
 }
 $reportPath = Join-Path $output 'service-result.json'
 if (!$RunElevated) {
