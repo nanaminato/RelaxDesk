@@ -240,6 +240,7 @@ float4 ps_decode_bgra(float4 pos : SV_Position) : SV_Target {
 struct encoder_context {
     resource_counter tracked{1};
     runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps;bool hardware=false,input_ready=false,hlsl_color=false;
+    ComPtr<IMFActivate> activation;
     ComPtr<IMFTransform> transform;ComPtr<IMFMediaEventGenerator> events;ComPtr<mft_events> event_pump;
     rd_encode_timing timing{};UINT settings=0;int64_t total_start=0;
     ComPtr<ID3D11Query> disjoint,upload_start,upload_end,color_start,color_end;
@@ -250,7 +251,18 @@ struct encoder_context {
     ComPtr<ID3D11Texture2D> readable_bgra;ComPtr<ID3D11ShaderResourceView> cached_bgra_srv;ID3D11Texture2D* cached_bgra_tex=nullptr;
     std::vector<uint8_t> encoded;std::string name="Microsoft software H264 MFT";
     encoder_context(UINT w,UINT h,UINT rate):width(w),height(h),fps(rate){}
-    void stop_transform(){if(event_pump)event_pump->stop();shutdown(transform.Get());if(event_pump)event_pump->wait_released();event_pump.Reset();events.Reset();}
+    void stop_transform(){
+        if(event_pump)event_pump->stop();
+        if(activation){
+            if(transform)transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH,0);
+            if(FAILED(activation->ShutdownObject()))shutdown(transform.Get());
+        }else shutdown(transform.Get());
+        if(event_pump)event_pump->wait_released();
+        event_pump.Reset();
+        events.Reset();
+        transform.Reset();
+        activation.Reset();
+    }
     ~encoder_context(){stop_transform();}
     bool profile_open=false,profile_pending=false;
     void resolve_gpu(){
@@ -306,9 +318,12 @@ struct encoder_context {
             HRESULT last=MF_E_TOPO_CODEC_NOT_FOUND;
             // Try every enumerated GPU encoder. Initialization includes the exact capture D3D11 device manager.
             for(UINT i=0;i<count;++i){
-                try {check(activations[i]->ActivateObject(IID_PPV_ARGS(&transform)),"activate hardware H264");configure(bitrate);
+                try {
+                    check(activations[i]->ActivateObject(IID_PPV_ARGS(&transform)),"activate hardware H264");
+                    activation=activations[i];
+                    configure(bitrate);
                     WCHAR* friendly=nullptr;UINT length=0;if(SUCCEEDED(activations[i]->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute,&friendly,&length))){int bytes=WideCharToMultiByte(CP_UTF8,0,friendly,static_cast<int>(length),nullptr,0,nullptr,nullptr);name.resize(bytes);WideCharToMultiByte(CP_UTF8,0,friendly,static_cast<int>(length),name.data(),bytes,nullptr,nullptr);CoTaskMemFree(friendly);}else name="Hardware H264 MFT";return;}
-                catch(failure e){last=e.hr;stop_transform();transform.Reset();manager.Reset();}
+                catch(failure e){last=e.hr;stop_transform();manager.Reset();}
             }
             check(last,"no compatible D3D11 hardware H264 encoder");
         }else{check(CoCreateInstance(CLSID_CMSH264EncoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"software H264 encoder");configure(bitrate);}

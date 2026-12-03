@@ -49,6 +49,8 @@ Run `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-sequential <Host.exe>` 
 
 For a codec comparison, add `deflate` to request only Deflate or `software` to force the synthetic Host's software H.264 backend. The first-frame codec and the Host's encoder mode are recorded separately. On the 2026-12-04 loopback runs, the default H.264 baseline and migration groups had 1,002 and 998 handles after 30 sessions and the idle window. The Deflate baseline had 583 and the software H.264 baseline had 603. No connected TCP entries remained on the fixture listener in any of those final snapshots. These runs narrow the larger increase to the default encoder configuration on the test machine. Individual retained handles still need attribution.
 
+After explicitly shutting down the hardware encoder activation object, the same 30-session groups still ended with 992 and 1,018 handles after the idle window. Hardware and software codec smoke tests and native session cleanup checks passed. This lifecycle correction did not resolve the measured process-wide handle increase.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.
