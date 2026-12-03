@@ -51,6 +51,8 @@ For a codec comparison, add `deflate` to request only Deflate or `software` to f
 
 After explicitly shutting down the hardware encoder activation object, the same 30-session groups still ended with 992 and 1,018 handles after the idle window. Hardware and software codec smoke tests and native session cleanup checks passed. This lifecycle correction did not resolve the measured process-wide handle increase.
 
+Use `RelaxDesk.Host.exe --codec-lifetime create` to create and destroy 30 hardware H.264 encoders without submitting frames, or use `submit` to submit four generated BGRA frames per encoder. The probe checks that tracked native objects are released after every iteration and records process handles after 20 seconds of idle time. Add `same-thread` to run all iterations on one dedicated thread. The same growth reproduced without a network connection, a decoder, or frame submission. An independent D3D11-device-only experiment retained fewer handles and did not account for the full increase.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.

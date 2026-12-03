@@ -306,6 +306,11 @@ if (args is ["--codec-test", var mode])
     catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
     return;
 }
+if (args is ["--codec-lifetime", "create" or "submit"] or ["--codec-lifetime", "create" or "submit", "same-thread"])
+{
+    await CodecVerification.MeasureEncoderLifetime(submitFrames: args[1] == "submit", sameThread: args.Length == 3);
+    return;
+}
 if (args is ["--capture-test"])
 {
     try
