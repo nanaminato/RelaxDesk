@@ -55,7 +55,7 @@ jobs:
           New-Item -ItemType Directory -Path out -Force | Out-Null
           $native = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
           if ($native -cne '${{ matrix.architecture }}') { throw "Unexpected runner architecture: $native" }
-          ./verify.ps1 -Authenticode:($native -eq 'x64') *>&1 | Tee-Object -FilePath out/acceptance.log
+          ./verify.ps1 -Authenticode *>&1 | Tee-Object -FilePath out/acceptance.log
       - name: Exercise Windows Service Control Manager
         shell: pwsh
         working-directory: ${{ runner.temp }}/relaxpack-standalone
