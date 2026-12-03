@@ -164,6 +164,8 @@ public:
         return STATUS_SUCCESS;
     }
 
+    device_capture& Capture() noexcept { return capture_; }
+
     STDMETHODIMP_(NTSTATUS) GetDeviceDescription(PDEVICE_DESCRIPTION description) override
     {
         RtlZeroMemory(description, sizeof(*description));

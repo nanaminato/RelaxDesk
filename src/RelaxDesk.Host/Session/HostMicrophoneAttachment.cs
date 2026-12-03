@@ -2,7 +2,7 @@ using RelaxDesk.Core;
 
 namespace RelaxDesk.Host;
 
-internal static class HostMicrophoneAttachment
+internal static partial class HostMicrophoneAttachment
 {
     // The caller supplies the current logon from the local session broker and
     // the sink from an endpoint that enforces reader isolation.

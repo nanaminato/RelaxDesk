@@ -383,8 +383,11 @@ internal static class MicrophoneSmoke
             finally { if (!routed) socket.Dispose(); }
         }
 
-        async Task Receive(Stream stream, Func<bool> authorized, CancellationToken lifetime)
+        ValueTask<VirtualMicrophoneProducer> CreateProducer(MicrophoneOffer grant, Func<bool> authorized, CancellationToken lifetime)
         {
+            lifetime.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(grant, offer) || !authorized())
+                throw new UnauthorizedAccessException("Unexpected microphone offer at the producer");
             var producer = new VirtualMicrophoneProducer(bytes =>
             {
                 if (BinaryPrimitives.ReadUInt64LittleEndian(bytes[8..]) != 1 || revoked)
@@ -414,15 +417,15 @@ internal static class MicrophoneSmoke
                     default: throw new IOException("Unexpected producer operation");
                 }
             }, Stream.Null, 1);
-            await MicrophoneReceiveWorker.Run(stream, producer, authorized, lifetime);
+            return ValueTask.FromResult(producer);
         }
 
-        var receiver = HostMicrophoneAttachment.Run(router, admission, offer, () => Volatile.Read(ref currentTarget),
+        var receiver = HostMicrophoneAttachment.RunWithProducer(router, admission, offer, () => Volatile.Read(ref currentTarget),
             (ticket, _) =>
             {
                 published.SetResult(ticket);
                 return Task.CompletedTask;
-            }, Receive, timeout.Token);
+            }, CreateProducer, timeout.Token);
         var route = Route();
         double loopbackMs;
         using (var socket = new TcpClient { NoDelay = true })

@@ -45,7 +45,7 @@ try {
     @('@echo off',
       ('call "{0}" >nul || exit /b 1' -f $vcvars),
       ('cl /nologo /c /kernel /W4 /WX /O2 /GS /std:c++20 /D_AMD64_ /DAMD64 {2} /I"{0}" /Fo:"{1}" src\RelaxDesk.VirtualMicrophone\adapter.cpp || exit /b 1' -f $kernelHeaders, $object, $toneDefine),
-      ('link /nologo /driver:wdm /subsystem:native /machine:x64 /entry:GsDriverEntry /nodefaultlib /nxcompat /dynamicbase /integritycheck /libpath:"{0}" /out:"{1}" "{2}" PortCls.lib ntoskrnl.lib hal.lib BufferOverflowK.lib' -f $kernelLibraries, $driver, $object)
+      ('link /nologo /driver:wdm /subsystem:native /machine:x64 /entry:GsDriverEntry /nodefaultlib /nxcompat /dynamicbase /integritycheck /libpath:"{0}" /out:"{1}" "{2}" PortCls.lib ntoskrnl.lib hal.lib Wdmsec.lib BufferOverflowK.lib' -f $kernelLibraries, $driver, $object)
     ) | Set-Content -LiteralPath $command -Encoding ascii
     try {
         & $env:ComSpec /d /c $command

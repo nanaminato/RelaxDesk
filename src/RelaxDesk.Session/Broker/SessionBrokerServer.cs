@@ -10,6 +10,8 @@ public sealed class SessionBrokerServer
     readonly string approvedUser,name,serverUser;
     readonly SessionAgentRegistry registry;
     readonly SessionAgentRegistry inputRegistry;
+    readonly SessionAgentRegistry microphoneRegistry;
+    readonly Func<AuthenticatedAgent, Guid, bool>? consumeMicrophoneApproval;
     readonly Action<string> diagnostic;
     readonly Channel<(uint Session, uint EventType, bool Revoke)> sessionChanges =
         Channel.CreateBounded<(uint, uint, bool)>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
@@ -20,10 +22,16 @@ public sealed class SessionBrokerServer
     bool DirectTransition(uint session) => Volatile.Read(ref directAttempt) is { Consumed: true } attempt &&
         attempt.Session == session && attempt.Valid;
     public SessionBrokerServer(string approvedUser,string name=LocalAgentPipe.Name,Action<string>? diagnostic=null)
+        : this(approvedUser, name, diagnostic, null) { }
+
+    internal SessionBrokerServer(string approvedUser, string name, Action<string>? diagnostic,
+        Func<AuthenticatedAgent, Guid, bool>? consumeMicrophoneApproval)
     {
         this.approvedUser=LocalAgentPipe.CanonicalUser(approvedUser);LocalAgentPipe.ValidateName(name);this.name=name;
         using var own=WindowsIdentity.GetCurrent();serverUser=own.User?.Value??throw new IOException("Broker user missing");
         registry=new(this.approvedUser);inputRegistry=new(this.approvedUser);this.diagnostic=diagnostic??(_=>{});
+        microphoneRegistry = new(this.approvedUser);
+        this.consumeMicrophoneApproval = consumeMicrophoneApproval;
     }
     // SCM callbacks enqueue only; a full event queue ends all leases rather than dropping a security transition.
     public void InvalidateSession(uint session){if(!sessionChanges.Writer.TryWrite((session, 0, true)))RequestStop();}
@@ -53,6 +61,7 @@ public sealed class SessionBrokerServer
                         registry.Invalidate(change.Session);
                     }
                     inputRegistry.Invalidate(change.Session);
+                    microphoneRegistry.Invalidate(change.Session);
                 }
                 diagnostic($"wts_session_change session={change.Session} event_type={change.EventType} leases_revoked={change.Revoke}");
             }
@@ -80,7 +89,7 @@ public sealed class SessionBrokerServer
         catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
         finally
         {
-            await lifetime.CancelAsync();registry.Stop();inputRegistry.Stop();listening?.Dispose();
+            await lifetime.CancelAsync();registry.Stop();inputRegistry.Stop();microphoneRegistry.Stop();listening?.Dispose();
             try{await events;}catch(OperationCanceledException){}
             await Task.WhenAll(workers);stop.Dispose();
             diagnostic("broker_stopped active_agents=0");
@@ -110,6 +119,11 @@ public sealed class SessionBrokerServer
             SessionAgentPacket registration;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct))
             {deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);registration=await SessionAgentProtocol.Read(pipe,deadline.Token);}
+            if (registration.Kind == SessionAgentProtocol.MicrophoneGrantRequest)
+            {
+                await ServeMicrophoneGrant(pipe, registration, ct);
+                return;
+            }
             if (registration.Kind == "rdp-takeover")
             {
                 // Older clients can still send this request during a rolling update.
@@ -311,6 +325,37 @@ public sealed class SessionBrokerServer
             diagnostic($"rdp_direct_finished attempt={id} session={attempt.Session} ready={success}");
         }
         await SessionAgentProtocol.Write(pipe, new(success ? SessionAgentProtocol.RdpDirectReady : SessionAgentProtocol.RdpDirectFailed, id), ct);
+    }
+
+    async Task ServeMicrophoneGrant(NamedPipeServerStream pipe, SessionAgentPacket request, CancellationToken cancellation)
+    {
+        if (!BrokerMicrophoneGrant.ReaderIsolationVerified || consumeMicrophoneApproval is null ||
+            name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
+            request != new SessionAgentPacket(SessionAgentProtocol.MicrophoneGrantRequest, request.Nonce) ||
+            !Guid.TryParseExact(request.Nonce, "N", out var epoch) || epoch == Guid.Empty)
+            throw new UnauthorizedAccessException("Microphone driver grants are unavailable");
+
+        using var peer = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: false, requireLogon: true);
+        var lease = microphoneRegistry.Acquire(peer.Identity, new("register", request.Nonce));
+        try
+        {
+            if (!consumeMicrophoneApproval(peer, epoch) || lease.Revoked.IsCompleted)
+                throw new UnauthorizedAccessException("Microphone grant was not approved for this logon");
+            cancellation.ThrowIfCancellationRequested();
+            using var grant = BrokerMicrophoneGrant.Issue(peer);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            lifetime.CancelAfter(SessionAgentProtocol.MessageTimeout);
+            if (lease.Revoked.IsCompleted) return;
+            await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.MicrophoneGrantIssued, request.Nonce,
+                grant.RemoteHandle, grant.Generation.ToString("x32")), lifetime.Token);
+            lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
+            var closed = pipe.ReadAsync(new byte[1], lifetime.Token).AsTask();
+            await Task.WhenAny(closed, lease.Revoked);
+            await lifetime.CancelAsync();
+            try { await closed; }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        }
+        finally { microphoneRegistry.Release(lease); }
     }
 
     async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct, bool direct = false)

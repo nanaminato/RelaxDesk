@@ -95,18 +95,22 @@ private:
 class producer_file final
 {
 public:
-    producer_file(IUnknown& miniport, device_capture& device, PFILE_OBJECT file, PEPROCESS approved_process, logon_scope target,
+    producer_file(IUnknown& miniport, device_capture& device, PFILE_OBJECT file, PEPROCESS broker_process,
+        PEPROCESS approved_process, logon_scope target,
         uint64_t approved_generation, uint64_t approved_power_epoch) noexcept
-        : miniport_(miniport), device_(device), file_(file), process_(approved_process), target_(target), generation_(approved_generation),
+        : miniport_(miniport), device_(device), file_(file), broker_(broker_process), process_(approved_process),
+        target_(target), generation_(approved_generation),
         power_epoch_(approved_power_epoch)
     {
         miniport_.AddRef();
+        ObReferenceObject(broker_);
         ObReferenceObject(process_);
         ExInitializeRundownProtection(&rundown_);
     }
 
     producer_file(const producer_file&) = delete;
     producer_file& operator=(const producer_file&) = delete;
+    static void operator delete(void* storage) noexcept { ExFreePool(storage); }
 
     NTSTATUS Submit(PIRP request, PIO_STACK_LOCATION stack) noexcept
     {
@@ -119,8 +123,10 @@ public:
                 control.InputBufferLength != producer_control::header + producer_control::frame_bytes))
             return STATUS_INVALID_DEVICE_REQUEST;
         if (!ExAcquireRundownProtection(&rundown_)) return STATUS_FILE_CLOSED;
+        const bool broker_alive = PsGetProcessExitStatus(broker_) == STATUS_PENDING;
+        if (!broker_alive) device_.close(producer_);
         auto bytes = static_cast<uint8_t*>(request->AssociatedIrp.SystemBuffer);
-        const bool accepted = producer_control::matches_grant(bytes, control.InputBufferLength, generation_) &&
+        const bool accepted = broker_alive && producer_control::matches_grant(bytes, control.InputBufferLength, generation_) &&
             device_.submit(producer_, request, process_, bytes, control.InputBufferLength, target_, power_epoch_);
         // METHOD_BUFFERED owns a writable input copy and this IOCTL has no reply.
         if (bytes && request->RequestorMode == UserMode)
@@ -141,6 +147,7 @@ public:
     {
         Cleanup();
         ObDereferenceObject(process_);
+        ObDereferenceObject(broker_);
         miniport_.Release();
     }
 
@@ -148,6 +155,7 @@ private:
     IUnknown& miniport_;
     device_capture& device_;
     PFILE_OBJECT const file_; // The owning file context lives through IRP_MJ_CLOSE.
+    PEPROCESS const broker_;
     PEPROCESS process_;
     logon_scope target_;
     const uint64_t generation_;

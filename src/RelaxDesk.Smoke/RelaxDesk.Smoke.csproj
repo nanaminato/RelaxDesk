@@ -2,6 +2,7 @@
   <ItemGroup>
     <Compile Include="../RelaxDesk.Host/Session/AttachmentRouter.cs" Link="Media/AttachmentRouter.cs" />
     <Compile Include="../RelaxDesk.Host/Session/HostMicrophoneAttachment.cs" Link="Media/HostMicrophoneAttachment.cs" />
+    <Compile Include="../RelaxDesk.Host/Session/HostMicrophoneDriver.cs" Link="Media/HostMicrophoneDriver.cs" />
     <Compile Include="../RelaxDesk.Host/Session/HostMicrophoneTarget.cs" Link="Media/HostMicrophoneTarget.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(RelaxDeskOpusDirectory)' != ''">

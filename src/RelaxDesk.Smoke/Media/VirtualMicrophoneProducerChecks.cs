@@ -1,11 +1,21 @@
 using System.Buffers.Binary;
 using RelaxDesk.Core;
+using RelaxDesk.Session;
 using RelaxDesk.Windows;
 
 internal static class VirtualMicrophoneProducerChecks
 {
     public static void Run()
     {
+        if (!BrokerMicrophoneGrant.ReaderIsolationVerified)
+        {
+            try
+            {
+                using var grant = BrokerMicrophoneConnection.Open(Guid.NewGuid(), CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                throw new InvalidOperationException("The production microphone grant was enabled before reader isolation verification");
+            }
+            catch (UnauthorizedAccessException) { }
+        }
         var preferencesFolder = Directory.CreateTempSubdirectory("relaxdesk-microphone-preferences-");
         string preferencesFile = Path.Combine(preferencesFolder.FullName, "viewer.json");
         try

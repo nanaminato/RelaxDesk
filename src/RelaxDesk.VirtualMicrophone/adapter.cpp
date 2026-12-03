@@ -4,6 +4,7 @@
 #include <new>
 #include "wave_miniport.h"
 #include "topology_miniport.h"
+#include "producer_dispatch.h"
 
 namespace {
 WCHAR waveName[] = L"Wave";
@@ -11,7 +12,7 @@ WCHAR topologyName[] = L"Topology";
 
 template<class Miniport>
 NTSTATUS Register(PDEVICE_OBJECT device, PIRP irp, PRESOURCELIST resources, REFCLSID portClass,
-    PWSTR name, PPORT* registered)
+    PWSTR name, PPORT* registered, Miniport** retained = nullptr)
 {
     PPORT port = nullptr;
     NTSTATUS status = PcNewPort(&port, portClass);
@@ -22,7 +23,8 @@ NTSTATUS Register(PDEVICE_OBJECT device, PIRP irp, PRESOURCELIST resources, REFC
     {
         status = port->Init(device, irp, static_cast<IMiniport*>(miniport), nullptr, resources);
         if (NT_SUCCESS(status)) status = PcRegisterSubdevice(device, name, port);
-        miniport->Release();
+        if (NT_SUCCESS(status) && retained) *retained = miniport;
+        else miniport->Release();
     }
     else status = STATUS_INSUFFICIENT_RESOURCES;
     if (NT_SUCCESS(status)) *registered = port;
@@ -34,9 +36,10 @@ NTSTATUS StartDevice(PDEVICE_OBJECT device, PIRP irp, PRESOURCELIST resources)
 {
     using namespace relaxdesk::microphone;
     PPORT topology = nullptr, wave = nullptr;
+    wave_miniport* endpoint = nullptr;
     auto status = Register<topology_miniport>(device, irp, resources, CLSID_PortTopology, topologyName, &topology);
     if (NT_SUCCESS(status))
-        status = Register<wave_miniport>(device, irp, resources, CLSID_PortWaveRT, waveName, &wave);
+        status = Register<wave_miniport>(device, irp, resources, CLSID_PortWaveRT, waveName, &wave, &endpoint);
     if (NT_SUCCESS(status))
         status = PcRegisterPhysicalConnection(device, topology, topology_output_pin, wave, wave_bridge_pin);
     if (!NT_SUCCESS(status))
@@ -55,6 +58,8 @@ NTSTATUS StartDevice(PDEVICE_OBJECT device, PIRP irp, PRESOURCELIST resources)
             }
         }
     }
+    else dispatch::publish(device, endpoint);
+    if (endpoint) endpoint->Release();
     if (wave) wave->Release();
     if (topology) topology->Release();
     return status;
@@ -70,5 +75,6 @@ extern "C" DRIVER_INITIALIZE DriverEntry;
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
 {
-    return PcInitializeAdapterDriver(driver, registryPath, AddDevice);
+    const auto status = PcInitializeAdapterDriver(driver, registryPath, AddDevice);
+    return NT_SUCCESS(status) ? relaxdesk::microphone::dispatch::initialize(driver) : status;
 }
