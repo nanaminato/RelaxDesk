@@ -22,6 +22,7 @@ if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerialize
 if (args is ["--status-fixture"]) { await HostStatusFixture.Run(); return; }
 if (args is ["--candidate-relay-fixture", var candidateFixtureDevice]) { await HostStatusFixture.Run(candidateFixtureDevice); return; }
 if (args is ["--candidate-query-check"]) { await HostStatusFixture.CheckCandidateQuery(); return; }
+if (args is ["--direct-control-ticket-contract"]) { await DirectControlTicketContract.Run(); return; }
 if (args is ["--tcp-mapping-contract"])
 {
     var valid = new ExistingTcpMappings.Mapping(true, "TCP", "192.168.1.4", 48200, "203.0.113.44", 8443);

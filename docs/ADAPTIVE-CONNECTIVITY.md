@@ -125,6 +125,8 @@ Windows Viewer 与 Host 协商 `control-fallback-v1` 后，初始 QUIC 控制流
 
 角色包可用 `scripts/verify-role-packages.ps1` 的 `-TestsApplication <RelaxDesk.Tests.dll>` 选项验证直连控制迁移。该检查直接启动从 ZIP 解压的 Host 和 Viewer EXE。
 
+Host 的 `--direct-control-ticket-contract` 使用固定证书的本机 TLS 验证附件路由。格式错误和跨通道的绑定不会占用待绑定控制槽，重复绑定及已消费票据在槽移除后均被拒绝。角色包验证也执行此检查。
+
 Android Viewer 在允许本地候选的自动模式中也会请求直连 TCP 控制迁移，并在支持可靠 QUIC 流时协商 QUIC 控制回退。提交切换时释放本地按住的输入状态，HUD 每秒按实际控制路径更新，即使画面静止也会刷新。Android 真机验收需使用已授权 Host，分别验证首帧后迁移、只断开直连控制后的 Relay 回退，以及触摸或按键在切换后正常释放。
 
 双方协商 `control-standby-keepalive-v1` 时，Viewer 在 QUIC 控制流活跃期间每 10 秒向原 TCP/TLS 备用流发送保活。此消息只用于维持备用连接，不进入按键鼠标或业务控制队列，也不消耗控制序号。`--relay-control-fallback-idle <Host.dll>` 把 Relay 空闲上限设为 30 秒，等待至少 35 秒后依次切断 QUIC 控制和视频，验证两条备用流接管后仍能收到控制回执和视频关键帧。
