@@ -1,5 +1,3 @@
-using System.Configuration;
-using System.Data;
 using System.Windows;
 
 namespace RelaxPack.Studio;
@@ -9,4 +7,13 @@ namespace RelaxPack.Studio;
 /// </summary>
 public partial class App : Application
 {
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        var window = new MainWindow();
+        MainWindow = window;
+        if (e.Args.Length != 0)
+            window.OpenStartupProject(e.Args);
+        window.Show();
+    }
 }

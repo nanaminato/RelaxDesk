@@ -354,6 +354,13 @@ public partial class MainWindow : Window
         LoadProjectFile(file.FileName);
     });
 
+    internal void OpenStartupProject(string[] arguments) => Attempt(() =>
+    {
+        if (arguments is not [var path] || string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException(Text("StudioStartupUsage"));
+        LoadProjectFile(Path.GetFullPath(path));
+    });
+
     private void LoadProjectFile(string path)
     {
         using var input = File.OpenRead(path);

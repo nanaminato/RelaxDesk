@@ -62,6 +62,7 @@ internal static class StudioStrings
         ["StudioEngine"] = ["Published Bootstrapper EXE", "已发布的引擎 EXE", "已發佈的引擎 EXE", "発行済みエンジン EXE"],
         ["StudioBrowse"] = ["Browse…", "浏览…", "瀏覽…", "参照…"],
         ["StudioOutputDir"] = ["Output directory", "输出目录", "輸出資料夾", "出力先"],
+        ["StudioStartupUsage"] = ["Start Studio with a single project JSON path.", "启动 Studio 时请指定一个项目 JSON 路径。", "啟動 Studio 時請指定一個專案 JSON 路徑。", "Studio の起動時にはプロジェクト JSON のパスを 1 つ指定してください。"],
         ["StudioSigning"] = ["Authenticode signing", "Authenticode 签名", "Authenticode 簽章", "Authenticode 署名"],
         ["StudioSignTool"] = ["Trusted Windows SDK SignTool path", "受信任的 Windows SDK SignTool 路径", "受信任的 Windows SDK SignTool 路徑", "信頼できる Windows SDK SignTool のパス"],
         ["StudioCert"] = ["Current-user signing certificate thumbprint", "当前用户签名证书指纹", "目前使用者的簽章憑證指紋", "現在のユーザーの署名証明書の拇印"],

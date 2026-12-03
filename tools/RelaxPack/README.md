@@ -8,6 +8,7 @@ Extract the `relaxpack-tools-win-x64` CI artifact and keep its folders together.
 
 ```powershell
 .\cli\RelaxPack.Cli.exe compile example/project.json engine/RelaxPack.Bootstrapper.exe example-output
+.\studio\RelaxPack.Studio.exe example/project.json
 ```
 
 To assemble the same bundle from source, run `./publish-engine.ps1` and then `./publish-tools.ps1`.
