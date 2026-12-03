@@ -709,13 +709,18 @@ if (args.Length == 4)
             Require((string?)registration?.GetValue("QuietUninstallString") ==
                 $"\"{cachedSetup}\" --uninstall-receipt --product-id {signedProductId} --directory \"{root}\" --silent",
                 "Installed Apps did not register the signed cached setup");
+            long payloadBytes = PackageCompiler.Inspect(signed[0]).Manifest.Files.Sum(file => file.Bytes);
+            Require(registration!.GetValueKind("EstimatedSize") == RegistryValueKind.DWord
+                && Equals(registration.GetValue("EstimatedSize"), (int)Math.Ceiling(payloadBytes / 1024.0)),
+                "Installed Apps did not report the payload size in KiB");
         }
         Require(File.ReadAllBytes(cachedSetup).AsSpan().SequenceEqual(File.ReadAllBytes(signed[0])),
             "Cached uninstaller did not preserve the signed setup bytes");
         Run(signed[0], 0, "--repair", "--register-app");
         RunProcess(cachedSetup, 0, uninstall);
         using var removedRegistration = Registry.CurrentUser.OpenSubKey(key);
-        Require(!Directory.Exists(root) && removedRegistration?.GetValue("QuietUninstallString") is null,
+        Require(!Directory.Exists(root) && removedRegistration?.GetValue("QuietUninstallString") is null
+            && removedRegistration?.GetValue("EstimatedSize") is null,
             "Signed cached uninstall left the app or its uninstall command");
         Console.WriteLine("PASS: signed Installed Apps registration, repair and cached uninstall.");
     }

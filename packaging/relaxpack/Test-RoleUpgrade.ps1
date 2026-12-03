@@ -113,7 +113,7 @@ function Get-RoleShortcutPaths([string] $role, [switch] $Flat) {
 }
 
 $registrationRoot = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall'
-$registeredValues = @('DisplayName', 'DisplayVersion', 'Publisher', 'InstallLocation', 'UninstallString', 'QuietUninstallString', 'DisplayIcon')
+$registeredValues = @('DisplayName', 'DisplayVersion', 'Publisher', 'InstallLocation', 'UninstallString', 'QuietUninstallString', 'DisplayIcon', 'EstimatedSize')
 if ($VerifyInstalledApps) {
     foreach ($product in 'RelaxDesk.Host', 'RelaxDesk.Viewer') {
         $key = Join-Path $registrationRoot "RelaxPack.$product"

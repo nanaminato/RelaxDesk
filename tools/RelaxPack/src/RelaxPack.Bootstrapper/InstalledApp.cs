@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using RelaxPack.Core;
 
@@ -15,6 +16,11 @@ internal static class InstalledApp
         Directory.CreateDirectory(cache);
         string engine = CacheImage(uninstallerImage, cache);
         string key = InstalledAppRegistration.Key(manifest.Product.Id);
+        const long maxEstimatedBytes = uint.MaxValue * 1024L;
+        long bytes = 0;
+        foreach (var file in manifest.Files)
+            bytes += Math.Min(file.Bytes, maxEstimatedBytes - bytes);
+        long estimatedSize = (bytes + 1023) / 1024;
         string arguments = machine ? $"--uninstall-machine-receipt --product-id {manifest.Product.Id}"
             : $"--uninstall-receipt --product-id {manifest.Product.Id} --directory \"{root}\"";
         return
@@ -23,6 +29,7 @@ internal static class InstalledApp
             new(key, "DisplayVersion", manifest.Product.Version),
             new(key, "Publisher", manifest.Product.Publisher),
             new(key, "InstallLocation", root),
+            new(key, "EstimatedSize", estimatedSize.ToString(CultureInfo.InvariantCulture), Dword: true),
             new(key, "UninstallString", $"\"{engine}\" {arguments} --gui"),
             new(key, "QuietUninstallString", $"\"{engine}\" {arguments} --silent"),
             .. manifest.InstalledAppIcon is { } icon

@@ -51,7 +51,7 @@ Set `"registerInstalledApp": true` or enable **Register in Windows Installed App
 
 Set `installedAppIcon` to the case-matching destination of a required `.exe` or `.ico` file to set the Installed Apps icon. This setting requires `registerInstalledApp` and the icon is recorded and removed with the other owned registration values. The separate `icon` field sets the icon embedded in the Setup executable.
 
-Uninstall can remove the application after the original Setup.exe is gone. Unsigned packages cache just the engine. Signed packages cache the complete setup to preserve its signature. An install or repair that finds the same cached image verifies its SHA-256 and reuses it without writing a duplicate temporary copy. The engine removes the owned registration values during uninstall. Cached executables are retained for reuse and currently have no automatic cleanup.
+Uninstall can remove the application after the original Setup.exe is gone. Unsigned packages cache just the engine. Signed packages cache the complete setup to preserve its signature. An install or repair that finds the same cached image verifies its SHA-256 and reuses it without writing a duplicate temporary copy. The Installed Apps size estimate counts the selected payload, rounded up to KiB. The engine removes the owned registration values during uninstall. Cached executables are retained for reuse and currently have no automatic cleanup.
 
 Studio edits product metadata and sources, switches between forms and JSON, can import published files and trusted .NET project metadata, previews the file plan, and builds with a published bootstrapper.
 

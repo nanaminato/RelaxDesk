@@ -94,6 +94,8 @@ try {
     $match = [regex]::Match($registration.QuietUninstallString, $pattern)
     $quietArguments = "--uninstall-machine-receipt --product-id $product --silent"
     if ($registration.DisplayVersion -cne '2.0' -or $registration.InstallLocation -cne $app -or !$match.Success -or
+        $registration.EstimatedSize -ne [Math]::Ceiling((Get-Item -LiteralPath $exe).Length / 1KB) -or
+        (Get-Item -LiteralPath $uninstallKey).GetValueKind('EstimatedSize') -ne 'DWord' -or
         $registration.DisplayIcon -cne ('"{0}",0' -f (Join-Path $app 'Example.Service.exe')) -or
         $registration.QuietUninstallString.Substring($match.Length) -cne $quietArguments -or
         $registration.UninstallString -cne ($registration.QuietUninstallString -replace ' --silent$', ' --gui')) {
@@ -110,7 +112,7 @@ try {
         throw 'The test service or installed app directory remained after uninstall.'
     }
     $removed = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
-    if ($removed.DisplayName -or $removed.DisplayIcon) {
+    if ($removed.DisplayName -or $removed.DisplayIcon -or $null -ne $removed.EstimatedSize) {
         throw 'Machine Installed Apps registration remained after uninstall.'
     }
     $report.installedApps = 'passed'
