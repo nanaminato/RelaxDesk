@@ -45,6 +45,8 @@ One loopback pair on revision `999a966` measured 5,598 bytes in each direction f
 
 The same command samples the Host process once per heartbeat and reports sampled maxima for working set, private bytes, and handles. CPU milliseconds are the Host process CPU-time delta across the window. The report also includes the idle listener snapshot, the snapshot when the listener returns after disconnect, and confirmation that the native session resources were released. Process-wide caches and runtime initialization can persist after disconnect. Sequential sessions in the same long-running process require separate evidence for a leak assessment.
 
+Run `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-sequential <Host.exe>` for 10 separately approved sessions on one Host process. Each session checks direct video, migrates Relay control to direct TCP, cuts direct control, verifies the original Relay pong and preserved video/file attachments, then disconnects. Append `baseline` to keep control on Relay through all 10 sessions. The fixture checks native session resource release at each disconnect, samples process resources when listening resumes, and samples again three seconds after stopping the Relay bridge. This records short-run handle trends. Diagnosis of process-wide handle retention requires a longer, instrumented run.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.

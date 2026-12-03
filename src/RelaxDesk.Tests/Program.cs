@@ -85,6 +85,14 @@ if (args is ["--relay-direct-control-idle", var idleDirectControlHost])
         MoveControlToDirectTcp: true, ControlIdleSoak: true));
     return;
 }
+if (args.Length is 2 or 3 && args[0] == "--relay-direct-control-sequential" &&
+    (args.Length == 2 || args[2] == "baseline"))
+{
+    await DeviceDirectoryChecks.Run(args[1], new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
+        MoveControlToDirectTcp: args.Length == 2, SequentialDirectControlSessions: true));
+    return;
+}
 #if WINDOWS
 if (args is ["--relay-background-ice-idle", var backgroundIdleHostPath, "initial" or "reconnect"])
 {

@@ -17,7 +17,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool SameSessionFileRecovery = false, bool SameSessionControlFallback = false, bool ControlIdleSoak = false,
     bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
     bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false,
-    bool ExpectLegacyControl = false);
+    bool ExpectLegacyControl = false, bool SequentialDirectControlSessions = false);
 
 internal static class DeviceRelayChecks
 {
@@ -605,6 +605,88 @@ internal static class DeviceRelayChecks
                 }
             }
             await StartBridge();
+
+            if (ice?.SequentialDirectControlSessions == true)
+            {
+                const int sessions = 10;
+                var idle = ReadHostResources();
+                string scenario = ice.MoveControlToDirectTcp ? "direct-control-migration" : "relay-control";
+                var deviceKey = viewerKey.ExportParameters(true);
+                for (int iteration = 1; iteration <= sessions; iteration++)
+                {
+                    using var sessionLimit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    sessionLimit.CancelAfter(TimeSpan.FromSeconds(10));
+                    var token = sessionLimit.Token;
+                    using var sessionTransport = new DeviceRelayTransport(route, handler(), sockets);
+                    using var client = new SessionClient
+                    {
+                        Transport = sessionTransport,
+                        RequestDirectTcp = true,
+                        RequestDirectControlMigration = ice.MoveControlToDirectTcp,
+                        AllowLoopbackDirectCandidatesForTests = true,
+                        OpenDeviceKey = () => ECDsa.Create(deviceKey)
+                    };
+                    nativeResourcesReleased = null;
+                    var sessionConnect = client.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
+                        (_, _) => throw new IOException("A pinned session requested fresh trust"), token);
+                    var consent = await Event("approval-request");
+                    await Send("APPROVE " + consent.GetProperty("sessionId").GetString());
+                    await sessionConnect;
+                    var video = client.Video;
+                    var data = client.Data ?? throw new IOException("Sequential session has no file attachment");
+                    var oldControl = client.Control;
+                    var firstFrame = await video.Read(token);
+                    if (firstFrame.Data.Length == 0 || client.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay))
+                        throw new IOException("Sequential session did not start on Relay with direct video");
+                    var pending = client.ReadControl(token);
+                    if (ice.MoveControlToDirectTcp)
+                    {
+                        while (!client.UsesMigratedDirectControl)
+                        {
+                            if (pending.IsCompleted) { await pending; pending = client.ReadControl(token); }
+                            else await Task.Delay(5, token);
+                        }
+                        (client.MigratedControlStream ?? throw new IOException("Direct control stream missing")).Dispose();
+                        while (client.UsesMigratedDirectControl)
+                        {
+                            if (pending.IsCompleted) { await pending; pending = client.ReadControl(token); }
+                            else await Task.Delay(5, token);
+                        }
+                    }
+                    await client.WriteControl(new("ping-v2", Sequence: 1), token);
+                    var reply = await pending;
+                    while (reply is not { Kind: "pong-v2", Sequence: 1 }) reply = await client.ReadControl(token);
+                    if (client.ReadSessionPaths().Control != SessionPath.Relay || !ReferenceEquals(client.Control, oldControl) ||
+                        !ReferenceEquals(client.Video, video) || !ReferenceEquals(client.Data, data) ||
+                        (await video.Read(token)).Sequence <= firstFrame.Sequence)
+                        throw new IOException("Sequential session did not preserve the original Relay control, video and file attachment");
+
+                    client.Dispose();
+                    await Event("session-ended", rejectApproval: true);
+                    await Event("listening", rejectApproval: true);
+                    if (nativeResourcesReleased != true)
+                        throw new IOException($"Host did not confirm native resource cleanup after session {iteration}");
+                    Console.WriteLine("ADAPTIVE_CONTROL_CLEANUP " + JsonSerializer.Serialize(new
+                    {
+                        Scenario = scenario,
+                        Session = iteration, HostIdle = idle, HostAfterDisconnect = ReadHostResources(),
+                        HostNativeResourcesReleased = nativeResourcesReleased
+                    }));
+                }
+                await StopBridge();
+                await Task.Delay(TimeSpan.FromSeconds(3), ct);
+                Console.WriteLine("ADAPTIVE_CONTROL_IDLE " + JsonSerializer.Serialize(new
+                {
+                    Scenario = scenario, HostIdle = idle, HostAfterThreeSecondsIdle = ReadHostResources()
+                }));
+                await Send("STOP");
+                await process.WaitForExitAsync(ct);
+                if (process.ExitCode != 0) throw new IOException(await errors);
+                Console.WriteLine(ice.MoveControlToDirectTcp
+                    ? $"PASS {sessions} sequential direct control migrations and Relay fallbacks on one Host process"
+                    : $"PASS {sessions} sequential Relay control sessions on one Host process");
+                return;
+            }
 
             if (ice?.WpfDirectControlViewer is { } viewerPath)
             {
