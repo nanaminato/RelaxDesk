@@ -68,4 +68,6 @@ dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAsset
 
 用 `scripts/verify-android-ice-package.ps1 -Apk <APK路径> -Abi arm64-v8a` 检查最终 APK 中的 ELF 架构、原生库和通知文件。实际加载与 UDP 视频升级仍需在设备上验收。
 
+2026-12-04 在 Windows Server 2022 使用 Android NDK r30 和仓库固定的 libjuice 1.7.6、MsQuic 2.5.13、QuicTLS 子模块交叉编译了两个 ARM64 原生库。Windows 本地构建将生成的 Ninja 配置命令中的 `SYSTEM=Windows .../Configure` 改为 `perl .../Configure`，通过 Git for Windows 的 Perl、匹配版本的 Perl 模块和 MSYS2 的 GNU Make 构建 QuicTLS。第三方源文件保持锁定版本。APK 位于 `build/adaptive-arm64-native-apk/`，原生库、通知、签名和 16 KiB 对齐检查均通过。Windows 可通过环境变量 `RELAXDESK_READELF` 给 `scripts/check-android-apk-pages.py` 指定 NDK 的 `llvm-readelf.exe`。此次没有连接 Android 设备，实际加载和切网仍待验证。
+
 连接失败时先核对两端版本、Host 日志、证书和批准状态。排障资料见[诊断指南](DIAGNOSTICS.md)。
