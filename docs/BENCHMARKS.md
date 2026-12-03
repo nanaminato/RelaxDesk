@@ -27,6 +27,8 @@ For successful upgrades, the result also includes the Viewer fallback trigger, t
 
 The Windows test runner also accepts `--relay-background-ice-delay <Host.dll>`. This applies a 180 ms propagation delay in each direction after the QUIC upgrade, verifies sustained video over that path, then cuts UDP and verifies same-session TCP fallback. The proxy counts delayed datagrams separately in each direction and rejects a run if its own queues drop packets. The delay setting is a fixture parameter, independent of the native QUIC RTT estimate.
 
+On 2026-12-04 the packaged x64 Host from `528b11b` passed one run of each delayed loopback fixture. After applying the delay, the nominated ICE path delivered 85 frames in the four-second observation, with 2,309 downstream and 532 upstream datagrams delayed and zero proxy queue drops. Cutting UDP returned video to the same approved Relay session in 743.14 ms. The independent delayed-control fixture returned a matching Relay pong 553.47 ms after cutting direct control, preserving video and files. Raw logs are in `build/adaptive-ice-rollback-windows/delayed.txt` and `build/adaptive-ice-rollback-windows/delayed-control.txt`. These are single-run observations using separate delay models.
+
 ## Adaptive control timing
 
 ```powershell
