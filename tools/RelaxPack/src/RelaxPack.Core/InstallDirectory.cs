@@ -9,11 +9,15 @@ public static class InstallDirectory
     public static bool ValidateScope(string? scope, string? template, string productId, bool hasUserOperations)
     {
         if (scope is not (null or "user" or "machine"))
-            throw new InvalidDataException("$.scope must be user or machine.");
+            throw ProjectValidation.Error("$.scope", "Select user or machine installation scope.");
         if (scope == "machine")
         {
-            if (!Paths.IsProductId(productId) || template is not (null or MachineDefault) || hasUserOperations)
-                throw new InvalidDataException("Machine scope uses the fixed Program Files directory and currently supports file deployment only.");
+            if (!Paths.IsProductId(productId))
+                throw ProjectValidation.Error("$.product.id", "Use a valid product ID for the Program Files directory.");
+            if (template is not (null or MachineDefault))
+                throw ProjectValidation.Error("$.installDirectory", $"Omit the directory or use {MachineDefault} for machine scope.");
+            if (hasUserOperations)
+                throw ProjectValidation.Error("$.scope", "Choose user scope or remove per-user shortcuts, registry values, environment variables and external actions.");
             return true;
         }
         RelativePath(template, productId);
@@ -24,13 +28,20 @@ public static class InstallDirectory
     {
         template ??= Default;
         if (!template.StartsWith(Prefix, StringComparison.Ordinal) || !Paths.IsProductId(productId))
-            throw new InvalidDataException("$.installDirectory must start with {localAppData}/ and use a valid product ID.");
+            throw ProjectValidation.Error("$.installDirectory", "Start the install directory with {localAppData}/ and use a valid product ID.");
 
         string path = string.Join('/', template[Prefix.Length..].Split('/')
             .Select(part => part == "{productId}" ? productId : part));
         if (path.Contains('{') || path.Contains('}'))
-            throw new InvalidDataException("$.installDirectory supports only {localAppData} and whole-segment {productId}.");
-        Paths.ValidateRelative(path);
+            throw ProjectValidation.Error("$.installDirectory", "Use only {localAppData} and whole-segment {productId}.");
+        try
+        {
+            Paths.ValidateRelative(path);
+        }
+        catch (InvalidDataException error)
+        {
+            throw ProjectValidation.Error("$.installDirectory", error.Message);
+        }
         return path;
     }
 }

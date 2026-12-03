@@ -76,6 +76,23 @@ try {
     }
 
     $example = Join-Path $PSScriptRoot 'examples/files/project.json'
+    foreach ($scenario in @(
+        @{ Inputs = @{ scope = 'invalid' }; Path = '$.scope' },
+        @{ Inputs = @{ installDirectory = '{localAppData}/../escape' }; Path = '$.installDirectory' },
+        @{ Inputs = @{ actions = @(@{ phase = 'preInstall'; executable = 'app.exe'; timeoutSeconds = 601 }) }; Path = '$.actions[0].timeoutSeconds' },
+        @{ Inputs = @{ actions = @(@{ phase = 'preInstall'; executable = '../app.exe' }) }; Path = '$.actions[0].executable' }
+    )) {
+        $project = Get-Content -LiteralPath $example -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($field in $scenario.Inputs.Keys) { $project[$field] = $scenario.Inputs[$field] }
+        $project | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $invalidProject -Encoding utf8
+        $unexpectedOutput = & dotnet $cli validate $invalidProject 2> $diagnosticFile
+        $validationExit = $LASTEXITCODE
+        $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+        if ($validationExit -ne 3 -or $unexpectedOutput -or $diagnostic.code -cne 'INVALID_PROJECT' -or
+            $diagnostic.diagnostic.path -cne $scenario.Path) {
+            throw "CLI did not report the expected field path: $($scenario.Path)"
+        }
+    }
     $report = & dotnet $cli compile $example $engine (Join-Path $output 'cli-example')
     if ($LASTEXITCODE) { throw "CLI example compile failed ($LASTEXITCODE)." }
     $compiled = $report | ConvertFrom-Json
