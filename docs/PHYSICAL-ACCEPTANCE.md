@@ -37,6 +37,8 @@
 
 Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination` 和 `ice_recovery_quic` 使用同一连接关联 ID，并记录 ICE 提议序号。`result=staged` 表示 QUIC 视频通道已准备就绪，实际出画路径仍以 `adaptive_path` 为准。
 
+汇总报告的 `ice_recovery_stages` 按平台、阶段和结果给出观察次数，包括本机 ICE agent 不可用、候选收集、提名及 QUIC 准备就绪。同一 Viewer 连接中，同一提议的同一阶段只计一次。各阶段计数可用于定位样本在哪一步中止，实际直连仍按观察到的视频路径统计。
+
 同一场景的 Viewer 日志可用 `python scripts/summarize-adaptive-first-frames.py <log> [<log> ...]` 汇总。输出按平台及首次连接或重连分组，给出观察到的首帧样本数、p50/p95 和首帧时的路径分布。导出 Android 日志请使用 UTF-8。另行记录未出画的连接、失败阶段和切换操作时刻，才能统计成功率和切换耗时。
 
 新版 Windows `connect-start` 和 Android `connect_start` 行记录关联 ID 与重连标记。汇总同时统计记录到起点的尝试及其中没有匹配首帧的数量。截取不完整、放弃连接或诊断中途关闭都可能只留下起点，因此该计数需要与现场逐次记录核对。

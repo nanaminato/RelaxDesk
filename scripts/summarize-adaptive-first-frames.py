@@ -10,6 +10,9 @@ KINDS = {"operation=first-frame": "frame", "first_frame_presented": "frame",
          "operation=first-frame-failure": "failure", "first_frame_failure": "failure",
          "operation=adaptive_path": "path", "adaptive_path": "path"}
 EVENT = re.compile(r"(?:^|\s)(" + "|".join(KINDS) + r")(?=\s|$)")
+ICE_EVENT = re.compile(r"(?:^|\s)(operation=)?ice_recovery_(agent|gather|nomination|quic)(?=\s|$)")
+ICE_RESULTS = {"agent": {"unavailable"}, "gather": {"ready", "timeout", "no-usable-description"},
+               "nomination": {"nominated", "failed"}, "quic": {"staged"}}
 FIELD = re.compile(r"(?:^|\s)([a-z_]+)=([^\s]+)")
 PATHS = {"DirectTcp", "DirectQuic", "PeerTcp", "PeerQuic", "Relay"}
 DIRECT_PATHS = PATHS - {"Relay"}
@@ -109,6 +112,7 @@ def main():
     failures = {}
     path_history = defaultdict(dict)
     attempt_modes = {}
+    ice_records = {}
     by_kind = {"frame": frames, "start": starts, "failure": failures}
     duplicates = 0
     for log in args.logs:
@@ -116,6 +120,22 @@ def main():
             for number, line in enumerate(lines, 1):
                 event = EVENT.search(line)
                 if event is None:
+                    ice = ICE_EVENT.search(line)
+                    if ice is not None:
+                        platform = "Windows" if ice.group(1) else "Android"
+                        stage = ice.group(2)
+                        fields = dict(FIELD.findall(line))
+                        token = fields.get("correlation_id", "").lower()
+                        attempt = fields.get("attempt", "")
+                        result = fields.get("result")
+                        if (not re.fullmatch(r"[0-9a-f]{32}", token) or
+                                not re.fullmatch(r"[1-9][0-9]{0,18}", attempt) or result not in ICE_RESULTS[stage]):
+                            parser.error(f"{log}:{number}: invalid ICE recovery record")
+                        key = platform, token, attempt, stage
+                        if key in ice_records and ice_records[key] != result:
+                            parser.error(f"{log}:{number}: conflicting ICE recovery results")
+                        duplicates += key in ice_records
+                        ice_records[key] = result
                     continue
                 if event.group(1) == "operation=connect-start" and " reconnect=" not in line:
                     continue
@@ -165,7 +185,10 @@ def main():
                            "observed_path_changes": summarize_path_changes(histories),
                            "first_frame_paths": [{"video": video, "control": control, "count": count}
                                                  for (video, control), count in sorted(paths.items())]})
+    ice_counts = Counter((platform, stage, result) for (platform, _, _, stage), result in ice_records.items())
     print(json.dumps({"scope": "Observed connection records only", "duplicate_records": duplicates,
+                      "ice_recovery_stages": [{"platform": platform, "stage": stage, "result": result, "count": count}
+                                              for (platform, stage, result), count in sorted(ice_counts.items())],
                       "unassociated_path_records": sum(len(history) for key, history in path_history.items() if key not in attempt_modes),
                       "groups": groups}, indent=2))
 
