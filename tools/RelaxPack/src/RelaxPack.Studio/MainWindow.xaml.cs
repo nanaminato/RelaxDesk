@@ -500,22 +500,42 @@ public partial class MainWindow : Window
         savedJson = savedForm = null;
     });
 
-    private async void ImportDotNet(object sender, RoutedEventArgs args)
+    private async void ImportDotNet(object sender, RoutedEventArgs args) => await ImportDotNetAsync(publish: false);
+
+    private async void PublishDotNet(object sender, RoutedEventArgs args) => await ImportDotNetAsync(publish: true);
+
+    private async Task ImportDotNetAsync(bool publish)
     {
         var file = new OpenFileDialog { Filter = $"{Text("StudioDotNetFiles")}|*.csproj;*.sln;*.slnx" };
         if (file.ShowDialog(this) != true
-            || MessageBox.Show(this, Text("StudioTrustMsBuild"), "RelaxPack Studio",
+            || MessageBox.Show(this, Text(publish ? "StudioTrustPublish" : "StudioTrustMsBuild"), "RelaxPack Studio",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
-        var button = (Button)sender;
-        button.IsEnabled = false;
+        ImportDotNetButton.IsEnabled = PublishDotNetButton.IsEnabled = false;
         try
         {
             var projects = await DotNetProject.InspectAsync(file.FileName);
             var info = projects.Length == 1 ? projects[0] : ChooseDotNetProject(projects, Path.GetDirectoryName(file.FileName)!);
             if (info is null)
                 return;
-            string? folder = PickFolder(Text("StudioPickPublishOutput"));
+            string? folder;
+            string? publishLog = null;
+            string framework = info.TargetFramework;
+            if (publish)
+            {
+                var options = ChoosePublishOptions(info);
+                if (options is null)
+                    return;
+                string? parent = PickFolder(Text("StudioPublishParent"));
+                if (parent is null)
+                    return;
+                folder = Path.Combine(parent, $"publish-{Guid.NewGuid():N}");
+                Log.Text = Text("StudioPublishing");
+                publishLog = await DotNetProject.PublishAsync(info.Path, folder, options);
+                framework = options.Framework ?? framework;
+            }
+            else
+                folder = PickFolder(Text("StudioPickPublishOutput"));
             if (folder is null || !ConfirmReplace())
                 return;
             string path = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
@@ -525,10 +545,56 @@ public partial class MainWindow : Window
             ProjectLocation.SetResourceReference(TextBlock.TextProperty, "StudioUnsaved");
             LoadForm(project);
             savedJson = savedForm = null;
-            Log.Text = Text("StudioImported", info.AssemblyName, info.TargetFramework);
+            Log.Text = Text("StudioImported", info.AssemblyName, framework);
+            if (publishLog is not null)
+                Log.AppendText(Environment.NewLine + publishLog);
         }
         catch (Exception error) { Log.Text = error.Message; }
-        finally { button.IsEnabled = true; }
+        finally { ImportDotNetButton.IsEnabled = PublishDotNetButton.IsEnabled = true; }
+    }
+
+    private PublishOptions? ChoosePublishOptions(ProjectInfo info)
+    {
+        string[] frameworks = info.TargetFrameworks.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (frameworks.Length == 0)
+            frameworks = [info.TargetFramework];
+        string[] runtimes = ["win-x64", "win-arm64", "win-x86"];
+        var framework = new ComboBox { ItemsSource = frameworks, SelectedIndex = 0 };
+        var runtime = new ComboBox { ItemsSource = runtimes, SelectedIndex = Math.Max(0, Array.IndexOf(runtimes, info.RuntimeIdentifier)) };
+        var selfContained = new CheckBox { Content = Text("StudioSelfContained") };
+        var singleFile = new CheckBox { Content = Text("StudioSingleFile") };
+        var readyToRun = new CheckBox { Content = "ReadyToRun" };
+        var dialog = new Window
+        {
+            Owner = this, Title = Text("StudioPublishDotNet"), WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.Height, Width = 440, ResizeMode = ResizeMode.NoResize
+        };
+        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var confirm = new Button { Content = Text("StudioContinue"), IsDefault = true, Padding = new Thickness(12, 5, 12, 5) };
+        confirm.Click += (_, _) => dialog.DialogResult = true;
+        buttons.Children.Add(confirm);
+        buttons.Children.Add(new Button
+        {
+            Content = Text("StudioCancel"), IsCancel = true,
+            Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 5, 12, 5)
+        });
+        var layout = new StackPanel { Margin = new Thickness(16) };
+        layout.Children.Add(new Label { Content = Text("StudioTargetFramework"), Target = framework });
+        layout.Children.Add(framework);
+        layout.Children.Add(new Label { Content = Text("StudioTargetRuntime"), Target = runtime });
+        layout.Children.Add(runtime);
+        foreach (var option in new[] { selfContained, singleFile, readyToRun })
+        {
+            option.Margin = new Thickness(0, 8, 0, 0);
+            layout.Children.Add(option);
+        }
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+        if (dialog.ShowDialog() != true)
+            return null;
+        string? selectedFramework = framework.SelectedItem as string;
+        return new PublishOptions(string.IsNullOrWhiteSpace(selectedFramework) ? null : selectedFramework,
+            (string)runtime.SelectedItem, selfContained.IsChecked == true, singleFile.IsChecked == true, readyToRun.IsChecked == true);
     }
 
     private ProjectInfo? ChooseDotNetProject(ProjectInfo[] projects, string solutionDirectory)

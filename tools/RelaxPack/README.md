@@ -13,6 +13,8 @@ Extract the `relaxpack-tools-win-x64` CI artifact and keep its folders together.
 
 To assemble the same bundle from source, run `./publish-engine.ps1` and then `./publish-tools.ps1`.
 
+In Studio, **Import .NET project** uses existing published files. **Publish and import** lets you select a Windows runtime identifier and target framework, with optional self-contained, single-file, or ReadyToRun publishing. Studio runs the SDK and uses a fresh child directory of your chosen output folder as the package source.
+
 The first CI bundle was downloaded and extracted to a Windows Home directory with spaces. Its CLI built the included example, and the generated setup passed silent install and uninstall. CI artifacts are retained for 14 days. [Windows tools workflow](https://github.com/nanaminato/RelaxDesk/actions/workflows/relaxpack-windows.yml)
 
 ## Build and run
