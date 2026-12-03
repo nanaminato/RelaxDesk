@@ -27,6 +27,16 @@ For successful upgrades, the result also includes the Viewer fallback trigger, t
 
 The Windows test runner also accepts `--relay-background-ice-delay <Host.dll>`. This applies a 180 ms propagation delay in each direction after the QUIC upgrade, verifies sustained video over that path, then cuts UDP and verifies same-session TCP fallback. The proxy counts delayed datagrams separately in each direction and rejects a run if its own queues drop packets. The delay setting is a fixture parameter, independent of the native QUIC RTT estimate.
 
+## Adaptive control timing
+
+```powershell
+scripts/measure-adaptive-control.ps1 -TestsDll $testsDll -HostApplication $hostExe -OutputDirectory build/adaptive-control-timing -Samples 30
+```
+
+The runner starts a fresh synthetic Host and authenticated HTTPS/WSS Relay fixture for each run. It records approval submission to first frame received by SessionClient, first frame to the test's observation of direct TCP control, and direct control cut to the matching pong on the original Relay stream. The observation includes the initial control round trip and the test's polling interval. It writes per-run logs, raw measurements, and nearest-rank p50/p95 to a fresh directory. Each run must pass the session and attachment assertions before entering the summary. These measurements describe Windows loopback. Physical presentation, NAT success rates, and comparisons against a fixed baseline require separate runs.
+
+The 2026-12-04 run with the packaged x64 Host from revision `999a966` completed 30 of 30 loopback runs. Approval to first frame measured 503.31/516.50 ms (p50/p95), first frame to observed direct control 19.77/20.78 ms, and direct cut to Relay pong 13.81/14.69 ms.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.

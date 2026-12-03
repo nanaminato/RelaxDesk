@@ -765,6 +765,7 @@ internal static class DeviceRelayChecks
             await viewer.WriteControl(new Packet("ping-v2", firstPing), ct);
             Packet? upgrade = null;
             Task<Packet>? migrationRead = null;
+            double? firstFrameToDirectControlMs = null;
             long iceProbePing = 4;
             await using var files = new FileTransferClient(viewer.Data!, ct, maximumBytesPerSecond: 512 * 1024,
                 supportsResume: viewer.SupportsFileResume);
@@ -791,7 +792,7 @@ internal static class DeviceRelayChecks
                     await migrationRead;
                     migrationRead = null;
                 }
-                Console.WriteLine($"ADAPTIVE_CONTROL_SAMPLE first_frame_to_direct_ms={Stopwatch.GetElapsedTime(firstFrameAt).TotalMilliseconds:F2}");
+                firstFrameToDirectControlMs = Stopwatch.GetElapsedTime(firstFrameAt).TotalMilliseconds;
             }
             if (ice?.BackgroundRecovery == true)
             {
@@ -1105,7 +1106,12 @@ internal static class DeviceRelayChecks
                 Console.WriteLine("PASS active Relay control migrated to pinned direct TCP, then recovered on the original Relay stream with video and files intact");
                 if (ice.ControlIdleSoak)
                     Console.WriteLine("PASS migrated direct control preserved the original Relay after 35 seconds under a 30-second Relay idle timeout");
-                Console.WriteLine($"ADAPTIVE_CONTROL_SAMPLE direct_cut_to_relay_pong_ms={relayResponseMs:F2}");
+                Console.WriteLine("ADAPTIVE_CONTROL_SAMPLE " + JsonSerializer.Serialize(new
+                {
+                    ApprovalToFirstFrameMs = Stopwatch.GetElapsedTime(approvedAt, firstFrameAt).TotalMilliseconds,
+                    FirstFrameToDirectControlMs = firstFrameToDirectControlMs,
+                    DirectCutToRelayPongMs = relayResponseMs
+                }));
             }
             else if (ice?.SameSessionControlFallback == true)
             {
