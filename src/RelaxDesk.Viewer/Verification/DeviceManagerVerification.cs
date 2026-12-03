@@ -159,6 +159,13 @@ public sealed partial class ComputerManagerWindow
                 Check(await ComputerPresence.Probe(fallback with { PathPreference = ConnectionPathPreference.RelayOnly }, timeout.Token) == ComputerReachability.Offline &&
                     await ComputerPresence.Probe(fallback with { PathPreference = ConnectionPathPreference.DirectOnly }, timeout.Token) == ComputerReachability.Online,
                     "forced paths also constrain device status probes");
+                TimeSpan? relayOnlyRtt = null;
+                Check(await ComputerPresence.Probe(fallback with
+                {
+                    Endpoint = device.Endpoint,
+                    PathPreference = ConnectionPathPreference.RelayOnly
+                }, timeout.Token, observeRoundTrip: rtt => relayOnlyRtt = rtt) == ComputerReachability.Offline && relayOnlyRtt is null,
+                    "Relay-only presence ignores even a reachable pinned primary direct address");
                 Check(await ComputerPresence.Probe(fallback with
                 {
                     PathPreference = ConnectionPathPreference.SpecifiedDirect,

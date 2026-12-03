@@ -79,8 +79,9 @@ internal sealed class ComputerPresence
                 (DeviceDirectoryProtocol.IsHash(pin) || required == device.Endpoint)
                 ? await ProbeNetwork(token => ProbeDirect(required, pin, token, observeRoundTrip), TimeSpan.FromSeconds(3))
                 : ComputerReachability.Unverified;
-        var direct = device.Endpoint is { } primary ? new List<ConnectionEndpoint> { primary } : [];
-        if (device.PathPreference != ConnectionPathPreference.RelayOnly && pin is not null && DeviceDirectoryProtocol.IsHash(pin))
+        bool allowDirect = device.PathPreference != ConnectionPathPreference.RelayOnly;
+        var direct = allowDirect && device.Endpoint is { } primary ? new List<ConnectionEndpoint> { primary } : [];
+        if (allowDirect && pin is not null && DeviceDirectoryProtocol.IsHash(pin))
         {
             direct.AddRange(device.AdditionalEndpoints ?? []);
             if (ApprovedDirectPathCache.Desktop.Find(device.Id, pin) is { } observed && !direct.Contains(observed))
