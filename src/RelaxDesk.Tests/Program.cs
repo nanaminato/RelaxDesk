@@ -84,6 +84,13 @@ if (args is ["--relay-direct-control-delayed-relay", var delayedControlHost])
         MoveControlToDirectTcp: true, DelayRelayControlFallback: true));
     return;
 }
+if (args is ["--relay-direct-control-standby-loss", var standbyLossHost])
+{
+    await DeviceDirectoryChecks.Run(standbyLossHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
+        MoveControlToDirectTcp: true, CutControlStandbyFirst: true));
+    return;
+}
 if (args is ["--relay-direct-control-traffic", var trafficHost, "baseline" or "migration"])
 {
     bool migrate = args[2] == "migration";

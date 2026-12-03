@@ -19,7 +19,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
     bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false,
     bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
-    bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false);
+    bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false);
 
 internal static class DeviceRelayChecks
 {
@@ -1295,6 +1295,64 @@ internal static class DeviceRelayChecks
                 handoff.CancelAfter(TimeSpan.FromSeconds(8));
                 var handoffToken = handoff.Token;
                 await PingDirect(handoffToken);
+                if (ice.CutControlStandbyFirst)
+                {
+                    await StopBridge();
+                    await PingDirect(handoffToken);
+                    if (!ReferenceEquals(videoBefore, viewer.Video) || !ReferenceEquals(fileBefore, viewer.Data) ||
+                        (await viewer.Video.Read(handoffToken)).Sequence <= frame.Sequence ||
+                        !(await files.List("", 0, handoffToken)).Any(entry => entry is { Path: "uploaded.bin", Directory: false, Length: 1048576 }))
+                        throw new IOException("The standby Relay disconnect interrupted the direct session");
+                    Console.WriteLine("PASS loss of standby Relay preserves active direct control, video and files");
+
+                    var direct = viewer.MigratedControlStream ?? throw new IOException("Direct control stream missing");
+                    await direct.ShutdownAsync().WaitAsync(handoffToken);
+                    TransportRecovery recovery;
+                    try
+                    {
+                        while (true) await viewer.ReadControl(handoffToken);
+                    }
+                    catch (IOException error) when (ConnectionRecovery.IsTransient(error) && !handoffToken.IsCancellationRequested)
+                    {
+                        recovery = ConnectionRecovery.EvaluateTransportFailure(error, viewer.VerifiedFingerprint == fingerprint,
+                            viewer.RequiresTcpRecovery, recoveringNetwork: false, usesRelay: true);
+                    }
+                    if (recovery is not { Retry: true, ForceTcp: true, RecoveringNetwork: true })
+                        throw new IOException("Losing both control paths did not select bounded TCP recovery");
+                    viewer.Dispose();
+                    await Event("session-ended", rejectApproval: true);
+                    await Event("listening", rejectApproval: true);
+
+                    await StartBridge();
+                    using var recoveredTransport = new DeviceRelayTransport(route, handler(), sockets);
+                    using (var recovered = new SessionClient
+                    {
+                        Transport = recoveredTransport,
+                        Network = NetworkMode.Tcp,
+                        OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true))
+                    })
+                    {
+                        var reconnect = recovered.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
+                            (_, _) => throw new IOException("Recovery requested fresh trust"), ct, reconnectOnly: true);
+                        var request = await Event("approval-request");
+                        if (!request.GetProperty("reconnectOnly").GetBoolean() ||
+                            request.GetProperty("deviceFingerprint").GetString() != DeviceIdentity.Fingerprint(viewerKey))
+                            throw new IOException("Recovery failed to retain reconnect-only admission for the original device");
+                        await Send("APPROVE " + request.GetProperty("sessionId").GetString());
+                        await reconnect;
+                        if (recovered.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay) ||
+                            (await recovered.Video.Read(ct)).Data.Length == 0)
+                            throw new IOException("The recovered session did not receive video over Relay");
+                        await recovered.WriteControl(new("ping-v2", Sequence: 1), ct);
+                        while (await recovered.ReadControl(ct) is not { Kind: "pong-v2", Sequence: 1 }) { }
+                    }
+                    await Event("session-ended", rejectApproval: true);
+                    await Send("STOP");
+                    await process.WaitForExitAsync(ct);
+                    if (process.ExitCode != 0) throw new IOException(await errors);
+                    Console.WriteLine("PASS losing both paths selects reconnect-only TCP and restores Relay video and control with the same pinned identity");
+                    return;
+                }
                 long relayPing = ++sequence;
                 long cutAt = Stopwatch.GetTimestamp();
                 if (ice.DelayRelayControlFallback) Volatile.Write(ref delayRelayControl, 1);

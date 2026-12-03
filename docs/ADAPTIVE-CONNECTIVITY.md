@@ -127,6 +127,8 @@ Windows Viewer 与 Host 协商 `control-fallback-v1` 后，初始 QUIC 控制流
 
 `--relay-direct-control-idle <Host.dll>` 将 Relay 空闲上限设为 30 秒。控制迁到已验证的直连 TCP 后，测试持续读视频并在直连控制上定期验证心跳，至少维持 35 秒。之后只切断直连控制，验证原 Relay 控制可以应答，视频和文件连接仍保留在同一会话内。
 
+`--relay-direct-control-standby-loss <Host.exe>` 先停止备用 Relay 桥，验证活动直连仍可应答、出画和读取文件列表。随后关闭直连控制，验证双路径失效时选择有界的 TCP 恢复。重新启动 Relay 桥后，测试沿用原 Host 指纹和 Viewer 设备证明，以 reconnect-only 方式恢复控制与视频。回环 Host 的本机审批由测试脚本提供。
+
 角色包可用 `scripts/verify-role-packages.ps1` 的 `-TestsApplication <RelaxDesk.Tests.dll>` 选项验证直连控制迁移。该检查直接启动从 ZIP 解压的 Host 和 Viewer EXE。
 
 Host 的 `--direct-control-ticket-contract` 使用固定证书的本机 TLS 验证附件路由。格式错误和跨通道的绑定不会占用待绑定控制槽，重复绑定及已消费票据在槽移除后均被拒绝。角色包验证也执行此检查。
