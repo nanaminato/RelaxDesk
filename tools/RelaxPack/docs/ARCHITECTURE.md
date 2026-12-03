@@ -30,6 +30,8 @@ The independent source export passed the acceptance suite on native Windows 11 A
 
 Cancel during staged extraction with Ctrl+C or the graphical progress window. The graphical extraction bar reports uncompressed bytes copied and keeps updating within a single large file. File verification and the final commit follow extraction. Recovery handles interrupted rename and ordinary partial backup cleanup. Process kill during staging can leave an orphan named `.relaxpack-stage-<id>`. Windows launch/file locks and custom install directory behavior must be tested on every supported OS. Reparse checks are path based and assume the parent has no hostile concurrent writers. Machine scope confines mutations to a dedicated Program Files container under a checked ACL and rejects pre-existing files or folders with untrusted owner or write permissions.
 
+The Windows acceptance suite terminates the actual Setup process tree after it stages an upgrade and reaches its pre-install action. The previous receipt and executable keep their original hashes. A corrected package at the same upgrade version can then install and uninstall, preserving external user data. The forced-exit run leaves the abandoned staging directory available for inspection.
+
 ### Installed uninstaller process
 
 The bundle can recover an unsigned engine from its validated PE prefix without a second compressed engine entry. The prefix includes up to seven alignment bytes. The acceptance harness runs the recovered executable and uses it for receipt-based uninstall. Signed Setup files are rejected by this extraction path because removing the package overlay would invalidate Authenticode.

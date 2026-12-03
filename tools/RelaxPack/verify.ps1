@@ -267,6 +267,58 @@ try {
     }
     Write-Output 'PASS: preInstall timeout discards staging; postInstall timeout preserves the committed installation.'
 
+    $baseSetup = (Get-ChildItem -LiteralPath (Join-Path $output 'dotnet-console/package') -Filter '*-Setup.exe').FullName
+    $target = Join-Path $timeoutCase 'interrupted-upgrade'
+    $receipt = Join-Path $target '.relaxpack.json'
+    & $baseSetup --silent --directory $target
+    if ($LASTEXITCODE) { throw 'Could not prepare the interrupted upgrade fixture.' }
+    $oldReceiptDigest = (Get-FileHash -LiteralPath $receipt).Hash
+    $exe = Join-Path $target 'Example.Console.exe'
+    $oldExeDigest = (Get-FileHash -LiteralPath $exe).Hash
+    $sentinel = Join-Path $timeoutCase 'external-user-data.txt'
+    Set-Content -LiteralPath $sentinel -Value 'preserve through interrupted upgrade'
+    $sentinelDigest = (Get-FileHash -LiteralPath $sentinel).Hash
+    $config.product.version = '65535.0'
+    $config.actions = @(@{ phase = 'preInstall'; executable = 'Example.Console.exe'; arguments = @('--wait-for-timeout'); timeoutSeconds = 30 })
+    $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $timeoutProject -Encoding utf8
+    $interrupted = & dotnet $cli compile $timeoutProject $engine (Join-Path $timeoutCase 'interrupt-setup') | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Could not compile the interrupted upgrade fixture.' }
+    $log = Join-Path $timeoutCase 'interrupted-upgrade.log'
+    $start = [Diagnostics.ProcessStartInfo]::new($interrupted.artifacts[0])
+    $start.UseShellExecute = $false
+    foreach ($argument in '--silent', '--directory', $target, '--allow-actions', '--log', $log) {
+        $start.ArgumentList.Add($argument)
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-Path -LiteralPath $log) -or (Get-Content -LiteralPath $log -Raw) -notmatch 'Running preInstall action') {
+            if ($process.HasExited -or $clock.Elapsed.TotalSeconds -ge 15) { throw 'Upgrade did not reach the staging interruption point.' }
+            Start-Sleep -Milliseconds 25
+        }
+        if ($process.HasExited) { throw 'Upgrade exited before the interruption could be injected.' }
+    } finally {
+        if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+        $process.Dispose()
+    }
+    if ((Get-FileHash -LiteralPath $receipt).Hash -cne $oldReceiptDigest -or
+        (Get-FileHash -LiteralPath $exe).Hash -cne $oldExeDigest) {
+        throw 'Interrupted staging changed the previous installation.'
+    }
+    $config.Remove('actions')
+    $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $timeoutProject -Encoding utf8
+    $retry = & dotnet $cli compile $timeoutProject $engine (Join-Path $timeoutCase 'retry-setup') | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Could not compile the retry fixture.' }
+    & $retry.artifacts[0] --silent --directory $target
+    if ($LASTEXITCODE -or (Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json).product.version -cne $config.product.version) {
+        throw 'Retry did not upgrade the previous installation.'
+    }
+    & $retry.artifacts[0] --silent --directory $target --uninstall
+    if ($LASTEXITCODE -or (Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelDigest) {
+        throw 'The retried setup did not uninstall cleanly or changed external data.'
+    }
+    Write-Output 'PASS: killing Setup before commit preserves the previous installation and permits retry.'
+
     $solutionDirectory = Join-Path $output 'legacy-solution'
     dotnet new sln --format sln --name 'Legacy' --output $solutionDirectory
     if ($LASTEXITCODE) { throw 'Legacy solution fixture creation failed.' }
