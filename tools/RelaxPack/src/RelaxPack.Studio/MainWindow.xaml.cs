@@ -598,8 +598,18 @@ public partial class MainWindow : Window
     private void PreviewPlan(object sender, RoutedEventArgs args) => Attempt(() =>
     {
         var plan = DeploymentPlan.Create(ReadCurrent(), projectPath);
-        Log.Text = Text("StudioPlanSummary", plan.DirectoryTemplate, plan.Files.Length) + Environment.NewLine
-            + string.Join(Environment.NewLine, plan.Files.Take(100).Select(file => $"{file.Destination}  ←  {file.Source}"));
+        const int filePreviewLimit = 100;
+        var lines = new List<string>
+        {
+            Text("StudioPlanSummary", plan.DirectoryTemplate, plan.Files.Length),
+            Text("StudioPlanOperations")
+        };
+        foreach (var operation in plan.Operations)
+            lines.Add($"• {operation.Id} ({string.Join(", ", operation.AppliesTo)})\n  {operation.RequiredAccess} → {operation.FailureBehavior}");
+        lines.Add("");
+        lines.Add(Text("StudioPlanFiles", Math.Min(filePreviewLimit, plan.Files.Length), plan.Files.Length));
+        lines.AddRange(plan.Files.Take(filePreviewLimit).Select(file => $"{file.Destination}  ←  {file.Source}"));
+        Log.Text = string.Join(Environment.NewLine, lines);
     });
 
     private async void Build(object sender, RoutedEventArgs args)
