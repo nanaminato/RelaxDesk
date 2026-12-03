@@ -1,7 +1,7 @@
 name: RelaxDesk Android emulator smoke
 on:
   push:
-    branches: [feat/android-viewer]
+    branches: [feat/android-viewer, codex/adaptive-connectivity-validation]
     paths:
       - '.github/workflows/android-viewer-smoke.yml'
       - 'scripts/test-android-emulator.py'
@@ -18,18 +18,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-viewer-smoke
+  group: android-viewer-smoke-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   install-and-sign:
-    if: github.repository == 'nanaminato/RelaxDesk' && (github.ref == 'refs/heads/feat/android-viewer' || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch))
+    if: github.repository == 'nanaminato/RelaxDesk' && (github.ref == 'refs/heads/feat/android-viewer' || github.ref == 'refs/heads/codex/adaptive-connectivity-validation' || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch))
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.native_ice && 35 || 22 }}
+    timeout-minutes: ${{ (github.ref == 'refs/heads/codex/adaptive-connectivity-validation' || inputs.native_ice) && 35 || 22 }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
-      REQUIRE_NATIVE_ICE: ${{ inputs.native_ice || false }}
+      REQUIRE_NATIVE_ICE: ${{ github.ref == 'refs/heads/codex/adaptive-connectivity-validation' || inputs.native_ice || false }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
