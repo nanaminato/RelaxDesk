@@ -37,6 +37,18 @@ The runner starts a fresh synthetic Host and authenticated HTTPS/WSS Relay fixtu
 
 The 2026-12-04 run with the packaged x64 Host from revision `999a966` completed 30 of 30 loopback runs. Approval to first frame measured 503.31/516.50 ms (p50/p95), first frame to observed direct control 19.77/20.78 ms, and direct cut to Relay pong 13.81/14.69 ms.
 
+The 2026-12-04 paired run used the packaged x64 Host from revision `528b11b` on Windows build 20348 and completed all 30 pairs. Times are in milliseconds.
+
+| Measurement | p50 | p95 |
+| --- | ---: | ---: |
+| Approval to first frame, Relay control | 499.90 | 515.04 |
+| Approval to first frame, direct control migration | 501.99 | 519.84 |
+| Paired first-frame difference, migration minus Relay | 3.70 | 30.94 |
+| First frame to observed direct control | 19.88 | 20.72 |
+| Direct cut to matched Relay pong | 13.63 | 14.70 |
+
+The local report at `build/adaptive-diagnostics-control-benchmark/result.json` contains the 60 individual samples and binary hashes. The session client measured receipt, and physical presentation, NAT traversal, and cross-network reliability still require the device matrix.
+
 A separate set of 30 alternating pairs on the same packaged Host measured first frame at 503.70/512.02 ms (p50/p95) with Relay control and 508.06/517.75 ms with migration enabled. The within-pair migration-minus-baseline differences were +3.18 ms p50 and +21.99 ms p95. These are descriptive loopback results, with no established non-inferiority margin.
 
 `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-delayed-relay <Host.exe>` adds 180 ms to each control WebSocket message write in both directions immediately before cutting direct control. The fixture verifies injected delay on both sides, acknowledgment on the original Relay stream, and continuous video with the same file attachment. The measurement includes handoff signaling and the subsequent heartbeat. It models serialized control writes on loopback, with media and other attachment paths outside the delay injection.
