@@ -401,8 +401,6 @@ Run(componentV2[0], 0);
 Require(File.Exists(manual), "Upgrade lost the installed component selection");
 Run(componentV2[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "Component uninstall left files");
-string appSource = Directory.CreateDirectory(Path.Combine(work, "shortcut-app")).FullName;
-File.Copy(engine, Path.Combine(appSource, "app.exe"));
 string launchSource = Directory.CreateDirectory(Path.Combine(work, "launch-app")).FullName;
 string originalLaunchFile = Path.Combine(launchSource, "app.exe");
 File.Copy(Path.Combine(Environment.SystemDirectory, "findstr.exe"), originalLaunchFile);
@@ -432,7 +430,7 @@ var folders = new ShortcutFolders(Directory.CreateDirectory(Path.Combine(work, "
     Directory.CreateDirectory(Path.Combine(work, "Programs")).FullName);
 var shortcutPackage = project with
 {
-    Sources = [new("shortcut-app")],
+    Sources = launchProject.Sources,
     Shortcuts = [new("Example app", "desktop", "app.exe"), new("Example app", "startMenu", "app.exe", "Example tools")]
 };
 Expect<InvalidDataException>(() => Shortcut.Validate([new("Example app", "startMenu", "app.exe", "..")]));
@@ -565,9 +563,11 @@ Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "install"));
 Require(!Directory.Exists(root) && userRegistry.Read(registryKey, "") is null
     && Equals(userRegistry.Read(registryKey, "unrelated"), "keep"),
     "A failed first install left an owned file or registry value");
+string actionSource = Directory.CreateDirectory(Path.Combine(work, "action-app")).FullName;
+File.Copy(engine, Path.Combine(actionSource, "app.exe"));
 var actionsProject = project with
 {
-    Sources = [new("shortcut-app")],
+    Sources = [new("action-app")],
     Actions = new[] { "preInstall", "postInstall", "preUninstall", "postUninstall" }
         .Select(phase => new InstallAction(phase, "app.exe", ["--version"])).ToArray()
 };
@@ -601,7 +601,7 @@ if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
     RunProcess(machinePackage[0], 4, ["--silent"]);
 }
 var serviceFixture = new InstallService("Example.Acceptance.Worker", "Acceptance Worker", "app.exe");
-var withService = project with { Scope = "machine", Sources = [new("shortcut-app")], Services = [serviceFixture] };
+var withService = project with { Scope = "machine", Sources = actionsProject.Sources, Services = [serviceFixture] };
 Require(DeploymentPlan.Create(withService, projectPath).Operations.Any(operation =>
     operation.Id == "reconcile-services" && operation.RequiredAccess == "administer-local-service-control-manager"),
     "Plan omitted service administration access");
