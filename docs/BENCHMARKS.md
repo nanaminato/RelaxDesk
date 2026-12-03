@@ -43,6 +43,8 @@ To measure steady-state control carriage, run `dotnet <RelaxDesk.Tests.dll> --re
 
 One loopback pair on revision `999a966` measured 5,598 bytes in each direction for Relay control, compared with zero incoming and 482 outgoing bytes during direct control with Relay standby. This pair measures the fixed heartbeat workload only.
 
+The same command samples the Host process once per heartbeat and reports sampled maxima for working set, private bytes, and handles. CPU milliseconds are the Host process CPU-time delta across the window. The report also includes the idle listener snapshot, the snapshot when the listener returns after disconnect, and confirmation that the native session resources were released. Process-wide caches and runtime initialization can persist after disconnect. Sequential sessions in the same long-running process require separate evidence for a leak assessment.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.

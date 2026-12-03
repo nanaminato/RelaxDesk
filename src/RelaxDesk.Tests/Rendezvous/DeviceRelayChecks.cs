@@ -21,6 +21,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
 
 internal static class DeviceRelayChecks
 {
+    sealed record HostResourceSample(double CpuMs, long WorkingSetBytes, long PrivateBytes, int Handles);
     sealed class RejectVideoUpgrade(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation) =>
@@ -579,6 +580,7 @@ internal static class DeviceRelayChecks
         CancellationTokenSource? bridgeStop = null;
         Task? bridge = null;
         bool inputReachedHost = false, heldInputsReleased = false, hostIceCancelled = false, handoffReleased = false;
+        bool? nativeResourcesReleased = null;
         string? hostSessionEnd = null;
         try
         {
@@ -657,6 +659,7 @@ internal static class DeviceRelayChecks
                 catch (AuthenticationException) { }
             }
             await Event("listening", rejectApproval: true);
+            var idleHost = ice?.MeasureControlTraffic == true ? ReadHostResources() : null;
 
             using var unavailableStandbySockets = ice?.StandbyUnavailable == true ? new HttpMessageInvoker(new RejectVideoUpgrade(handler())) : null;
             using var transport = new DeviceRelayTransport(route, handler(), unavailableStandbySockets ?? sockets,
@@ -820,8 +823,10 @@ internal static class DeviceRelayChecks
                 var expectedControl = ice.MoveControlToDirectTcp ? SessionPath.PeerTcp : SessionPath.Relay;
                 var expectedPaths = new SessionPaths(SessionPath.PeerTcp, expectedControl);
                 const int requests = 12;
+                var hostSamples = new List<HostResourceSample>(requests);
                 long trafficStarted = Stopwatch.GetTimestamp();
                 var initial = transport.ControlRelayTraffic;
+                var activeHost = ReadHostResources();
                 long lastFrame = frame.Sequence;
                 for (int ping = 0; ping < requests; ping++)
                 {
@@ -835,22 +840,35 @@ internal static class DeviceRelayChecks
                     while (Stopwatch.GetElapsedTime(trafficStarted) < TimeSpan.FromSeconds(ping + 1));
                     if (viewer.ReadSessionPaths() != expectedPaths)
                         throw new IOException("Control traffic measurement changed paths");
+                    hostSamples.Add(ReadHostResources());
                 }
                 var final = transport.ControlRelayTraffic;
                 long relayRx = final.ReadBytes - initial.ReadBytes;
                 long relayTx = final.WrittenBytes - initial.WrittenBytes;
                 if (lastFrame <= frame.Sequence || relayTx <= 0 || (ice.MoveControlToDirectTcp ? relayRx != 0 : relayRx <= 0))
                     throw new IOException("Unexpected steady-state Relay traffic or no advancing video");
+                double durationMs = Stopwatch.GetElapsedTime(trafficStarted).TotalMilliseconds;
+                viewer.Dispose();
+                await Event("session-ended", rejectApproval: true);
+                await Event("listening", rejectApproval: true);
+                var releasedHost = ReadHostResources();
+                if (nativeResourcesReleased != true)
+                    throw new IOException("Host did not confirm release of native session resources");
                 Console.WriteLine("ADAPTIVE_CONTROL_TRAFFIC " + JsonSerializer.Serialize(new
                 {
                     Scenario = ice.MoveControlToDirectTcp ? "direct-control-migration" : "relay-control",
-                    DurationMs = Stopwatch.GetElapsedTime(trafficStarted).TotalMilliseconds,
+                    DurationMs = durationMs,
                     Requests = requests,
                     RelayReadBytes = relayRx,
-                    RelayWrittenBytes = relayTx
+                    RelayWrittenBytes = relayTx,
+                    HostCpuMs = hostSamples[^1].CpuMs - activeHost.CpuMs,
+                    HostPeakWorkingSetBytes = hostSamples.Max(sample => sample.WorkingSetBytes),
+                    HostPeakPrivateBytes = hostSamples.Max(sample => sample.PrivateBytes),
+                    HostPeakHandles = hostSamples.Max(sample => sample.Handles),
+                    HostIdle = idleHost,
+                    HostAfterDisconnect = releasedHost,
+                    HostNativeResourcesReleased = nativeResourcesReleased
                 }));
-                viewer.Dispose();
-                await Event("session-ended", rejectApproval: true);
                 await Send("STOP");
                 await process.WaitForExitAsync(ct);
                 if (process.ExitCode != 0) throw new IOException(await errors);
@@ -1563,6 +1581,8 @@ internal static class DeviceRelayChecks
                 if (line.Contains("test_control_handoff_release before=2 after=0", StringComparison.Ordinal)) handoffReleased = true;
                 if (line.Contains("ice_recovery_probe result=network-changed", StringComparison.Ordinal)) hostIceCancelled = true;
                 if (line.StartsWith("session_end worker=", StringComparison.Ordinal)) hostSessionEnd = line;
+                if (line.StartsWith("session_cleanup native_live_resources=", StringComparison.Ordinal))
+                    nativeResourcesReleased = line.StartsWith("session_cleanup native_live_resources=0 ", StringComparison.Ordinal);
                 if (!line.StartsWith("RD_EVENT ", StringComparison.Ordinal)) continue;
                 using var json = JsonDocument.Parse(line[9..]);
                 string? actual = json.RootElement.GetProperty("type").GetString();
@@ -1570,6 +1590,12 @@ internal static class DeviceRelayChecks
                 if (actual == kind) return json.RootElement.Clone();
             }
             throw new IOException("Host did not publish the expected fixture event");
+        }
+
+        HostResourceSample ReadHostResources()
+        {
+            process.Refresh();
+            return new(process.TotalProcessorTime.TotalMilliseconds, process.WorkingSet64, process.PrivateMemorySize64, process.HandleCount);
         }
 
         async Task Send(string command)
