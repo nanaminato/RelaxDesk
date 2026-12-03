@@ -58,6 +58,8 @@ dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r androi
 
 对带原生库的 x64 测试 APK，可给 `scripts/test-android-emulator.py` 加 `--require-ice-runtime`。脚本通过诊断菜单触发自检，并等待本次运行的成功结果。APK 缺库、自检失败或没有结果都会使测试失败。
 
+用于原生自检的模拟器可选 API 35、36 或 37，通过 `--api` 指定并核对设备报告的版本。包含真实 Host 连接的 `--quic-host` 测试仍使用 API 36。
+
 在仓库默认分支或 `feat/android-viewer` 手动运行 `RelaxDesk Android emulator smoke` 时，勾选 `native_ice` 可由 Linux runner 构建、检查并安装 x64 原生包，随后执行该自检和原有测试。ARM64 真机包仍由独立的 ARM64 工作流提供。
 
 在 RelaxDesk 上游仓库推送 `codex/adaptive-connectivity-validation` 可触发 ARM64 原生打包。该分支的模拟器工作流始终启用原生自检，推送影响工作流或 Android 测试代码时会触发，亦可手动运行。验证分支未合入默认分支时仍可执行这些检查。

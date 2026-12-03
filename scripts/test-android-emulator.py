@@ -374,7 +374,7 @@ if __name__ == "__main__":
     parser.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL", "emulator-5554"))
     parser.add_argument("--adb", required=True)
     parser.add_argument("--aapt", required=True)
-    parser.add_argument("--api", type=int, choices=(36, 37), default=37)
+    parser.add_argument("--api", type=int, choices=(35, 36, 37), default=37)
     parser.add_argument("--fixture", nargs=2, metavar=("TEST_DLL", "SYNTHETIC_RDM2"))
     parser.add_argument("--quic-host", metavar="HOST_DLL")
     parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
