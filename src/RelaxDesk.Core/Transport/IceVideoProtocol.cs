@@ -95,12 +95,7 @@ public static class IceVideoProtocol
             diagnostic?.Invoke($"ice_refresh local_update={update is not null} remote_update={filteredUpdate is not null} elapsed_ms={(long)Stopwatch.GetElapsedTime(refreshStarted).TotalMilliseconds}");
         }
         if (diagnostic is not null)
-        {
-            var candidates = description?.Split("\r\n").Where(line => line.StartsWith("a=candidate:", StringComparison.Ordinal)).ToArray() ?? [];
-            int reflected = candidates.Count(line => line.EndsWith(" typ srflx", StringComparison.Ordinal));
-            int ipv6 = candidates.Count(line => line.Split(' ')[4].Contains(':'));
-            diagnostic($"ice_gather result={(timedOut ? "timeout" : description is null ? "no-usable-description" : "ready")} host={candidates.Length - reflected} srflx={reflected} ipv4={candidates.Length - ipv6} ipv6={ipv6} initial_ms={initialGatherMs}");
-        }
+            diagnostic($"ice_gather {DescribeGather(description, timedOut)} initial_ms={initialGatherMs}");
         if (description is null || filtered is null)
         {
             diagnostic?.Invoke($"ice_nomination result=skipped local_ready={description is not null} remote_ready={filtered is not null}");
@@ -136,20 +131,38 @@ public static class IceVideoProtocol
 
     internal static string? FilterLocalDescription(string? value) => FilterDescription(value, NativeDescriptionBufferSize);
 
-    public static async Task<string?> GatherRecoveryDescription(IIceVideoPath path, CancellationToken cancellation)
+    public static async Task<string?> GatherRecoveryDescription(IIceVideoPath path, CancellationToken cancellation,
+        Action<string>? diagnostic = null)
     {
+        long started = Stopwatch.GetTimestamp();
+        string? description = null;
+        bool timedOut = false;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         budget.CancelAfter(TimeSpan.FromMilliseconds(1200));
         try
         {
             if (path is not IIceCandidateRefresh refreshable)
-                return FilterLocalDescription(await path.Gather(budget.Token));
-            var snapshot = await refreshable.GatherInitial(budget.Token);
-            var initial = FilterLocalDescription(snapshot.Description);
-            if (snapshot.Complete) return initial;
-            return UpdateDescription(initial, FilterLocalDescription(await refreshable.Refresh(budget.Token)));
+                description = FilterLocalDescription(await path.Gather(budget.Token));
+            else
+            {
+                var snapshot = await refreshable.GatherInitial(budget.Token);
+                var initial = FilterLocalDescription(snapshot.Description);
+                description = snapshot.Complete ? initial :
+                    UpdateDescription(initial, FilterLocalDescription(await refreshable.Refresh(budget.Token)));
+            }
         }
-        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return null; }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { timedOut = true; }
+        if (diagnostic is not null)
+            diagnostic($"ice_recovery_gather {DescribeGather(description, timedOut)} elapsed_ms={(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
+        return description;
+    }
+
+    static string DescribeGather(string? description, bool timedOut)
+    {
+        var candidates = description?.Split("\r\n").Where(line => line.StartsWith("a=candidate:", StringComparison.Ordinal)).ToArray() ?? [];
+        int reflected = candidates.Count(line => line.EndsWith(" typ srflx", StringComparison.Ordinal));
+        int ipv6 = candidates.Count(line => line.Split(' ')[4].Contains(':'));
+        return $"result={(timedOut ? "timeout" : description is null ? "no-usable-description" : "ready")} host={candidates.Length - reflected} srflx={reflected} ipv4={candidates.Length - ipv6} ipv6={ipv6}";
     }
 
     static string? FilterDescription(string? value, int inputLimit)

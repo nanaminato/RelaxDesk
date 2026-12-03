@@ -832,7 +832,8 @@ internal static class VideoHostSession
                     try
                     {
                         string? description = recoveryIce is null ? null :
-                            await IceVideoProtocol.GatherRecoveryDescription(recoveryIce, attemptToken);
+                            await IceVideoProtocol.GatherRecoveryDescription(recoveryIce, attemptToken,
+                                message => HostSessionLog.Write($"{message} attempt={attempt}"));
                         if (iceRecovery && description is null) continue;
                         attemptToken.ThrowIfCancellationRequested();
                         var recoveryTicket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(iceRecovery ? 50 : 10));

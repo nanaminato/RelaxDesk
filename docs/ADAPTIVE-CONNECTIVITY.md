@@ -97,6 +97,8 @@ ICE 候选按地址族和来源分组，在 IPv4/IPv6 的 host 和 srflx 组间�
 
 先加阶段诊断：native load、STUN DNS/可达性、host/srflx/prflx 候选数、地址族、ICE nomination、QUIC TLS/bind、Relay fallback。区分无 STUN 配置、无反射候选、UDP 被阻、超时、身份拒绝；不要从一次失败推断 NAT 类型。检查双方安装包是否实际包含并加载匹配 ABI 的 libjuice/MsQuic。
 
+Windows Host 的 `ice_recovery_gather` 记录后台尝试序号、候选收集结果、耗时和筛选后的 host/srflx 与 IPv4/IPv6 计数。`srflx=0` 表示该轮快照没有可用反射候选，需结合 `ice_agent` 的 `stun_configured` 和后续提名结果判断。计数日志不含候选地址或 ICE 凭据。
+
 复用 libjuice 同一公网 socket 做 STUN、检查、数据；双端同时准备，通过已认证控制信令交换 ICE credentials、generation 和 ready，处理重复/乱序及取消。审查固定版本 API 对 trickle ICE、候选回调、end-of-candidates、peer-reflexive、ICE restart、PAC 的支持；若不支持，先使用有界完整收集/重试或评估升级，不虚构 API，不自写不完整 ICE。将前台快速回退与后台 ICE 生命周期分离：Relay 已出画仍允许探测，后台预算初始 40s（依据 RFC 8863 默认事务超时 39.5s，按实现与实测调整），成功即结束，网络变化或用户取消立即释放。避免在所有当前候选失败时过早终止。保持活跃 NAT 映射，初始空闲 keepalive 15–25s 加抖动，按库行为与实测调整，避免重复心跳。
 
 可用 RELAXDESK_STUN_FALLBACK_HOSTS 配置逗号分隔的可信 STUN 主机。主节点和备用节点合计最多使用四个唯一主机，共用 RELAXDESK_STUN_PORT（默认 3478）。初始 agent 从首个节点开始，后台尝试按会话尝试序号轮换。每轮使用独立 agent，地址不跨轮次复用。IPv4/IPv6 反射候选的实际可达性需按网络验证。多 STUN 不是严格 NAT 的万能解法。公网 IPv6 优先探测但仍受防火墙限制。P1 可选 UPnP/NAT-PMP/PCP 自动映射：默认关闭，明确用户授权，最小端口、短租期、续租及退出清理，仅操作自身创建的映射，保留现有只读发现。P2 评估 TCP simultaneous-open；端口预测不作为默认策略，不扫描端口。双方严格 NAT 或 UDP 被封时保证 Relay 可用，不承诺 100% P2P。

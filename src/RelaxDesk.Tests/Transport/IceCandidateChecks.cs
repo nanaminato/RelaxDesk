@@ -46,7 +46,23 @@ static class IceCandidateChecks
             "a=candidate:reserved 1 UDP 30 0.1.2.3 48210 typ host\r\n");
         Check(unique == Credentials + "a=candidate:high 1 UDP 20 10.0.0.2 48210 typ host\r\na=end-of-candidates\r\n",
             "Duplicate endpoints, reserved or interface-scoped routes were accepted");
-        Console.WriteLine("PASS ICE candidate quota, native description cap, family and source balance");
+        string? diagnostic = null;
+        using var path = new FixedCandidates(raw);
+        var gathered = IceVideoProtocol.GatherRecoveryDescription(path, CancellationToken.None, message => diagnostic = message)
+            .GetAwaiter().GetResult();
+        Check(gathered == offer && diagnostic is not null && diagnostic.StartsWith(
+            "ice_recovery_gather result=ready host=22 srflx=2 ipv4=22 ipv6=2 elapsed_ms=", StringComparison.Ordinal) &&
+            int.TryParse(diagnostic[(diagnostic.LastIndexOf('=') + 1)..], out _),
+            "Recovery diagnostic must report only counts of filtered candidates and elapsed time");
+        Console.WriteLine("PASS ICE candidate quota, native description cap, family and source balance, and recovery diagnostic privacy");
+    }
+
+    sealed class FixedCandidates(string description) : IIceVideoPath
+    {
+        public System.Net.IPEndPoint LocalProxy => throw new NotSupportedException();
+        public Task<string?> Gather(CancellationToken cancellation) => Task.FromResult<string?>(description);
+        public Task<bool> Nominate(string remote, CancellationToken cancellation) => throw new NotSupportedException();
+        public void Dispose() { }
     }
 
     static void Check(bool condition, string message)
