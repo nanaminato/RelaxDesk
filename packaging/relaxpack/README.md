@@ -40,6 +40,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 同一份 CI 产物下载到 Windows Home x64 后，框架依赖版和自包含版分别在新建的标准账户中通过 75 项检查。两轮均验证了 Inno → RelaxPack → Inno、Viewer 偏好和设备库保留、正式别名登记接管与清理，以及 Inno 的 Shell 别名启动。临时账户和配置文件已清理，原账户仍保留两个 Inno 安装登记。本轮为静默迁移验收，跳过了机器级预览和 Windows 设置中的图形卸载。
 
+复测时检查 `result.json` 中的 `relaxpack_run_alias_lookup`。Windows Home 的 RelaxPack 别名启动以 `PASS_SHELL_EXECUTE` 为通过。托管运行器若返回 `FAILED_HOSTED_SHELL_FILE_NOT_FOUND`，仍会按完整路径验证 Viewer 窗口启动，该结果只覆盖托管环境的应用启动。
+
 ### 图形安装与完成页验收
 
 在 Windows Home x64 上用下载的 `7a69831` 自包含标准 Viewer 安装包完成了简体中文预览。显式选中桌面组件后，摘要显示 430 个文件、2 个快捷方式，并展示完成页的「打开应用」入口。预览以 0 退出，测试目标未创建。此项只覆盖预览。
