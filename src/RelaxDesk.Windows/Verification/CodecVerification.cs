@@ -5,6 +5,12 @@ namespace RelaxDesk.Windows;
 
 public static class CodecVerification
 {
+    public static async Task MeasureEncoderLifetimeWithRuntime(bool submitFrames)
+    {
+        using var runtime = MediaFoundationLifetime.TryStart() ?? throw new IOException("Media Foundation could not start");
+        await MeasureEncoderLifetime(submitFrames, sameThread: true).ConfigureAwait(false);
+    }
+
     public static async Task MeasureEncoderLifetime(bool submitFrames, bool sameThread)
     {
         const int width = 640, height = 360, iterations = 30;
