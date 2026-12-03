@@ -52,6 +52,8 @@ dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r androi
 
 构建启用 ICE 的 ARM64 APK 时，先在具备 Android NDK、CMake 和 Ninja 的构建环境运行 `scripts/build-android-quic.sh arm64-v8a`。使用以下命令打包，缺少 ABI 对应的 libjuice、QUIC 客户端库或许可证时构建会失败。
 
+也可在 GitHub Actions 手动运行 `RelaxDesk Android ARM64 ICE package`。Linux runner 会记录 NDK 版本，构建并校验 ARM64 APK 的原生库、许可证、16 KiB 对齐和签名。通过后可下载 `relaxdesk-android-arm64-ice` 测试产物，用于真机连接验收。
+
 ```powershell
 dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
 ```
