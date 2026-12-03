@@ -68,8 +68,9 @@ public sealed class SessionClient : IDisposable
         if (pong.VideoQueue is not null) Volatile.Write(ref hostVideoQueue, pong.VideoQueue);
         if (pong.VideoFallbackReason is { } fallback && Video.TransportName == "TCP/TLS")
         {
-            if (Interlocked.CompareExchange(ref videoFallback, fallback, "udp-host-fallback") != "udp-host-fallback")
-                Interlocked.CompareExchange(ref videoFallback, fallback, "udp-datagrams-silent");
+            if (Interlocked.CompareExchange(ref videoFallback, fallback, "udp-host-fallback") != "udp-host-fallback" &&
+                Interlocked.CompareExchange(ref videoFallback, fallback, "udp-datagrams-silent") != "udp-datagrams-silent")
+                Interlocked.CompareExchange(ref videoFallback, fallback, "udp-interrupted");
         }
     }
 
