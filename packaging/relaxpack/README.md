@@ -30,6 +30,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 迁移验收前从目标 Windows 账户运行 `./packaging/relaxpack/Get-RoleMigrationState.ps1`。此命令只读取当前用户的 Inno 安装登记和收据根路径，以及 RelaxPack 的已安装应用登记。输出 JSON 按角色标明检测到的登记，便于记录迁移前后的状态。静默候选包可能未启用已安装应用登记，因此 `NO_REGISTRATION` 只表示没有找到登记，仍须检查目标目录和收据。脚本不会执行已登记的卸载命令。
 
+在 Windows 2025 托管验收中，框架依赖和自包含两种模式各验证了 Host 与 Viewer 的 Inno 目录保护。针对真实 Inno 安装目录运行同载荷 RelaxPack 包时，四次尝试均因缺少 RelaxPack 收据返回退出码 `4`。测试核对 Inno 收据登记、载荷和快捷方式，随后完成正常卸载。此结果覆盖拒绝覆盖这一迁移保护；用户数据迁移和发布切换仍待验证。[双模式验收](https://github.com/nanaminato/RelaxDesk/actions/runs/46999307450)
+
 ## 同载荷实测
 
 本机工作区的 `build/relaxpack-framework-comparison-relaxpack` 和 `build/relaxpack-framework-comparison-inno` 分别保留 `33f4598` 同载荷实验的候选包与 Inno 基线包。比较脚本会独立核对两个目录的 EXE 长度和 SHA-256。较新的 `build/relaxpack-role-report-contract` 保留 `91cd625` 载荷的两份未签名候选包及 `candidates.json`，对应的静默验收报告位于 `build/relaxpack-role-report-validation/fresh-results.json`。这些路径是本机生成目录。
