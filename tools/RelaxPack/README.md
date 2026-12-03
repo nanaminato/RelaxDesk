@@ -2,6 +2,16 @@
 
 RelaxPack builds an experimental, standalone Windows Setup.exe and an optional portable ZIP from one or more file directories. The CLI and WPF Studio share the JSON project model and compiler. Start with [the plain-files project](examples/files/project.json) or an existing publish directory.
 
+## Windows tools bundle
+
+Extract the `relaxpack-tools-win-x64` CI artifact and keep its folders together. Open `studio/RelaxPack.Studio.exe` to edit `example/project.json`. Studio detects the engine in the adjacent `engine` folder. The self-contained CLI and Studio can build ordinary file packages without a .NET installation. Use a .NET SDK when inspecting or publishing .NET projects.
+
+```powershell
+.\cli\RelaxPack.Cli.exe compile example/project.json engine/RelaxPack.Bootstrapper.exe example-output
+```
+
+To assemble the same bundle from source, run `./publish-engine.ps1` and then `./publish-tools.ps1`.
+
 ## Build and run
 
 From this directory on Windows, use stable .NET SDK 11.0.100 and Visual Studio Build Tools with the C++ desktop workload and Windows SDK for Native AOT.

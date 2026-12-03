@@ -40,6 +40,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        string bundledEngine = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "engine", "RelaxPack.Bootstrapper.exe"));
+        if (File.Exists(bundledEngine))
+            Engine.Text = bundledEngine;
         DataGrid[] grids = [Sources, Licenses, Branding, Components, ComponentTranslations, InstallerMessages, Shortcuts,
             RegistryEntries, EnvironmentEntries, InstallActions, ServiceEntries];
         foreach (var column in grids.SelectMany(grid => grid.Columns))
