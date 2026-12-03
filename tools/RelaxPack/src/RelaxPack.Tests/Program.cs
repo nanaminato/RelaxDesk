@@ -371,6 +371,15 @@ Run(componentV2[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "Component uninstall left files");
 string appSource = Directory.CreateDirectory(Path.Combine(work, "shortcut-app")).FullName;
 File.Copy(engine, Path.Combine(appSource, "app.exe"));
+var launchProject = project with { Sources = [new("shortcut-app")], LaunchAfterInstall = "app.exe" };
+var launchSetup = PackageCompiler.Compile(launchProject, projectPath, engine, Path.Combine(work, "launch"))[0];
+Require(PackageCompiler.Inspect(launchSetup).Manifest.LaunchAfterInstall == "app.exe"
+    && DeploymentPlan.Create(launchProject, projectPath).LaunchAfterInstall == "app.exe", "Launch target was omitted from the package or plan");
+Expect<InvalidDataException>(() => PackageCompiler.Plan(launchProject with { Scope = "machine" }, projectPath));
+Expect<InvalidDataException>(() => PackageCompiler.Plan(launchProject with { LaunchAfterInstall = "missing.exe" }, projectPath));
+Run(launchSetup, 0, "--preview");
+Run(launchSetup, 0);
+Run(launchSetup, 0, "--uninstall");
 var folders = new ShortcutFolders(Directory.CreateDirectory(Path.Combine(work, "Desktop")).FullName,
     Directory.CreateDirectory(Path.Combine(work, "Programs")).FullName);
 var shortcutPackage = project with

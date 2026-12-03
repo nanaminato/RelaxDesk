@@ -77,7 +77,8 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Compression = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledAppIcon = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledAppIcon = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LaunchAfterInstall = null)
 {
     public void Validate()
     {
@@ -99,6 +100,7 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
             Shortcuts is { Length: > 0 } || Registry is { Length: > 0 }
             || EnvironmentVariables is { Length: > 0 } || Actions is { Length: > 0 });
         ValidateInstalledAppIcon(InstalledAppIcon, RegisterInstalledApp);
+        ValidateLaunchAfterInstall(LaunchAfterInstall, Scope);
         RegistryString.Validate(Registry);
         UserEnvironmentVariable.Validate(EnvironmentVariables);
         InstallAction.Validate(Actions);
@@ -128,6 +130,14 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
                 if (string.IsNullOrWhiteSpace(pattern) || pattern.Contains('\\') || pattern.Contains(':'))
                     throw new InvalidDataException($"$.sources[{index}] patterns must use forward slashes.");
         }
+    }
+
+    internal static void ValidateLaunchAfterInstall(string? executable, string? scope)
+    {
+        if (executable is null) return;
+        Paths.ValidatePayloadPath(executable);
+        if (scope == "machine" || !Path.GetExtension(executable).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            throw ProjectValidation.Error("$.launchAfterInstall", "Choose a packaged .exe for a user-scope installation.");
     }
 
     internal static void ValidateInstalledAppIcon(string? icon, bool register)
@@ -181,7 +191,8 @@ public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallService[]? Services = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledAppIcon = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledAppIcon = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LaunchAfterInstall = null);
 
 public sealed record InstallerBranding(string Language, string Title, string Description)
 {

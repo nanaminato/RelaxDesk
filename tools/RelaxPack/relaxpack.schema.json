@@ -40,6 +40,7 @@
     "scope": { "enum": ["user", "machine", null], "default": "user" },
     "registerInstalledApp": { "type": "boolean", "default": false, "description": "Register the installation in Windows Installed Apps for the selected scope." },
     "installedAppIcon": { "type": ["string", "null"], "pattern": "\\.(?:[Ee][Xx][Ee]|[Ii][Cc][Oo])$", "description": "Required payload file destination for the Installed Apps icon. Requires registerInstalledApp to be true." },
+    "launchAfterInstall": { "type": ["string", "null"], "pattern": "\\.[Ee][Xx][Ee]$", "description": "Required executable destination offered after a successful interactive user installation." },
     "services": {
       "type": ["array", "null"],
       "maxItems": 16,

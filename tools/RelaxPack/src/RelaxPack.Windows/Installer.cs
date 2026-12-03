@@ -7,6 +7,24 @@ namespace RelaxPack.Windows;
 
 public static class Installer
 {
+    public static void LaunchInstalledApplication(string root, PayloadFile file)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Launching the installed application requires Windows.");
+        if (MachineInstall.IsAdministrator())
+            throw new UnauthorizedAccessException("Launch the installed application from a non-elevated session.");
+        string executable = Paths.Under(root, file.Path);
+        Paths.NoLinks(executable);
+        Verify(executable, file);
+        var start = new System.Diagnostics.ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!
+        };
+        using var process = System.Diagnostics.Process.Start(start)
+            ?? throw new IOException($"Could not start {file.Path}.");
+    }
+
     public static Manifest ReadUserUninstallReceipt(string root, string productId)
     {
         if (!OperatingSystem.IsWindows())

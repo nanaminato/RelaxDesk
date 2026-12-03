@@ -10,7 +10,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
     string ResolvedRelativeDirectory, string[] SelectedComponents, RuntimeRequirement[] RuntimeRequirements,
     bool RequiresLicenseAcceptance, PlannedFile[] Files, Shortcut[] Shortcuts, RegistryString[] Registry,
     UserEnvironmentVariable[] EnvironmentVariables, PlannedAction[] ExternalActions, InstallService[] Services, PlannedOperation[] Operations,
-    PlannedInstalledApp? InstalledApp = null)
+    PlannedInstalledApp? InstalledApp = null, string? LaunchAfterInstall = null)
 {
     public static DeploymentPlan Create(Project project, string projectPath, string[]? components = null)
     {
@@ -46,7 +46,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 } : []
             ], project.RegisterInstalledApp
                 ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
-                : null);
+                : null, project.LaunchAfterInstall);
     }
 
     private static IEnumerable<PlannedOperation> IntegrationOperations(Project project, bool hasSelectedShortcuts)

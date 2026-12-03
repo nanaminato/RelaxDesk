@@ -108,6 +108,9 @@ public static class PackageCompiler
             throw ProjectValidation.Error("$.sources", "No files matched. Check source directories and filters.");
         if (!files.Values.Any(file => file.Component is null))
             throw ProjectValidation.Error("$.sources", "At least one file must be assigned to the base installation. Leave component unset for a source containing required files.");
+        if (project.LaunchAfterInstall is { } launch && (!files.TryGetValue(launch, out var launchFile)
+            || launchFile.Component is not null || launchFile.Destination != launch))
+            throw ProjectValidation.Error("$.launchAfterInstall", "Launch target must match a required base file destination, including its casing.");
         if (project.InstalledAppIcon is { } icon && (!files.TryGetValue(icon, out var iconFile)
             || iconFile.Component is not null || iconFile.Destination != icon))
             throw ProjectValidation.Error("$.installedAppIcon", "$.installedAppIcon must match a required base file destination, including its casing.");
@@ -190,7 +193,8 @@ public static class PackageCompiler
                     InstallDirectory: project.InstallDirectory, Shortcuts: project.Shortcuts, Registry: project.Registry,
                     EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope,
                     Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp,
-                    InstallerCatalogs: project.InstallerCatalogs, InstalledAppIcon: project.InstalledAppIcon);
+                    InstallerCatalogs: project.InstallerCatalogs, InstalledAppIcon: project.InstalledAppIcon,
+                    LaunchAfterInstall: project.LaunchAfterInstall);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }
@@ -227,6 +231,7 @@ public static class PackageCompiler
                     || signed.Manifest.Scope != manifest.Scope
                     || signed.Manifest.RegisterInstalledApp != manifest.RegisterInstalledApp
                     || signed.Manifest.InstalledAppIcon != manifest.InstalledAppIcon
+                    || signed.Manifest.LaunchAfterInstall != manifest.LaunchAfterInstall
                     || !CatalogsMatch(signed.Manifest.InstallerCatalogs, manifest.InstallerCatalogs)
                     || !(signed.Manifest.Services ?? []).SequenceEqual(manifest.Services ?? [])
                     || !(signed.Manifest.Shortcuts ?? []).SequenceEqual(manifest.Shortcuts ?? [])

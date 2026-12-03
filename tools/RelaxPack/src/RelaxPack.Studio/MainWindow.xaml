@@ -83,6 +83,8 @@
                         <CheckBox x:Name="RegisterInstalledApp" Content="{DynamicResource StudioRegistration}"/>
                         <Label Content="{DynamicResource StudioRegistrationIcon}" Target="{Binding ElementName=InstalledAppIcon}"/>
                         <TextBox x:Name="InstalledAppIcon"/>
+                        <Label Content="{DynamicResource StudioLaunchAfterInstall}" Target="{Binding ElementName=LaunchAfterInstall}"/>
+                        <TextBox x:Name="LaunchAfterInstall"/>
                         <Label Content="{DynamicResource StudioCompression}" Target="{Binding ElementName=PayloadCompression}"/>
                         <ComboBox x:Name="PayloadCompression" SelectedValuePath="Tag" SelectedIndex="0">
                             <ComboBoxItem Content="{DynamicResource StudioBalanced}" Tag="optimal"/>

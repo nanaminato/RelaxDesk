@@ -44,6 +44,8 @@ public sealed class Catalog
         ["continueButton"] = ["Continue", "继续", "繼續", "続行"],
         ["cancelButton"] = ["Cancel", "取消", "取消", "キャンセル"],
         ["closeButton"] = ["Close", "关闭", "關閉", "閉じる"],
+        ["launchInstalled"] = ["Open application", "打开应用", "開啟應用程式", "アプリを開く"],
+        ["launchFailed"] = ["The application was installed but could not be opened.", "应用已安装，但无法打开。", "應用程式已安裝，但無法開啟。", "アプリはインストールされましたが、開けませんでした。"],
         ["allowActionsButton"] = ["Allow", "允许", "允許", "許可する"],
         ["includeComponent"] = ["Include", "选择", "選取", "追加する"],
         ["skipComponent"] = ["Skip", "跳过", "略過", "スキップ"],

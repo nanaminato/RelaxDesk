@@ -378,7 +378,25 @@ try
         }
         Log(catalog["complete"]);
         if (showDialogs)
-            ShowResult(dialogTitle, catalog, operation, catalog["complete"]);
+        {
+            if (operation == "install" && manifest.LaunchAfterInstall is { } application && OperatingSystem.IsWindows()
+                && !MachineInstall.IsAdministrator())
+            {
+                if (TextDialog.ConfirmOperation(dialogTitle, manifest.Product.Name, catalog["complete"],
+                    catalog["launchInstalled"], catalog["closeButton"]))
+                {
+                    try { Installer.LaunchInstalledApplication(directory, manifest.Files.Single(file => file.Path == application)); }
+                    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                        or System.ComponentModel.Win32Exception)
+                    {
+                        Log(error.Message);
+                        ShowResult(dialogTitle, catalog, "launchFailed", error.Message);
+                    }
+                }
+            }
+            else
+                ShowResult(dialogTitle, catalog, operation, catalog["complete"]);
+        }
     }
     catch (Exception error)
     {

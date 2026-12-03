@@ -9,6 +9,7 @@ param(
     [switch] $RegisterInstalledApp,
     [switch] $CreateShortcuts,
     [switch] $OptionalDesktopShortcut,
+    [switch] $OfferLaunchAfterInstall,
     [switch] $RegisterViewerRunAlias
 )
 
@@ -100,6 +101,7 @@ $results = foreach ($inputRole in $verified) {
         sources = @(@{ directory = $inputRole.Name })
     }
     $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+    if ($OfferLaunchAfterInstall) { $project.launchAfterInstall = $entry }
     if ($RegisterInstalledApp) {
         $project.registerInstalledApp = $true
         $project.installedAppIcon = $entry

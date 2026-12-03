@@ -32,6 +32,7 @@ internal static class StudioStrings
         ["StudioPortable"] = ["Also create a portable ZIP", "同时生成便携 ZIP", "同時建立可攜式 ZIP", "ポータブル ZIP も作成する"],
         ["StudioRegistration"] = ["Register in Windows Installed Apps", "在 Windows 已安装的应用中登记", "在 Windows 已安裝的應用程式中登錄", "Windows のインストールされているアプリに登録"],
         ["StudioRegistrationIcon"] = ["Installed Apps icon (.exe or .ico destination)", "已安装应用图标（.exe 或 .ico 目标路径）", "已安裝應用程式圖示（.exe 或 .ico 目的地）", "インストール済みアプリのアイコン（.exe または .ico の配置先）"],
+        ["StudioLaunchAfterInstall"] = ["Offer to open after installation (.exe destination)", "安装后可打开的应用（.exe 目标路径）", "安裝後可開啟的應用程式（.exe 目的地）", "インストール後に開けるアプリ（.exe の配置先）"],
         ["StudioCompression"] = ["Payload compression", "载荷压缩", "承載檔案壓縮", "ファイルの圧縮"],
         ["StudioBalanced"] = ["Balanced", "均衡", "平衡", "バランス"],
         ["StudioFastest"] = ["Fastest build", "最快构建", "最快建置", "ビルド速度優先"],
