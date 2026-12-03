@@ -95,6 +95,25 @@ static class LoopbackRelayChecks
             catch (OperationCanceledException) when (!budget.IsCancellationRequested) { cancelled = true; }
             Check(cancelled && !provisionalRelay.CanRead,
                 "Cancellation selected or leaked the provisional Relay stream");
+
+            using var cleanupCancellation = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+            using var lateDirect = new SslStream(new MemoryStream());
+            using var selectedRelay = new SslStream(new MemoryStream());
+            var joining = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var late = new TaskCompletionSource<PinnedControlCandidates.Path?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cleanupRace = ControlPathRace.Open(async token =>
+            {
+                using var registration = token.Register(() => joining.TrySetResult());
+                return await late.Task;
+            }, _ => Task.FromResult(selectedRelay), cleanupCancellation.Token, (_, _) => Task.CompletedTask);
+            await joining.Task.WaitAsync(budget.Token);
+            await cleanupCancellation.CancelAsync();
+            late.SetResult(path with { Stream = lateDirect });
+            bool cancelledDuringCleanup = false;
+            try { await cleanupRace.WaitAsync(budget.Token); }
+            catch (OperationCanceledException) when (!budget.IsCancellationRequested) { cancelledDuringCleanup = true; }
+            Check(cancelledDuringCleanup && !lateDirect.CanRead && !selectedRelay.CanRead,
+                "Cancellation during loser cleanup returned a selected stream or leaked either stream");
         }
 
         // Invalid endpoints never start a listener.

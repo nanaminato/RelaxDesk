@@ -87,6 +87,8 @@ Relay 控制会话的直连 TCP 视频完成绑定后，新建的文件、剪贴
 
 建议 Core/Transport 下 ConnectionOrchestrator、CandidateGatherer、PathMonitor，复用 DirectTcpCandidates、DeviceRelayTransport、SessionClient、ConnectionRecovery、ICE/QUIC 附件；不让 UI 或媒体直接选路。状态 Discover -> Probe -> Verify -> Admit -> Active -> Recover/Upgrade -> Closed。并行探测不等于并行登录：先验证 Host 证书及路径可用性，单一赢家提交密码/设备证明/审批，输家取消并释放 socket、票据和容量。Relay 信令与数据路径分开。
 
+自动选路在释放落选连接期间仍响应用户取消。取消后关闭准备采用的连接和任何迟到完成的候选，避免向会话交付已取消的入口。`--loopback-relay` 用可控任务覆盖这一时序。
+
 初始可调策略：历史可达路径、LAN、VPN 立即探测；IPv6/IPv4 交错约 150–250ms，ICE 同步启动（获准交换后）；Relay 信令立即启动，约 500–1000ms 可启用数据兜底，不等所有直连失败。TCP 探测预算按历史 RTT 调整，初始 0.9–3s，后台有界继续。每设备并发拨号初始 4–8，整体限制并发及总时限。首个安全可用路径建立会话，近同时成功时优先稳定直连；以同类应用层 RTT、丢包、抖动、可用带宽、历史成功率及中转成本评分，不直接比较 TCP connect 时间与 QUIC RTT。无样本不假装精确。强制路径不静默回退，禁止 Relay 不发送中转业务数据。身份不符立即拒绝，认证拒绝不重试其他入口绕过。
 
 ## 6. 提高打洞成功率（P0/P1）

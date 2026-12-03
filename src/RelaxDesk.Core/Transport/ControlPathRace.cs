@@ -59,6 +59,12 @@ internal static class ControlPathRace
                 }
                 catch when (relay.IsFaulted || relay.IsCanceled) { }
             }
+            if (selected is not null && cancellation.IsCancellationRequested)
+            {
+                selected.Direct?.Dispose();
+                selected.Relay?.Dispose();
+                cancellation.ThrowIfCancellationRequested();
+            }
         }
 
         Selection Select(PinnedControlCandidates.Path? pinned, SslStream? relayed)
