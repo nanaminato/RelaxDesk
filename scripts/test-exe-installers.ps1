@@ -5,7 +5,8 @@ if ($VerifyViewerPreferencesMigration -and !$RelaxPackCandidates) { throw '-Veri
 $repository=Split-Path $PSScriptRoot -Parent;$output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh workspace/build fixture'}
 [void][IO.Directory]::CreateDirectory($output)
-$installers=(Get-Content -LiteralPath (Join-Path $InstallerDirectory 'installers.json') -Raw | ConvertFrom-Json)
+$installerRoot = (Resolve-Path -LiteralPath $InstallerDirectory).Path
+$installers = Get-Content -LiteralPath (Join-Path $installerRoot 'installers.json') -Raw | ConvertFrom-Json
 $candidateFiles=@{}
 $verifyProductionAlias = $false
 if ($RelaxPackCandidates) {
@@ -140,8 +141,12 @@ try {
         $desktop=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) ($title+'.lnk')
         $menu=Join-Path ([Environment]::GetFolderPath('Programs')) ('RelaxDesk\'+$title+'.lnk')
         Check (!(Test-Path -LiteralPath $key) -and !(Test-Path -LiteralPath $registration) -and !(Test-Path -LiteralPath $desktop) -and !(Test-Path -LiteralPath $menu)) 'Existing user installation/shortcut found; integration refused without changing it'
-        Check ((Get-FileHash -LiteralPath $item.file -Algorithm SHA256).Hash -ceq $item.sha256) 'Installer hash mismatch'
-        $roles+= [pscustomobject]@{name=$role;installer=$item.file;root=(Join-Path $output ($role+' 中文 & (Apps)'));key=$key;registration=$registration;desktop=$desktop;menu=$menu;release=$item.release;entry=$entry}
+        $installer = [IO.Path]::GetFullPath($item.file, $installerRoot)
+        Check ($installer.StartsWith($installerRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -and
+            [IO.Path]::GetExtension($installer) -ieq '.exe' -and
+            (Get-Item -LiteralPath $installer).Length -eq $item.bytes -and
+            (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ceq $item.sha256) 'Installer path, size or hash mismatch'
+        $roles+= [pscustomobject]@{name=$role;installer=$installer;root=(Join-Path $output ($role+' 中文 & (Apps)'));key=$key;registration=$registration;desktop=$desktop;menu=$menu;release=$item.release;entry=$entry}
     }
     $hostRole=$roles | Where-Object name -EQ Host;$viewerRole=$roles | Where-Object name -EQ Viewer
     if ($VerifyViewerPreferencesMigration) {
