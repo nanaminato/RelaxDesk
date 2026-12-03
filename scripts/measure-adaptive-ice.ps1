@@ -9,9 +9,15 @@ param(
 $ErrorActionPreference = 'Stop'
 $tests = (Resolve-Path -LiteralPath $TestsDll).Path
 $hostApplication = (Resolve-Path -LiteralPath $HostDll).Path
+$nativeIce = (Resolve-Path -LiteralPath $IceLibrary).Path
+$inputs = [ordered]@{
+    TestsSha256 = (Get-FileHash -LiteralPath $tests -Algorithm SHA256).Hash
+    HostApplicationSha256 = (Get-FileHash -LiteralPath $hostApplication -Algorithm SHA256).Hash
+    IceLibrarySha256 = (Get-FileHash -LiteralPath $nativeIce -Algorithm SHA256).Hash
+}
 $output = New-Item -Path $OutputDirectory -ItemType Directory -Force
 $previousIce = $env:RELAXDESK_ICE_LIBRARY
-$env:RELAXDESK_ICE_LIBRARY = (Resolve-Path -LiteralPath $IceLibrary).Path
+$env:RELAXDESK_ICE_LIBRARY = $nativeIce
 $scenarios = 'background-upgrade', 'tcp-reconnect', 'nomination-rejected'
 $results = [System.Collections.Generic.List[object]]::new()
 
@@ -65,6 +71,8 @@ $summary = foreach ($scenario in $scenarios) {
 }
 [pscustomobject]@{
     Scope = 'Synthetic Windows loopback; frame received by SessionClient'
+    OS = [Environment]::OSVersion.VersionString
+    Inputs = $inputs
     Percentile = 'Nearest rank'
     Summary = @($summary)
     Samples = $results.ToArray()

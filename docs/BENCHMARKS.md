@@ -25,6 +25,16 @@ The runner executes the synthetic loopback scenarios serially. It saves each run
 
 For successful upgrades, the result also includes the Viewer fallback trigger, the authenticated Host reason when available, and received Relay video bytes at upgrade and during the next 250 ms. The counter covers inner TLS bytes carried as WebSocket payload on the video channel. It excludes WebSocket/TCP/IP overhead and all other channels.
 
+The 2026-12-04 run used the `115d814` Windows x64 Host package and the `ea05d4c` test client on Windows Server 2022 build 20348. All 30 runs completed each of the three scenarios. Each cell shows p50 / p95 in milliseconds.
+
+| Scenario | Approval to first frame | First frame to QUIC keyframe | UDP cut to TCP frame |
+| --- | ---: | ---: | ---: |
+| Background upgrade | 537.52 / 556.19 | 486.96 / 533.69 | 1,112.85 / 1,136.72 |
+| TCP reconnect | 517.94 / 543.70 | 312.26 / 501.75 | 1,112.52 / 1,147.15 |
+| Rejected nomination | 516.60 / 531.25 | — | — |
+
+The 90 measurements are in `build/adaptive-ice-current-benchmark/result.json`. New reports also include the OS version and SHA-256 hashes for the test runner, Host entry point and ICE library. The loopback measurements do not establish NAT traversal rates or physical display latency.
+
 The Windows test runner also accepts `--relay-background-ice-delay <Host.dll>`. This applies a 180 ms propagation delay in each direction after the QUIC upgrade, verifies sustained video over that path, then cuts UDP and verifies same-session TCP fallback. The proxy counts delayed datagrams separately in each direction and rejects a run if its own queues drop packets. The delay setting is a fixture parameter, independent of the native QUIC RTT estimate.
 
 The `--relay-background-ice-network-change <Host.dll>` fixture reads TCP video while waiting for the next ICE offer, as a live viewer would. On 2026-12-04, the `528b11b` x64 Host package delivered 399 TCP frames during the simulated retry interval, the first QUIC keyframe arrived 15.37 s after the first TCP frame, and TCP recovered 1.08 s after the UDP cut. The client received zero Relay video bytes in the 250 ms observation after upgrade in this run. An earlier fixture left TCP unread during the retry interval, allowing queued payload to enter its post-upgrade count. The counter measures delivery to the application and cannot identify when a queued payload was sent. The revised run is recorded at `build/adaptive-ice-rollback-windows/network-change-continuity.txt`.
