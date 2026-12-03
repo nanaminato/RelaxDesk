@@ -67,6 +67,8 @@ public sealed class Catalog
         ["cancel"] = ["Operation canceled.", "操作已取消。", "操作已取消。", "操作をキャンセルしました。"],
         ["failed"] = ["Operation failed", "操作失败", "操作失敗", "操作に失敗しました"],
         ["fileInUse"] = ["A file is in use. Close the application and retry.", "文件正在使用。请关闭应用程序后重试。", "檔案正在使用中。請關閉應用程式後再試。", "ファイルは使用中です。アプリケーションを閉じてから再試行してください。"],
+        ["registryValueConflict"] = ["An existing registry value conflicts with this operation.", "现有注册表值与此操作冲突。", "現有登錄值與此操作衝突。", "既存のレジストリ値がこの操作と競合しています。"],
+        ["registryDefaultValue"] = ["Default value", "默认值", "預設值", "既定値"],
         ["complete"] = ["Operation complete.", "操作已完成。", "操作已完成。", "操作が完了しました。"],
         ["runtimeRequired"] = ["Install the listed .NET runtimes and retry.", "请安装下列 .NET 运行时后重试。", "請安裝下列 .NET 執行階段後重試。", "以下の .NET ランタイムをインストールしてから再試行してください。"],
         ["runtimeExact"] = ["exact version", "精确版本", "精確版本", "厳密に一致するバージョン"],

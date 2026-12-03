@@ -109,7 +109,7 @@ internal sealed class RegistryDeployment(IUserRegistry registry, string? machine
                 if (!verifyOnly && updated is not null && Equals(current, replacement))
                     continue;
                 if (old is null || !Equals(current, previousValue))
-                    throw new IOException($"Registry value is unowned or was modified: {(machineProductId is null ? "HKCU" : "HKLM")}/{address.Key} ({address.Name}).");
+                    throw new RegistryValueConflictException(machineProductId is null ? "HKCU" : "HKLM", address.Key, address.Name);
             }
             if (current is not null || updated is not null)
             {

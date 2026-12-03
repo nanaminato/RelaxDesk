@@ -425,9 +425,13 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
     or System.ComponentModel.Win32Exception
     or ArgumentException or NotSupportedException or System.Text.Json.JsonException or System.Security.SecurityException)
 {
-    string details = error is InstallFileInUseException occupied
-        ? $"{catalog["fileInUse"]}\n{occupied.RelativePath}"
-        : error.Message;
+    string details = error switch
+    {
+        InstallFileInUseException occupied => $"{catalog["fileInUse"]}\n{occupied.RelativePath}",
+        RegistryValueConflictException conflict => $"{catalog["registryValueConflict"]}\n{conflict.Hive}/{conflict.Key}\n"
+            + (conflict.ValueName.Length == 0 ? catalog["registryDefaultValue"] : conflict.ValueName),
+        _ => error.Message
+    };
     Console.Error.WriteLine($"{catalog["failed"]}: {details}");
     if (showDialogs)
         ShowResult(dialogTitle, catalog, "failed", details);
