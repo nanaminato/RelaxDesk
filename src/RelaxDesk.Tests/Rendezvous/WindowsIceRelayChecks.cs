@@ -32,10 +32,18 @@ internal static class WindowsIceRelayChecks
             StartWithDirectTcp: true, DirectTcpSoak: soak));
     }
 
-    public static Task RunBackgroundNetworkChange(string hostPath) =>
-        DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen() ??
-            throw new IOException("ICE agent missing"), rejectImmediately: true), WindowsQuicDatagrams.Connect,
-            false, BackgroundRecovery: true, InterruptHostProbe: true));
+    public static Task RunBackgroundNetworkChange(string hostPath)
+    {
+        LibjuiceIceVideoPath? active = null;
+        return DeviceDirectoryChecks.Run(hostPath, new(() => LibjuiceIceVideoPath.TryOpen(),
+            WindowsQuicDatagrams.Connect, true, () => active!.Dispose(), BackgroundRecovery: true, InterruptHostProbe: true,
+            OpenRecoveryPath: attempt =>
+            {
+                var path = LibjuiceIceVideoPath.TryOpen() ?? throw new IOException("ICE agent missing");
+                if (attempt == 0) return new TimeoutPath(path, rejectImmediately: true);
+                return active = path;
+            }));
+    }
 
     public static async Task RunBackgroundRollback(string hostPath)
     {

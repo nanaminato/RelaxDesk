@@ -21,7 +21,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
     bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false,
     bool WpfReconnectAfterControlLoss = false, bool WpfFileReattachWithDirectControl = false,
-    bool DisableBackgroundIce = false);
+    bool DisableBackgroundIce = false, Func<long, IIceVideoPath?>? OpenRecoveryPath = null);
 
 internal static class DeviceRelayChecks
 {
@@ -874,7 +874,7 @@ internal static class DeviceRelayChecks
                 RequestControlFallback = ice?.SameSessionControlFallback == true,
                 RequestDirectControlMigration = ice is { MoveControlToDirectTcp: true } or { DropDirectControlBinding: true } or { ExpectLegacyControl: true },
                 RecoverIceAfterTcpReconnect = tcpReconnect,
-                OpenRecoveryIceVideo = tcpReconnect ? _ => ice!.Open() : null,
+                OpenRecoveryIceVideo = ice?.OpenRecoveryPath ?? (tcpReconnect ? _ => ice!.Open() : null),
                 AdditionalDirectEndpoints = stalledDirect is null ? null :
                     [new("127.0.0.1", ((IPEndPoint)stalledDirect.LocalEndpoint).Port)],
                 RequestDirectTcp = expectDirectTcp || !relayOnly && ice is not ({ ExpectUdp: false } or { BackgroundRecovery: true }),
@@ -1127,22 +1127,26 @@ internal static class DeviceRelayChecks
                 if (viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
                     throw new IOException("The initial session path must report Relay for both video and control");
                 upgrade ??= await (pendingOffer ?? ReadIceOffer());
-                var localDescription = new TaskCompletionSource<Packet>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var probe = viewer.ProbeQuicRecovery(upgrade, ct, description => localDescription.SetResult(description));
-                await Wire.Write(viewer.Control, await localDescription.Task.WaitAsync(ct), ct);
+                async Task<Task<Packet>> StartProbe(Packet offer)
+                {
+                    var localDescription = new TaskCompletionSource<Packet>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var probe = viewer.ProbeQuicRecovery(offer, ct, description => localDescription.SetResult(description));
+                    await Wire.Write(viewer.Control, await localDescription.Task.WaitAsync(ct), ct);
+                    return probe;
+                }
+                var probe = await StartProbe(upgrade);
                 await Wire.Write(viewer.Control, new("ping-v2", Sequence: iceProbePing), ct);
                 while (await Wire.Read(viewer.Control, ct) is not { Kind: "pong-v2" } pong || pong.Sequence != iceProbePing) { }
                 var result = await probe;
                 await Wire.Write(viewer.Control, result, ct);
                 if (ice.InterruptHostProbe)
                 {
-                    Packet retry;
-                    do { retry = await Wire.Read(viewer.Control, ct); }
-                    while (retry.Kind != QuicRecoveryProtocol.IceOfferKind);
-                    if (retry.Sequence != upgrade.Sequence + 1 || retry.QuicTicket == upgrade.QuicTicket)
+                    var retry = await ReadIceOffer();
+                    if (result.Width != 0 || retry.Sequence != upgrade.Sequence + 1 || retry.QuicTicket == upgrade.QuicTicket)
                         throw new IOException("ICE network change did not create a fresh attempt and ticket");
-                    await Wire.Write(viewer.Control, QuicRecoveryProtocol.IceDescription(retry.Sequence, null), ct);
-                    await Wire.Write(viewer.Control, QuicRecoveryProtocol.Result(retry.Sequence, 0), ct);
+                    var retryProbe = await StartProbe(retry);
+                    result = await retryProbe;
+                    await Wire.Write(viewer.Control, result, ct);
                     Console.WriteLine("PASS interrupted background ICE releases the old attempt and offers a fresh ticket without reconnecting");
                 }
                 if (ice.ExpectUdp)

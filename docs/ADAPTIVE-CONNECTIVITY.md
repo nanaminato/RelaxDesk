@@ -105,7 +105,7 @@ ICE 候选按地址族和来源分组，在 IPv4/IPv6 的 host 和 srflx 组间�
 
 Windows 与 Android 支持协商 `ice-recovery-v2`。自动模式的 Relay 控制会话先通过 TCP 发送首帧，再在后台通过原获准的控制流交换候选。每次 ICE 提名上限为 40 秒，后续尝试至少间隔 15 秒。QUIC 使用相同的 Host 固定证书和本次尝试的一次性视频票据。Viewer 收到新路径上序号更新的关键帧后才呈现 QUIC 画面，原 TCP 视频流在会话内继续作为备用。
 
-Windows Host 收到网络地址或可用性变化通知时，取消尚未提交的后台 ICE 尝试并释放该轮探测 socket。若提议已发送，Host 先有界等待旧回执，再按重试间隔重新收集候选，避免同一 Viewer 同时处理两轮提名。旧回执按原尝试序号处理。`--relay-background-ice-network-change <Host.dll>` 注入网络变化并验证同会话的新提议与新票据。物理网卡切换仍需双机验证。
+Windows Host 收到网络地址或可用性变化通知时，取消尚未提交的后台 ICE 尝试并释放该轮探测 socket。若提议已发送，Host 先有界等待旧回执，再按重试间隔重新收集候选，避免同一 Viewer 同时处理两轮提名。旧回执按原尝试序号处理。`--relay-background-ice-network-change <Host.dll>` 注入网络变化，验证第二轮使用新票据和更新的序号，在原会话收到 QUIC 关键帧，且切断新 UDP 路径后仍能回到原 Relay。物理网卡切换仍需双机验证。
 
 已升级的 QUIC 视频路径如果连续 750 毫秒无法把下一个分片交给 MsQuic，Host 会请求 TCP 关键帧并回退。成功提交分片会重新开始此计时，单帧总发送期限仍是 2 秒。初始 QUIC 和 TCP 路径沿用原期限。
 
