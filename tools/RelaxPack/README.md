@@ -4,14 +4,14 @@ RelaxPack builds an experimental, standalone Windows Setup.exe and an optional p
 
 ## Windows tools bundle
 
-Extract the `relaxpack-tools-win-x64` CI artifact and keep its folders together. Open `studio/RelaxPack.Studio.exe`, open `example/project.json`, and select **Build setup** on the Build tab. Studio detects the adjacent engine and defaults to `%LOCALAPPDATA%/RelaxPack/Builds`. Use **Browse** to choose a different output folder or enter a relative path from the project directory. The self-contained CLI and Studio can build ordinary file packages without a .NET installation. Use a .NET SDK when inspecting or publishing .NET projects.
+Extract the `relaxpack-tools-win-x64` or `relaxpack-tools-win-arm64` CI artifact for your Windows architecture and keep its folders together. Open `studio/RelaxPack.Studio.exe`, open `example/project.json`, and select **Build setup** on the Build tab. Studio detects the adjacent engine and defaults to `%LOCALAPPDATA%/RelaxPack/Builds`. Use **Browse** to choose a different output folder or enter a relative path from the project directory. The self-contained CLI and Studio can build ordinary file packages without a .NET installation. Use a .NET SDK when inspecting or publishing .NET projects.
 
 ```powershell
 .\cli\RelaxPack.Cli.exe compile example/project.json engine/RelaxPack.Bootstrapper.exe example-output
 .\studio\RelaxPack.Studio.exe example/project.json
 ```
 
-To assemble the same bundle from source, run `./publish-engine.ps1` and then `./publish-tools.ps1`.
+To assemble the x64 bundle from source, run `./publish-engine.ps1` and then `./publish-tools.ps1`. For ARM64, pass `-Runtime win-arm64` to both scripts. Both published bundles passed CLI compilation, inspection, silent installation and uninstall of the included example on their respective Windows architectures. [Verified bundles](https://github.com/nanaminato/RelaxDesk/actions/runs/47107583474#artifacts)
 
 In Studio, **Import .NET project** uses existing published files. **Publish and import** lets you select a Windows runtime identifier and target framework, with optional self-contained, single-file, or ReadyToRun publishing. Studio runs the SDK and uses a fresh child directory of your chosen output folder as the package source.
 
