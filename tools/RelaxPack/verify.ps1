@@ -329,6 +329,35 @@ try {
     }
     Write-Output 'PASS: killing Setup before commit preserves the previous installation and permits retry.'
 
+    $publishedConsole = Join-Path $output 'dotnet-console/publish'
+    $rollForwardCase = Join-Path $output 'dotnet-latest-major'
+    $null = [IO.Directory]::CreateDirectory($rollForwardCase)
+    $rollForwardPayload = Join-Path $rollForwardCase 'publish'
+    Copy-Item -LiteralPath $publishedConsole -Destination $rollForwardPayload -Recurse
+    $configPath = Join-Path $rollForwardPayload 'Example.Console.runtimeconfig.json'
+    $runtimeConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json -AsHashtable
+    $runtimeConfig.runtimeOptions.rollForward = 'LatestMajor'
+    $runtimeConfig.runtimeOptions.framework.version = '10.999.0'
+    $runtimeConfig | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $configPath -Encoding utf8
+    $rollForwardProject = Join-Path $rollForwardCase 'package.json'
+    $null = & dotnet $cli init-dotnet --trusted $rollForwardProject $consoleProject $rollForwardPayload
+    if ($LASTEXITCODE) { throw 'Could not initialize the roll-forward fixture.' }
+    $rollForward = Get-Content -LiteralPath $rollForwardProject -Raw | ConvertFrom-Json
+    $requirement = $rollForward.runtimeRequirements[0]
+    if ($requirement.rollForward -cne 'LatestMajor' -or $requirement.minimumVersion -cne '10.999.0') {
+        throw 'The imported runtime requirement changed the original roll-forward policy.'
+    }
+    $result = & dotnet $cli compile $rollForwardProject $engine (Join-Path $rollForwardCase 'package') | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Could not compile the roll-forward fixture.' }
+    $target = Join-Path $rollForwardCase 'installed'
+    & $result.artifacts[0] --silent --directory $target
+    if ($LASTEXITCODE) { throw 'Setup rejected the later major runtime allowed by LatestMajor.' }
+    $greeting = & (Join-Path $target 'Example.Console.exe')
+    if ($LASTEXITCODE -or $greeting -cne 'Hello from a .NET console app.') { throw 'The .NET host did not run the roll-forward fixture.' }
+    & $result.artifacts[0] --silent --directory $target --uninstall
+    if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Could not uninstall the roll-forward fixture.' }
+    Write-Output 'PASS: LatestMajor import, installation and application launch with the later runtime.'
+
     $solutionDirectory = Join-Path $output 'legacy-solution'
     dotnet new sln --format sln --name 'Legacy' --output $solutionDirectory
     if ($LASTEXITCODE) { throw 'Legacy solution fixture creation failed.' }
@@ -342,7 +371,6 @@ try {
         throw 'Legacy solution inspection did not find both projects.'
     }
     $legacyPackage = Join-Path $solutionDirectory 'package.json'
-    $publishedConsole = Join-Path $output 'dotnet-console/publish'
     $selection = [IO.Path]::GetRelativePath($solutionDirectory, $consoleProject)
     $null = & dotnet $cli init-dotnet --trusted $legacyPackage $solution $publishedConsole --project $selection
     if ($LASTEXITCODE) { throw 'Could not initialize a package from the selected legacy solution project.' }
