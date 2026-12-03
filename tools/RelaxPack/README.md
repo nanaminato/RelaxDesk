@@ -88,6 +88,8 @@ A shortcut can reference a declared component through its `component` field. A d
 
 Set `launchAfterInstall` to the destination of a required `.exe` to offer an **Open application** button after a successful graphical user install or upgrade. Setup offers this choice only from a non-elevated session and verifies the installed executable before launching. The graphical preview shows the button and explains that the application stays closed. Silent deployment, repair, and uninstall also leave the application closed.
 
+Launch acceptance covers a verified executable and a modified executable in a standard-user session, and verifies refusal on the elevated Windows runner. The hosted run also exercised Windows Service Control Manager using the elevated token. [Windows acceptance](https://github.com/nanaminato/RelaxDesk/actions/runs/47003498499)
+
 ## Sign a package
 
 Compile with an unsigned bootstrapper and optionally pass signing options on the command line. Studio exposes the same options on its Build tab. Use the Windows SDK SignTool and a code-signing certificate with an accessible private key in the current user's Personal store. The thumbprint identifies the certificate. SignTool uses SHA-256 for the file digest and optional RFC 3161 timestamp digest.
