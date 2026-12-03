@@ -170,6 +170,11 @@ if (args is ["--relay-background-ice", var recoveryHostPath])
     await WindowsIceRelayChecks.RunBackgroundRecovery(recoveryHostPath);
     return;
 }
+if (args is ["--relay-background-ice-disabled", var rollbackIceHostPath])
+{
+    await WindowsIceRelayChecks.RunBackgroundRollback(rollbackIceHostPath);
+    return;
+}
 if (args is ["--relay-background-ice-delay", var delayedRecoveryHostPath])
 {
     await WindowsIceRelayChecks.RunDelayedBackgroundRecovery(delayedRecoveryHostPath);

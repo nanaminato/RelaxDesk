@@ -113,6 +113,8 @@ Windows Host 收到网络地址或可用性变化通知时，取消尚未提交�
 
 Windows 角色包默认附带 libjuice、许可证和源码链接，包验证会实际加载 DLL 并运行候选收集。Android 的 ICE 构建使用 `RelaxDeskRequireIce=true` 检查目标 ABI 的原生库和随附通知，构建步骤见 [Android Viewer](ANDROID-VIEWER.md)。
 
+用启用 `-p:RelaxDeskIceTests=true` 的 Windows 测试程序执行 `dotnet <RelaxDesk.Tests.dll> --relay-background-ice-disabled <Host.exe>` 可验证后台 ICE 回滚。客户端仍请求后台恢复，测试仅在子 Host 进程中关闭该能力，确认首次审批后通过初始 ICE 获得证书固定的 QUIC 首帧，并在 UDP 中断后回到同一已授权 Relay 会话。测试目录需有匹配 Host 的 `RelaxDesk.Native.dll`，并用 `RELAXDESK_ICE_LIBRARY` 指向包内 `juice.dll`。
+
 先完成 P0 的新连接选路，再做活跃会话迁移。会话身份独立于 transport；复用现有 reconnect-only、QUIC 可靠流、附件票据及视频回退机制。设计版本化 path-offer/accept/commit/abort，绑定 session ID、双方身份、generation、短期一次性票据；新路径完成 TLS 和业务通道验证后才提交，旧路径保持至双方确认。每代只有一个有效控制写入者，禁止重复输入；切换释放按键/鼠标状态或按现有清理规则重建，视频丢弃旧代队列并请求关键帧，音频/剪贴板去重，文件用已有续传票据和偏移校验。不能安全迁移的通道先保留原路径，或明确有界重连，不宣称无感。
 
 Windows Viewer 与 Host 协商 `control-fallback-v1` 后，初始 QUIC 控制流失效时可以回到同一会话最初已认证的 TCP/TLS 控制流。Host 退役旧控制流并释放已按住的键鼠输入，再在备用流上确认切换。切换保留原控制序号窗口，发送结果未知的旧消息不重放。`--control-fallback` 验证已到达旧流但写入返回失败的消息不会重复送达；`--relay-control-fallback <Host.dll>` 验证原生 QUIC 控制断流后 TLS 应答、输入释放及原 QUIC 视频继续；WPF 的 `--control-fallback-contracts <Host.dll> <output>` 验证实际界面会话。

@@ -20,7 +20,8 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false,
     bool ExpectLegacyControl = false, int SequentialDirectControlSessions = 0, string? SequentialCodec = null,
     bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false,
-    bool WpfReconnectAfterControlLoss = false, bool WpfFileReattachWithDirectControl = false);
+    bool WpfReconnectAfterControlLoss = false, bool WpfFileReattachWithDirectControl = false,
+    bool DisableBackgroundIce = false);
 
 internal static class DeviceRelayChecks
 {
@@ -580,6 +581,7 @@ internal static class DeviceRelayChecks
         if (ice?.InterruptHostProbe == true) start.Environment["RELAXDESK_TEST_ICE_NETWORK_CHANGE"] = "1";
         if (ice?.DropDirectControlBinding == true) start.Environment["RELAXDESK_TEST_DROP_DIRECT_CONTROL_BIND"] = "1";
         start.Environment["RELAXDESK_DISABLE_DIRECT_CONTROL_MIGRATION"] = ice?.DisableDirectControlMigration == true ? "1" : "0";
+        start.Environment["RELAXDESK_DISABLE_BACKGROUND_ICE"] = ice?.DisableBackgroundIce == true ? "1" : "0";
         using var process = Process.Start(start) ?? throw new IOException("Could not start synthetic Windows Host");
         var errors = process.StandardError.ReadToEndAsync();
         CancellationTokenSource? bridgeStop = null;
@@ -867,7 +869,7 @@ internal static class DeviceRelayChecks
             bool expectDirectTcp = !relayOnly && (ice is null || ice.StartWithDirectTcp);
             using var viewer = new SessionClient { Transport = transport, Network = tcpReconnect ? NetworkMode.Tcp : NetworkMode.Auto,
                 DirectPathCache = pathCache, DeviceProfileId = profile,
-                RequestQuicRecovery = ice?.BackgroundRecovery == true,
+                RequestQuicRecovery = ice is { BackgroundRecovery: true } or { DisableBackgroundIce: true },
                 RequestFileRecovery = ice?.SameSessionFileRecovery == true,
                 RequestControlFallback = ice?.SameSessionControlFallback == true,
                 RequestDirectControlMigration = ice is { MoveControlToDirectTcp: true } or { DropDirectControlBinding: true } or { ExpectLegacyControl: true },

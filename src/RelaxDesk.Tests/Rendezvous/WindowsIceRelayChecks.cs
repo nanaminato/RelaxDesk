@@ -37,6 +37,15 @@ internal static class WindowsIceRelayChecks
             throw new IOException("ICE agent missing"), rejectImmediately: true), WindowsQuicDatagrams.Connect,
             false, BackgroundRecovery: true, InterruptHostProbe: true));
 
+    public static async Task RunBackgroundRollback(string hostPath)
+    {
+        if (!LibjuiceIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
+        LibjuiceIceVideoPath? active = null;
+        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+            true, () => active!.Dispose(), DisableBackgroundIce: true));
+        Console.WriteLine("PASS background ICE rollback retains startup ICE, pinned QUIC video, and the approved Relay session");
+    }
+
     public static async Task RunDelayedBackgroundRecovery(string hostPath)
     {
         if (!LibjuiceIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
