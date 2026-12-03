@@ -186,6 +186,18 @@ static class LoopbackRelayChecks
             Check(rejected && !alternate.Pending(), "A specified but unreachable address fell back to another entrance");
         }
 
+        int alternateDials = 0;
+        using var preferredStream = new MemoryStream();
+        using (var preferred = await DirectTcpSessionTransport.RaceFamilies([[IPAddress.IPv6Loopback], [IPAddress.Loopback]],
+            (addresses, _) =>
+            {
+                if (addresses[0].Equals(IPAddress.IPv6Loopback)) return Task.FromResult(preferredStream);
+                alternateDials++;
+                return Task.FromResult(new MemoryStream());
+            }, default))
+            Check(ReferenceEquals(preferred, preferredStream) && alternateDials == 0,
+                "A completed preferred-family probe still dialed the alternate family");
+
         using var echo = new TcpListener(IPAddress.Loopback, 0);
         echo.Start(4);
         int echoPort = ((IPEndPoint)echo.LocalEndpoint).Port;

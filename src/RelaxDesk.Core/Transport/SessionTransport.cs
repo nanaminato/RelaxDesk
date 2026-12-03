@@ -94,6 +94,8 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
         async Task<T> DialAlternate()
         {
             await Task.WhenAny(primary, Task.Delay(AlternateFamilyDelay, race.Token)).ConfigureAwait(false);
+            if (primary.IsCompletedSuccessfully)
+                await Task.Delay(Timeout.InfiniteTimeSpan, race.Token).ConfigureAwait(false);
             race.Token.ThrowIfCancellationRequested();
             return await dial(families[1], race.Token).ConfigureAwait(false);
         }
