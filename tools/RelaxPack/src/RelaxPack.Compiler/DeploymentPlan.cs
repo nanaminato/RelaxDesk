@@ -39,6 +39,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
             [
                 new("verify-package", ["install", "upgrade", "repair", "uninstall"], "read-package", "abort-before-transaction"),
                 new("verify-installed-files", ["upgrade", "repair", "uninstall"], "read-and-probe-owned-files", "abort-before-replacement"),
+                new("check-staging-space", ["install", "upgrade", "repair"], "read-destination-volume", "abort-before-staging"),
                 new("stage-and-verify", ["install", "upgrade", "repair"], "write-install-parent", "discard-staging"),
                 new("replace-installation", ["upgrade", "repair"], "rename-in-install-parent", "restore-backup-if-replacement-fails"),
                 new("publish-new-installation", ["install"], "rename-in-install-parent", "discard-staging"),

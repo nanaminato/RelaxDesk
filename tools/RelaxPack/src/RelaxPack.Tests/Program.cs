@@ -93,6 +93,15 @@ Require(File.ReadAllLines(first[^1])[0] == $"{inspected.Sha256} *{Path.GetFileNa
     "Inspection reported the wrong package checksum");
 using (var input = File.OpenRead(first[0]))
 using (var archive = Bundle.Open(input))
+{
+    var oversized = inspected.Manifest with { Files = [inspected.Manifest.Files[0] with { Bytes = long.MaxValue }] };
+    var error = Expect<IOException>(() => Installer.Apply(root, archive, oversized, "install", _ => { }));
+    Require(error.Message.Contains("Insufficient space", StringComparison.Ordinal) && !Directory.Exists(root)
+        && !Directory.EnumerateDirectories(work, "installed.relaxpack-stage-*").Any(),
+        "Destination space preflight did not reject an impossible payload before staging");
+}
+using (var input = File.OpenRead(first[0]))
+using (var archive = Bundle.Open(input))
 using (var cancel = new CancellationTokenSource())
 {
     var manifest = Bundle.ReadManifest(archive);

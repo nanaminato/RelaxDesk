@@ -224,6 +224,12 @@ public static class Installer
             SelectedComponents = available.Length == 0 ? null : selected,
             OwnedRegistry = RegistryDeployment.Resolve(manifest.Registry, manifest.EnvironmentVariables, root)
         };
+        long totalBytes;
+        try { totalBytes = deployed.Files.Sum(file => file.Bytes); }
+        catch (OverflowException error) { throw new InvalidDataException("Package size exceeds the supported range.", error); }
+        long availableBytes = drive.AvailableFreeSpace;
+        if (totalBytes > availableBytes)
+            throw new IOException($"Insufficient space on {drive.Name}: staging needs at least {totalBytes} bytes; {availableBytes} bytes are available.");
         if (registerInstalledApp is not null)
         {
             if (!machine && MachineInstall.IsAdministrator())
@@ -233,9 +239,6 @@ public static class Installer
         registry.Update(old?.OwnedRegistry, deployed.OwnedRegistry, verifyOnly: true);
         services?.Update(old?.Services, deployed.Services, verifyOnly: true);
         reportTotal?.Invoke(deployed.Files.Length);
-        long totalBytes;
-        try { totalBytes = reportBytes is null ? 0 : deployed.Files.Sum(file => file.Bytes); }
-        catch (OverflowException error) { throw new InvalidDataException("Package size exceeds the supported range.", error); }
         long copiedBytes = 0;
 
         string staging = root + ".relaxpack-stage-" + Guid.NewGuid().ToString("N");
