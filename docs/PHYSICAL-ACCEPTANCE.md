@@ -25,6 +25,8 @@
 
 ## 自适应选路证据
 
+本地原生回归于 2026-12-04 使用 `e4d2eb4` x64 Host ZIP 解出的程序和 `juice.dll` 执行 `--relay-host-ice`。IPv6 ICE 数据报、迟到 STUN 候选刷新、备用 STUN 轮换、QUIC 控制与文件并发、UDP 丢失时的同会话回退、以及中断上传的 SHA-256 续传校验均通过。日志为 `build/adaptive-native-ice-role-verification/full-ice-regression.txt`。STUN 与网络故障由本地夹具模拟。
+
 在 Windows Viewer 打开诊断日志后，按 [自适应连接架构的场景矩阵](ADAPTIVE-CONNECTIVITY.md#9-实施顺序与验收) 逐项测试。使用日志中同一 `correlation_id` 的 `first-frame` 和 `adaptive_path` 行核对首帧与视频、控制路径的变化。`attempt_ms` 从本次连接尝试开始计时，包含首次审批等待。`after_connect_ms` 从会话协商完成计时。控制或视频切换时，`adaptive_path` 使用同一时钟，记录 Viewer 首次观察到该路径的时间。另记外部断网或恢复的操作时刻、实际网络类型和测试结果。每个场景单独汇总，同一本机回环结果留在自动化报告中。
 
 在 Android Viewer 打开诊断日志后，可用 `adb logcat -d -s RelaxDesk:I` 读取 `first_frame_presented` 与 `adaptive_path`。用同一 `correlation_id` 配对。一轮重连生成新的关联 ID，首帧行以 `reconnect=True` 标识。路径每秒观察一次，短于采样周期的变化可能不会单独出现。
