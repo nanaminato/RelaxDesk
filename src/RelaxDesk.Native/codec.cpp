@@ -242,6 +242,7 @@ struct encoder_context {
     runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps;bool hardware=false,input_ready=false,hlsl_color=false;
     ComPtr<IMFActivate> activation;
     ComPtr<IMFTransform> transform;ComPtr<IMFMediaEventGenerator> events;ComPtr<mft_events> event_pump;
+    bool manager_bound=false,streaming=false;
     rd_encode_timing timing{};UINT settings=0;int64_t total_start=0;
     ComPtr<ID3D11Query> disjoint,upload_start,upload_end,color_start,color_end;
     ComPtr<IMFDXGIDeviceManager> manager;ComPtr<ID3D11VideoDevice> video;ComPtr<ID3D11VideoContext> video_commands;
@@ -253,15 +254,25 @@ struct encoder_context {
     encoder_context(UINT w,UINT h,UINT rate):width(w),height(h),fps(rate){}
     void stop_transform(){
         if(event_pump)event_pump->stop();
-        if(activation){
-            if(transform)transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH,0);
-            if(FAILED(activation->ShutdownObject()))shutdown(transform.Get());
-        }else shutdown(transform.Get());
+        if(transform){
+            if(streaming){
+                transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM,0);
+                transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH,0);
+                transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING,0);
+            }
+            if(manager_bound)transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,0);
+            if(!activation||FAILED(activation->ShutdownObject())){
+                ComPtr<IMFShutdown> shutdown;
+                if(SUCCEEDED(transform.As(&shutdown)))shutdown->Shutdown();
+            }
+        }
         if(event_pump)event_pump->wait_released();
         event_pump.Reset();
         events.Reset();
         transform.Reset();
         activation.Reset();
+        manager.Reset();
+        manager_bound=streaming=false;
     }
     ~encoder_context(){stop_transform();}
     bool profile_open=false,profile_pending=false;
@@ -323,7 +334,7 @@ struct encoder_context {
                     activation=activations[i];
                     configure(bitrate);
                     WCHAR* friendly=nullptr;UINT length=0;if(SUCCEEDED(activations[i]->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute,&friendly,&length))){int bytes=WideCharToMultiByte(CP_UTF8,0,friendly,static_cast<int>(length),nullptr,0,nullptr,nullptr);name.resize(bytes);WideCharToMultiByte(CP_UTF8,0,friendly,static_cast<int>(length),name.data(),bytes,nullptr,nullptr);CoTaskMemFree(friendly);}else name="Hardware H264 MFT";return;}
-                catch(failure e){last=e.hr;stop_transform();manager.Reset();}
+                catch(failure e){last=e.hr;stop_transform();}
             }
             check(last,"no compatible D3D11 hardware H264 encoder");
         }else{check(CoCreateInstance(CLSID_CMSH264EncoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"software H264 encoder");configure(bitrate);}
@@ -335,6 +346,7 @@ struct encoder_context {
         if(async){check(attributes->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK,TRUE),"unlock async MFT");check(transform.As(&events),"encoder events");event_pump.Attach(new mft_events(events.Get()));}
         if(hardware){UINT32 aware=0;check(attributes->GetUINT32(MF_SA_D3D11_AWARE,&aware),"encoder D3D11 aware");if(!aware)check(MF_E_UNSUPPORTED_D3D_TYPE,"encoder lacks D3D11 texture support");
             UINT token=0;check(MFCreateDXGIDeviceManager(&token,&manager),"MFCreateDXGIDeviceManager");check(manager->ResetDevice(capture->graphics.device.Get(),token),"ResetDevice");check(transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,reinterpret_cast<ULONG_PTR>(manager.Get())),"encoder D3D manager");
+            manager_bound=true;
             check(capture->graphics.device.As(&video),"ID3D11VideoDevice");check(capture->graphics.commands.As(&video_commands),"ID3D11VideoContext");
             D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc{};
             desc.InputFrameFormat=D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
@@ -368,7 +380,10 @@ struct encoder_context {
             check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH264VProfile_Main),"H264 Main profile");
             check(transform->SetOutputType(0,output.Get(),0),"encoder output H264");
         }
-        auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");if(event_pump)event_pump->start();start(transform.Get());
+        auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");if(event_pump)event_pump->start();
+        check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0),"begin encoder streaming");
+        streaming=true;
+        check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0),"start encoder stream");
     }
     MediaEventType event_until(ULONGLONG deadline){return event_pump->next(deadline);}
     HRESULT encode(IMFSample* sample,int64_t time,bool force,const uint8_t** data,UINT* bytes,int* key,int64_t* output_time){

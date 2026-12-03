@@ -53,6 +53,8 @@ After explicitly shutting down the hardware encoder activation object, the same 
 
 Use `RelaxDesk.Host.exe --codec-lifetime create` to create and destroy 30 hardware H.264 encoders without submitting frames, or use `submit` to submit four generated BGRA frames per encoder. The probe checks that tracked native objects are released after every iteration and records process handles after 20 seconds of idle time. Add `same-thread` to run all iterations on one dedicated thread. The same growth reproduced without a network connection, a decoder, or frame submission. An independent D3D11-device-only experiment retained fewer handles and did not account for the full increase.
 
+Sending the stream-end messages and explicitly detaching the D3D manager before shutting down the encoder preserved hardware and software codec correctness. The create-only, same-thread test still ended with 751 handles after the idle window, versus 765 in the previous run. The 30-session Relay migration regression passed and ended at 952 handles. These individual measurements do not establish a change in the long-run retention rate.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.
