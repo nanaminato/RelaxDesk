@@ -1,63 +1,168 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
 
 // Apartment-owned WASAPI shared streams. Create/use/dispose on one dedicated STA.
 // Host authorization and transport belong to the caller; construction opens a device.
-public sealed class WindowsAudio:IAudioEndpoint
+public sealed partial class WindowsAudio:IAudioEndpoint
 {
     readonly int owner=Environment.CurrentManagedThreadId;
-    readonly bool capture;
+    readonly bool capture, microphone;
+    readonly bool exclusive;
+    readonly string? selectedDevice;
+    int SampleBytes => microphone ? 2 : AudioProtocol.FrameBytes;
     object? enumeratorObject,clientObject,service;
     IMMDevice? device;IAudioClient? client;uint capacity;bool started,disposed;
+    SafeWaitHandle? captureEvent;
     long sequence;
+    bool microphoneTimestampFallback;
     public string DeviceId{get;private set;}="";
-    public WindowsAudio(bool capture)
+    public WindowsAudio(bool capture) : this(capture, microphone: false, null) { }
+
+    WindowsAudio(bool capture, bool microphone, string? deviceId, EventWaitHandle? captureReady = null,
+        bool raw = false, bool exclusive = false)
     {
         if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)throw new InvalidOperationException("Audio requires an owned STA thread");
         WindowsSessionAccess.EnsureAllowed();this.capture=capture;
+        this.microphone=microphone;this.exclusive=exclusive;selectedDevice=deviceId;
         try
         {
-            enumeratorObject=Activator.CreateInstance(Type.GetTypeFromCLSID(new("BCDE0395-E52F-467C-8E3D-C4579291692E"))!)!;
-            var enumerator=(IMMDeviceEnumerator)enumeratorObject;Check(enumerator.GetDefaultAudioEndpoint(0,0,out device));
+            enumeratorObject=CreateEnumerator();
+            var enumerator=(IMMDeviceEnumerator)enumeratorObject;
+            if (deviceId is null) Check(enumerator.GetDefaultAudioEndpoint(microphone ? 1 : 0, microphone ? 2 : 0, out device));
+            else Check(enumerator.GetDevice(deviceId, out device));
             Check(device.GetId(out string id));DeviceId=id;
             var iid=typeof(IAudioClient).GUID;Check(device.Activate(ref iid,23,0,out clientObject));client=(IAudioClient)clientObject;
-            var format=new WaveFormat{Tag=1,Channels=2,Rate=48000,AverageBytes=192000,Align=4,Bits=16};
-            // Shared engine conversion, never exclusive mode or endpoint-volume mutation.
-            Check(client.Initialize(0,0x88000000u|(capture?0x00020000u:0),1_000_000,0,ref format,0));
-            Check(client.GetBufferSize(out capacity));if(capacity is 0 or >48000)throw new IOException("Unbounded audio endpoint buffer");
+            if (raw)
+            {
+                var properties = new AudioClientProperties { Size = (uint)Marshal.SizeOf<AudioClientProperties>(), Options = 1 };
+                Check(((IAudioClient2)clientObject).SetClientProperties(in properties));
+            }
+            var format=new WaveFormat{Tag=1,Channels=(ushort)(SampleBytes/2),Rate=48000,
+                AverageBytes=(uint)(48000*SampleBytes),Align=(ushort)SampleBytes,Bits=16};
+            // Engine conversion applies to shared streams. Exclusive mode is used only by the verifier.
+            uint flags = exclusive ? 0 : 0x88000000u | (capture && !microphone ? 0x00020000u : 0);
+            if (captureReady is not null) flags |= 0x00040000u; // AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+            long duration = 1_000_000, period = 0;
+            if (exclusive)
+            {
+                Check(client.GetDevicePeriod(out period, out _));
+                duration = period;
+            }
+            int initialized = client.Initialize(exclusive ? 1 : 0, flags, duration, period, ref format, 0);
+            const int BufferSizeNotAligned = unchecked((int)0x88890019);
+            if (exclusive && initialized == BufferSizeNotAligned)
+            {
+                Check(client.GetBufferSize(out uint alignedFrames));
+                if (alignedFrames is 0 or > AudioProtocol.MaximumFrames)
+                    throw new IOException("Exclusive microphone buffer exceeds the supported packet size");
+                long alignedPeriod = (alignedFrames * 10_000_000L + format.Rate / 2) / format.Rate;
+                Marshal.ReleaseComObject(clientObject);
+                clientObject = null;
+                client = null;
+                Check(device.Activate(ref iid, 23, 0, out clientObject));
+                client = (IAudioClient)clientObject;
+                initialized = client.Initialize(1, flags, alignedPeriod, alignedPeriod, ref format, 0);
+            }
+            Check(initialized);
+            if (captureReady is not null)
+            {
+                var handle = captureReady.SafeWaitHandle;
+                bool retained = false;
+                handle.DangerousAddRef(ref retained);
+                captureEvent = handle;
+                Check(client.SetEventHandle(handle.DangerousGetHandle()));
+            }
+            Check(client.GetBufferSize(out capacity));
+            if (capacity == 0 || capacity > (exclusive ? AudioProtocol.MaximumFrames : AudioProtocol.Rate))
+                throw new IOException("Unbounded audio endpoint buffer");
             iid=capture?typeof(IAudioCaptureClient).GUID:typeof(IAudioRenderClient).GUID;Check(client.GetService(ref iid,out service));
             Check(client.Start());started=true;
         }
         catch{Dispose();throw;}
     }
-    void Guard(){ObjectDisposedException.ThrowIf(disposed,this);if(owner!=Environment.CurrentManagedThreadId)throw new InvalidOperationException("Audio apartment changed");WindowsSessionAccess.EnsureAllowed();}
+    void Guard(bool checkDesktop = true)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (owner != Environment.CurrentManagedThreadId)
+            throw new InvalidOperationException("Audio apartment changed");
+        if (checkDesktop) WindowsSessionAccess.EnsureAllowed();
+    }
     static void Check(int result){Marshal.ThrowExceptionForHR(result);}
     public bool IsDefaultDevice()
     {
-        Guard();var enumerator=(IMMDeviceEnumerator)enumeratorObject!;Check(enumerator.GetDefaultAudioEndpoint(0,0,out var current));
+        Guard();
+        if (selectedDevice is not null)
+        {
+            Check(device!.GetState(out uint state));
+            return state == 1;
+        }
+        var enumerator=(IMMDeviceEnumerator)enumeratorObject!;
+        Check(enumerator.GetDefaultAudioEndpoint(microphone ? 1 : 0, microphone ? 2 : 0, out var current));
         try{Check(current.GetId(out string id));return id==DeviceId;}finally{Marshal.ReleaseComObject(current);}
     }
     public AudioFrame? Read()
     {
-        try { Guard(); }
-        catch (WindowsSessionUnavailableException error) when (error.Reason is "input-desktop-unavailable" or "input-desktop-unsupported")
+        if (microphone) throw new InvalidOperationException("Use ReadMicrophone for mono capture");
+        var packet = ReadCapture<byte>(AudioProtocol.FrameBytes);
+        return packet is { } value ? new(++sequence, value.Timestamp100ns, value.Discontinuity || sequence == 1, value.Samples) : null;
+    }
+
+    unsafe (long Timestamp100ns, bool Discontinuity, T[] Samples)? ReadCapture<T>(int elementsPerFrame) where T : unmanaged
+    {
+        try { Guard(checkDesktop: !microphone); }
+        catch (WindowsSessionUnavailableException error) when (!microphone &&
+            error.Reason is ("input-desktop-unavailable" or "input-desktop-unsupported"))
         { return null; }
         if(!capture)throw new InvalidOperationException("Not a capture stream");
-        var source=(IAudioCaptureClient)service!;Check(source.GetNextPacketSize(out uint next));if(next==0)return null;
-        Check(source.GetBuffer(out nint data,out uint frames,out uint flags,out _,out ulong clock));
+        var source = (IAudioCaptureClient)service!;
+        if (!exclusive)
+        {
+            Check(source.GetNextPacketSize(out uint next));
+            if (next == 0) return null;
+        }
+        // An empty packet poll does not read audio. Check the desktop just
+        // before obtaining microphone samples from the endpoint.
+        if (microphone) WindowsSessionAccess.EnsureAllowed();
+        int result = source.GetBuffer(out nint data, out uint frames, out uint flags, out _, out ulong clock);
+        if ((result > 0 && frames == 0) || (exclusive && result == unchecked((int)0x88890018))) return null;
+        Check(result);
+        if (frames == 0) throw new IOException("WASAPI returned an empty packet without an empty status");
         try
         {
-            if(frames is 0 or >AudioProtocol.MaximumFrames)throw new IOException("Audio capture packet exceeds 100ms limit");
-            byte[] bytes=new byte[checked((int)frames*AudioProtocol.FrameBytes)];
-            if((flags&2)==0){if(data==0)throw new IOException("Audio sample missing");Marshal.Copy(data,bytes,0,bytes.Length);}
+            if(frames > AudioProtocol.MaximumFrames)throw new IOException("Audio capture packet exceeds 100ms limit");
+            var samples = new T[checked((int)frames * elementsPerFrame)];
+            if ((flags & 2) == 0)
+            {
+                if (data == 0) throw new IOException("Audio sample missing");
+                new ReadOnlySpan<T>((void*)data, samples.Length).CopyTo(samples);
+            }
             // WASAPI QPC position is already converted to 100ns, like media timestamps.
-            long timestamp=(flags&4)==0&&clock<=long.MaxValue?(long)clock:checked((long)(Stopwatch.GetTimestamp()*(10_000_000d/Stopwatch.Frequency)));
-            return new(++sequence,timestamp,(flags&1)!=0||sequence==1,bytes);
+            bool timestampValid = (flags & 4) == 0 && clock <= long.MaxValue && (!microphone || clock != 0);
+            long timestamp = timestampValid ? (long)clock :
+                checked((long)(Stopwatch.GetTimestamp() * (10_000_000d / Stopwatch.Frequency)));
+            if (microphone && !timestampValid)
+            {
+                // WASAPI timestamps refer to the first sample, before this read completed.
+                long packetDuration = (long)frames * 10_000_000 / MicrophoneProtocol.SampleRate;
+                timestamp = Math.Max(0, timestamp - packetDuration);
+            }
+            bool discontinuity = (flags & 1) != 0;
+            if (microphone)
+                discontinuity = MicrophoneTimestampBoundary(discontinuity, !timestampValid, ref microphoneTimestampFallback);
+            return (timestamp, discontinuity, samples);
         }
         finally{Check(source.ReleaseBuffer(frames));}
+    }
+
+    internal static bool MicrophoneTimestampBoundary(bool deviceDiscontinuity, bool fallback, ref bool previousFallback)
+    {
+        bool changed = previousFallback != fallback;
+        previousFallback = fallback;
+        return deviceDiscontinuity || changed;
     }
     public int Write(ReadOnlySpan<byte> samples)
     {
@@ -76,13 +181,30 @@ public sealed class WindowsAudio:IAudioEndpoint
     {
         if(disposed)return;if(owner!=Environment.CurrentManagedThreadId)throw new InvalidOperationException("Dispose audio on owner apartment");disposed=true;
         try{if(started)client!.Stop();}
-        finally{if(service is not null)Marshal.ReleaseComObject(service);if(clientObject is not null)Marshal.ReleaseComObject(clientObject);if(device is not null)Marshal.ReleaseComObject(device);if(enumeratorObject is not null)Marshal.ReleaseComObject(enumeratorObject);service=clientObject=enumeratorObject=null;client=null;device=null;}
+        finally
+        {
+            try
+            {
+                if (service is not null) Marshal.ReleaseComObject(service);
+                if (clientObject is not null) Marshal.ReleaseComObject(clientObject);
+                if (device is not null) Marshal.ReleaseComObject(device);
+                if (enumeratorObject is not null) Marshal.ReleaseComObject(enumeratorObject);
+            }
+            finally
+            {
+                service = clientObject = enumeratorObject = null;
+                client = null;
+                device = null;
+                captureEvent?.DangerousRelease();
+                captureEvent = null;
+            }
+        }
     }
     [StructLayout(LayoutKind.Sequential,Pack=2)] struct WaveFormat{public ushort Tag,Channels;public uint Rate,AverageBytes;public ushort Align,Bits,Extra;}
     [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceEnumerator
     {
-        [PreserveSig]int EnumAudioEndpoints(int flow,uint mask,out nint collection);
+        [PreserveSig]int EnumAudioEndpoints(int flow,uint mask,out IMMDeviceCollection collection);
         [PreserveSig]int GetDefaultAudioEndpoint(int flow,int role,out IMMDevice endpoint);
         [PreserveSig]int GetDevice([MarshalAs(UnmanagedType.LPWStr)]string id,out IMMDevice endpoint);
         [PreserveSig]int RegisterEndpointNotificationCallback(nint callback);
@@ -92,7 +214,7 @@ public sealed class WindowsAudio:IAudioEndpoint
     interface IMMDevice
     {
         [PreserveSig]int Activate(ref Guid iid,uint context,nint parameters,[MarshalAs(UnmanagedType.IUnknown)]out object instance);
-        [PreserveSig]int OpenPropertyStore(uint access,out nint store);
+        [PreserveSig]int OpenPropertyStore(uint access,out IPropertyStore store);
         [PreserveSig]int GetId([MarshalAs(UnmanagedType.LPWStr)]out string id);
         [PreserveSig]int GetState(out uint state);
     }
@@ -110,6 +232,29 @@ public sealed class WindowsAudio:IAudioEndpoint
         [PreserveSig]int SetEventHandle(nint handle);
         [PreserveSig]int GetService(ref Guid iid,[MarshalAs(UnmanagedType.IUnknown)]out object instance);
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct AudioClientProperties { public uint Size; public int IsOffload, Category; public uint Options; }
+
+    [ComImport, Guid("726778CD-F60A-4EDA-82DE-E47610CD78AA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioClient2
+    {
+        // IAudioClient vtable precedes the IAudioClient2 methods.
+        [PreserveSig] int Initialize(int mode, uint flags, long duration, long periodicity, ref WaveFormat format, nint session);
+        [PreserveSig] int GetBufferSize(out uint frames);
+        [PreserveSig] int GetStreamLatency(out long latency);
+        [PreserveSig] int GetCurrentPadding(out uint frames);
+        [PreserveSig] int IsFormatSupported(int mode, nint format, out nint closest);
+        [PreserveSig] int GetMixFormat(out nint format);
+        [PreserveSig] int GetDevicePeriod(out long normal, out long minimum);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(nint handle);
+        [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
+        [PreserveSig] int IsOffloadCapable(int category, out int capable);
+        [PreserveSig] int SetClientProperties(in AudioClientProperties properties);
+    }
+
     [ComImport,Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IAudioCaptureClient
     {

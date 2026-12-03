@@ -34,6 +34,7 @@ internal static class ToolbarVerification
             NativeVideoHost? child = null;
             try
             {
+                window.VerifyMicrophoneSessionNotifications();
                 window.Activate(); window.StartLocalPreview();
                 window.ToggleFullScreen(); window.Toolbar!.PinButton.IsChecked = false;
                 child = new NativeVideoHost(); window.AddToolbarTestSurface(child); window.UpdateLayout();
@@ -122,6 +123,26 @@ internal static class ToolbarVerification
                     testBar.SetSession("new session", true);
                     if (testBar.MediaPathText != "等待首帧") throw new Exception("Reconnect retained a stale media path");
                     if(releaseRequests!=1||testBar.TextInputAction.IsEnabled)throw new Exception("Toolbar reveal must release input; text commit requires negotiation");
+                    if (testBar.MicrophoneAction.IsEnabled || testBar.MicrophoneAction.Items.Count != 0)
+                        throw new InvalidOperationException("The default toolbar exposes a microphone action without negotiation");
+                    int microphoneToggles = 0;
+                    void ToggleMicrophone() => microphoneToggles++;
+                    testBar.SetMicrophoneSupport(true, "Microphone.Off", ToggleMicrophone, false,
+                        1, false, (_, _) => { }, null, _ => { }, null);
+                    if (!testBar.MicrophoneAction.IsEnabled || microphoneToggles != 0 ||
+                        testBar.MicrophoneAction.Items[0] is not MenuItem enable || !Equals(enable.Header, "启用麦克风"))
+                        throw new InvalidOperationException("Negotiation unexpectedly enabled microphone capture");
+                    enable.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    testBar.SetMicrophoneSupport(false, "Microphone.DriverMissing", ToggleMicrophone, false,
+                        1, false, (_, _) => { }, null, _ => { }, null, canRefreshStatus: true);
+                    if (!testBar.MicrophoneAction.IsEnabled || testBar.MicrophoneAction.Items.Count != 1 ||
+                        testBar.MicrophoneAction.Items[0] is not MenuItem refresh || !Equals(refresh.Header, "刷新麦克风状态"))
+                        throw new InvalidOperationException("Driver diagnostics must expose only status refresh");
+                    refresh.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    testBar.SetMicrophoneSupport(false, "Microphone.Unsupported", ToggleMicrophone, false,
+                        1, false, (_, _) => { }, null, _ => { }, null);
+                    if (microphoneToggles != 2 || testBar.MicrophoneAction.IsEnabled || testBar.MicrophoneAction.Items.Count != 0)
+                        throw new InvalidOperationException("Microphone toolbar did not return to unavailable");
                     bar.FullScreenButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     testBar.TestPointer = () => null;
                     testBar.ShortcutsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -164,5 +185,51 @@ internal static class ToolbarVerification
             finally { child?.Dispose(); window.StopLocalPreview(); window.Close(); }
         };
         app.Run(window);
+    }
+}
+
+public sealed partial class ViewerWindow
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll", ExactSpelling = true)]
+    static extern nint SendMessageW(nint window, uint message, nint wParam, nint lParam);
+
+    internal void VerifyMicrophoneSessionNotifications()
+    {
+        const uint SessionChange = 0x02B1;
+        RegisterMicrophoneSessionNotifications();
+        try
+        {
+            if (microphoneNotificationHandle == 0)
+                throw new InvalidOperationException("The test window could not register for Windows session notifications");
+            nint notificationWindow = microphoneNotificationHandle;
+            nint localSession = (nint)microphoneNotificationSession;
+            foreach (int reason in new[] { 2, 4, 6, 7, 9, 11 })
+            {
+                using var pending = new CancellationTokenSource();
+                microphoneLifetime = pending;
+                microphoneTerminalStatus = null;
+                SendMessageW(notificationWindow, SessionChange, reason, localSession + 1);
+                SendMessageW(notificationWindow, SessionChange, 8, localSession); // Unlock
+                if (pending.IsCancellationRequested) throw new InvalidOperationException("An unrelated session or unlock canceled the microphone");
+                SendMessageW(notificationWindow, SessionChange, reason, localSession);
+                if (!pending.IsCancellationRequested || microphoneTerminalStatus != "Microphone.LocalDesktopUnavailable")
+                    throw new InvalidOperationException($"Session event {reason} did not stop the microphone");
+                SendMessageW(notificationWindow, SessionChange, 8, localSession);
+                if (!ReferenceEquals(microphoneLifetime, pending) || !pending.IsCancellationRequested)
+                    throw new InvalidOperationException("Unlock restarted the microphone");
+            }
+            RemoveMicrophoneSessionNotifications();
+            using var afterUnsubscribe = new CancellationTokenSource();
+            microphoneLifetime = afterUnsubscribe;
+            SendMessageW(notificationWindow, SessionChange, 7, localSession);
+            if (afterUnsubscribe.IsCancellationRequested) throw new InvalidOperationException("Microphone notification remained subscribed");
+            Console.WriteLine("PASS microphone HWND notification cancellation and unlock behavior (synthetic notifications)");
+        }
+        finally
+        {
+            microphoneLifetime = null;
+            microphoneTerminalStatus = null;
+            RemoveMicrophoneSessionNotifications();
+        }
     }
 }

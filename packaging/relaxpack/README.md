@@ -4,6 +4,8 @@
 
 ## Inno Setup 基线
 
+分支已同步远端 main 的 `d57618353db97255549ae56b9bdd52bb10c7064b`，保留了 Inno 的虚拟麦克风驱动机器安装路径及编译计时。常规角色不包含驱动。RelaxPack 对照构建器会拒绝含虚拟麦克风驱动的角色包，这一可选发布形态继续使用 Inno，尚未纳入 RelaxPack 迁移验收。
+
 | 项目 | 当前 main 行为 |
 | --- | --- |
 | 构建 | package-roles.ps1 从干净提交发布两个独立角色，附原生模块、FFmpeg 和 SHA-256 清单。默认应用需要 .NET 11 Desktop Runtime，自包含发布可选，Host 的服务及输入辅助进程自包含。package-exe-installers.ps1 只接受同提交且哈希验证通过的角色包，并核对 Inno Setup 7.1.1 的 Authenticode 签名和发布者。 |

@@ -11,7 +11,8 @@ public enum SessionStreamKind
     Clipboard,
     ClipboardPull,
     Audio,
-    ClipboardRecovery
+    ClipboardRecovery,
+    Microphone
 }
 
 /// <summary>A reliable stream prior to the end-to-end Host TLS handshake.</summary>

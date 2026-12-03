@@ -1,14 +1,29 @@
 ; RelaxDesk-owned installer recipe. Inno Setup is an external build tool.
+#ifdef MachineHost
+#if Role != "Host"
+#error MachineHost applies only to the Host installer
+#endif
+#endif
 #define ViewerRunKey "Software\Microsoft\Windows\CurrentVersion\App Paths\rdesk.exe"
 #define ViewerRunEntry "Viewer\rdesk.exe"
 [Setup]
+#ifdef MachineHost
+AppId=RelaxDesk.Host.Machine
+#else
 AppId=RelaxDesk.{#Role}
+#endif
 AppName={#Title}
 AppVersion={#AppVersion}
 AppPublisher=RelaxDesk
+#ifdef MachineHost
+DefaultDirName={commonpf64}\RelaxDesk\Host
+DisableDirPage=yes
+PrivilegesRequired=admin
+#else
 DefaultDirName={localappdata}\Programs\RelaxDesk\{#Role}
-DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+#endif
+DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 SetupArchitecture=x64
@@ -139,6 +154,24 @@ japanese.ErrUninstallCleanup=プログラムをクリーンアップできない
 french.ErrUninstallCleanup=Impossible de nettoyer le programme ; la désinstallation s'est arrêtée. Fermez RelaxDesk et réessayez.
 spanish.ErrUninstallCleanup=No se pudo limpiar el programa, así que la desinstalación se detuvo. Cierra RelaxDesk y vuelve a intentarlo.
 
+english.ErrMicrophoneUninstall=Windows could not remove the RelaxDesk virtual microphone. The Host installation was retained so you can retry.
+chinesesimplified.ErrMicrophoneUninstall=Windows 无法移除 RelaxDesk 虚拟麦克风。Host 安装已保留，可重试卸载。
+japanese.ErrMicrophoneUninstall=Windows が RelaxDesk 仮想マイクを削除できませんでした。再試行できるように Host のインストールを保持しました。
+french.ErrMicrophoneUninstall=Windows n’a pas pu supprimer le microphone virtuel RelaxDesk. L’installation de Host a été conservée pour permettre une nouvelle tentative.
+spanish.ErrMicrophoneUninstall=Windows no pudo quitar el micrófono virtual de RelaxDesk. Se conservó la instalación de Host para que pueda volver a intentarlo.
+
+english.ErrMicrophoneUninstallRestart=Restart Windows, then run the Host uninstaller again to finish removing the virtual microphone.
+chinesesimplified.ErrMicrophoneUninstallRestart=请重启 Windows，再运行 Host 卸载程序以完成虚拟麦克风移除。
+japanese.ErrMicrophoneUninstallRestart=Windows を再起動し、Host のアンインストーラーを再実行して仮想マイクの削除を完了してください。
+french.ErrMicrophoneUninstallRestart=Redémarrez Windows, puis relancez la désinstallation de Host pour terminer la suppression du microphone virtuel.
+spanish.ErrMicrophoneUninstallRestart=Reinicie Windows y vuelva a ejecutar el desinstalador de Host para terminar de quitar el micrófono virtual.
+
+english.ErrMachineHostDirectory=This Host installer requires the default RelaxDesk Host folder under Program Files.
+chinesesimplified.ErrMachineHostDirectory=此 Host 安装包必须安装到 Program Files 下的默认 RelaxDesk Host 目录。
+japanese.ErrMachineHostDirectory=この Host インストーラーは Program Files 内の既定の RelaxDesk Host フォルダーにインストールする必要があります。
+french.ErrMachineHostDirectory=Ce programme d’installation de Host exige le dossier RelaxDesk Host par défaut dans Program Files.
+spanish.ErrMachineHostDirectory=Este instalador de Host requiere la carpeta predeterminada de RelaxDesk Host en Program Files.
+
 english.ErrRemoveShortcut=Could not remove a verified shortcut.
 chinesesimplified.ErrRemoveShortcut=无法移除已确认的快捷方式。
 japanese.ErrRemoveShortcut=確認済みのショートカットを削除できませんでした。
@@ -166,17 +199,17 @@ Source: "{#Receipt}"; DestDir: "{app}\receipts"; DestName: "{#Release}.hashes"; 
 Source: "{#CompilerLicense}"; DestDir: "{app}\receipts\{#Release}"; DestName: "InnoSetup-LICENSE.txt"; Flags: ignoreversion
 
 [Registry]
-Root: HKCU; Subkey: "Software\RelaxDesk\Installations\{#Role}"; ValueType: string; ValueName: "Root"; ValueData: "{app}"; Flags: uninsdeletevalue uninsdeletekeyifempty
-Root: HKCU; Subkey: "Software\RelaxDesk\Installations\{#Role}"; ValueType: string; ValueName: "Receipts"; ValueData: "{code:GetReceiptIndex}"; Flags: uninsdeletevalue uninsdeletekeyifempty
-Root: HKCU; Subkey: "Software\RelaxDesk\Installations\{#Role}"; ValueType: string; ValueName: "Shortcuts"; ValueData: ""; Flags: createvalueifdoesntexist uninsdeletevalue uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\RelaxDesk\Installations\{#Role}"; ValueType: string; ValueName: "Root"; ValueData: "{app}"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\RelaxDesk\Installations\{#Role}"; ValueType: string; ValueName: "Receipts"; ValueData: "{code:GetReceiptIndex}"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\RelaxDesk\Installations\{#Role}"; ValueType: string; ValueName: "Shortcuts"; ValueData: ""; Flags: createvalueifdoesntexist uninsdeletevalue uninsdeletekeyifempty
 
 #if Role == "Viewer"
 Root: HKCU; Subkey: "{#ViewerRunKey}"; ValueType: string; ValueData: "{app}\{#Release}\{#ViewerRunEntry}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 #endif
 
 [Icons]
-Name: "{userprograms}\RelaxDesk\{#Title}"; Filename: "{app}\{#Release}\{#Entry}"; WorkingDir: "{app}\{#Release}"
-Name: "{userdesktop}\{#Title}"; Filename: "{app}\{#Release}\{#Entry}"; WorkingDir: "{app}\{#Release}"; Tasks: desktopicon
+Name: "{autoprograms}\RelaxDesk\{#Title}"; Filename: "{app}\{#Release}\{#Entry}"; WorkingDir: "{app}\{#Release}"
+Name: "{autodesktop}\{#Title}"; Filename: "{app}\{#Release}\{#Entry}"; WorkingDir: "{app}\{#Release}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#Release}\{#Entry}"; Description: "{cm:LaunchProgram,{#Title}}"; WorkingDir: "{app}\{#Release}"; Flags: nowait postinstall skipifsilent runasoriginaluser
@@ -291,9 +324,9 @@ end;
 
 function VerifyReceipts(Root, Index, RequiredRelease: String): Boolean;
 var Item, Release, Digest, ReceiptPath, Line, Expected, Relative, Path: String;
-    Lines: TArrayOfString; I, Count: Integer;
+    Lines: TArrayOfString; I, Count: Integer; FoundRequired, FoundHelper: Boolean;
 begin
-  Result := False; Count := 0;
+  Result := False; Count := 0; FoundRequired := RequiredRelease = '';
   if Index = '' then exit;
   while Index <> '' do begin
     Count := Count + 1; if Count > 32 then exit;
@@ -305,6 +338,7 @@ begin
     if Lowercase(GetSHA256OfFile(ReceiptPath)) <> Lowercase(Digest) then exit;
     if not LoadStringsFromFile(ReceiptPath, Lines) then exit;
     if (GetArrayLength(Lines) < 1) or (GetArrayLength(Lines) > 10000) then exit;
+    FoundHelper := False;
     for I := 0 to GetArrayLength(Lines) - 1 do begin
       Line := Lines[I]; Expected := Token(Line, #9); Relative := Line;
       if not Hex(Expected, 64) or not SafeRelative(Relative) then exit;
@@ -315,9 +349,16 @@ begin
       if DirExists(Path) then exit;
       if (Release = RequiredRelease) and not FileExists(Path) then exit;
       if FileExists(Path) and (Lowercase(GetSHA256OfFile(Path)) <> Lowercase(Expected)) then exit;
+      if CompareText(Relative, Release + '\Host\RelaxDesk.Host.exe') = 0 then FoundHelper := True;
+    end;
+    if Release = RequiredRelease then begin
+#ifdef MachineHost
+      if not FoundHelper then exit;
+#endif
+      FoundRequired := True;
     end;
   end;
-  Result := True;
+  Result := FoundRequired;
 end;
 
 function Running(Root: String): Boolean;
@@ -340,8 +381,8 @@ end;
 
 function ShortcutPath(Index: Integer): String;
 begin
-  if Index = 0 then Result := ExpandConstant('{userprograms}\RelaxDesk\{#Title}.lnk')
-  else Result := ExpandConstant('{userdesktop}\{#Title}.lnk');
+  if Index = 0 then Result := ExpandConstant('{autoprograms}\RelaxDesk\{#Title}.lnk')
+  else Result := ExpandConstant('{autodesktop}\{#Title}.lnk');
 end;
 
 function OwnedShortcuts(Root, Index, KeepRelease: String): Boolean;
@@ -350,7 +391,7 @@ var Shell, Link: Variant; Shortcut, Item, Release, Remaining, RecordText, KeyRel
     I: Integer; Owned, HasHashes: Boolean;
 begin
   Result := False;
-  HasHashes := RegQueryStringValue(HKCU, Registration, 'Shortcuts', RecordText) and (RecordText <> '');
+  HasHashes := RegQueryStringValue(HKA, Registration, 'Shortcuts', RecordText) and (RecordText <> '');
   if HasHashes then begin
     KeyRelease := Token(RecordText, ':');
     MenuHash := Token(RecordText, ':');
@@ -406,7 +447,7 @@ begin
        (CompareText(PreviousDesktopHash, GetSHA256OfFile(Desktop)) <> 0) or
        not DeleteFile(Desktop) then exit;
   end;
-  Result := RegWriteStringValue(HKCU, Registration, 'Shortcuts', '{#Release}:' + MenuHash + ':' + DesktopHash);
+  Result := RegWriteStringValue(HKA, Registration, 'Shortcuts', '{#Release}:' + MenuHash + ':' + DesktopHash);
 end;
 
 // Releases before the English display-name migration used Chinese shortcut
@@ -421,8 +462,8 @@ begin
   LegacyName := 'RelaxDesk ' + #$8FDE + #$63A5 + #$7AEF;
   #endif
   for I := 0 to 1 do begin
-    if I = 0 then Shortcut := ExpandConstant('{userprograms}\RelaxDesk\' + LegacyName + '.lnk')
-    else Shortcut := ExpandConstant('{userdesktop}\' + LegacyName + '.lnk');
+    if I = 0 then Shortcut := ExpandConstant('{autoprograms}\RelaxDesk\' + LegacyName + '.lnk')
+    else Shortcut := ExpandConstant('{autodesktop}\' + LegacyName + '.lnk');
     if not FileExists(Shortcut) then continue;
     if not NoReparse(Shortcut) then exit;
     try
@@ -504,19 +545,102 @@ begin
   Result := True;
 end;
 
+#ifdef MachineHost
+function VerifyHostRuntime(Directory, Relative: String; Files: TStringList): Boolean;
+var F: TFindRec; Entry: String;
+begin
+  Result := False;
+  if not NoReparse(Directory) or not FindFirst(AddBackslash(Directory) + '*', F) then exit;
+  try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') then begin
+        if (F.Attributes and $400) <> 0 then exit;
+        Entry := Relative + F.Name;
+        if (F.Attributes and $10) <> 0 then begin
+          if not VerifyHostRuntime(AddBackslash(Directory) + F.Name, AddBackslash(Entry), Files) then exit;
+        end else if Files.IndexOf(Entry) < 0 then exit;
+      end;
+    until not FindNext(F);
+  finally FindClose(F); end;
+  Result := True;
+end;
+
+function HostRuntimeInReceipt(PackageRoot: String): Boolean;
+var Release, ReceiptPath, Line, IgnoreHash, Prefix: String;
+    Lines: TArrayOfString; Files: TStringList; I: Integer;
+begin
+  Result := False;
+  Release := ExtractFileName(PackageRoot);
+  ReceiptPath := AddBackslash(ExtractFileDir(PackageRoot)) + 'receipts\' + Release + '.hashes';
+  if not LoadStringsFromFile(ReceiptPath, Lines) then exit;
+  Prefix := Release + '\Host\';
+  Files := TStringList.Create;
+  try
+    Files.Sorted := True;
+    for I := 0 to GetArrayLength(Lines) - 1 do begin
+      Line := Lines[I]; IgnoreHash := Token(Line, #9);
+      if Pos(Prefix, Line) = 1 then Files.Add(Copy(Line, Length(Prefix) + 1, Length(Line)));
+    end;
+    Result := VerifyHostRuntime(AddBackslash(PackageRoot) + 'Host', '', Files);
+  finally Files.Free; end;
+end;
+
+function RemoveInstalledMicrophone(PackageRoot: String): String;
+var Helper: String; ExitCode: Integer;
+begin
+  Result := CM('ErrMicrophoneUninstall');
+  if not HostRuntimeInReceipt(PackageRoot) then exit;
+  Helper := PackageRoot + '\Host\RelaxDesk.Host.exe';
+  if not Exec(Helper, '--virtual-microphone-uninstall "' + PackageRoot + '"',
+      PackageRoot + '\Host', SW_HIDE, ewWaitUntilTerminated, ExitCode) then exit;
+  if ExitCode = 3010 then Result := CM('ErrMicrophoneUninstallRestart')
+  else if ExitCode = 0 then Result := '';
+end;
+
+function PrepareMicrophoneUpgrade(Root, Existing: String): String;
+var PriorRelease, DriverRoot: String;
+begin
+  Result := '';
+  if Existing = '' then exit;
+  Result := CM('ErrModifiedInstall');
+  if Pos(';', Existing) <> 0 then exit;
+  PriorRelease := Token(Existing, '=');
+  if not VerifyReceipts(Root, PriorRelease + '=' + Existing, PriorRelease) then exit;
+  DriverRoot := AddBackslash(Root) + PriorRelease + '\VirtualMicrophoneDriver\RelaxDeskVirtualMicrophone.';
+  if not FileExists(DriverRoot + 'cat') or not FileExists(DriverRoot + 'inf') or
+     not FileExists(DriverRoot + 'sys') then exit;
+  if (CompareText(GetSHA256OfFile(DriverRoot + 'cat'), '{#MicrophoneCatalogHash}') = 0) and
+     (CompareText(GetSHA256OfFile(DriverRoot + 'inf'), '{#MicrophoneInfHash}') = 0) and
+     (CompareText(GetSHA256OfFile(DriverRoot + 'sys'), '{#MicrophoneSysHash}') = 0) then begin
+    Result := '';
+    exit;
+  end;
+  Result := RemoveInstalledMicrophone(AddBackslash(Root) + PriorRelease);
+end;
+#endif
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Root, Previous, Existing: String;
 begin
   Result := ''; Root := Canonical(ExpandConstant('{app}'));
+#ifdef MachineHost
+  if CompareText(Root, Canonical(ExpandConstant('{commonpf64}\RelaxDesk\Host'))) <> 0 then begin
+    Result := CM('ErrMachineHostDirectory'); exit;
+  end;
+#endif
   if (Length(Root) < 4) or (Copy(Root, 2, 1) <> ':') then begin Result := CM('ErrLocalDriveRoot'); exit; end;
   TreeEntries := 0;
   if not CheckTree(Root) then begin Result := CM('ErrReparsePath'); exit; end;
-  if RegQueryStringValue(HKCU, Registration, 'Root', Previous) then begin
+  if RegQueryStringValue(HKA, Registration, 'Root', Previous) then begin
     if CompareText(Canonical(Previous), Root) <> 0 then begin Result := CM('ErrInstalledElsewhere'); exit; end;
-    if not RegQueryStringValue(HKCU, Registration, 'Receipts', Existing) or not VerifyReceipts(Root, Existing, '') then begin Result := CM('ErrModifiedInstall'); exit; end;
+    if not RegQueryStringValue(HKA, Registration, 'Receipts', Existing) or not VerifyReceipts(Root, Existing, '') then begin Result := CM('ErrModifiedInstall'); exit; end;
   end else if NonEmpty(Root) then begin Result := CM('ErrForeignDirectory'); exit; end;
   if Running(Root) then begin Result := ExpandConstant('{cm:ErrCloseApp,{#Title}}'); exit; end;
   if not OwnedShortcuts(Root, Existing, '') then begin Result := CM('ErrShortcutConflict'); exit; end;
+#ifdef MachineHost
+  Result := PrepareMicrophoneUpgrade(Root, Existing);
+  if Result <> '' then exit;
+#endif
 #if Role == "Viewer"
   if not OwnedViewerRunAlias(Root, Existing) or
      (not RegKeyExists(HKCU, '{#ViewerRunKey}') and
@@ -547,7 +671,7 @@ begin
       if Running(Root) or not OwnedShortcuts(Root, ReceiptIndex, '{#Release}') or
          not PruneReleases(Root, ReceiptIndex, '{#Release}', False) then
         RaiseException(CM('ErrPruneOldVersion'));
-      if not RegWriteStringValue(HKCU, Registration, 'Receipts', Current) then
+      if not RegWriteStringValue(HKA, Registration, 'Receipts', Current) then
         RaiseException(CM('ErrUpdateInstallRecord'));
       PruneReleases(Root, ReceiptIndex, '{#Release}', True);
       ReceiptIndex := Current;
@@ -560,9 +684,9 @@ var Root, Registered, Index: String;
 begin
   Result := False; Root := Canonical(ExpandConstant('{app}')); TreeEntries := 0;
   try
-    if not CheckTree(Root) or not RegQueryStringValue(HKCU, Registration, 'Root', Registered) or
+    if not CheckTree(Root) or not RegQueryStringValue(HKA, Registration, 'Root', Registered) or
        (CompareText(Canonical(Registered), Root) <> 0) or
-       not RegQueryStringValue(HKCU, Registration, 'Receipts', Index) or
+       not RegQueryStringValue(HKA, Registration, 'Receipts', Index) or
        not VerifyReceipts(Root, Index, '') or not OwnedShortcuts(Root, Index, '') then begin
       SuppressibleMsgBox(CM('ErrUninstallModified'), mbError, MB_OK, IDOK); exit;
     end;
@@ -577,14 +701,22 @@ begin
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);
-var Root, Index, Shortcut: String; I: Integer;
+var Root, Index, Shortcut, DriverError: String; I: Integer;
 begin
   if Step = usUninstall then begin
     Root := Canonical(ExpandConstant('{app}'));
-    if not RegQueryStringValue(HKCU, Registration, 'Receipts', Index) or
+    if not RegQueryStringValue(HKA, Registration, 'Receipts', Index) or
        not VerifyReceipts(Root, Index, '') or
-       not OwnedShortcuts(Root, Index, '') or Running(Root) or
-       not PruneReleases(Root, Index, '', False) then
+       not OwnedShortcuts(Root, Index, '') or Running(Root) then
+      RaiseException(CM('ErrUninstallCleanup'));
+#ifdef MachineHost
+    if (CompareText(Root, Canonical(ExpandConstant('{commonpf64}\RelaxDesk\Host'))) <> 0) or
+       not VerifyReceipts(Root, Index, '{#Release}') then
+      RaiseException(CM('ErrUninstallScope'));
+    DriverError := RemoveInstalledMicrophone(AddBackslash(Root) + '{#Release}');
+    if DriverError <> '' then RaiseException(DriverError);
+#endif
+    if not PruneReleases(Root, Index, '', False) then
       RaiseException(CM('ErrUninstallCleanup'));
     // An overwritten Inno log may omit payload files reused on same-version
     // reinstall. The verified receipt owns both current and older files.
@@ -605,9 +737,9 @@ begin
       RegDeleteKeyIfEmpty(HKCU, '{#ViewerRunKey}');
     end;
 #endif
-    RegDeleteValue(HKCU, Registration, 'Shortcuts');
-    RegDeleteValue(HKCU, Registration, 'Receipts');
-    RegDeleteValue(HKCU, Registration, 'Root');
-    RegDeleteKeyIfEmpty(HKCU, Registration);
+    RegDeleteValue(HKA, Registration, 'Shortcuts');
+    RegDeleteValue(HKA, Registration, 'Receipts');
+    RegDeleteValue(HKA, Registration, 'Root');
+    RegDeleteKeyIfEmpty(HKA, Registration);
   end;
 end;

@@ -246,7 +246,7 @@ public sealed partial class ViewerWindow : Window
         bool negotiated444 = false;
         string? displayedChromaWarning = null;
         chromaNotice.Visibility = Visibility.Collapsed;
-        using var connection = new SessionClient { ClientPlatform = "Windows", DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var connection = new SessionClient { ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
@@ -420,6 +420,10 @@ public sealed partial class ViewerWindow : Window
             var clipboardOffers = clipboardTraffic is null ? null :
                 StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token);
             StartAudio(connection,audioTraffic,permissionGate,cancellation.Token);
+            sessionSupportsMicrophone = connection.SupportsMicrophone;
+            microphoneStatus = sessionSupportsMicrophone ? "Microphone.Off" : StatusResource(connection.MicrophoneUnavailable);
+            microphoneConnection = connection;
+            RefreshMicrophoneMenu();
             long initialCoalescedMoves = outgoing.CoalescedMoves;
             long initialDroppedPointerMoves = Interlocked.Read(ref droppedPointerMoves);
             SessionPaths Paths(string videoTransport) => SessionPaths.FromTransport(relay is not null, videoTransport,
@@ -497,6 +501,18 @@ public sealed partial class ViewerWindow : Window
                 {
                     var packet = await SessionControl.Read(controlTraffic, cancellation.Token);
                     if(ConnectionRecovery.IsExplicitEnd(packet))throw new RemoteSessionEndedException(packet.EndReason);
+                    if (packet.Kind is MicrophoneControl.Offer or MicrophoneControl.Status)
+                    {
+                        long request = Interlocked.Read(ref microphoneReplySequence);
+                        if (!MicrophoneControl.IsReply(packet, request, connection.SupportsMicrophone,
+                            connection.MicrophoneUnavailable is not null))
+                            continue;
+                        _ = Dispatcher.BeginInvoke(() =>
+                        {
+                            if (ReferenceEquals(microphoneConnection, connection)) HandleMicrophoneReply(packet);
+                        });
+                        continue;
+                    }
                     if (packet.Kind == "pong-v2")
                     {
                         Interlocked.Increment(ref heartbeatReplies);
@@ -508,7 +524,12 @@ public sealed partial class ViewerWindow : Window
                             var counters=metrics.ReadCounters();
                             var quality=new ConnectionQualitySample(counters.ElapsedSeconds,rtt,Volatile.Read(ref receivedFrames),counters.ApplicationBytes,
                                 decoded.Dropped+Interlocked.Read(ref skipped),connection.VideoTransportRevision,connection.HostVideoQueue,connection.ReadVideoNetworkStatistics()?.HostSend);
-                            _ = Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)ObserveAutomaticVideoQuality(quality);});
+                            _ = Dispatcher.BeginInvoke(() =>
+                            {
+                                if (!ReferenceEquals(session, cancellation) || cancellation.IsCancellationRequested) return;
+                                ObserveAutomaticVideoQuality(quality);
+                                ObserveMicrophoneQuality(rtt);
+                            });
                         }
                         continue;
                     }
@@ -769,6 +790,7 @@ public sealed partial class ViewerWindow : Window
             sessionPermissions?.Revoke(); sessionPermissions = null;
             await EndRichClipboard();
             await EndAudio();
+            await EndMicrophone();
             await EndFileSession();
             lastChannelTraffic = new(controlTraffic?.Snapshot() ?? new(0, 0), Interlocked.Read(ref videoReceivedBytes),
                 fileTraffic?.Snapshot() ?? new(0, 0), clipboardTraffic?.Snapshot() ?? new(0, 0), audioTraffic?.Snapshot() ?? new(0, 0));

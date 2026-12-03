@@ -37,6 +37,7 @@ public sealed partial class MainActivity : Activity
     int insetTop, insetBottom, insetLeft, insetRight;
     int currentColumns = 1;
     bool openingSession;
+    const int ScanConnectionQrRequest = 21;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -66,8 +67,8 @@ public sealed partial class MainActivity : Activity
             ApplyResponsiveLayout();
         }));
 
-        btnAddPc.Click += (_, _) => ShowHostDialog(null);
-        btnMoreMenu.Click += (_, _) => ShowMoreMenu();
+        btnAddPc.Click += (_, _) => ShowAddComputer();
+        btnMoreMenu.Click += (_, _) => StartActivity(typeof(SettingsActivity));
 
         ApplyLocalization();
         ApplyTheme();
@@ -98,7 +99,8 @@ public sealed partial class MainActivity : Activity
     void ApplyLocalization()
     {
         btnAddPc.Text = AndroidStrings.Get("add_pc");
-        btnMoreMenu.ContentDescription = AndroidStrings.Get("more_options");
+        btnMoreMenu.Text = "⚙";
+        btnMoreMenu.ContentDescription = AndroidStrings.Get("settings_title");
         txtSectionTitle.Text = AndroidStrings.Get("saved_pcs");
     }
 
@@ -151,23 +153,49 @@ public sealed partial class MainActivity : Activity
         currentColumns = widthDp >= 900f ? 3 : widthDp >= 600f ? 2 : 1;
     }
 
-    void ShowMoreMenu()
+    void ShowAddComputer()
     {
-        string[] items =
-        [
-            AndroidStrings.Get("select_language"),
-            AndroidStrings.Get("select_theme"),
-            AndroidStrings.Get("diag_title"),
-            AndroidStrings.Get("Directory.ViewerEntry")
-        ];
+        string[] methods = [AndroidStrings.Get("Directory.UseDirect"), AndroidStrings.Get("Directory.ViewerEntry"),
+            AndroidStrings.Get("qr_scan")];
         AndroidTheme.CreateDialogBuilder(this)
-            .SetItems(items, (_, e) =>
+            .SetTitle(AndroidStrings.Get("dialog_add_pc"))!
+            .SetItems(methods, (_, e) =>
             {
-                if (e.Which == 0) ShowLanguageDialog();
-                else if (e.Which == 1) ShowThemeDialog();
-                else if (e.Which == 2) ShowDiagnosticsMenu();
-                else if (e.Which == 3) ShowDirectoryDialog();
+                if (e.Which == 0) ShowHostDialog(null);
+                else if (e.Which == 1) ShowDirectoryDialog();
+                else StartActivityForResult(typeof(ConnectionQrScannerActivity), ScanConnectionQrRequest);
             })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode != ScanConnectionQrRequest || resultCode != Result.Ok ||
+            ConnectionQr.Parse(data?.GetStringExtra(ConnectionQrScannerActivity.ResultText)) is not { } connection)
+            return;
+
+        // The result is delivered before the home activity resumes.
+        var labels = connection.Addresses.Select(address => new System.Net.IPEndPoint(
+            System.Net.IPAddress.Parse(address), connection.Port).ToString()).ToList();
+        int relayIndex = labels.Count;
+        if (connection.Relay is { } relay)
+            labels.Add(AndroidStrings.Format("Directory.RelaySelected", relay.DeviceId));
+        int manualIndex = labels.Count;
+        labels.Add(AndroidStrings.Get("qr_manual"));
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("qr_choose_route"))!
+            .SetItems(labels.ToArray(), (_, e) =>
+            {
+                if (e.Which == manualIndex)
+                    ShowHostDialog(null, scannedPort: connection.Port, connectAfterSave: true);
+                else if (e.Which == relayIndex && connection.Relay is { } route)
+                    ShowDirectoryDialog(scanned: route);
+                else
+                    ShowHostDialog(null, connection.Addresses[e.Which], connection.Port, connectAfterSave: true);
+            })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .Show();
     }
 
@@ -250,14 +278,20 @@ public sealed partial class MainActivity : Activity
         nameView.SetTextColor(p.PrimaryText);
 
         var detailView = card.FindViewById<TextView>(Resource.Id.card_pc_detail)!;
-        detailView.Text = $"{entry.Host}:{entry.Port}  •  {entry.Username}";
+        detailView.Text = entry.Relay is { } relay
+            ? AndroidStrings.Format("Directory.RelaySelected", relay.DeviceId)
+            : $"{entry.Host}:{entry.Port}  •  {entry.Username}";
         detailView.SetTextColor(p.SecondaryText);
 
         var editBtn = card.FindViewById<Button>(Resource.Id.card_btn_edit)!;
         editBtn.Text = AndroidStrings.Get("edit");
         editBtn.SetTextColor(p.ButtonNeutralText);
         editBtn.Background = AndroidTheme.MakeRounded(p.ButtonNeutralBg, Dp(18));
-        editBtn.Click += (_, _) => ShowHostDialog(entry);
+        editBtn.Click += (_, _) =>
+        {
+            if (entry.Relay is not null) ShowDirectoryDialog(entry);
+            else ShowHostDialog(entry);
+        };
 
         card.Click += (_, _) => LaunchSession(entry);
         return card;
@@ -268,76 +302,45 @@ public sealed partial class MainActivity : Activity
         if (openingSession) return;
         var intent = new Intent(this, typeof(RemoteSessionActivity));
         intent.PutExtra(RemoteSessionActivity.ExtraName, entry.Name);
-        intent.PutExtra(RemoteSessionActivity.ExtraHost, entry.Host);
-        intent.PutExtra(RemoteSessionActivity.ExtraPort, entry.Port);
         intent.PutExtra(RemoteSessionActivity.ExtraUser, entry.Username);
+        if (entry.Relay is { } relay)
+        {
+            intent.PutExtra(RemoteSessionActivity.ExtraRelayOrigin, relay.Directory.Origin.AbsoluteUri);
+            intent.PutExtra(RemoteSessionActivity.ExtraRelayNamespace, relay.Directory.ServerId.ToString("D"));
+            intent.PutExtra(RemoteSessionActivity.ExtraRelayDevice, relay.DeviceId);
+            intent.PutExtra(RemoteSessionActivity.ExtraRelayFingerprint, relay.HostFingerprint);
+            if (relay.Directory.CertificateSha256 is { } pin)
+                intent.PutExtra(RemoteSessionActivity.ExtraRelayDirectoryFingerprint, pin);
+            if (entry.StunHost is { Length: > 0 } stun)
+                intent.PutExtra(RemoteSessionActivity.ExtraStunHost, stun);
+        }
+        else
+        {
+            intent.PutExtra(RemoteSessionActivity.ExtraHost, entry.Host);
+            intent.PutExtra(RemoteSessionActivity.ExtraPort, entry.Port);
+        }
         openingSession = true;
         StartActivity(intent);
     }
 
-    void ShowLanguageDialog()
-    {
-        string[] labels = AndroidStrings.SupportedLanguages.Select(l => l.DisplayName).ToArray();
-        int checkedIndex = Array.FindIndex(AndroidStrings.SupportedLanguages, l => l.Code == AndroidStrings.CurrentLanguage);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("select_language"))!
-            .SetSingleChoiceItems(labels, checkedIndex, (sender, e) =>
-            {
-                AndroidStrings.SetLanguage(this, AndroidStrings.SupportedLanguages[e.Which].Code);
-                ApplyLocalization();
-                RefreshPcList();
-                (sender as Dialog)?.Dismiss();
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
-    }
-
-    void ShowThemeDialog()
-    {
-        string[] labels =
-        [
-            AndroidStrings.Get("theme_system"),
-            AndroidStrings.Get("theme_light"),
-            AndroidStrings.Get("theme_dark")
-        ];
-        int checkedIndex = AndroidTheme.CurrentMode switch
-        {
-            AppThemeMode.Light => 1,
-            AppThemeMode.Dark => 2,
-            _ => 0
-        };
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("select_theme"))!
-            .SetSingleChoiceItems(labels, checkedIndex, (sender, e) =>
-            {
-                var mode = e.Which switch
-                {
-                    1 => AppThemeMode.Light,
-                    2 => AppThemeMode.Dark,
-                    _ => AppThemeMode.System
-                };
-                AndroidTheme.SetMode(this, mode);
-                ApplyTheme();
-                RefreshPcList();
-                (sender as Dialog)?.Dismiss();
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
-    }
-
-    void ShowHostDialog(SavedHostEntry? existing)
+    void ShowHostDialog(SavedHostEntry? existing, string? scannedAddress = null, int? scannedPort = null,
+        bool connectAfterSave = false)
     {
         var builder = AndroidTheme.CreateDialogBuilder(this);
         var dialogCtx = builder.Context!;
         var p = AndroidTheme.GetPalette(this);
+        var defaults = existing;
+        if (defaults is null && scannedAddress is not null)
+            defaults = ConnectionStore.Load(this).FirstOrDefault(saved => saved.Relay is null &&
+                saved.Port == scannedPort && string.Equals(saved.Host, scannedAddress, StringComparison.OrdinalIgnoreCase));
 
         var container = new LinearLayout(dialogCtx) { Orientation = Orientation.Vertical };
         container.SetPadding(Dp(20), Dp(12), Dp(20), Dp(4));
 
-        var nameEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_name"), existing?.Name ?? "");
-        var hostEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_host"), existing?.Host ?? "");
-        var portEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_port"), (existing?.Port ?? 48200).ToString(), InputTypes.ClassNumber);
-        var userEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_user"), existing?.Username ?? "");
+        var nameEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_name"), defaults?.Name ?? "");
+        var hostEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_host"), existing?.Host ?? scannedAddress ?? "");
+        var portEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_port"), (existing?.Port ?? scannedPort ?? 48200).ToString(), InputTypes.ClassNumber);
+        var userEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_user"), defaults?.Username ?? "");
         if (existing is { Fingerprint.Length: > 0 })
         {
             var resetTrust = new Button(dialogCtx) { Text = AndroidStrings.Get("reset_server_trust") };
@@ -367,7 +370,21 @@ public sealed partial class MainActivity : Activity
         builder
             .SetTitle(AndroidStrings.Get(existing is null ? "dialog_add_pc" : "dialog_edit_pc"))!
             .SetView(scroll)!
-            .SetPositiveButton(AndroidStrings.Get("save"), (_, _) =>
+            .SetPositiveButton(AndroidStrings.Get(connectAfterSave ? "qr_save_connect" : "save"), (_, _) => { })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { });
+
+        if (existing is not null)
+        {
+            builder.SetNeutralButton(AndroidStrings.Get("delete"), (_, _) =>
+            {
+                ConnectionStore.Delete(this, existing.Host, existing.Port);
+                PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username);
+                RefreshPcList();
+            });
+        }
+
+        var dialog = builder.Show()!;
+        dialog.GetButton((int)DialogButtonType.Positive)!.Click += (_, _) =>
             {
                 string ip = (hostEdit.Text ?? "").Trim();
                 if (string.IsNullOrWhiteSpace(ip) || !int.TryParse(portEdit.Text, out int port) || port is < 1 or > 65535)
@@ -383,24 +400,19 @@ public sealed partial class MainActivity : Activity
                 }
                 string displayName = (nameEdit.Text ?? "").Trim();
                 if (displayName.Length == 0) displayName = ip;
-                string pin = existing is { } saved && saved.Port == port &&
-                    string.Equals(saved.Host, ip, StringComparison.OrdinalIgnoreCase) ? saved.Fingerprint : "";
-                ConnectionStore.SaveOrUpdate(this, new SavedHostEntry(displayName, ip, port, pin, user, DateTime.UtcNow.Ticks));
+                string pin = ConnectionStore.Load(this).FirstOrDefault(saved => saved.Relay is null &&
+                    saved.Port == port && string.Equals(saved.Host, ip, StringComparison.OrdinalIgnoreCase))?.Fingerprint ?? "";
+                var entry = new SavedHostEntry(displayName, ip, port, pin, user, DateTime.UtcNow.Ticks);
+                try { ConnectionStore.SaveOrUpdate(this, entry); }
+                catch (IOException)
+                {
+                    Toast.MakeText(this, AndroidStrings.Get("qr_save_failed"), ToastLength.Long)?.Show();
+                    return;
+                }
                 RefreshPcList();
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { });
-
-        if (existing is not null)
-        {
-            builder.SetNeutralButton(AndroidStrings.Get("delete"), (_, _) =>
-            {
-                ConnectionStore.Delete(this, existing.Host, existing.Port);
-                PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username);
-                RefreshPcList();
-            });
-        }
-
-        builder.Show();
+                dialog.Dismiss();
+                if (connectAfterSave) LaunchSession(entry);
+            };
     }
 
     EditText AddDialogField(Context dialogCtx, LinearLayout parent, ThemePalette p, string hint, string value, InputTypes type = InputTypes.ClassText)
@@ -421,41 +433,9 @@ public sealed partial class MainActivity : Activity
         return edit;
     }
 
-    void ShowDiagnosticsMenu()
-    {
-        string[] items = [AndroidStrings.Get(DiagnosticLogPreference.Enabled ? "diag_disable_logging" : "diag_enable_logging"),
-            AndroidStrings.Get("diag_keystore"), AndroidStrings.Get("diag_probe")];
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("diag_title"))!
-            .SetItems(items, async (_, e) =>
-            {
-                if (e.Which == 0)
-                {
-                    DiagnosticLogPreference.SetEnabled(this, !DiagnosticLogPreference.Enabled);
-                }
-                else if (e.Which == 1)
-                {
-                    try
-                    {
-                        await Task.Run(DeviceKeyProbe.Run);
-                        Toast.MakeText(this, AndroidStrings.Get("diag_keystore_ok"), ToastLength.Long)?.Show();
-                    }
-                    catch (Exception ex)
-                    {
-                        Toast.MakeText(this, AndroidStrings.Format("diag_keystore_fail", ex.GetType().Name), ToastLength.Long)?.Show();
-                    }
-                }
-                else if (e.Which == 2)
-                {
-                    StartActivity(typeof(RemoteProbeActivity));
-                }
-            })!
-            .Show();
-    }
-
     int Dp(int dp) => (int)Math.Round(dp * Resources!.DisplayMetrics!.Density);
 
-    sealed class InsetsListener(Action<int, int, int, int> onInsets) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
+    internal sealed class InsetsListener(Action<int, int, int, int> onInsets) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
     {
         public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
         {

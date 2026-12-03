@@ -443,12 +443,13 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             relayTarget = new(settings with { CertificateSha256 = directoryPin }, id!, pin!);
             string? stun = Intent.GetStringExtra(ExtraStunHost);
             if (stun is { Length: > 0 and <= 253 } && System.Uri.CheckHostName(stun) != UriHostNameType.Unknown) relayStunHost = stun;
-            pcName = AndroidStrings.Format("Directory.RelaySelected", id!);
+            pcName = Intent.GetStringExtra(ExtraName) ?? AndroidStrings.Format("Directory.RelaySelected", id!);
             hostInput.Text = id;
             portInput.Text = "48200";
-            hostInput.Enabled = portInput.Enabled = rememberPassCheck.Enabled = false;
-            statusText.Text = pcName;
-            return false;
+            userInput.Text = Intent.GetStringExtra(ExtraUser) ?? "";
+            hostInput.Enabled = portInput.Enabled = false;
+            statusText.Text = AndroidStrings.Format("Directory.RelaySelected", id!);
+            return true;
         }
         string? intentHost = Intent?.GetStringExtra(ExtraHost);
         if (!string.IsNullOrWhiteSpace(intentHost))
@@ -460,10 +461,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             return true;
         }
 
-        var saved = ConnectionStore.Load(this);
-        if (saved.Count > 0)
+        var latest = ConnectionStore.Load(this).FirstOrDefault(entry => entry.Relay is null);
+        if (latest is not null)
         {
-            var latest = saved[0];
             pcName = latest.Name;
             hostInput.Text = latest.Host;
             portInput.Text = latest.Port.ToString();
@@ -538,7 +538,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         }
         string username = userInput.Text ?? "";
         string password = useSavedPassword
-            ? PasswordStore.Load(this, ip, port, username) ?? ""
+            ? PasswordStore.Load(this, ip, port, username, relayTarget) ?? ""
             : passInput.Text ?? "";
         if (useSavedPassword && password.Length == 0)
         {
@@ -563,11 +563,6 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         }
 
         passInput.Text = "";
-        if (relayTarget is not null)
-        {
-            BeginSessionConnect(ip, port, username, password);
-            return;
-        }
         if (useSavedPassword)
         {
             rememberPassCheck.Checked = true;
@@ -577,7 +572,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
         if (shouldRemember)
         {
-            if (!PasswordStore.TrySaveEncrypted(this, ip, port, username, password))
+            if (!PasswordStore.TrySaveEncrypted(this, ip, port, username, password, relayTarget))
             {
                 // Keystore encryption unavailable: ask user whether to save in plaintext or not save.
                 AndroidTheme.CreateDialogBuilder(this)
@@ -586,12 +581,12 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                     .SetCancelable(false)!
                     .SetPositiveButton(AndroidStrings.Get("save_plain"), (_, _) =>
                     {
-                        PasswordStore.SavePlaintext(this, ip, port, username, password);
+                        PasswordStore.SavePlaintext(this, ip, port, username, password, relayTarget);
                         BeginSessionConnect(ip, port, username, password);
                     })!
                     .SetNegativeButton(AndroidStrings.Get("dont_save"), (_, _) =>
                     {
-                        PasswordStore.Clear(this, ip, port, username);
+                        PasswordStore.Clear(this, ip, port, username, relayTarget);
                         BeginSessionConnect(ip, port, username, password);
                     })!
                     .Show();
@@ -600,7 +595,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         }
         else
         {
-            PasswordStore.Clear(this, ip, port, username);
+            PasswordStore.Clear(this, ip, port, username, relayTarget);
         }
 
         BeginSessionConnect(ip, port, username, password);
@@ -608,12 +603,12 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
     void LoadSavedPasswordIfAny()
     {
-        if (relayTarget is not null || invalidRelay) return;
+        if (invalidRelay) return;
         string ip = (hostInput.Text ?? "").Trim();
         string user = (userInput.Text ?? "").Trim();
         if (string.IsNullOrEmpty(ip) || string.IsNullOrEmpty(user) || !int.TryParse(portInput.Text, out int port))
             return;
-        string? saved = PasswordStore.Load(this, ip, port, user);
+        string? saved = PasswordStore.Load(this, ip, port, user, relayTarget);
         if (!string.IsNullOrEmpty(saved))
         {
             passInput.Text = saved;
@@ -634,10 +629,19 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         // An Intent/list row may predate a completed certificate confirmation.
         // Resolve trust for the actual endpoint on every attempt.
         var route = relayTarget;
-        string pinToUse = route is not null ? "" : ConnectionStore.Load(this).FirstOrDefault(e =>
-            string.Equals(e.Host, ip, StringComparison.OrdinalIgnoreCase) && e.Port == port)?.Fingerprint ?? "";
+        var savedRelay = route is null ? null : ConnectionStore.FindRelay(this, route);
+        string pinToUse = route is not null
+            ? route.MatchesFingerprint(savedRelay?.Fingerprint ?? "") ? route.HostFingerprint : ""
+            : ConnectionStore.Load(this).FirstOrDefault(e => e.Relay is null &&
+                string.Equals(e.Host, ip, StringComparison.OrdinalIgnoreCase) && e.Port == port)?.Fingerprint ?? "";
         if (route is null)
             ConnectionStore.SaveOrUpdate(this, new SavedHostEntry(displayName, ip, port, pinToUse, username, DateTime.UtcNow.Ticks));
+        else if (savedRelay is not null)
+        {
+            if (savedRelay.Username.Length > 0 && savedRelay.Username != username)
+                PasswordStore.Clear(this, ip, port, savedRelay.Username, route);
+            ConnectionStore.SaveOrUpdate(this, savedRelay with { Username = username, LastUsedUtcTicks = DateTime.UtcNow.Ticks });
+        }
 
         var cts = new CancellationTokenSource();
         sessionCts = cts;
@@ -758,6 +762,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                                 if (!recovering && route is null)
                                     ConnectionStore.SaveOrUpdate(this,
                                         new SavedHostEntry(displayName, ip, port, pin, username, DateTime.UtcNow.Ticks));
+                                else if (!recovering && route is not null && pin != pinToUse && route.MatchesFingerprint(pin) &&
+                                    ConnectionStore.FindRelay(this, route) is { } saved)
+                                    ConnectionStore.SaveOrUpdate(this, saved with { Fingerprint = pin });
                             }, attempt.Token,
                             recovering ? null : ConfirmSessionTakeoverAsync,
                             recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering, relayTarget: route,
@@ -861,7 +868,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 ShowConnectionProgress(false);
                 if (credentialsRejected)
                 {
-                    if (route is null) PasswordStore.Clear(this, ip, port, username);
+                    PasswordStore.Clear(this, ip, port, username, route);
+                    passInput.Text = "";
                     if (foreground) passInput.RequestFocus();
                 }
                 else if (foreground)
@@ -873,26 +881,20 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         });
     }
 
-    Task<bool> ConfirmSessionTakeoverAsync(CancellationToken ct) => ConfirmConnectionAsync(
+    Task<bool> ConfirmSessionTakeoverAsync(CancellationToken ct) => ConnectionConfirmation.Show(this,
         AndroidStrings.Get("takeover_title"),
         AndroidStrings.Get("takeover_msg"),
         AndroidStrings.Get("takeover_accept"), ct);
 
-    Task<bool> ConfirmRdpTakeoverAsync(CancellationToken ct) => ConfirmConnectionAsync(
+    Task<bool> ConfirmRdpTakeoverAsync(CancellationToken ct) => ConnectionConfirmation.Show(this,
         AndroidStrings.Get("takeover_title"),
         AndroidStrings.Get("rdp_takeover_msg"),
         AndroidStrings.Get("takeover_accept"), ct);
 
-    async Task<bool> ConfirmServerCertificateAsync(string fingerprint, CancellationToken ct)
-    {
-        var answer = await ReadAdmissionInputAsync("Admission.VerifyPin", false, ct);
-        return answer?.Code.Replace(" ", "").Replace(":", "").Equals(fingerprint, StringComparison.OrdinalIgnoreCase) == true;
-    }
+    Task<bool> ConfirmServerCertificateAsync(string fingerprint, CancellationToken ct) =>
+        ConnectionConfirmation.VerifyHost(this, fingerprint, ct);
 
-    Task<TotpAnswer?> RequestTotpAsync(CancellationToken ct) =>
-        ReadAdmissionInputAsync("Admission.EnterTotp", true, ct);
-
-    async Task<TotpAnswer?> ReadAdmissionInputAsync(string label, bool totp, CancellationToken ct)
+    async Task<TotpAnswer?> RequestTotpAsync(CancellationToken ct)
     {
         var completion = new TaskCompletionSource<TotpAnswer?>(TaskCreationOptions.RunContinuationsAsynchronously);
         AlertDialog? dialog = null;
@@ -908,54 +910,34 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 completion.TrySetResult(null);
                 return;
             }
-            var panel = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            var input = new EditText(this);
+            var builder = AndroidTheme.CreateDialogBuilder(this);
+            var context = builder.Context!;
+            var palette = AndroidTheme.GetPalette(this);
+            var panel = new LinearLayout(context) { Orientation = Orientation.Vertical };
+            panel.SetPadding(Dp(20), 0, Dp(20), Dp(8));
+            var input = new EditText(context);
             input.SetSingleLine(true);
-            if (totp) input.InputType = global::Android.Text.InputTypes.ClassNumber;
+            input.InputType = global::Android.Text.InputTypes.ClassNumber;
+            input.SetTextColor(palette.PrimaryText);
+            input.BackgroundTintList = ColorStateList.ValueOf(palette.HintText);
             panel.AddView(input);
-            var remember = new CheckBox(this) { Text = RelaxDesk.Core.Localization.Strings.Get("Admission.RememberDevice") };
-            if (totp) panel.AddView(remember);
-            dialog = AndroidTheme.CreateDialogBuilder(this)
+            var remember = new CheckBox(context) { Text = RelaxDesk.Core.Localization.Strings.Get("Admission.RememberDevice") };
+            remember.SetTextColor(palette.PrimaryText);
+            panel.AddView(remember);
+            dialog = builder
                 .SetTitle(RelaxDesk.Core.Localization.Strings.Get("Admission.Authentication"))!
-                .SetMessage(RelaxDesk.Core.Localization.Strings.Get(label))!
+                .SetMessage(RelaxDesk.Core.Localization.Strings.Get("Admission.EnterTotp"))!
                 .SetView(panel)!
                 .SetCancelable(false)!
                 .SetPositiveButton(RelaxDesk.Core.Localization.Strings.Get("Admission.Continue"), (_, _) =>
                 {
                     string code = input.Text?.Trim() ?? "";
-                    completion.TrySetResult(!totp || TotpExchange.IsCode(code) ? new(code, remember.Checked) : null);
+                    completion.TrySetResult(TotpExchange.IsCode(code) ? new(code, remember.Checked) : null);
                 })!
                 .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => completion.TrySetResult(null))!
                 .Show();
         });
         return await completion.Task;
-    }
-
-    async Task<bool> ConfirmConnectionAsync(string title, string message, string accept, CancellationToken ct)
-    {
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        AlertDialog? dialog = null;
-        using var reg = ct.Register(() =>
-        {
-            tcs.TrySetCanceled(ct);
-            RunOnUiThread(() => dialog?.Dismiss());
-        });
-        RunOnUiThread(() =>
-        {
-            if (ct.IsCancellationRequested || IsDestroyed || IsFinishing)
-            {
-                tcs.TrySetResult(false);
-                return;
-            }
-            dialog = AndroidTheme.CreateDialogBuilder(this)
-                .SetTitle(title)!
-                .SetMessage(message)!
-                .SetCancelable(false)!
-                .SetPositiveButton(accept, (_, _) => tcs.TrySetResult(true))!
-                .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => tcs.TrySetResult(false))!
-                .Show();
-        });
-        return await tcs.Task;
     }
 
     void ReturnToList()

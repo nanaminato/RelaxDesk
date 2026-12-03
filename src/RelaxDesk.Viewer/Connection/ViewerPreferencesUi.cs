@@ -49,6 +49,9 @@ public sealed partial class ViewerWindow
             pictureMode.SelectedIndex = preferences.H264444 ? 2 : preferences.RgbLossless ? 1 : 0;
             ApplyVideoPreferenceValues();
             viewport = new(preferences.Zoom, 0, 0);
+            microphoneDeviceId = preferences.MicrophoneDeviceId;
+            microphoneGain = preferences.MicrophoneGain;
+            microphoneMuted = preferences.MicrophoneMuted;
         }
         finally { loadingPreferences = false; }
     }
@@ -89,7 +92,8 @@ public sealed partial class ViewerWindow
             Bitrate = videoBitrate.SelectedValue is int bitrate ? bitrate : preferences.Bitrate,
             RgbLossless = pictureMode.SelectedIndex == 1,
             H264444 = pictureMode.SelectedIndex == 2,
-            AutomaticVideoQuality = autoConnectionQuality.IsChecked == true
+            AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,
+            MicrophoneDeviceId = microphoneDeviceId, MicrophoneGain = microphoneGain, MicrophoneMuted = microphoneMuted
         };
         if (previousAutomatic != preferences.AutomaticVideoQuality) AutomaticVideoModeChanged();
         if (appliedDevicePreferences is { } applied && applied != preferences)

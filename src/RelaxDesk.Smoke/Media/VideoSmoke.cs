@@ -10,6 +10,9 @@ internal static class VideoSmoke
     public static async Task Run(string hostPath, string mode, int targetFrames = 60)
     {
         bool desktopIdle = mode == "--video-desktop-idle";
+        bool microphoneNegotiation = mode == "--video-microphone-negotiation";
+        bool microphoneLoad = mode == "--video-microphone-load";
+        bool microphoneFixture = microphoneLoad || mode == "--video-microphone-fixture";
         if (mode == "--video-desktop") targetFrames = 1;
         if (targetFrames is < 1 or > 1800) throw new ArgumentOutOfRangeException(nameof(targetFrames));
         string backend = mode == "--video-producer-failure" ? "test-producer-failure" : mode == "--video-runtime-fallback" ? "test-runtime-fallback" : mode == "--video-idle-control" ? "test-idle" : mode == "--video-software" ? "test-software" : mode is "--video-hardware" or "--video-recovery" ? "test-hardware" : "dxgi";
@@ -17,12 +20,13 @@ internal static class VideoSmoke
         if (mode == "--video-control-timeout") backend = "test-idle";
         // The low-entropy H.264 fixture can fit in socket buffers for the
         // entire deadline. Deflate forces actual backpressure on the sender.
-        if (mode == "--video-stalled") backend = "test-deflate";
+        if (mode == "--video-stalled" || microphoneNegotiation) backend = "test-deflate";
+        if (microphoneFixture) backend = "test-microphone";
         var reservation = new TcpListener(IPAddress.Loopback, 0); reservation.Start(); int port = ((IPEndPoint)reservation.LocalEndpoint).Port; reservation.Stop();
         var start = ChildProcess.Create(hostPath, "127.0.0.1", port.ToString(), backend);
         using var process = Process.Start(start) ?? throw new IOException("Host launch failed");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(mode == "--video-idle-control" || desktopIdle ? 40 : Math.Max(30, targetFrames / 15 + 10)));
-        using var client = new SessionClient { RequestPointerCompression = desktopIdle };
+        using var client = new SessionClient { RequestPointerCompression = desktopIdle, OfferMicrophone = microphoneNegotiation || microphoneFixture };
         try
         {
             ChildProcess.Report(process, "host");
@@ -36,6 +40,256 @@ internal static class VideoSmoke
             if (!consent.Contains("APPROVE")) throw new InvalidDataException("Host did not request consent");
             await process.StandardInput.WriteLineAsync("APPROVE"); await process.StandardInput.FlushAsync();
             await connecting;
+            if (microphoneFixture)
+            {
+                if (!client.SupportsMicrophone || client.MicrophoneUnavailable is not null)
+                    throw new IOException("Synthetic Host did not negotiate its microphone attachment");
+                var systemAudio = client.AudioData ?? throw new IOException("Synthetic Host did not open its system audio attachment");
+                long systemAudioSequence = 0;
+                async Task CheckSystemAudio(CancellationToken cancellation)
+                {
+                    var sample = await AudioProtocol.Read(systemAudio, cancellation);
+                    if (sample.Sequence <= systemAudioSequence)
+                        throw new IOException("System audio stopped advancing during microphone lifecycle changes");
+                    systemAudioSequence = sample.Sequence;
+                }
+                await CheckSystemAudio(timeout.Token);
+                await Wire.Write(client.Control, new Packet("ping-v2", 1), timeout.Token);
+                Packet initialReply;
+                do
+                {
+                    initialReply = await SessionControl.Read(client.Control, timeout.Token);
+                    if (initialReply.Kind is MicrophoneControl.Offer or MicrophoneControl.Status)
+                        throw new IOException("Host enabled microphone activity before an explicit request");
+                }
+                while (initialReply.Kind != "pong-v2" || initialReply.Sequence != 1);
+                short[] pcm = Enumerable.Range(0, MicrophoneProtocol.SamplesPerFrame)
+                    .Select(i => (short)(12000 * Math.Sin(2 * Math.PI * 600 * i / MicrophoneProtocol.SampleRate))).ToArray();
+                long sentMicrophoneBytes = 0;
+                async Task SendMicrophoneFrames(Stream stream, MicrophoneOpusEncoder encoder, CancellationToken ct)
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        byte[] opus = encoder.Encode(pcm);
+                        await MicrophoneProtocol.Write(stream, new(i + 1, i * 200_000, opus), ct);
+                        sentMicrophoneBytes += MicrophoneProtocol.HeaderBytes + opus.Length;
+                    }
+                }
+                string? previousTicket = null;
+                int nextRequest = 1;
+                async Task<(int Request, string Ticket)> RequestMicrophone(bool retryBusy)
+                {
+                    int request;
+                    Packet grant;
+                    while (true)
+                    {
+                        request = nextRequest++;
+                        await Wire.Write(client.Control, new(MicrophoneControl.Start, request), timeout.Token);
+                        do { grant = await SessionControl.Read(client.Control, timeout.Token); }
+                        while (grant.Kind is not (MicrophoneControl.Offer or MicrophoneControl.Status));
+                        if (!retryBusy || !MicrophoneControl.IsStatus(grant, request) || grant.Text != "busy") break;
+                        await Task.Delay(25, timeout.Token);
+                    }
+                    if (!MicrophoneControl.IsOffer(grant, request) || grant.Text == previousTicket)
+                        throw new IOException("Host did not issue a fresh microphone grant");
+                    previousTicket = grant.Text;
+                    return (request, grant.Text!);
+                }
+                if (microphoneLoad)
+                {
+                    long heartbeat = 1;
+                    var window = TimeSpan.FromSeconds(5);
+                    async Task Measure(string? stage, CancellationToken ct)
+                    {
+                        process.Refresh();
+                        var cpuStart = process.TotalProcessorTime;
+                        long memoryStart = process.WorkingSet64;
+                        int videoFrames = 0;
+                        var controlRtt = new List<double>(180);
+                        var elapsed = Stopwatch.StartNew();
+                        while (elapsed.Elapsed < window)
+                        {
+                            _ = await client.Video.Read(ct);
+                            videoFrames++;
+                            await CheckSystemAudio(ct);
+                            long pingStarted = Stopwatch.GetTimestamp();
+                            await Wire.Write(client.Control, new Packet("ping-v2", ++heartbeat), ct);
+                            Packet response;
+                            do { response = await SessionControl.Read(client.Control, ct); }
+                            while (response.Kind != "pong-v2" || response.Sequence != heartbeat);
+                            controlRtt.Add(Stopwatch.GetElapsedTime(pingStarted).TotalMilliseconds);
+                        }
+                        process.Refresh();
+                        controlRtt.Sort();
+                        if (stage is not null)
+                            Console.WriteLine(FormattableString.Invariant(
+                                $"Microphone load stage={stage} seconds={elapsed.Elapsed.TotalSeconds:F2} host_cpu_ms={(process.TotalProcessorTime - cpuStart).TotalMilliseconds:F1} host_working_set_start_mib={memoryStart / 1048576d:F2} host_working_set_end_mib={process.WorkingSet64 / 1048576d:F2} video_frames={videoFrames} control_rtt_p50_ms={controlRtt[(controlRtt.Count - 1) / 2]:F3} control_rtt_p95_ms={controlRtt[(int)Math.Ceiling(controlRtt.Count * .95) - 1]:F3}"));
+                    }
+
+                    await Measure(null, timeout.Token);
+                    await Measure("disabled_before", timeout.Token);
+                    var (request, ticket) = await RequestMicrophone(retryBusy: false);
+                    await client.RunMicrophoneAttachment(ticket, async (stream, ct) =>
+                    {
+                        using var encoder = new MicrophoneOpusEncoder();
+                        using var sending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        var writer = SendContinuous();
+                        try { await Measure("enabled", ct); }
+                        finally { await sending.CancelAsync(); }
+                        long frames = await writer;
+                        if (frames < 200) throw new IOException("Too few microphone frames sent during the measurement");
+                        Console.WriteLine($"Microphone load frames={frames} framed_bytes={sentMicrophoneBytes}");
+                        await Wire.Write(client.Control, new Packet(MicrophoneControl.Stop, request), ct);
+                        if (await stream.ReadAsync(new byte[1], ct) != 0)
+                            throw new IOException("Host did not stop the microphone after load measurement");
+
+                        async Task<long> SendContinuous()
+                        {
+                            long sequence = 0;
+                            using var cadence = new PeriodicTimer(TimeSpan.FromMilliseconds(MicrophoneProtocol.FrameDurationMs));
+                            try
+                            {
+                                while (await cadence.WaitForNextTickAsync(sending.Token))
+                                {
+                                    byte[] opus = encoder.Encode(pcm);
+                                    await MicrophoneProtocol.Write(stream, new(sequence + 1, sequence * 200_000, opus), ct);
+                                    sequence++;
+                                    sentMicrophoneBytes += MicrophoneProtocol.HeaderBytes + opus.Length;
+                                }
+                            }
+                            catch (OperationCanceledException) when (sending.IsCancellationRequested) { }
+                            return sequence;
+                        }
+                    }, timeout.Token);
+                    await Measure("disabled_after", timeout.Token);
+                    client.Dispose();
+                    await process.WaitForExitAsync(timeout.Token);
+                    if (process.ExitCode != 0) throw new IOException("Host failed to exit after microphone load measurement");
+                    string loadLog = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+                    var traffic = System.Text.RegularExpressions.Regex.Matches(loadLog,
+                        @"(?m)^channel_traffic [^\r\n]* microphone_rx=([0-9]+)\b");
+                    if (!loadLog.Contains("test_microphone_signal_received", StringComparison.Ordinal) ||
+                        traffic.Count != 1 || !long.TryParse(traffic[0].Groups[1].Value, out long received) ||
+                        received < sentMicrophoneBytes * 95 / 100 || received > sentMicrophoneBytes)
+                        throw new IOException("Host did not receive and decode the expected sustained microphone load");
+                    Console.WriteLine($"PASS sustained microphone load host_framed_bytes={received}");
+                    return;
+                }
+                for (int cycle = 0; cycle < 2; cycle++)
+                {
+                    var (request, grant) = await RequestMicrophone(retryBusy: cycle != 0);
+                    using var encoder = new MicrophoneOpusEncoder();
+                    await client.RunMicrophoneAttachment(grant, async (stream, ct) =>
+                    {
+                        if (cycle == 0)
+                        {
+                            int competing = nextRequest++;
+                            await Wire.Write(client.Control, new(MicrophoneControl.Start, competing), ct);
+                            Packet busy;
+                            do { busy = await SessionControl.Read(client.Control, ct); }
+                            while (busy.Kind is not (MicrophoneControl.Offer or MicrophoneControl.Status));
+                            if (!MicrophoneControl.IsStatus(busy, competing) || busy.Text != "busy")
+                                throw new IOException("Host did not reject the concurrent microphone request");
+                            await Wire.Write(client.Control, new(MicrophoneControl.Stop, competing), ct);
+                        }
+                        await SendMicrophoneFrames(stream, encoder, ct);
+                        string? line;
+                        do { line = await process.StandardOutput.ReadLineAsync(ct); }
+                        while (line is not null && !line.Contains("test_microphone_signal_received", StringComparison.Ordinal));
+                        if (line is null) throw new IOException("Host stopped before receiving synthetic microphone audio");
+                        await CheckSystemAudio(ct);
+                        await Wire.Write(client.Control, new(MicrophoneControl.Stop, request), ct);
+                        if (await stream.ReadAsync(new byte[1], ct) != 0)
+                            throw new IOException("Host did not close the stopped microphone attachment");
+                    }, timeout.Token);
+                    Packet stopped;
+                    do { stopped = await SessionControl.Read(client.Control, timeout.Token); }
+                    while (stopped.Kind != MicrophoneControl.Status);
+                    if (!MicrophoneControl.IsStatus(stopped, request) || stopped.Text != "stopped")
+                        throw new IOException("Host did not acknowledge microphone stop");
+                    await CheckSystemAudio(timeout.Token);
+                }
+                var (idleRequest, idleTicket) = await RequestMicrophone(retryBusy: true);
+                Packet? idleStatus = null;
+                await client.RunMicrophoneAttachment(idleTicket, async (stream, ct) =>
+                {
+                    using var idleDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    idleDeadline.CancelAfter(TimeSpan.FromSeconds(18));
+                    var closed = stream.ReadAsync(new byte[1], idleDeadline.Token).AsTask();
+                    long heartbeat = 1;
+                    while (!closed.IsCompleted)
+                    {
+                        _ = await client.Video.Read(idleDeadline.Token);
+                        await CheckSystemAudio(idleDeadline.Token);
+                        await Wire.Write(client.Control, new Packet("ping-v2", ++heartbeat), idleDeadline.Token);
+                        Packet reply;
+                        do
+                        {
+                            reply = await SessionControl.Read(client.Control, idleDeadline.Token);
+                            if (reply.Kind == MicrophoneControl.Status) idleStatus = reply;
+                        }
+                        while (reply.Kind != "pong-v2" || reply.Sequence != heartbeat);
+                    }
+                    if (await closed != 0)
+                        throw new IOException("Host did not close the idle microphone attachment");
+                }, timeout.Token);
+                while (idleStatus?.Kind != MicrophoneControl.Status)
+                    idleStatus = await SessionControl.Read(client.Control, timeout.Token);
+                if (!MicrophoneControl.IsStatus(idleStatus, idleRequest) || idleStatus.Text != "timed-out")
+                    throw new IOException("Host did not report the idle microphone timeout");
+                await CheckSystemAudio(timeout.Token);
+                _ = await client.Video.Read(timeout.Token);
+                var (_, disconnectTicket) = await RequestMicrophone(retryBusy: true);
+                using (var encoder = new MicrophoneOpusEncoder())
+                {
+                    await client.RunMicrophoneAttachment(disconnectTicket, async (stream, ct) =>
+                    {
+                        await SendMicrophoneFrames(stream, encoder, ct);
+                        string? line;
+                        do { line = await process.StandardOutput.ReadLineAsync(ct); }
+                        while (line is not null && !line.Contains("test_microphone_signal_received", StringComparison.Ordinal));
+                        if (line is null) throw new IOException("Host stopped before the disconnect test");
+                        // Leave the microphone transport open and tear down only control.
+                        client.Control.Dispose();
+                        if (await stream.ReadAsync(new byte[1], ct) != 0)
+                            throw new IOException("Host did not close the microphone after control disconnected");
+                    }, timeout.Token);
+                }
+                client.Dispose();
+                await process.WaitForExitAsync(timeout.Token);
+                if (process.ExitCode != 0) throw new IOException("Host failed to exit after microphone fixture check");
+                string finalLog = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+                if (!finalLog.Split('\n').Any(line => line.Contains("channel_traffic ", StringComparison.Ordinal) &&
+                    line.Contains($" microphone_rx={sentMicrophoneBytes} ", StringComparison.Ordinal)))
+                    throw new IOException($"Host microphone byte count did not match sent frames ({sentMicrophoneBytes} bytes)");
+                Console.WriteLine("PASS Host microphone TLS default-off, start/stop, idle timeout, simultaneous system audio/video, and teardown on control disconnect");
+                return;
+            }
+            if (microphoneNegotiation)
+            {
+                if (client.SupportsMicrophone || client.MicrophoneUnavailable != "unavailable")
+                    throw new IOException("Host advertised an unverified microphone endpoint");
+                _ = await client.Video.Read(timeout.Token);
+                string[] commands = [MicrophoneControl.QueryStatus, MicrophoneControl.Start, MicrophoneControl.QueryStatus];
+                for (int index = 0; index < commands.Length; index++)
+                {
+                    long sequence = index + 1;
+                    await Wire.Write(client.Control, new(commands[index], sequence), timeout.Token);
+                    Packet packet;
+                    do { packet = await SessionControl.Read(client.Control, timeout.Token); }
+                    while (packet.Kind is not (MicrophoneControl.Offer or MicrophoneControl.Status));
+                    if (packet.Kind == MicrophoneControl.Offer)
+                        throw new IOException("Host issued a microphone ticket for an unavailable endpoint");
+                    if (!MicrophoneControl.IsStatus(packet, sequence) || packet.Text != "unavailable")
+                        throw new IOException("Host returned an unexpected microphone status");
+                }
+                _ = await client.Video.Read(timeout.Token);
+                client.Dispose();
+                await process.WaitForExitAsync(timeout.Token);
+                if (process.ExitCode != 0) throw new IOException("Host failed to exit after microphone negotiation check");
+                Console.WriteLine("PASS Host microphone status refresh and start denial issue no ticket and preserve video");
+                return;
+            }
             if (mode == "--video-control-timeout")
             {
                 _ = await MediaProtocol.Read(client.Media, timeout.Token);

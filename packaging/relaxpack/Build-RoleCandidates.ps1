@@ -65,6 +65,9 @@ $verified = foreach ($role in 'Host', 'Viewer') {
 
     $payload = Join-Path $output $name
     $metadata = Get-Content -LiteralPath (Join-Path $payload 'package.json') -Raw | ConvertFrom-Json
+    if ($metadata.microphone_driver_version -or (Test-Path -LiteralPath (Join-Path $payload 'VirtualMicrophoneDriver'))) {
+        throw 'Driver-bearing Host role packages require the current Inno machine installer. Supply the standard driver-free role package for comparison.'
+    }
     if ($metadata.role -cne $role.ToLowerInvariant() -or $metadata.rid -cne 'win-x64' -or $metadata.revision -ine $SourceRevision -or
         $metadata.self_contained -isnot [bool] -or $metadata.working_tree_dirty -ne $false -or
         !$metadata.version -or $metadata.file_version -notmatch '^\d+(?:\.\d+){3}$') {

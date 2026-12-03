@@ -57,14 +57,19 @@ internal static class SessionLoopbackTests
                 Exception? failure = null;
                 try
                 {
-                    var run = FirstFrameSession.Run("127.0.0.1", port, pin, User, Password,
+                    var run = FirstFrameSession.Run("127.0.0.1", port, "", User, Password,
                         () => new DeviceProofTests.DerProvider(ECDsa.Create(ECCurve.NamedCurves.nistP256)),
                         (frame, _) =>
                         {
                             Check(frame.Data.SequenceEqual(firstFrame.Data), "App presents the approved AVC sample");
                             presented++;
                             return Task.FromResult("fake Surface submission");
-                        }, cancel.Token);
+                        }, cancel.Token, (fingerprint, _) =>
+                        {
+                            Check(fingerprint == pin, "Probe displays the actual TLS certificate fingerprint");
+                            prompts++;
+                            return Task.FromResult(true);
+                        });
                     if (mode == "app-cancel")
                     {
                         await bound.Task.WaitAsync(ct);
@@ -74,6 +79,7 @@ internal static class SessionLoopbackTests
                 }
                 catch (Exception e) when (e is InvalidDataException or OperationCanceledException) { failure = e; }
                 await server;
+                Check(prompts == 1, "Probe requires one fingerprint confirmation before authentication");
                 Check(mode switch
                 {
                     "app-first" => failure is null && presented == 1,

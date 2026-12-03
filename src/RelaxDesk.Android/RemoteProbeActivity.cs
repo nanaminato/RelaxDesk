@@ -25,7 +25,7 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
     LinearLayout root = null!;
     LinearLayout formCard = null!;
     TextView status = null!;
-    EditText address = null!, port = null!, pin = null!, user = null!, password = null!;
+    EditText address = null!, port = null!, user = null!, password = null!;
     Button connect = null!, cancel = null!;
     View form = null!;
     Surface? surface;
@@ -58,7 +58,6 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
 
         address = Field(AndroidStrings.Get("hint_host"));
         port = Field(AndroidStrings.Get("hint_port"), InputTypes.ClassNumber);
-        pin = Field(AndroidStrings.Get("probe_hint_pin"));
         user = Field(AndroidStrings.Get("hint_user"));
         password = Field(AndroidStrings.Get("hint_password"), InputTypes.ClassText | InputTypes.TextVariationPassword);
 
@@ -145,7 +144,7 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
         status.SetTextColor(p.PrimaryText);
         formCard.Background = AndroidTheme.MakeRounded(p.CardBackground, Dp(12), p.CardStroke, Dp(1));
 
-        foreach (var edit in new[] { address, port, pin, user, password })
+        foreach (var edit in new[] { address, port, user, password })
         {
             edit.SetTextColor(p.PrimaryText);
             edit.SetHintTextColor(p.HintText);
@@ -210,8 +209,7 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
     {
         if (!foreground || requesting || attempt is not null || surface is not { IsValid: true } output)
             return;
-        if (!FirstFrameSession.TryEndpoint(address.Text ?? "", port.Text ?? "", pin.Text ?? "", out var ip,
-            out var endpointPort, out var endpointPin))
+        if (!FirstFrameSession.TryEndpoint(address.Text ?? "", port.Text ?? "", out var ip, out var endpointPort))
         {
             status.Text = AndroidStrings.Get("probe_err_endpoint");
             return;
@@ -243,8 +241,9 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
             {
                 run.Token.ThrowIfCancellationRequested();
                 if (!HasLanPermission()) throw new UnauthorizedAccessException();
-                result = await FirstFrameSession.Run(ip, endpointPort, endpointPin, username, credential,
-                    AndroidDeviceKey.OpenProbeKey, (frame, ct) => SurfaceProbe.PlayFirst(frame, output, ct), run.Token);
+                result = await FirstFrameSession.Run(ip, endpointPort, "", username, credential,
+                    AndroidDeviceKey.OpenProbeKey, (frame, ct) => SurfaceProbe.PlayFirst(frame, output, ct), run.Token,
+                    (fingerprint, ct) => ConnectionConfirmation.VerifyHost(this, fingerprint, ct));
                 result += AndroidStrings.Get("probe_done_suffix");
             }
             catch (System.OperationCanceledException) when (run.IsCancellationRequested) { result = AndroidStrings.Get("disconnected"); }
@@ -290,7 +289,7 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
         surface = null;
         attempt?.Cancel();
         // The owner must stop touching this Surface before the callback
-        // returns; network reads share cancellation and no worker awaits UI.
+        // returns. Network reads and a pending confirmation share cancellation.
         worker?.GetAwaiter().GetResult();
         UpdateActions();
     }

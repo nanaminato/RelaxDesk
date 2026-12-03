@@ -120,6 +120,8 @@ internal static class HostConnection
             throw new AuthenticationException("Invalid clipboard image pull offer");
         if (hello.ClipboardRecovery is not null && (hello.ClipboardRecovery != true || !SessionCapabilities.RichClipboard(requestedFeatures)))
             throw new AuthenticationException("Invalid clipboard recovery capability");
+        if (hello.MicrophoneUnavailable is not null || hello.MicrophoneFormat is not (null or MicrophoneProtocol.Format))
+            throw new AuthenticationException("Invalid microphone capability offer");
         if (hello.PointerBrotli is not null && hello.PointerBrotli != true)
             throw new AuthenticationException("Invalid pointer compression request");
         if (hello.Pointer is not null || hello.PointerSync is not null && hello.PointerSync != true)

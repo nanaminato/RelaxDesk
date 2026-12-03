@@ -175,6 +175,39 @@ internal static class DeviceRelayChecks
             }
         }
 
+        using (var microphoneViewer = await Open(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Microphone))
+        {
+            var microphone = await ReceiveOffer();
+            if (microphone.Kind != SessionStreamKind.Microphone)
+                throw new IOException("Relay changed the microphone attachment kind");
+            await Reject(DeviceRelayProtocol.HostStreamPath, microphone.Ticket, SessionStreamKind.Audio);
+            using var microphoneHost = await Open(DeviceRelayProtocol.HostStreamPath, microphone.Ticket, microphone.Kind);
+            using var viewerStream = new SslStream(new RelaySocketStream(microphoneViewer), false, (_, cert, _, _) =>
+                cert?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint);
+            using var hostStream = new SslStream(new RelaySocketStream(microphoneHost));
+            await Task.WhenAll(
+                hostStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct),
+                viewerStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "RelaxDesk" }, ct));
+            var microphoneAdmission = new MicrophoneAdmission();
+            var target = new MicrophoneScope(Guid.NewGuid(), 1, "S-1-5-21-1-2-3-1001", 1);
+            var offer = microphoneAdmission.Offer(target, hostApproved: true, viewerStarted: true)!;
+            await Task.WhenAll(MicrophoneAttachment.Connect(viewerStream, offer.Ticket, ct),
+                MicrophoneAttachment.Accept(hostStream, microphoneAdmission, offer, target, ct));
+            var frame = new MicrophoneFrame(1, 0, [0xF8, 0xFF, 0xFE], Discontinuity: true);
+            await MicrophoneProtocol.Write(viewerStream, frame, ct);
+            var received = await MicrophoneProtocol.Read(hostStream, ct);
+            if (received.Sequence != frame.Sequence || received.Timestamp100ns != frame.Timestamp100ns ||
+                !received.Discontinuity || !received.Opus.AsSpan().SequenceEqual(frame.Opus) ||
+                !microphoneAdmission.CanWrite(offer, target))
+                throw new IOException("Relay changed the microphone frame");
+            await endToEndViewer.WriteAsync(new byte[] { 39 }, ct);
+            await endToEndHost.ReadExactlyAsync(loaded.AsMemory(0, 1), ct);
+            if (loaded[0] != 39) throw new IOException("Control stalled while the microphone relay was open");
+            microphoneAdmission.Revoke(offer);
+            microphoneAdmission.Release(offer);
+            Console.WriteLine("PASS Relay microphone channel rejects system-audio claims and preserves pinned TLS, attachment authorization, RDM2 and control traffic");
+        }
+
         using var fileViewer = await Open(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.File);
         var file = await ReceiveOffer();
         using var fileHost = await Open(DeviceRelayProtocol.HostStreamPath, file.Ticket, file.Kind);

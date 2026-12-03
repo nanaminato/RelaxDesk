@@ -11,6 +11,12 @@ public sealed record MachineServiceStatus(bool Installed,uint State,uint Startup
 
 public static class MachineServiceSetup
 {
+    public static string ValidateMicrophoneMaintenancePackage(string packageRoot)
+    {
+        var driver = MicrophoneDriverPayload.VerifyProtectedRelease(packageRoot);
+        string root = Path.GetDirectoryName(Path.GetDirectoryName(driver.InfPath))!;
+        return ServiceFilePolicy.Member(root, "Host/RelaxDesk.Host.exe");
+    }
     // Read-only bundle preflight, independent of protected installed receipts.
     public static string ValidatePackage(string package)=>ServicePayload.Read(ServiceFilePolicy.FullPath(package)).Version;
     public static MachineServiceStatus Inspect(string owner)=>Inspect(LocalAgentPipe.CanonicalUser(owner),new WindowsServiceRegistrationStore().Read());

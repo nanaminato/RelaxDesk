@@ -13,11 +13,15 @@ internal static class FirstFrameSession
     internal static bool TryEndpoint(string address, string portText, string fingerprint,
         out string host, out int port, out string pin)
     {
-        host = "";
-        port = 0;
         pin = fingerprint.Replace(":", "").Replace(" ", "").ToUpperInvariant();
-        if (pin.Length != 64 || !pin.All(char.IsAsciiHexDigit) ||
-            !int.TryParse(portText, out port) || port is < 1 or > 65535 ||
+        return TryEndpoint(address, portText, out host, out port) &&
+            pin.Length == 64 && pin.All(char.IsAsciiHexDigit);
+    }
+
+    internal static bool TryEndpoint(string address, string portText, out string host, out int port)
+    {
+        host = "";
+        if (!int.TryParse(portText, out port) || port is < 1 or > 65535 ||
             !IPAddress.TryParse(address.Trim(), out var ip))
             return false;
 
@@ -32,11 +36,15 @@ internal static class FirstFrameSession
     }
 
     internal static async Task<string> Run(string host, int port, string pin, string user, string password,
-        Func<ECDsa> openKey, Func<MediaFrame, CancellationToken, Task<string>> render, CancellationToken ct)
+        Func<ECDsa> openKey, Func<MediaFrame, CancellationToken, Task<string>> render, CancellationToken ct,
+        Func<string, CancellationToken, Task<bool>>? confirmServer = null)
     {
-        if (!TryEndpoint(host, port.ToString(System.Globalization.CultureInfo.InvariantCulture), pin,
-            out host, out port, out pin))
-            throw new AuthenticationException("A verified fingerprint and a literal local endpoint are required.");
+        string portText = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        bool valid = pin.Length == 0 && confirmServer is not null
+            ? TryEndpoint(host, portText, out host, out port)
+            : TryEndpoint(host, portText, pin, out host, out port, out pin);
+        if (!valid)
+            throw new AuthenticationException("A literal local endpoint and explicit certificate verification are required.");
 
         ct.ThrowIfCancellationRequested();
         using var client = new SessionClient
@@ -49,7 +57,8 @@ internal static class FirstFrameSession
         using (var connect = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             connect.CancelAfter(TimeSpan.FromSeconds(50));
-            await client.ConnectWithPassword(host, port, pin, user, password, (_, _) => Task.FromResult(false), connect.Token);
+            await client.ConnectWithPassword(host, port, pin, user, password,
+                confirmServer ?? ((_, _) => Task.FromResult(false)), connect.Token);
         }
         ScreenOnlyAttachments.DisableAfterBinding(client);
         var initial = client.DisplayState ?? throw new InvalidDataException("Missing approved display.");

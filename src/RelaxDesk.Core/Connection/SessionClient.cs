@@ -16,6 +16,8 @@ public sealed class SessionClient : IDisposable
     readonly CancellationTokenSource lifetime = new();
     bool disposed;
     int connectionStarted;
+    int microphoneActive;
+    Func<CancellationToken, Task<SslStream>>? openMicrophone;
     IPAddress? directPeerAddress;
     IIceVideoPath? iceVideo;
     public ISessionTransport? Transport { get; init; }
@@ -100,6 +102,9 @@ public sealed class SessionClient : IDisposable
     public bool SupportsClipboardImagePull { get; private set; }
     public SslStream? ClipboardPullData { get; private set; }
     public bool RequestClipboardRecovery { get; init; }
+    public bool OfferMicrophone { get; init; }
+    public bool SupportsMicrophone { get; private set; }
+    public string? MicrophoneUnavailable { get; private set; }
     public bool SupportsClipboardRecovery { get; private set; }
     string? clipboardHost;
     int clipboardPort;
@@ -283,7 +288,12 @@ public sealed class SessionClient : IDisposable
                     { TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, token);
                 return stream;
             }
-            catch { stream.Dispose(); throw; }
+            catch
+            {
+                lock (ownedStreams) ownedStreams.Remove(stream);
+                stream.Dispose();
+                throw;
+            }
         }
         if (Interlocked.Exchange(ref connectionStarted, 1) != 0)
             throw new InvalidOperationException("A session client can open only one control connection");
@@ -337,6 +347,7 @@ public sealed class SessionClient : IDisposable
                 Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
+                MicrophoneFormat: OfferMicrophone ? MicrophoneProtocol.Format : null,
                 ClipboardImagePull: RequestClipboardImagePull && requestedFeatures.Contains(SessionCapabilities.ClipboardImage) ? true : null,
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
                 QuicFile: requestQuicFile ? true : null, QuicAttachments: requestQuicAttachments ? true : null, QuicControl: requestQuicControl ? true : null,
@@ -507,6 +518,11 @@ public sealed class SessionClient : IDisposable
         if (approval.ClipboardRecovery is not null && (approval.ClipboardRecovery != true || !RequestClipboardRecovery || !richClipboard))
             throw new AuthenticationException("Unexpected clipboard recovery capability");
         SupportsClipboardRecovery = approval.ClipboardRecovery == true;
+        SupportsMicrophone = MicrophoneProtocol.AcceptFormat(OfferMicrophone ? MicrophoneProtocol.Format : null, approval.MicrophoneFormat);
+        if (approval.MicrophoneUnavailable is not null &&
+            (!OfferMicrophone || SupportsMicrophone || !MicrophoneControl.IsUnavailableReason(approval.MicrophoneUnavailable)))
+            throw new InvalidDataException("Invalid Host microphone availability response");
+        MicrophoneUnavailable = approval.MicrophoneUnavailable;
         if (approval.ClipboardImagePull is not null && (approval.ClipboardImagePull != true || !RequestClipboardImagePull ||
             !richClipboard || !Features.Contains(SessionCapabilities.ClipboardImage)))
             throw new InvalidDataException("Invalid clipboard image pull approval");
@@ -673,7 +689,48 @@ public sealed class SessionClient : IDisposable
             Control = quicControl;
             ControlUsesQuic = true;
         }
+        if (SupportsMicrophone)
+            Volatile.Write(ref openMicrophone, token => Open(SessionStreamKind.Microphone, "microphone", deadline: token));
         PhaseChanged?.Invoke(ConnectionPhase.Connected);
+    }
+
+    /// <summary>Runs one explicitly authorized microphone attachment for this connected session.</summary>
+    public async Task RunMicrophoneAttachment(string ticket, Func<Stream, CancellationToken, Task> send,
+        CancellationToken cancellation)
+    {
+        ArgumentNullException.ThrowIfNull(send);
+        using var linked = LinkLifetime(cancellation);
+        var open = Volatile.Read(ref openMicrophone) ?? throw new InvalidOperationException("Session has no negotiated microphone support");
+        if (Interlocked.CompareExchange(ref microphoneActive, 1, 0) != 0)
+            throw new InvalidOperationException("Session already has a microphone attachment");
+        SslStream? stream = null;
+        try
+        {
+            using var opening = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+            opening.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                stream = await open(opening.Token);
+                await MicrophoneAttachment.Connect(stream, ticket, opening.Token);
+            }
+            catch (OperationCanceledException error) when (!linked.IsCancellationRequested && opening.IsCancellationRequested)
+            {
+                throw new TimeoutException("The microphone attachment did not open before its deadline", error);
+            }
+            await send(stream, linked.Token);
+        }
+        finally
+        {
+            try
+            {
+                if (stream is not null)
+                {
+                    lock (ownedStreams) ownedStreams.Remove(stream);
+                    stream.Dispose();
+                }
+            }
+            finally { Volatile.Write(ref microphoneActive, 0); }
+        }
     }
 
     CancellationTokenSource LinkLifetime(CancellationToken cancellation)

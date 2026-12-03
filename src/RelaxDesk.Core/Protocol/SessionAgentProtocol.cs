@@ -11,12 +11,16 @@ public static class SessionAgentProtocol
     public const string RdpDirectRequest = "rdp-direct-request-v1", RdpDirectConsume = "rdp-direct-consume-v1",
         RdpDirectGrant = "rdp-direct-grant-v1", RdpDirectReady = "rdp-direct-ready-v1", RdpDirectFailed = "rdp-direct-failed-v1";
     public const int Limit=2048;
+    public const string MicrophoneGrantRequest = "microphone-grant-request-v1", MicrophoneGrantIssued = "microphone-grant-issued-v1";
     public static readonly TimeSpan HeartbeatInterval=TimeSpan.FromSeconds(1),MessageTimeout=TimeSpan.FromSeconds(5);
     static readonly JsonSerializerOptions Options=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
     public static bool Identifier(string? value)=>value is {Length:32}&&value.All(char.IsAsciiHexDigit);
+
+    public static bool WindowsSessionEventRevokesLease(long eventType) =>
+        eventType is 2 or 4 or 6 or 7 or 11; // Console disconnect, remote disconnect, logoff, lock, terminate.
     public static void Validate(SessionAgentPacket packet)
     {
-        if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove" or "locked-console-sas" or "rdp-attach-authorize" or "rdp-attach-authorized-v1" or "rdp-attach-denied-v1" or "rdp-takeover" or "rdp-takeover-ok-v1" or "rdp-takeover-denied-v1" or RdpDirectRequest or RdpDirectConsume or RdpDirectGrant or RdpDirectReady or RdpDirectFailed))throw new InvalidDataException("Invalid session-agent packet");
+        if(packet.Version!=1||!Identifier(packet.Nonce)||packet.Sequence<0||packet.Lease is not null&&!Identifier(packet.Lease)||packet.Kind is not ("register" or "registered" or "heartbeat" or "alive" or "stopped" or "input-register" or "input-started" or "locked-console-prove" or "locked-console-sas" or "rdp-attach-authorize" or "rdp-attach-authorized-v1" or "rdp-attach-denied-v1" or "rdp-takeover" or "rdp-takeover-ok-v1" or "rdp-takeover-denied-v1" or RdpDirectRequest or RdpDirectConsume or RdpDirectGrant or RdpDirectReady or RdpDirectFailed or MicrophoneGrantRequest or MicrophoneGrantIssued))throw new InvalidDataException("Invalid session-agent packet");
     }
     public static async Task Write(Stream stream,SessionAgentPacket packet,CancellationToken ct)
     {

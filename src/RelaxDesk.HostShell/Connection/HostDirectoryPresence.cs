@@ -17,6 +17,7 @@ internal sealed partial class HostWindow
 
     void ConfigureDirectoryPresence()
     {
+        connectionQrButton.Click += (_, _) => ShowConnectionQr();
         directorySettings = directoryPreferences.Read();
         ShowDirectoryState(directorySettings is null ? "Directory.DirectOnly" : "Directory.Waiting");
         openDirectorySettings.Click += (_, _) => new DeviceDirectoryWindow(this, directoryPreferences.Write, directorySettings,
@@ -75,14 +76,20 @@ internal sealed partial class HostWindow
             }
             finally
             {
-                if (directoryRun == cancellation) directoryRun = null;
+                if (directoryRun == cancellation)
+                {
+                    directoryRun = null;
+                    ShowDirectoryState("Directory.Unavailable");
+                }
             }
         }
     }
 
     void ShowDirectoryState(string key, string? id = null)
     {
+        if (publishedDeviceId != id || sharingFingerprint is null) connectionQrWindow?.Close();
         publishedDeviceId = id;
+        connectionQrButton.IsEnabled = sharingFingerprint is not null && Host.ListeningEndpoint is not null;
         copyDirectoryId.Visibility = id is null ? Visibility.Collapsed : Visibility.Visible;
         LocalizedText.Bind(directoryStatus, "Text", key, id);
     }

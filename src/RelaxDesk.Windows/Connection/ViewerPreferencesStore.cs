@@ -21,6 +21,9 @@ public sealed record ViewerPreferences
     public bool AutomaticVideoQuality { get; init; }
     public bool RgbLossless { get; init; }
     public bool H264444 { get; init; }
+    public string? MicrophoneDeviceId { get; init; }
+    public double MicrophoneGain { get; init; } = 1;
+    public bool MicrophoneMuted { get; init; }
     public ViewerLoginName[] LoginNames { get; init; } = [];
 
     public void Validate()
@@ -28,6 +31,9 @@ public sealed record ViewerPreferences
         if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));
+        if (!double.IsFinite(MicrophoneGain) || MicrophoneGain is < 0 or > 1 ||
+            MicrophoneDeviceId is { } device && (string.IsNullOrWhiteSpace(device) || device.Length > 512 || device.Any(char.IsControl)))
+            throw new InvalidDataException("Invalid Viewer microphone preferences");
         if (LoginNames is null || LoginNames.Length > 20 || LoginNames.Any(entry => entry is null ||
             !ConnectionHistory.IsCanonicalEndpoint(entry.Endpoint) || !PasswordVerifier.ValidUserName(entry.UserName)) ||
             LoginNames.Select(entry => entry.Endpoint).Distinct(StringComparer.Ordinal).Count() != LoginNames.Length)

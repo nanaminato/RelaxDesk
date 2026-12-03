@@ -127,6 +127,14 @@ public static class LocalAgentPipe
             throw new SecurityException("Console recovery requires an ordinary coordinator without UIAccess");
     }
 
+    internal static uint ReadTokenSessionId(SafeAccessTokenHandle token)
+    {
+        const int TokenSessionId = 12;
+        Check(GetTokenInformation(token, TokenSessionId, out uint session, sizeof(uint), out uint written));
+        if (written != sizeof(uint)) throw new SecurityException("Token Windows session unavailable");
+        return session;
+    }
+
     internal static long ReadAuthenticationId(SafeAccessTokenHandle token)
     {
         const int TokenStatistics = 10, AuthenticationOffset = 8;
@@ -260,7 +268,8 @@ public static class LocalAgentPipe
     public static AuthenticatedAgent AuthenticateClient(NamedPipeServerStream pipe,string approvedUser)
         => AuthenticateClient(pipe, approvedUser, allowDisconnected: false);
 
-    internal static AuthenticatedAgent AuthenticateClient(NamedPipeServerStream pipe,string approvedUser,bool allowDisconnected)
+    internal static AuthenticatedAgent AuthenticateClient(NamedPipeServerStream pipe,string approvedUser,bool allowDisconnected,
+        bool requireLogon = false)
     {
         Check(GetNamedPipeClientProcessId(pipe.SafePipeHandle,out uint pid));Check(GetNamedPipeClientSessionId(pipe.SafePipeHandle,out uint session));
         if(pid==0||pid>int.MaxValue||session==0)throw new SecurityException("Noninteractive agent rejected");
@@ -279,7 +288,7 @@ public static class LocalAgentPipe
                 using(token)using(var processIdentity=new WindowsIdentity(token.DangerousGetHandle()))
                 {
                     if(actualSession!=session||processIdentity.User?.Value!=approvedUser)throw new SecurityException("Agent process identity changed");
-                    if (allowDisconnected)
+                    if (allowDisconnected || requireLogon)
                     {
                         authenticationId = ReadAuthenticationId(token);
                         if (authenticationId == 0 || authenticationId != ReadAuthenticationId(identity.AccessToken))

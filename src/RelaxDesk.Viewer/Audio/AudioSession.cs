@@ -9,6 +9,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     AudioStreamSession? audioSession;
+    bool sessionSupportsMicrophone;
     internal Func<IAudioEndpoint>? AudioSinkForVerification{get;set;}
     double audioVolume=1;bool audioMuted;
     void StartAudio(SessionClient connection,Stream? traffic,AccessGate gate,CancellationToken ct)

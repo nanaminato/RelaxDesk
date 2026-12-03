@@ -1,0 +1,127 @@
+#pragma once
+
+#include "capture_format.h"
+
+namespace relaxdesk::microphone {
+
+inline constexpr ULONG wave_bridge_pin = 0;
+inline constexpr ULONG wave_capture_pin = 1;
+inline constexpr GUID audio_category{STATICGUIDOF(KSCATEGORY_AUDIO)};
+inline constexpr GUID adc_node{STATICGUIDOF(KSNODETYPE_ADC)};
+inline KSDATARANGE bridge_range{
+    sizeof(KSDATARANGE), 0, 0, 0,
+    STATICGUIDOF(KSDATAFORMAT_TYPE_AUDIO),
+    STATICGUIDOF(KSDATAFORMAT_SUBTYPE_ANALOG),
+    STATICGUIDOF(KSDATAFORMAT_SPECIFIER_NONE)
+};
+inline PKSDATARANGE bridge_ranges[]{&bridge_range};
+inline KSATTRIBUTE capture_mode_attribute{sizeof(KSATTRIBUTE), 0, STATICGUIDOF(KSATTRIBUTEID_AUDIOSIGNALPROCESSING_MODE)};
+inline PKSATTRIBUTE capture_attributes[]{&capture_mode_attribute};
+inline KSATTRIBUTE_LIST capture_attribute_list{RTL_NUMBER_OF(capture_attributes), capture_attributes};
+inline PKSDATARANGE capture_ranges[]{&capture_range.DataRange, reinterpret_cast<PKSDATARANGE>(&capture_attribute_list)};
+inline constexpr GUID capture_modes[]{
+    {STATICGUIDOF(AUDIO_SIGNALPROCESSINGMODE_DEFAULT)}, {STATICGUIDOF(AUDIO_SIGNALPROCESSINGMODE_RAW)}
+};
+
+inline PCPIN_DESCRIPTOR wave_pins[]{
+    {0, 0, 0, nullptr, {0, nullptr, 0, nullptr, RTL_NUMBER_OF(bridge_ranges), bridge_ranges,
+        KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_NONE, &audio_category, nullptr, 0}},
+    {1, 1, 0, nullptr, {0, nullptr, 0, nullptr, RTL_NUMBER_OF(capture_ranges), capture_ranges,
+        KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_SINK, &audio_category, nullptr, 0}}
+};
+inline PCNODE_DESCRIPTOR wave_nodes[]{{0, nullptr, &adc_node, nullptr}};
+inline PCCONNECTION_DESCRIPTOR wave_connections[]{
+    {PCFILTER_NODE, wave_bridge_pin, 0, 1},
+    {0, 0, PCFILTER_NODE, wave_capture_pin}
+};
+static_assert(RTL_NUMBER_OF(wave_pins) == wave_capture_pin + 1);
+
+inline NTSTATUS FormatPropertySupport(PPCPROPERTY_REQUEST request, ULONG verb)
+{
+    const ULONG access = verb | KSPROPERTY_TYPE_BASICSUPPORT;
+    if (!request->Value) return STATUS_BUFFER_TOO_SMALL;
+    if (request->ValueSize >= sizeof(KSPROPERTY_DESCRIPTION))
+    {
+        KSPROPERTY_DESCRIPTION description{};
+        description.AccessFlags = access;
+        description.DescriptionSize = sizeof(description);
+        RtlCopyMemory(request->Value, &description, sizeof(description));
+        request->ValueSize = sizeof(description);
+    }
+    else if (request->ValueSize == sizeof(access))
+    {
+        RtlCopyMemory(request->Value, &access, sizeof(access));
+        request->ValueSize = sizeof(access);
+    }
+    else return STATUS_BUFFER_TOO_SMALL;
+    return STATUS_SUCCESS;
+}
+
+inline constexpr ULONG pin_instance_bytes = sizeof(KSP_PIN) - sizeof(KSPROPERTY);
+
+inline NTSTATUS ProposeCaptureFormat(PPCPROPERTY_REQUEST request)
+{
+    if (request->InstanceSize < pin_instance_bytes || !request->Instance) return STATUS_INVALID_PARAMETER;
+    ULONG pin;
+    RtlCopyMemory(&pin, request->Instance, sizeof(pin));
+    if (pin != wave_capture_pin) return STATUS_NOT_SUPPORTED;
+    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT) return FormatPropertySupport(request, KSPROPERTY_TYPE_SET);
+    if ((request->Verb & KSPROPERTY_TYPE_SET) == 0) return STATUS_INVALID_DEVICE_REQUEST;
+    return ValidateCaptureFormat(static_cast<const KSDATAFORMAT*>(request->Value), request->ValueSize);
+}
+
+inline NTSTATUS PreferredCaptureFormat(PPCPROPERTY_REQUEST request)
+{
+    if (!request->Instance || request->InstanceSize < pin_instance_bytes) return STATUS_INVALID_PARAMETER;
+    ULONG pin;
+    const auto instance = static_cast<const uint8_t*>(request->Instance);
+    RtlCopyMemory(&pin, instance, sizeof(pin));
+    if (pin != wave_capture_pin) return STATUS_NOT_SUPPORTED;
+    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT) return FormatPropertySupport(request, KSPROPERTY_TYPE_GET);
+    if (!(request->Verb & KSPROPERTY_TYPE_GET)) return STATUS_INVALID_DEVICE_REQUEST;
+
+    struct mode_list { KSMULTIPLE_ITEM header; KSATTRIBUTE_AUDIOSIGNALPROCESSING_MODE mode; } attributes;
+    if (request->InstanceSize != pin_instance_bytes + sizeof(attributes)) return STATUS_INVALID_PARAMETER;
+    RtlCopyMemory(&attributes, instance + pin_instance_bytes, sizeof(attributes));
+    const auto& header = attributes.mode.AttributeHeader;
+    if (attributes.header.Count != 1 || attributes.header.Size != sizeof(attributes) ||
+        header.Size != sizeof(attributes.mode) || header.Flags != 0 ||
+        !IsEqualGUID(header.Attribute, KSATTRIBUTEID_AUDIOSIGNALPROCESSING_MODE))
+        return STATUS_INVALID_PARAMETER;
+    const auto& mode = attributes.mode.SignalProcessingMode;
+    if (!IsEqualGUID(mode, capture_modes[0]) && !IsEqualGUID(mode, capture_modes[1]))
+        return STATUS_NOT_SUPPORTED;
+
+    constexpr ULONG aligned_format = (sizeof(capture_format) + 7) & ~7u;
+    constexpr ULONG required = aligned_format + sizeof(attributes);
+    if (!request->ValueSize)
+    {
+        request->ValueSize = required;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    if (!request->Value || request->ValueSize < required) return STATUS_BUFFER_TOO_SMALL;
+    auto format = capture_format;
+    format.DataFormat.Flags = KSDATAFORMAT_ATTRIBUTES;
+    auto output = static_cast<uint8_t*>(request->Value);
+    RtlCopyMemory(output, &format, sizeof(format));
+    RtlZeroMemory(output + sizeof(format), aligned_format - sizeof(format));
+    RtlCopyMemory(output + aligned_format, &attributes, sizeof(attributes));
+    request->ValueSize = required;
+    return STATUS_SUCCESS;
+}
+
+inline constexpr GUID pin_property_set{STATICGUIDOF(KSPROPSETID_Pin)};
+inline PCPROPERTY_ITEM wave_properties[]{
+    {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, ProposeCaptureFormat},
+    {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, PreferredCaptureFormat}
+};
+DEFINE_PCAUTOMATION_TABLE_PROP(wave_automation, wave_properties);
+
+inline PCFILTER_DESCRIPTOR wave_filter{
+    0, &wave_automation,
+    sizeof(PCPIN_DESCRIPTOR), RTL_NUMBER_OF(wave_pins), wave_pins,
+    sizeof(PCNODE_DESCRIPTOR), RTL_NUMBER_OF(wave_nodes), wave_nodes,
+    RTL_NUMBER_OF(wave_connections), wave_connections, 0, nullptr
+};
+
+}

@@ -5,6 +5,7 @@ using Android.Security.Keystore;
 using Java.Security;
 using Javax.Crypto;
 using Javax.Crypto.Spec;
+using RelaxDesk.Core;
 
 namespace RelaxDesk.Mobile;
 
@@ -23,14 +24,18 @@ internal static class PasswordStore
     const string PrefixPlain = "plain:";
     static readonly object KeyLock = new();
 
-    static string KeyFor(string host, int port, string user) =>
-        $"{host.Trim().ToLowerInvariant()}:{port}:{user.Trim()}";
+    static string KeyFor(string host, int port, string user, DeviceRelayTarget? relay)
+    {
+        if (relay is null) return $"{host.Trim().ToLowerInvariant()}:{port}:{user.Trim()}";
+        string identity = $"{relay.Directory.Origin.AbsoluteUri}\n{relay.Directory.ServerId:D}\n{relay.DeviceId}\n{relay.HostFingerprint}\n{user.Trim()}";
+        return "relay-v1-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+    }
 
-    public static bool TrySaveEncrypted(Context context, string host, int port, string user, string password)
+    public static bool TrySaveEncrypted(Context context, string host, int port, string user, string password, DeviceRelayTarget? relay = null)
     {
         if (string.IsNullOrEmpty(password))
         {
-            Clear(context, host, port, user);
+            Clear(context, host, port, user, relay);
             return true;
         }
         try
@@ -47,7 +52,7 @@ internal static class PasswordStore
             Buffer.BlockCopy(iv, 0, combined, 1, iv.Length);
             Buffer.BlockCopy(cipherBytes, 0, combined, 1 + iv.Length, cipherBytes.Length);
 
-            WriteRaw(context, KeyFor(host, port, user), PrefixEncrypted + Convert.ToBase64String(combined));
+            WriteRaw(context, KeyFor(host, port, user, relay), PrefixEncrypted + Convert.ToBase64String(combined));
             return true;
         }
         catch
@@ -56,21 +61,21 @@ internal static class PasswordStore
         }
     }
 
-    public static void SavePlaintext(Context context, string host, int port, string user, string password)
+    public static void SavePlaintext(Context context, string host, int port, string user, string password, DeviceRelayTarget? relay = null)
     {
         if (string.IsNullOrEmpty(password))
         {
-            Clear(context, host, port, user);
+            Clear(context, host, port, user, relay);
             return;
         }
         string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(password));
-        WriteRaw(context, KeyFor(host, port, user), PrefixPlain + encoded);
+        WriteRaw(context, KeyFor(host, port, user, relay), PrefixPlain + encoded);
     }
 
-    public static string? Load(Context context, string host, int port, string user)
+    public static string? Load(Context context, string host, int port, string user, DeviceRelayTarget? relay = null)
     {
         using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
-        string? raw = prefs?.GetString(KeyFor(host, port, user), null);
+        string? raw = prefs?.GetString(KeyFor(host, port, user, relay), null);
         if (string.IsNullOrEmpty(raw)) return null;
 
         try
@@ -103,11 +108,11 @@ internal static class PasswordStore
         return null;
     }
 
-    public static void Clear(Context context, string host, int port, string user)
+    public static void Clear(Context context, string host, int port, string user, DeviceRelayTarget? relay = null)
     {
         using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
         using var editor = prefs?.Edit();
-        editor?.Remove(KeyFor(host, port, user));
+        editor?.Remove(KeyFor(host, port, user, relay));
         editor?.Apply();
     }
 

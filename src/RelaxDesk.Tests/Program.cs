@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
+if (args is ["--microphone-contracts"]) { await MicrophoneChecks.Run(); return; }
 if (args is ["--totp-admission"]) { TotpAdmissionChecks.Run(); return; }
 if (args is ["--clipboard-content"]) { await ClipboardContentChecks.Run(); return; }
 if (args is ["--clipboard-files"]) { await ClipboardFileChecks.Run(); return; }
@@ -237,6 +238,7 @@ count += await ServiceDesktopChecks.Run();
 count += RecoveryChecks.Run();
 count += WorkerRestartChecks.Run();
 count += await AudioChecks.Run();
+count += await MicrophoneChecks.Run();
 count += AudioSessionChecks.Policies();
 count += ConnectionHistoryChecks.Run();
 count += ConnectionErrorDetailsChecks.Run();

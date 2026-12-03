@@ -36,6 +36,8 @@ internal sealed partial class HostWindow
         enableService.Click += async (_, _) => await EnableSystemService();
         installService.Click+=async(_,_)=>await RunServiceSetup(false);
         uninstallService.Click+=async(_,_)=>await RunServiceSetup(true);
+        serviceSettings.InstallMicrophone.Click += async (_, _) => await RunMicrophoneMaintenance(uninstall: false);
+        serviceSettings.RemoveMicrophone.Click += async (_, _) => await RunMicrophoneMaintenance(uninstall: true);
         refreshService.Click+=async(_,_)=>await InspectServiceInstallation();
         serviceSettings.LockedAccessDevice.SelectionChanged += (_, _) => UpdateLockedAccessControls();
         serviceSettings.EnableLockedAccess.Click += async (_, _) => await ChangeLockedAccess(true);
@@ -48,6 +50,7 @@ internal sealed partial class HostWindow
         bool idle=!Host.Running&&!checkingInputDeployment&&!RestartPending&&!serviceConnecting&&!serviceCleaning&&!closing&&!ServiceSetupBusy&&!lockedAccessBusy;
         enableService.IsEnabled=idle&&!ServiceReady;LocalizedText.Bind(enableService,"Content",ServiceReady?"Ui.ServiceSetupUi.Text419":ServiceSetupBusy?"Ui.ServiceSetupUi.Text352":"Ui.ServiceSetupUi.Text156");
         installService.IsEnabled=uninstallService.IsEnabled=serviceStartup.IsEnabled=idle;
+        serviceSettings.InstallMicrophone.IsEnabled = serviceSettings.RemoveMicrophone.IsEnabled = idle;
         refreshService.IsEnabled=!ServiceSetupBusy&&!lockedAccessBusy&&!serviceInspecting&&!closing;
         string overviewKey = ServiceSetupBusy || serviceConnecting ? "Ui.ServiceSetupUi.Text363" :
             ServiceReady ? "Ui.ServiceSetupUi.Text212" :
