@@ -87,6 +87,8 @@ Use `RelaxDesk.Host.exe --codec-lifetime create` to create and destroy 30 hardwa
 
 Sending the stream-end messages and explicitly detaching the D3D manager before shutting down the encoder preserved hardware and software codec correctness. The create-only, same-thread test still ended with 751 handles after the idle window, versus 765 in the previous run. The 30-session Relay migration regression passed and ended at 952 handles. These individual measurements do not establish a change in the long-run retention rate.
 
+For the `b057a6b` x64 Host package, 30 Deflate baseline sessions and 30 Deflate migration sessions each passed their per-session native cleanup checks on 2026-12-04. After the 20-second idle window, neither group had connected TCP sockets on the fixture listener. The baseline process went from 335 to 589 handles and the migration process from 329 to 577. These single-run process snapshots leave the retained handles unattributed. Raw results are in `build/adaptive-current-resource-comparison/`.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.
