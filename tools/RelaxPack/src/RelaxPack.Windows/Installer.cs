@@ -177,7 +177,24 @@ public static class Installer
             // The rename is the commit. The distinct destination makes any
             // interrupted cleanup distinguishable from an interrupted upgrade.
             log("Committing uninstall.");
-            Directory.Move(root, removal);
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    Directory.Move(root, removal);
+                    break;
+                }
+                catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 4 &&
+                    error is IOException or UnauthorizedAccessException &&
+                    error.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070020) or unchecked((int)0x80070021))
+                {
+                    log($"Windows deferred the uninstall rename (0x{error.HResult:X8}); retry {attempt + 1} of 4.");
+                    Thread.Sleep(250);
+                    Paths.NoLinks(removal);
+                    if (ReadInstallation(root, manifest.Product.Id, allowMissing: false) is null)
+                        throw new IOException("The installation disappeared before the uninstall rename.", error);
+                }
+            }
             log("Uninstall committed; removing owned integrations and files.");
             shortcuts.Update(old?.OwnedShortcuts, null);
             registry.Update(old?.OwnedRegistry, null);
