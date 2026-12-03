@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
@@ -71,6 +72,7 @@ internal static class WindowsIceRelayChecks
                 ValidateRecovered: async (viewer, ct) =>
                 {
                     var hop = hops[^1];
+                    long injectionAt = Stopwatch.GetTimestamp();
                     hop.SetDelay(180);
                     if (injectLoss) hop.SetDownstreamLossInterval(50);
                     var observed = Stopwatch.StartNew();
@@ -97,14 +99,27 @@ internal static class WindowsIceRelayChecks
                     if (injectLoss)
                     {
                         bool fellBackUnderLoss = fallback is not null;
+                        long? cutAt = null;
                         if (fallback is null)
                         {
+                            cutAt = Stopwatch.GetTimestamp();
                             active!.Dispose();
                             do { fallback = await viewer.Video.Read(ct); } while (viewer.Video.TransportName == "UDP");
                         }
                         if (!fallback.KeyFrame || viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
                             throw new IOException("The lossy ICE path did not restore a Relay keyframe");
+                        long recoveredAt = Stopwatch.GetTimestamp();
                         Console.WriteLine($"PASS lossy ICE restored a Relay keyframe: loss_triggered={fellBackUnderLoss} reason={viewer.VideoFallback} udp_frames={frames} injected_drops={hop.InjectedDownstreamDrops}");
+                        Console.WriteLine("ADAPTIVE_LOSS_SAMPLE " + JsonSerializer.Serialize(new
+                        {
+                            Trigger = fellBackUnderLoss ? "loss" : "forced-cut",
+                            InjectionToRelayFrameMs = Stopwatch.GetElapsedTime(injectionAt, recoveredAt).TotalMilliseconds,
+                            CutToRelayFrameMs = cutAt is long cut ? Stopwatch.GetElapsedTime(cut, recoveredAt).TotalMilliseconds : (double?)null,
+                            ViewerFallbackReason = viewer.VideoFallback,
+                            UdpFrames = frames,
+                            InjectedDownstreamDrops = hop.InjectedDownstreamDrops,
+                            QueueDrops = hop.Dropped
+                        }));
                         return;
                     }
                     Console.WriteLine($"PASS recovered ICE survives 180 ms delay in each direction: frames={frames} delayed_down={hop.DelayedDownstream} delayed_up={hop.DelayedUpstream} injected_drops={hop.InjectedDownstreamDrops}");
