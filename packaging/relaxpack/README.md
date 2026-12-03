@@ -32,6 +32,23 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 ./scripts/test-exe-installers.ps1 -InstallerDirectory build/comparison-inno -OutputDirectory build/home-inno-migration -RunUserIntegration -SkipMachineServicePreview -RelaxPackCandidates build/comparison-relaxpack -VerifyViewerPreferencesMigration
 ```
 
+### 图形安装与完成页验收
+
+在非提权的 Windows Home 测试账号中，使用带 `-OfferLaunchAfterInstall -CreateShortcuts -OptionalDesktopShortcut -RegisterInstalledApp` 的候选包。下面的命令从候选清单定位 Viewer 并复核哈希，然后打开实际安装界面。使用本机独立测试目录，并先确认该目录不存在。
+
+```powershell
+$candidateRoot = (Resolve-Path build/relaxpack-home-combined-candidates).Path
+$viewer = Get-Content (Join-Path $candidateRoot 'candidates.json') -Raw |
+    ConvertFrom-Json | Where-Object role -CEQ viewer
+$setup = Join-Path $candidateRoot $viewer.setup
+if ((Get-FileHash -LiteralPath $setup).Hash -cne $viewer.sha256) { throw 'Viewer candidate checksum mismatch' }
+$target = Join-Path $PWD 'build/home-viewer-graphical-install'
+if (Test-Path -LiteralPath $target) { throw 'Choose an unused install directory' }
+& $setup --gui --directory $target --language zh-CN --log "$target.log"
+```
+
+选中桌面组件并完成安装。单击「打开应用」，确认出现 Viewer 窗口，并在任务管理器中核对进程映像来自测试目录。退出 Viewer 后，从 Windows「已安装的应用」启动卸载，检查已安装应用登记、开始菜单链接、桌面链接和测试安装目录均已清理。保留安装日志、安装器 SHA-256 和 Windows 版本，记录完成页、应用启动及卸载结果。
+
 已完成同载荷的单次构建比较。发布前仍需在 Windows 10/11 Home 专用账号上比较启动与安装时的内存，以及首次安装、升级、静默卸载、快捷方式、rdesk、应用运行、已安装应用登记和与既有 Inno 版本的迁移。当前候选使用隔离目录。
 
 迁移验收前从目标 Windows 账户运行 `./packaging/relaxpack/Get-RoleMigrationState.ps1`。此命令只读取当前用户的 Inno 安装登记和收据根路径，以及 RelaxPack 的已安装应用登记。输出 JSON 按角色标明检测到的登记，便于记录迁移前后的状态。静默候选包可能未启用已安装应用登记，因此 `NO_REGISTRATION` 只表示没有找到登记，仍须检查目标目录和收据。脚本不会执行已登记的卸载命令。
