@@ -34,3 +34,9 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 同一场景的 Viewer 日志可用 `python scripts/summarize-adaptive-first-frames.py <log> [<log> ...]` 汇总。输出按平台及首次连接或重连分组，给出观察到的首帧样本数、p50/p95 和首帧时的路径分布。导出 Android 日志请使用 UTF-8。另行记录未出画的连接、失败阶段和切换操作时刻，才能统计成功率和切换耗时。
 
 新版 Windows `connect-start` 和 Android `connect_start` 行记录关联 ID 与重连标记。汇总同时统计记录到起点的尝试及其中没有匹配首帧的数量。截取不完整、放弃连接或诊断中途关闭都可能只留下起点，因此该计数需要与现场逐次记录核对。
+
+## 本地控制台诊断记录
+
+2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
+
+旧版 `--video-desktop` 自动入口尝试以命令行直接启动真实桌面共享，被 Host 拒绝，未建立会话。真实桌面的端到端验收应从 Host 窗口启动密码共享，由本机操作者批准，再在 Viewer 核对画面和输入。上述控制台诊断未测 Windows Home、物理扫描输出或双机 LAN。
