@@ -201,6 +201,29 @@ try {
         if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw "Uninstall failed for $caseName. See $uninstallLog." }
         Write-Output "PASS: publish, initialize, install, run and uninstall $(Split-Path $case -Leaf)."
     }
+
+    $solutionDirectory = Join-Path $output 'legacy-solution'
+    dotnet new sln --format sln --name 'Legacy' --output $solutionDirectory
+    if ($LASTEXITCODE) { throw 'Legacy solution fixture creation failed.' }
+    $solution = Join-Path $solutionDirectory 'Legacy.sln'
+    $wpfProject = Join-Path $PSScriptRoot 'examples/dotnet-wpf/Example.Wpf.csproj'
+    dotnet sln $solution add $consoleProject $wpfProject
+    if ($LASTEXITCODE) { throw 'Could not add both projects to the legacy solution.' }
+    $inspected = & dotnet $cli inspect --trusted $solution | ConvertFrom-Json
+    if ($LASTEXITCODE -or $inspected.Count -ne 2 -or 'Example.Console' -cnotin $inspected.assemblyName -or
+        'Example.Wpf' -cnotin $inspected.assemblyName) {
+        throw 'Legacy solution inspection did not find both projects.'
+    }
+    $legacyPackage = Join-Path $solutionDirectory 'package.json'
+    $publishedConsole = Join-Path $output 'dotnet-console/publish'
+    $selection = [IO.Path]::GetRelativePath($solutionDirectory, $consoleProject)
+    $null = & dotnet $cli init-dotnet --trusted $legacyPackage $solution $publishedConsole --project $selection
+    if ($LASTEXITCODE) { throw 'Could not initialize a package from the selected legacy solution project.' }
+    $legacy = Get-Content -LiteralPath $legacyPackage -Raw | ConvertFrom-Json
+    if ($legacy.product.id -cne 'Example.Console') { throw 'Legacy solution selected the wrong application.' }
+    $null = & dotnet $cli compile $legacyPackage $engine (Join-Path $solutionDirectory 'compiled')
+    if ($LASTEXITCODE) { throw 'The selected legacy solution project did not compile into Setup.exe.' }
+    Write-Output 'PASS: inspect, select and package a C# project from a legacy .sln.'
 } finally {
     try {
         if ($certificate) {

@@ -182,7 +182,7 @@ public static class DotNetProject
     private static async Task<string> ExecuteAsync(IEnumerable<string> arguments, string directory)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory,
-            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string argument in arguments)
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("Unable to start the .NET SDK.");
