@@ -371,14 +371,30 @@ Run(componentV2[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "Component uninstall left files");
 string appSource = Directory.CreateDirectory(Path.Combine(work, "shortcut-app")).FullName;
 File.Copy(engine, Path.Combine(appSource, "app.exe"));
-var launchProject = project with { Sources = [new("shortcut-app")], LaunchAfterInstall = "app.exe" };
+string launchSource = Directory.CreateDirectory(Path.Combine(work, "launch-app")).FullName;
+string originalLaunchFile = Path.Combine(launchSource, "app.exe");
+File.Copy(Path.Combine(Environment.SystemDirectory, "findstr.exe"), originalLaunchFile);
+var launchProject = project with { Sources = [new("launch-app")], LaunchAfterInstall = "app.exe" };
 var launchSetup = PackageCompiler.Compile(launchProject, projectPath, engine, Path.Combine(work, "launch"))[0];
-Require(PackageCompiler.Inspect(launchSetup).Manifest.LaunchAfterInstall == "app.exe"
+var launchManifest = PackageCompiler.Inspect(launchSetup).Manifest;
+Require(launchManifest.LaunchAfterInstall == "app.exe"
     && DeploymentPlan.Create(launchProject, projectPath).LaunchAfterInstall == "app.exe", "Launch target was omitted from the package or plan");
 Expect<InvalidDataException>(() => PackageCompiler.Plan(launchProject with { Scope = "machine" }, projectPath));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(launchProject with { LaunchAfterInstall = "missing.exe" }, projectPath));
 Run(launchSetup, 0, "--preview");
 Run(launchSetup, 0);
+if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
+{
+    string deployedLaunchFile = Path.Combine(root, "app.exe");
+    var launchFile = launchManifest.Files.Single();
+    File.AppendAllText(deployedLaunchFile, "changed");
+    Expect<InvalidDataException>(() => Installer.LaunchInstalledApplication(root, launchFile));
+    File.Copy(originalLaunchFile, deployedLaunchFile, overwrite: true);
+    using var launched = Installer.LaunchInstalledApplication(root, launchFile);
+    Require(launched.WaitForExit(10000), "Verified launch did not exit within the test timeout");
+}
+else if (OperatingSystem.IsWindows())
+    Expect<UnauthorizedAccessException>(() => Installer.LaunchInstalledApplication(root, launchManifest.Files.Single()));
 Run(launchSetup, 0, "--uninstall");
 var folders = new ShortcutFolders(Directory.CreateDirectory(Path.Combine(work, "Desktop")).FullName,
     Directory.CreateDirectory(Path.Combine(work, "Programs")).FullName);

@@ -7,7 +7,7 @@ namespace RelaxPack.Windows;
 
 public static class Installer
 {
-    public static void LaunchInstalledApplication(string root, PayloadFile file)
+    public static System.Diagnostics.Process LaunchInstalledApplication(string root, PayloadFile file)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Launching the installed application requires Windows.");
@@ -21,7 +21,7 @@ public static class Installer
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(executable)!
         };
-        using var process = System.Diagnostics.Process.Start(start)
+        return System.Diagnostics.Process.Start(start)
             ?? throw new IOException($"Could not start {file.Path}.");
     }
 

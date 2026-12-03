@@ -389,7 +389,10 @@ try
                 if (TextDialog.ConfirmOperation(dialogTitle, manifest.Product.Name, catalog["complete"],
                     catalog["launchInstalled"], catalog["closeButton"]))
                 {
-                    try { Installer.LaunchInstalledApplication(directory, manifest.Files.Single(file => file.Path == application)); }
+                    try
+                    {
+                        using var launched = Installer.LaunchInstalledApplication(directory, manifest.Files.Single(file => file.Path == application));
+                    }
                     catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
                         or System.ComponentModel.Win32Exception)
                     {
