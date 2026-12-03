@@ -186,6 +186,34 @@ File.Delete(Path.Combine(removal, "nested", "app.txt"));
 Run(second[0], 0, "--uninstall");
 Require(!Directory.Exists(root) && !Directory.Exists(removal), "Interrupted uninstall was not completed");
 
+if (OperatingSystem.IsWindows())
+{
+    Run(second[0], 0);
+    using var setupImage = File.OpenRead(second[0]);
+    using var archive = Bundle.Open(setupImage);
+    FileStream? occupiedFile = null;
+    int commitRequests = 0;
+    int renameRetries = 0;
+    try
+    {
+        Installer.Apply(root, archive, Bundle.ReadManifest(archive), "uninstall", message =>
+        {
+            if (!message.StartsWith("Windows deferred the uninstall rename", StringComparison.Ordinal))
+                return;
+            renameRetries++;
+            occupiedFile?.Dispose();
+        }, beginCommit: () =>
+        {
+            commitRequests++;
+            // Deny delete sharing after the ordinary file checks have passed.
+            occupiedFile = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        });
+    }
+    finally { occupiedFile?.Dispose(); }
+    Require(commitRequests == 1 && renameRetries == 1 && !Directory.Exists(root) && !Directory.Exists(removal),
+        "Uninstall did not recover from a temporary rename conflict within the original commit");
+}
+
 string corrupt = Path.Combine(work, "corrupt.exe");
 File.Copy(first[0], corrupt);
 using (var stream = File.OpenWrite(corrupt))
