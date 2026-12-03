@@ -104,6 +104,15 @@ public static class Installer
         Paths.ValidateRelative(root[drive.Name.Length..].Replace(Path.DirectorySeparatorChar, '/'));
         string parent = Path.GetDirectoryName(root)!;
         Paths.NoLinks(root);
+        if (operation == "install" && !Path.Exists(Path.Combine(root, Paths.ReceiptName))
+            && !Path.Exists(Path.Combine(root + ".relaxpack-backup", Paths.ReceiptName)))
+        {
+            for (string? ancestor = parent; ancestor is not null; ancestor = Path.GetDirectoryName(ancestor))
+            {
+                if (Path.Exists(Path.Combine(ancestor, Paths.ReceiptName)))
+                    throw new IOException("Choose an installation directory outside an existing RelaxPack installation.");
+            }
+        }
         Directory.CreateDirectory(parent);
         string lockPath = root + ".relaxpack-lock";
         Paths.NoLinks(lockPath);

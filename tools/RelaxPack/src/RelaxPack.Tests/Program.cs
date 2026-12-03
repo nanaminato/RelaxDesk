@@ -68,6 +68,14 @@ using (var engineOutput = new FileStream(extractedEngine, FileMode.CreateNew))
 Require(new FileInfo(receiptSetup).Length > new FileInfo(extractedEngine).Length, "Extracted engine still contains the payload");
 RunProcess(extractedEngine, 0, ["--version"]);
 RunProcess(receiptSetup, 0, ["--silent", "--directory", receiptRoot]);
+string nestedInstall = Path.Combine(receiptRoot, "new-parent", "nested-install");
+RunProcess(first[0], 4, ["--silent", "--directory", nestedInstall]);
+Require(!Directory.Exists(Path.GetDirectoryName(nestedInstall)), "Nested setup changed the existing installation");
+Directory.CreateDirectory(nestedInstall);
+RunProcess(first[0], 4, ["--silent", "--directory", nestedInstall]);
+Require(!Directory.EnumerateFileSystemEntries(nestedInstall).Any(), "Nested setup populated an existing empty directory");
+Directory.Delete(nestedInstall);
+Directory.Delete(Path.GetDirectoryName(nestedInstall)!);
 File.Delete(receiptSetup);
 if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
 {
