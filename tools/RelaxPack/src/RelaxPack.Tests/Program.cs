@@ -137,6 +137,9 @@ Require(File.ReadAllBytes(first[0]).SequenceEqual(File.ReadAllBytes(repeated[0])
 using (var portable = ZipFile.OpenRead(first[1]))
     Require(portable.Entries.Select(entry => entry.FullName).SequenceEqual(new[] { "keep.txt", "nested/app.txt" }), "Unexpected portable files");
 
+string setupUsageError = RunProcess(first[0], 2, ["--silent", "--gui", "--language", "ja-JP"]);
+Require(setupUsageError.Contains("いずれかを選択してください", StringComparison.Ordinal),
+    "Setup did not localize incompatible options before reading the package");
 Run(first[0], 0);
 Require(File.ReadAllText(file) == "version 1", "Install did not write the expected payload");
 File.Delete(file);
@@ -671,7 +674,7 @@ return 0;
 void Run(string setup, int expected, params string[] options)
     => RunProcess(setup, expected, ["--silent", "--directory", root, .. options]);
 
-static void RunProcess(string setup, int expected, string[] options)
+static string RunProcess(string setup, int expected, string[] options)
 {
     var start = new ProcessStartInfo(setup) { UseShellExecute = false, RedirectStandardError = true };
     foreach (var value in options)
@@ -680,6 +683,7 @@ static void RunProcess(string setup, int expected, string[] options)
     string error = process.StandardError.ReadToEnd();
     process.WaitForExit();
     Require(process.ExitCode == expected, $"Setup returned {process.ExitCode}; expected {expected}. {error}");
+    return error;
 }
 
 static T Expect<T>(Action action) where T : Exception

@@ -41,6 +41,7 @@ try
                 break;
             case "--language" when index + 1 < args.Length && language is null:
                 language = args[++index];
+                catalog = new Catalog(language);
                 break;
             case "--language-file" when index + 1 < args.Length && languageFile is null:
                 languageFile = args[++index];
@@ -88,31 +89,31 @@ try
                 components = list == "" ? [] : list.Split(',', StringSplitOptions.TrimEntries);
                 break;
             default:
-                Console.Error.WriteLine("Usage: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--register-app] [--components ID,ID] [--directory PATH] [--repair | --uninstall] [--language TAG] [--language-file FILE] [--log NEW_FILE]");
-                Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id ID --directory ABSOLUTE_PATH [--silent | --gui]");
-                Console.Error.WriteLine("Usage: RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id ID [--silent | --gui]");
+                Console.Error.WriteLine($"""{catalog["setupUsage"]}: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--register-app] [--components ID,ID] [--directory PATH] [--repair | --uninstall] [--language TAG] [--language-file FILE] [--log NEW_FILE]""");
+                Console.Error.WriteLine($"""{catalog["setupUsage"]}: RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id ID --directory ABSOLUTE_PATH [--silent | --gui]""");
+                Console.Error.WriteLine($"""{catalog["setupUsage"]}: RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id ID [--silent | --gui]""");
                 return 2;
         }
     }
     if (receiptUninstall ? productId is null || (machineReceipt ? directory is not null || logPath is not null
         || languageFile is not null || (!silent && !gui) : directory is null) : productId is not null)
     {
-        Console.Error.WriteLine("User receipt uninstall requires --product-id and --directory. Machine receipt uninstall requires --product-id and either --silent or --gui, and uses the fixed Program Files directory.");
+        Console.Error.WriteLine(catalog["setupReceiptOptions"]);
         return 2;
     }
     if ((silent && gui) || (components is not null && operation != "install"))
     {
-        Console.Error.WriteLine("Choose either --silent or --gui. Use --components only for install or upgrade.");
+        Console.Error.WriteLine(catalog["setupModeOptions"]);
         return 2;
     }
     if (registerApp && (operation == "uninstall" || preview))
     {
-        Console.Error.WriteLine("Use --register-app only when installing, upgrading or repairing.");
+        Console.Error.WriteLine(catalog["setupRegistrationOptions"]);
         return 2;
     }
     if (preview && (operation != "install" || logPath is not null))
     {
-        Console.Error.WriteLine("Use --preview with the install flow and without --log.");
+        Console.Error.WriteLine(catalog["setupPreviewOptions"]);
         return 2;
     }
     showDialogs = OperatingSystem.IsWindows() && !silent && (preview || gui || (args.Length == 0 && !Console.IsInputRedirected));
@@ -135,7 +136,7 @@ try
     if (machine && (directory is not null || logPath is not null || languageFile is not null))
         throw new InvalidDataException("Machine packages use their fixed Program Files target and built-in language resources.");
     string desiredLanguage = language ?? CultureInfo.CurrentUICulture.Name;
-    var builtIn = new Catalog(language);
+    var builtIn = catalog;
     if (showDialogs && language is null)
     {
         var tags = Catalog.Languages
