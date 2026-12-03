@@ -32,6 +32,7 @@ function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$tru
     $process=[Diagnostics.Process]::new();$process.StartInfo=$info
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $peak = $null
+    $peakPrivateBytes = $null
     $samples = 0
     try {
         if(!$process.Start()){throw 'Installer did not start'}
@@ -41,6 +42,7 @@ function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$tru
                 $workingSet = $process.WorkingSet64
                 if ($workingSet -gt 0) {
                     $peak = [Math]::Max([long]$peak, $workingSet)
+                    $peakPrivateBytes = [Math]::Max([long]$peakPrivateBytes, $process.PrivateMemorySize64)
                     $samples++
                 }
             } catch [InvalidOperationException] {
@@ -54,7 +56,7 @@ function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$tru
         $clock.Stop()
         $steps.Add([pscustomobject]@{name=$Name;exit_code=$process.ExitCode;
             elapsed_ms=[Math]::Round($clock.Elapsed.TotalMilliseconds, 1);
-            sampled_peak_working_set_bytes=$peak;working_set_samples=$samples})
+            sampled_peak_working_set_bytes=$peak;sampled_peak_private_bytes=$peakPrivateBytes;working_set_samples=$samples})
         if (($process.ExitCode -eq 0) -ne $Success) {
             $log = Join-Path $output ($Name + '.log')
             if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 20 | Write-Host }

@@ -9,6 +9,7 @@ on:
       - 'scripts/package-exe-installers.ps1'
       - 'packaging/installer/**'
       - 'packaging/relaxpack/Build-RoleCandidates.ps1'
+      - 'packaging/relaxpack/Test-RoleUpgrade.ps1'
   workflow_dispatch:
 
 permissions:

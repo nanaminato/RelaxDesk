@@ -51,6 +51,7 @@ function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string
     try {
         $stderr = $process.StandardError.ReadToEndAsync()
         $peakWorkingSet = $null
+        $peakPrivateBytes = $null
         $samples = 0
         do {
             try {
@@ -58,10 +59,14 @@ function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string
                 $workingSet = $process.WorkingSet64
                 if ($workingSet -gt 0) {
                     $peakWorkingSet = [Math]::Max([long]$peakWorkingSet, $workingSet)
+                    $peakPrivateBytes = [Math]::Max([long]$peakPrivateBytes, $process.PrivateMemorySize64)
                     $samples++
                 }
             } catch [InvalidOperationException] {
                 if (!$process.HasExited) { throw }
+            }
+            if ($clock.Elapsed.TotalSeconds -ge 180 -and !$process.HasExited) {
+                throw "Installer still running: $file; retain process and fixture for inspection"
             }
         } until ($process.WaitForExit(25))
         $clock.Stop()
@@ -71,6 +76,7 @@ function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string
         return [pscustomobject]@{
             elapsedMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
             sampledPeakWorkingSetBytes = $peakWorkingSet
+            sampledPeakPrivateBytes = $peakPrivateBytes
             workingSetSamples = $samples
         }
     } finally { $process.Dispose() }
