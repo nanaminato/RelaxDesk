@@ -145,6 +145,8 @@ The confirmation page shows the publisher, installation scope, destination, and 
 
 In graphical mode, setup advances the progress bar as it verifies files in staging. Cancel discards the staged files before the final commit. During repair or upgrade, the previous installation stays in place until commit begins.
 
+Confirmation dialogs initially focus **Cancel**. On Windows Home x64, the plain-files installer was opened in graphical mode with a fresh destination. Pressing Enter at the confirmation returned exit code 5 and left the destination absent.
+
 To require acceptance of a license, add translations in Studio's Licenses tab or use a `licenses` array with `language` and `text` entries in the project JSON. Include an `en-US` fallback. Setup uses the selected language or the fallback and displays the text before installing or repairing. For a deployment whose terms have already been accepted, supply `--silent --accept-license`. Uninstall never requires license acceptance.
 
 ## Project format
