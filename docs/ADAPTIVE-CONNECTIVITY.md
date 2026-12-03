@@ -11,6 +11,8 @@
 
 验证入口为 `dotnet run --project src/RelaxDesk.Tests -c Release -- --host-listen` 和 `--loopback-relay`。物理验收时使用相同 Host 端口分别从 IPv4、IPv6 Viewer 连接并核对同一 TLS 指纹，走完首次批准、桌面、输入和断开。分别在显式 IPv4、显式 IPv6、IPv4-only 和双栈环境验证 TCP 与 QUIC，并在切换网卡后核对后续连接的候选代次。记录首帧、附加通道、丢包回退和资源用量。
 
+Windows Viewer 的 `--file-reattach-contracts <Host.dll> <output> ipv6` 和 `--control-fallback-contracts <Host.dll> <output> ipv6` 使用只绑定 `::1` 的合成 Host，检查固定证书、一次审批、实际呈现、文件续传或 QUIC 控制故障后回到原 TLS，并正常断开。角色包验收在系统支持 IPv6 时执行两项检查。
+
 ## 1. 基线与问题
 
 - Core/Connection/HostListenAddress.cs 已解析 0.0.0.0 与 ::；Core/Transport/DirectTcpCandidates.cs 已按 dualMode 收集活动网卡地址。不能据此断言所有 Host 入口均默认双栈，实施前检查实际 TCP、QUIC、服务启动参数和防火墙。

@@ -14,7 +14,7 @@ public sealed partial class ViewerWindow
 {
     Action<SessionClient>? fileConnectionForVerification;
 
-    internal static void VerifyFileReattach(Application app, string hostPath, string output, bool controlFallback = false)
+    internal static void VerifyFileReattach(Application app, string hostPath, string output, bool controlFallback = false, bool ipv6 = false)
     {
         const string user = "file-recovery-fixture";
         string password = Guid.NewGuid().ToString("N");
@@ -24,7 +24,9 @@ public sealed partial class ViewerWindow
         string source = Path.Combine(root, "transfer.bin");
         byte[] payload = RandomNumberGenerator.GetBytes(3 * 1024 * 1024);
         File.WriteAllBytes(source, payload);
-        using var reservation = new TcpListener(IPAddress.Loopback, 0);
+        var address = ipv6 ? IPAddress.IPv6Loopback : IPAddress.Loopback;
+        string loopback = address.ToString();
+        using var reservation = new TcpListener(address, 0);
         reservation.Start();
         int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
         reservation.Stop();
@@ -37,7 +39,7 @@ public sealed partial class ViewerWindow
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         if (managed) start.ArgumentList.Add(executable);
-        foreach (string arg in new[] { "--shell", "--file-root", hostRoot, "127.0.0.1", port.ToString(), "test-clipboard-files" })
+        foreach (string arg in new[] { "--shell", "--file-root", hostRoot, loopback, port.ToString(), "test-clipboard-files" })
             start.ArgumentList.Add(arg);
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         using var host = Process.Start(start) ?? throw new IOException("Fixture Host did not start");
@@ -85,13 +87,15 @@ public sealed partial class ViewerWindow
             try
             {
                 string pin = await ready.Task.WaitAsync(ct);
-                var target = new ConnectionTarget("127.0.0.1", port, true, pin, password,
+                var target = new ConnectionTarget(loopback, port, true, pin, password,
                     SessionCapabilities.All, Network: controlFallback ? NetworkMode.Auto : NetworkMode.Tcp,
                     FullControl: true, UserName: user, RgbLossless: true);
                 running = window.ConnectVideoAttempt(target, null, ct, () => { });
                 await Until(() => window.smokeFrames > 0 && window.fileQueue is not null && connection is not null);
                 if (connection is not { SupportsFileRecovery: true, Data: { } oldFile })
                     throw new IOException("Viewer did not negotiate file reattachment");
+                if (connection.DirectControlEndpoint != new ConnectionEndpoint(loopback, port))
+                    throw new IOException("Viewer connected to an unexpected control endpoint");
                 var oldControl = connection.Control;
                 var oldVideo = connection.Video;
                 if (controlFallback)
@@ -108,9 +112,12 @@ public sealed partial class ViewerWindow
                         !ReferenceEquals(connection.Data, oldFile) || Volatile.Read(ref approvals) != 1)
                         throw new IOException("WPF did not preserve video and files during control fallback");
                     Console.WriteLine($"PASS WPF replaced failed QUIC control with original TLS in {handoffMs:F1} ms while UDP video and file attachment continued");
+                    if (ipv6) Console.WriteLine("PASS WPF IPv6 loopback session retained UDP video after control fallback");
                     await Finish();
                     return;
                 }
+                if (oldVideo.TransportName != "TCP/TLS")
+                    throw new IOException("Viewer did not establish the expected TCP video stream");
                 var originalQueue = window.fileQueue!;
                 var id = (await originalQueue.EnqueueUploads([source], "", ct)).Single();
                 await Until(() => originalQueue.Snapshot().Any(job => job.Id == id && job.CompletedBytes >= 128 * 1024));
@@ -130,6 +137,7 @@ public sealed partial class ViewerWindow
                         $"new_file={!ReferenceEquals(connection.Data, oldFile)}, same_control={ReferenceEquals(connection.Control, oldControl)}, " +
                         $"same_video={ReferenceEquals(connection.Video, oldVideo)}, frames_after_cut={window.smokeFrames - frameAtCut}, approvals={Volatile.Read(ref approvals)}");
                 Console.WriteLine($"PASS WPF kept the same upload job, resumed at byte {restored.ResumedFrom}, and matched SHA-256 in {Stopwatch.GetElapsedTime(cutAt).TotalMilliseconds:F1} ms with live video and original control");
+                if (ipv6) Console.WriteLine("PASS WPF IPv6 loopback session retained TCP video and control during file reattachment");
                 await Finish();
             }
             catch (Exception error)

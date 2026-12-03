@@ -227,6 +227,14 @@ try {
     Confirm ($fileReattach -match 'PASS WPF kept the same upload job, resumed at byte [1-9][0-9]*, and matched SHA-256.*with live video and original control') 'Packaged file reattachment and upload queue evidence missing'
     $controlFallback = Invoke-App 'packaged-control-fallback' $viewerExe @('--control-fallback-contracts', $hostExe, (Join-Path $output 'control-fallback-fixtures')) 90
     Confirm ($controlFallback -match 'PASS WPF replaced failed QUIC control with original TLS.*while UDP video and file attachment continued') 'Packaged QUIC control handoff evidence missing'
+    if ([Net.Sockets.Socket]::OSSupportsIPv6) {
+        $ipv6Files = Invoke-App 'packaged-ipv6-file-reattach' $viewerExe @('--file-reattach-contracts', $hostExe, (Join-Path $output 'ipv6-file-fixtures'), 'ipv6')
+        Confirm ($ipv6Files.Contains('PASS WPF IPv6 loopback session retained TCP video and control during file reattachment')) 'Packaged IPv6 TCP recovery evidence missing'
+        $ipv6Control = Invoke-App 'packaged-ipv6-control-fallback' $viewerExe @('--control-fallback-contracts', $hostExe, (Join-Path $output 'ipv6-control-fixtures'), 'ipv6')
+        Confirm ($ipv6Control.Contains('PASS WPF IPv6 loopback session retained UDP video after control fallback')) 'Packaged IPv6 QUIC fallback evidence missing'
+    } else {
+        $steps.Add([pscustomobject]@{name='packaged-ipv6-sessions';status='NOT_TESTED';reason='IPv6 is unavailable on this OS'})
+    }
     $ticketCheck = Invoke-App 'packaged-direct-control-ticket' $hostExe @('--direct-control-ticket-contract')
     Confirm ($ticketCheck.Contains('PASS pinned TLS direct control attachment rejects malformed, wrong-channel and replayed bindings')) 'Packaged direct control ticket isolation evidence missing'
     if ($TestsApplication) {

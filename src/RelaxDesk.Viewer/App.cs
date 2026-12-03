@@ -87,6 +87,8 @@ public sealed class App : Application
                 ViewerWindow.VerifyFileReattach(app, fileReattachHost, fileReattachOutput);
             else if (args is ["--control-fallback-contracts", var controlFallbackHost, var controlFallbackOutput])
                 ViewerWindow.VerifyFileReattach(app, controlFallbackHost, controlFallbackOutput, controlFallback: true);
+            else if (args is ["--file-reattach-contracts" or "--control-fallback-contracts", var ipv6Host, var ipv6Output, "ipv6"])
+                ViewerWindow.VerifyFileReattach(app, ipv6Host, ipv6Output, controlFallback: args[0] == "--control-fallback-contracts", ipv6: true);
             else if (args is ["--relay-direct-control-contracts"])
                 ViewerWindow.VerifyRelayDirectControl(app);
             else if(args is ["--audio-session-contracts",var audioHost])ViewerWindow.VerifyAudioSession(app,audioHost);
