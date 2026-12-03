@@ -36,6 +36,10 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 ./scripts/test-exe-installers.ps1 -InstallerDirectory build/comparison-inno -OutputDirectory build/home-inno-migration -RunUserIntegration -SkipMachineServicePreview -RelaxPackCandidates build/comparison-relaxpack -VerifyViewerPreferencesMigration
 ```
 
+也可下载对应模式的 `relaxpack-migration-kit-*`，解压后将 `-InstallerDirectory` 指向其中的 `migration-kit/inno`，将 `-RelaxPackCandidates` 指向 `comparison-relaxpack-migration`。套件的旧版和新版安装器由相同角色 ZIP 构建，RelaxPack Viewer 启用了正式 `rdesk.exe` 别名。[迁移套件](https://github.com/nanaminato/RelaxDesk/actions/runs/47113762182#artifacts)
+
+同一份 CI 产物下载到 Windows Home x64 后，框架依赖版和自包含版分别在新建的标准账户中通过 75 项检查。两轮均验证了 Inno → RelaxPack → Inno、Viewer 偏好和设备库保留、正式别名登记接管与清理，以及 Inno 的 Shell 别名启动。临时账户和配置文件已清理，原账户仍保留两个 Inno 安装登记。本轮为静默迁移验收，跳过了机器级预览和 Windows 设置中的图形卸载。
+
 ### 图形安装与完成页验收
 
 角色对照 CI 通过后，以 `relaxpack-role-installers-framework-dependent` 和 `relaxpack-role-installers-self-contained` 上传未签名 Host、Viewer 候选包及校验清单。每个候选包包含完成页启动选项，可用于测试该入口。CI 候选包使用固定的桌面快捷方式，且默认不登记到「已安装的应用」。要同时验收可选桌面组件和应用登记，请使用下述组合候选配置。

@@ -44,7 +44,7 @@ On Windows build 26300, a local workspace test copied a Windows executable, laun
 - Studio's tabs, forms, help, table headers, confirmation prompts and application-level diagnostics support English, Simplified Chinese, Traditional Chinese and Japanese. Underlying SDK, compiler and operating system messages retain their original wording. The selection follows the UI culture or `RELAXPACK_LANGUAGE` at launch, can be changed for the session, and is forwarded to the built installer's preview.
 - Prerequisite inference for custom runtime policies or embedded runtime configuration, custom .NET runtime locations, and a broader publish compatibility matrix.
 - Authenticode acceptance with a trusted release certificate and timestamp service, and complete interruption/power-loss coverage.
-- Matched Inno Setup builds using both deployment modes have been compared using the same application payloads. Framework-dependent roles also passed silent install, upgrade, repair, and uninstall on Windows Home x64 build 26300. Cross-installer migration and graphical installation on clean Windows 10/11 Home remain open. Existing releases retain their Inno Setup recipe pending parity verification.
+- Matched Inno Setup and RelaxPack builds from identical role payloads passed silent migration and Inno fallback on Windows Home x64 in separate clean standard accounts for both runtime deployment modes. The ordinary WPF example completed graphical installation and completion-page launch on Windows Home x64. The RelaxDesk graphical deployment path and formal release switch remain open. [Matched role artifacts](https://github.com/nanaminato/RelaxDesk/actions/runs/47113762182#artifacts)
 
 ## Studio desktop acceptance
 
