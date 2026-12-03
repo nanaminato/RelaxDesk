@@ -54,7 +54,7 @@ internal static class WindowsIceRelayChecks
         Console.WriteLine("PASS background ICE rollback retains startup ICE, pinned QUIC video, and the approved Relay session");
     }
 
-    public static async Task RunDelayedBackgroundRecovery(string hostPath)
+    public static async Task RunDelayedBackgroundRecovery(string hostPath, bool injectLoss = false)
     {
         if (!LibjuiceIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
         LibjuiceIceVideoPath? active = null;
@@ -67,24 +67,47 @@ internal static class WindowsIceRelayChecks
                     var hop = new DelayedDatagramHop(endpoint);
                     hops.Add(hop);
                     return WindowsQuicDatagrams.Connect(hop.Endpoint, certificate);
-                }, true, () => active!.Dispose(), BackgroundRecovery: true,
+                }, true, injectLoss ? null : () => active!.Dispose(), BackgroundRecovery: true,
                 ValidateRecovered: async (viewer, ct) =>
                 {
                     var hop = hops[^1];
                     hop.SetDelay(180);
+                    if (injectLoss) hop.SetDownstreamLossInterval(50);
                     var observed = Stopwatch.StartNew();
                     int frames = 0;
+                    MediaFrame? fallback = null;
                     do
                     {
                         var frame = await viewer.Video.Read(ct);
-                        if (viewer.Video.TransportName != "UDP" || frame.Data.Length == 0)
+                        if (frame.Data.Length == 0)
+                            throw new IOException("The delayed ICE path produced an empty frame");
+                        if (injectLoss && viewer.Video.TransportName == "TCP/TLS")
+                        {
+                            fallback = frame;
+                            break;
+                        }
+                        if (viewer.Video.TransportName != "UDP")
                             throw new IOException("A continuously progressing delayed ICE path fell back early");
                         frames++;
                     }
                     while (observed.Elapsed < TimeSpan.FromSeconds(4));
-                    if (frames < 10 || hop.DelayedDownstream == 0 || hop.DelayedUpstream == 0 || hop.Dropped != 0)
-                        throw new IOException($"Expected sustained delayed video, got frames={frames}, down={hop.DelayedDownstream}, up={hop.DelayedUpstream}, proxy_drops={hop.Dropped}");
-                    Console.WriteLine($"PASS recovered ICE survives 180 ms delay in each direction: frames={frames} delayed_down={hop.DelayedDownstream} delayed_up={hop.DelayedUpstream}");
+                    if (fallback is null && frames < 10 || hop.DelayedDownstream == 0 || hop.DelayedUpstream == 0 || hop.Dropped != 0 ||
+                        injectLoss && hop.InjectedDownstreamDrops == 0)
+                        throw new IOException($"Expected sustained delayed video, got frames={frames}, down={hop.DelayedDownstream}, up={hop.DelayedUpstream}, proxy_drops={hop.Dropped}, injected_drops={hop.InjectedDownstreamDrops}");
+                    if (injectLoss)
+                    {
+                        bool fellBackUnderLoss = fallback is not null;
+                        if (fallback is null)
+                        {
+                            active!.Dispose();
+                            do { fallback = await viewer.Video.Read(ct); } while (viewer.Video.TransportName == "UDP");
+                        }
+                        if (!fallback.KeyFrame || viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
+                            throw new IOException("The lossy ICE path did not restore a Relay keyframe");
+                        Console.WriteLine($"PASS lossy ICE restored a Relay keyframe: loss_triggered={fellBackUnderLoss} reason={viewer.VideoFallback} udp_frames={frames} injected_drops={hop.InjectedDownstreamDrops}");
+                        return;
+                    }
+                    Console.WriteLine($"PASS recovered ICE survives 180 ms delay in each direction: frames={frames} delayed_down={hop.DelayedDownstream} delayed_up={hop.DelayedUpstream} injected_drops={hop.InjectedDownstreamDrops}");
                 }));
         }
         finally

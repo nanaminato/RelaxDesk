@@ -1902,7 +1902,8 @@ internal static class DeviceRelayChecks
             if (ice is { BackgroundRecovery: true })
                 Console.WriteLine("ADAPTIVE_SAMPLE " + JsonSerializer.Serialize(new
                 {
-                    Scenario = ice.StartWithDirectTcp ? "direct-tcp-then-ice" : ice.InterruptHostProbe ? "network-change" : tcpReconnect ? "tcp-reconnect" : ice.ValidateRecovered is not null ? "background-upgrade-delay" :
+                    Scenario = ice.StartWithDirectTcp ? "direct-tcp-then-ice" : ice.InterruptHostProbe ? "network-change" : tcpReconnect ? "tcp-reconnect" : ice.ValidateRecovered is not null ?
+                        (ice.CutUdp is null ? "background-upgrade-delay-loss" : "background-upgrade-delay") :
                         ice.ExpectUdp ? "background-upgrade" : ice.FailQuicAfterNomination ? "quic-attachment-failed" : "nomination-rejected",
                     ApprovalToFirstFrameMs = Stopwatch.GetElapsedTime(approvedAt, firstFrameAt).TotalMilliseconds,
                     FirstFrameToUpgradeMs = upgradeMs,

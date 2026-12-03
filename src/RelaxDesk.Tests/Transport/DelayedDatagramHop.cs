@@ -14,13 +14,16 @@ internal sealed class DelayedDatagramHop : IAsyncDisposable
     readonly Task worker;
     int delayMilliseconds;
     int delayedDownstream, delayedUpstream, dropped;
+    int downstreamLossInterval, injectedDownstreamDrops;
 
     public DelayedDatagramHop(IPEndPoint host) => worker = Forward(host);
     public IPEndPoint Endpoint => (IPEndPoint)socket.Client.LocalEndPoint!;
     public void SetDelay(int milliseconds) => Volatile.Write(ref delayMilliseconds, milliseconds);
+    public void SetDownstreamLossInterval(int interval) => Volatile.Write(ref downstreamLossInterval, interval);
     public int DelayedDownstream => Volatile.Read(ref delayedDownstream);
     public int DelayedUpstream => Volatile.Read(ref delayedUpstream);
     public int Dropped => Volatile.Read(ref dropped);
+    public int InjectedDownstreamDrops => Volatile.Read(ref injectedDownstreamDrops);
 
     async Task Forward(IPEndPoint host)
     {
@@ -31,6 +34,7 @@ internal sealed class DelayedDatagramHop : IAsyncDisposable
         try
         {
             IPEndPoint? viewer = null;
+            int downstreamSinceDrop = 0;
             while (true)
             {
                 UdpReceiveResult packet;
@@ -40,6 +44,13 @@ internal sealed class DelayedDatagramHop : IAsyncDisposable
                 var delay = TimeSpan.FromMilliseconds(Volatile.Read(ref delayMilliseconds));
                 if (packet.RemoteEndPoint.Equals(host))
                 {
+                    int lossInterval = Volatile.Read(ref downstreamLossInterval);
+                    if (lossInterval > 0 && ++downstreamSinceDrop == lossInterval)
+                    {
+                        downstreamSinceDrop = 0;
+                        Interlocked.Increment(ref injectedDownstreamDrops);
+                        continue;
+                    }
                     if (viewer is not null && !incoming.Writer.TryWrite(new(packet.Buffer, viewer, now, delay)))
                         Interlocked.Increment(ref dropped);
                 }

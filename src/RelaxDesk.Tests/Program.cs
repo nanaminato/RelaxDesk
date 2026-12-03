@@ -194,6 +194,11 @@ if (args is ["--relay-background-ice-delay", var delayedRecoveryHostPath])
     await WindowsIceRelayChecks.RunDelayedBackgroundRecovery(delayedRecoveryHostPath);
     return;
 }
+if (args is ["--relay-background-ice-delay-loss", var lossyRecoveryHostPath])
+{
+    await WindowsIceRelayChecks.RunDelayedBackgroundRecovery(lossyRecoveryHostPath, injectLoss: true);
+    return;
+}
 if (args is ["--relay-background-ice-quic-failure", var failedQuicRecoveryHostPath])
 {
     await DeviceDirectoryChecks.Run(failedQuicRecoveryHostPath,
