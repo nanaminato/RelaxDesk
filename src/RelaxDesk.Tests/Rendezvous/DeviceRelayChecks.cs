@@ -746,6 +746,7 @@ internal static class DeviceRelayChecks
                 viewerStart.ArgumentList.Add("--relay-direct-control-contracts");
                 if (ice.WpfReconnectAfterControlLoss) viewerStart.ArgumentList.Add("reconnect");
                 if (ice.WpfRejectApproval) viewerStart.ArgumentList.Add("reject-approval");
+                if (ice.DisableDirectControlMigration) viewerStart.ArgumentList.Add("baseline");
                 string? uploadSource = null;
                 if (ice.WpfFileReattachWithDirectControl)
                 {
@@ -789,7 +790,7 @@ internal static class DeviceRelayChecks
                         return;
                     }
                     await Send("APPROVE " + initialConsent.GetProperty("sessionId").GetString());
-                    string passMarker = ice.WpfFileReattachWithDirectControl ?
+                    string passMarker = ice.DisableDirectControlMigration ? "PASS WPF baseline presents direct video with Relay control" : ice.WpfFileReattachWithDirectControl ?
                         "PASS WPF reattached files through Relay" : "PASS WPF Relay direct control";
                     if (ice.WpfReconnectAfterControlLoss)
                     {
@@ -831,7 +832,8 @@ internal static class DeviceRelayChecks
                     if (!diagnosticLines.Any(line => line.Contains("operation=first-frame after_connect_ms=", StringComparison.Ordinal) &&
                             line.Contains(" attempt_ms=", StringComparison.Ordinal)) ||
                         !diagnosticLines.Any(line => line.Contains("operation=adaptive_path ", StringComparison.Ordinal) &&
-                            line.Contains("video_path=PeerTcp control_path=PeerTcp", StringComparison.Ordinal)) ||
+                            line.Contains(ice.DisableDirectControlMigration ? "video_path=PeerTcp control_path=Relay" :
+                                "video_path=PeerTcp control_path=PeerTcp", StringComparison.Ordinal)) ||
                         diagnosticLines.Any(line => line.Contains(password, StringComparison.Ordinal) || line.Contains(route.DeviceId, StringComparison.Ordinal)))
                         throw new IOException("Viewer diagnostic log omitted the first frame or migrated route, or included private fixture data");
                     if (!ice.WpfFileReattachWithDirectControl && !diagnosticLines.Any(line =>

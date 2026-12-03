@@ -12,7 +12,8 @@ public sealed partial class ViewerWindow
 {
     bool relayControlMigrationForVerification;
 
-    internal static void VerifyRelayDirectControl(Application app, bool reconnect = false, bool fileReattach = false, bool rejectApproval = false)
+    internal static void VerifyRelayDirectControl(Application app, bool reconnect = false, bool fileReattach = false,
+        bool rejectApproval = false, bool baseline = false)
     {
         var route = JsonSerializer.Deserialize<DeviceRelayTarget>(
             Environment.GetEnvironmentVariable("RELAXDESK_TEST_RELAY_TARGET") ?? "null");
@@ -61,6 +62,15 @@ public sealed partial class ViewerWindow
                     if (attempt?.Result.Error is not HostConsentRejectedException || window.smokeFrames != 0)
                         throw new IOException("Rejected approval did not stop the Viewer before its first frame");
                     Console.WriteLine("PASS WPF Host approval rejection stopped before the first frame");
+                    return;
+                }
+                if (baseline)
+                {
+                    await Until(() => window.smokeFrames > 3 && client is not null && Shows(SessionPath.Relay));
+                    if (!startedOnRelay || client?.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay) ||
+                        client.Data is null || client.UsesMigratedDirectControl)
+                        throw new IOException("WPF baseline did not retain direct video, Relay control and a file attachment");
+                    Console.WriteLine("PASS WPF baseline presents direct video with Relay control");
                     return;
                 }
                 await Until(() => window.smokeFrames > 0 && client is { UsesMigratedDirectControl: true } && Shows(SessionPath.PeerTcp));

@@ -105,6 +105,13 @@ if (args is ["--relay-wpf-denied-first-frame", var deniedHost, var deniedViewer]
         WpfDirectControlViewer: deniedViewer, WpfRejectApproval: true));
     return;
 }
+if (args is ["--relay-wpf-control-baseline", var baselineHost, var baselineViewer])
+{
+    await DeviceDirectoryChecks.Run(baselineHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false,
+        WpfDirectControlViewer: baselineViewer, DisableDirectControlMigration: true));
+    return;
+}
 if (args is ["--relay-direct-control-wpf-file-reattach", var wpfFileRecoveryHost, var wpfFileRecoveryViewer])
 {
     await DeviceDirectoryChecks.Run(wpfFileRecoveryHost, new(() => null,

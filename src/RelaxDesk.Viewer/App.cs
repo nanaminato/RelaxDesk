@@ -95,6 +95,8 @@ public sealed class App : Application
                 ViewerWindow.VerifyRelayDirectControl(app, reconnect: true);
             else if (args is ["--relay-direct-control-contracts", "reject-approval"])
                 ViewerWindow.VerifyRelayDirectControl(app, rejectApproval: true);
+            else if (args is ["--relay-direct-control-contracts", "baseline"])
+                ViewerWindow.VerifyRelayDirectControl(app, baseline: true);
             else if (args is ["--relay-direct-control-contracts", "file-reattach"])
                 ViewerWindow.VerifyRelayDirectControl(app, fileReattach: true);
             else if(args is ["--audio-session-contracts",var audioHost])ViewerWindow.VerifyAudioSession(app,audioHost);
