@@ -89,6 +89,8 @@ Sending the stream-end messages and explicitly detaching the D3D manager before 
 
 For the `b057a6b` x64 Host package, 30 Deflate baseline sessions and 30 Deflate migration sessions each passed their per-session native cleanup checks on 2026-12-04. After the 20-second idle window, neither group had connected TCP sockets on the fixture listener. The baseline process went from 335 to 589 handles and the migration process from 329 to 577. These single-run process snapshots leave the retained handles unattributed. Raw results are in `build/adaptive-current-resource-comparison/`.
 
+Two more 30-session migration groups used the same package with hardware and software H.264. Every session released tracked native resources, and neither listener retained connected TCP sockets after 20 seconds. The hardware group continued growing through the last ten sessions, from 981 handles at session 20 to 1,084 at session 30 and 1,041 after idle. The software group went from 661 to 643 and ended at 599. Deflate migration went from 616 to 617 and ended at 577. The comparison reproduces the greater handle retention with hardware encoding on this machine. It leaves the handle types and their lifetime unresolved. See `build/adaptive-current-resource-comparison/codec-comparison.json`.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.
