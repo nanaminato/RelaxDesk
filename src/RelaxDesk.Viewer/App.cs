@@ -239,6 +239,7 @@ public sealed partial class ViewerWindow : Window
     async Task<AttemptResult> ConnectVideoAttempt(ConnectionTarget target, string? previousPin, CancellationToken lifetime, Action onConnected)
     {
         using var diagnosticScope=DiagnosticCorrelation.Begin();
+        long attemptStarted = Stopwatch.GetTimestamp();
         lastChannelTraffic = null;
         managedClipboardBusy = false;
         TrafficAccountingStream? controlTraffic = null, fileTraffic = null, clipboardTraffic = null, audioTraffic = null;
@@ -332,7 +333,11 @@ public sealed partial class ViewerWindow : Window
         {
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
             if (connectedAt != 0 && Interlocked.Exchange(ref firstFrameLogged, 1) == 0)
-                ViewerSessionLog.Record($"first-frame after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} width={frame.Width} height={frame.Height} transport={transport ?? connection.Video.TransportName}");
+            {
+                var paths = connection.ReadSessionPaths();
+                ViewerSessionLog.Record(FormattableString.Invariant(
+                    $"first-frame after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds:F0} reconnect={previousPin is not null} width={frame.Width} height={frame.Height} transport={transport ?? connection.Video.TransportName} video_path={paths.Video} control_path={paths.Control}"));
+            }
             metrics.Frame(0); double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;
             int count = Interlocked.Increment(ref smokeFrames);
             void Update()
@@ -500,11 +505,19 @@ public sealed partial class ViewerWindow : Window
             }, new(connection.DirectControlEndpoint?.ToString() ?? SessionEndpoint, DateTimeOffset.UtcNow,
                     DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                     connection.InputVersion, connection.DisplayVersion, connection.VideoVersion, [.. connection.Features]));
+            SessionPaths? observedPaths = null;
             toolbarStatisticsSource = () =>
             {
                 string transport = connection.Video.TransportName;
+                var paths = connection.ReadSessionPaths();
+                if (paths != observedPaths)
+                {
+                    observedPaths = paths;
+                    ViewerSessionLog.Record(FormattableString.Invariant(
+                        $"adaptive_path after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} video_path={paths.Video} control_path={paths.Control}"));
+                }
                 return new(metrics.ReadCounters(), transport, connection.VideoTransportRevision,
-                    Volatile.Read(ref latestControlRtt), connection.ReadSessionPaths(), AttachmentPaths());
+                    Volatile.Read(ref latestControlRtt), paths, AttachmentPaths());
             };
 
             void RequestKeyFrame()

@@ -22,6 +22,8 @@ public sealed partial class ViewerWindow
             throw new InvalidDataException("Expected a pinned loopback Relay fixture");
 
         var window = new ViewerWindow { ShowActivated = false, relayControlMigrationForVerification = true };
+        if (Environment.GetEnvironmentVariable("RELAXDESK_TEST_RELAY_LOG") is { } logPath)
+            ViewerSessionLog.VerifyAt(new DiagnosticFileLog(logPath));
         window.ConfigureManagedSessionFixture();
         if (fileReattach) window.SelectFileRateForVerification(2);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

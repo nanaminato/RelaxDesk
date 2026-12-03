@@ -751,6 +751,8 @@ internal static class DeviceRelayChecks
                 }
                 viewerStart.Environment["RELAXDESK_TEST_RELAY_TARGET"] = JsonSerializer.Serialize(route);
                 viewerStart.Environment["RELAXDESK_TEST_RELAY_PASSWORD"] = password;
+                string viewerLog = Path.Combine(folder, "wpf-adaptive.log");
+                viewerStart.Environment["RELAXDESK_TEST_RELAY_LOG"] = viewerLog;
                 using var wpf = Process.Start(viewerStart) ?? throw new IOException("Could not start WPF Viewer");
                 try
                 {
@@ -790,6 +792,22 @@ internal static class DeviceRelayChecks
                     Console.Write(report);
                     if (wpf.ExitCode != 0 || !report.Contains(passMarker, StringComparison.Ordinal))
                         throw new IOException(await viewerErrors);
+                    var diagnosticLines = await File.ReadAllLinesAsync(viewerLog, ct);
+                    if (!diagnosticLines.Any(line => line.Contains("operation=first-frame after_connect_ms=", StringComparison.Ordinal) &&
+                            line.Contains(" attempt_ms=", StringComparison.Ordinal)) ||
+                        !diagnosticLines.Any(line => line.Contains("operation=adaptive_path ", StringComparison.Ordinal) &&
+                            line.Contains("video_path=PeerTcp control_path=PeerTcp", StringComparison.Ordinal)) ||
+                        diagnosticLines.Any(line => line.Contains(password, StringComparison.Ordinal) || line.Contains(route.DeviceId, StringComparison.Ordinal)))
+                        throw new IOException("Viewer diagnostic log omitted the first frame or migrated route, or included private fixture data");
+                    if (!ice.WpfFileReattachWithDirectControl && !diagnosticLines.Any(line =>
+                        line.Contains("operation=adaptive_path ", StringComparison.Ordinal) &&
+                        line.Contains(ice.WpfReconnectAfterControlLoss ? "video_path=Relay control_path=Relay" :
+                            "video_path=PeerTcp control_path=Relay", StringComparison.Ordinal)))
+                        throw new IOException("Viewer diagnostic log omitted the recovered route");
+                    foreach (string line in diagnosticLines.Where(line => line.Contains("operation=first-frame ", StringComparison.Ordinal) ||
+                        line.Contains("operation=adaptive_path ", StringComparison.Ordinal)))
+                        Console.WriteLine(line);
+                    Console.WriteLine("PASS WPF diagnostics record first-frame timing and active routes without the fixture password or device ID");
                     if (uploadSource is not null)
                     {
                         await using var source = File.OpenRead(uploadSource);

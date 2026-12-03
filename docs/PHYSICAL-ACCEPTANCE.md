@@ -22,3 +22,7 @@
 锁屏、UAC、管理员窗口、显卡设备丢失与跨账户服务是独立场景；普通桌面成功不能代替它们。
 
 每项记录通过、失败或未测，附版本和复现步骤。性能采样按[比较方法](BENCHMARKS.md)和[弱网指南](WEAK-NETWORK-TESTING.md)执行；没有外部仪器时将物理 input-to-photon 标为未测。
+
+## 自适应选路证据
+
+在 Windows Viewer 打开诊断日志后，按 [自适应连接架构的场景矩阵](ADAPTIVE-CONNECTIVITY.md#9-实施顺序与验收) 逐项测试。使用日志中同一 `correlation_id` 的 `first-frame` 和 `adaptive_path` 行核对首帧与视频、控制路径的变化。`attempt_ms` 从本次连接尝试开始计时，包含首次审批等待。`after_connect_ms` 从会话协商完成计时。控制或视频切换时，`adaptive_path` 使用同一时钟，记录 Viewer 首次观察到该路径的时间。另记外部断网或恢复的操作时刻、实际网络类型和测试结果。每个场景单独汇总，同一本机回环结果留在自动化报告中。
