@@ -56,6 +56,8 @@ dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r androi
 
 安装后，在「设置 → 诊断 → 检查原生 ICE 和 QUIC」运行本机自检。该操作用 libjuice 收集回环候选并读取 QUIC 库 ABI。`adb logcat -d -s RelaxDesk:I` 中的 `ice_runtime_check` 可确认结果。自检只访问本机回环，跨设备提名及切换仍需按真机矩阵测试。
 
+对带原生库的 x64 测试 APK，可给 `scripts/test-android-emulator.py` 加 `--require-ice-runtime`。脚本通过诊断菜单触发自检，并等待本次运行的成功结果。APK 缺库、自检失败或没有结果都会使测试失败。
+
 ```powershell
 dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
 ```

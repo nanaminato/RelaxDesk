@@ -25,7 +25,7 @@ def run(*args: str, timeout: int = 30) -> str:
 
 def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None,
           api: int = 37, quic_host: str | None = None, switch_network: bool = False,
-          require_quic_rtt: bool = False) -> None:
+          require_quic_rtt: bool = False, require_ice_runtime: bool = False) -> None:
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -339,6 +339,24 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
     language = "zh-CN" if more.get("content-desc") == "更多选项" else "en"
     locale = Path(__file__).resolve().parent.parent / "src/RelaxDesk.Android/Assets/Locales" / f"{language}.json"
     labels = json.loads(locale.read_text(encoding="utf-8"))
+    if require_ice_runtime:
+        diagnostics()
+        check = node(labels["diag_ice_runtime"])
+        device("logcat", "-c")
+        tap(check)
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            logs = device("logcat", "-d", "-s", "RelaxDesk:I", timeout=5)
+            result = re.search(r"\bice_runtime_check result=(\w+)", logs)
+            if result:
+                if result[1] != "diag_ice_runtime_ok":
+                    raise RuntimeError(f"Android native ICE and QUIC self-test failed: {result[1]}")
+                print("PASS Android loaded the native QUIC library and gathered an ICE loopback candidate", flush=True)
+                break
+            time.sleep(0.5)
+        else:
+            raise TimeoutError("No Android native ICE and QUIC self-test result")
+        launch()
     if quic_host:
         app_quic()
     elif fixture:
@@ -361,8 +379,9 @@ if __name__ == "__main__":
     parser.add_argument("--quic-host", metavar="HOST_DLL")
     parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
     parser.add_argument("--require-quic-rtt", action="store_true", help="Require a nonzero RTT from the packaged native QUIC library")
+    parser.add_argument("--require-ice-runtime", action="store_true", help="Require the installed APK to pass the native ICE and QUIC self-test")
     args = parser.parse_args()
     if (args.switch_network or args.require_quic_rtt) and not args.quic_host:
         parser.error("--switch-network and --require-quic-rtt require --quic-host")
     smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network,
-          args.require_quic_rtt)
+          args.require_quic_rtt, args.require_ice_runtime)
