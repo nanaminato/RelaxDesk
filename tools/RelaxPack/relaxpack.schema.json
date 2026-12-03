@@ -6,6 +6,27 @@
   "required": ["schemaVersion", "product", "sources"],
   "if": { "required": ["installedAppIcon"], "properties": { "installedAppIcon": { "type": "string" } } },
   "then": { "required": ["registerInstalledApp"], "properties": { "registerInstalledApp": { "const": true } } },
+  "allOf": [
+    {
+      "if": { "required": ["scope"], "properties": { "scope": { "const": "machine" } } },
+      "then": {
+        "properties": {
+          "installDirectory": { "enum": [null, "{programFiles}/RelaxPack.{productId}/App"] },
+          "launchAfterInstall": { "type": "null" },
+          "shortcuts": { "maxItems": 0 },
+          "registry": { "maxItems": 0 },
+          "environmentVariables": { "maxItems": 0 },
+          "actions": { "maxItems": 0 }
+        }
+      },
+      "else": {
+        "properties": {
+          "installDirectory": { "pattern": "^\\{localAppData\\}/.+$", "default": "{localAppData}/Programs/{productId}" },
+          "services": { "maxItems": 0 }
+        }
+      }
+    }
+  ],
   "properties": {
     "schemaVersion": { "const": 1 },
     "product": {
@@ -37,7 +58,7 @@
     },
     "portableZip": { "type": "boolean", "default": false },
     "compression": { "enum": ["optimal", "fastest", "smallestSize", "none", null], "default": "optimal" },
-    "scope": { "enum": ["user", "machine", null], "default": "user" },
+    "scope": { "enum": ["user", "machine", null], "default": "user", "description": "User scope installs without elevation. Machine scope requires administrator approval and uses a fixed Program Files location." },
     "registerInstalledApp": { "type": "boolean", "default": false, "description": "Register the installation in Windows Installed Apps for the selected scope." },
     "installedAppIcon": { "type": ["string", "null"], "pattern": "\\.(?:[Ee][Xx][Ee]|[Ii][Cc][Oo])$", "description": "Required payload file destination for the Installed Apps icon. Requires registerInstalledApp to be true." },
     "launchAfterInstall": { "type": ["string", "null"], "pattern": "\\.[Ee][Xx][Ee]$", "description": "Required executable destination offered after a successful interactive user installation." },
@@ -49,7 +70,7 @@
         "additionalProperties": false,
         "required": ["name", "displayName", "executable"],
         "properties": {
-          "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" },
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$", "description": "Unique Windows service name starting with the product ID followed by a dot." },
           "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
           "executable": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$" },
           "automaticStart": { "type": "boolean", "default": false, "description": "Start with Windows. Setup leaves the service stopped after registering it." }
@@ -119,7 +140,7 @@
         }
       }
     },
-    "installDirectory": { "type": ["string", "null"], "pattern": "^\\{localAppData\\}/.+$", "default": "{localAppData}/Programs/{productId}" },
+    "installDirectory": { "type": ["string", "null"], "description": "Optional directory template. User scope starts with {localAppData}/ and supports {productId} as a whole segment. Machine scope uses {programFiles}/RelaxPack.{productId}/App." },
     "components": {
       "type": ["array", "null"],
       "items": {
@@ -195,7 +216,7 @@
       }
     },
     "runtimeRequirements": {
-      "type": "array",
+      "type": ["array", "null"],
       "uniqueItems": true,
       "items": {
         "type": "object",
@@ -206,10 +227,10 @@
           "minimumVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
           "architecture": { "enum": ["x64", "x86", "arm64"] },
           "exactVersion": { "type": "boolean", "default": false, "description": "Require the specified patch version exactly." },
-          "rollForward": { "enum": ["Minor", "LatestMinor", "Major", "LatestMajor"], "description": "Allow an installed runtime above the specified major/minor branch according to this .NET policy. Omit to allow patches only." }
+          "rollForward": { "enum": ["Minor", "LatestMinor", "Major", "LatestMajor", null], "description": "Allow an installed runtime above the specified major/minor branch according to this .NET policy. Omit to allow patches only." }
         },
         "if": { "required": ["exactVersion"], "properties": { "exactVersion": { "const": true } } },
-        "then": { "not": { "required": ["rollForward"] } }
+        "then": { "properties": { "rollForward": { "type": "null" } } }
       }
     }
   },
