@@ -32,6 +32,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 在 Windows 2025 托管验收中，框架依赖和自包含两种模式各验证了 Host 与 Viewer 的 Inno 目录保护。针对真实 Inno 安装目录运行同载荷 RelaxPack 包时，四次尝试均因缺少 RelaxPack 收据返回退出码 `4`。测试核对 Inno 收据登记、载荷和快捷方式，随后完成正常卸载。此结果覆盖拒绝覆盖这一迁移保护；用户数据迁移和发布切换仍待验证。[双模式验收](https://github.com/nanaminato/RelaxDesk/actions/runs/46999307450)
 
+后续切换演练的两种模式均通过 66 项检查。Host 和 Viewer 从 Inno 正常卸载后，RelaxPack 成功复用原测试路径，写入自身收据并在卸载时清理目录。测试把 Inno 保留的 Host 文件移到安装目录外，再核对切换前后的 SHA-256。此结果覆盖测试夹具中的文件保留。实际应用数据的读取和 Windows Home 上的切换仍待验收。[切换报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47000353993)
+
 ## 同载荷实测
 
 本机工作区的 `build/relaxpack-framework-comparison-relaxpack` 和 `build/relaxpack-framework-comparison-inno` 分别保留 `33f4598` 同载荷实验的候选包与 Inno 基线包。比较脚本会独立核对两个目录的 EXE 长度和 SHA-256。较新的 `build/relaxpack-role-report-contract` 保留 `91cd625` 载荷的两份未签名候选包及 `candidates.json`，对应的静默验收报告位于 `build/relaxpack-role-report-validation/fresh-results.json`。这些路径是本机生成目录。
