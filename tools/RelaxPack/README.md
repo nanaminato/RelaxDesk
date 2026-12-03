@@ -86,7 +86,7 @@ The `installedApp` field in a deployment plan reports the registry hive, uninsta
 
 A shortcut can reference a declared component through its `component` field. A desktop shortcut can therefore be optional even when its executable is required. The deployment plan and Setup both honor component selection. Silent callers can select components with `--components`, and Setup records the selection for repair and subsequent upgrades.
 
-Set `launchAfterInstall` to the destination of a required `.exe` to offer an **Open application** button after a successful graphical user install or upgrade. Setup offers this choice only from a non-elevated session and verifies the installed executable before launching. Silent deployment, repair, uninstall and preview do not launch the application.
+Set `launchAfterInstall` to the destination of a required `.exe` to offer an **Open application** button after a successful graphical user install or upgrade. Setup offers this choice only from a non-elevated session and verifies the installed executable before launching. The graphical preview shows the button and explains that the application stays closed. Silent deployment, repair, and uninstall also leave the application closed.
 
 ## Sign a package
 

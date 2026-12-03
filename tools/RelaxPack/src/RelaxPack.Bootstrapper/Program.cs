@@ -311,7 +311,11 @@ try
             string summary = $"{catalog["previewComplete"]}\n\n{catalog["previewFiles"]}: {files.Count}\n{catalog["previewShortcuts"]}: {shortcutCount}";
             foreach (var component in available.Where(component => selected.Contains(component.Id)))
                 summary += $"\n• {DescribeComponent(component)?.Name ?? component.Name}";
-            TextDialog.Notify(dialogTitle, catalog["previewTitle"], summary, catalog["closeButton"]);
+            if (manifest.LaunchAfterInstall is not null)
+                TextDialog.ConfirmOperation(dialogTitle, $"{summary}\n\n{catalog["previewLaunchHint"]}", catalog["previewTitle"],
+                    catalog["launchInstalled"], catalog["closeButton"]);
+            else
+                TextDialog.Notify(dialogTitle, catalog["previewTitle"], summary, catalog["closeButton"]);
         }
         return 0;
     }
