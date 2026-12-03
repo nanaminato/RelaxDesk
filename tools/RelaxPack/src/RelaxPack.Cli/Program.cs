@@ -52,6 +52,8 @@ try
         {
             string path = Path.GetFullPath(args[1]);
             string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[2]));
+            if (!Directory.Exists(directory))
+                return Report(new("SOURCE_DIRECTORY_NOT_FOUND", catalog["cliSourceDirectoryNotFound"], Diagnostic: new("$.sources[0].directory", null, null)), 4);
             string name = Path.GetFileName(directory);
             if (name.Length == 0) name = "Application";
             var product = args.Length == 7 ? new Product(args[3], args[4], args[5], args[6])
