@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
+using Microsoft.Win32;
 using RelaxPack.Compiler;
 using RelaxPack.Core;
 using RelaxPack.DotNet;
@@ -641,8 +642,10 @@ void ApplyShortcutTest(string setup, string action, string[]? components = null)
 }
 if (args.Length == 4)
 {
+    string signedProductId = $"Example.Signed.{Guid.NewGuid():N}";
     var signed = PackageCompiler.Compile(project with
     {
+        Product = project.Product with { Id = signedProductId },
         InstallerCatalogs = [new("fr", new() { ["complete"] = "Installation terminée." })]
     }, projectPath, engine, Path.Combine(work, "signed"),
         new AuthenticodeOptions(args[2], args[3]));
@@ -666,6 +669,29 @@ if (args.Length == 4)
     Run(signed[0], 0);
     Run(signed[0], 0, "--uninstall");
     Console.WriteLine("PASS: Authenticode signed setup inspection and silent lifecycle.");
+    if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
+    {
+        Run(signed[0], 0, "--register-app");
+        string key = InstalledAppRegistration.Key(signedProductId).Replace('/', '\\');
+        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(signed[0])));
+        string cachedSetup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "RelaxPack", "Uninstallers", hash + ".exe");
+        var uninstall = new[] { "--uninstall-receipt", "--product-id", signedProductId, "--directory", root, "--silent" };
+        using (var registration = Registry.CurrentUser.OpenSubKey(key))
+        {
+            Require((string?)registration?.GetValue("QuietUninstallString") ==
+                $"\"{cachedSetup}\" --uninstall-receipt --product-id {signedProductId} --directory \"{root}\" --silent",
+                "Installed Apps did not register the signed cached setup");
+        }
+        Require(File.ReadAllBytes(cachedSetup).AsSpan().SequenceEqual(File.ReadAllBytes(signed[0])),
+            "Cached uninstaller did not preserve the signed setup bytes");
+        Run(signed[0], 0, "--repair", "--register-app");
+        RunProcess(cachedSetup, 0, uninstall);
+        using var removedRegistration = Registry.CurrentUser.OpenSubKey(key);
+        Require(!Directory.Exists(root) && removedRegistration?.GetValue("QuietUninstallString") is null,
+            "Signed cached uninstall left the app or its uninstall command");
+        Console.WriteLine("PASS: signed Installed Apps registration, repair and cached uninstall.");
+    }
 }
 var customCatalogSetup = PackageCompiler.Compile(project with
 {
