@@ -70,6 +70,8 @@ After building, use **Preview built setup** to open the generated installer's in
 
 ## CLI contract
 
+Run `relaxpack --help` to list commands or `relaxpack plan --help` for a command's accepted forms.
+
 | Command | Arguments |
 | --- | --- |
 | `init` | `PROJECT DIRECTORY [ID NAME VERSION PUBLISHER]` |

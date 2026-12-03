@@ -36,13 +36,14 @@ try
         }
     }
     string command = args.FirstOrDefault() ?? "help";
+    if (args is ["help", var topic])
+        return WriteHelp(topic);
+    if (args is [var topicCommand, "--help"])
+        return WriteHelp(topicCommand);
     switch (command)
     {
-        case "help" when args.Length <= 1:
-            Console.WriteLine(catalog["cliHelp"]);
-            Console.WriteLine("relaxpack [--language TAG] [--language-file PATH] COMMAND");
-            Console.WriteLine("init PROJECT DIRECTORY [ID NAME VERSION PUBLISHER] | validate PROJECT | plan PROJECT | plan --deployment PROJECT [--components ID,ID] | compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]] | inspect --package SETUP | inspect --trusted PATH | inspect --runtime-requirements EXE | init-dotnet --trusted PROJECT INPUT PUBLISHED [--project PATH] | publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run] | schema | version");
-            return 0;
+        case "help" or "--help" or "-h" when args.Length <= 1:
+            return WriteHelp(null);
         case "version" when args.Length == 1:
             return Report(new("OK", "0.1.0"));
         case "schema" when args.Length == 1:
@@ -161,6 +162,34 @@ catch (Exception error) when (error is IOException or UnauthorizedAccessExceptio
 int MissingSourceDirectory() =>
     Report(new("SOURCE_DIRECTORY_NOT_FOUND", catalog["cliSourceDirectoryNotFound"],
         Diagnostic: new("$.sources[0].directory", null, null)), 4);
+
+int WriteHelp(string? command)
+{
+    string[] usage =
+    [
+        "init PROJECT DIRECTORY [ID NAME VERSION PUBLISHER]",
+        "init-dotnet --trusted PROJECT INPUT PUBLISHED [--project PATH]",
+        "inspect --package SETUP",
+        "inspect --trusted PATH",
+        "inspect --runtime-requirements EXE",
+        "validate PROJECT",
+        "plan PROJECT",
+        "plan --deployment PROJECT [--components ID,ID]",
+        "compile PROJECT ENGINE OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]]",
+        "publish --trusted CSPROJ OUTPUT TFM|- RID|- [--self-contained] [--single-file] [--ready-to-run]",
+        "schema",
+        "version"
+    ];
+    var lines = command is null ? usage
+        : usage.Where(line => line == command || line.StartsWith(command + " ", StringComparison.Ordinal)).ToArray();
+    if (lines.Length == 0)
+        return Report(new("USAGE", catalog["cliUsage"]), 2);
+    Console.WriteLine(catalog["cliHelp"]);
+    Console.WriteLine("relaxpack [--language TAG] [--language-file PATH] COMMAND");
+    foreach (string line in lines)
+        Console.WriteLine("  " + line);
+    return 0;
+}
 
 static int Report(CommandResult result, int exitCode = 0)
 {

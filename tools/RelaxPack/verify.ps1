@@ -44,6 +44,15 @@ try {
     if ($LASTEXITCODE) { throw "Installer acceptance failed ($LASTEXITCODE)." }
 
     $cli = Join-Path $PSScriptRoot 'src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+    $help = (& dotnet $cli --help) -join "`n"
+    if ($LASTEXITCODE -or $help -notmatch '(?m)^  init ' -or $help -notmatch '(?m)^  compile ') {
+        throw 'CLI general help must list supported commands.'
+    }
+    $help = (& dotnet $cli --language ja-JP plan --help) -join "`n"
+    if ($LASTEXITCODE -or $help -notmatch 'RelaxPack コマンド' -or
+        $help -notmatch '(?m)^  plan --deployment ' -or $help -match '(?m)^  compile ') {
+        throw 'CLI command help must show only the localized plan topic.'
+    }
     $invalidProject = Join-Path $output 'invalid-project.json'
     $diagnosticFile = Join-Path $output 'invalid-project.stderr.json'
     Set-Content -LiteralPath $invalidProject -Encoding utf8 -Value @('{', '  "schemaVersion": "一"', '}')
