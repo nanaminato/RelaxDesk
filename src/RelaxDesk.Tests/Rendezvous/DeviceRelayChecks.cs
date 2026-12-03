@@ -11,10 +11,29 @@ using System.Text.Json;
 using RelaxDesk.Core;
 
 internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoint, X509Certificate2, IQuicDatagrams> Connect,
-    bool ExpectUdp, Action? CutUdp = null, bool RequestFile = false, bool ExpectQuicFile = false, bool RequestControl = false, bool ExpectQuicControl = false);
+    bool ExpectUdp, Action? CutUdp = null, bool RequestFile = false, bool ExpectQuicFile = false, bool RequestControl = false, bool ExpectQuicControl = false,
+    bool BackgroundRecovery = false, bool TcpReconnect = false, Func<SessionClient, CancellationToken, Task>? ValidateRecovered = null,
+    bool InterruptHostProbe = false, bool StartWithDirectTcp = false, bool StandbyUnavailable = false, bool DirectTcpSoak = false,
+    bool SameSessionFileRecovery = false, bool SameSessionControlFallback = false);
 
 internal static class DeviceRelayChecks
 {
+    sealed class RejectVideoUpgrade(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation) =>
+            request.RequestUri?.AbsolutePath == DeviceRelayProtocol.ViewerPath &&
+            request.Headers.TryGetValues(DeviceRelayProtocol.ChannelHeader, out var channels) &&
+            channels.Contains(nameof(SessionStreamKind.Video))
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))
+                : base.SendAsync(request, cancellation);
+    }
+
+    sealed class OfflineDirectoryTransport : ISessionTransport
+    {
+        public ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation) =>
+            ValueTask.FromException<SessionStream>(new IOException("The directory and Relay are unavailable"));
+    }
+
     sealed class DownloadSink(byte[] expected) : IIncomingTransferFile
     {
         readonly MemoryStream received = new(expected.Length);
@@ -105,6 +124,30 @@ internal static class DeviceRelayChecks
         }
         using (var wrong = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath, new DeviceRelayRequest(Guid.NewGuid(), deviceId, viewerKey), ct))
             if (wrong.StatusCode != HttpStatusCode.NotFound) throw new IOException("Relay accepted the wrong namespace");
+        if (verifyQuota)
+        {
+            using var response = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath, new DeviceRelayRequest(settings.ServerId, deviceId, viewerKey), ct);
+            response.EnsureSuccessStatusCode();
+            var reservation = (await response.Content.ReadFromJsonAsync<DeviceRelaySession>(ct))!;
+            if (!reservation.CanCancel) throw new IOException("Local Relay did not advertise reservation cancellation");
+            string proof = DeviceRelayProtocol.SignCancellation(streamKey, reservation.Token);
+            if (await Cancel(DeviceRelayProtocol.SignCancellation(impostor, reservation.Token)) != HttpStatusCode.Unauthorized ||
+                await Cancel(DeviceRelayProtocol.SignViewer(streamKey, reservation.Token, SessionStreamKind.Control, 1)) != HttpStatusCode.Unauthorized ||
+                await Cancel(proof) != HttpStatusCode.NoContent ||
+                await Cancel(proof) != HttpStatusCode.Unauthorized)
+                throw new IOException("Relay cancellation did not enforce owner signature, operation binding and replay protection");
+            await Reject(DeviceRelayProtocol.ViewerPath, reservation.Token, SessionStreamKind.Control);
+            Console.WriteLine("PASS Relay reservation cancellation rejects wrong owners and replay");
+
+            async Task<HttpStatusCode> Cancel(string proof)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, DeviceRelayProtocol.CancelPath);
+                request.Headers.Add(DeviceRelayProtocol.TokenHeader, reservation.Token);
+                request.Headers.Add(DeviceRelayProtocol.ProofHeader, proof);
+                using var reply = await wire.SendAsync(request, ct);
+                return reply.StatusCode;
+            }
+        }
         string group = await CreateGroup(wire, settings, deviceId, viewerKey, ct);
         await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.File);
         await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Control, impostor);
@@ -173,6 +216,32 @@ internal static class DeviceRelayChecks
                     $"working_set_mib={process.WorkingSet64 / 1048576d:F1} private_mib={process.PrivateMemorySize64 / 1048576d:F1} " +
                     $"handles={process.HandleCount} process_cpu_s={process.TotalProcessorTime.TotalSeconds:F2}");
             }
+        }
+
+        using (var audioViewer = await Open(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.AudioRecovery))
+        {
+            var offer = await ReceiveOffer();
+            if (offer.Kind != SessionStreamKind.AudioRecovery)
+                throw new IOException("Relay changed the audio recovery attachment kind");
+            await Reject(DeviceRelayProtocol.HostStreamPath, offer.Ticket, SessionStreamKind.Audio);
+            using var audioHost = await Open(DeviceRelayProtocol.HostStreamPath, offer.Ticket, offer.Kind);
+            using var viewerStream = new SslStream(new RelaySocketStream(audioViewer), false, (_, cert, _, _) =>
+                cert?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint);
+            using var hostStream = new SslStream(new RelaySocketStream(audioHost));
+            await Task.WhenAll(viewerStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "RelaxDesk" }, ct),
+                hostStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct));
+            var ticket = new SessionTicket(DateTimeOffset.UtcNow + AudioRecoveryProtocol.AttachTimeout);
+            await Wire.Write(viewerStream, new(AudioRecoveryProtocol.BindKind, 1, Text: ticket.Value), ct);
+            var bind = await Wire.Read(hostStream, ct);
+            if (!AudioRecoveryProtocol.IsBinding(bind, 1) || !ticket.Consume(bind.Text, DateTimeOffset.UtcNow))
+                throw new IOException("Relay audio recovery did not preserve the attachment binding");
+            await Wire.Write(hostStream, new(AudioRecoveryProtocol.ApprovedKind, 1), ct);
+            if (await Wire.Read(viewerStream, ct) != new Packet(AudioRecoveryProtocol.ApprovedKind, 1))
+                throw new IOException("Relay audio recovery did not preserve the binding acknowledgement");
+            await AudioProtocol.Write(hostStream, new AudioFrame(1, 0, true, [1, 0, 2, 0]), ct);
+            if (!(await AudioProtocol.Read(viewerStream, ct)).Discontinuity)
+                throw new IOException("Relay audio recovery lost the audio discontinuity marker");
+            Console.WriteLine("PASS Relay audio recovery keeps a separate channel kind, pinned TLS and fresh audio binding");
         }
 
         using (var microphoneViewer = await Open(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Microphone))
@@ -300,7 +369,11 @@ internal static class DeviceRelayChecks
         await Reject(DeviceRelayProtocol.ViewerPath, group, SessionStreamKind.Audio);
         Console.WriteLine("PASS relay namespace, Host proof and one-use grants, session/channel binding, inner TLS, independent file/control and group cleanup");
 
-        if (hostPath is not null) await VerifyRealHost(hostPath, folder, settings, handler, sockets, wire, directory, ct, ice, relayOnly);
+        if (hostPath is not null)
+        {
+            if (ice is null && !relayOnly) await VerifyApprovedCandidateQuery(hostPath, settings, sockets, directory, ct);
+            await VerifyRealHost(hostPath, folder, settings, handler, sockets, wire, directory, ct, ice, relayOnly);
+        }
 
         Task<ClientWebSocket> Open(string path, string token, SessionStreamKind? kind = null, ECDsa? key = null) =>
             DeviceRelayProtocol.Open(settings.Origin, path, token, ct, kind, sockets,
@@ -396,6 +469,81 @@ internal static class DeviceRelayChecks
         return (await response.Content.ReadFromJsonAsync<DeviceRelaySession>(ct))!.Token;
     }
 
+    static async Task VerifyApprovedCandidateQuery(string hostPath, DeviceDirectorySettings settings,
+        HttpMessageInvoker sockets, DeviceDirectoryClient directory, CancellationToken cancellation)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        stop.CancelAfter(TimeSpan.FromSeconds(12));
+        var ct = stop.Token;
+        using var hostKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var approved = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var unknown = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var start = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        start.ArgumentList.Add(Path.GetFullPath(hostPath));
+        start.ArgumentList.Add("--candidate-relay-fixture");
+        start.ArgumentList.Add(DeviceIdentity.Fingerprint(approved));
+        using var host = Process.Start(start) ?? throw new IOException("Could not start candidate query fixture");
+        var errors = host.StandardError.ReadToEndAsync(ct);
+        Task? bridge = null;
+        try
+        {
+            string? line;
+            do { line = await host.StandardOutput.ReadLineAsync(ct); }
+            while (line is not null && !line.StartsWith("RD_EVENT ", StringComparison.Ordinal));
+            if (line is null) throw new IOException("Candidate query fixture did not start: " + await errors);
+            using var status = JsonDocument.Parse(line[9..]);
+            var endpoint = new IPEndPoint(IPAddress.Loopback, status.RootElement.GetProperty("port").GetInt32());
+            string fingerprint = status.RootElement.GetProperty("serverFingerprint").GetString()!;
+            var registration = await directory.Register(hostKey, fingerprint, ct) ??
+                throw new IOException("Candidate query Host registration failed");
+            var route = new DeviceRelayTarget(settings, registration.DeviceId, fingerprint);
+            var keyPair = hostKey.ExportParameters(true);
+            bridge = DeviceRelayHost.Run(directory, settings, endpoint, () => ECDsa.Create(keyPair), ct, sockets);
+            IPEndPoint[] candidates;
+            for (int attempt = 0; ; attempt++)
+            {
+                try { candidates = await ApprovedCandidateQuery.Fetch(route, approved, ct); break; }
+                catch (IOException) when (attempt < 5 && !ct.IsCancellationRequested) { await Task.Delay(100, ct); }
+            }
+            if (!candidates.Contains(endpoint) || (await ApprovedCandidateQuery.Fetch(route, unknown, ct)).Length != 0)
+                throw new IOException("Relay candidate query ignored Host device authorization");
+            var substituted = route with { HostFingerprint = new string(fingerprint[0] == 'A' ? 'B' : 'A', 64) };
+            try
+            {
+                await ApprovedCandidateQuery.Fetch(substituted, approved, ct);
+                throw new IOException("Candidate query accepted a substituted Host pin");
+            }
+            catch (AuthenticationException) { }
+            var direct = await PinnedControlCandidates.Probe(
+                candidates.Select(candidate => new ConnectionEndpoint(candidate.Address.ToString(), candidate.Port)), fingerprint, ct);
+            using var tls = direct?.Stream ?? throw new IOException("Published candidate did not establish pinned direct TLS");
+            await Wire.Write(tls, HostStatusProtocol.Request, ct);
+            if (await Wire.Read(tls, ct, 2048) != HostStatusProtocol.Response)
+                throw new IOException("Candidate did not reach the pinned Host on the direct route");
+            var statusProbe = await HostStatusProtocol.Probe(new(endpoint.Address.ToString(), endpoint.Port), fingerprint, ct);
+            if (!statusProbe.Reachable || statusProbe.RoundTrip is not { } rtt || rtt <= TimeSpan.Zero)
+                throw new IOException("Pinned Host status probe did not measure a direct round trip");
+            Console.WriteLine("PASS approved directory candidate query crosses Relay and establishes a pinned direct Host connection");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            if (bridge is not null)
+            {
+                try { await bridge; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            }
+            host.StandardInput.Close();
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await host.WaitForExitAsync(cleanup.Token); }
+            catch (OperationCanceledException) { if (!host.HasExited) host.Kill(entireProcessTree: true); }
+        }
+    }
+
     static async Task VerifyRealHost(string hostPath, string folder, DeviceDirectorySettings settings,
         Func<SocketsHttpHandler> handler, HttpMessageInvoker sockets, HttpClient wire, DeviceDirectoryClient directory, CancellationToken ct,
         IceRelayFixture? ice, bool relayOnly)
@@ -417,11 +565,13 @@ internal static class DeviceRelayChecks
         foreach (string arg in new[] { Path.GetFullPath(hostPath), "--shell", "--file-root", root, "127.0.0.1",
             endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), "test-clipboard-files" }) start.ArgumentList.Add(arg);
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
+        if (ice?.InterruptHostProbe == true) start.Environment["RELAXDESK_TEST_ICE_NETWORK_CHANGE"] = "1";
         using var process = Process.Start(start) ?? throw new IOException("Could not start synthetic Windows Host");
         var errors = process.StandardError.ReadToEndAsync();
         CancellationTokenSource? bridgeStop = null;
         Task? bridge = null;
-        bool inputReachedHost = false, heldInputsReleased = false;
+        bool inputReachedHost = false, heldInputsReleased = false, hostIceCancelled = false, handoffReleased = false;
+        string? hostSessionEnd = null;
         try
         {
             string fingerprint = (await Event("listening")).GetProperty("serverFingerprint").GetString()!;
@@ -461,21 +611,51 @@ internal static class DeviceRelayChecks
             }
             await Event("listening", rejectApproval: true);
 
-            using var transport = new DeviceRelayTransport(route, handler(), sockets);
-            using var viewer = new SessionClient { Transport = transport, Network = NetworkMode.Auto,
-                RequestDirectTcp = !relayOnly && ice is not { ExpectUdp: false },
+            using var unavailableStandbySockets = ice?.StandbyUnavailable == true ? new HttpMessageInvoker(new RejectVideoUpgrade(handler())) : null;
+            using var transport = new DeviceRelayTransport(route, handler(), unavailableStandbySockets ?? sockets, measureVideo: ice is null || ice.BackgroundRecovery);
+            var pathCache = ice is null && !relayOnly ? new ApprovedDirectPathCache(TimeProvider.System, allowLoopbackForTests: true) : null;
+            var profile = Guid.NewGuid();
+            using var stalledDirect = pathCache is not null ? new TcpListener(IPAddress.Loopback, 0) : null;
+            stalledDirect?.Start();
+            bool tcpReconnect = ice?.TcpReconnect == true;
+            bool expectDirectTcp = !relayOnly && (ice is null || ice.StartWithDirectTcp);
+            using var viewer = new SessionClient { Transport = transport, Network = tcpReconnect ? NetworkMode.Tcp : NetworkMode.Auto,
+                DirectPathCache = pathCache, DeviceProfileId = profile,
+                RequestQuicRecovery = ice?.BackgroundRecovery == true,
+                RequestFileRecovery = ice?.SameSessionFileRecovery == true,
+                RequestControlFallback = ice?.SameSessionControlFallback == true,
+                RecoverIceAfterTcpReconnect = tcpReconnect,
+                OpenRecoveryIceVideo = tcpReconnect ? _ => ice!.Open() : null,
+                AdditionalDirectEndpoints = stalledDirect is null ? null :
+                    [new("127.0.0.1", ((IPEndPoint)stalledDirect.LocalEndpoint).Port)],
+                RequestDirectTcp = expectDirectTcp || !relayOnly && ice is not ({ ExpectUdp: false } or { BackgroundRecovery: true }),
+                AllowLoopbackDirectCandidatesForTests = true,
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)), RequestClipboardRecovery = true,
                 RequestVideoScaling = ice is null, RequestPointerSync = ice is null,
                 OpenIceVideo = ice?.Open, RequestQuicFile = ice?.RequestFile == true, RequestQuicAttachments = ice?.RequestFile == true, RequestQuicControl = ice?.RequestControl == true,
                 ConnectQuic = ice?.Connect ?? ((_, _) => throw new IOException("Relay attempted unnegotiated UDP")) };
             bool pinConfirmed = false;
-            var connecting = viewer.ConnectWithPassword(route.DeviceId, 48200, "", user, password, (presented, _) =>
+            bool relaySelected = false;
+            bool standbyDeclined = false;
+            var directAttachments = new HashSet<string>(StringComparer.Ordinal);
+            viewer.ConnectionStepChanged += step =>
+            {
+                relaySelected |= step == "control-relay-selected";
+                standbyDeclined |= step == "media-fallback-unavailable";
+                if (step is "file-direct-selected" or "clipboard-direct-selected" or "audio-direct-selected")
+                    directAttachments.Add(step);
+            };
+            var connecting = viewer.ConnectWithPassword(route.DeviceId, 48200, stalledDirect is null && !tcpReconnect ? "" : fingerprint, user, password, (presented, _) =>
             {
                 pinConfirmed = route.MatchesFingerprint(presented) && presented == fingerprint;
                 return Task.FromResult(pinConfirmed);
-            }, ct);
+            }, ct, reconnectOnly: tcpReconnect);
             var approval = await Event("approval-request");
-            if (connecting.IsCompleted || !pinConfirmed) throw new IOException("Relay session skipped Host approval or fingerprint confirmation");
+            if (connecting.IsCompleted || (stalledDirect is null ? pinConfirmed == tcpReconnect : pinConfirmed || !relaySelected || !stalledDirect.Pending()))
+                throw new IOException("Relay session skipped Host approval or selected an unexpected initial path");
+            if (pathCache?.Find(profile, fingerprint) is not null)
+                throw new IOException("Unapproved Relay session published a direct path");
+            long approvedAt = Stopwatch.GetTimestamp();
             await Send("APPROVE " + approval.GetProperty("sessionId").GetString());
             try { await connecting; }
             catch
@@ -492,21 +672,149 @@ internal static class DeviceRelayChecks
                 throw;
             }
             var frame = await viewer.Video.Read(ct);
-            if (frame.Data.Length == 0 || viewer.Video.TransportName != (ice?.ExpectUdp == true ? "UDP" : "TCP/TLS") || viewer.UsesDirectTcpVideo != (ice is null && !relayOnly) ||
-                viewer.UsesIceVideo != (ice?.ExpectUdp == true) || ice is { ExpectUdp: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
+            long firstFrameAt = Stopwatch.GetTimestamp();
+            double? upgradeMs = null, fallbackMs = null;
+            double? directToRelayMs = null, relayToUpgradeMs = null;
+            long? relayVideoBytesAtUpgrade = null, relayVideoBytesDuringUpgrade = null;
+            string? viewerFallbackReason = null, hostFallbackReason = null;
+            bool initialUdp = ice is { ExpectUdp: true, BackgroundRecovery: false };
+            if (frame.Data.Length == 0 || viewer.Video.TransportName != (initialUdp ? "UDP" : "TCP/TLS") || viewer.UsesDirectTcpVideo != expectDirectTcp ||
+                viewer.UsesIceVideo != initialUdp || ice is { ExpectUdp: false, BackgroundRecovery: false, StandbyUnavailable: false, SameSessionFileRecovery: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
                 viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All))
                 throw new IOException($"Unexpected Relay session: video={viewer.Video.TransportName}, fallback={viewer.VideoFallback}, ICE={viewer.UsesIceVideo}, " +
                     $"QUIC control={viewer.ControlUsesQuic}, file={viewer.FileUsesQuic}, audio={viewer.AudioUsesQuic}, clipboard={viewer.ClipboardUsesQuic}, " +
                     $"features={string.Join(',', viewer.Features)}");
+            if (ice?.StandbyUnavailable == true)
+            {
+                if (!standbyDeclined || viewer.DirectVideoStream is not null ||
+                    viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay))
+                    throw new IOException("Unavailable standby did not preserve the approved direct video path");
+                Console.WriteLine("PASS standby Relay unavailable: authenticated direct TCP video continues with the original control connection");
+            }
             await Wire.Write(viewer.Control, new Packet("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), 2, frame.DisplayGeneration), ct);
             await Wire.Write(viewer.Control, new Packet("ping-v2", 3), ct);
-            while ((await Wire.Read(viewer.Control, ct)).Kind != "pong-v2") { }
+            Packet? upgrade = null;
+            long iceProbePing = 4;
+            await using var files = new FileTransferClient(viewer.Data!, ct, maximumBytesPerSecond: 512 * 1024,
+                supportsResume: viewer.SupportsFileResume);
+            while (true)
+            {
+                var packet = await Wire.Read(viewer.Control, ct);
+                if (packet.Kind == QuicRecoveryProtocol.IceOfferKind) upgrade = packet;
+                if (packet.Kind == "pong-v2") break;
+            }
+            if (ice?.BackgroundRecovery == true)
+            {
+                var controlBefore = viewer.Control;
+                var dataBefore = viewer.Data;
+                var clipboardBefore = viewer.ClipboardData;
+                var audioBefore = viewer.AudioData;
+                async Task<Packet> ReadIceOffer()
+                {
+                    while (true)
+                    {
+                        var packet = await Wire.Read(viewer.Control, ct);
+                        if (packet.Kind == QuicRecoveryProtocol.IceOfferKind) return packet;
+                    }
+                }
+                Task<Packet>? pendingOffer = null;
+                long? firstRelayFrameAt = null;
+                if (ice.StartWithDirectTcp)
+                {
+                    if (upgrade is not null || viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay))
+                        throw new IOException("ICE offered before direct TCP video needed recovery");
+                    pendingOffer = ReadIceOffer();
+                    long healthyAt = Stopwatch.GetTimestamp();
+                    long idleRelayBytes = transport.VideoRelayReceivedBytes;
+                    long lastControlPingAt = healthyAt;
+                    var directHold = TimeSpan.FromSeconds(ice.DirectTcpSoak ? 35 : 2);
+                    do
+                    {
+                        await viewer.Video.Read(ct);
+                        long now = Stopwatch.GetTimestamp();
+                        if (Stopwatch.GetElapsedTime(lastControlPingAt, now) >= TimeSpan.FromSeconds(5))
+                        {
+                            await Wire.Write(viewer.Control, new("ping-v2", Sequence: iceProbePing++), ct);
+                            lastControlPingAt = now;
+                        }
+                    } while (Stopwatch.GetElapsedTime(healthyAt) < directHold);
+                    if (pendingOffer.IsCompleted || !viewer.UsesDirectTcpVideo)
+                        throw new IOException("An ICE probe displaced healthy direct TCP video");
+                    if (ice.DirectTcpSoak && transport.VideoRelayReceivedBytes != idleRelayBytes)
+                        throw new IOException("The idle standby received downstream data while direct video was healthy");
+                    long directCutAt = Stopwatch.GetTimestamp();
+                    long relayBytes = transport.VideoRelayReceivedBytes;
+                    (viewer.DirectVideoStream ?? throw new IOException("Direct video did not negotiate standby with ICE enabled")).Dispose();
+                    MediaFrame fallback;
+                    do { fallback = await viewer.Video.Read(ct); } while (viewer.UsesDirectTcpVideo);
+                    if (!fallback.KeyFrame || fallback.Sequence <= frame.Sequence || viewer.VideoFallback != TcpVideoFallbackProtocol.Reason ||
+                        transport.VideoRelayReceivedBytes <= relayBytes)
+                        throw new IOException("Direct TCP did not restore video over Relay before ICE nomination");
+                    firstRelayFrameAt = Stopwatch.GetTimestamp();
+                    directToRelayMs = Stopwatch.GetElapsedTime(directCutAt, firstRelayFrameAt.Value).TotalMilliseconds;
+                    Console.WriteLine($"PASS direct TCP interruption restores Relay video in {directToRelayMs:F1} ms before ICE recovery");
+                    if (ice.DirectTcpSoak) Console.WriteLine("PASS standby Relay survives 35 seconds without video under a 30-second Relay idle timeout");
+                }
+                if (viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
+                    throw new IOException("The initial session path must report Relay for both video and control");
+                upgrade ??= await (pendingOffer ?? ReadIceOffer());
+                var localDescription = new TaskCompletionSource<Packet>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var probe = viewer.ProbeQuicRecovery(upgrade, ct, description => localDescription.SetResult(description));
+                await Wire.Write(viewer.Control, await localDescription.Task.WaitAsync(ct), ct);
+                await Wire.Write(viewer.Control, new("ping-v2", Sequence: iceProbePing), ct);
+                while (await Wire.Read(viewer.Control, ct) is not { Kind: "pong-v2" } pong || pong.Sequence != iceProbePing) { }
+                var result = await probe;
+                await Wire.Write(viewer.Control, result, ct);
+                if (ice.InterruptHostProbe)
+                {
+                    Packet retry;
+                    do { retry = await Wire.Read(viewer.Control, ct); }
+                    while (retry.Kind != QuicRecoveryProtocol.IceOfferKind);
+                    if (retry.Sequence != upgrade.Sequence + 1 || retry.QuicTicket == upgrade.QuicTicket)
+                        throw new IOException("ICE network change did not create a fresh attempt and ticket");
+                    await Wire.Write(viewer.Control, QuicRecoveryProtocol.IceDescription(retry.Sequence, null), ct);
+                    await Wire.Write(viewer.Control, QuicRecoveryProtocol.Result(retry.Sequence, 0), ct);
+                    Console.WriteLine("PASS interrupted background ICE releases the old attempt and offers a fresh ticket without reconnecting");
+                }
+                if (ice.ExpectUdp)
+                {
+                    if (result.Width == 0) throw new IOException("Background ICE did not attach a QUIC transport");
+                    MediaFrame firstUdp;
+                    do { firstUdp = await viewer.Video.Read(ct); }
+                    while (viewer.Video.TransportName != "UDP");
+                    if (!firstUdp.KeyFrame || !viewer.UsesIceVideo ||
+                        viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerQuic, SessionPath.Relay))
+                        throw new IOException("Background ICE video did not begin with a keyframe");
+                    upgradeMs = Stopwatch.GetElapsedTime(firstFrameAt).TotalMilliseconds;
+                    if (firstRelayFrameAt is { } relayAt)
+                        relayToUpgradeMs = Stopwatch.GetElapsedTime(relayAt).TotalMilliseconds;
+                    relayVideoBytesAtUpgrade = transport.VideoRelayReceivedBytes;
+                    long observationAt = Stopwatch.GetTimestamp();
+                    do { await viewer.Video.Read(ct); }
+                    while (Stopwatch.GetElapsedTime(observationAt) < TimeSpan.FromMilliseconds(250));
+                    if (viewer.Video.TransportName != "UDP") throw new IOException("Background ICE did not remain active during the measurement window");
+                    relayVideoBytesDuringUpgrade = transport.VideoRelayReceivedBytes - relayVideoBytesAtUpgrade.Value;
+                    if (ice.ValidateRecovered is { } validate) await validate(viewer, ct);
+                }
+                else if (result.Width != 0 || (await viewer.Video.Read(ct)).Data.Length == 0 || viewer.Video.TransportName != "TCP/TLS")
+                    throw new IOException("A rejected ICE upgrade interrupted the TCP video path");
+                if (viewer.ControlUsesQuic ||
+                    !ReferenceEquals(viewer.Control, controlBefore) || !ReferenceEquals(viewer.Data, dataBefore) ||
+                    !ReferenceEquals(viewer.AudioData, audioBefore) || !ReferenceEquals(viewer.ClipboardData, clipboardBefore))
+                    throw new IOException("Background ICE changed an established business channel");
+                Console.WriteLine(ice.ExpectUdp
+                    ? "PASS background ICE upgrades TCP video after first frame with unchanged control, file, audio and clipboard"
+                    : "PASS an unsuccessful background ICE attempt leaves TCP video and business channels active");
+
+            }
+            var rejectedUpgrade = ice is { BackgroundRecovery: true, ExpectUdp: false } ? upgrade : null;
             NetworkMode replacementNetwork = NetworkMode.Tcp;
             async Task CutUdpAndRecover()
             {
                 if (ice?.CutUdp is not { } cutUdp) return;
+                long cutAt = Stopwatch.GetTimestamp();
                 cutUdp();
                 if (viewer.ControlUsesQuic)
                 {
@@ -542,8 +850,21 @@ internal static class DeviceRelayChecks
                 do { recovered = await viewer.Video.Read(fallback.Token); }
                 while (viewer.Video.TransportName == "UDP");
                 if (viewer.UsesIceVideo || viewer.Video.TransportName != "TCP/TLS" ||
+                    ice.BackgroundRecovery && viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay) ||
                     recovered.Codec == MediaCodec.H264 && !recovered.KeyFrame)
                     throw new IOException("Established P2P video did not recover on Relay");
+                fallbackMs = Stopwatch.GetElapsedTime(cutAt).TotalMilliseconds;
+                if (ice.BackgroundRecovery)
+                {
+                    viewerFallbackReason = viewer.VideoFallback;
+                    if (ice.StartWithDirectTcp && viewerFallbackReason is not ("udp-host-fallback" or "udp-datagrams-silent" or "udp-interrupted"))
+                        throw new IOException("The second fallback reported the earlier direct TCP failure");
+                    await Wire.Write(viewer.Control, new("ping-v2", Sequence: 17, QueryVideoQueue: true), fallback.Token);
+                    Packet response;
+                    do { response = await Wire.Read(viewer.Control, fallback.Token); }
+                    while (response is not { Kind: "pong-v2", Sequence: 17 });
+                    hostFallbackReason = response.VideoFallbackReason;
+                }
                 Console.WriteLine("PASS loss of the nominated UDP path switches to Relay in the same approved session");
             }
 
@@ -551,11 +872,19 @@ internal static class DeviceRelayChecks
             if (audio.Data.Length == 0) throw new IOException("Audio is empty");
             var clipboard = await ClipboardContentWire.Read(viewer.ClipboardData!, ct);
             if (clipboard.Update.Content.Files is null) throw new IOException("Host clipboard offer was missing");
+            if (expectDirectTcp)
+            {
+                if (!directAttachments.SetEquals(["file-direct-selected", "clipboard-direct-selected", "audio-direct-selected"]))
+                    throw new IOException("Business attachments did not use the approved direct TCP path");
+                if (viewer.FilePath != SessionPath.PeerTcp || viewer.ClipboardPath != SessionPath.PeerTcp ||
+                    viewer.AudioPath != SessionPath.PeerTcp || viewer.ReadSessionPaths().Control != SessionPath.Relay)
+                    throw new IOException("Mixed session statistics mislabeled the active business channels");
+                Console.WriteLine("PASS file, clipboard and audio use pinned direct TCP with Relay control");
+            }
+            else if (directAttachments.Count != 0) throw new IOException("A direct attachment used an unverified route");
             if (ice?.RequestFile == true) Console.WriteLine(viewer.AudioUsesQuic
                 ? "PASS production QUIC audio and clipboard alongside video"
                 : "PASS audio and clipboard attach through Relay when QUIC stream open fails");
-            await using var files = new FileTransferClient(viewer.Data!, ct, maximumBytesPerSecond: 512 * 1024,
-                supportsResume: viewer.SupportsFileResume);
             {
                 byte[] payload = RandomNumberGenerator.GetBytes(1024 * 1024);
                 using var upload = new MemoryStream(payload);
@@ -567,14 +896,18 @@ internal static class DeviceRelayChecks
                 await inFlight.Task.WaitAsync(ct);
                 using var controlDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 controlDeadline.CancelAfter(TimeSpan.FromSeconds(1));
-                await Wire.Write(viewer.Control, new Packet("ping-v2", 4), controlDeadline.Token);
-                while ((await Wire.Read(viewer.Control, controlDeadline.Token)) is not { Kind: "pong-v2", Sequence: 4 }) { }
+                long pingSequence = ice?.BackgroundRecovery == true ? iceProbePing + 1 : 4;
+                await Wire.Write(viewer.Control, new Packet("ping-v2", pingSequence), controlDeadline.Token);
+                while (await Wire.Read(viewer.Control, controlDeadline.Token) is not { Kind: "pong-v2" } pong ||
+                    pong.Sequence != pingSequence) { }
                 if (viewer.FileUsesQuic && (await viewer.Video.Read(controlDeadline.Token)).Data.Length == 0)
                     throw new IOException("Video did not deliver a frame during the QUIC upload");
                 if (transferring.IsCompleted) throw new IOException("Control was checked only after the file completed");
                 await transferring;
                 if (!(await File.ReadAllBytesAsync(Path.Combine(root, "uploaded.bin"), ct)).SequenceEqual(payload))
                     throw new IOException("Relay file payload changed");
+                if (ice?.DirectTcpSoak == true)
+                    Console.WriteLine("PASS first file operation after 35 seconds without a file request verifies the original channel and upload bytes");
                 Console.WriteLine(viewer.FileUsesQuic
                     ? "PASS production QUIC file upload with concurrent " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control pong and video"
                     : "PASS Relay control pong within one second during a paced file upload");
@@ -599,7 +932,29 @@ internal static class DeviceRelayChecks
                     Console.WriteLine("PASS production QUIC download with concurrent QUIC control pong and video");
                 }
             }
-            if (viewer.ControlUsesQuic)
+            if (ice?.SameSessionControlFallback == true)
+            {
+                using var handoffDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                handoffDeadline.CancelAfter(TimeSpan.FromSeconds(8));
+                var handoffToken = handoffDeadline.Token;
+                await viewer.WriteControl(InputProtocol.Encode(new("key", VirtualKey: 65, ScanCode: 30), 6, frame.DisplayGeneration), handoffToken);
+                await viewer.WriteControl(InputProtocol.Encode(new("button", Button: 1), 7, frame.DisplayGeneration), handoffToken);
+                await viewer.WriteControl(new("ping-v2", Sequence: 8), handoffToken);
+                while (await viewer.ReadControl(handoffToken) is not { Kind: "pong-v2", Sequence: 8 }) { }
+                var originalVideo = viewer.Video;
+                viewer.Control.Dispose();
+                var pending = viewer.ReadControl(handoffToken);
+                while (viewer.ControlUsesQuic && !pending.IsCompleted) await Task.Delay(10, handoffToken);
+                await viewer.WriteControl(new("ping-v2", Sequence: 9), handoffToken);
+                var response = await pending;
+                while (response is not { Kind: "pong-v2", Sequence: 9 }) response = await viewer.ReadControl(handoffToken);
+                var continued = await viewer.Video.Read(handoffToken);
+                if (viewer.ControlUsesQuic || !ReferenceEquals(viewer.Video, originalVideo) || continued.Sequence <= frame.Sequence ||
+                    viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerQuic, SessionPath.Relay))
+                    throw new IOException("Control fallback did not retain the same QUIC video session");
+                Console.WriteLine("PASS failed QUIC control moves to the original pinned Relay TLS while the same QUIC video stream continues");
+            }
+            else if (viewer.ControlUsesQuic)
             {
                 using var fallback = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 fallback.CancelAfter(TimeSpan.FromSeconds(8));
@@ -615,9 +970,14 @@ internal static class DeviceRelayChecks
                 while (await Wire.Read(viewer.Control, fallback.Token) is not { Kind: "pong-v2", Sequence: 9 }) { }
             }
             await using var resume = new TransferResumeState();
-            byte[]? interruptedPayload = viewer.ControlUsesQuic ? RandomNumberGenerator.GetBytes(6 * 1024 * 1024) : null;
+            bool sameSessionFileRecovery = ice?.SameSessionFileRecovery == true;
+            if (sameSessionFileRecovery && (!viewer.SupportsFileRecovery || !viewer.FileUsesDirectTcp))
+                throw new IOException("The fixture did not negotiate direct file recovery");
+            bool interruptTcpUpload = (ice is null || sameSessionFileRecovery) && viewer.SupportsFileResume;
+            byte[]? interruptedPayload = viewer.ControlUsesQuic || interruptTcpUpload
+                ? RandomNumberGenerator.GetBytes(6 * 1024 * 1024) : null;
             using var interruptedUpload = interruptedPayload is null ? null : new MemoryStream(interruptedPayload);
-            if (interruptedUpload is not null)
+            if (interruptedUpload is not null && !interruptTcpUpload)
             {
                 if (!viewer.FileUsesQuic || !viewer.SupportsFileResume || viewer.FileScope is null)
                     throw new IOException("QUIC fixture did not negotiate a resumable file channel");
@@ -669,20 +1029,169 @@ internal static class DeviceRelayChecks
                     throw new IOException("Direct TCP video loss did not select Relay-only reconnect");
                 replacementNetwork = recovery.ForceTcp ? NetworkMode.Tcp : NetworkMode.Auto;
                 Console.WriteLine("PASS simulated direct TCP video loss selects Relay-only recovery");
+                if (ice is null)
+                {
+                    var controlBefore = viewer.Control;
+                    long videoAtFallback = transport.VideoRelayReceivedBytes;
+                    (viewer.DirectVideoStream ?? throw new IOException("Direct TCP video did not negotiate Relay standby")).Dispose();
+                    MediaFrame recovered;
+                    do { recovered = await viewer.Video.Read(ct); } while (viewer.UsesDirectTcpVideo);
+                    if (!recovered.KeyFrame || !ReferenceEquals(controlBefore, viewer.Control) ||
+                        viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay) ||
+                        viewer.VideoFallback != TcpVideoFallbackProtocol.Reason ||
+                        transport.VideoRelayReceivedBytes <= videoAtFallback)
+                        throw new IOException($"Direct video fallback mismatch: keyframe={recovered.KeyFrame}, codec={recovered.Codec}, " +
+                            $"same_control={ReferenceEquals(controlBefore, viewer.Control)}, paths={viewer.ReadSessionPaths()}, " +
+                            $"reason={viewer.VideoFallback}, relay_delta={transport.VideoRelayReceivedBytes - videoAtFallback}");
+                    await Wire.Write(viewer.Control, new("ping-v2", Sequence: 15), ct);
+                    while (await Wire.Read(viewer.Control, ct) is not { Kind: "pong-v2", Sequence: 15 }) { }
+                    Console.WriteLine("PASS direct TCP video interruption restores a keyframe over Relay without reconnecting or replacing control");
+                }
             }
-            await StopBridge();
+            if (rejectedUpgrade is not null)
+            {
+                var settle = Stopwatch.StartNew();
+                while (settle.Elapsed < TimeSpan.FromSeconds(3)) await viewer.Video.Read(ct);
+                await Wire.Write(viewer.Control, QuicRecoveryProtocol.Result(rejectedUpgrade.Sequence, 0), ct);
+                await Wire.Write(viewer.Control, new("ping-v2", Sequence: 15), ct);
+                using var pingDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                pingDeadline.CancelAfter(TimeSpan.FromSeconds(2));
+                while (await Wire.Read(viewer.Control, pingDeadline.Token) is not { Kind: "pong-v2", Sequence: 15 }) { }
+                Console.WriteLine("PASS late result for a completed ICE attempt leaves the authenticated control session active");
+            }
+            if (interruptTcpUpload)
+            {
+                using var stopVideoDrain = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                async Task DrainFallbackVideo()
+                {
+                    try { while (true) await viewer.Video.Read(stopVideoDrain.Token); }
+                    catch (OperationCanceledException) when (stopVideoDrain.IsCancellationRequested) { }
+                }
+                var videoDrain = sameSessionFileRecovery || viewer.DirectVideoStream is not null && !viewer.UsesDirectTcpVideo
+                    ? DrainFallbackVideo() : Task.CompletedTask;
+                var partial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var interrupted = new TaskCompletionSource<IOException>(TaskCreationOptions.RunContinuationsAsynchronously);
+                files.TransportInterrupted += error => interrupted.TrySetResult(error);
+                var upload = files.Upload("resumed.bin", interruptedUpload!, false, ct, resume: resume,
+                    progress: sample => { if (sample.Completed >= 128 * 1024) partial.TrySetResult(); });
+                if (await Task.WhenAny(partial.Task, upload).WaitAsync(ct) == upload)
+                {
+                    await upload;
+                    throw new IOException("TCP upload completed before the route interruption");
+                }
+                if (viewer.FileUsesDirectTcp) viewer.Data!.Dispose();
+                else await StopBridge();
+                try
+                {
+                    await upload.WaitAsync(ct);
+                    throw new InvalidOperationException("Interrupted TCP upload unexpectedly completed");
+                }
+                catch (IOException) when (resume.Available) { }
+                if (viewer.FileUsesDirectTcp)
+                {
+                    var failure = await interrupted.Task.WaitAsync(ct);
+                    if (sameSessionFileRecovery)
+                    {
+                        var oldControl = viewer.Control;
+                        var oldVideo = viewer.Video;
+                        Packet offer;
+                        do { offer = await Wire.Read(oldControl, ct); }
+                        while (offer.Kind != FileRecoveryProtocol.OfferKind);
+                        var stream = await viewer.ReattachFile(offer, ct);
+                        try
+                        {
+                            await viewer.ReattachFile(offer, ct);
+                            throw new IOException("A file recovery offer could be replayed");
+                        }
+                        catch (AuthenticationException) { }
+                        await using var replacementFiles = new FileTransferClient(stream, ct, supportsResume: true);
+                        await replacementFiles.Upload("resumed.bin", interruptedUpload!, false, ct, resume: resume);
+                        await using var written = File.OpenRead(Path.Combine(root, "resumed.bin"));
+                        if (resume.LastStartOffset is <= 0 || resume.LastStartOffset >= interruptedUpload!.Length ||
+                            !(await SHA256.HashDataAsync(written, ct)).SequenceEqual(SHA256.HashData(interruptedPayload!)) ||
+                            !ReferenceEquals(viewer.Control, oldControl) || !ReferenceEquals(viewer.Video, oldVideo) ||
+                            viewer.FilePath != SessionPath.Relay || videoDrain.IsCompleted)
+                            throw new IOException("File recovery did not preserve the session and verified file prefix");
+                        Console.WriteLine($"PASS file reattached through Relay and resumed at byte {resume.LastStartOffset} with matching SHA-256 and the original video and control");
+                    }
+                    else
+                    {
+                        var recovery = ConnectionRecovery.EvaluateTransportFailure(failure, viewer.VerifiedFingerprint == fingerprint,
+                            viewer.RequiresTcpRecovery, recoveringNetwork: false, usesRelay: true);
+                        if (recovery is not { Retry: true, ForceTcp: true, RecoveringNetwork: true })
+                            throw new IOException("A direct file-only transport interruption did not select TCP recovery");
+                    }
+                    await Wire.Write(viewer.Control, new("ping-v2", Sequence: 16), ct);
+                    try { while (await Wire.Read(viewer.Control, ct) is not { Kind: "pong-v2", Sequence: 16 }) { } }
+                    catch (IOException error)
+                    {
+                        await Event("session-ended");
+                        throw new IOException($"Relay control closed after the direct file interruption. {hostSessionEnd}", error);
+                    }
+                    await stopVideoDrain.CancelAsync();
+                    await videoDrain;
+                    await StopBridge();
+                    if (!sameSessionFileRecovery)
+                        Console.WriteLine("PASS an isolated direct file channel failure requests TCP recovery while Relay control responds");
+                }
+            }
+            else await StopBridge();
             viewer.Dispose();
             await Event("session-ended");
             if (!inputReachedHost) throw new IOException("Synthetic Host did not accept the remote input through Relay");
-            if (ice?.ExpectQuicControl == true)
+            if (ice?.SameSessionControlFallback == true)
+            {
+                if (!handoffReleased) throw new IOException("The Host did not release both held inputs at control handoff");
+                Console.WriteLine("PASS control handoff released the held key and mouse button before accepting TCP control");
+            }
+            else if (ice?.ExpectQuicControl == true)
             {
                 if (!heldInputsReleased) throw new IOException("Host did not release the held key and button before reconnecting");
                 Console.WriteLine("PASS Host released held keyboard and mouse input before Relay reconnect");
             }
             await Event("listening");
+            if (pathCache is not null)
+            {
+                if (pathCache.Read(profile, fingerprint).Endpoint != new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port))
+                    throw new IOException("Successfully bound direct video did not populate the approved path cache");
+                using var offline = new SessionClient
+                {
+                    PathPreference = ConnectionPathPreference.DirectOnly,
+                    Transport = new OfflineDirectoryTransport(), DirectPathCache = pathCache, DeviceProfileId = profile,
+                    OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true))
+                };
+                var offlineConnect = offline.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
+                    (_, _) => throw new IOException("Cached path requested fresh trust"), ct);
+                var request = await Event("approval-request");
+                await Send("APPROVE " + request.GetProperty("sessionId").GetString());
+                await offlineConnect;
+                if (offline.DirectControlEndpoint?.Port != endpoint.Port || (await offline.Video.Read(ct)).Data.Length == 0)
+                    throw new IOException("The approved path did not establish direct control and video without the directory");
+                offline.Dispose();
+                await Event("session-ended");
+                await Event("listening");
+                Console.WriteLine("PASS approved direct video path enables a later direct session with no directory or Relay");
+            }
             await StartBridge();
-            using (var newTransport = new DeviceRelayTransport(route, handler(), sockets))
-            using (var recovered = new SessionClient { Transport = newTransport, Network = replacementNetwork,
+            var unavailableAlias = route with { DeviceId = route.DeviceId == "100000000" ? "100000001" : "100000000" };
+            var wrongDirectoryPin = unavailableAlias with { Directory = settings with { CertificateSha256 = new string('A', 64) } };
+            using (var refused = new DeviceRelayTransport(wrongDirectoryPin, [route]))
+            {
+                try
+                {
+                    var wronglyOpened = await refused.OpenAsync(route.DeviceId, 48200, SessionStreamKind.Control, ct);
+                    wronglyOpened.Stream.Dispose();
+                    throw new IOException("Directory alias selection ignored an authentication failure");
+                }
+                catch (AuthenticationException) { }
+            }
+            using (var newTransport = new DeviceRelayTransport(unavailableAlias, [route]))
+            using (var recovered = new SessionClient { Transport = newTransport,
+                PathPreference = pathCache is null ? ConnectionPathPreference.Automatic : ConnectionPathPreference.RelayOnly,
+                Network = pathCache is null ? replacementNetwork : NetworkMode.Auto,
+                OpenIceVideo = pathCache is null ? null : () => throw new InvalidOperationException("Relay-only attempted ICE"),
+                ConnectQuic = pathCache is null ? null : (_, _) => throw new InvalidOperationException("Relay-only attempted QUIC"),
+                DirectPathCache = pathCache, DeviceProfileId = profile,
                 OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)) })
             {
                 var reconnect = recovered.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
@@ -694,30 +1203,57 @@ internal static class DeviceRelayChecks
                     DeviceIdentity.Fingerprint(viewerKey)) throw new IOException("Recovery changed device identity or allowed fresh approval");
                 await Send("APPROVE " + request.GetProperty("sessionId").GetString());
                 await reconnect;
-                if (recovered.UsesDirectTcpVideo || recovered.Video.TransportName != "TCP/TLS" || (await recovered.Video.Read(ct)).Data.Length == 0)
+                if (newTransport.Target != route)
+                    throw new IOException("Unavailable primary directory did not select the identity-bound alias");
+                if (recovered.DirectControlEndpoint is not null || recovered.UsesDirectTcpVideo ||
+                    recovered.Video.TransportName != "TCP/TLS" || (await recovered.Video.Read(ct)).Data.Length == 0)
                     throw new IOException("Replacement Relay route did not resume video");
                 if (recovered.ControlUsesQuic || recovered.Data is null || recovered.ClipboardData is null || recovered.AudioData is null)
                     throw new IOException("Replacement Relay route did not reattach all permitted channels");
+                if (recovered.FilePath != SessionPath.Relay || recovered.ClipboardPath != SessionPath.Relay ||
+                    recovered.AudioPath != SessionPath.Relay)
+                    throw new IOException("Replacement session statistics did not report the restored Relay routes");
+                Console.WriteLine("PASS unavailable primary directory uses the same-pinned alias for control and attachments");
                 await Wire.Write(recovered.Control, new Packet("ping-v2", 1), ct);
                 while (await Wire.Read(recovered.Control, ct) is not { Kind: "pong-v2", Sequence: 1 }) { }
-                if (interruptedUpload is not null)
+                if (interruptedUpload is not null && !sameSessionFileRecovery)
                 {
                     if (!recovered.SupportsFileResume || recovered.FileScope != viewer.FileScope || recovered.FileUsesQuic)
                         throw new IOException("TCP Relay reconnect did not preserve the authorized file scope");
                     await using var replacementFiles = new FileTransferClient(recovered.Data, ct, supportsResume: true);
                     await replacementFiles.Upload("resumed.bin", interruptedUpload, false, ct, resume: resume);
+                    await using var written = File.OpenRead(Path.Combine(root, "resumed.bin"));
                     if (resume.LastStartOffset <= 0 || resume.LastStartOffset >= interruptedUpload.Length ||
-                        !(await File.ReadAllBytesAsync(Path.Combine(root, "resumed.bin"), ct)).SequenceEqual(interruptedPayload!))
-                        throw new IOException("TCP Relay did not resume the partial QUIC upload with matching bytes");
-                    Console.WriteLine($"PASS interrupted QUIC upload resumes via TCP Relay at byte {resume.LastStartOffset}");
+                        !(await SHA256.HashDataAsync(written, ct)).SequenceEqual(SHA256.HashData(interruptedPayload!)))
+                        throw new IOException("TCP Relay did not resume the partial upload with a matching SHA-256");
+                    string previousPath = viewer.FileUsesQuic ? "QUIC" : viewer.FileUsesDirectTcp ? "direct TCP" : "Relay";
+                    Console.WriteLine($"PASS interrupted {previousPath} upload resumes via TCP Relay at byte {resume.LastStartOffset} with matching SHA-256");
                 }
                 Console.WriteLine("PASS simulated route loss rebuilds a fresh Relay group with the same pinned Host and reconnect-only device proof");
             }
             await Send("STOP");
             await process.WaitForExitAsync(ct);
             if (process.ExitCode != 0) throw new IOException(await errors);
+            if (ice?.InterruptHostProbe == true && !hostIceCancelled &&
+                !(await process.StandardOutput.ReadToEndAsync(ct)).Contains("ice_recovery_probe result=network-changed", StringComparison.Ordinal))
+                throw new IOException("Host did not observe the injected ICE network change");
+            if (ice is { BackgroundRecovery: true })
+                Console.WriteLine("ADAPTIVE_SAMPLE " + JsonSerializer.Serialize(new
+                {
+                    Scenario = ice.StartWithDirectTcp ? "direct-tcp-then-ice" : ice.InterruptHostProbe ? "network-change" : tcpReconnect ? "tcp-reconnect" : ice.ValidateRecovered is not null ? "background-upgrade-delay" :
+                        ice.ExpectUdp ? "background-upgrade" : "nomination-rejected",
+                    ApprovalToFirstFrameMs = Stopwatch.GetElapsedTime(approvedAt, firstFrameAt).TotalMilliseconds,
+                    FirstFrameToUpgradeMs = upgradeMs,
+                    CutToFallbackMs = fallbackMs,
+                    DirectCutToRelayMs = directToRelayMs,
+                    RelayFrameToUpgradeMs = relayToUpgradeMs,
+                    ViewerFallbackReason = viewerFallbackReason,
+                    HostFallbackReason = hostFallbackReason,
+                    RelayVideoBytesAtUpgrade = relayVideoBytesAtUpgrade,
+                    RelayVideoBytesDuringUpgrade = relayVideoBytesDuringUpgrade
+                }));
             Console.WriteLine("PASS real synthetic Windows Host through device ID and Relay: first approval, password/device proof, inner TLS, video, input, file, clipboard, audio, disconnect");
-            if (ice is not null) Console.WriteLine(ice.ExpectUdp
+            if (ice is { BackgroundRecovery: false, StandbyUnavailable: false, SameSessionFileRecovery: false }) Console.WriteLine(ice.ExpectUdp
                 ? "PASS ICE-nominated peer carries certificate-pinned QUIC video with " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control"
                 : "PASS ICE nomination timeout falls back to Relay video within the same approved session");
         }
@@ -743,6 +1279,9 @@ internal static class DeviceRelayChecks
             {
                 if (line.Contains("test_display_input generation=", StringComparison.Ordinal)) inputReachedHost = true;
                 if (line.Contains("test_input_cleanup before=2 after=0", StringComparison.Ordinal)) heldInputsReleased = true;
+                if (line.Contains("test_control_handoff_release before=2 after=0", StringComparison.Ordinal)) handoffReleased = true;
+                if (line.Contains("ice_recovery_probe result=network-changed", StringComparison.Ordinal)) hostIceCancelled = true;
+                if (line.StartsWith("session_end worker=", StringComparison.Ordinal)) hostSessionEnd = line;
                 if (!line.StartsWith("RD_EVENT ", StringComparison.Ordinal)) continue;
                 using var json = JsonDocument.Parse(line[9..]);
                 string? actual = json.RootElement.GetProperty("type").GetString();

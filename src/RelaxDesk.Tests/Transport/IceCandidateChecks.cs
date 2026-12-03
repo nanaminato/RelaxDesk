@@ -1,0 +1,56 @@
+using RelaxDesk.Core;
+
+static class IceCandidateChecks
+{
+    const string Credentials = "a=ice-ufrag:Test\r\na=ice-pwd:0123456789abcdefghijkl\r\n";
+
+    public static void Run()
+    {
+        const string primary = "stun.example";
+        const string backups = "https://ignored.example, STUN.EXAMPLE, 192.0.2.8, 2001:db8::8, fourth.example, excluded.example";
+        Check(LibjuiceIceVideoPath.SelectStunHost(primary, backups, 0) == primary &&
+            LibjuiceIceVideoPath.SelectStunHost(primary, backups, 1) == "192.0.2.8" &&
+            LibjuiceIceVideoPath.SelectStunHost(primary, backups, 2) == "2001:db8::8" &&
+            LibjuiceIceVideoPath.SelectStunHost(primary, backups, 3) == "fourth.example" &&
+            LibjuiceIceVideoPath.SelectStunHost(primary, backups, 4) == primary &&
+            LibjuiceIceVideoPath.SelectStunHost(null, new string('a', 1025), 1) is null,
+            "STUN retries must rotate through at most four unique configured nodes");
+
+        string[] crowded = [.. Enumerable.Range(1, 27).Select(index =>
+            $"a=candidate:h{index} 1 UDP {500 - index} 10.0.0.{index} 48210 typ host ext {new string('a', 130)}"),
+            "a=candidate:v6 1 UDP 300 fd00::2 48210 typ host",
+            "a=candidate:ref4 1 UDP 200 198.51.100.2 48210 typ srflx raddr 10.0.0.2 rport 48210",
+            "a=candidate:ref6 1 UDP 100 2001:db8::2 48210 typ srflx raddr fd00::2 rport 48210"];
+        string raw = Credentials + string.Join("\r\n", crowded) + "\r\n";
+        string offer = IceVideoProtocol.FilterLocalDescription(raw) ??
+            throw new InvalidOperationException("A large native description could not be reduced");
+        var lines = offer.Split("\r\n").Where(line => line.StartsWith("a=candidate:", StringComparison.Ordinal)).ToArray();
+        Check(raw.Length >= 4096 && IceVideoProtocol.FilterDescription(raw) is null &&
+            offer.Length < 4096 && IceVideoProtocol.FilterDescription(offer) == offer,
+            "Native input allowance must not extend the on-wire description limit");
+        Check(lines.Length == 24 && lines.Any(line => line.Contains("fd00::2 48210 typ host", StringComparison.Ordinal)) &&
+            lines.Any(line => line.Contains("198.51.100.2 48210 typ srflx", StringComparison.Ordinal)) &&
+            lines.Any(line => line.Contains("2001:db8::2 48210 typ srflx", StringComparison.Ordinal)),
+            "A host candidate flood displaced another family or late reflexive candidates");
+        Check(!offer.Contains(" raddr ", StringComparison.Ordinal) && !offer.Contains(" ext ", StringComparison.Ordinal),
+            "Offer leaked unused related-address or extension fields");
+
+        string? unique = IceVideoProtocol.FilterDescription(Credentials +
+            "a=candidate:low 1 UDP 10 ::ffff:10.0.0.2 48210 typ host\r\n" +
+            "a=candidate:high 1 UDP 20 10.0.0.2 48210 typ host\r\n" +
+            "a=candidate:scope 1 UDP 30 fd00::1%3 48210 typ host\r\n" +
+            "a=candidate:link 1 UDP 30 169.254.5.7 48210 typ host\r\n" +
+            "a=candidate:site 1 UDP 30 fec0::2 48210 typ host\r\n" +
+            "a=candidate:compatible 1 UDP 30 ::10.0.0.2 48210 typ host\r\n" +
+            "a=candidate:reflectedloop 1 UDP 30 ::1 48210 typ srflx\r\n" +
+            "a=candidate:reserved 1 UDP 30 0.1.2.3 48210 typ host\r\n");
+        Check(unique == Credentials + "a=candidate:high 1 UDP 20 10.0.0.2 48210 typ host\r\na=end-of-candidates\r\n",
+            "Duplicate endpoints, reserved or interface-scoped routes were accepted");
+        Console.WriteLine("PASS ICE candidate quota, native description cap, family and source balance");
+    }
+
+    static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+}

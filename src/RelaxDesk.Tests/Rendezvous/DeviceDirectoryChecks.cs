@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -101,7 +102,7 @@ internal static class DeviceDirectoryChecks
              "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
              verifyQuota ? "131072" : "17179869184",
              "--Relay:PairTimeoutSeconds", verifyQuota ? "1" : "12",
-             "--Relay:IdleSeconds", verifyQuota ? "30" : "3600",
+             "--Relay:IdleSeconds", verifyQuota || ice?.DirectTcpSoak == true ? "30" : "3600",
              "--Relay:MaxSessions", verifyQuota || soak ? "3" : "128",
              "--Relay:MaxPendingChannels", verifyQuota ? "1" : "256"], time);
 
@@ -202,6 +203,16 @@ internal static class DeviceDirectoryChecks
             checks++;
             Check(DeviceDirectoryProtocol.IsDeviceId(hostId) && otherId != hostId, "Distinct nine-digit IDs");
             Check(await directory.Lookup(hostId, ct) == new DeviceDirectoryEntry(hostId, hostPublicKey, fingerprint), "Lookup returns signed binding");
+            using (var reply = await wire.PostAsJsonAsync(Route + "/lookup", new DeviceDirectoryLookup(hostId), ct))
+            {
+                reply.EnsureSuccessStatusCode();
+                using var payload = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(ct));
+                var result = payload.RootElement;
+                Check(result.EnumerateObject().Select(field => field.Name).ToHashSet().SetEquals(["serverId", "entry"]) &&
+                    result.GetProperty("entry").EnumerateObject().Select(field => field.Name).ToHashSet()
+                        .SetEquals(["deviceId", "publicKey", "hostFingerprint"]),
+                    "Public lookup must expose only directory identity and certificate binding");
+            }
             try { await wrongNamespace.Lookup(hostId, ct); throw new InvalidOperationException("Wrong lookup namespace accepted"); }
             catch (AuthenticationException) { checks++; }
 
@@ -316,7 +327,8 @@ internal static class DeviceDirectoryChecks
             await relayServer.StartAsync(ct);
             var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
             var elapsed = Stopwatch.StartNew();
-            await DeviceRelayChecks.Run(new(relayOrigin, serverId), TrustedHandler, hostPath, folder, ct, ice, verifyQuota, soakDuration);
+            await DeviceRelayChecks.Run(new(relayOrigin, serverId, cert.GetCertHashString(HashAlgorithmName.SHA256)),
+                TrustedHandler, hostPath, folder, ct, ice, verifyQuota, soakDuration);
             await relayServer.StopAsync(ct);
             if (soakDuration.HasValue)
                 Console.WriteLine($"Relay forwarded {forwardedBytes:N0} bytes in {elapsed.Elapsed.TotalSeconds:F1}s ({forwardedBytes / elapsed.Elapsed.TotalSeconds / 1024:F1} KiB/s)");

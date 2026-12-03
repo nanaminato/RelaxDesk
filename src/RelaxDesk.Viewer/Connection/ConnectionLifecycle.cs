@@ -12,9 +12,10 @@ public sealed partial class ViewerWindow
     CancellationTokenSource? connectionRun;
     ConnectionPhase connectionPhase;
     int connectionGeneration;
-    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false)
+    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false, IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints=null, Guid DeviceProfileId=default, ConnectionPathPreference PathPreference=ConnectionPathPreference.Automatic, ConnectionEndpoint? RequiredDirectEndpoint=null, bool RecoverIceAfterTcpReconnect=false, IReadOnlyList<DeviceRelayTarget>? DirectoryAliases=null)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
-    sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable, bool RequiresTcpRecovery);
+    sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
+        bool RequiresTcpRecovery, bool RouteChanged = false);
     void StopConnection() { connectionRun?.Cancel(); session?.Cancel(); }
     void SetConnectionPhase(ConnectionPhase phase)
     {
@@ -85,7 +86,7 @@ public sealed partial class ViewerWindow
                         if (!managedComputer && target.Relay is null) QueueConnectionHistory(target.Host, target.Port);
                         if (!credentialSaved)
                         {
-                            if (managedComputer) ManagedConnected?.Invoke();
+                            if (managedComputer) ManagedConnected?.Invoke(managedSessionFingerprint);
                             else SaveConnectedCredential(target, remember);
                             credentialSaved = true;
                         }
@@ -102,9 +103,11 @@ public sealed partial class ViewerWindow
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text433"); break; }
                 if (result.Error is null) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
                 var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(result.Error, approvedPin is not null,
-                    result.RequiresTcpRecovery, recoveringNetwork);
+                    result.RequiresTcpRecovery, recoveringNetwork, result.RouteChanged, target.Relay is not null);
                 recoveringNetwork = transportRecovery.RecoveringNetwork;
-                if (transportRecovery.ForceTcp) target = target with { Network = NetworkMode.Tcp };
+                if (transportRecovery.ForceTcp)
+                    target = target with { RecoverIceAfterTcpReconnect = target.RecoverIceAfterTcpReconnect ||
+                        target.Network == NetworkMode.Auto, Network = NetworkMode.Tcp };
                 bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);
                 if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || transportRecovery.Retry) || (smoke is not null && !smoke.ReconnectTest))
                 {
@@ -127,6 +130,7 @@ public sealed partial class ViewerWindow
                         HostConsentRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text028"),
                         PasswordLoginRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text150"),
                         FullControlInputUnavailableException => Strings.Get("Ui.ConnectionLifecycle.Text036"),
+                        RequiredConnectionPathUnavailableException => Strings.Get("Devices.RequiredPathUnavailable"),
                         UdpMediaUnavailableException { Reason: UdpMediaFailure.LocalUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text333"),
                         UdpMediaUnavailableException { Reason: UdpMediaFailure.HostUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text034"),
                         UdpMediaUnavailableException => Strings.Get("Ui.ConnectionLifecycle.Text286"),
@@ -164,7 +168,9 @@ public sealed partial class ViewerWindow
         { SetConnectionPhase(lifetime.IsCancellationRequested ? ConnectionPhase.Disconnected : ConnectionPhase.Failed); if (!lifetime.IsCancellationRequested) LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text433"); }
         finally
         {
-            lifetime.Cancel(); connectionRun = null;
+            lifetime.Cancel();
+            await DiscardInterruptedFiles();
+            connectionRun = null;
             connect.IsEnabled = connectionCard.IsEnabled = true; disconnect.IsEnabled = false;
             if (!managedComputer) LoadSavedCredential(endpointChanged: false);
             connectionEnded.TrySetResult();

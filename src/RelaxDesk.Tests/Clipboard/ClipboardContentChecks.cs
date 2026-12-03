@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using RelaxDesk.Core;
@@ -125,6 +126,27 @@ static class ClipboardContentChecks
         await Until(() => a.ImageOffer != first && a.ImageOffer is not null);
         bGate.RevokeFeature(SessionCapabilities.ClipboardImage);
         check(await a.PullImage!(a.ImageOffer!.Value) is null);
+    }
+
+    static async Task CheckRecoveryStopsAfterAuthenticationFailure(Action<bool> check)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var ct = deadline.Token;
+        var (first, second) = await ConnectPair(ct);
+        using var local = first;
+        using var peer = second;
+        var gate = new AccessGate();
+        gate.Approve(SessionCapabilities.All);
+        int attempts = 0;
+        await using var session = new ClipboardContentSession(local.GetStream(), () => new MemoryClipboard(new(Text: "baseline")),
+            gate, ct, reattach: _ =>
+            {
+                attempts++;
+                throw new AuthenticationException("Fixture peer identity changed");
+            });
+        peer.Close();
+        await session.Completion.WaitAsync(ct);
+        check(attempts == 1 && !ClipboardFormats.Granted(gate).Any);
     }
 
     static async Task CheckRecovery(Action<bool> check)
@@ -346,6 +368,7 @@ static class ClipboardContentChecks
         using var partialFrame=new IdleStream(true);var elapsed=System.Diagnostics.Stopwatch.StartNew();
         try{await ClipboardContentWire.Read(partialFrame,transferTimeout:TimeSpan.FromMilliseconds(100));throw new InvalidOperationException("Partial frame did not time out");}catch(IOException){Check(elapsed.Elapsed<TimeSpan.FromSeconds(2));}
         await CheckRecovery(Check);
+        await CheckRecoveryStopsAfterAuthenticationFailure(Check);
         await CheckDelayedImages(Check);
         var ticket=new SessionTicket(DateTimeOffset.UtcNow+TimeSpan.FromSeconds(1));
         var offer=new Packet(ClipboardRecoveryProtocol.OfferKind,1,Text:ticket.Value);

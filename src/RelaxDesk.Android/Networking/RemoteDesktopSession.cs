@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Threading.Channels;
 using Android.Views;
 using RelaxDesk.Core;
 using RelaxDesk.Mobile.Media;
@@ -22,6 +23,7 @@ internal sealed class RemoteDesktopSession : IDisposable
     readonly PressedRemoteInputs pressedInputs = new();
     readonly PointerMetadataParser pointerParser = new();
     readonly ConcurrentDictionary<long, long> pendingPings = new();
+    readonly NetworkChangeProbe networkProbe = new();
     readonly object inputLock = new();
     readonly object surfaceLock = new();
     Surface? currentSurface;
@@ -29,6 +31,8 @@ internal sealed class RemoteDesktopSession : IDisposable
     BoundedAvcQueue? videoQueue;
     LiveAvcDecoder? decoder;
     AndroidAudioPlayer? audioPlayer;
+    readonly object audioLock = new();
+    string? audioPathStatus;
     CancellationTokenSource? sessionCts;
     bool audioMuted;
     long sequence;
@@ -36,12 +40,23 @@ internal sealed class RemoteDesktopSession : IDisposable
     long lastKeyFrameRequestTimestamp;
     int disposed;
 
+    string sessionPathStatus = "";
+    public string SessionPathStatus => Volatile.Read(ref sessionPathStatus);
+
+    void UpdateSessionPaths(SessionClient client) => Volatile.Write(ref sessionPathStatus,
+        client.ReadSessionPaths().Describe((video, control) => AndroidStrings.Format("Viewer.SessionPaths", video, control),
+            AndroidStrings.Get("Viewer.PathDirect")));
+
     public AndroidPipelineTelemetry Telemetry => telemetry;
-    public bool AudioMuted => audioMuted;
+    public bool AudioMuted { get { lock (audioLock) return audioMuted; } }
+    public string? AudioPathStatus { get { lock (audioLock) return audioPathStatus; } }
     public void SetAudioMuted(bool muted)
     {
-        audioMuted = muted;
-        if (audioPlayer is not null) audioPlayer.Muted = muted;
+        lock (audioLock)
+        {
+            audioMuted = muted;
+            if (audioPlayer is not null) audioPlayer.Muted = muted;
+        }
     }
     public event Action<int, int>? VideoSizeChanged;
     public event Action<RemotePointerState>? PointerUpdated;
@@ -51,6 +66,8 @@ internal sealed class RemoteDesktopSession : IDisposable
     int presented;
     public bool RequiresTcpRecovery { get; private set; }
     public bool HasPresentedFrame => Volatile.Read(ref presented) != 0;
+    public bool NetworkChangePending => networkProbe.ChangePending;
+    public void NotifyNetworkChanged() => networkProbe.Notify();
     public bool SupportsSecureAttention { get; private set; }
     readonly object videoSettingsLock = new();
     AndroidVideoSettings? videoSettings;
@@ -141,7 +158,13 @@ internal sealed class RemoteDesktopSession : IDisposable
         DeviceRelayTarget? relayTarget = null,
         bool preferTcp = false,
         string? stunHost = null,
-        Func<CancellationToken, Task<TotpAnswer?>>? requestTotp = null)
+        Func<CancellationToken, Task<TotpAnswer?>>? requestTotp = null,
+        IReadOnlyList<ConnectionEndpoint>? additionalDirectEndpoints = null,
+        ApprovedDirectPathCache? directPathCache = null, Guid deviceProfileId = default,
+        ConnectionPathPreference pathPreference = ConnectionPathPreference.Automatic,
+        ConnectionEndpoint? requiredDirectEndpoint = null,
+        IReadOnlyList<DeviceRelayTarget>? directoryAliases = null,
+        bool allowLocalCandidates = true)
     {
         host = host.Trim();
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
@@ -150,22 +173,33 @@ internal sealed class RemoteDesktopSession : IDisposable
         ct.ThrowIfCancellationRequested();
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
-        using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget);
-        bool datagrams = !preferTcp && MobileQuicDatagrams.Available;
+        using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
+        bool datagrams = allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp ||
+            reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic && LibjuiceIceVideoPath.Available);
         using var client = new SessionClient
         {
             ClientPlatform = "Android",
             Transport = relay,
-            Network = datagrams ? NetworkMode.Auto : NetworkMode.Tcp,
+            PathPreference = pathPreference,
+            RequiredDirectEndpoint = requiredDirectEndpoint,
+            AdditionalDirectEndpoints = additionalDirectEndpoints,
+            DirectPathCache = directPathCache,
+            DeviceProfileId = deviceProfileId,
+            Network = preferTcp ? NetworkMode.Tcp : NetworkMode.Auto,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
+            RequestQuicRecovery = datagrams && relay is not null,
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicControl = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             OpenIceVideo = datagrams && relay is not null ? () => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) : null,
+            OpenRecoveryIceVideo = datagrams && relay is not null ? attempt => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost, stunAttempt: attempt) : null,
+            RecoverIceAfterTcpReconnect = preferTcp && datagrams,
             H264Only = true,
             RequestPointerSync = true,
             RequestVideoScaling = true,
             RequestPointerCompression = true,
             RequestFileResume = false,
+            RequestAudioRecovery = true,
+            RequestDirectTcp = allowLocalCandidates,
             OpenDeviceKey = openKey,
             RequestTotp = requestTotp
         };
@@ -267,15 +301,14 @@ internal sealed class RemoteDesktopSession : IDisposable
             controlQueue.TryWrite(new Packet("ping-v2", Sequence: seq, QueryVideoQueue: true));
             return Task.CompletedTask;
         }, activeCts.Token);
-        var controlReadTask = RunControlReaderAsync(client, displaySession, client.SupportsPointerSync, activeCts.Token);
+        var networkProbeTask = RunNetworkProbeAsync(activeCts.Token);
+        var audioOffers = Channel.CreateBounded<Packet>(new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true });
+        using var audioLifetime = CancellationTokenSource.CreateLinkedTokenSource(activeCts.Token);
+        var controlReadTask = RunControlReaderAsync(client, displaySession, client.SupportsPointerSync,
+            audioOffers.Writer, audioLifetime.Cancel, activeCts.Token);
         var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, activeCts.Token);
         var decodeTask = Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
-        Task audioTask = Task.CompletedTask;
-        if (client.AudioData is { } audioStream)
-        {
-            audioPlayer = new AndroidAudioPlayer { Muted = audioMuted };
-            audioTask = Task.Run(() => audioPlayer.RunAsync(audioStream, activeCts.Token), activeCts.Token);
-        }
+        var audioTask = RunAudioAsync(client, audioOffers.Reader, audioLifetime.Token);
         var telemetryTask = Task.Run(async () =>
         {
             int ticks = 0;
@@ -298,7 +331,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         try
         {
             await SessionTermination.Wait(controlReadTask,
-                [controlWriteTask, heartbeatTask, videoReadTask, decodeTask, telemetryTask], activeCts.Token,
+                [controlWriteTask, heartbeatTask, networkProbeTask, videoReadTask, decodeTask, telemetryTask], activeCts.Token,
                 endGrace: TimeSpan.FromMilliseconds(1800)).ConfigureAwait(false);
         }
         finally
@@ -309,12 +342,11 @@ internal sealed class RemoteDesktopSession : IDisposable
             client.Dispose();
             await Observe(controlWriteTask).ConfigureAwait(false);
             await Observe(heartbeatTask).ConfigureAwait(false);
+            await Observe(networkProbeTask).ConfigureAwait(false);
             await Observe(controlReadTask).ConfigureAwait(false);
             await Observe(videoReadTask).ConfigureAwait(false);
             await Observe(decodeTask).ConfigureAwait(false);
             await Observe(audioTask).ConfigureAwait(false);
-            audioPlayer?.Dispose();
-            audioPlayer = null;
             await Observe(telemetryTask).ConfigureAwait(false);
             decoder.Dispose();
             decoder = null;
@@ -329,67 +361,188 @@ internal sealed class RemoteDesktopSession : IDisposable
         long writtenSequence = 0;
         await foreach (var packet in controlQueue.ReadAllAsync(ct).ConfigureAwait(false))
         {
-            var ordered = packet with { Sequence = ++writtenSequence };
-            if (ordered.Kind == "ping-v2") pendingPings[ordered.Sequence] = Stopwatch.GetTimestamp();
+            var ordered = packet.Kind is QuicRecoveryProtocol.IceDescriptionKind or QuicRecoveryProtocol.ResultKind
+                ? packet : packet with { Sequence = ++writtenSequence };
+            if (ordered.Kind == "ping-v2")
+            {
+                if (ordered.QueryVideoQueue is null) networkProbe.Sent(ordered.Sequence);
+                pendingPings[ordered.Sequence] = Stopwatch.GetTimestamp();
+            }
             await Wire.Write(controlStream, ordered, ct).ConfigureAwait(false);
         }
     }
 
-    async Task RunControlReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
+    async Task RunNetworkProbeAsync(CancellationToken cancellation)
     {
-        while (!ct.IsCancellationRequested)
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (await timer.WaitForNextTickAsync(cancellation).ConfigureAwait(false))
         {
-            var packet = await SessionControl.Read(client.Control, ct).ConfigureAwait(false);
-            if (ConnectionRecovery.IsExplicitEnd(packet))
-                throw new RemoteSessionEndedException(packet.EndReason);
+            var action = networkProbe.Poll();
+            if (action == NetworkProbeAction.Reconnect)
+                throw new IOException("Host did not respond after the local network changed");
+            if (action == NetworkProbeAction.Ping && !controlQueue.TryWrite(new Packet("ping-v2")))
+                throw new IOException("Could not queue the network recovery probe");
+        }
+    }
 
-            if (packet.Kind == PointerProtocol.UpdateKind)
+    async Task RunAudioAsync(SessionClient client, ChannelReader<Packet> offers, CancellationToken cancellation)
+    {
+        Stream? stream = client.AudioData;
+        try
+        {
+            while (stream is not null)
             {
-                if (!pointerSync || !PointerProtocol.ValidPacket(packet, displayVersion: true))
-                    throw new InvalidDataException("Invalid negotiated cursor update");
-                var pointer = packet.Pointer!;
-                if (pointer.DisplayGeneration == displaySession.DisplayGeneration)
+                var current = stream;
+                using var player = new AndroidAudioPlayer();
+                lock (audioLock)
                 {
-                    if (pointer.Mode == RemoteCursorMode.Shape && pointer.PointerType == 2)
-                        pointer = pointer with { Data = PointerProtocol.ExpandShape(pointer, displayVersion: true), Compressed = false };
-                    PointerStyleChanged?.Invoke(pointer);
+                    player.Muted = audioMuted;
+                    audioPlayer = player;
+                    audioPathStatus = AndroidStrings.Format("Viewer.AudioPath",
+                        SessionPaths.Label(client.AudioPath, AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true));
                 }
-                continue;
-            }
-            if (packet.Kind == "pong-v2" && packet.Sequence > 0)
-            {
-                if (pendingPings.TryRemove(packet.Sequence, out long sentTs))
+                var playback = Task.Run(async () =>
                 {
-                    client.ObserveControlPong(packet);
-                    double rtt = Stopwatch.GetElapsedTime(sentTs).TotalMilliseconds;
-                    telemetry.RecordRtt(rtt);
-                    var sample = telemetry.Sample();
-                    videoSettings?.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
-                        sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped,
-                        client.VideoTransportRevision, client.HostVideoQueue, client.ReadVideoNetworkStatistics()?.HostSend));
+                    try { await player.RunAsync(current, cancellation).ConfigureAwait(false); }
+                    finally
+                    {
+                        current.Dispose();
+                        lock (audioLock)
+                        {
+                            audioPlayer = null;
+                            audioPathStatus = null;
+                        }
+                    }
+                });
+                Packet offer;
+                try
+                {
+                    if (!client.SupportsAudioRecovery)
+                    {
+                        await playback.ConfigureAwait(false);
+                        return;
+                    }
+                    offer = await offers.ReadAsync(cancellation).ConfigureAwait(false);
                 }
-                continue;
+                finally
+                {
+                    current.Dispose();
+                    await Observe(playback).ConfigureAwait(false);
+                }
+                stream = await client.ReattachAudio(offer, cancellation).ConfigureAwait(false);
             }
+        }
+        catch (ChannelClosedException) { }
+        catch (Exception error) when (error is IOException or AuthenticationException or System.Net.Sockets.SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (!cancellation.IsCancellationRequested && DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Warn("RelaxDeskAudio", $"Audio recovery stopped: {error.GetType().Name}");
+        }
+        finally { stream?.Dispose(); }
+    }
 
-            if (packet.Kind == "video-settings-state-v2")
+    async Task RunControlReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync,
+        ChannelWriter<Packet> audioOffers, Action stopAudio, CancellationToken ct)
+    {
+        using var recoveryLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task recovery = Task.CompletedTask;
+        try { await ReadControlPackets().ConfigureAwait(false); }
+        finally
+        {
+            audioOffers.TryComplete();
+            await recoveryLifetime.CancelAsync().ConfigureAwait(false);
+            await Observe(recovery).ConfigureAwait(false);
+        }
+
+        void QueueRecoveryPacket(Packet packet)
+        {
+            if (!controlQueue.TryWrite(packet)) throw new IOException("QUIC recovery message could not be queued");
+        }
+
+        async Task ReadControlPackets()
+        {
+            while (!ct.IsCancellationRequested)
             {
-                videoSettings!.Receive(packet);
-                continue;
-            }
+                var packet = await SessionControl.Read(client.Control, ct).ConfigureAwait(false);
+                if (recovery.IsCompleted) await recovery.ConfigureAwait(false);
+                if (packet.Kind is QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind)
+                {
+                    if (!client.SupportsQuicRecovery || !recovery.IsCompleted)
+                        throw new InvalidDataException("Unexpected QUIC recovery offer");
+                    recovery = Task.Run(async () =>
+                    {
+                        var result = await client.ProbeQuicRecovery(packet, recoveryLifetime.Token, QueueRecoveryPacket)
+                            .ConfigureAwait(false);
+                        QueueRecoveryPacket(result);
+                    }, recoveryLifetime.Token);
+                    continue;
+                }
+                if (ConnectionRecovery.IsExplicitEnd(packet))
+                    throw new RemoteSessionEndedException(packet.EndReason);
 
-            if (ScreenOnlyAttachments.IsUnavailableNotice(packet))
-                continue;
+                if (packet.Kind == AudioRecoveryProtocol.OfferKind)
+                {
+                    if (!client.SupportsAudioRecovery || !AudioRecoveryProtocol.IsOffer(packet, 0) || !audioOffers.TryWrite(packet))
+                        throw new InvalidDataException("Unexpected audio recovery offer");
+                    continue;
+                }
+                if (packet.Kind == PointerProtocol.UpdateKind)
+                {
+                    if (!pointerSync || !PointerProtocol.ValidPacket(packet, displayVersion: true))
+                        throw new InvalidDataException("Invalid negotiated cursor update");
+                    var pointer = packet.Pointer!;
+                    if (pointer.DisplayGeneration == displaySession.DisplayGeneration)
+                    {
+                        if (pointer.Mode == RemoteCursorMode.Shape && pointer.PointerType == 2)
+                            pointer = pointer with { Data = PointerProtocol.ExpandShape(pointer, displayVersion: true), Compressed = false };
+                        PointerStyleChanged?.Invoke(pointer);
+                    }
+                    continue;
+                }
+                if (packet.Kind == "pong-v2" && packet.Sequence > 0)
+                {
+                    if (pendingPings.TryRemove(packet.Sequence, out long sentTs))
+                    {
+                        client.ObserveControlPong(packet);
+                        if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend))
+                            networkProbe.Acknowledge(packet.Sequence);
+                        double rtt = Stopwatch.GetElapsedTime(sentTs).TotalMilliseconds;
+                        telemetry.RecordRtt(rtt);
+                        var sample = telemetry.Sample();
+                        videoSettings?.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
+                            sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped,
+                            client.VideoTransportRevision, client.HostVideoQueue, client.ReadVideoNetworkStatistics()?.HostSend));
+                    }
+                    continue;
+                }
 
-            if (packet.Kind is "display-state-v2" or "display-topology-v2" && packet.DisplayState is { } nextState)
-            {
-                ReleaseAllInputs();
-                displaySession.Receive(packet);
-                if (pointerSync)
-                    PointerStyleChanged?.Invoke(new(RemoteCursorMode.Default, DisplayGeneration: displaySession.DisplayGeneration));
-                Volatile.Write(ref activeDisplayGeneration, 0);
-                videoQueue?.RequestRecovery();
-                RequestKeyFrame();
-                continue;
+                if (packet.Kind == "video-settings-state-v2")
+                {
+                    videoSettings!.Receive(packet);
+                    continue;
+                }
+
+                if (ScreenOnlyAttachments.IsUnavailableNotice(packet))
+                {
+                    if (packet.Features is [SessionCapabilities.SystemAudio])
+                    {
+                        stopAudio();
+                        audioOffers.TryComplete();
+                    }
+                    continue;
+                }
+
+                if (packet.Kind is "display-state-v2" or "display-topology-v2" && packet.DisplayState is { } nextState)
+                {
+                    ReleaseAllInputs();
+                    displaySession.Receive(packet);
+                    if (pointerSync)
+                        PointerStyleChanged?.Invoke(new(RemoteCursorMode.Default, DisplayGeneration: displaySession.DisplayGeneration));
+                    Volatile.Write(ref activeDisplayGeneration, 0);
+                    videoQueue?.RequestRecovery();
+                    RequestKeyFrame();
+                    continue;
+                }
             }
         }
     }
@@ -397,6 +550,7 @@ internal sealed class RemoteDesktopSession : IDisposable
     async Task RunVideoReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
     {
         int lastW = 0, lastH = 0;
+        UpdateSessionPaths(client);
         int revision = client.VideoTransportRevision;
         long rxCount = 0;
         while (!ct.IsCancellationRequested)
@@ -407,6 +561,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (revision != client.VideoTransportRevision)
             {
                 revision = client.VideoTransportRevision;
+                UpdateSessionPaths(client);
                 videoQueue?.RequestRecovery();
                 if (DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Info("RelaxDesk", $"video_transport={client.Video.TransportName} fallback={client.VideoFallback}");

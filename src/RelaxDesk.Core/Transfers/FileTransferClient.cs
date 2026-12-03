@@ -52,8 +52,18 @@ public sealed class FileTransferClient : IAsyncDisposable
     long sent, received;
     int disposed, failed;
     public event Action? Closed;
+    public event Action<IOException>? TransportInterrupted;
     public bool Active => Volatile.Read(ref disposed) == 0 && !lifetime.IsCancellationRequested;
-    void FailChannel() { if (Interlocked.Exchange(ref failed, 1) != 0) return; try { lifetime.Cancel(); } catch (ObjectDisposedException) { } data.Dispose(); Closed?.Invoke(); }
+    void FailChannel(Exception error)
+    {
+        if (Interlocked.Exchange(ref failed, 1) != 0) return;
+        try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
+        data.Dispose();
+        Closed?.Invoke();
+        if (!sessionToken.IsCancellationRequested && error is ChannelInterrupted interruption)
+            TransportInterrupted?.Invoke(interruption);
+    }
+    public void RetireTransportForRecovery() => FailChannel(new ChannelInterrupted(new IOException("Host offered a replacement file channel")));
     public const long MinimumLinkRateBytesPerSecond = 1, MaximumRateBytesPerSecond = 1024L * 1024 * 1024;
     public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false)
     {
@@ -72,7 +82,7 @@ public sealed class FileTransferClient : IAsyncDisposable
                 }
             }
             catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or ObjectDisposedException)
-            { if (!lifetime.IsCancellationRequested) FailChannel(); }
+            { if (!lifetime.IsCancellationRequested) FailChannel(error); }
         });
     }
     public void SetLinkRateCeiling(long bytesPerSecond)
@@ -146,7 +156,7 @@ public sealed class FileTransferClient : IAsyncDisposable
             }
             throw new InvalidDataException("Cancel response missing");
         }
-        catch { FailChannel(); }
+        catch (Exception error) { FailChannel(error); }
     }
     async Task WaitPause(TransferControl? control, CancellationToken ct)
     {
@@ -165,8 +175,16 @@ public sealed class FileTransferClient : IAsyncDisposable
     }
     public async Task<TransferEntry[]> List(string relative, int offset, CancellationToken ct)
     {
-        _ = TransferPaths.Relative(relative, true); await operation.WaitAsync(ct);
-        try { string id = Guid.NewGuid().ToString("N"); await Send(new("list", id, Path: relative, Offset: offset)); return (await Response(id, "entries")).Entries!; }
+        _ = TransferPaths.Relative(relative, true);
+        await operation.WaitAsync(ct);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            string id = Guid.NewGuid().ToString("N");
+            await Send(new("list", id, Path: relative, Offset: offset));
+            return (await Response(id, "entries")).Entries!;
+        }
+        catch (Exception error) when (error is ChannelInterrupted or InvalidDataException) { FailChannel(error); throw; }
         finally { operation.Release(); }
     }
     public async Task<string?> LatestClipboardOffer(CancellationToken ct)
@@ -183,7 +201,7 @@ public sealed class FileTransferClient : IAsyncDisposable
                 throw new InvalidDataException("Invalid clipboard offer reference");
             return entry.Path;
         }
-        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel();throw;}
+        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}
         finally{operation.Release();}
     }
 
@@ -205,25 +223,33 @@ public sealed class FileTransferClient : IAsyncDisposable
 
     public async Task CreateDirectory(string relative, CancellationToken ct)
     {
-        _ = TransferPaths.Relative(relative); await operation.WaitAsync(ct);
-        try { string id = Guid.NewGuid().ToString("N"); await Send(new("mkdir", id, Path: relative)); await Response(id, "result"); }
+        _ = TransferPaths.Relative(relative);
+        await operation.WaitAsync(ct);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            string id = Guid.NewGuid().ToString("N");
+            await Send(new("mkdir", id, Path: relative));
+            await Response(id, "result");
+        }
+        catch (Exception error) when (error is ChannelInterrupted or InvalidDataException) { FailChannel(error); throw; }
         finally { operation.Release(); }
     }
     public async Task<long> ClipboardVersion(CancellationToken ct)
     {
         if(!SupportsClipboardFiles)throw new InvalidOperationException("File clipboard not negotiated");await operation.WaitAsync(ct);
         try{ct.ThrowIfCancellationRequested();string id=Guid.NewGuid().ToString("N");await Send(new("clipboard-get",id));return (await Response(id,"clipboard-version")).Offset;}
-        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel();throw;}finally{operation.Release();}
+        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}finally{operation.Release();}
     }
     public async Task PrepareClipboard(ClipboardFiles files,long expectedVersion,CancellationToken ct)
     {
         if(!SupportsClipboardFiles||!ClipboardFiles.Valid(files)||expectedVersion is <0 or >uint.MaxValue)throw new InvalidDataException("Invalid file clipboard request");await operation.WaitAsync(ct);
         try{ct.ThrowIfCancellationRequested();string id=Guid.NewGuid().ToString("N");await Send(new("clipboard-set",id,Offset:expectedVersion,Clipboard:files.Own()));await Response(id,"result");}
-        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel();throw;}finally{operation.Release();}
+        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}finally{operation.Release();}
     }
     async Task CommitAcknowledged(string id)
     {
-        try { await Send(new("committed", id)); } catch { FailChannel(); } // The atomic commit is already known successful.
+        try { await Send(new("committed", id)); } catch (Exception error) { FailChannel(error); } // The atomic commit is already known successful.
     }
     public async Task<bool> Forget(TransferResumeState resume, CancellationToken ct)
     {
@@ -236,7 +262,7 @@ public sealed class FileTransferClient : IAsyncDisposable
         }
         catch (TransferRejectedException error) when (error.Code == "resume-unavailable") { return true; }
         catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
-        { if (entered) FailChannel(); return false; }
+        { if (entered) FailChannel(error); return false; }
         finally { if (entered) operation.Release(); await resume.DisposeAsync(); }
     }
     public async Task Upload(string relative, Stream source, bool overwrite, CancellationToken ct, TransferControl? control = null, Action<TransferProgress>? progress = null, TransferResumeState? resume = null)
@@ -293,7 +319,7 @@ public sealed class FileTransferClient : IAsyncDisposable
         {
             bool transport = error is ChannelInterrupted || sessionToken.IsCancellationRequested || lifetime.IsCancellationRequested;
             bool keep = resumable && resume!.Token is not null && transport;
-            if (transport) FailChannel();
+            if (transport) FailChannel(error);
             else if (active) { await Abort(id); keep = false; }
             if (!keep && resume is not null) await resume.DisposeAsync();
             throw;
@@ -364,7 +390,7 @@ public sealed class FileTransferClient : IAsyncDisposable
         {
             bool transport = error is ChannelInterrupted || sessionToken.IsCancellationRequested || lifetime.IsCancellationRequested;
             bool keep = resumable && resume!.Token is not null && resume.Sink is not null && transport;
-            if (transport) FailChannel();
+            if (transport) FailChannel(error);
             else if (active) { await Abort(id); keep = false; }
             if (!keep && resume is not null) { bool owned = ReferenceEquals(resume.Sink, sink); await resume.DisposeAsync(); if (owned) sink = null; }
             if (keep) sink = null;

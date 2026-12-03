@@ -82,7 +82,8 @@ internal static class HostConnection
             await Wire.Write(tls, new("denied-v2"), denied.Token);
             return;
         }
-        await RunApproved(listener, client, tls, identity, hello, backend, selectedFileRoot, shell, stop, fileResumes, selectedDisplay);
+        await RunApproved(listener, client, tls, identity, hello, backend, selectedFileRoot, shell, stop, fileResumes, selectedDisplay,
+            deviceFingerprint: deviceFingerprint);
     }
 
     internal static string[] ValidateRequest(Packet hello)
@@ -133,7 +134,8 @@ internal static class HostConnection
         Packet hello, string backend, string? selectedFileRoot, ShellBridge.Session? shell, CancellationToken stop,
         FileTransferResumeStore? fileResumes, string? selectedDisplay, AttachmentRouter? attachments = null,
         SingleSessionAdmission.Lease? lease = null, SingleSessionAdmission? admission = null,
-        AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null, Func<string?>? commitAdmission = null)
+        AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null,
+        Func<string?>? commitAdmission = null, bool splitStack = false, string? deviceFingerprint = null)
     {
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         await using var elevated = lockedWorker ?? (synthetic && hello.DeviceKey is not null && backend is ("test-admin-lifecycle" or "test-admin-worker-loss")
@@ -170,10 +172,12 @@ internal static class HostConnection
         var availableFeatures=lockedWorker is null ? SessionCapabilities.All : [];
         await VideoHostSession.Run(listener, client, tls, identity, hello, backend, stop,
             availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,
-            lockedDisplay: lockedDisplay, shellSession: shell, commitAdmission: commitAdmission);
+            lockedDisplay: lockedDisplay, shellSession: shell, commitAdmission: commitAdmission, splitStack: splitStack,
+            deviceFingerprint: deviceFingerprint);
     }
 
-    internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey, CancellationToken stop)
+    internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey,
+        CancellationToken stop, bool candidateQuery = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -181,10 +185,14 @@ internal static class HostConnection
         {
             using var key = DeviceIdentity.Import(publicKey);
             byte[] challenge = RandomNumberGenerator.GetBytes(32);
-            await Wire.Write(tls, new(FullControlProtocol.DeviceChallenge, Data: challenge), deadline.Token);
+            string challengeKind = candidateQuery ? ApprovedCandidateQuery.ChallengeKind : FullControlProtocol.DeviceChallenge;
+            string proofKind = candidateQuery ? ApprovedCandidateQuery.ProofKind : FullControlProtocol.DeviceProof;
+            await Wire.Write(tls, new(challengeKind, Data: challenge), deadline.Token);
             var proof = await Wire.Read(tls, deadline.Token, 2048);
-            if (proof.Data is not { Length: 64 } signature || proof != new Packet(FullControlProtocol.DeviceProof, Data: signature) ||
-                !DeviceIdentity.Verify(key, challenge, certificate.GetCertHashString(HashAlgorithmName.SHA256), signature))
+            string fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+            if (proof.Data is not { Length: 64 } signature || proof != new Packet(proofKind, Data: signature) ||
+                !(candidateQuery ? DeviceIdentity.VerifyCandidateQuery(key, challenge, fingerprint, signature) :
+                    DeviceIdentity.Verify(key, challenge, fingerprint, signature)))
                 throw new AuthenticationException("Device proof rejected");
             return DeviceIdentity.Fingerprint(key);
         }

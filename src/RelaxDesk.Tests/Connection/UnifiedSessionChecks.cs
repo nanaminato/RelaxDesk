@@ -2,12 +2,13 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using RelaxDesk.Core;
 
 // Current whole-session profile. Partial permissions and pre-v5 approvals are rejected.
 internal static class UnifiedSessionChecks
 {
-    public static async Task<int> Run(bool clipboardRecoveryOnly=false)
+    public static async Task<int> Run(bool clipboardRecoveryOnly=false, bool audioRecoveryOnly=false)
     {
         int count=0;
         void Check(bool value){if(!value)throw new IOException("Unified session contract");count++;}
@@ -17,9 +18,10 @@ internal static class UnifiedSessionChecks
         foreach(var bad in new[]{profile with{Features=[]},profile with{Features=SessionCapabilities.All[..^1]},profile with{InputVersion=0},profile with{DisplayVersion=0},profile with{VideoVersion=0}})
         {try{FullControlProtocol.RequireCurrent(bad);throw new Exception("Old/partial profile accepted");}catch(InvalidDataException){count++;}}
         Check(!FullControlProtocol.IsRequest("full-control-request-v3"));
-        foreach(string mode in clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","alternate-transport","partial","old","input","display","video","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
+        foreach(string mode in audioRecoveryOnly ? new[]{"audio-recovery","audio-recovery-wrong-cert"} :
+            clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","alternate-transport","partial","old","input","display","video","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
         {
-            bool alternate = mode == "alternate-transport" || clipboardRecoveryOnly;
+            bool alternate = mode == "alternate-transport" || clipboardRecoveryOnly || audioRecoveryOnly;
             var transport = new RecordingTransport();
             using var certificate=SessionCertificate.Create();
             using var other=SessionCertificate.Create();
@@ -28,7 +30,8 @@ internal static class UnifiedSessionChecks
             int hostPort = ((IPEndPoint)listener.LocalEndpoint).Port;
             await using var relay = alternate ? LoopbackTcpRelay.Start(hostPort) : null;
             var state=new DisplaySessionInfo([new("one",new(0,0,640,360),0,96,96,true,false,new string('A',64))],["one","all"],"one",1);
-            var response=new Packet(FullControlProtocol.Approved,Text:new string('A',64),Capabilities:["deflate"],Features:SessionCapabilities.All,
+            var response=new Packet(FullControlProtocol.Approved,Text:new string('A',64),
+                Capabilities: audioRecoveryOnly ? ["deflate", AudioRecoveryProtocol.Capability] : ["deflate"], Features:SessionCapabilities.All,
                 InputVersion:InputProtocol.Version,DisplayVersion:DisplayProtocol.TopologyVersion,DisplayState:state,
                 VideoVersion:VideoSettingsProtocol.Version,VideoSettings:VideoSettingsProtocol.Default,
                 DataTicket:new string('B',64),ClipboardTicket:new string('C',64),AudioTicket:new string('D',64),
@@ -51,12 +54,24 @@ internal static class UnifiedSessionChecks
                     catch{tls.Dispose();socket.Dispose();throw;}
                 }
                 using var control=await Accept();var hello=await Wire.Read(control,ct);FullControlProtocol.RequireCurrent(hello);
-                if(hello.Kind!=FullControlProtocol.Request)throw new IOException("Wrong approval mode");
-                if(hello.Capabilities is not ["h264", "deflate"])throw new InvalidOperationException("Default mixed-codec offer changed");
+                if (hello.Kind != (audioRecoveryOnly ? FullControlProtocol.PasswordRequest : FullControlProtocol.Request))
+                    throw new IOException("Wrong approval mode");
+                if (!hello.Capabilities!.SequenceEqual(audioRecoveryOnly ? ["h264", "deflate", AudioRecoveryProtocol.Capability] : ["h264", "deflate"]))
+                    throw new InvalidOperationException("Unexpected codec or recovery capability offer");
                 if(alternate && (hello.Network is not null || hello.QuicRecovery is not null || hello.ClipboardPull != "v1"))
                     throw new InvalidDataException("Alternate transport did not negotiate the expected capabilities");
+                if (audioRecoveryOnly)
+                {
+                    byte[] nonce = RandomNumberGenerator.GetBytes(32);
+                    await Wire.Write(control, new(FullControlProtocol.DeviceChallenge, Data: nonce), ct);
+                    var proof = await Wire.Read(control, ct);
+                    using var key = DeviceIdentity.Import(hello.DeviceKey!);
+                    if (proof.Kind != FullControlProtocol.DeviceProof || !DeviceIdentity.Verify(key, nonce,
+                        certificate.GetCertHashString(HashAlgorithmName.SHA256), proof.Data!))
+                        throw new AuthenticationException("Audio recovery fixture did not receive a valid device proof");
+                }
                 await Wire.Write(control,response,ct);
-                if(!clipboardRecoveryOnly&&mode is not ("all" or "alternate-transport" or "bad-media-cert" or "bad-file-cert" or "bad-clipboard-cert" or "bad-audio-cert" or "bad-audio-ack"))return;
+                if(!clipboardRecoveryOnly&&!audioRecoveryOnly&&mode is not ("all" or "alternate-transport" or "bad-media-cert" or "bad-file-cert" or "bad-clipboard-cert" or "bad-audio-cert" or "bad-audio-ack"))return;
                 var channels=new List<SslStream>();
                 try
                 {
@@ -92,6 +107,21 @@ internal static class UnifiedSessionChecks
                             throw new InvalidDataException("Control channel did not survive clipboard recovery");
                         await Wire.Write(control,new Packet("pong-v2",1),ct);
                     }
+                    if (audioRecoveryOnly)
+                    {
+                        channels[^1].Dispose();
+                        var fresh = new SessionTicket(DateTimeOffset.UtcNow + AudioRecoveryProtocol.AttachTimeout);
+                        await Wire.Write(control, new(AudioRecoveryProtocol.OfferKind, 1, Text: fresh.Value), ct);
+                        using var recovered = await Accept(mode == "audio-recovery-wrong-cert");
+                        var binding = await Wire.Read(recovered, ct);
+                        if (!AudioRecoveryProtocol.IsBinding(binding, 1) || !fresh.Consume(binding.Text, DateTimeOffset.UtcNow))
+                            throw new InvalidDataException("Audio binding did not use the fresh ticket");
+                        await Wire.Write(recovered, new(AudioRecoveryProtocol.ApprovedKind, 1), ct);
+                        await AudioProtocol.Write(recovered, new AudioFrame(1, 1, true, [1, 2, 3, 4]), ct);
+                        if (await Wire.Read(control, ct) != new Packet("ping-v2", 1))
+                            throw new InvalidDataException("Control channel did not survive audio recovery");
+                        await Wire.Write(control, new("pong-v2", 1), ct);
+                    }
                     await Wire.Read(control,ct);
                 }
                 catch(Exception e)when(e is IOException or AuthenticationException){ }
@@ -102,19 +132,47 @@ internal static class UnifiedSessionChecks
                 Transport = transport,
                 RequestClipboardPull = true,
                 RequestClipboardRecovery = clipboardRecoveryOnly,
+                RequestAudioRecovery = audioRecoveryOnly,
+                OpenDeviceKey = audioRecoveryOnly ? () => ECDsa.Create(ECCurve.NamedCurves.nistP256) : null,
                 RequestQuicRecovery = true,
                 ConnectQuic = (_, _) => throw new InvalidOperationException("UDP on a relayed peer")
             } : new SessionClient())
             {
                 bool rejected=false;
-                try{await client.ConnectByApproval("127.0.0.1",relay?.ListenPort ?? hostPort,ct);}
-                catch(Exception e)when(e is AuthenticationException or InvalidDataException or HostConsentRejectedException){if(clipboardRecoveryOnly)throw;rejected=true;}
+                try
+                {
+                    if (audioRecoveryOnly)
+                        await client.ConnectWithPassword("127.0.0.1", relay!.ListenPort,
+                            certificate.GetCertHashString(HashAlgorithmName.SHA256), "audio-fixture", "fixture-only-password",
+                            (_, _) => Task.FromResult(false), ct);
+                    else await client.ConnectByApproval("127.0.0.1", relay?.ListenPort ?? hostPort, ct);
+                }
+                catch(Exception e)when(e is AuthenticationException or InvalidDataException or HostConsentRejectedException){if(clipboardRecoveryOnly||audioRecoveryOnly)throw;rejected=true;}
                 bool audioFailure=mode is "bad-audio-cert" or "bad-audio-ack";
                 Check(rejected==!(alternate||mode=="all"||audioFailure));
                 if(!rejected)
                 {
                     Check(client.Features.SequenceEqual(SessionCapabilities.All)&&client.Data is not null&&client.ClipboardData is not null);
                     Check(audioFailure?client.AudioData is null&&client.AudioFailure is not null:client.AudioData is not null);
+                    if (audioRecoveryOnly)
+                    {
+                        Check(client.SupportsAudioRecovery);
+                        var offer = await Wire.Read(client.Control, ct);
+                        try
+                        {
+                            using var recovered = await client.ReattachAudio(offer, ct);
+                            Check(mode == "audio-recovery");
+                            var restored = await AudioProtocol.Read(recovered, ct);
+                            Check(restored.Sequence == 1 && restored.Discontinuity && restored.Data.SequenceEqual(new byte[] { 1, 2, 3, 4 }));
+                            bool replayRejected = false;
+                            try { using var replay = await client.ReattachAudio(offer, ct); }
+                            catch (AuthenticationException) { replayRejected = true; }
+                            Check(replayRejected);
+                            await Wire.Write(client.Control, new("ping-v2", 1), ct);
+                            Check(await Wire.Read(client.Control, ct) == new Packet("pong-v2", 1));
+                        }
+                        catch (AuthenticationException) when (mode == "audio-recovery-wrong-cert") { count++; }
+                    }
                     if(clipboardRecoveryOnly)
                     {
                         Check(client.SupportsClipboardRecovery==(response.ClipboardRecovery==true));
@@ -126,6 +184,10 @@ internal static class UnifiedSessionChecks
                             {
                                 using var recovered=await client.ReattachClipboard(offer,ct);
                                 Check(mode=="clipboard-recovery");
+                                bool replayRejected = false;
+                                try { using var replay = await client.ReattachClipboard(offer, ct); }
+                                catch (AuthenticationException) { replayRejected = true; }
+                                Check(replayRejected);
                                 await ClipboardContentWire.Write(recovered,new(Guid.NewGuid().ToString("N"),1,new(Text:"copy after recovery")),1,ct);
                                 await Wire.Write(client.Control,new("ping-v2",1),ct);
                                 Check(await Wire.Read(client.Control,ct)==new Packet("pong-v2",1));
@@ -141,6 +203,7 @@ internal static class UnifiedSessionChecks
                 List<SessionStreamKind> expected = [SessionStreamKind.Control, SessionStreamKind.Video, SessionStreamKind.File,
                     SessionStreamKind.Clipboard, SessionStreamKind.ClipboardPull, SessionStreamKind.Audio];
                 if (response.ClipboardRecovery == true) expected.Add(SessionStreamKind.ClipboardRecovery);
+                if (audioRecoveryOnly) expected.Add(SessionStreamKind.AudioRecovery);
                 Check(transport.Opened.SequenceEqual(expected));
                 Check(relay!.Accepted == expected.Count);
             }

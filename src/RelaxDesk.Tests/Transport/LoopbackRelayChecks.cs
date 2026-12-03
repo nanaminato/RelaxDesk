@@ -6,6 +6,12 @@ using RelaxDesk.Core;
 
 static class LoopbackRelayChecks
 {
+    sealed class UnexpectedTransport : ISessionTransport
+    {
+        public ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation) =>
+            throw new InvalidOperationException("Direct-only called the configured fallback transport");
+    }
+
     public static async Task Run()
     {
         int count = 0;
@@ -13,6 +19,82 @@ static class LoopbackRelayChecks
         {
             if (!condition) throw new InvalidOperationException(message);
             count++;
+        }
+        using (var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+        {
+            bool directCancelled = false;
+            using var relayStream = new SslStream(new MemoryStream());
+            var relayDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var directWindow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var relayStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fallbackTask = ControlPathRace.Open(async token =>
+            {
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, token); return null; }
+                catch (OperationCanceledException) { directCancelled = true; throw; }
+            }, _ =>
+            {
+                relayStarted.SetResult();
+                return Task.FromResult(relayStream);
+            }, budget.Token, (duration, token) => duration.TotalMilliseconds switch
+            {
+                550 => relayDelay.Task.WaitAsync(token),
+                40 => directWindow.Task.WaitAsync(token),
+                _ => throw new InvalidOperationException($"Unexpected path timer {duration}")
+            });
+            Check(!relayStarted.Task.IsCompleted, "Relay started before the direct head start expired");
+            relayDelay.SetResult();
+            await relayStarted.Task.WaitAsync(budget.Token);
+            Check(!fallbackTask.IsCompleted, "Relay was selected before the direct preference window expired");
+            directWindow.SetResult();
+            var fallback = await fallbackTask.WaitAsync(budget.Token);
+            Check(fallback.Relay == relayStream && fallback.Direct is null && directCancelled,
+                "Relay waited for the stalled direct candidate or failed to cancel it");
+
+            using var earlyRelay = new SslStream(new MemoryStream());
+            var early = await ControlPathRace.Open(_ => Task.FromResult<PinnedControlCandidates.Path?>(null),
+                _ => Task.FromResult(earlyRelay), budget.Token, (_, token) => Task.Delay(Timeout.InfiniteTimeSpan, token))
+                .WaitAsync(budget.Token);
+            Check(early.Relay == earlyRelay && early.Direct is null,
+                "A direct probe with no reachable candidates delayed Relay");
+
+            using var directStream = new SslStream(new MemoryStream());
+            var ready = new TaskCompletionSource<PinnedControlCandidates.Path?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var preferenceStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var losingRelay = new SslStream(new MemoryStream());
+            var path = new PinnedControlCandidates.Path(directStream, IPAddress.Loopback, 48200);
+            var selection = ControlPathRace.Open(token => ready.Task.WaitAsync(token), _ => Task.FromResult(losingRelay),
+                budget.Token, (duration, token) =>
+            {
+                if (duration.TotalMilliseconds == 550) return Task.CompletedTask;
+                preferenceStarted.SetResult();
+                return Task.Delay(Timeout.InfiniteTimeSpan, token);
+            });
+            await preferenceStarted.Task.WaitAsync(budget.Token);
+            ready.SetResult(path);
+            var selected = await selection.WaitAsync(budget.Token);
+            Check(selected.Direct == path && selected.Relay is null && !losingRelay.CanRead,
+                "A near-simultaneous direct winner leaked the provisional Relay stream");
+
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+            using var provisionalRelay = new SslStream(new MemoryStream());
+            var cancellationWindow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelledRace = ControlPathRace.Open(async token =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return null;
+            }, _ => Task.FromResult(provisionalRelay), cancellation.Token, (duration, token) =>
+            {
+                if (duration.TotalMilliseconds == 550) return Task.CompletedTask;
+                cancellationWindow.SetResult();
+                return Task.Delay(Timeout.InfiniteTimeSpan, token);
+            });
+            await cancellationWindow.Task.WaitAsync(budget.Token);
+            await cancellation.CancelAsync();
+            bool cancelled = false;
+            try { await cancelledRace.WaitAsync(budget.Token); }
+            catch (OperationCanceledException) when (!budget.IsCancellationRequested) { cancelled = true; }
+            Check(cancelled && !provisionalRelay.CanRead,
+                "Cancellation selected or leaked the provisional Relay stream");
         }
 
         // Invalid endpoints never start a listener.
@@ -23,11 +105,56 @@ static class LoopbackRelayChecks
             catch (ArgumentOutOfRangeException) { rejected = true; }
             Check(rejected, $"invalid relay endpoint accepted: {port}/{listen}");
         }
+        using (var directOnly = new SessionClient
+        {
+            PathPreference = ConnectionPathPreference.DirectOnly,
+            Transport = new UnexpectedTransport()
+        })
+        using (var relayOnly = new SessionClient { PathPreference = ConnectionPathPreference.RelayOnly })
+        {
+            foreach (var client in new[] { directOnly, relayOnly })
+            {
+                bool rejected = false;
+                try { await client.ConnectByPinnedApproval("127.0.0.1", 1, new string('A', 64), default); }
+                catch (RequiredConnectionPathUnavailableException error)
+                {
+                    rejected = error.Preference == client.PathPreference && !ConnectionRecovery.IsTransient(error);
+                }
+                Check(rejected, "The required path was absent but the client did not fail closed");
+            }
+        }
+
+        using var alternate = new TcpListener(IPAddress.Loopback, 0);
+        alternate.Start();
+        int alternatePort = ((IPEndPoint)alternate.LocalEndpoint).Port;
+        using var requiredDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var inactive = new TcpListener(IPAddress.Loopback, 0);
+        inactive.Start();
+        int inactivePort = ((IPEndPoint)inactive.LocalEndpoint).Port;
+        inactive.Stop();
+        using (var specified = new SessionClient
+        {
+            PathPreference = ConnectionPathPreference.SpecifiedDirect,
+            RequiredDirectEndpoint = new("127.0.0.1", inactivePort),
+            AdditionalDirectEndpoints = [new("127.0.0.1", alternatePort)],
+            Transport = new UnexpectedTransport()
+        })
+        {
+            bool rejected = false;
+            try { await specified.ConnectByPinnedApproval("127.0.0.1", alternatePort, new string('A', 64), requiredDeadline.Token); }
+            catch (RequiredConnectionPathUnavailableException error)
+            {
+                rejected = error.Preference == ConnectionPathPreference.SpecifiedDirect &&
+                    error.InnerException is SocketException;
+            }
+            Check(rejected && !alternate.Pending(), "A specified but unreachable address fell back to another entrance");
+        }
 
         using var echo = new TcpListener(IPAddress.Loopback, 0);
         echo.Start(4);
         int echoPort = ((IPEndPoint)echo.LocalEndpoint).Port;
-        using var echoStop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        // This listener spans several independent probes; each probe has its own deadline.
+        using var echoStop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var echoServer = Echo(echo, echoStop.Token);
         if (Socket.OSSupportsIPv6)
         {
@@ -66,20 +193,63 @@ static class LoopbackRelayChecks
 
             string pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
             Task wrong = Serve(impostor, wrongCertificate, 17);
-            using (var rejected = (await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint], pin, directDeadline.Token))?.Stream)
+            using (var rejected = (await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint], pin, directDeadline.Token, allowLoopbackForTests: true))?.Stream)
                 Check(rejected is null, "Unpinned direct candidate prevented Relay fallback");
             await wrong;
 
             wrong = Serve(impostor, wrongCertificate, 17);
             Task right = Serve(correct, certificate, 42);
-            var chosen = await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint, .. configured], pin, directDeadline.Token);
+            if (await DirectTcpCandidates.Probe(configured, pin, directDeadline.Token) is not null)
+                throw new IOException("An automatic candidate was allowed to dial Viewer loopback");
+            var chosen = await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint, .. configured], pin, directDeadline.Token, allowLoopbackForTests: true);
             using (var pinned = chosen?.Stream)
             {
                 byte[] marker = new byte[1];
                 if (pinned is not null) await pinned.ReadExactlyAsync(marker, directDeadline.Token);
-                Check(marker[0] == 42 && chosen!.ConnectRtt > TimeSpan.Zero, "Direct candidate race lost the approved Host certificate or TCP timing");
+                Check(marker[0] == 42 && chosen!.TcpConnectDuration > TimeSpan.Zero, "Direct candidate race lost the approved Host certificate or TCP timing");
             }
             await Task.WhenAll(wrong, right);
+
+            var validControl = new ConnectionEndpoint("127.0.0.1", ((IPEndPoint)correct.LocalEndpoint).Port);
+            var invalidControl = new ConnectionEndpoint("127.0.0.1", ((IPEndPoint)impostor.LocalEndpoint).Port);
+            wrong = Serve(impostor, wrongCertificate, 17);
+            bool identityRejected = false;
+            try
+            {
+                using var rejected = (await PinnedControlCandidates.Probe([invalidControl], pin, directDeadline.Token))?.Stream;
+            }
+            catch (System.Security.Authentication.AuthenticationException) { identityRejected = true; }
+            await wrong;
+            Check(identityRejected, "A wrong certificate was treated as ordinary direct unavailability");
+            right = Serve(correct, certificate, 42);
+            var controlPath = await PinnedControlCandidates.Probe([validControl], pin, directDeadline.Token);
+            using (var pinned = controlPath?.Stream)
+            {
+                byte[] marker = new byte[1];
+                if (pinned is not null) await pinned.ReadExactlyAsync(marker, directDeadline.Token);
+                Check(marker[0] == 42 && controlPath!.Address.Equals(IPAddress.Loopback) &&
+                    controlPath.Port == validControl.Port, "Verified direct control did not retain the selected TLS stream");
+            }
+            await right;
+
+            var localhost = (await Dns.GetHostAddressesAsync("localhost", directDeadline.Token))
+                .Where(IPAddress.IsLoopback).DistinctBy(address => address.AddressFamily).ToArray();
+            if (localhost.Length == 2)
+            {
+                using var fastWrongFamily = new TcpListener(localhost[0], 0);
+                fastWrongFamily.Start();
+                int sharedPort = ((IPEndPoint)fastWrongFamily.LocalEndpoint).Port;
+                using var pinnedFamily = new TcpListener(localhost[1], sharedPort);
+                pinnedFamily.Start();
+                wrong = Serve(fastWrongFamily, wrongCertificate, 17);
+                right = Serve(pinnedFamily, certificate, 42);
+                using var dualStackPath = await PinnedControlCandidates.Probe([new("localhost", sharedPort)], pin, directDeadline.Token);
+                byte[] marker = new byte[1];
+                if (dualStackPath is not null) await dualStackPath.Stream.ReadExactlyAsync(marker, directDeadline.Token);
+                Check(marker[0] == 42 && dualStackPath!.Address.Equals(localhost[1]),
+                    "The first TCP handshake prevented a pinned TLS connection on the other address family");
+                await Task.WhenAll(wrong, right);
+            }
 
             async Task Serve(TcpListener listener, System.Security.Cryptography.X509Certificates.X509Certificate2 tlsCertificate, byte marker)
             {
@@ -94,23 +264,17 @@ static class LoopbackRelayChecks
             }
         }
 
-        var tcpRtt = TimeSpan.FromMilliseconds(5);
-        Check(DirectTcpCandidates.PreferTcp(tcpRtt, new(50_000, 0, 0, 0, 0)) &&
-            !DirectTcpCandidates.PreferTcp(tcpRtt, new(9_000, 0, 0, 0, 0)) &&
-            !DirectTcpCandidates.PreferTcp(tcpRtt, new(0, 0, 0, 0, 0)) &&
-            !DirectTcpCandidates.PreferTcp(tcpRtt, null), "Video path ranking did not account for missing or close RTT measurements");
-
         using (var rankDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
         using (var slowTransport = new MemoryStream())
         using (var fastTransport = new MemoryStream())
         {
             var slow = new DirectTcpCandidates.VerifiedPath(new SslStream(slowTransport), TimeSpan.FromMilliseconds(40));
-            var fast = new DirectTcpCandidates.VerifiedPath(new SslStream(fastTransport), tcpRtt);
+            var fast = new DirectTcpCandidates.VerifiedPath(new SslStream(fastTransport), TimeSpan.FromMilliseconds(5));
             var ranked = await DirectTcpCandidates.RankVerified([Task.FromResult<DirectTcpCandidates.VerifiedPath?>(slow),
                 Task.FromResult<DirectTcpCandidates.VerifiedPath?>(fast)], rankDeadline, default);
             using var selected = ranked?.Stream;
             Check(ranked == fast && !slowTransport.CanRead && fastTransport.CanRead,
-                "TCP ranking kept the first verified connection instead of the lower-RTT candidate");
+                "TCP ranking kept the first verified connection instead of the candidate with the shorter connect time");
         }
 
         await using var relay = LoopbackTcpRelay.Start(echoPort);

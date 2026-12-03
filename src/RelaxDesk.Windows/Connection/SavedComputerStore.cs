@@ -7,13 +7,19 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
     string UserName, ViewerPreferences Preferences, Guid? CredentialId, bool Favorite,
     DateTimeOffset CreatedAt, DateTimeOffset? LastConnectedAt = null, bool Imported = false, int? LegacyHistoryOrder = null)
 {
+    public ConnectionEndpoint[]? AdditionalEndpoints { get; init; }
+    public DeviceRelayTarget[]? AdditionalDirectoryAliases { get; init; }
+    public string? VerifiedHostFingerprint { get; init; }
+    public ConnectionPathPreference PathPreference { get; init; }
+    public ConnectionEndpoint? RequiredDirectEndpoint { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public string Address => Relay?.DeviceId ?? Endpoint?.ToString() ?? "";
     [System.Text.Json.Serialization.JsonIgnore]
     public string TrustKey => Relay is { } route
         ? $"relay:{route.Directory.Origin.AbsoluteUri}:{route.Directory.ServerId:D}:{route.DeviceId}" : Address;
 
-    internal void Validate()
+    internal void Validate(int format)
     {
         if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Name) || Name.Length > 96 || CreatedAt == default ||
             LegacyHistoryOrder is < 0 or >= ConnectionHistory.Capacity ||
@@ -23,13 +29,36 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
             throw new InvalidDataException("Invalid saved computer");
         if (Endpoint is { } direct && ConnectionHistory.Endpoint(direct.Address, direct.Port) != direct)
             throw new InvalidDataException("Invalid saved address");
-        if (Relay is { } route && (route.Directory?.Origin is not { IsAbsoluteUri: true } origin ||
-            DeviceDirectorySettings.Parse(origin.AbsoluteUri, route.Directory.ServerId.ToString()) is null ||
-            !DeviceDirectoryProtocol.IsDeviceId(route.DeviceId) || !DeviceDirectoryProtocol.IsHash(route.HostFingerprint) ||
-            (route.Directory.CertificateSha256 is { } pin && !DeviceDirectoryProtocol.IsHash(pin))))
+        if (Relay is { } route && !ValidAlias(route))
             throw new InvalidDataException("Invalid saved directory route");
+        if (!Enum.IsDefined(PathPreference) || !DirectEndpointList.IsValidSelection(PathPreference, RequiredDirectEndpoint) ||
+            PathPreference == ConnectionPathPreference.RelayOnly && Relay is null ||
+            format == 1 && PathPreference != ConnectionPathPreference.Automatic)
+            throw new InvalidDataException("Invalid saved connection path preference");
+        if (format == 1 && (AdditionalEndpoints is not null || AdditionalDirectoryAliases is not null || VerifiedHostFingerprint is not null) ||
+            VerifiedHostFingerprint is { } fingerprint && (!DeviceDirectoryProtocol.IsHash(fingerprint) ||
+                Relay is { } primary && !primary.MatchesFingerprint(fingerprint)))
+            throw new InvalidDataException("Invalid saved Host identity");
+        if (AdditionalEndpoints is { } endpoints &&
+            (endpoints.Length > 15 || endpoints.Any(item => item is null || item == Endpoint ||
+                ConnectionHistory.Endpoint(item.Address, item.Port) != item) ||
+             endpoints.Select(item => item.ToString()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != endpoints.Length))
+            throw new InvalidDataException("Invalid additional addresses");
+        if (AdditionalDirectoryAliases is { } aliases &&
+            (aliases.Length > 15 || aliases.Any(item => !ValidAlias(item) || VerifiedHostFingerprint is null ||
+                !item.MatchesFingerprint(VerifiedHostFingerprint)) ||
+             aliases.Concat(Relay is { } alias ? [alias] : []).Select(item =>
+                 (item.Directory.Origin, item.Directory.ServerId, item.DeviceId)).Distinct().Count() !=
+                 aliases.Length + (Relay is null ? 0 : 1)))
+            throw new InvalidDataException("Invalid additional directory aliases");
         Preferences.Validate();
     }
+
+    static bool ValidAlias(DeviceRelayTarget? route) =>
+        route?.Directory?.Origin is { IsAbsoluteUri: true } origin &&
+        DeviceDirectorySettings.Parse(origin.AbsoluteUri, route.Directory.ServerId.ToString()) is not null &&
+        DeviceDirectoryProtocol.IsDeviceId(route.DeviceId) && DeviceDirectoryProtocol.IsHash(route.HostFingerprint) &&
+        (route.Directory.CertificateSha256 is not { } pin || DeviceDirectoryProtocol.IsHash(pin));
 }
 
 public sealed record SavedComputers(int Format, SavedComputer[] Entries, bool SaveThumbnails = false, bool ListView = false,
@@ -37,6 +66,7 @@ public sealed record SavedComputers(int Format, SavedComputer[] Entries, bool Sa
 
 public sealed class SavedComputerStore(string file)
 {
+    public const int CurrentFormat = 2;
     readonly string path = Path.GetFullPath(file);
     const int MaximumBytes = 4 * 1024 * 1024;
     const int MaximumEntries = 1000;
@@ -73,7 +103,7 @@ public sealed class SavedComputerStore(string file)
 
     static void Validate(SavedComputers value)
     {
-        if (value.Format != 1) throw new NotSupportedException("Unsupported device collection version");
+        if (value.Format is not (1 or CurrentFormat)) throw new NotSupportedException("Unsupported device collection version");
         if (value.Entries is null || value.Entries.Length > MaximumEntries) throw new InvalidDataException("Invalid device collection");
         if (value.DirectoryServers is { } servers &&
             (servers.Length > 100 || servers.Any(server => !ValidDirectory(server)) ||
@@ -83,7 +113,7 @@ public sealed class SavedComputerStore(string file)
         foreach (var device in value.Entries)
         {
             if (device is null || !ids.Add(device.Id)) throw new InvalidDataException("Invalid device identifier");
-            device.Validate();
+            device.Validate(value.Format);
         }
     }
 
@@ -107,18 +137,40 @@ public sealed class SavedComputerStore(string file)
         return fallback;
     }
 
-    public SavedComputers? Load() => ReadCurrent(out _);
+    public SavedComputers? Load()
+    {
+        var result = ReadCurrent(out _);
+        if (result is not { Format: 1 }) return result;
+        using var locked = AcquireWriteLock();
+        result = ReadCurrent(out bool recovered);
+        return result is { Format: 1 }
+            ? Write(result with { Format = CurrentFormat }, recovered, replaceBackup: false, preserveBackup: true)
+            : result;
+    }
 
     public SavedComputers Update(Func<SavedComputers?, SavedComputers> change, bool replaceBackup = false)
+    {
+        using var locked = AcquireWriteLock();
+        var current = ReadCurrent(out bool recovered);
+        var result = change(current is { Format: 1 } ? current with { Format = CurrentFormat } : current);
+        if (result.Format == 1) result = result with { Format = CurrentFormat };
+        return Write(result, recovered, replaceBackup, preserveBackup: current is { Format: 1 });
+    }
+
+    FileStream AcquireWriteLock()
     {
         var directory = Path.GetDirectoryName(path)!;
         Guard(path);
         Directory.CreateDirectory(directory);
         Guard(path);
         Guard(path + ".lock");
-        using var locked = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        var result = change(ReadCurrent(out bool recovered));
+        return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    SavedComputers Write(SavedComputers result, bool recovered, bool replaceBackup, bool preserveBackup = false)
+    {
         Validate(result);
+        string directory = Path.GetDirectoryName(path)!;
         string temporary = Path.Combine(directory, $"devices-{Guid.NewGuid():N}.tmp");
         string backup = path + ".bak";
         string backupTemporary = temporary + ".bak";
@@ -135,7 +187,8 @@ public sealed class SavedComputerStore(string file)
                 WriteTemporary(backupTemporary, bytes);
                 File.Move(backupTemporary, backup, overwrite: true);
             }
-            if (File.Exists(path)) File.Replace(temporary, path, replaceBackup || recovered ? null : backup);
+            if (File.Exists(path))
+                File.Replace(temporary, path, replaceBackup || recovered || preserveBackup && File.Exists(backup) ? null : backup);
             else File.Move(temporary, path);
             return result;
         }

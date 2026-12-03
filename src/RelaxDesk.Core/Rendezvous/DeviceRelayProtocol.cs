@@ -13,12 +13,13 @@ public sealed record DeviceRelayTarget(DeviceDirectorySettings Directory, string
 }
 
 public sealed record DeviceRelayRequest(Guid ServerId, string DeviceId, string ViewerKey);
-public sealed record DeviceRelaySession(string Token);
+public sealed record DeviceRelaySession(string Token, bool CanCancel = false);
 public sealed record DeviceRelayOffer(string Ticket, SessionStreamKind Kind);
 
 public static class DeviceRelayProtocol
 {
     public const string SessionPath = "/v1/relay/session";
+    public const string CancelPath = "/v1/relay/cancel";
     public const string ViewerPath = "/v1/relay/viewer";
     public const string HostSignalPath = "/v1/relay/host";
     public const string HostStreamPath = "/v1/relay/host-stream";
@@ -75,4 +76,15 @@ public static class DeviceRelayProtocol
 
     static byte[] ViewerTranscript(string token, SessionStreamKind channel, long sequence) =>
         Encoding.ASCII.GetBytes(FormattableString.Invariant($"RelaxDesk relay viewer v1\n{token}\n{(int)channel}\n{sequence}"));
+
+    internal static string SignCancellation(ECDsa key, string token) =>
+        Convert.ToHexString(key.SignData(CancelTranscript(token),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+
+    public static bool VerifyCancellation(ECDsa key, string token, string? proof) =>
+        proof is { Length: 128 } && proof.All(char.IsAsciiHexDigit) &&
+        key.VerifyData(CancelTranscript(token), Convert.FromHexString(proof),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
+    static byte[] CancelTranscript(string token) => Encoding.ASCII.GetBytes($"RelaxDesk relay cancel v1\n{token}");
 }

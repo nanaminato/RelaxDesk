@@ -12,7 +12,9 @@ public enum SessionStreamKind
     ClipboardPull,
     Audio,
     ClipboardRecovery,
-    Microphone
+    Microphone,
+    AudioRecovery,
+    FileRecovery
 }
 
 /// <summary>A reliable stream prior to the end-to-end Host TLS handshake.</summary>
@@ -56,17 +58,21 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
         }
     }
 
-    internal static async Task<TcpClient> RaceFamilies(IPAddress[][] families, int port, CancellationToken cancellation)
+    internal static Task<TcpClient> RaceFamilies(IPAddress[][] families, int port, CancellationToken cancellation) =>
+        RaceFamilies(families, (addresses, token) => Dial(addresses, port, token), cancellation);
+
+    internal static async Task<T> RaceFamilies<T>(IPAddress[][] families,
+        Func<IPAddress[], CancellationToken, Task<T>> dial, CancellationToken cancellation) where T : IDisposable
     {
         using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        var primary = Dial(families[0], port, race.Token);
+        var primary = dial(families[0], race.Token);
         var alternate = DialAlternate();
         var first = await Task.WhenAny(primary, alternate).ConfigureAwait(false);
         var second = first == primary ? alternate : primary;
-        Task<TcpClient>? retained = null;
+        Task<T>? retained = null;
         try
         {
-            TcpClient client;
+            T client;
             var selected = first;
             try { client = await first.ConfigureAwait(false); }
             catch (SocketException)
@@ -85,14 +91,14 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
             if (retained != alternate) await DisposeAttempt(alternate).ConfigureAwait(false);
         }
 
-        async Task<TcpClient> DialAlternate()
+        async Task<T> DialAlternate()
         {
             await Task.WhenAny(primary, Task.Delay(AlternateFamilyDelay, race.Token)).ConfigureAwait(false);
             race.Token.ThrowIfCancellationRequested();
-            return await Dial(families[1], port, race.Token).ConfigureAwait(false);
+            return await dial(families[1], race.Token).ConfigureAwait(false);
         }
 
-        static async Task DisposeAttempt(Task<TcpClient> attempt)
+        static async Task DisposeAttempt(Task<T> attempt)
         {
             try { (await attempt.ConfigureAwait(false)).Dispose(); }
             catch (Exception error) when (error is SocketException or OperationCanceledException) { }

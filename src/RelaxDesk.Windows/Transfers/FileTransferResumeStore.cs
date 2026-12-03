@@ -24,6 +24,7 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
     internal sealed class Entry
     {
         public required string Path;
+        public string? Owner { get; init; }
         public bool Download, Overwrite, Active = true, Committed;
         public long Length, SentBytes;
         public string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), FinalHash = "";
@@ -49,10 +50,10 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
         if (!root.SameIdentity()) { await Clear(); root = new(directory); }
         await Prune(); lock (sync) { ObjectDisposedException.ThrowIf(disposed, this); return scope; }
     }
-    internal async Task<Entry> Begin(string path, long length, bool overwrite, bool download)
+    internal async Task<Entry> Begin(string path, long length, bool overwrite, bool download, string? owner = null)
     {
         await Prune(); path = TransferPaths.Relative(path);
-        var entry = new Entry { Path = path, Length = length, Overwrite = overwrite, Download = download };
+        var entry = new Entry { Path = path, Length = length, Overwrite = overwrite, Download = download, Owner = owner };
         lock (sync) { ObjectDisposedException.ThrowIf(disposed, this); if (entries.Count >= MaximumEntries) throw new TransferRejectedException("busy"); entries.Add(entry); }
         try
         {
@@ -62,14 +63,16 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
         }
         catch { await Remove(entry); throw; }
     }
-    internal async Task<Entry> Resume(string token, string path, long length, bool overwrite, bool download)
+    internal async Task<Entry> Resume(string token, string path, long length, bool overwrite, bool download, string? owner = null)
     {
         await Prune(); path = TransferPaths.Relative(path); Entry? found;
         lock (sync)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             found = entries.FirstOrDefault(entry => CryptographicOperations.FixedTimeEquals(Convert.FromHexString(entry.Token), Convert.FromHexString(token)));
-            if (found is null || found.Active || found.Download != download || !found.Path.Equals(path, StringComparison.Ordinal) || !download && (found.Length != length || found.Overwrite != overwrite)) throw new TransferRejectedException("resume-unavailable");
+            if (found is null || found.Active || found.Owner != owner || found.Download != download ||
+                !found.Path.Equals(path, StringComparison.Ordinal) || !download && (found.Length != length || found.Overwrite != overwrite))
+                throw new TransferRejectedException("resume-unavailable");
             found.Active = true; found.Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         }
         return found;
@@ -90,11 +93,12 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
         lock (sync) entries.Remove(entry);
         await Release(entry);
     }
-    internal async Task Forget(string token)
+    internal async Task Forget(string token, string? owner)
     {
         Entry? entry; lock (sync)
         {
-            entry = entries.FirstOrDefault(item => !item.Active && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(item.Token), Convert.FromHexString(token)));
+            entry = entries.FirstOrDefault(item => !item.Active && item.Owner == owner &&
+                CryptographicOperations.FixedTimeEquals(Convert.FromHexString(item.Token), Convert.FromHexString(token)));
             if (entry is null) throw new TransferRejectedException("resume-unavailable"); entries.Remove(entry);
         }
         await Release(entry);

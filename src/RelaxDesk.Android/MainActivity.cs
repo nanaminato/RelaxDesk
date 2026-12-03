@@ -9,6 +9,7 @@ using Android.Views;
 using Android.Widget;
 using RelaxDesk.Core;
 using Orientation = Android.Widget.Orientation;
+using OperationCanceledException = System.OperationCanceledException;
 using Resource = RelaxDesk.Android.Resource;
 
 namespace RelaxDesk.Mobile;
@@ -37,6 +38,9 @@ public sealed partial class MainActivity : Activity
     int insetTop, insetBottom, insetLeft, insetRight;
     int currentColumns = 1;
     bool openingSession;
+    bool presenceForeground;
+    CancellationTokenSource? presenceScan;
+    readonly SemaphoreSlim presenceSlots = new(4);
     const int ScanConnectionQrRequest = 21;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -79,6 +83,7 @@ public sealed partial class MainActivity : Activity
     protected override void OnResume()
     {
         base.OnResume();
+        presenceForeground = true;
         openingSession = false;
         AndroidStrings.Init(this);
         AndroidTheme.Init(this);
@@ -86,6 +91,15 @@ public sealed partial class MainActivity : Activity
         ApplyTheme();
         ApplyResponsiveLayout();
         RefreshPcList();
+    }
+
+    protected override void OnPause()
+    {
+        presenceForeground = false;
+        presenceScan?.Cancel();
+        presenceScan?.Dispose();
+        presenceScan = null;
+        base.OnPause();
     }
 
     public override void OnConfigurationChanged(Configuration newConfig)
@@ -201,6 +215,9 @@ public sealed partial class MainActivity : Activity
 
     void RefreshPcList()
     {
+        presenceScan?.Cancel();
+        presenceScan?.Dispose();
+        presenceScan = presenceForeground ? new CancellationTokenSource() : null;
         pcListContainer.RemoveAllViews();
         var p = AndroidTheme.GetPalette(this);
         var hosts = ConnectionStore.Load(this);
@@ -282,6 +299,8 @@ public sealed partial class MainActivity : Activity
             ? AndroidStrings.Format("Directory.RelaySelected", relay.DeviceId)
             : $"{entry.Host}:{entry.Port}  •  {entry.Username}";
         detailView.SetTextColor(p.SecondaryText);
+        if (presenceScan is { } scan)
+            _ = UpdatePresence(entry, detailView, scan.Token);
 
         var editBtn = card.FindViewById<Button>(Resource.Id.card_btn_edit)!;
         editBtn.Text = AndroidStrings.Get("edit");
@@ -295,6 +314,83 @@ public sealed partial class MainActivity : Activity
 
         card.Click += (_, _) => LaunchSession(entry);
         return card;
+    }
+
+    async Task UpdatePresence(SavedHostEntry entry, TextView detail, CancellationToken cancellation)
+    {
+        DeviceRelayTarget[] routes = entry.Relay is { } relay &&
+            entry.PathPreference is ConnectionPathPreference.Automatic or ConnectionPathPreference.RelayOnly
+            ? [relay, .. entry.AdditionalDirectoryAliases ?? []] : [];
+        bool directAllowed = entry.PathPreference != ConnectionPathPreference.RelayOnly &&
+            DeviceDirectoryProtocol.IsHash(entry.Fingerprint) && HasLocalNetworkPermission();
+        ConnectionEndpoint[] endpoints = !directAllowed ? [] :
+            entry.PathPreference == ConnectionPathPreference.SpecifiedDirect
+                ? entry.RequiredDirectEndpoint is { } required ? [required] : []
+                : entry.Relay is null && ConnectionHistory.TryEndpoint(entry.Host, entry.Port, out var primary)
+                    ? [primary, .. entry.AdditionalEndpoints ?? []] : entry.AdditionalEndpoints ?? [];
+        if (directAllowed && entry.PathPreference != ConnectionPathPreference.SpecifiedDirect &&
+            RecentDirectAddress(entry) is { } discovered && !endpoints.Contains(discovered))
+            endpoints = [discovered, .. endpoints];
+        if (routes.Length == 0 && endpoints.Length == 0) return;
+        string original = detail.Text ?? "";
+        detail.Text = original + " · " + AndroidStrings.Get("Devices.Checking");
+        try
+        {
+            TimeSpan? directRoundTrip = null;
+            var direct = ProbeRoutes(endpoints, "Devices.DirectOnline", "Devices.DirectOffline",
+                async (endpoint, token) =>
+                {
+                    var response = await HostStatusProtocol.Probe(endpoint, entry.Fingerprint, token);
+                    if (!response.Reachable)
+                        throw new System.Security.Authentication.AuthenticationException("Unrecognized Host status reply");
+                    directRoundTrip = response.RoundTrip;
+                    return true;
+                });
+            var directory = ProbeRoutes(routes, "Devices.Online", "Devices.Offline", async (route, token) =>
+            {
+                using var client = new DeviceDirectoryClient(route.Directory);
+                var device = await client.Lookup(route.DeviceId, token);
+                return device is null ? false : route.MatchesFingerprint(device.HostFingerprint)
+                    ? true : throw new System.Security.Authentication.AuthenticationException("Directory Host fingerprint mismatch");
+            });
+            await Task.WhenAll(direct, directory);
+            string? directResult = await direct;
+            string? directoryResult = await directory;
+            string result = directResult == "Devices.DirectOnline" ? directResult :
+                directoryResult == "Devices.Online" ? directoryResult :
+                directResult == "Devices.Unverified" || directoryResult == "Devices.Unverified" ? "Devices.Unverified" :
+                directoryResult ?? directResult ?? "Devices.Unknown";
+            if (!cancellation.IsCancellationRequested)
+                detail.Text = original + " · " + AndroidStrings.Get(result) +
+                    (result == "Devices.DirectOnline" && directRoundTrip is { } rtt
+                        ? $" · RTT {rtt.TotalMilliseconds:F1} ms" : "");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+
+        async Task<string?> ProbeRoutes<T>(T[] candidates, string online, string offline, Func<T, CancellationToken, Task<bool>> probe)
+        {
+            if (candidates.Length == 0) return null;
+            await presenceSlots.WaitAsync(cancellation);
+            try
+            {
+                using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                budget.CancelAfter(TimeSpan.FromSeconds(3));
+                bool unverified = false, unknown = false;
+                foreach (var candidate in candidates)
+                {
+                    if (budget.IsCancellationRequested) { unknown = true; break; }
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+                    attempt.CancelAfter(TimeSpan.FromMilliseconds(candidates.Length == 1 ? 3000 : Math.Max(250, 2700 / candidates.Length)));
+                    try { if (await probe(candidate, attempt.Token)) return online; }
+                    catch (System.Security.Authentication.AuthenticationException) { unverified = true; }
+                    catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or
+                        System.Net.Sockets.SocketException or System.Text.Json.JsonException or OperationCanceledException)
+                    { unknown |= online == "Devices.Online"; }
+                }
+                return unverified ? "Devices.Unverified" : unknown ? "Devices.Unknown" : offline;
+            }
+            finally { presenceSlots.Release(); }
+        }
     }
 
     void LaunchSession(SavedHostEntry entry)
@@ -341,6 +437,8 @@ public sealed partial class MainActivity : Activity
         var hostEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_host"), existing?.Host ?? scannedAddress ?? "");
         var portEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_port"), (existing?.Port ?? scannedPort ?? 48200).ToString(), InputTypes.ClassNumber);
         var userEdit = AddDialogField(dialogCtx, container, p, AndroidStrings.Get("hint_user"), defaults?.Username ?? "");
+        var extraAddresses = AddAdditionalAddressesField(dialogCtx, container, p, defaults);
+        var path = AddPathPreferenceField(dialogCtx, container, p, defaults, withRelay: false);
         if (existing is { Fingerprint.Length: > 0 })
         {
             var resetTrust = new Button(dialogCtx) { Text = AndroidStrings.Get("reset_server_trust") };
@@ -377,9 +475,13 @@ public sealed partial class MainActivity : Activity
         {
             builder.SetNeutralButton(AndroidStrings.Get("delete"), (_, _) =>
             {
-                ConnectionStore.Delete(this, existing.Host, existing.Port);
-                PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username);
-                RefreshPcList();
+                try
+                {
+                    ConnectionStore.Delete(this, existing);
+                    PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username);
+                    RefreshPcList();
+                }
+                catch (IOException) { Toast.MakeText(this, AndroidStrings.Get("qr_save_failed"), ToastLength.Long)?.Show(); }
             });
         }
 
@@ -400,10 +502,18 @@ public sealed partial class MainActivity : Activity
                 }
                 string displayName = (nameEdit.Text ?? "").Trim();
                 if (displayName.Length == 0) displayName = ip;
-                string pin = ConnectionStore.Load(this).FirstOrDefault(saved => saved.Relay is null &&
-                    saved.Port == port && string.Equals(saved.Host, ip, StringComparison.OrdinalIgnoreCase))?.Fingerprint ?? "";
-                var entry = new SavedHostEntry(displayName, ip, port, pin, user, DateTime.UtcNow.Ticks);
-                try { ConnectionStore.SaveOrUpdate(this, entry); }
+                ConnectionHistory.TryEndpoint(ip, port, out var primary);
+                if (!DirectEndpointList.TryParse(extraAddresses.Text ?? "", primary, out var additional))
+                {
+                    extraAddresses.Error = AndroidStrings.Get("Devices.AdditionalAddressesInvalid");
+                    return;
+                }
+                if (!TryReadPath(path, out var preference, out var required)) return;
+                var saved = ConnectionStore.FindDirect(this, ip, port);
+                var entry = new SavedHostEntry(displayName, ip, port, saved?.Fingerprint ?? "", user, DateTime.UtcNow.Ticks)
+                { AdditionalEndpoints = additional.Length == 0 ? null : additional,
+                    PathPreference = preference, RequiredDirectEndpoint = required };
+                try { ConnectionStore.SaveOrUpdate(this, entry, existing); }
                 catch (IOException)
                 {
                     Toast.MakeText(this, AndroidStrings.Get("qr_save_failed"), ToastLength.Long)?.Show();
@@ -413,6 +523,80 @@ public sealed partial class MainActivity : Activity
                 dialog.Dismiss();
                 if (connectAfterSave) LaunchSession(entry);
             };
+    }
+
+    EditText AddAdditionalAddressesField(Context context, LinearLayout parent, ThemePalette palette, SavedHostEntry? entry)
+    {
+        var field = AddDialogField(context, parent, palette, AndroidStrings.Get("Devices.AdditionalAddresses"),
+            string.Join("\n", entry?.AdditionalEndpoints ?? []));
+        field.SetSingleLine(false);
+        field.SetMinLines(2);
+        field.SetMaxLines(4);
+        field.SetFilters([new InputFilterLengthFilter(DirectEndpointList.MaximumTextLength)]);
+        if (entry is not null && RecentDirectAddress(entry) is { } discovered)
+        {
+            var observed = new TextView(context) { Text = AndroidStrings.Format("Devices.RecentDirectAddress", discovered.ToString()) };
+            observed.SetTextColor(palette.SecondaryText);
+            parent.AddView(observed);
+        }
+        return field;
+    }
+
+    bool HasLocalNetworkPermission() => (int)Build.VERSION.SdkInt < 37 ||
+        CheckSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == Permission.Granted;
+
+    ConnectionEndpoint? RecentDirectAddress(SavedHostEntry entry)
+    {
+        if (!HasLocalNetworkPermission() || !DeviceDirectoryProtocol.IsHash(entry.Fingerprint) ||
+            GetSystemService(ConnectivityService) is not global::Android.Net.ConnectivityManager manager) return null;
+        try
+        {
+            using var network = manager.ActiveNetwork;
+            AndroidDefaultNetworkWatch.DirectPaths.ObserveNetwork(network?.NetworkHandle);
+            return AndroidDefaultNetworkWatch.DirectPaths.Find(entry.Id, entry.Fingerprint);
+        }
+        catch (Java.Lang.SecurityException) { return null; }
+    }
+
+    (Func<ConnectionPathPreference> Preference, EditText Required) AddPathPreferenceField(Context context,
+        LinearLayout parent, ThemePalette palette, SavedHostEntry? entry, bool withRelay)
+    {
+        var choices = new List<(ConnectionPathPreference Mode, string Label)>
+        {
+            (ConnectionPathPreference.Automatic, "Common.Automatic"),
+            (ConnectionPathPreference.DirectOnly, "Devices.DirectOnly")
+        };
+        if (withRelay) choices.Add((ConnectionPathPreference.RelayOnly, "Devices.RelayOnly"));
+        choices.Add((ConnectionPathPreference.SpecifiedDirect, "Devices.SpecifiedDirect"));
+        var label = new TextView(context) { Text = AndroidStrings.Get("Devices.PathPreference") };
+        var path = new Spinner(context);
+        var adapter = new ArrayAdapter<string>(context, global::Android.Resource.Layout.SimpleSpinnerItem,
+            choices.Select(choice => AndroidStrings.Get(choice.Label)).ToArray());
+        adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
+        path.Adapter = adapter;
+        path.SetSelection(Math.Max(0, choices.FindIndex(choice => choice.Mode == entry?.PathPreference)));
+        parent.AddView(label);
+        parent.AddView(path);
+        var required = AddDialogField(context, parent, palette, AndroidStrings.Get("Devices.RequiredEndpoint"),
+            entry?.RequiredDirectEndpoint?.ToString() ?? "");
+        required.SetFilters([new InputFilterLengthFilter(264)]);
+        ConnectionPathPreference Selected() => choices[Math.Max(0, path.SelectedItemPosition)].Mode;
+        void Update() => required.Visibility = Selected() == ConnectionPathPreference.SpecifiedDirect
+            ? ViewStates.Visible : ViewStates.Gone;
+        path.ItemSelected += (_, _) => Update();
+        Update();
+        return (Selected, required);
+    }
+
+    static bool TryReadPath((Func<ConnectionPathPreference> Preference, EditText Required) path,
+        out ConnectionPathPreference preference, out ConnectionEndpoint? required)
+    {
+        preference = path.Preference();
+        required = null;
+        if (preference != ConnectionPathPreference.SpecifiedDirect ||
+            DirectEndpointList.TryParseSingle(path.Required.Text ?? "", out required)) return true;
+        path.Required.Error = AndroidStrings.Get("Devices.RequiredEndpointInvalid");
+        return false;
     }
 
     EditText AddDialogField(Context dialogCtx, LinearLayout parent, ThemePalette p, string hint, string value, InputTypes type = InputTypes.ClassText)

@@ -46,13 +46,15 @@ internal sealed partial class HostWindow:Window
         logs = (TextBox)Resources["HostLogPanel"];
         BuildVersion.Text = BuildIdentity.Display;
         var addresses = Addresses();
-        ip.Text = addresses.FirstOrDefault() ?? "127.0.0.1";
-        foreach (string address in addresses.Concat(Socket.OSSupportsIPv6
+        ip.Text = HostListenAddress.Automatic;
+        foreach (string address in new[] { HostListenAddress.Automatic }.Concat(addresses).Concat(Socket.OSSupportsIPv6
             ? [HostListenAddress.AllIPv4,HostListenAddress.AllIPv6]
             : [HostListenAddress.AllIPv4]))
         {
             var choice = new Button { Content = address,Padding = new(10, 5, 10, 5),FontSize = 12 };
-            if (address == HostListenAddress.AllIPv4)
+            if (address == HostListenAddress.Automatic)
+                LocalizedText.Bind(choice,"Content","Host.ListenAutomatic");
+            else if (address == HostListenAddress.AllIPv4)
                 LocalizedText.Bind(choice,"Content","Host.ListenAllIPv4");
             else if (address == HostListenAddress.AllIPv6)
                 LocalizedText.Bind(choice,"Content","Host.ListenAllIPv6");
@@ -231,6 +233,8 @@ internal sealed partial class HostWindow:Window
         (Host.ListeningEndpoint?.Address.ToString() switch
         {
             HostListenAddress.AllIPv4 => Strings.Format("Host.AllIPv4ListeningDetail",Host.ListeningEndpoint!.Port),
+            HostListenAddress.AllIPv6 when ip.Text.Trim().Equals(HostListenAddress.Automatic, StringComparison.OrdinalIgnoreCase)
+                => Strings.Format("Host.AutomaticListeningDetail",Host.ListeningEndpoint!.Port),
             HostListenAddress.AllIPv6 => Strings.Format("Host.AllIPv6ListeningDetail",Host.ListeningEndpoint!.Port),
             string address => Strings.Format("Ui.HostWindow.Text052",address.Contains(':') ? $"[{address}]" : address,Host.ListeningEndpoint!.Port),
             null => ""

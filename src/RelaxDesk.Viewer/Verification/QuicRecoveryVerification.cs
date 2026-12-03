@@ -6,19 +6,18 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    internal static void VerifyQuicRecoveryLifecycle(Application app)
+    internal static void VerifyQuicRecoveryLifecycle(Application app, bool routeChanged = false)
     {
         var pin = new string('A', 64);
         var route = new DeviceRelayTarget(new(new Uri("https://localhost"), Guid.NewGuid()), "123456789", pin);
-        var window = new ViewerWindow { ShowActivated = false, relayTarget = route };
-        window.loginName.Text = "fixture";
-        window.token.Password = "synthetic-password";
-        window.networkMode.SelectedIndex = 0;
+        var window = new ViewerWindow { ShowActivated = false };
+        var initial = new ConnectionTarget(route.DeviceId, 48200, true, pin, "synthetic-password",
+            SessionCapabilities.All, FullControl: true, UserName: "fixture", Relay: route);
         int attempts = 0;
         window.Loaded += async (_, _) =>
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            Task running = window.ConnectVideo(fullControl: true, attemptForVerification: (target, previousPin, ct, _) =>
+            Task running = window.RunConnection(initial, (target, previousPin, ct, _) =>
             {
                 ct.ThrowIfCancellationRequested();
                 int attempt = ++attempts;
@@ -29,7 +28,7 @@ public sealed partial class ViewerWindow
                     if (target.Network != NetworkMode.Auto || previousPin is not null)
                         throw new IOException("Initial attempt did not start in automatic mode");
                     return Task.FromResult(new AttemptResult(new EndOfStreamException(), true, pin,
-                        SessionCapabilities.All, false, false, true));
+                        SessionCapabilities.All, false, false, !routeChanged, routeChanged));
                 }
                 if (target.Network != NetworkMode.Tcp || previousPin != pin || window.connectionPhase != ConnectionPhase.Reconnecting)
                     throw new IOException("Recovery did not use pinned TCP with the original Relay route");
@@ -46,8 +45,10 @@ public sealed partial class ViewerWindow
             {
                 await running.WaitAsync(deadline.Token);
                 if (attempts != 3 || window.connectionRun is not null || window.connectionPhase != ConnectionPhase.Disconnected)
-                    throw new IOException("Viewer did not exit the recovery lifecycle cleanly");
-                Console.WriteLine("PASS WPF recovery lifecycle: QUIC EOF selects pinned TCP Relay, busy retries, explicit Host end stops");
+                    throw new IOException($"Viewer recovery lifecycle ended after {attempts} attempts in {window.connectionPhase}");
+                Console.WriteLine(routeChanged
+                    ? "PASS WPF recovery lifecycle: network probe failure selects pinned TCP Relay, busy retries, explicit Host end stops"
+                    : "PASS WPF recovery lifecycle: QUIC EOF selects pinned TCP Relay, busy retries, explicit Host end stops");
             }
             catch (Exception error)
             {

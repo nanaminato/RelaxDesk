@@ -13,6 +13,7 @@ using RelaxDesk.Windows;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Net;
+using System.Net.NetworkInformation;
 namespace RelaxDesk.Viewer;
 
 public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerprint, string Token, string Renderer = "cpu", bool HardwareDecode = true, int Frames = 60, bool ExerciseWindow = false, bool RequireGpu = false, bool CloseWhileStreaming = false, bool FixedMediaBudget = false, bool SimulateDeviceLoss = false, bool SimulateGap = false, bool IdleRepaintTest = false, bool IdleSessionTest = false, string? ConnectionCode = null, bool ReconnectTest = false, bool RequireUdp=false, bool DesktopSample=false, bool AutoRecoveryTest=false);
@@ -25,6 +26,12 @@ public sealed class App : Application
     {
         VerificationMode=args.Any(value=>value.StartsWith("--",StringComparison.Ordinal));
         if (args is ["--version"]) { Console.WriteLine(BuildIdentity.Version); return; }
+        if (args is ["--ice-runtime-check"])
+        {
+            LibjuiceIceVideoPath.VerifyRuntime().GetAwaiter().GetResult();
+            Console.WriteLine("PASS libjuice loopback gathering");
+            return;
+        }
         if (args is ["--h264-444-probe"])
         {
             Environment.ExitCode = H264444Codec.Probe(decode: true, CancellationToken.None) is null ? 1 : 0;
@@ -71,10 +78,13 @@ public sealed class App : Application
             else if(args is ["--office-text-quality", "software" or "hardware"])OfficeTextQuality.Run(args[1] == "hardware");
             else if(args is ["--text-quality-suite", var textQualityDir])OfficeTextQuality.RunSuite(textQualityDir);
             else if (args is ["--quic-recovery-lifecycle"]) ViewerWindow.VerifyQuicRecoveryLifecycle(app);
+            else if (args is ["--network-change-recovery-lifecycle"]) ViewerWindow.VerifyQuicRecoveryLifecycle(app, routeChanged: true);
             else if(args is ["--pipeline-failure-contracts",var pipelineHost,var pipelineStage])ViewerWindow.VerifyPipelineFailure(app,pipelineHost,pipelineStage);
             else if(args is ["--diagnostic-log-contracts",var diagnosticFixtures])DiagnosticLogVerification.Run(app,diagnosticFixtures);
             else if(args is ["--viewport-contracts"])ViewerWindow.VerifyViewport(app);
             else if(args is ["--unified-session-contracts",var unifiedHost,var unifiedOutput])ViewerWindow.VerifyUnifiedSession(app,unifiedHost,unifiedOutput);
+            else if (args is ["--file-reattach-contracts", var fileReattachHost, var fileReattachOutput])
+                ViewerWindow.VerifyFileReattach(app, fileReattachHost, fileReattachOutput);
             else if(args is ["--audio-session-contracts",var audioHost])ViewerWindow.VerifyAudioSession(app,audioHost);
             else if(args is ["--remote-audio-probe",var audioAddress,var audioPort,var audioUser])ViewerWindow.VerifyRemoteAudio(app,audioAddress,int.Parse(audioPort),audioUser);
             else if(args is ["--history-contracts",var historyHost,var historyFixtures])ViewerWindow.VerifyConnectionHistory(app,historyHost,historyFixtures);
@@ -222,6 +232,9 @@ public sealed partial class ViewerWindow : Window
         lastChannelTraffic = null;
         managedClipboardBusy = false;
         TrafficAccountingStream? controlTraffic = null, fileTraffic = null, clipboardTraffic = null, audioTraffic = null;
+        var fileCounters = new TrafficAccountingCounters();
+        Task fileRecovery = Task.CompletedTask;
+        Task fileFailureWatch = Task.CompletedTask;
         long videoReceivedBytes = 0;
         StopLocalPreview(); connectionCard.IsEnabled = false; disconnect.IsEnabled = true; connect.IsEnabled = false; using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime); session = cancellation; sequence = 0; ResetInputState();
         ++connectionGeneration; Exception? attemptError=null; bool established=false,restoreFullScreen=target.FullScreen; string[] retryFeatures=target.Features;long connectedAt=0;
@@ -239,14 +252,14 @@ public sealed partial class ViewerWindow : Window
                 throw new IOException("Injected initial UDP connection failure");
             return WindowsQuicDatagrams.Connect(endpoint, certificate);
         }
-        using var relay = target.Relay is null ? null : new DeviceRelayTransport(target.Relay);
+        using var relay = target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases);
         var highChroma = target.H264444
             ? await Task.Run(() => H264444Codec.Probe(decode: true, cancellation.Token), cancellation.Token)
             : null;
         bool negotiated444 = false;
         string? displayedChromaWarning = null;
         chromaNotice.Visibility = Visibility.Collapsed;
-        using var connection = new SessionClient { ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var connection = new SessionClient { ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverIceAfterTcpReconnect = target.RecoverIceAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && !App.VerificationMode,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverIceAfterTcpReconnect && relay is not null && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
@@ -272,9 +285,25 @@ public sealed partial class ViewerWindow : Window
         }
         async Task Observe(Func<Task> work, string worker, string stage)
         { try { await work(); } catch (Exception error) { Failed(worker, stage, error); throw; } }
+        var initialFileFailure = new TaskCompletionSource<IOException>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fileRecovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int fileOfferReceived = 0;
+        async Task WatchFileFailure()
+        {
+            try
+            {
+                var error = await initialFileFailure.Task.WaitAsync(cancellation.Token);
+                try { await fileRecovered.Task.WaitAsync(FileRecoveryProtocol.AttachTimeout + TimeSpan.FromSeconds(4), cancellation.Token); }
+                catch (TimeoutException) { Failed("file", "file-read", error); }
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        }
         long heartbeatReplies = 0;
         var pacing = Stopwatch.StartNew(); double last = 0;
         System.Windows.Threading.DispatcherTimer? heartbeat = null;
+        System.Windows.Threading.DispatcherTimer? routeHeartbeat = null;
+        var networkProbe = new NetworkChangeProbe();
+        void NetworkChanged(object? sender, EventArgs args) => networkProbe.Notify();
         async Task HideChromaNotice(string warning)
         {
             try { await Task.Delay(TimeSpan.FromSeconds(8), cancellation.Token); }
@@ -405,6 +434,7 @@ public sealed partial class ViewerWindow : Window
                 catch(OperationCanceledException error)when(!cancellation.IsCancellationRequested)
                 {throw new IOException("Timed out waiting for Host connection/approval",error);}
             }
+            if (managedComputer) managedSessionFingerprint = connection.VerifiedFingerprint;
             established=true;connectedAt=Stopwatch.GetTimestamp();onConnected();
             token.Clear();
             var permissionGate = new AccessGate(); permissionGate.Approve(connection.Features); sessionPermissions = permissionGate; inputVersion=connection.InputVersion;inputAuthorized=true;
@@ -412,11 +442,21 @@ public sealed partial class ViewerWindow : Window
             StartDisplaySession(connection);
             BeginVideoSettings(connection);
             controlTraffic = new(connection.Control, leaveOpen: true);
-            fileTraffic = connection.Data is null ? null : new(connection.Data);
+            fileTraffic = connection.Data is null ? null : new(connection.Data, sharedCounters: fileCounters);
             var clipboardCounters = new TrafficAccountingCounters();
             clipboardTraffic = connection.ClipboardData is null ? null : new(connection.ClipboardData, sharedCounters: clipboardCounters);
-            audioTraffic = connection.AudioData is null ? null : new(connection.AudioData);
-            if (fileTraffic is not null) await StartFileSession(connection,fileTraffic,cancellation.Token);
+            var audioCounters = new TrafficAccountingCounters();
+            audioTraffic = connection.AudioData is null ? null : new(connection.AudioData, sharedCounters: audioCounters);
+            if (fileTraffic is not null)
+            {
+                await StartFileSession(connection, fileTraffic, cancellation.Token, error =>
+                {
+                    if (connection.SupportsFileRecovery) initialFileFailure.TrySetResult(error);
+                    else Failed("file", "file-read", error);
+                });
+                if (connection.SupportsFileRecovery) fileFailureWatch = WatchFileFailure();
+                if (App.VerificationMode) fileConnectionForVerification?.Invoke(connection);
+            }
             var clipboardOffers = clipboardTraffic is null ? null :
                 StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token);
             StartAudio(connection,audioTraffic,permissionGate,cancellation.Token);
@@ -426,20 +466,29 @@ public sealed partial class ViewerWindow : Window
             RefreshMicrophoneMenu();
             long initialCoalescedMoves = outgoing.CoalescedMoves;
             long initialDroppedPointerMoves = Interlocked.Read(ref droppedPointerMoves);
-            SessionPaths Paths(string videoTransport) => SessionPaths.FromTransport(relay is not null, videoTransport,
-                connection.UsesIceVideo, connection.UsesDirectTcpVideo, connection.ControlUsesQuic);
+            string? AttachmentPaths()
+            {
+                bool files = fileClient?.Active == true && permissionGate.Allows(SessionCapabilities.FileTransfer);
+                bool clipboard = richClipboardSession is { Completion.IsCompleted: false, FileFallbackActive: false } &&
+                    ClipboardFormats.Granted(permissionGate).Any;
+                bool audio = audioSession is { Completion.IsCompleted: false } && permissionGate.Allows(SessionCapabilities.SystemAudio);
+                if (!files && !clipboard && !audio) return null;
+                string Label(SessionPath path) => SessionPaths.Label(path, Strings.Get("Viewer.PathDirect"), includeTransport: true);
+                return Strings.Format("Viewer.AttachmentPaths", files ? Label(connection.FilePath) : "—",
+                    clipboard ? Label(connection.ClipboardPath) : "—", audio ? Label(connection.AudioPath) : "—");
+            }
             BeginStatistics(() =>
             {
                 string transport = connection.Video.TransportName;
-                return new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),transport,connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight),Paths(transport));
-            }, new(relay is null ? new ConnectionEndpoint(target.Host, target.Port).ToString() : SessionEndpoint, DateTimeOffset.UtcNow,
+                return new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),transport,connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight),connection.ReadSessionPaths(),AttachmentPaths());
+            }, new(connection.DirectControlEndpoint?.ToString() ?? SessionEndpoint, DateTimeOffset.UtcNow,
                     DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                     connection.InputVersion, connection.DisplayVersion, connection.VideoVersion, [.. connection.Features]));
             toolbarStatisticsSource = () =>
             {
                 string transport = connection.Video.TransportName;
                 return new(metrics.ReadCounters(), transport, connection.VideoTransportRevision,
-                    Volatile.Read(ref latestControlRtt), Paths(transport));
+                    Volatile.Read(ref latestControlRtt), connection.ReadSessionPaths(), AttachmentPaths());
             };
 
             void RequestKeyFrame()
@@ -470,6 +519,33 @@ public sealed partial class ViewerWindow : Window
                 var ping=new Packet("ping-v2",++sequence,QueryVideoQueue:true);roundTrip.Sent(ping.Sequence);if (!outgoing.Writer.TryWrite(ping)) cancellation.Cancel();
             };
             heartbeat.Start();
+            if (smoke is null && !App.VerificationMode)
+            {
+                routeHeartbeat = new() { Interval = TimeSpan.FromMilliseconds(250) };
+                routeHeartbeat.Tick += (_, _) =>
+                {
+                    if (cancellation.IsCancellationRequested || Volatile.Read(ref receivedFrames) == 0) return;
+                    var action = networkProbe.Poll();
+                    if (action == NetworkProbeAction.Reconnect)
+                    {
+                        Failed("control", "control-read", new IOException("Host did not respond after the local network changed"));
+                        routeHeartbeat.Stop();
+                        return;
+                    }
+                    if (action != NetworkProbeAction.Ping) return;
+                    var ping = new Packet("ping-v2", ++sequence, QueryVideoQueue: true);
+                    networkProbe.Sent(ping.Sequence);
+                    roundTrip.Sent(ping.Sequence);
+                    if (!outgoing.Writer.TryWrite(ping))
+                    {
+                        Failed("control", "control-write", new IOException("Could not queue the network recovery probe"));
+                        routeHeartbeat.Stop();
+                    }
+                };
+                NetworkChange.NetworkAddressChanged += NetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged += NetworkChanged;
+                routeHeartbeat.Start();
+            }
         negotiated444 = connection.Capabilities.Contains("h264-444");
         if (negotiated444) preferGpu = false;
         if (preferGpu)
@@ -495,6 +571,7 @@ public sealed partial class ViewerWindow : Window
             void ObserveQueue(Packet packet, double elapsed) => metrics.Add(packet.Kind is "input" or "input-v2" ? "input_queue" : "control_queue", elapsed);
             var writer = Task.Run(() => Observe(async () => { await foreach (var packet in outgoing.Reader.ReadAllAsync(cancellation.Token, ObserveQueue)) await Wire.Write(controlTraffic, packet, cancellation.Token); }, "control-write", "control-write"));
             Task recoveryProbe = Task.CompletedTask;
+            Task audioRecovery = Task.CompletedTask;
             var control = Task.Run(() => Observe(async () =>
             {
                 while (true)
@@ -519,6 +596,9 @@ public sealed partial class ViewerWindow : Window
                         if (roundTrip.Reply(packet.Sequence) is { } rtt)
                         {
                             connection.ObserveControlPong(packet);
+                            if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend,
+                                VideoQueue: packet.VideoQueue, VideoFallbackReason: packet.VideoFallbackReason))
+                                networkProbe.Acknowledge(packet.Sequence);
                             metrics.Add("control_rtt", rtt);
                             Volatile.Write(ref latestControlRtt, rtt);
                             var counters=metrics.ReadCounters();
@@ -540,13 +620,49 @@ public sealed partial class ViewerWindow : Window
                         if (ClipboardFormats.Granted(permissionGate).Any) clipboardOffers?.TryWrite(packet);
                         continue;
                     }
-                    if (packet.Kind == QuicRecoveryProtocol.OfferKind)
+                    if (packet.Kind == AudioRecoveryProtocol.OfferKind)
+                    {
+                        if (!connection.SupportsAudioRecovery || !audioRecovery.IsCompleted)
+                            throw new InvalidDataException("Unexpected audio recovery offer");
+                        if (permissionGate.Allows(SessionCapabilities.SystemAudio))
+                            audioRecovery = RecoverAudio(connection, packet, permissionGate, audioCounters, cancellation.Token);
+                        continue;
+                    }
+                    if (packet.Kind == FileRecoveryProtocol.OfferKind)
+                    {
+                        if (!connection.SupportsFileRecovery || !FileRecoveryProtocol.IsOffer(packet) ||
+                            Interlocked.Exchange(ref fileOfferReceived, 1) != 0)
+                            throw new InvalidDataException("Unexpected file recovery offer");
+                        if (permissionGate.Allows(SessionCapabilities.FileTransfer))
+                        {
+                            fileRecovery = Observe(() => Dispatcher.InvokeAsync(async () =>
+                            {
+                                var replacement = await connection.ReattachFile(packet, cancellation.Token);
+                                cancellation.Token.ThrowIfCancellationRequested();
+                                fileClient?.RetireTransportForRecovery();
+                                pendingClipboardCopy = null;
+                                activeClipboardCopy?.Cancel();
+                                if (automaticClipboardCopy is { } copy) await copy;
+                                fileClipboardTransfer = null;
+                                await EndFileSession(connection);
+                                cancellation.Token.ThrowIfCancellationRequested();
+                                fileTraffic = new(replacement, sharedCounters: fileCounters);
+                                await StartFileSession(connection, fileTraffic, cancellation.Token, error => Failed("file", "file-read", error));
+                                fileRecovered.TrySetResult();
+                            }).Task.Unwrap(), "file", "file-read");
+                        }
+                        continue;
+                    }
+                    if (packet.Kind is QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind)
                     {
                         if (!connection.SupportsQuicRecovery || !recoveryProbe.IsCompletedSuccessfully)
                             throw new InvalidDataException("Unexpected QUIC recovery offer");
                         recoveryProbe = Task.Run(() => Observe(async () =>
                         {
-                            var result = await connection.ProbeQuicRecovery(packet, cancellation.Token);
+                            var result = await connection.ProbeQuicRecovery(packet, cancellation.Token, description =>
+                            {
+                                if (!outgoing.TryWrite(description)) throw new IOException("ICE recovery description could not be queued");
+                            });
                             if (!outgoing.TryWrite(result)) throw new IOException("QUIC recovery result could not be queued");
                         }, "media", "quic-recovery"));
                         continue;
@@ -763,13 +879,18 @@ public sealed partial class ViewerWindow : Window
             }, cancellation.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var first = await Task.WhenAny(writer, control, receiver, pipelineFailed.Task);
             if (smoke is null) ViewerSessionLog.Record(first == pipelineFailed.Task ? "pipeline-failure-signaled" : first == writer ? "control-write-end" : first == control ? "control-read-end" : "media-decode-render-end", pipelineFailures.First?.Error ?? first.Exception?.GetBaseException());
-            if (!cancellation.IsCancellationRequested && pipelineFailures.First is { Stage: "media-read" } mediaEnd && ConnectionRecovery.IsTransient(mediaEnd.Error))
+            if (!cancellation.IsCancellationRequested &&
+                pipelineFailures.First is { Stage: "media-read" or "file-read" } attachmentEnd &&
+                ConnectionRecovery.IsTransient(attachmentEnd.Error))
                 await Task.WhenAny(control, Task.Delay(300, cancellation.Token));
             cancellation.Cancel(); connection.Dispose();
             Exception? ended=null;
             try { await first; } catch(Exception error){ended=error;}
             try { await Task.WhenAll(writer,control,receiver); } catch(Exception) { }
             try { await recoveryProbe; } catch (Exception) { }
+            try { await audioRecovery; } catch (Exception) { }
+            try { await fileRecovery; } catch (Exception) { }
+            await fileFailureWatch;
             // Independent sockets can deliver media EOF before the authorized
             // terminal notice. Preserve explicit Host stop over transport EOF,
             // while retaining an already captured decode/display fault.
@@ -781,8 +902,16 @@ public sealed partial class ViewerWindow : Window
         catch (Exception e) { attemptError=e; if (smoke is null) ViewerSessionLog.Record("connection-error", e); if(e is not RemoteSessionEndedException)ShowConnectionError(e,lastPipelineFailure?.Stage??attemptStage); LocalizedText.Bind(status,"Text",()=>Strings.Get("Ui.App.Text484") + e.Message + Strings.Get("Ui.App.Text062")); }
         finally
         {
+            if (routeHeartbeat is not null)
+            {
+                routeHeartbeat.Stop();
+                NetworkChange.NetworkAddressChanged -= NetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged -= NetworkChanged;
+            }
             sessionToolbar?.SetScreenRefresh(null);
             heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
+            try { await fileRecovery; } catch (Exception) { }
+            await fileFailureWatch;
             restoreFullScreen=fullScreen;
             if(established)retryFeatures=SessionCapabilities.All;
             long viewerFileTx = fileClient?.UploadedBytes ?? 0, viewerFileRx = fileClient?.DownloadedBytes ?? 0;
@@ -791,7 +920,9 @@ public sealed partial class ViewerWindow : Window
             await EndRichClipboard();
             await EndAudio();
             await EndMicrophone();
-            await EndFileSession();
+            bool recoverFiles = established && !lifetime.IsCancellationRequested && PipelineAllowsReconnect &&
+                attemptError is not null && ConnectionRecovery.IsTransient(attemptError);
+            await EndFileSession(recoverFiles ? connection : null);
             lastChannelTraffic = new(controlTraffic?.Snapshot() ?? new(0, 0), Interlocked.Read(ref videoReceivedBytes),
                 fileTraffic?.Snapshot() ?? new(0, 0), clipboardTraffic?.Snapshot() ?? new(0, 0), audioTraffic?.Snapshot() ?? new(0, 0));
             if (established && smoke is null) ViewerSessionLog.Record("channel_traffic " + lastChannelTraffic.Report());
@@ -812,6 +943,6 @@ public sealed partial class ViewerWindow : Window
             }
             else Debug.WriteLine("viewer " + report);
         }
-        return new(attemptError,established,connection.VerifiedFingerprint,retryFeatures,restoreFullScreen,established&&receivedFrames>0&&Stopwatch.GetElapsedTime(connectedAt)>=TimeSpan.FromSeconds(30),connection.RequiresTcpRecovery);
+        return new(attemptError,established,connection.VerifiedFingerprint,retryFeatures,restoreFullScreen,established&&receivedFrames>0&&Stopwatch.GetElapsedTime(connectedAt)>=TimeSpan.FromSeconds(30),connection.RequiresTcpRecovery,networkProbe.ChangePending);
     }
 }

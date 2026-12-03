@@ -6,14 +6,16 @@ public sealed class DefaultNetworkChange(long? initial)
 {
     readonly Lock gate = new();
     long? current = initial;
+    bool observed = initial is not null;
     public static bool CanRetry(Exception failure, bool changeObserved, bool hasApprovedPin) =>
         changeObserved && hasApprovedPin && (failure is OperationCanceledException || ConnectionRecovery.IsTransient(failure));
     public bool Observe(long network, bool hasPresented)
     {
         lock (gate)
         {
-            bool changed = current is { } previous && previous != network;
+            bool changed = observed && current != network;
             current = network;
+            observed = true;
             return changed && hasPresented;
         }
     }

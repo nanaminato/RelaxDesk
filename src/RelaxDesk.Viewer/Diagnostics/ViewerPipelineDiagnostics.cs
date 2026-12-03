@@ -8,7 +8,7 @@ public sealed partial class ViewerWindow
     SessionFailure? lastPipelineFailure;
     Action<string>? pipelineFaultForVerification;
     void InjectPipelineFault(string stage) { if (App.VerificationMode) pipelineFaultForVerification?.Invoke(stage); }
-    bool PipelineAllowsReconnect => lastPipelineFailure is null || lastPipelineFailure.Stage is "media-read" or "control-read" or "control-write";
+    bool PipelineAllowsReconnect => lastPipelineFailure is null || lastPipelineFailure.Stage is "media-read" or "control-read" or "control-write" or "file-read";
     string? PipelineFailureText => lastPipelineFailure?.Stage switch
     {
         "cpu-decode" or "gpu-decode" => Strings.Get("Ui.ViewerPipelineDiagnostics.Text442"),

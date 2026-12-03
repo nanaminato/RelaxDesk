@@ -55,6 +55,19 @@ internal static class FileProtocolChecks
             Check(new SessionTrafficSnapshot(new(1, 2), 3, new(4, 5), new(6, 7), new(8, 9)).Report() ==
                 "control_rx_bytes=1 control_tx_bytes=2 video_rx_bytes=3 file_channel_rx_bytes=4 file_channel_tx_bytes=5 clipboard_rx_bytes=6 clipboard_tx_bytes=7 audio_channel_rx_bytes=8 audio_channel_tx_bytes=9");
         }
+        foreach (bool createDirectory in new[] { false, true })
+        {
+            await using var disconnected = new FileTransferClient(Stream.Null, default);
+            int interruptions = 0;
+            disconnected.TransportInterrupted += _ => interruptions++;
+            try
+            {
+                if (createDirectory) await disconnected.CreateDirectory("folder", default);
+                else await disconnected.List("", 0, default);
+                throw new InvalidOperationException("File channel EOF was accepted");
+            }
+            catch (IOException) { Check(!disconnected.Active && interruptions == 1); }
+        }
         long large = 4L * 1024 * 1024 * 1024 + 17;
         TransferLimits.ValidateChunk(large + 100, large, large, 100); count++;
         Reject(() => TransferLimits.ValidateChunk(large + 100, large, large, 101));

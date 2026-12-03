@@ -50,4 +50,12 @@ dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r androi
 
 `SkipProbeAssetCheck` 用于仅连接真实 Host 的构建，跳过本地合成素材检查；不跳过认证或 Host 批准。需要本地媒体探针时，先按 `scripts/generate-android-probe.sh` 的环境要求生成素材。安装自行构建的 APK 前检查签名和来源；本页不提供通用发布包或正式签名保证。
 
+构建启用 ICE 的 ARM64 APK 时，先在具备 Android NDK、CMake 和 Ninja 的构建环境运行 `scripts/build-android-quic.sh arm64-v8a`。使用以下命令打包，缺少 ABI 对应的 libjuice、QUIC 客户端库或许可证时构建会失败。
+
+```powershell
+dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
+```
+
+用 `scripts/verify-android-ice-package.ps1 -Apk <APK路径> -Abi arm64-v8a` 检查最终 APK 中的 ELF 架构、原生库和通知文件。实际加载与 UDP 视频升级仍需在设备上验收。
+
 连接失败时先核对两端版本、Host 日志、证书和批准状态。排障资料见[诊断指南](DIAGNOSTICS.md)。

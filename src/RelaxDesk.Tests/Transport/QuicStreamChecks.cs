@@ -15,7 +15,7 @@ internal static class QuicStreamChecks
         if (route.Observe(41, true) || route.Observe(41, true) ||
             route.Observe(42, false) || !route.Observe(43, true) || route.Observe(43, true) ||
             route.Lose(42, true) || !route.Lose(43, true) || route.Lose(43, true) ||
-            route.Observe(44, false) || route.Lose(44, false) || route.Observe(45, true) || !route.Observe(46, true) ||
+            route.Observe(44, false) || route.Lose(44, false) || !route.Observe(45, true) || !route.Observe(46, true) ||
             !DefaultNetworkChange.CanRetry(new OperationCanceledException(), true, true) ||
             DefaultNetworkChange.CanRetry(new OperationCanceledException(), true, false) ||
             DefaultNetworkChange.CanRetry(new AuthenticationException(), true, true) ||

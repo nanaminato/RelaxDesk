@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 
 namespace RelaxDesk.Core;
 
@@ -10,44 +12,173 @@ public interface IIceVideoPath : IDisposable
     Task<bool> Nominate(string description, CancellationToken cancellation);
 }
 
+internal readonly record struct IceCandidateSnapshot(string? Description, bool Complete);
+
+internal interface IIceCandidateRefresh
+{
+    Task<IceCandidateSnapshot> GatherInitial(CancellationToken cancellation);
+    Task<string?> Refresh(CancellationToken cancellation);
+}
+
 public static class IceVideoProtocol
 {
     public const string DescriptionKind = "ice-video-description-v1";
+    public const string RefreshCapability = "ice-refresh-v2";
+    const string InitialKind = "ice-video-initial-v2";
+    const string RefreshKind = "ice-video-refresh-v2";
+    const int DescriptionLimit = 4096;
+    const int CandidateLimit = 24;
+    internal const int NativeDescriptionBufferSize = 16 * 1024;
+    const string EndOfCandidates = "a=end-of-candidates\r\n";
     public static readonly TimeSpan GatherLimit = TimeSpan.FromSeconds(1);
+    static readonly TimeSpan RefreshLimit = TimeSpan.FromMilliseconds(400);
     public static readonly TimeSpan NominationLimit = TimeSpan.FromSeconds(3);
 
-    public static async Task<bool> Exchange(Stream authenticatedControl, IIceVideoPath path, CancellationToken cancellation)
+    public static async Task<bool> Exchange(Stream authenticatedControl, IIceVideoPath path, CancellationToken cancellation,
+        Action<string>? diagnostic = null, bool refresh = false)
     {
         string? description;
+        var refreshable = refresh ? path as IIceCandidateRefresh ??
+            throw new InvalidOperationException("ICE candidate refresh is unavailable") : null;
+        bool incomplete = false;
+        bool timedOut = false;
+        long started = Stopwatch.GetTimestamp();
         using (var gather = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
         {
             gather.CancelAfter(GatherLimit);
-            try { description = await path.Gather(gather.Token); }
-            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { description = null; }
+            try
+            {
+                if (refreshable is null) description = await path.Gather(gather.Token);
+                else
+                {
+                    var snapshot = await refreshable.GatherInitial(gather.Token);
+                    description = snapshot.Description;
+                    incomplete = !snapshot.Complete;
+                }
+            }
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+            {
+                timedOut = true;
+                description = null;
+            }
         }
-        description = FilterDescription(description);
-        await Wire.Write(authenticatedControl, new Packet(DescriptionKind, Text: description), cancellation);
+        long initialGatherMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        description = FilterLocalDescription(description);
+        await Wire.Write(authenticatedControl, new(refresh ? InitialKind : DescriptionKind,
+            Text: description, Width: incomplete ? 1 : 0), cancellation);
         var remote = await Wire.Read(authenticatedControl, cancellation, 8 * 1024);
-        if (remote != new Packet(DescriptionKind, Text: remote.Text))
+        if (remote != new Packet(refresh ? InitialKind : DescriptionKind, Text: remote.Text, Width: remote.Width) ||
+            remote.Width is not (0 or 1) || !refresh && remote.Width != 0)
             throw new InvalidDataException("Invalid ICE video description packet");
         string? filtered = FilterDescription(remote.Text);
-        if (description is null || filtered is null) return false;
+        if (refresh && (incomplete || remote.Width == 1))
+        {
+            long refreshStarted = Stopwatch.GetTimestamp();
+            string? update = null;
+            if (incomplete)
+            {
+                using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                budget.CancelAfter(RefreshLimit);
+                try { update = FilterLocalDescription(await refreshable!.Refresh(budget.Token)); }
+                catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
+            }
+            await Wire.Write(authenticatedControl, new(RefreshKind, Text: update), cancellation);
+            var remoteUpdate = await Wire.Read(authenticatedControl, cancellation, 8 * 1024);
+            if (remoteUpdate != new Packet(RefreshKind, Text: remoteUpdate.Text) ||
+                remote.Width == 0 && remoteUpdate.Text is not null)
+                throw new InvalidDataException("Invalid ICE candidate refresh packet");
+            string? filteredUpdate = FilterDescription(remoteUpdate.Text);
+            if (remoteUpdate.Text is not null && filteredUpdate is null)
+                throw new InvalidDataException("Invalid refreshed ICE description");
+            description = UpdateDescription(description, update);
+            filtered = UpdateDescription(filtered, filteredUpdate);
+            diagnostic?.Invoke($"ice_refresh local_update={update is not null} remote_update={filteredUpdate is not null} elapsed_ms={(long)Stopwatch.GetElapsedTime(refreshStarted).TotalMilliseconds}");
+        }
+        if (diagnostic is not null)
+        {
+            var candidates = description?.Split("\r\n").Where(line => line.StartsWith("a=candidate:", StringComparison.Ordinal)).ToArray() ?? [];
+            int reflected = candidates.Count(line => line.EndsWith(" typ srflx", StringComparison.Ordinal));
+            int ipv6 = candidates.Count(line => line.Split(' ')[4].Contains(':'));
+            diagnostic($"ice_gather result={(timedOut ? "timeout" : description is null ? "no-usable-description" : "ready")} host={candidates.Length - reflected} srflx={reflected} ipv4={candidates.Length - ipv6} ipv6={ipv6} initial_ms={initialGatherMs}");
+        }
+        if (description is null || filtered is null)
+        {
+            diagnostic?.Invoke($"ice_nomination result=skipped local_ready={description is not null} remote_ready={filtered is not null}");
+            return false;
+        }
 
         using var nominate = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         nominate.CancelAfter(NominationLimit);
-        try { return await path.Nominate(filtered, nominate.Token); }
-        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return false; }
+        started = Stopwatch.GetTimestamp();
+        try
+        {
+            bool nominated = await path.Nominate(filtered, nominate.Token);
+            diagnostic?.Invoke($"ice_nomination result={(nominated ? "nominated" : "failed")} elapsed_ms={(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
+            return nominated;
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        {
+            diagnostic?.Invoke($"ice_nomination result=timeout elapsed_ms={(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
+            return false;
+        }
     }
 
-    public static string? FilterDescription(string? value)
+    static string? UpdateDescription(string? initial, string? update)
     {
-        if (value is not { Length: > 0 and < 4096 } || value.Any(c => !char.IsAscii(c) || char.IsControl(c) && c is not ('\r' or '\n')))
+        if (update is null) return initial;
+        if (initial is null) return update;
+        if (!initial.Split("\r\n").Take(2).SequenceEqual(update.Split("\r\n").Take(2), StringComparer.Ordinal))
+            throw new InvalidDataException("ICE credentials changed during candidate refresh");
+        return update;
+    }
+
+    public static string? FilterDescription(string? value) => FilterDescription(value, DescriptionLimit);
+
+    internal static string? FilterLocalDescription(string? value) => FilterDescription(value, NativeDescriptionBufferSize);
+
+    public static async Task<string?> GatherRecoveryDescription(IIceVideoPath path, CancellationToken cancellation)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        budget.CancelAfter(TimeSpan.FromMilliseconds(1200));
+        try
+        {
+            if (path is not IIceCandidateRefresh refreshable)
+                return FilterLocalDescription(await path.Gather(budget.Token));
+            var snapshot = await refreshable.GatherInitial(budget.Token);
+            var initial = FilterLocalDescription(snapshot.Description);
+            if (snapshot.Complete) return initial;
+            return UpdateDescription(initial, FilterLocalDescription(await refreshable.Refresh(budget.Token)));
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return null; }
+    }
+
+    static string? FilterDescription(string? value, int inputLimit)
+    {
+        if (value is not { Length: > 0 } || value.Length >= inputLimit ||
+            value.Any(c => !char.IsAscii(c) || char.IsControl(c) && c is not ('\r' or '\n')))
             return null;
         var lines = value.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         string? user = Credential("a=ice-ufrag:", 4), password = Credential("a=ice-pwd:", 22);
         if (user is null || password is null) return null;
-        var candidates = lines.Select(NormalizeCandidate).OfType<string>().Distinct(StringComparer.Ordinal).Take(24).ToArray();
-        return candidates.Length == 0 ? null : string.Join("\r\n", new[] { user, password }.Concat(candidates).Append("a=end-of-candidates")) + "\r\n";
+        var groups = lines.Select(NormalizeCandidate).OfType<Candidate>()
+            .OrderByDescending(candidate => candidate.Priority)
+            .DistinctBy(candidate => (candidate.Address, candidate.Port))
+            .GroupBy(candidate => (candidate.Address.AddressFamily, candidate.Reflected))
+            .Select(group => group.Take(CandidateLimit).ToArray()).ToArray();
+        var result = new StringBuilder().Append(user).Append("\r\n").Append(password).Append("\r\n");
+        int accepted = 0;
+        for (int index = 0; index < CandidateLimit && accepted < CandidateLimit; index++)
+        {
+            foreach (var group in groups)
+            {
+                if (index >= group.Length) continue;
+                var line = group[index].Description;
+                if (result.Length + line.Length + 2 + EndOfCandidates.Length >= DescriptionLimit) continue;
+                result.Append(line).Append("\r\n");
+                if (++accepted == CandidateLimit) break;
+            }
+        }
+        return accepted == 0 ? null : result.Append(EndOfCandidates).ToString();
 
         string? Credential(string prefix, int minimum)
         {
@@ -57,7 +188,9 @@ public static class IceVideoProtocol
         }
     }
 
-    static string? NormalizeCandidate(string line)
+    sealed record Candidate(IPAddress Address, ushort Port, uint Priority, bool Reflected, string Description);
+
+    static Candidate? NormalizeCandidate(string line)
     {
         const string prefix = "a=candidate:";
         if (!line.StartsWith(prefix, StringComparison.Ordinal) || line.Length >= 256) return null;
@@ -69,9 +202,8 @@ public static class IceVideoProtocol
             !ushort.TryParse(fields[5], out ushort port) || port == 0 || fields[6] != "typ" || fields[7] is not ("host" or "srflx"))
             return null;
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (IPAddress.Any.Equals(address) || IPAddress.IPv6Any.Equals(address) || IPAddress.Broadcast.Equals(address) ||
-            address.IsIPv6Multicast || address.IsIPv6LinkLocal ||
-            (address.AddressFamily == AddressFamily.InterNetwork && address.GetAddressBytes()[0] >= 224)) return null;
-        return FormattableString.Invariant($"{fields[0]} 1 UDP {priority} {address} {port} typ {fields[7]}");
+        if (!DirectTcpCandidates.Usable(address) || fields[7] == "srflx" && IPAddress.IsLoopback(address)) return null;
+        string normalized = FormattableString.Invariant($"{fields[0]} 1 UDP {priority} {address} {port} typ {fields[7]}");
+        return new(address, port, priority, fields[7] == "srflx", normalized);
     }
 }

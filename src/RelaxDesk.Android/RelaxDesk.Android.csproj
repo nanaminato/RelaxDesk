@@ -30,4 +30,17 @@
   <Target Name="RequireProbeAsset" BeforeTargets="PrepareForBuild" Condition="!Exists('Assets/probe.rdm2') and '$(SkipProbeAssetCheck)' != 'true'">
     <Error Text="Generate the synthetic probe asset with scripts/generate-android-probe.sh before building, or pass -p:SkipProbeAssetCheck=true for live-only builds." />
   </Target>
+  <Target Name="RequireIceRuntime" BeforeTargets="PrepareForBuild" Condition="'$(RelaxDeskRequireIce)' == 'true'">
+    <PropertyGroup>
+      <_IceAbi Condition="'$(RuntimeIdentifier)' == 'android-arm64'">arm64-v8a</_IceAbi>
+      <_IceAbi Condition="'$(RuntimeIdentifier)' == 'android-x64'">x86_64</_IceAbi>
+    </PropertyGroup>
+    <Error Condition="'$(_IceAbi)' == '' or '$(RelaxDeskMobileNativeDir)' == ''"
+           Text="ICE packaging requires an Android ARM64 or x64 runtime identifier and RelaxDeskMobileNativeDir." />
+    <ItemGroup>
+      <_IceAsset Include="libjuice.so;librelaxdesk_quic_client.so;notices/libjuice-LICENSE;notices/MsQuic-LICENSE;notices/MsQuic-THIRD-PARTY-NOTICES;notices/QuicTLS-LICENSE" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(RelaxDeskMobileNativeDir)/$(_IceAbi)/%(_IceAsset.Identity)')"
+           Text="Missing ICE package asset: $(_IceAbi)/%(_IceAsset.Identity). Build native Android QUIC components first." />
+  </Target>
 </Project>

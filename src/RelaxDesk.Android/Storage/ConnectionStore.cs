@@ -4,86 +4,104 @@ using RelaxDesk.Core;
 
 namespace RelaxDesk.Mobile;
 
-internal sealed record SavedHostEntry(string Name, string Host, int Port, string Fingerprint, string Username, long LastUsedUtcTicks)
-{
-    public DeviceRelayTarget? Relay { get; init; }
-    public string? StunHost { get; init; }
-}
-
-/// <summary>
-/// Persists saved Windows PC entries (excluding passwords) in private SharedPreferences.
-/// </summary>
+/// <summary>Persists saved Windows PCs without passwords in private SharedPreferences.</summary>
 internal static class ConnectionStore
 {
     const string PrefsName = "relaxdesk_hosts_v2";
     const string KeyEntries = "entries";
-    const int MaxEntries = 32;
+    static readonly object Sync = new();
 
     public static List<SavedHostEntry> Load(Context context)
     {
-        using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
-        string? json = prefs?.GetString(KeyEntries, null);
-        if (string.IsNullOrWhiteSpace(json)) return [];
-        try
+        lock (Sync)
         {
-            return JsonSerializer.Deserialize<List<SavedHostEntry>>(json) ?? [];
-        }
-        catch
-        {
-            return [];
+            using var prefs = Preferences(context);
+            try
+            {
+                var document = Read(prefs);
+                if (document.Format != SavedHostDocument.CurrentFormat) Persist(prefs, document);
+                return document.Entries;
+            }
+            catch (Exception error) when (error is JsonException or IOException or InvalidDataException)
+            {
+                return [];
+            }
         }
     }
 
-    public static void SaveOrUpdate(Context context, SavedHostEntry entry, SavedHostEntry? previous = null)
-    {
-        var list = Load(context);
-        if (entry.Relay is { } relay)
+    public static void SaveOrUpdate(Context context, SavedHostEntry entry, SavedHostEntry? previous = null) =>
+        Update(context, list =>
         {
-            var stored = list.FirstOrDefault(candidate => Matches(candidate, entry))?.Relay;
-            if (stored is not null && !stored.MatchesFingerprint(relay.HostFingerprint))
+            var original = list.FirstOrDefault(candidate => candidate.Id == (previous ?? entry).Id);
+            var matching = list.FirstOrDefault(candidate => Matches(candidate, entry));
+            if (original is not null && matching is not null && original.Id != matching.Id)
+                throw new IOException("Another saved Host uses this address.");
+            if (entry.Relay is { } relay && matching?.Relay is { } stored &&
+                !stored.MatchesFingerprint(relay.HostFingerprint))
                 throw new IOException("The directory returned a different Host fingerprint.");
-        }
-        list.RemoveAll(e => Matches(e, entry) || previous is not null && Matches(e, previous));
-        list.Insert(0, entry);
-        if (list.Count > MaxEntries) list.RemoveRange(MaxEntries, list.Count - MaxEntries);
-        Persist(context, list);
-    }
+            if (matching is { Fingerprint.Length: > 0 } && entry.Fingerprint.Length > 0 &&
+                !string.Equals(entry.Fingerprint, matching.Fingerprint, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The saved Host fingerprint changed.");
+            original ??= matching;
+            if (original is not null) list.Remove(original);
+            list.Insert(0, entry with { Id = original?.Id ?? Guid.NewGuid() });
+            if (list.Count > SavedHostDocument.MaximumEntries) list.RemoveAt(list.Count - 1);
+            if (original is not null && (!Matches(original, entry) ||
+                original.Fingerprint.Length > 0 && entry.Fingerprint.Length == 0))
+                AndroidDefaultNetworkWatch.DirectPaths.Forget(original.Id);
+        });
 
     internal static SavedHostEntry? FindRelay(Context context, DeviceRelayTarget relay) =>
         Load(context).FirstOrDefault(entry => entry.Relay is { } saved && SameRelayEndpoint(saved, relay) &&
             saved.MatchesFingerprint(relay.HostFingerprint));
 
+    internal static SavedHostEntry? FindDirect(Context context, string host, int port) =>
+        Load(context).FirstOrDefault(entry => entry.Relay is null && entry.Port == port &&
+            string.Equals(entry.Host, host, StringComparison.OrdinalIgnoreCase));
+
     internal static bool SameRelayEndpoint(DeviceRelayTarget first, DeviceRelayTarget second) =>
         first.Directory.Origin == second.Directory.Origin && first.Directory.ServerId == second.Directory.ServerId &&
         first.DeviceId == second.DeviceId;
 
-    public static void Delete(Context context, string host, int port)
-    {
-        var list = Load(context);
-        list.RemoveAll(e => e.Relay is null && string.Equals(e.Host, host, StringComparison.OrdinalIgnoreCase) && e.Port == port);
-        Persist(context, list);
-    }
-
     public static void Delete(Context context, SavedHostEntry entry)
     {
-        var list = Load(context);
-        list.RemoveAll(candidate => Matches(candidate, entry));
-        Persist(context, list);
+        Update(context, list => list.RemoveAll(candidate => candidate.Id == entry.Id ||
+            entry.Id == Guid.Empty && Matches(candidate, entry)));
+        AndroidDefaultNetworkWatch.DirectPaths.Forget(entry.Id);
     }
 
-    static bool Matches(SavedHostEntry candidate, SavedHostEntry entry)
+    static bool Matches(SavedHostEntry candidate, SavedHostEntry entry) =>
+        entry.Relay is { } relay
+            ? candidate.Relay is { } other && SameRelayEndpoint(other, relay)
+            : candidate.Relay is null && candidate.Port == entry.Port &&
+                string.Equals(candidate.Host, entry.Host, StringComparison.OrdinalIgnoreCase);
+
+    static ISharedPreferences Preferences(Context context) =>
+        context.GetSharedPreferences(PrefsName, FileCreationMode.Private) ??
+        throw new IOException("Saved host settings are unavailable.");
+
+    static SavedHostDocument Read(ISharedPreferences prefs)
     {
-        if (entry.Relay is { } relay)
-            return candidate.Relay is { } other && SameRelayEndpoint(other, relay);
-        return candidate.Relay is null && candidate.Port == entry.Port &&
-            string.Equals(candidate.Host, entry.Host, StringComparison.OrdinalIgnoreCase);
+        try { return SavedHostDocument.Read(prefs.GetString(KeyEntries, null)); }
+        catch (Exception error) when (error is JsonException or InvalidDataException)
+        { throw new IOException("Saved host settings are invalid.", error); }
     }
 
-    static void Persist(Context context, List<SavedHostEntry> list)
+    static void Update(Context context, Action<List<SavedHostEntry>> change)
     {
-        using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
-        using var editor = prefs?.Edit();
-        editor?.PutString(KeyEntries, JsonSerializer.Serialize(list));
+        lock (Sync)
+        {
+            using var prefs = Preferences(context);
+            var document = Read(prefs);
+            change(document.Entries);
+            Persist(prefs, document);
+        }
+    }
+
+    static void Persist(ISharedPreferences prefs, SavedHostDocument document)
+    {
+        using var editor = prefs.Edit();
+        editor?.PutString(KeyEntries, document.Write());
         if (editor is null || !editor.Commit())
             throw new IOException("Could not save the host certificate and connection settings.");
     }

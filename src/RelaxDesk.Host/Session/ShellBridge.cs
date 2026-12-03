@@ -24,8 +24,11 @@ internal sealed class ShellBridge : IDisposable
     {
         lock (sync) return revocationOverflow || revoked.Contains(fingerprint) ? default : action();
     }
-    public ShellBridge(CancellationTokenSource stop)
-    { this.stop = stop; _ = Task.Run(ReadCommands); }
+    public ShellBridge(CancellationTokenSource stop, bool readCommands = true)
+    {
+        this.stop = stop;
+        if (readCommands) _ = Task.Run(ReadCommands);
+    }
     public static void Emit(string type, string? address = null, int port = 0, string[]? features = null, string? sessionId = null, bool fullControl = false, string? deviceFingerprint = null, string? requestId = null, string? desktopReason = null, string? serverFingerprint = null, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null)
         => Console.WriteLine("RD_EVENT " + JsonSerializer.Serialize(new { type, address, port, features, sessionId, fullControl, deviceFingerprint, requestId, desktopReason, serverFingerprint, passwordLogin, reconnectOnly, clientPlatform, version = BuildIdentity.Version }));
     public Session Begin()

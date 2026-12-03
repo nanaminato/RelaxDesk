@@ -11,13 +11,14 @@ using RelaxDesk.Windows;
 
 namespace RelaxDesk.Host;
 
-internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity identity, ShellBridge shell, PasswordVerifier password,
-    string backend, string? fileRoot, FileTransferResumeStore? resumes, string? display, CancellationToken stop)
+internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shell, PasswordVerifier password,
+    string backend, string? fileRoot, FileTransferResumeStore? resumes, string? display, CancellationToken stop,
+    DeviceTrustStore? trustStore = null)
 {
     readonly AttachmentRouter attachments = new();
     readonly SingleSessionAdmission sessions = new();
     readonly AdmissionRateLimits limits = new();
-    readonly DeviceTrustStore trust = DeviceTrustStore.CurrentUser();
+    readonly DeviceTrustStore trust = trustStore ?? DeviceTrustStore.CurrentUser();
     readonly WindowsTotpPolicyStore totpPolicy = new();
     readonly TotpAttemptLimits totpLimits = new(TimeProvider.System);
     readonly SemaphoreSlim totpInteractions = new(3);
@@ -27,10 +28,11 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
     readonly object sync = new();
     int inputCleanupFailed;
     string? lockedDisplayIdentity;
+    IPEndPoint? listeningEndpoint;
+    bool splitStack;
 
-    public async Task Run()
+    public async Task Run(IPAddress address, int port, bool automatic, CancellationTokenSource lifetime)
     {
-        listener.Start(16);
         if (display is not (null or "all"))
         {
             try
@@ -48,42 +50,59 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                 HostSessionLog.Write("locked_console_display_scope_unavailable");
             }
         }
-        HostSessionLog.Write($"listener_started pid={Environment.ProcessId} endpoint={listener.LocalEndpoint}");
-        Listening();
+        var listeners = HostListenAddress.StartListeners(address, port, automatic, 16);
+        splitStack = listeners.Length == 2;
         try
         {
-            while (!stop.IsCancellationRequested)
-            {
-                var socket = await listener.AcceptTcpClientAsync(stop);
-                var key = AdmissionRateLimits.AddressKey(((IPEndPoint)socket.Client.RemoteEndPoint!).Address);
-                if (!ingress.Wait(0)) { socket.Dispose(); continue; }
-                if (!limits.Take("tls-global", "", 480) || !limits.Take("tls-ip", key, 60))
-                { ingress.Release(); socket.Dispose(); continue; }
-                var work = Handle(socket, key);
-                lock (sync) workers.Add(work);
-                _ = work.ContinueWith(completed =>
-                {
-                    if (completed.IsFaulted)
-                        HostSessionLog.Write($"admission_worker_failure type={completed.Exception!.GetBaseException().GetType().Name}");
-                    lock (sync) workers.Remove(completed);
-                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            }
+            foreach (var listener in listeners)
+                HostSessionLog.Write($"listener_started pid={Environment.ProcessId} family={listener.Server.AddressFamily} dual_mode={listener.Server.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode}");
+            listeningEndpoint = (IPEndPoint)listeners[0].LocalEndpoint;
+            Listening();
+            await Task.WhenAll(listeners.Select(Accept));
         }
         finally
         {
-            listener.Stop();
+            foreach (var listener in listeners) listener.Dispose();
             HostSessionLog.Write($"listener_closed pid={Environment.ProcessId} host_cancelled={stop.IsCancellationRequested}");
             Task[] remaining;
             lock (sync) remaining = workers.ToArray();
             try { await Task.WhenAll(remaining); }
             catch (Exception e) when (Expected(e)) { }
         }
+
+        async Task Accept(TcpListener listener)
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    var socket = await listener.AcceptTcpClientAsync(stop);
+                    var key = AdmissionRateLimits.AddressKey(((IPEndPoint)socket.Client.RemoteEndPoint!).Address);
+                    if (!ingress.Wait(0)) { socket.Dispose(); continue; }
+                    if (!limits.Take("tls-global", "", 480) || !limits.Take("tls-ip", key, 60))
+                    { ingress.Release(); socket.Dispose(); continue; }
+                    var work = Handle(listener, socket, key);
+                    lock (sync) workers.Add(work);
+                    _ = work.ContinueWith(completed =>
+                    {
+                        if (completed.IsFaulted)
+                            HostSessionLog.Write($"admission_worker_failure type={completed.Exception!.GetBaseException().GetType().Name}");
+                        lock (sync) workers.Remove(completed);
+                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                }
+            }
+            catch
+            {
+                await lifetime.CancelAsync();
+                throw;
+            }
+        }
     }
 
-    void Listening() => ShellBridge.Emit("listening", ((IPEndPoint)listener.LocalEndpoint).Address.ToString(),
-        ((IPEndPoint)listener.LocalEndpoint).Port, serverFingerprint: identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256));
+    void Listening() => ShellBridge.Emit("listening", listeningEndpoint!.Address.ToString(),
+        listeningEndpoint.Port, serverFingerprint: identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256));
 
-    async Task Handle(TcpClient socket, string key)
+    async Task Handle(TcpListener listener, TcpClient socket, string key)
     {
         using var diagnostic = DiagnosticCorrelation.Begin();
         string stage = "tls";
@@ -110,6 +129,14 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     return;
                 }
 
+                if (hello.Kind == ApprovedCandidateQuery.RequestKind)
+                {
+                    stage = "approved-candidate-query";
+                    handshake.CancelAfter(TimeSpan.FromSeconds(5));
+                    await SendApprovedCandidates(listener, stream, hello, key, handshake.Token);
+                    return;
+                }
+
                 if (hello.Kind != FullControlProtocol.PasswordRequest)
                 {
                     if (AttachmentRouter.IsAttachment(hello))
@@ -121,7 +148,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                 handshake.CancelAfter(TimeSpan.FromSeconds(8));
                 stage = "password-admission";
                 HostSessionLog.Write("admission_step=password-request-received");
-                await Authenticate(socket, stream, hello, key, handshake.Token);
+                await Authenticate(listener, socket, stream, hello, key, handshake.Token);
             }
             finally
             {
@@ -141,7 +168,28 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         }
     }
 
-    async Task Authenticate(TcpClient socket, SslStream tls, Packet hello, string ip, CancellationToken handshake)
+    async Task SendApprovedCandidates(TcpListener listener, SslStream stream, Packet request, string ip, CancellationToken cancellation)
+    {
+        if (request.DeviceKey is not { Length: > 0 and <= 512 } key ||
+            request != new Packet(ApprovedCandidateQuery.RequestKind, DeviceKey: key) ||
+            !limits.Take("candidate-global", "", 60) || !limits.Take("candidate-ip", ip, 12))
+        {
+            await Status(stream, ApprovedCandidateQuery.DeniedKind, cancellation);
+            return;
+        }
+        string device = await HostConnection.VerifyDeviceIdentity(stream, identity.Certificate, key, cancellation, candidateQuery: true);
+        if (!await Known(device))
+        {
+            await Status(stream, ApprovedCandidateQuery.DeniedKind, cancellation);
+            return;
+        }
+        var listening = (IPEndPoint)listener.LocalEndpoint;
+        bool dualMode = splitStack || listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode;
+        await DirectTcpCandidates.Send(stream, listening, dualMode, cancellation,
+            Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), diagnostic: HostSessionLog.Write);
+    }
+
+    async Task Authenticate(TcpListener listener, TcpClient socket, SslStream tls, Packet hello, string ip, CancellationToken handshake)
     {
         if (!limits.Take("auth-global", "", 120) || !limits.Take("auth-ip", ip, 20))
         { await Status(tls, "admission-rate-limited-v5", handshake); return; }
@@ -177,7 +225,7 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
         HostSessionLog.Write("admission_step=password-verified");
         var loginUser = hello.Text;
         string? platform = hello.ClientPlatform is "Windows" or "Android" ? hello.ClientPlatform : null;
-        var source = ((IPEndPoint)socket.Client.RemoteEndPoint!).Address;
+        var source = HostListenAddress.Normalize(((IPEndPoint)socket.Client.RemoteEndPoint!).Address);
         string? sourceAddress = source.ToString();
         hello = hello with { Data = null, Text = null, DeviceKey = null };
 
@@ -412,7 +460,8 @@ internal sealed class HostAdmission(TcpListener listener, HostMediaIdentity iden
                     return;
                 }
                 await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, fileRoot,
-                    scope, lifetime.Token, resumes, display, attachments, lease, sessions, commitAdmission: CommitAdmission);
+                    scope, lifetime.Token, resumes, display, attachments, lease, sessions, commitAdmission: CommitAdmission,
+                    splitStack: splitStack, deviceFingerprint: device);
             }
             finally { ShellBridge.Emit("session-ended", sessionId: scope.Id); }
         }

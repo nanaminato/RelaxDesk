@@ -6,25 +6,27 @@ namespace RelaxDesk.Mobile;
 
 internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCallback
 {
+    internal static readonly ApprovedDirectPathCache DirectPaths = new();
     readonly ConnectivityManager manager;
     readonly DefaultNetworkChange changes;
     readonly Func<bool> presented;
-    readonly CancellationTokenSource attempt;
-    int changed, closed;
+    readonly Action notify;
+    int closed;
 
-    AndroidDefaultNetworkWatch(ConnectivityManager manager, Func<bool> presented, CancellationTokenSource attempt)
+    AndroidDefaultNetworkWatch(ConnectivityManager manager, Func<bool> presented, Action notify)
     {
         this.manager = manager;
         this.presented = presented;
-        this.attempt = attempt;
+        this.notify = notify;
         using var initial = manager.ActiveNetwork;
         changes = new(initial?.NetworkHandle);
+        DirectPaths.ObserveNetwork(initial?.NetworkHandle);
     }
 
-    public static AndroidDefaultNetworkWatch? Start(Context context, Func<bool> presented, CancellationTokenSource attempt)
+    public static AndroidDefaultNetworkWatch? Start(Context context, Func<bool> presented, Action notify)
     {
         if (context.GetSystemService(Context.ConnectivityService) is not ConnectivityManager manager) return null;
-        var watch = new AndroidDefaultNetworkWatch(manager, presented, attempt);
+        var watch = new AndroidDefaultNetworkWatch(manager, presented, notify);
         try
         {
             manager.RegisterDefaultNetworkCallback(watch);
@@ -37,23 +39,18 @@ internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCa
         }
     }
 
-    public bool Changed => Volatile.Read(ref changed) != 0;
-
     public override void OnAvailable(Network network)
     {
-        if (Volatile.Read(ref closed) == 0 && changes.Observe(network.NetworkHandle, presented())) RequestRecovery();
+        if (Volatile.Read(ref closed) != 0) return;
+        DirectPaths.ObserveNetwork(network.NetworkHandle);
+        if (changes.Observe(network.NetworkHandle, presented())) notify();
     }
 
     public override void OnLost(Network network)
     {
-        if (Volatile.Read(ref closed) == 0 && changes.Lose(network.NetworkHandle, presented())) RequestRecovery();
-    }
-
-    void RequestRecovery()
-    {
-        if (Volatile.Read(ref closed) != 0 || Interlocked.Exchange(ref changed, 1) != 0) return;
-        try { attempt.Cancel(); }
-        catch (ObjectDisposedException) { }
+        if (Volatile.Read(ref closed) != 0) return;
+        DirectPaths.LoseNetwork(network.NetworkHandle);
+        if (changes.Lose(network.NetworkHandle, presented())) notify();
     }
 
     protected override void Dispose(bool disposing)

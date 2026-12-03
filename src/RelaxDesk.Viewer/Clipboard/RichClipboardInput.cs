@@ -12,7 +12,10 @@ public sealed partial class ViewerWindow
     ChannelWriter<Packet> StartRichClipboard(SessionClient connection,System.IO.Stream traffic,TrafficAccountingCounters counters,AccessGate gate,CancellationToken ct)
     {
         if(connection.ClipboardData is null)throw new System.IO.InvalidDataException("Current session requires the clipboard channel");
-        if(fileClipboardVerificationFactory is not null&&(!System.Net.IPAddress.TryParse(host.Text,out var testAddress)||!System.Net.IPAddress.IsLoopback(testAddress)))throw new System.IO.InvalidDataException("Clipboard test provider is loopback-only");
+        if (fileClipboardVerificationFactory is not null &&
+            (!System.Net.IPAddress.TryParse(connection.DirectControlEndpoint?.Address, out var testAddress) ||
+             !System.Net.IPAddress.IsLoopback(testAddress)))
+            throw new System.IO.InvalidDataException("Clipboard test provider is loopback-only");
         fileClipboardLifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var ready=new TaskCompletionSource<ILocalFileClipboard?>(TaskCreationOptions.RunContinuationsAsynchronously);localFileClipboard=ready;
         var sources = connection.ClipboardPullData is null ? null : new ClipboardFileSources();

@@ -1,9 +1,7 @@
 using System.IO;
 using System.Net.Http;
-using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
-using System.Security.Cryptography;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
@@ -13,15 +11,24 @@ internal enum ComputerReachability { Unknown, Checking, Online, Offline, Unverif
 
 internal sealed class ComputerPresence
 {
-    readonly Dictionary<Guid, (SavedComputer Device, ComputerReachability State, int Failures)> states = [];
+    readonly Dictionary<Guid, (SavedComputer Device, ComputerReachability State, int Failures, TimeSpan? RoundTrip)> states = [];
     readonly SemaphoreSlim scan = new(1, 1);
 
     public ComputerReachability State(SavedComputer device) =>
         states.TryGetValue(device.Id, out var current) && SameAddress(device, current.Device)
             ? current.State : ComputerReachability.Unknown;
 
+    public TimeSpan? RoundTrip(SavedComputer device) =>
+        states.TryGetValue(device.Id, out var current) && SameAddress(device, current.Device)
+            ? current.RoundTrip : null;
+
     static bool SameAddress(SavedComputer device, SavedComputer other) =>
-        device.Endpoint == other.Endpoint && device.Relay == other.Relay;
+        device.Endpoint == other.Endpoint && device.Relay == other.Relay &&
+        device.PathPreference == other.PathPreference &&
+        device.RequiredDirectEndpoint == other.RequiredDirectEndpoint &&
+        device.VerifiedHostFingerprint == other.VerifiedHostFingerprint &&
+        (device.AdditionalDirectoryAliases ?? []).SequenceEqual(other.AdditionalDirectoryAliases ?? []) &&
+        (device.AdditionalEndpoints ?? []).SequenceEqual(other.AdditionalEndpoints ?? []);
 
     public async Task Refresh(SavedComputer[] devices, Action changed, CancellationToken cancellation)
     {
@@ -32,22 +39,25 @@ internal sealed class ComputerPresence
             foreach (var stale in states.Keys.Where(id => !ids.Contains(id)).ToArray()) states.Remove(stale);
             foreach (var device in devices)
                 if (!states.TryGetValue(device.Id, out var current) || !SameAddress(device, current.Device))
-                    states[device.Id] = (device, ComputerReachability.Checking, 0);
+                    states[device.Id] = (device, ComputerReachability.Checking, 0, null);
             changed();
 
             using var concurrency = new SemaphoreSlim(4);
+            using var networkSlots = new SemaphoreSlim(4);
             await Task.WhenAll(devices.Select(async device =>
             {
                 await concurrency.WaitAsync(cancellation);
                 try
                 {
-                    var result = await Task.Run(() => Probe(device, cancellation), cancellation);
+                    TimeSpan? roundTrip = null;
+                    var result = await Task.Run(() => Probe(device, cancellation, networkSlots,
+                        measured => roundTrip = measured), cancellation);
                     if (cancellation.IsCancellationRequested) return;
                     var previous = states.GetValueOrDefault(device.Id);
                     int failures = result == ComputerReachability.Offline ? Math.Min(previous.Failures + 1, 2) : 0;
                     if (failures == 1)
                         result = previous.State is ComputerReachability.Checking ? ComputerReachability.Unknown : previous.State;
-                    states[device.Id] = (device, result, failures);
+                    states[device.Id] = (device, result, failures, roundTrip);
                     changed();
                 }
                 finally { concurrency.Release(); }
@@ -56,53 +66,102 @@ internal sealed class ComputerPresence
         finally { scan.Release(); }
     }
 
-    internal static async Task<ComputerReachability> Probe(SavedComputer device, CancellationToken cancellation)
+    internal static async Task<ComputerReachability> Probe(SavedComputer device, CancellationToken cancellation,
+        SemaphoreSlim? networkSlots = null, Action<TimeSpan>? observeRoundTrip = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
-        var token = deadline.Token;
-        try
+        string? pin;
+        try { pin = device.VerifiedHostFingerprint ?? PasswordLoginSettings.ReadServerPin(device.TrustKey); }
+        catch (Exception error) when (ComputerLibrary.StorageError(error)) { return ComputerReachability.Unverified; }
+        if (device.PathPreference == ConnectionPathPreference.SpecifiedDirect)
+            return device.RequiredDirectEndpoint is { } required &&
+                (DeviceDirectoryProtocol.IsHash(pin) || required == device.Endpoint)
+                ? await ProbeNetwork(token => ProbeDirect(required, pin, token, observeRoundTrip), TimeSpan.FromSeconds(3))
+                : ComputerReachability.Unverified;
+        var direct = device.Endpoint is { } primary ? new List<ConnectionEndpoint> { primary } : [];
+        if (device.PathPreference != ConnectionPathPreference.RelayOnly && pin is not null && DeviceDirectoryProtocol.IsHash(pin))
         {
-            if (device.Relay is { } route)
-            {
-                using var directory = new DeviceDirectoryClient(route.Directory);
-                var entry = await directory.Lookup(route.DeviceId, token);
-                return entry is null ? ComputerReachability.Offline :
-                    route.MatchesFingerprint(entry.HostFingerprint) ? ComputerReachability.Online : ComputerReachability.Unverified;
-            }
+            direct.AddRange(device.AdditionalEndpoints ?? []);
+            if (ApprovedDirectPathCache.Desktop.Find(device.Id, pin) is { } observed && !direct.Contains(observed))
+                direct.Insert(0, observed);
+        }
+        var directProbe = ProbeAddresses();
+        if (device.PathPreference == ConnectionPathPreference.DirectOnly) return await directProbe;
+        DeviceRelayTarget[] routes = device.Relay is { } route
+            ? [route, .. device.AdditionalDirectoryAliases ?? []] : device.AdditionalDirectoryAliases ?? [];
+        if (routes.Length == 0) return await directProbe;
 
-            var endpoint = device.Endpoint!;
-            string? pin = PasswordLoginSettings.ReadServerPin(device.TrustKey);
-            bool certificateMismatch = false;
-            using var socket = new TcpClient();
-            await socket.ConnectAsync(endpoint.Address, endpoint.Port, token);
-            using var tls = new SslStream(socket.GetStream(), false, (_, certificate, _, _) =>
+        var directoryProbe = ProbeDirectories();
+        var first = await Task.WhenAny(directProbe, directoryProbe);
+        if (await first == ComputerReachability.Online) await deadline.CancelAsync();
+        var results = await Task.WhenAll(directProbe, directoryProbe);
+        return Best(results[0], results[1]);
+
+        async Task<ComputerReachability> ProbeDirectories()
+        {
+            var result = ComputerReachability.Offline;
+            var perRoute = TimeSpan.FromMilliseconds(routes.Length == 1 ? 3000 : Math.Max(250, 2700 / routes.Length));
+            foreach (var route in routes)
             {
-                if (certificate is null) return false;
-                certificateMismatch = pin is not null &&
-                    !string.Equals(pin, certificate.GetCertHashString(HashAlgorithmName.SHA256), StringComparison.OrdinalIgnoreCase);
-                return !certificateMismatch;
-            });
+                if (deadline.IsCancellationRequested) break;
+                var status = await ProbeNetwork(async token =>
+                {
+                    using var directory = new DeviceDirectoryClient(route.Directory);
+                    var entry = await directory.Lookup(route.DeviceId, token);
+                    return entry is null ? ComputerReachability.Offline :
+                        route.MatchesFingerprint(entry.HostFingerprint) ? ComputerReachability.Online : ComputerReachability.Unverified;
+                }, perRoute);
+                result = Best(result, status);
+                if (result == ComputerReachability.Online) break;
+            }
+            return result;
+        }
+
+        async Task<ComputerReachability> ProbeAddresses()
+        {
+            var result = ComputerReachability.Offline;
+            var perAddress = TimeSpan.FromMilliseconds(direct.Count > 1 ? 2700 / direct.Count : 3000);
+            foreach (var endpoint in direct)
+            {
+                if (deadline.IsCancellationRequested) break;
+                var status = await ProbeNetwork(token => ProbeDirect(endpoint, pin, token, observeRoundTrip), perAddress);
+                result = Best(result, status);
+                if (result == ComputerReachability.Online) break;
+            }
+            cancellation.ThrowIfCancellationRequested();
+            return result;
+        }
+
+        async Task<ComputerReachability> ProbeNetwork(Func<CancellationToken, Task<ComputerReachability>> probe, TimeSpan timeout)
+        {
             try
             {
-                await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                if (networkSlots is not null) await networkSlots.WaitAsync(deadline.Token);
+                try
                 {
-                    TargetHost = endpoint.Address,
-                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
-                }, token);
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                    attempt.CancelAfter(timeout);
+                    return await probe(attempt.Token);
+                }
+                finally { networkSlots?.Release(); }
             }
-            catch (AuthenticationException) when (certificateMismatch) { return ComputerReachability.Unverified; }
-            await Wire.Write(tls, HostStatusProtocol.Request, token);
-            Packet reply;
-            try { reply = await Wire.Read(tls, token, 1024); }
-            catch (Exception error) when (error is EndOfStreamException or InvalidDataException or System.Text.Json.JsonException)
-            { return ComputerReachability.Unverified; }
-            if (reply == HostStatusProtocol.Response || (pin is not null && reply == new Packet(FullControlProtocol.UpdateRequired)))
-                return ComputerReachability.Online;
-            return ComputerReachability.Unverified;
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return ComputerReachability.Offline; }
+            catch (Exception error) when (error is HttpRequestException or IOException or SocketException) { return ComputerReachability.Offline; }
+            catch (Exception error) when (error is AuthenticationException || ComputerLibrary.StorageError(error)) { return ComputerReachability.Unverified; }
         }
-        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return ComputerReachability.Offline; }
-        catch (Exception error) when (error is HttpRequestException or IOException or SocketException) { return ComputerReachability.Offline; }
-        catch (Exception error) when (error is AuthenticationException || ComputerLibrary.StorageError(error)) { return ComputerReachability.Unverified; }
+    }
+
+    static ComputerReachability Best(ComputerReachability first, ComputerReachability second) =>
+        first == ComputerReachability.Online || second == ComputerReachability.Online ? ComputerReachability.Online :
+        first == ComputerReachability.Unverified || second == ComputerReachability.Unverified ? ComputerReachability.Unverified :
+        ComputerReachability.Offline;
+
+    static async Task<ComputerReachability> ProbeDirect(ConnectionEndpoint endpoint, string? pin, CancellationToken token,
+        Action<TimeSpan>? observeRoundTrip)
+    {
+        var result = await HostStatusProtocol.Probe(endpoint, pin, token);
+        if (pin is not null && result.RoundTrip is { } measured) observeRoundTrip?.Invoke(measured);
+        return result.Reachable ? ComputerReachability.Online : ComputerReachability.Unverified;
     }
 }

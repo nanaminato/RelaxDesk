@@ -130,6 +130,18 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         }
     }
 
+    public bool CancelSession(string session, string? proof)
+    {
+        lock (sync)
+        {
+            if (!groups.TryGetValue(session, out var group)) return false;
+            using var viewer = DeviceIdentity.Import(group.ViewerKey);
+            if (!DeviceRelayProtocol.VerifyCancellation(viewer, session, proof)) return false;
+            RemoveGroup(session);
+            return true;
+        }
+    }
+
     public Tunnel? ClaimTunnel(string ticket, SessionStreamKind kind)
     {
         lock (sync)
@@ -147,7 +159,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         {
             pending.Remove(tunnel.Ticket);
             if (tunnel.Kind == SessionStreamKind.Control) RemoveGroup(session);
-            else if (tunnel.Kind is SessionStreamKind.ClipboardRecovery or SessionStreamKind.Microphone)
+            else if (tunnel.Kind is SessionStreamKind.ClipboardRecovery or SessionStreamKind.AudioRecovery or SessionStreamKind.Microphone)
                 tunnel.Group.Opened.Remove(tunnel.Kind);
         }
         tunnel.Done.TrySetResult();

@@ -13,6 +13,20 @@ MSTSC requires an RDP-enabled comparison host (e.g. Windows Pro/Server); Home is
 - Same tasks and measurement instruments. Repeat samples; report median/P50, P95, distributions and confidence limits when available.
 - Compare MSTSC, RelaxDesk, and (when available) a high-performance pixel-streaming tool such as Sunshine/Moonlight.
 
+## Adaptive ICE phase timing
+
+Build the Windows test target with `-p:RelaxDeskIceTests=true` and use a matching x64 Host build. The Host and test output directories must both be able to load the packaged `RelaxDesk.Native.dll`. Supply the pinned build of `juice.dll` to the runner.
+
+```powershell
+scripts/measure-adaptive-ice.ps1 -TestsDll $testsDll -HostDll $hostDll -IceLibrary $juiceDll -OutputDirectory build/adaptive-ice-timing -Samples 30
+```
+
+The runner executes the synthetic loopback scenarios serially. It saves each run's logs, raw measurements and nearest-rank p50/p95 in `result.json`. A run measures approval submission to the first frame received by SessionClient, first frame to the first keyframe on the upgraded path, and the deliberate UDP cut to the first TCP fallback frame. The rejected-nomination scenario records the first-frame time and verifies continued TCP media. Use physical Windows Home and Android fixtures to measure presentation latency, input responsiveness and network-specific success rates.
+
+For successful upgrades, the result also includes the Viewer fallback trigger, the authenticated Host reason when available, and received Relay video bytes at upgrade and during the next 250 ms. The counter covers inner TLS bytes carried as WebSocket payload on the video channel. It excludes WebSocket/TCP/IP overhead and all other channels.
+
+The Windows test runner also accepts `--relay-background-ice-delay <Host.dll>`. This applies a 180 ms propagation delay in each direction after the QUIC upgrade, verifies sustained video over that path, then cuts UDP and verifies same-session TCP fallback. The proxy counts delayed datagrams separately in each direction and rejects a run if its own queues drop packets. The delay setting is a fixture parameter, independent of the native QUIC RTT estimate.
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.

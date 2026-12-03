@@ -81,6 +81,30 @@ public static class FileResumeContracts
         void Check(bool value) { if (!value) throw new InvalidDataException($"Resume contract {count + 1}"); count++; }
         async Task Interrupted(Task task) { bool failed = false; try { await task; } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { failed = true; } Check(failed); }
         byte[] bytes = RandomNumberGenerator.GetBytes(4 * 1024 * 1024 + 17); string digest = Convert.ToHexString(SHA256.HashData(bytes));
+        using (var queueDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        await using (var queueStore = new FileTransferResumeStore(host))
+        {
+            var ct = queueDeadline.Token;
+            string sourcePath = Path.Combine(local, "queued-resume.bin");
+            await File.WriteAllBytesAsync(sourcePath, bytes, ct);
+            await using var first = await Link.Open(root, queueStore, "progress");
+            await using var initialQueue = new FileTransferQueue(first.Files, ct);
+            Guid job = (await initialQueue.EnqueueUploads([sourcePath], "", ct)).Single();
+            await first.Ended.WaitAsync(ct);
+            await using var saved = await initialQueue.DetachForRecovery();
+            Check(saved.Count == 1 && !File.Exists(Path.Combine(host, "queued-resume.bin")));
+
+            await using var replacement = await Link.Open(root, queueStore);
+            await using var restoredQueue = new FileTransferQueue(replacement.Files, ct);
+            await restoredQueue.Restore(saved, ct);
+            while (restoredQueue.Status().Pending != 0) await Task.Delay(20, ct);
+            var restored = restoredQueue.Snapshot().Single();
+            Check(restored.Id == job && restored.State == TransferJobState.Completed &&
+                restored.ResumedFrom > 0 && restored.ResumedFrom < bytes.Length);
+            await using var received = File.OpenRead(Path.Combine(host, "queued-resume.bin"));
+            Check(Convert.ToHexString(await SHA256.HashDataAsync(received, ct)) == digest);
+            Console.WriteLine($"PASS Windows file queue restored the same job at byte {restored.ResumedFrom} with matching SHA-256");
+        }
         await using (var store = new FileTransferResumeStore(host))
         {
             string scope = await store.Scope();
@@ -189,6 +213,22 @@ public static class FileResumeContracts
             clock.Advance(FileTransferResumeStore.Retention + TimeSpan.FromSeconds(1)); _ = await store.Scope();
             bool expired = false; try { await store.Resume(resumed.Token, "ticket.bin", 3, false, false); } catch (TransferRejectedException) { expired = true; }
             Check(expired && !Directory.GetFiles(host, ".relaxdesk-*.partial").Any());
+
+            string owner = new('A', 64), otherOwner = new('B', 64);
+            var owned = await store.Begin("owned.bin", 3, false, false, owner);
+            await owned.Upload!.Write(0, [1, 2], default);
+            await store.Suspend(owned, true);
+            bool wrongOwner = false;
+            try { await store.Resume(owned.Token, "owned.bin", 3, false, false, otherOwner); }
+            catch (TransferRejectedException error) when (error.Code == "resume-unavailable") { wrongOwner = true; }
+            Check(wrongOwner);
+            bool wrongForget = false;
+            try { await store.Forget(owned.Token, otherOwner); }
+            catch (TransferRejectedException error) when (error.Code == "resume-unavailable") { wrongForget = true; }
+            Check(wrongForget);
+            var restored = await store.Resume(owned.Token, "owned.bin", 3, false, false, owner);
+            Check(restored.Upload!.ReceivedBytes == 2);
+            await store.Remove(restored);
 
             for (int i = 0; i < FileTransferResumeStore.MaximumEntries; i++) { var item = await store.Begin($"bounded-{i}.bin", 1, false, false); await store.Suspend(item, true); }
             bool bounded = false; try { await store.Begin("overflow.bin", 1, false, false); } catch (TransferRejectedException e) when (e.Code == "busy") { bounded = true; }

@@ -45,6 +45,14 @@ public static class DeviceIdentity
         signature.Length == 64 && key.VerifyData(Transcript(challenge, tlsFingerprint, "RelaxDesk locked console proof v1\0"u8), signature,
             HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
+    public static byte[] SignCandidateQuery(ECDsa key, byte[] challenge, string tlsFingerprint) =>
+        key.SignData(Transcript(challenge, tlsFingerprint, "RelaxDesk candidate query proof v2\0"u8), HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
+    public static bool VerifyCandidateQuery(ECDsa key, byte[] challenge, string tlsFingerprint, byte[] signature) =>
+        signature.Length == 64 && key.VerifyData(Transcript(challenge, tlsFingerprint, "RelaxDesk candidate query proof v2\0"u8),
+            signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
     static byte[] Transcript(byte[] challenge, string tlsFingerprint, ReadOnlySpan<byte> domain)
     {
         if (challenge.Length != 32 || tlsFingerprint.Length != 64 || !tlsFingerprint.All(char.IsAsciiHexDigit))

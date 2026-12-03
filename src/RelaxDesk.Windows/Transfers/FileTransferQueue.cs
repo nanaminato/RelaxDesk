@@ -214,6 +214,7 @@ public sealed class FileTransferQueue : IAsyncDisposable
                 foreach (var previous in saved)
                 {
                     var next = NewJob(previous.LocalRoot, previous.LocalPath, previous.LocalFolder, previous.RemotePath, previous.Download, previous.Directory, previous.Total);
+                    next.Id = previous.Id;
                     next.Overwrite = previous.Overwrite; next.Control.Paused = previous.Control.Paused; next.Completed = previous.Completed;
                     next.Source = previous.Source; previous.Source = null; next.Resume = previous.Resume; previous.Resume = null; plan.Add(next);
                 }

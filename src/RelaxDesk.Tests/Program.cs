@@ -12,8 +12,14 @@ if (args is ["--clipboard-recovery-tls"])
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
     return;
 }
+if (args is ["--audio-recovery-tls"])
+{
+    Console.WriteLine($"PASS {await UnifiedSessionChecks.Run(audioRecoveryOnly: true)} TLS audio recovery and session profile checks");
+    return;
+}
 if (args is ["--worker-restart"]) { Console.WriteLine($"PASS {WorkerRestartChecks.Run()} worker restart checks"); return; }
 if (args is ["--host-listen"]) { await HostListenChecks.Run(); return; }
+if (args is ["--ice-candidates"]) { IceCandidateChecks.Run(); return; }
 if (args is ["--session-attachment"]) { await SessionAttachmentChecks.Run(); return; }
 if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
 if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return; }
@@ -25,7 +31,50 @@ if (args is ["--relay-soak", var soakSeconds])
 if (args is ["--video-settings"]) { Console.WriteLine($"PASS {await VideoSettingsChecks.Run() + AutomaticVideoQualityChecks.Run()} video settings and automatic quality checks"); return; }
 if (args is ["--quic-streams"]) { await QuicStreamChecks.Run(); return; }
 if (args is ["--relay-host", var relayHostPath]) { await DeviceDirectoryChecks.Run(relayHostPath); return; }
+if (args is ["--relay-standby-unavailable", var unavailableStandbyHostPath])
+{
+    await DeviceDirectoryChecks.Run(unavailableStandbyHostPath, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true, StandbyUnavailable: true));
+    return;
+}
+if (args is ["--relay-file-reattach", var fileRecoveryHostPath])
+{
+    await DeviceDirectoryChecks.Run(fileRecoveryHostPath, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true, SameSessionFileRecovery: true));
+    return;
+}
 #if WINDOWS
+if (args is ["--relay-control-fallback", var controlFallbackHostPath])
+{
+    await WindowsIceRelayChecks.RunControlFallback(controlFallbackHostPath);
+    return;
+}
+if (args is ["--relay-direct-tcp-then-ice-idle", var idleDirectTcpHostPath])
+{
+    await WindowsIceRelayChecks.RunDirectTcpThenIce(idleDirectTcpHostPath, soak: true);
+    return;
+}
+if (args is ["--relay-direct-tcp-then-ice", var directTcpHostPath])
+{
+    await WindowsIceRelayChecks.RunDirectTcpThenIce(directTcpHostPath);
+    return;
+}
+if (args is ["--relay-background-ice-network-change", var networkChangeHostPath])
+{
+    await WindowsIceRelayChecks.RunBackgroundNetworkChange(networkChangeHostPath);
+    return;
+}
+if (args is ["--relay-background-ice", var recoveryHostPath])
+{
+    await WindowsIceRelayChecks.RunBackgroundRecovery(recoveryHostPath);
+    return;
+}
+if (args is ["--relay-background-ice-delay", var delayedRecoveryHostPath])
+{
+    await WindowsIceRelayChecks.RunDelayedBackgroundRecovery(delayedRecoveryHostPath);
+    return;
+}
+if (args is ["--device-profile-migration"]) { DeviceProfileMigrationChecks.Run(); return; }
 if (args is ["--native-quic-streams"]) { await WindowsNativeQuicStreams.Run(); return; }
 if (args is ["--relay-host-ice", var iceHostPath])
 {
@@ -46,6 +95,8 @@ static TimeSpan RelaySoakDuration(string value)
         throw new ArgumentException("Relay soak requires a duration of 1–1800 seconds");
     return TimeSpan.FromSeconds(seconds);
 }
+await HostListenChecks.Run();
+IceCandidateChecks.Run();
 await DeviceDirectoryChecks.Run();
 await QuicStreamChecks.Run();
 await SessionAttachmentChecks.Run();

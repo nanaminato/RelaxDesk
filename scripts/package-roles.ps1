@@ -1,7 +1,7 @@
 param([string]$OutputDirectory='', [string]$NativeBuildDirectory='build/native-roles', [switch]$SkipNativeBuild,
     [string]$MsQuicOpenSslPackage='', [string]$MsQuicSchannelPackage='', [switch]$SelfContained,
     [string]$FfmpegArchive='', [string]$MicrophoneDriverDirectory='', [string]$MicrophoneDriverCatalogSha256='',
-    [string]$OpusDirectory='')
+    [string]$OpusDirectory='', [switch]$SkipIce)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Push-Location $root
@@ -68,6 +68,15 @@ try {
     if(!$SkipNativeBuild){& "$PSScriptRoot/build-native.ps1" -BuildDirectory $NativeBuildDirectory}
     $native=Join-Path $root "$NativeBuildDirectory/Release/RelaxDesk.Native.dll"
     if(!(Test-Path -LiteralPath $native -PathType Leaf)){throw 'Native DLL missing'}
+    $iceDirectory=$null
+    $iceVersion=$null
+    $iceHash=$null
+    if(!$SkipIce){
+        & "$PSScriptRoot/build-ice.ps1" | Out-Host
+        $iceDirectory=Join-Path $root 'build/ice-libjuice-windows'
+        $iceHash=(Get-FileHash -LiteralPath (Join-Path $iceDirectory 'juice.dll') -Algorithm SHA256).Hash
+        $iceVersion='1.7.6'
+    }
     $artifacts=Join-Path $root ('build/package-roles-artifacts-'+$stamp)
     $roles=[ordered]@{
         Host=[ordered]@{Name='RelaxDesk-Host-win-x64';Projects=[ordered]@{'RelaxDesk.Host'='Host';'RelaxDesk.HostShell'='HostUi';'RelaxDesk.Service'='Service';'RelaxDesk.ElevatedInput'='ElevatedInput'};Launcher='Start-Host.cmd';Entry='Start-RelaxDesk-Host.cmd';Guide='HOST.md';LocalizedGuide='HOST.zh-CN.md'}
@@ -142,6 +151,14 @@ try {
                 if(!$found){throw "Runtime notices missing: $($library.name)"}
             }
         }
+        if($iceDirectory){
+            Copy-Item -LiteralPath (Join-Path $iceDirectory 'juice.dll') -Destination (Join-Path $package $role)
+            $iceNotices=Join-Path $package "ThirdParty/libjuice-$iceVersion"
+            [void][IO.Directory]::CreateDirectory($iceNotices)
+            Copy-Item -LiteralPath (Join-Path $iceDirectory 'libjuice-LICENSE') -Destination (Join-Path $iceNotices 'LICENSE')
+            'https://github.com/paullouisageneau/libjuice/tree/9924b454794e00237192c799b7d07d9c7b00af2e' |
+                Set-Content -LiteralPath (Join-Path $iceNotices 'SOURCE.txt') -Encoding ascii
+        }
         if ($OpusDirectory) {
             Copy-Item -LiteralPath (Join-Path $OpusDirectory 'opus.dll') -Destination (Join-Path $package $role)
             $opusNotices = Join-Path $package 'ThirdParty/Opus'
@@ -179,7 +196,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root ('packaging/'+$definition.Launcher)) -Destination (Join-Path $package $definition.Entry)
         Copy-Item -LiteralPath (Join-Path $root ('packaging/roles/'+$definition.Guide)) -Destination (Join-Path $package 'README.txt')
         Copy-Item -LiteralPath (Join-Path $root ('packaging/roles/'+$definition.LocalizedGuide)) -Destination (Join-Path $package 'README.zh-CN.txt')
-        [pscustomobject]@{format=1;role=$role.ToLowerInvariant();version=$version;file_version=$fileVersion;revision=$revision;working_tree_dirty=$false;built_at=(Get-Date -Format o);rid='win-x64';self_contained=$SelfContained.IsPresent;service_self_contained=($role -eq "Host");ffmpeg_version=$ffmpegVersion;trimmed=$false;native_abi=2;quic_tls_provider=$quicProvider;quic_runtime_version=$quicVersion;quic_runtime_source=$(if (!$SelfContained -and !$quicAssets) { "shared-dotnet-runtime" } else { $quicRuntimeSource });entry=$definition.Entry;components=@($definition.Projects.Keys);home_physical_console='NOT_TESTED';microphone_driver_version=$microphoneDriverVersion;microphone_driver_catalog_sha256=$microphoneCatalogHash;microphone_driver_member_sha256=$microphoneMemberHashes;signature='UNSIGNED_EXPERIMENTAL'} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $package 'package.json') -Encoding utf8
+        [pscustomobject]@{format=1;role=$role.ToLowerInvariant();version=$version;file_version=$fileVersion;revision=$revision;working_tree_dirty=$false;built_at=(Get-Date -Format o);rid='win-x64';self_contained=$SelfContained.IsPresent;service_self_contained=($role -eq "Host");ffmpeg_version=$ffmpegVersion;trimmed=$false;native_abi=2;ice_version=$iceVersion;ice_sha256=$iceHash;quic_tls_provider=$quicProvider;quic_runtime_version=$quicVersion;quic_runtime_source=$(if (!$SelfContained -and !$quicAssets) { "shared-dotnet-runtime" } else { $quicRuntimeSource });entry=$definition.Entry;components=@($definition.Projects.Keys);home_physical_console='NOT_TESTED';microphone_driver_version=$microphoneDriverVersion;microphone_driver_catalog_sha256=$microphoneCatalogHash;microphone_driver_member_sha256=$microphoneMemberHashes;signature='UNSIGNED_EXPERIMENTAL'} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $package 'package.json') -Encoding utf8
         $hashes=@(Get-ChildItem -LiteralPath $package -Recurse -File | Sort-Object FullName | ForEach-Object {
             [pscustomobject]@{path=$_.FullName.Substring($package.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash;bytes=$_.Length}
         })

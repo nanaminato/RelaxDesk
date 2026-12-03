@@ -21,7 +21,8 @@ public sealed partial class ViewerWindow
     Action? EditorEndpointChanged;
     ViewerPreferences? appliedDevicePreferences;
     internal Action<ViewerPreferences, ViewerPreferences>? ManagedPreferencesChanged { get; set; }
-    internal Action? ManagedConnected { get; set; }
+    internal Action<string>? ManagedConnected { get; set; }
+    string managedSessionFingerprint = "";
     internal Action<ConnectionPhase>? ManagedPhaseChanged { get; set; }
     internal Action<DecodedMedia>? ThumbnailFrame { get; set; }
     internal string ConnectionMessage => status.Text;
@@ -74,13 +75,30 @@ public sealed partial class ViewerWindow
         port.TextChanged += (_, _) => EndpointChanged();
 
         var name = new TextBox { MaxLength = 96, Text = device?.Name ?? "" };
+        var additionalAddresses = new TextBox
+        {
+            MaxLength = DirectEndpointList.MaximumTextLength, AcceptsReturn = true, MinLines = 2, MaxLines = 4,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Text = string.Join(Environment.NewLine, device?.AdditionalEndpoints ?? [])
+        };
+        var path = new ComboBox { SelectedValuePath = "Tag" };
+        path.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = ConnectionPathPreference.Automatic }, "Content", "Common.Automatic"));
+        path.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = ConnectionPathPreference.DirectOnly }, "Content", "Devices.DirectOnly"));
+        path.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = ConnectionPathPreference.RelayOnly }, "Content", "Devices.RelayOnly"));
+        path.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = ConnectionPathPreference.SpecifiedDirect }, "Content", "Devices.SpecifiedDirect"));
+        path.SelectedValue = device?.PathPreference ?? ConnectionPathPreference.Automatic;
+        var requiredAddress = new TextBox
+        {
+            MaxLength = 264, Text = device?.RequiredDirectEndpoint?.ToString() ?? ""
+        };
 
         var height = new ComboBox { SelectedValuePath = "Tag", Margin = new Thickness(0, 0, 0, 10) };
         height.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Common.Automatic"));
         foreach (int pixels in new[] { 720, 1080, 1440, 2160 })
             height.Items.Add(new ComboBoxItem { Content = $"{pixels}p", Tag = pixels });
         height.SelectedValue = preferences.VideoMaximumHeight ?? 0;
-        ConfigureComputerEditor(device, name, height, directories ?? [], rememberDirectory);
+        var aliases = (device?.AdditionalDirectoryAliases ?? []).ToList();
+        ConfigureComputerEditor(device, name, height, additionalAddresses, path, requiredAddress, directories ?? [], rememberDirectory, aliases);
 
         connect.Visibility = Visibility.Collapsed;
         connect.IsDefault = false;
@@ -118,10 +136,42 @@ public sealed partial class ViewerWindow
                 return;
             }
             SavePreferences();
+            if (!DirectEndpointList.TryParse(additionalAddresses.Text, endpoint, out var additional))
+            {
+                connectionOptions.SelectedIndex = 0;
+                LocalizedText.Bind(status, "Text", "Devices.AdditionalAddressesInvalid");
+                additionalAddresses.Focus();
+                return;
+            }
+            var pathPreference = (ConnectionPathPreference)path.SelectedValue;
+            ConnectionEndpoint? required = null;
+            if (pathPreference == ConnectionPathPreference.SpecifiedDirect &&
+                !DirectEndpointList.TryParseSingle(requiredAddress.Text, out required))
+            {
+                connectionOptions.SelectedIndex = 0;
+                LocalizedText.Bind(status, "Text", "Devices.RequiredEndpointInvalid");
+                requiredAddress.Focus();
+                return;
+            }
+            if (pathPreference == ConnectionPathPreference.RelayOnly && relayTarget is null)
+            {
+                connectionOptions.SelectedIndex = 0;
+                LocalizedText.Bind(status, "Text", "Devices.RequiredPathUnavailable");
+                path.Focus();
+                return;
+            }
             int limit = height.SelectedValue is int pixels ? pixels : 0;
             var record = new SavedComputer(device?.Id ?? Guid.NewGuid(), title, endpoint, relayTarget, user,
                 preferences with { LoginNames = [], VideoMaximumHeight = limit == 0 ? null : limit }, null,
-                device?.Favorite ?? false, device?.CreatedAt ?? DateTimeOffset.UtcNow, device?.LastConnectedAt);
+                device?.Favorite ?? false, device?.CreatedAt ?? DateTimeOffset.UtcNow, device?.LastConnectedAt)
+                { AdditionalEndpoints = additional.Length == 0 ? null : additional,
+                    PathPreference = pathPreference, RequiredDirectEndpoint = required };
+            if (device is not null && device.Endpoint == endpoint && device.Relay == relayTarget && pendingTrustReset is null)
+                record = record with
+                {
+                    AdditionalDirectoryAliases = aliases.Count == 0 ? null : aliases.ToArray(),
+                    VerifiedHostFingerprint = device.VerifiedHostFingerprint
+                };
             result = new(record, password, rememberCredentials.IsChecked == true, start,
                 pendingTrustReset == record.TrustKey ? pendingTrustReset : null);
             DialogResult = true;
@@ -134,8 +184,10 @@ public sealed partial class ViewerWindow
         return result;
     }
 
-    void ConfigureComputerEditor(SavedComputer? device, TextBox name, ComboBox height,
-        IReadOnlyList<DeviceDirectorySettings> directories, Func<DeviceDirectorySettings, Task>? rememberDirectory)
+    void ConfigureComputerEditor(SavedComputer? device, TextBox name, ComboBox height, TextBox additionalAddresses,
+        ComboBox path, TextBox requiredAddress,
+        IReadOnlyList<DeviceDirectorySettings> directories, Func<DeviceDirectorySettings, Task>? rememberDirectory,
+        List<DeviceRelayTarget> aliases)
     {
         static void Move(UIElement element, Panel target)
         {
@@ -202,10 +254,68 @@ public sealed partial class ViewerWindow
         form.Children.Add(routeButtons);
         form.Children.Add(direct);
         form.Children.Add(summary);
+        form.Children.Add(Field(additionalAddresses, "Devices.AdditionalAddresses"));
+        if (device?.VerifiedHostFingerprint is { } verified &&
+            ApprovedDirectPathCache.Desktop.Find(device.Id, verified) is { } discovered)
+        {
+            var observed = new TextBlock { Foreground = Brushes.SlateGray, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10) };
+            LocalizedText.Bind(observed, "Text", "Devices.RecentDirectAddress", discovered.ToString());
+            form.Children.Add(observed);
+        }
+        form.Children.Add(Field(path, "Devices.PathPreference"));
+        var requiredAddressField = Field(requiredAddress, "Devices.RequiredEndpoint");
+        form.Children.Add(requiredAddressField);
+        void UpdateRequiredAddress() => requiredAddressField.Visibility =
+            path.SelectedValue is ConnectionPathPreference.SpecifiedDirect ? Visibility.Visible : Visibility.Collapsed;
+        path.SelectionChanged += (_, _) => UpdateRequiredAddress();
+        UpdateRequiredAddress();
         form.Children.Add(credentialPanel);
 
         var choices = directories.ToList();
         var draftDirectory = relayTarget?.Directory;
+        if (device?.VerifiedHostFingerprint is { } pin)
+        {
+            var list = new ListBox { MaxHeight = 104 };
+            var addAlias = LocalizedText.Bind(new Button(), "Content", "Devices.AddDirectoryAlias");
+            var removeAlias = LocalizedText.Bind(new Button(), "Content", "Devices.RemoveDirectoryAlias");
+            var aliasButtons = new WrapPanel();
+            aliasButtons.Children.Add(addAlias);
+            aliasButtons.Children.Add(removeAlias);
+            form.Children.Add(Field(list, "Devices.DirectoryAliases"));
+            form.Children.Add(aliasButtons);
+            void RefreshAliases()
+            {
+                list.ItemsSource = aliases.Select(alias => $"{alias.DeviceId} · {alias.Directory.Origin.AbsoluteUri} · {alias.Directory.ServerId:D}").ToArray();
+                addAlias.IsEnabled = aliases.Count < 15;
+                removeAlias.IsEnabled = false;
+            }
+            RefreshAliases();
+            list.SelectionChanged += (_, _) => removeAlias.IsEnabled = list.SelectedIndex >= 0;
+            removeAlias.Click += (_, _) =>
+            {
+                if (list.SelectedIndex < 0) return;
+                aliases.RemoveAt(list.SelectedIndex);
+                RefreshAliases();
+            };
+            addAlias.Click += (_, _) =>
+            {
+                new DeviceDirectoryWindow(this, _ => { }, draftDirectory, viewer: true, selected: alias =>
+                {
+                    if (!alias.MatchesFingerprint(pin))
+                    {
+                        LocalizedText.Bind(status, "Text", "Devices.DirectoryAliasMismatch");
+                        return;
+                    }
+                    var key = (alias.Directory.Origin, alias.Directory.ServerId, alias.DeviceId);
+                    if (aliases.Count >= 15 || (relayTarget is { } primary &&
+                        key == (primary.Directory.Origin, primary.Directory.ServerId, primary.DeviceId)) ||
+                        aliases.Any(existing => key == (existing.Directory.Origin, existing.Directory.ServerId, existing.DeviceId))) return;
+                    aliases.Add(alias);
+                    RefreshAliases();
+                }, knownServers: choices.ToArray()).ShowDialog();
+            };
+        }
         void UpdateRoute()
         {
             direct.Visibility = relayTarget is null ? Visibility.Visible : Visibility.Collapsed;
@@ -268,13 +378,21 @@ public sealed partial class ViewerWindow
         change.Click += (_, _) => edit();
 
         var network = preferences.Network switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto };
+        var aliases = device.AdditionalDirectoryAliases ?? [];
+        var relay = device.Relay ?? (device.PathPreference == ConnectionPathPreference.Automatic ? aliases.FirstOrDefault() : null);
+        var directEndpoints = device.AdditionalEndpoints;
+        if (device.Endpoint is { } primary && relay is not null)
+            directEndpoints = [primary, .. directEndpoints ?? []];
         if (preferences.RgbLossless || preferences.H264444) network = NetworkMode.Tcp;
-        else if (device.Relay is not null && network != NetworkMode.Tcp) network = NetworkMode.Auto;
+        else if (relay is not null && network != NetworkMode.Tcp) network = NetworkMode.Auto;
 
         var target = new ConnectionTarget(device.Endpoint?.Address ?? device.Relay!.DeviceId,
-            device.Endpoint?.Port ?? 48200, false, PasswordLoginSettings.ReadServerPin(device.TrustKey) ?? "",
+            device.Endpoint?.Port ?? 48200, false,
+            device.VerifiedHostFingerprint ?? PasswordLoginSettings.ReadServerPin(device.TrustKey) ?? "",
             credential.Password, RequestedFeatures(), preferences.FullScreen, Network: network, FullControl: true,
-            UserName: credential.UserName, Relay: device.Relay, RgbLossless: preferences.RgbLossless, H264444: preferences.H264444);
+            UserName: credential.UserName, Relay: relay, RgbLossless: preferences.RgbLossless, H264444: preferences.H264444,
+            AdditionalDirectEndpoints: directEndpoints, DeviceProfileId: device.Id, PathPreference: device.PathPreference,
+            RequiredDirectEndpoint: device.RequiredDirectEndpoint, DirectoryAliases: aliases);
 
         Show();
         await RunConnection(target);

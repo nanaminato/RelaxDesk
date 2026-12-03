@@ -1,23 +1,98 @@
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 namespace RelaxDesk.Host;
 
 internal static class HostStatusFixture
 {
-    public static async Task Run()
+    public static async Task CheckCandidateQuery()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var shell = new ShellBridge(stop, readCommands: false);
+        using var identity = new HostMediaIdentity(persistent: false);
+        using var approved = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var unknown = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var folder = Directory.CreateTempSubdirectory("relaxdesk-candidate-query-");
+        string trustFile = Path.Combine(folder.FullName, "trust.json");
+        var trust = new DeviceTrustStore(trustFile);
+        string device = DeviceIdentity.Fingerprint(approved);
+        var password = PasswordVerifier.Create("candidate-fixture", Guid.NewGuid().ToString("N"));
+        string fingerprint = identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        using var reservation = new TcpListener(IPAddress.Loopback, 0);
+        reservation.Start();
+        int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+        reservation.Stop();
+        var host = new HostAdmission(identity, shell, password, "test-deflate", null, null, null, stop.Token, trust)
+            .Run(IPAddress.Loopback, port, automatic: false, stop);
+        try
+        {
+            if ((await Query(unknown)).Length != 0) throw new IOException("Unknown device obtained candidates");
+            await trust.Save(device);
+            if ((await Query(approved, useLoginProof: true)).Length != 0)
+                throw new IOException("A desktop login signature authorized candidate discovery");
+            if (!(await Query(approved)).Contains(new IPEndPoint(IPAddress.Loopback, port)))
+                throw new IOException("Approved device did not obtain the Host candidate");
+            await trust.Remove(device);
+            if ((await Query(approved)).Length != 0) throw new IOException("Revoked device obtained candidates");
+            Console.WriteLine("PASS pinned TLS candidate query allows approved devices and denies unknown or revoked devices");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try { await host; }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            if (File.Exists(trustFile)) File.Delete(trustFile);
+            folder.Delete();
+        }
+
+        async Task<IPEndPoint[]> Query(ECDsa key, bool useLoginProof = false)
+        {
+            using var socket = new TcpClient();
+            await socket.ConnectAsync(IPAddress.Loopback, port, stop.Token);
+            using var tls = new SslStream(socket.GetStream(), false, (_, certificate, _, _) =>
+                certificate?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint);
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+            }, stop.Token);
+            if (!useLoginProof) return await ApprovedCandidateQuery.Exchange(tls, fingerprint, key, stop.Token);
+            await Wire.Write(tls, new(ApprovedCandidateQuery.RequestKind, DeviceKey: DeviceIdentity.Export(key)), stop.Token);
+            var challenge = await Wire.Read(tls, stop.Token, 2048);
+            if (challenge.Kind != ApprovedCandidateQuery.ChallengeKind || challenge.Data is not { Length: 32 } nonce)
+                throw new IOException("Expected a candidate-domain challenge");
+            var loginProof = DeviceIdentity.Sign(key, nonce, fingerprint);
+            await Wire.Write(tls, new(ApprovedCandidateQuery.ProofKind, Data: loginProof), stop.Token);
+            try { return await DirectTcpCandidates.Receive(tls, stop.Token); }
+            catch (EndOfStreamException) { return []; }
+        }
+    }
+
+    public static async Task Run(string? candidateDevice = null)
     {
         // Loopback-only, ephemeral certificate and an undisclosed random password.
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var shell = new ShellBridge(stop);
         using var identity = new HostMediaIdentity(persistent: false);
-        var listener = new TcpListener(IPAddress.Loopback, 0);
         var password = PasswordVerifier.Create("status-fixture", Guid.NewGuid().ToString("N"));
+        var folder = candidateDevice is null ? null : Directory.CreateTempSubdirectory("relaxdesk-relay-candidates-");
+        string? trustFile = folder is null ? null : Path.Combine(folder.FullName, "trust.json");
         try
         {
-            await new HostAdmission(listener, identity, shell, password, "test-deflate", null, null, null, stop.Token).Run();
+            var trust = trustFile is null ? null : new DeviceTrustStore(trustFile);
+            if (trust is not null) await trust.Save(candidateDevice!);
+            await new HostAdmission(identity, shell, password, "test-deflate", null, null, null, stop.Token, trust)
+                .Run(IPAddress.Loopback, 0, automatic: false, stop);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally
+        {
+            if (trustFile is not null) File.Delete(trustFile);
+            folder?.Delete();
+        }
     }
 }

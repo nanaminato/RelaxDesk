@@ -14,6 +14,7 @@ function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
     if($info.FileName -eq 'dotnet'){$info.ArgumentList.Add($applicationPath)}
     if ($Arguments -contains "--h264-444-probe") { [void]$info.Environment.Remove("RELAXDESK_FFMPEG_444") }
+    if ($Arguments -contains "--ice-runtime-check") { [void]$info.Environment.Remove("RELAXDESK_ICE_LIBRARY") }
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$timer=[Diagnostics.Stopwatch]::StartNew()
     try {
@@ -94,6 +95,25 @@ try {
             !$hostPackage.metadata.microphone_driver_member_sha256) 'Host metadata declares an absent microphone driver'
     }
     $hostExe=Join-Path $hostPackage.root 'Host/RelaxDesk.Host.exe';$shellExe=Join-Path $hostPackage.root 'HostUi/RelaxDesk.HostShell.exe';$serviceExe=Join-Path $hostPackage.root 'Service/RelaxDesk.Service.exe';$viewerExe=Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Viewer.exe'
+    $iceVersion=$hostPackage.metadata.ice_version
+    $iceHash=$hostPackage.metadata.ice_sha256
+    Confirm ($iceVersion -ceq $viewerPackage.metadata.ice_version -and $iceHash -ceq $viewerPackage.metadata.ice_sha256) 'libjuice manifest mismatch'
+    Confirm ([bool]$iceVersion -eq [bool]$iceHash) 'Incomplete libjuice manifest'
+    foreach($package in $packages){
+        $roleFolder=if($package.metadata.role -eq 'host'){'Host'}else{'Viewer'}
+        $iceDll=Join-Path $package.root "$roleFolder/juice.dll"
+        Confirm ((Test-Path -LiteralPath $iceDll -PathType Leaf) -eq [bool]$iceVersion) 'libjuice payload differs from manifest'
+        if($iceVersion){
+            Confirm ($iceVersion -ceq '1.7.6' -and (Get-FileHash -LiteralPath $iceDll -Algorithm SHA256).Hash -ceq $iceHash) 'libjuice binary or version mismatch'
+            foreach($notice in @('LICENSE','SOURCE.txt')){
+                Confirm (Test-Path -LiteralPath (Join-Path $package.root "ThirdParty/libjuice-$iceVersion/$notice") -PathType Leaf) 'libjuice redistribution notice missing'
+            }
+        }
+    }
+    if($iceVersion){
+        $null=Invoke-App 'host-ice-runtime' $hostExe @('--ice-runtime-check')
+        $null=Invoke-App 'viewer-ice-runtime' $viewerExe @('--ice-runtime-check')
+    }
     $deployment=Invoke-App 'host-runtime' $hostExe @('--deployment-info') | ConvertFrom-Json
     $usesBundledRuntime = $deployment.runtime.StartsWith((Join-Path $hostPackage.root 'Host')+'\',[StringComparison]::OrdinalIgnoreCase)
     Confirm ($deployment.x64 -and $usesBundledRuntime -eq $hostPackage.metadata.self_contained -and $deployment.version -ceq $hostPackage.metadata.version) 'Host runtime does not match package metadata'
@@ -186,6 +206,7 @@ try {
         $quicSession.Contains('PASS Auto recovered UDP again after previously recovering and falling back') -and
         $quicSession.Contains('PASS recovered-path loss triggered Host TCP fallback') -and
         $quicSession.Contains('PASS session TLS audio continued through repeated TCP/UDP video switches') -and
+        $quicSession.Contains('PASS video recovered over a new QUIC connection while audio continued on the initial connection') -and
         $quicSession.Contains('PASS healthy static UDP video stayed connected through the datagram silence interval') -and
         $quicSession.Contains('PASS requested static desktop refresh delivered a decodable key frame over the same UDP path')) 'Packaged Host QUIC, fallback, or static refresh evidence missing'
     Confirm ($quicSession -match '(?m)^PASS shaped UDP 524288 B/s cap, 8/20 ms delay pulses, shaped_packets=[1-9][0-9]*, reordered_pairs=[1-9][0-9]*, QUIC_reordered=[1-9][0-9]*, advancing H\.264 and jitter statistics') 'Packaged Host shaped UDP delay, reordering or jitter evidence missing'
@@ -202,6 +223,8 @@ try {
         $udpFiles.Contains('PASS concurrent video and files with UDP media capped')) 'Packaged Host shared UDP video and TLS file bandwidth evidence missing'
     $clipboardCopy = Invoke-App 'packaged-file-copy' $viewerExe @('--unified-session-contracts', $hostExe, (Join-Path $output 'file-copy-fixtures')) 150
     Confirm ($clipboardCopy.Contains('PASS single session approval: automatic remote/local file clipboard copy')) 'Packaged automatic file copy evidence missing'
+    $fileReattach = Invoke-App 'packaged-file-reattach' $viewerExe @('--file-reattach-contracts', $hostExe, (Join-Path $output 'file-reattach-fixtures')) 90
+    Confirm ($fileReattach -match 'PASS WPF kept the same upload job, resumed at byte [1-9][0-9]*, and matched SHA-256.*with live video and original control') 'Packaged file reattachment and upload queue evidence missing'
 
     $fallbackStatistics = Invoke-App 'packaged-viewer-fallback-statistics' $viewerExe @('--statistics-contracts', $hostExe, (Join-Path $output 'fallback-statistics-fixtures'), 'oversized') 150
     Confirm ($fallbackStatistics.Contains('PASS WPF shows the authenticated oversized UDP frame fallback reason')) 'Packaged Viewer fallback statistics evidence missing'

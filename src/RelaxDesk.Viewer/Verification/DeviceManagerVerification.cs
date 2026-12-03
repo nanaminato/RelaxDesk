@@ -26,7 +26,7 @@ public sealed partial class ComputerManagerWindow
         info.ArgumentList.Add("--status-fixture");
         using var host = Process.Start(info) ?? throw new IOException("Host fixture did not start");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(28));
-        var window = new ComputerManagerWindow(root);
+        var window = new ComputerManagerWindow(root, periodicStatusRefresh: false);
         var fixtureStore = new SavedComputerStore(Path.Combine(root, "devices.json"));
         const string password = "synthetic-contract-password";
         var credentialIds = new List<Guid>();
@@ -93,6 +93,7 @@ public sealed partial class ComputerManagerWindow
                 while (!listening.StartsWith("RD_EVENT ", StringComparison.Ordinal));
                 using var payload = JsonDocument.Parse(listening["RD_EVENT ".Length..]);
                 int port = payload.RootElement.GetProperty("port").GetInt32();
+                string fingerprint = payload.RootElement.GetProperty("serverFingerprint").GetString()!;
 
                 var created = Editor(null, editor =>
                 {
@@ -132,6 +133,44 @@ public sealed partial class ComputerManagerWindow
                 Check(window.presence.State(second) != ComputerReachability.Offline, "first connection failure is debounced");
                 await window.Refresh();
                 Check(window.presence.State(second) == ComputerReachability.Offline, "second failure marks unreachable");
+                var unreachableDirectory = new DeviceDirectorySettings(new Uri("https://127.0.0.1:1/"), Guid.NewGuid());
+                var fallback = device with
+                {
+                    Endpoint = null,
+                    Relay = new(unreachableDirectory, "123456789", fingerprint),
+                    VerifiedHostFingerprint = fingerprint,
+                    AdditionalEndpoints = [new("127.0.0.1", 1), device.Endpoint!]
+                };
+                var fallbackPresence = new ComputerPresence();
+                await fallbackPresence.Refresh([fallback], () => { }, timeout.Token);
+                Check(fallbackPresence.State(fallback) == ComputerReachability.Online,
+                    "directory offline but a pinned alternate answers the Host status request");
+                var measured = fallbackPresence.RoundTrip(fallback);
+                var card = new Card(fallback, null);
+                card.SetStatus("Online", measured);
+                Check(measured is { } rtt && rtt > TimeSpan.Zero && card.Status.Contains("RTT", StringComparison.Ordinal),
+                    "the card displays a measured round trip for a pinned alternate address");
+                Check(fallbackPresence.RoundTrip(fallback with { AdditionalEndpoints = [] }) is null,
+                    "changing the fallback address invalidates its previous round trip");
+                Check(fallbackPresence.State(fallback with { AdditionalEndpoints = [new("127.0.0.1", 1)] }) == ComputerReachability.Unknown,
+                    "editing alternate addresses invalidates the previous status");
+                Check(await ComputerPresence.Probe(fallback with { VerifiedHostFingerprint = null }, timeout.Token) == ComputerReachability.Offline,
+                    "an address without an approved profile fingerprint cannot establish presence");
+                Check(await ComputerPresence.Probe(fallback with { PathPreference = ConnectionPathPreference.RelayOnly }, timeout.Token) == ComputerReachability.Offline &&
+                    await ComputerPresence.Probe(fallback with { PathPreference = ConnectionPathPreference.DirectOnly }, timeout.Token) == ComputerReachability.Online,
+                    "forced paths also constrain device status probes");
+                Check(await ComputerPresence.Probe(fallback with
+                {
+                    PathPreference = ConnectionPathPreference.SpecifiedDirect,
+                    RequiredDirectEndpoint = new("127.0.0.1", 1)
+                }, timeout.Token) == ComputerReachability.Offline,
+                    "specified address status does not count the reachable alternate");
+                string wrongPin = fingerprint[0] == 'A' ? new('B', 64) : new('A', 64);
+                Check(await ComputerPresence.Probe(fallback with
+                {
+                    Relay = fallback.Relay with { HostFingerprint = wrongPin },
+                    VerifiedHostFingerprint = wrongPin
+                }, timeout.Token) == ComputerReachability.Unverified, "wrong TLS certificate never marks the Host online");
                 Check(window.devices.Items.Count == 2, "both devices shown");
                 window.detailId = device.Id;
                 window.UpdateDetails();

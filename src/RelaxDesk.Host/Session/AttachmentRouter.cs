@@ -76,8 +76,9 @@ internal sealed class AttachmentRouter
     }
 
     internal static bool IsAttachment(Packet packet) =>
-        packet.Data is null && packet.Kind is ("media-v2" or "data-v2" or "clipboard-v2" or "audio-v2" or
-            "clipboard-pull-v1" or ClipboardRecoveryProtocol.BindKind or MicrophoneAttachment.BindKind);
+        packet.Data is null && packet.Kind is ("media-v2" or TcpVideoFallbackProtocol.Bind or "data-v2" or "clipboard-v2" or "audio-v2" or
+            "clipboard-pull-v1" or ClipboardRecoveryProtocol.BindKind or AudioRecoveryProtocol.BindKind or
+            FileRecoveryProtocol.BindKind or MicrophoneAttachment.BindKind);
 
     // The caller has already authorized the outer carrier for this session.
     // Preserve the inner Host TLS and attachment-ticket protocol on that carrier.
