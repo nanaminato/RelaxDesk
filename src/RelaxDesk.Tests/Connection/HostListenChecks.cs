@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using RelaxDesk.Core;
 
@@ -104,6 +105,12 @@ static class HostListenChecks
 
     static void CheckCandidateGeneration()
     {
+        var loopback = NetworkInterface.GetAllNetworkInterfaces()
+            .First(network => network.NetworkInterfaceType == NetworkInterfaceType.Loopback &&
+                network.OperationalStatus == OperationalStatus.Up);
+        var loopbackAddresses = LocalCandidateAddresses.Gather([loopback]);
+        if (loopbackAddresses.Length == 0 || !LocalCandidateAddresses.Gather([new VanishedAdapter(), loopback]).SequenceEqual(loopbackAddresses))
+            throw new InvalidOperationException("A vanished adapter suppressed addresses from a working interface");
         var clock = new Clock();
         IPAddress oldAddress = IPAddress.Parse("10.1.0.2");
         IPAddress newAddress = IPAddress.Parse("fd00::2");
@@ -130,7 +137,7 @@ static class HostListenChecks
             DirectTcpCandidates.Classify(IPAddress.Parse("::ffff:100.64.0.2")) != DirectTcpCandidates.AddressScope.Shared ||
             DirectTcpCandidates.Classify(IPAddress.Parse("2001:db8::2")) != DirectTcpCandidates.AddressScope.Global)
             throw new InvalidOperationException("Candidate network scope was misclassified");
-        Console.WriteLine("PASS candidate scope, network generation and snapshot expiration");
+        Console.WriteLine("PASS candidate scope, network generation, snapshot expiration and vanished adapter isolation");
         var cache = new ApprovedDirectPathCache(clock);
         var profile = Guid.NewGuid();
         string pin = new('A', 64);
@@ -177,6 +184,12 @@ static class HostListenChecks
         cache.Remember(profile, pin, endpoint, generation);
         if (cache.Read(profile, pin).Endpoint is not null) throw new InvalidOperationException("A revoked profile repopulated the cache");
         Console.WriteLine("PASS approved path cache pin, expiry, network generation and revocation");
+    }
+
+    sealed class VanishedAdapter : NetworkInterface
+    {
+        public override OperationalStatus OperationalStatus => OperationalStatus.Up;
+        public override IPInterfaceProperties GetIPProperties() => throw new NetworkInformationException();
     }
 
     sealed class Clock : TimeProvider

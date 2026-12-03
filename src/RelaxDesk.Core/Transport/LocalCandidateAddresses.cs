@@ -61,14 +61,28 @@ internal sealed class LocalCandidateAddresses
 
     static IPAddress[] Gather()
     {
-        try
-        {
-            return NetworkInterface.GetAllNetworkInterfaces()
-                .Where(network => network.OperationalStatus == OperationalStatus.Up)
-                .SelectMany(network => network.GetIPProperties().UnicastAddresses)
-                .Select(address => HostListenAddress.Normalize(address.Address))
-                .Distinct().ToArray();
-        }
+        NetworkInterface[] interfaces;
+        try { interfaces = NetworkInterface.GetAllNetworkInterfaces(); }
         catch (NetworkInformationException) { return []; }
+        return Gather(interfaces);
+    }
+
+    internal static IPAddress[] Gather(IEnumerable<NetworkInterface> interfaces)
+    {
+        var addresses = new List<IPAddress>();
+        foreach (var network in interfaces)
+        {
+            try
+            {
+                if (network.OperationalStatus != OperationalStatus.Up) continue;
+                foreach (var address in network.GetIPProperties().UnicastAddresses)
+                    addresses.Add(HostListenAddress.Normalize(address.Address));
+            }
+            catch (NetworkInformationException)
+            {
+                // An adapter can disappear during enumeration. Keep the other interfaces' candidates.
+            }
+        }
+        return addresses.Distinct().ToArray();
     }
 }
