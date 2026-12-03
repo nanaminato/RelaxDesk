@@ -94,8 +94,11 @@
         "properties": {
           "key": { "type": "string", "maxLength": 240, "pattern": "^[Ss][Oo][Ff][Tt][Ww][Aa][Rr][Ee]/.+" },
           "name": { "type": "string", "maxLength": 128 },
-          "value": { "type": "string", "maxLength": 16384 }
-        }
+          "value": { "type": "string", "maxLength": 16384 },
+          "dword": { "type": "boolean", "default": false, "description": "Write REG_DWORD using a decimal string from 0 to 4294967295. Otherwise write REG_SZ." }
+        },
+        "if": { "required": ["dword"], "properties": { "dword": { "const": true } } },
+        "then": { "properties": { "value": { "pattern": "^[0-9]+$" } } }
       }
     },
     "shortcuts": {

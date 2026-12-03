@@ -271,7 +271,8 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="StudioKey" Binding="{Binding Key}" Width="2*"/>
                             <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="*"/>
-                            <DataGridTextColumn Header="StudioStringValue" Binding="{Binding Value}" Width="2*"/>
+                            <DataGridTextColumn Header="StudioValue" Binding="{Binding Value}" Width="2*"/>
+                            <DataGridCheckBoxColumn Header="StudioRegistryDword" Binding="{Binding Dword}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>

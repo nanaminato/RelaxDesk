@@ -112,7 +112,7 @@ public partial class MainWindow : Window
             environment.Add(new EnvironmentRow { Name = entry.Name, Value = entry.Value });
         registry.Clear();
         foreach (var entry in project.Registry ?? [])
-            registry.Add(new RegistryRow { Key = entry.Key, Name = entry.Name, Value = entry.Value });
+            registry.Add(new RegistryRow { Key = entry.Key, Name = entry.Name, Value = entry.Value, Dword = entry.Dword });
         shortcuts.Clear();
         foreach (var entry in project.Shortcuts ?? [])
             shortcuts.Add(new ShortcutRow { Name = entry.Name, Location = entry.Location, Target = entry.Target,
@@ -198,7 +198,7 @@ public partial class MainWindow : Window
             shortcuts.Count == 0 ? null : shortcuts.Select(row => new Shortcut(row.Name.Trim(), row.Location.Trim(), row.Target.Trim(),
                 string.IsNullOrWhiteSpace(row.Group) ? null : row.Group.Trim(),
                 string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
-            registry.Count == 0 ? null : registry.Select(row => new RegistryString(row.Key.Trim(), row.Name, row.Value)).ToArray(),
+            registry.Count == 0 ? null : registry.Select(row => new RegistryString(row.Key.Trim(), row.Name, row.Value, row.Dword)).ToArray(),
             environment.Count == 0 ? null : environment.Select(row => new UserEnvironmentVariable(row.Name.Trim(), row.Value)).ToArray(),
             actions.Count == 0 ? null : actions.Select(row => new InstallAction(row.Phase.Trim(), row.Executable.Trim(),
                 JsonSerializer.Deserialize<string[]>(row.Arguments), row.TimeoutSeconds)).ToArray(),
@@ -714,6 +714,7 @@ public partial class MainWindow : Window
 
     public sealed class RegistryRow
     {
+        public bool Dword { get; set; }
         public string Key { get; set; } = "";
         public string Name { get; set; } = "";
         public string Value { get; set; } = "";

@@ -9,7 +9,7 @@ public interface IUserRegistry
 {
     object? Read(string key, string name);
     void CheckWriteAccess(string key);
-    void Write(string key, string name, string value);
+    void Write(string key, string name, object value);
     void Delete(string key, string name);
     void NotifyEnvironmentChanged() { }
 }
@@ -38,13 +38,14 @@ internal sealed partial class WindowsRegistry(bool machine) : IUserRegistry
     {
         using var parent = Root.OpenSubKey(key.Replace('/', '\\'));
         object? value = parent?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-        return value is null || parent!.GetValueKind(name) == RegistryValueKind.String ? value : RegistryValueKind.Unknown;
+        return value is null || parent!.GetValueKind(name) is RegistryValueKind.String or RegistryValueKind.DWord
+            ? value : RegistryValueKind.Unknown;
     }
 
-    public void Write(string key, string name, string value)
+    public void Write(string key, string name, object value)
     {
         using var parent = Root.CreateSubKey(key.Replace('/', '\\'));
-        parent.SetValue(name, value, RegistryValueKind.String);
+        parent.SetValue(name, value, value is int ? RegistryValueKind.DWord : RegistryValueKind.String);
         parent.Flush();
     }
 
@@ -87,31 +88,33 @@ internal sealed class RegistryDeployment(IUserRegistry registry, string? machine
         RegistryString.Validate(before, allowEnvironment: true);
         RegistryString.Validate(after, allowEnvironment: true);
         if (machineProductId is not null && (before ?? []).Concat(after ?? []).Any(entry =>
-            !entry.Key.Equals(InstalledAppRegistration.Key(machineProductId), StringComparison.OrdinalIgnoreCase)
+            entry.Dword || !entry.Key.Equals(InstalledAppRegistration.Key(machineProductId), StringComparison.OrdinalIgnoreCase)
             || entry.Name is not ("DisplayName" or "DisplayVersion" or "Publisher" or "InstallLocation"
                 or "UninstallString" or "QuietUninstallString" or "DisplayIcon")))
             throw new InvalidDataException("Machine registry operations are limited to this product's Installed Apps entry.");
         var previous = (before ?? []).ToDictionary(Identity);
         var desired = (after ?? []).ToDictionary(Identity);
-        var changes = new List<(RegistryString Address, string? Replacement)>();
+        var changes = new List<(RegistryString Address, object? Replacement)>();
         foreach (var key in previous.Keys.Union(desired.Keys))
         {
             previous.TryGetValue(key, out var old);
             desired.TryGetValue(key, out var updated);
             var address = (updated ?? old)!;
             object? current = registry.Read(address.Key, address.Name);
+            object? previousValue = old?.ToNativeValue();
+            object? replacement = updated?.ToNativeValue();
             if (current is not null)
             {
-                if (!verifyOnly && updated is not null && Equals(current, updated.Value))
+                if (!verifyOnly && updated is not null && Equals(current, replacement))
                     continue;
-                if (old is null || !Equals(current, old.Value))
+                if (old is null || !Equals(current, previousValue))
                     throw new IOException($"Registry value is unowned or was modified: {(machineProductId is null ? "HKCU" : "HKLM")}/{address.Key} ({address.Name}).");
             }
             if (current is not null || updated is not null)
             {
                 if (verifyOnly)
                     registry.CheckWriteAccess(address.Key);
-                changes.Add((address, updated?.Value));
+                changes.Add((address, replacement));
             }
         }
         if (verifyOnly)

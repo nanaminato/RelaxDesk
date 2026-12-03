@@ -558,6 +558,30 @@ Require(userRegistry.Read(registryKey, "") is null && Equals(userRegistry.Read(r
     "Uninstall did not limit registry cleanup to the owned value");
 Require(userRegistry.Read("Environment", "EXAMPLE_HOME") is null && userRegistry.EnvironmentNotifications > 1,
     "Uninstall did not clean up or notify the user environment");
+if (OperatingSystem.IsWindows())
+{
+    string dwordKey = $"Software/RelaxPack/Acceptance-{Guid.NewGuid():N}";
+    const string valueName = "Flags";
+    const string maximum = "4294967295";
+    var dwordProject = project with { Registry = [new(dwordKey, valueName, maximum, Dword: true)] };
+    Expect<InvalidDataException>(() => PackageCompiler.Plan(dwordProject with
+        { Registry = [new(dwordKey, valueName, "4294967296", Dword: true)] }, projectPath));
+    var dwordSetup = PackageCompiler.Compile(dwordProject, projectPath, engine, Path.Combine(work, "registry-dword"))[0];
+    Run(dwordSetup, 0);
+    string nativeKey = dwordKey.Replace('/', '\\');
+    using (var key = Registry.CurrentUser.OpenSubKey(nativeKey, writable: true))
+    {
+        Require(key is not null && key.GetValueKind(valueName) == RegistryValueKind.DWord && Equals(key.GetValue(valueName), -1),
+            "Setup did not write the full unsigned DWORD range");
+        key!.SetValue(valueName, maximum, RegistryValueKind.String);
+        Run(dwordSetup, 4, "--uninstall");
+        Require(Equals(key.GetValue(valueName), maximum) && Directory.Exists(root), "Uninstall overwrote a changed registry type");
+        key.SetValue(valueName, -1, RegistryValueKind.DWord);
+        Run(dwordSetup, 0, "--uninstall");
+        Require(key.GetValue(valueName) is null, "Uninstall left an owned DWORD");
+    }
+    Registry.CurrentUser.DeleteSubKey(nativeKey, throwOnMissingSubKey: false);
+}
 userRegistry.WritesBeforeFailure = 1;
 Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "install"));
 Require(!Directory.Exists(root) && userRegistry.Read(registryKey, "") is null
@@ -758,14 +782,14 @@ static void Require(bool result, string reason)
 
 sealed class AcceptanceRegistry : IUserRegistry
 {
-    private readonly Dictionary<(string, string), string> values = [];
+    private readonly Dictionary<(string, string), object> values = [];
     public int? WritesBeforeFailure { get; set; }
     public int WriteFailuresRemaining { get; set; } = 1;
     public int EnvironmentNotifications { get; private set; }
     public void NotifyEnvironmentChanged() => EnvironmentNotifications++;
     public object? Read(string key, string name) => values.GetValueOrDefault((key, name));
     public void CheckWriteAccess(string key) { }
-    public void Write(string key, string name, string value)
+    public void Write(string key, string name, object value)
     {
         if (WritesBeforeFailure == 0)
         {
