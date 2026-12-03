@@ -26,6 +26,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 ## 尚未达成发布门槛
 
+启用显式迁移断言后，Windows 托管 CI 的框架依赖和自包含报告均记录 `viewer_preferences_migration=VERIFIED`，每种模式通过 69 项检查。两份报告均来自实际 Inno 安装、应用启动和切换后的哈希核对。[迁移验收报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47005084500)
+
 在专用 Windows Home 测试账号中，用同一组角色 ZIP 构建 Inno 和 RelaxPack 产物，再从仓库根目录运行以下命令。测试用虚构连接历史触发 Viewer 导入，核对切换前后的偏好与设备库哈希。遇到既有安装、快捷方式、运行别名或 Viewer 夹具文件时，脚本会在安装前停止。测试会留下供核对的 Viewer 数据。
 
 ```powershell
