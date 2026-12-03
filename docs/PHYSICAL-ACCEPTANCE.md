@@ -75,6 +75,8 @@ Windows `d0f6787` 包完成 90 项解包断言，Host ZIP 为 126,599,251 字节
 
 Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 ELF 架构、导出符号、通知及 APK 签名检查。为排除 API 35 Play 商店平板镜像的影响，本机另用校验过的 Google APIs API 36 x86_64 revision 7 镜像冷启动独立 AVD。单核软件模式等待 240 秒后仍停在 ADB offline，未进入安装及应用自检。启动结果为 `build/adaptive-emulator-alternate-image/boot-result.txt`。需要可正常启动的模拟器执行 x86_64 自检，以及 ARM64 真机验证实际加载和切网。
 
+将官方 Windows 模拟器从 37.2.12 换为单独解压的稳定版 37.3.10 后，API 36 镜像仍无法启动。WHPX 创建分区时返回 `0xC0350005`，显式启用 TCG 软件模式后模拟器以 `0xC0000005` 退出。两次均未进入 APK 安装。见 `build/adaptive-emulator-version-comparison/accel-on-errors.log` 和 `tcg-result.txt`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
