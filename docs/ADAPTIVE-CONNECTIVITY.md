@@ -145,6 +145,8 @@ Windows Viewer 与 Host 协商 `control-fallback-v1` 后，初始 QUIC 控制流
 
 角色包可用 `scripts/verify-role-packages.ps1` 的 `-TestsApplication <RelaxDesk.Tests.dll>` 选项验证直连控制迁移。该检查直接启动从 ZIP 解压的 Host 和 Viewer EXE。
 
+加上 `-VerifyAdaptiveIce` 还会验证 Host 切网后的原生 ICE 重试、UDP 中断后的原会话回退，以及关闭后台 ICE 后仍可通过初始 ICE 出画。用 `-p:RelaxDeskIceTests=true` 构建 `-TestsApplication`，测试程序目录需放入与 Host ZIP 一致的 `RelaxDesk.Native.dll`。脚本从解包的 Host 目录为测试加载 `juice.dll`，结果写入同一份报告。
+
 Host 的 `--direct-control-ticket-contract` 使用固定证书的本机 TLS 验证附件路由。格式错误和跨通道的绑定不会占用待绑定控制槽，重复绑定及已消费票据在槽移除后均被拒绝。角色包验证也执行此检查。
 
 用 `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-legacy-host <旧版 Host.exe>` 验证混合版本。测试客户端照常提供迁移能力，确认旧 Host 忽略该能力后仍可完成审批、通过直连 TCP 出画，并在原 Relay 控制流上应答。已用角色包 `0.4.2-roles.20261203-233456.g832ecc6` 通过该检查。反向能力协商可用 `--relay-direct-control-baseline <新版 Host.exe>` 验证，客户端在该用例省略迁移能力。

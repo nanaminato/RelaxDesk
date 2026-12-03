@@ -1,5 +1,6 @@
-param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce)
 $ErrorActionPreference='Stop'
+if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
 $repository=Split-Path $PSScriptRoot -Parent
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh verification directory under repository/build'}
@@ -7,7 +8,7 @@ if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::O
 $steps=New-Object 'Collections.Generic.List[object]'
 $checks=0;$status='FAIL';$details=$null
 function Confirm([bool]$Condition,[string]$Message){if(!$Condition){throw $Message};$script:checks++}
-function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int]$Seconds=90,[int]$ExpectedExitCode=0){
+function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int]$Seconds=90,[int]$ExpectedExitCode=0,[string]$IceLibrary=''){
     $applicationPath=[IO.Path]::GetFullPath($Application)
     $info=[Diagnostics.ProcessStartInfo]::new()
     $info.FileName=if($applicationPath.EndsWith('.dll',[StringComparison]::OrdinalIgnoreCase)){'dotnet'}else{$applicationPath}
@@ -15,6 +16,7 @@ function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int
     if($info.FileName -eq 'dotnet'){$info.ArgumentList.Add($applicationPath)}
     if ($Arguments -contains "--h264-444-probe") { [void]$info.Environment.Remove("RELAXDESK_FFMPEG_444") }
     if ($Arguments -contains "--ice-runtime-check") { [void]$info.Environment.Remove("RELAXDESK_ICE_LIBRARY") }
+    if ($IceLibrary) { $info.Environment['RELAXDESK_ICE_LIBRARY'] = $IceLibrary }
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$timer=[Diagnostics.Stopwatch]::StartNew()
     try {
@@ -247,6 +249,21 @@ try {
             $reattachedFile.Contains('PASS WPF reattached upload matches the original SHA-256')) 'Packaged file recovery with direct control evidence missing'
         $rollbackControl = Invoke-App 'packaged-direct-control-rollback' $TestsApplication @('--relay-direct-control-disabled', $hostExe)
         Confirm ($rollbackControl.Contains('PASS Host rollback keeps authorized Relay control and direct TCP video')) 'Packaged direct control rollback evidence missing'
+    }
+    if ($VerifyAdaptiveIce) {
+        $iceLibrary = Join-Path $hostPackage.root 'Host/juice.dll'
+        Confirm (Test-Path -LiteralPath $iceLibrary -PathType Leaf) 'Adaptive ICE verification requires the packaged ICE library'
+        $testNative = Join-Path (Split-Path ([IO.Path]::GetFullPath($TestsApplication))) 'RelaxDesk.Native.dll'
+        Confirm ((Test-Path -LiteralPath $testNative -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $testNative -Algorithm SHA256).Hash -ceq $native[0]) 'Adaptive ICE test client needs the packaged RelaxDesk.Native.dll in its output directory'
+        $changed = Invoke-App 'packaged-ice-network-change' $TestsApplication @('--relay-background-ice-network-change', $hostExe) -IceLibrary $iceLibrary
+        Confirm ($changed.Contains('PASS interrupted background ICE releases the old attempt and offers a fresh ticket without reconnecting') -and
+            $changed.Contains('PASS background ICE upgrades TCP video after first frame with unchanged control, file, audio and clipboard') -and
+            $changed.Contains('PASS loss of the nominated UDP path switches to Relay in the same approved session')) 'Packaged ICE network-change evidence missing'
+        $rollback = Invoke-App 'packaged-ice-rollback' $TestsApplication @('--relay-background-ice-disabled', $hostExe) -IceLibrary $iceLibrary
+        Confirm ($rollback.Contains('PASS background ICE rollback retains startup ICE, pinned QUIC video, and the approved Relay session')) 'Packaged ICE rollback evidence missing'
+    } else {
+        $steps.Add([pscustomobject]@{name='packaged-adaptive-ice';status='NOT_TESTED';reason='Native adaptive ICE verification was not requested'})
     }
 
     $fallbackStatistics = Invoke-App 'packaged-viewer-fallback-statistics' $viewerExe @('--statistics-contracts', $hostExe, (Join-Path $output 'fallback-statistics-fixtures'), 'oversized') 150
