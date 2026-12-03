@@ -83,7 +83,10 @@ try {
         @{ Inputs = @{ actions = @(@{ phase = 'preInstall'; executable = '../app.exe' }) }; Path = '$.actions[0].executable' },
         @{ Inputs = @{ registry = @(@{ key = 'Software/../Example'; name = 'Value'; value = 'test' }) }; Path = '$.registry[0].key' },
         @{ Inputs = @{ registry = @(@{ key = 'Software/Example'; name = 'Value'; value = '4294967296'; dword = $true }) }; Path = '$.registry[0].value' },
-        @{ Inputs = @{ environmentVariables = @(@{ name = 'RP_FIXTURE'; value = 'first' }, @{ name = 'rp_fixture'; value = 'second' }) }; Path = '$.environmentVariables[1].name' }
+        @{ Inputs = @{ environmentVariables = @(@{ name = 'RP_FIXTURE'; value = 'first' }, @{ name = 'rp_fixture'; value = 'second' }) }; Path = '$.environmentVariables[1].name' },
+        @{ Inputs = @{ services = @(@{ name = 'Example.PlainFiles.Worker'; displayName = 'Worker'; executable = 'worker.exe' }) }; Path = '$.scope' },
+        @{ Inputs = @{ scope = 'machine'; services = @(@{ name = 'Other.Worker'; displayName = 'Worker'; executable = 'worker.exe' }) }; Path = '$.services[0].name' },
+        @{ Inputs = @{ scope = 'machine'; services = @(@{ name = 'Example.PlainFiles.Worker'; displayName = 'Worker'; executable = '../worker.exe' }) }; Path = '$.services[0].executable' }
     )) {
         $project = Get-Content -LiteralPath $example -Raw | ConvertFrom-Json -AsHashtable
         foreach ($field in $scenario.Inputs.Keys) { $project[$field] = $scenario.Inputs[$field] }
