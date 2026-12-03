@@ -27,6 +27,9 @@ public partial class MainWindow : Window
     private bool previewInProgress;
     private (string Project, string Requested, string Actual)? latestBuildOutput;
     private readonly RecentProjects? recent;
+    private readonly StudioPreferences? preferences;
+    private bool initializedLanguage;
+    private string interfaceLanguage = "en-US";
     private readonly ObservableCollection<ComponentRow> components = [];
     private readonly ObservableCollection<ShortcutRow> shortcuts = [];
     private readonly ObservableCollection<RegistryRow> registry = [];
@@ -47,12 +50,12 @@ public partial class MainWindow : Window
             RegistryEntries, EnvironmentEntries, InstallActions, ServiceEntries];
         foreach (var column in grids.SelectMany(grid => grid.Columns))
             columnLabels.Add(column, (string)column.Header);
-        var catalog = new Catalog(Environment.GetEnvironmentVariable("RELAXPACK_LANGUAGE"));
-        InterfaceLanguage.SelectedIndex = Array.IndexOf(Catalog.Languages.ToArray(), catalog.DefaultLanguage);
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (Path.IsPathFullyQualified(local))
         {
-            recent = new RecentProjects(Path.Combine(local, "RelaxPack", "Studio", "recent.json"));
+            string settings = Path.Combine(local, "RelaxPack", "Studio");
+            recent = new RecentProjects(Path.Combine(settings, "recent.json"));
+            preferences = new StudioPreferences(Path.Combine(settings, "language.txt"));
             Output.Text = Path.Combine(local, "RelaxPack", "Builds");
         }
         Sources.ItemsSource = sources;
@@ -67,6 +70,7 @@ public partial class MainWindow : Window
         ComponentTranslations.ItemsSource = componentTranslations;
         InstallerMessages.ItemsSource = installerMessages;
         Reset();
+        LoadInterfaceLanguage();
     }
 
     private void Reset()
@@ -79,12 +83,42 @@ public partial class MainWindow : Window
 
     private void ChangeInterfaceLanguage(object sender, SelectionChangedEventArgs args)
     {
-        if (sender is not ComboBox { SelectedIndex: >= 0 } selection)
+        if (sender is not ComboBox { SelectedItem: ComboBoxItem item })
             return;
+        string? selection = item.Tag as string;
+        interfaceLanguage = new Catalog(selection).DefaultLanguage;
+        int languageIndex = Array.IndexOf(Catalog.Languages.ToArray(), interfaceLanguage);
         foreach (var (key, messages) in StudioStrings.Messages)
-            Resources[key] = messages[selection.SelectedIndex];
+            Resources[key] = messages[languageIndex];
         foreach (var (column, key) in columnLabels)
             column.Header = Resources[key];
+        if (initializedLanguage)
+        {
+            try { preferences?.SaveLanguage(selection); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Log.Text += Environment.NewLine + Text("StudioLanguagePreferenceFailure", error.Message);
+            }
+        }
+    }
+
+    private void LoadInterfaceLanguage()
+    {
+        string? language = Environment.GetEnvironmentVariable("RELAXPACK_LANGUAGE");
+        string? preferenceError = null;
+        if (string.IsNullOrWhiteSpace(language))
+        {
+            try { language = preferences?.ReadLanguage(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                preferenceError = error.Message;
+            }
+        }
+        InterfaceLanguage.SelectedIndex = string.IsNullOrWhiteSpace(language) ? 0
+            : Array.IndexOf(Catalog.Languages.ToArray(), new Catalog(language).DefaultLanguage) + 1;
+        initializedLanguage = true;
+        if (preferenceError is not null)
+            Log.Text += Environment.NewLine + Text("StudioLanguagePreferenceFailure", preferenceError);
     }
 
     private string Text(string key, params object[] values)
@@ -725,7 +759,7 @@ public partial class MainWindow : Window
             var project = ReadCurrent() with { PortableZip = false };
             string path = projectPath;
             string engine = Engine.Text;
-            string language = Catalog.Languages[InterfaceLanguage.SelectedIndex];
+            string language = interfaceLanguage;
             Log.Text = Text("StudioBuilding");
             artifacts = await Task.Run(() => PackageCompiler.Compile(project, path, engine, output));
             string setup = artifacts.Single(file => file.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase));

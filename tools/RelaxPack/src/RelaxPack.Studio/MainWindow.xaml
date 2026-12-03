@@ -59,10 +59,11 @@
                 <ComboBox x:Name="InterfaceLanguage" MinWidth="112" VerticalAlignment="Center"
                           AutomationProperties.Name="{DynamicResource StudioLanguage}"
                           ToolTip="{DynamicResource StudioLanguage}" SelectionChanged="ChangeInterfaceLanguage">
-                    <ComboBoxItem Content="English"/>
-                    <ComboBoxItem Content="简体中文"/>
-                    <ComboBoxItem Content="繁體中文"/>
-                    <ComboBoxItem Content="日本語"/>
+                    <ComboBoxItem Content="{DynamicResource StudioSystemLanguage}"/>
+                    <ComboBoxItem Content="English" Tag="en-US"/>
+                    <ComboBoxItem Content="简体中文" Tag="zh-CN"/>
+                    <ComboBoxItem Content="繁體中文" Tag="zh-TW"/>
+                    <ComboBoxItem Content="日本語" Tag="ja-JP"/>
                 </ComboBox>
             </WrapPanel>
         </StackPanel>

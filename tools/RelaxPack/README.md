@@ -15,6 +15,8 @@ To assemble the x64 bundle from source, run `./publish-engine.ps1` and then `./p
 
 In Studio, **Import .NET project** uses existing published files. **Publish and import** lets you select a Windows runtime identifier and target framework, with optional self-contained, single-file, or ReadyToRun publishing. Studio runs the SDK and uses a fresh child directory of your chosen output folder as the package source.
 
+Use the language selector to choose a Studio language or **System language**. Studio remembers the selection across restarts. The `RELAXPACK_LANGUAGE` environment variable overrides the startup selection for that process.
+
 The first CI bundle was downloaded and extracted to a Windows Home directory with spaces. Its CLI built the included example, and the generated setup passed silent install and uninstall. CI artifacts are retained for 14 days. [Windows tools workflow](https://github.com/nanaminato/RelaxDesk/actions/workflows/relaxpack-windows.yml)
 
 ## Build and run

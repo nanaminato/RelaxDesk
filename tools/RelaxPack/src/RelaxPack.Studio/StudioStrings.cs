@@ -21,6 +21,8 @@ internal static class StudioStrings
         ["StudioPublishParent"] = ["Choose a folder for the new publish output", "选择新发布目录的上级目录", "選擇新發佈目錄的上層資料夾", "新しい発行先の親フォルダーを選択"],
         ["StudioPublishing"] = ["Publishing the selected .NET project…", "正在发布所选 .NET 项目…", "正在發佈所選 .NET 專案…", "選択した .NET プロジェクトを発行しています…"],
         ["StudioLanguage"] = ["Studio language", "Studio 语言", "Studio 語言", "Studio の言語"],
+        ["StudioSystemLanguage"] = ["System language", "系统语言", "系統語言", "システム言語"],
+        ["StudioLanguagePreferenceFailure"] = ["Could not use the Studio language preference. {0}", "无法使用 Studio 语言首选项。{0}", "無法使用 Studio 語言偏好設定。{0}", "Studio の言語設定を使用できませんでした。{0}"],
         ["StudioProduct"] = ["Product", "产品", "產品", "製品"],
         ["StudioFiles"] = ["Files", "文件", "檔案", "ファイル"],
         ["StudioBuild"] = ["Build", "构建", "建置", "ビルド"],
