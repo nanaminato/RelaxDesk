@@ -601,6 +601,12 @@ public sealed class SessionClient : IDisposable
                     deadline: token, provisionalTransport: relay), ct)
                 : new ControlPathRace.Selection(await OpenDirect(ct), null);
             var chosen = selection.Direct;
+            // The network may have changed while the race was closing its losing connection.
+            if (chosen is not null && !configured.Contains(chosen.Source) && cache?.IsCurrent(observedGeneration) == false)
+            {
+                chosen.Dispose();
+                chosen = await PinnedControlCandidates.Probe(configured, expected, ct);
+            }
             if (chosen is not null)
             {
                 Retain(chosen.Stream);
