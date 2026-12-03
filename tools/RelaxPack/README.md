@@ -4,7 +4,7 @@ RelaxPack builds an experimental, standalone Windows Setup.exe and an optional p
 
 ## Windows tools bundle
 
-Extract the `relaxpack-tools-win-x64` CI artifact and keep its folders together. Open `studio/RelaxPack.Studio.exe` to edit `example/project.json`. Studio detects the engine in the adjacent `engine` folder. The self-contained CLI and Studio can build ordinary file packages without a .NET installation. Use a .NET SDK when inspecting or publishing .NET projects.
+Extract the `relaxpack-tools-win-x64` CI artifact and keep its folders together. Open `studio/RelaxPack.Studio.exe`, open `example/project.json`, and select **Build setup** on the Build tab. Studio detects the adjacent engine and defaults to `%LOCALAPPDATA%/RelaxPack/Builds`. Use **Browse** to choose a different output folder or enter a relative path from the project directory. The self-contained CLI and Studio can build ordinary file packages without a .NET installation. Use a .NET SDK when inspecting or publishing .NET projects.
 
 ```powershell
 .\cli\RelaxPack.Cli.exe compile example/project.json engine/RelaxPack.Bootstrapper.exe example-output

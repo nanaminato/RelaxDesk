@@ -51,7 +51,10 @@ public partial class MainWindow : Window
         InterfaceLanguage.SelectedIndex = Array.IndexOf(Catalog.Languages.ToArray(), catalog.DefaultLanguage);
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (Path.IsPathFullyQualified(local))
+        {
             recent = new RecentProjects(Path.Combine(local, "RelaxPack", "Studio", "recent.json"));
+            Output.Text = Path.Combine(local, "RelaxPack", "Builds");
+        }
         Sources.ItemsSource = sources;
         Licenses.ItemsSource = licenses;
         Branding.ItemsSource = branding;
@@ -575,6 +578,16 @@ public partial class MainWindow : Window
             Engine.Text = file.FileName;
     }
 
+    private void BrowseOutput(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        string? folder = PickFolder(Text("StudioOutputDir"));
+        if (folder is not null)
+            Output.Text = folder;
+    });
+
+    private string ResolveOutputDirectory() =>
+        Path.GetFullPath(Output.Text.Trim(), Path.GetDirectoryName(projectPath)!);
+
     private void PreviewPlan(object sender, RoutedEventArgs args) => Attempt(() =>
     {
         var plan = DeploymentPlan.Create(ReadCurrent(), projectPath);
@@ -593,7 +606,7 @@ public partial class MainWindow : Window
                 throw new InvalidDataException(Text("StudioNeedEngine"));
             string path = projectPath;
             string engine = Engine.Text;
-            string requestedOutput = Path.GetFullPath(Output.Text);
+            string requestedOutput = ResolveOutputDirectory();
             string output = Directory.Exists(requestedOutput)
                 ? Path.Combine(requestedOutput, $"build-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}")
                 : requestedOutput;
@@ -675,7 +688,7 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(Output.Text))
             throw new IOException(Text("StudioNeedOutput"));
-        string output = Path.GetFullPath(Output.Text);
+        string output = ResolveOutputDirectory();
         if (latestBuildOutput is { } latest && latest.Project.Equals(projectPath, StringComparison.OrdinalIgnoreCase)
             && latest.Requested.Equals(output, StringComparison.OrdinalIgnoreCase) && Directory.Exists(latest.Actual))
             output = latest.Actual;
