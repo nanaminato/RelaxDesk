@@ -148,12 +148,30 @@ static class HostListenChecks
         if (cache.Read(profile, pin).Endpoint is not null) throw new InvalidOperationException("Expired path remained cached");
         cache.Remember(profile, pin, endpoint, generation);
         cache.ObserveNetwork(101);
+        long oldGeneration = generation;
         cache.Remember(profile, pin, endpoint, generation);
         if (cache.Read(profile, pin).Endpoint is not null || cache.IsCurrent(generation))
             throw new InvalidOperationException("A stale probe repopulated the cache after a network change");
         generation = cache.Read(profile, pin).Generation;
         cache.Remember(profile, pin, new(IPAddress.Loopback, endpoint.Port), generation);
         if (cache.Read(profile, pin).Endpoint is not null) throw new InvalidOperationException("A non-advertisable path was cached");
+        cache.Remember(profile, pin, endpoint, generation);
+        var oldHint = new ConnectionEndpoint(oldAddress.ToString(), endpoint.Port);
+        cache.ForgetRejected(profile, pin, oldHint, oldGeneration);
+        if (cache.Find(profile, pin) != oldHint || !cache.IsCurrent(generation))
+            throw new InvalidOperationException("An old network's rejected probe removed a newly verified hint");
+        var replacement = new IPEndPoint(newAddress, endpoint.Port);
+        var replacementHint = new ConnectionEndpoint(newAddress.ToString(), endpoint.Port);
+        cache.Remember(profile, pin, replacement, generation);
+        cache.ForgetRejected(profile, pin, oldHint, generation);
+        cache.ForgetRejected(profile, new string('B', 64), replacementHint, generation);
+        if (cache.Find(profile, pin) != replacementHint || !cache.IsCurrent(generation))
+            throw new InvalidOperationException("An unrelated rejection removed the current verified hint");
+        cache.ForgetRejected(profile, pin, replacementHint, generation);
+        cache.Remember(profile, pin, replacement, generation);
+        if (cache.Find(profile, pin) is not null || cache.IsCurrent(generation))
+            throw new InvalidOperationException("The currently rejected hint was retained or repopulated by an in-flight probe");
+        generation = cache.Read(profile, pin).Generation;
         cache.Remember(profile, pin, endpoint, generation);
         cache.Forget(profile);
         cache.Remember(profile, pin, endpoint, generation);

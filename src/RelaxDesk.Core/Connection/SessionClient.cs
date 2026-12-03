@@ -591,7 +591,7 @@ public sealed class SessionClient : IDisposable
                 }
                 catch (AuthenticationException)
                 {
-                    if (cached is not null) cache!.Forget(DeviceProfileId);
+                    if (cached is not null) cache!.ForgetRejected(DeviceProfileId, expected, cached, observedGeneration);
                     throw;
                 }
                 return path;
