@@ -47,6 +47,18 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 
 校验 Windows 角色 ZIP 时，可向 `scripts/verify-role-packages.ps1` 同时传入 `-TestsApplication` 和 `-VerifyFirstFrameDiagnostics`，在解包后的版本上运行上述用例。
 
+## 阶段验收状态
+
+| 阶段 | 已运行的证据 | 仍需验证 |
+| --- | --- | --- |
+| P0-A 双栈与候选 | `build/adaptive-acceptance-audit/host-listen.txt` 与 Windows ZIP 的 IPv6 文件、控制回退检查 | 双机 IPv4-only、IPv6-only、双栈和实际网卡变化 |
+| P0-B 设备记录与受控发现 | `device-profile-migration.txt`、合成 Host 的目录候选查询和离线指定直连、Android 迁移与固定证书回环 | 真机目录停用、地址变更后的离线直连 |
+| P0-C 自动选路与 ICE | `loopback-relay.txt`、`quic-streams.txt`、原生 ICE 回归和 30 轮测量 | 普通 NAT、双 NAT、CGNAT、严格 NAT、禁 UDP、Tailscale 直连及 DERP |
+| P1-D 活跃路径升级与回退 | ZIP 校验的控制迁移与回滚、WPF 路由恢复、文件续传 SHA-256 和 30 组 WPF 首帧对照 | Windows Home 和 Server 双机、跨国高延迟和丢包、Android Wi-Fi 与移动网络切换；路由器自动映射属可选项，目前为只读发现 |
+| P2 额外穿透评估 | 已记录本机失败分类和回退原因 | 先按真实网络矩阵采集失败数据，再评估附加穿透技术 |
+
+Windows `d0f6787` 包完成 90 项解包断言，Host ZIP 为 126,599,251 字节，Viewer ZIP 为 43,726,284 字节。报告 `build/adaptive-mf-fallback-role-verification/result.json` 将 Home 双机、UAC/SCM 操作和物理捕获输入标记为未测。Android 的 ARM64 发布构建和预签名 APK 检查已在本机执行，带原生 ICE 的安装、自检及切网仍待设备或 Linux runner 验证。模拟器 API 35 尝试受离线及 WHPX 分区错误阻塞，详见 `build/adaptive-api35-emulator/result.json`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
