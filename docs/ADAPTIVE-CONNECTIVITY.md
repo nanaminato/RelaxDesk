@@ -183,6 +183,8 @@ Android 前台列表也会探测已固定证书指纹的直连地址。在具备
 
 Windows 和 Android 的直连可达状态可附带实测 RTT，计时从固定证书的 TLS 建立后发出状态请求到收到有效响应。目录在线状态和旧版 Host 的兼容响应不显示该数值。Windows 在地址变化或新一轮未测得有效响应时清除旧 RTT。
 
+`--loopback-relay` 验证指定地址不可用时不会尝试备用入口。`--relay-host <Host.exe>` 验证目录离线时指定地址仍可通过固定证书完成审批、出画和控制心跳，文件、剪贴板与音频使用同一选定地址。随后验证仅 Relay 重连会忽略已缓存的直连路径。
+
 可用 Windows Viewer 的 `--statistics-contracts <Host.dll> <output>` 验证统计窗口显示活动附件。测试使用合成桌面和 CPU 渲染，Viewer 构建目录需要同架构的 `RelaxDesk.Native.dll`。
 
 ## 9. 实施顺序与验收

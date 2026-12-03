@@ -486,12 +486,14 @@ internal static class DeviceRelayChecks
         using var hostKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var approved = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var unknown = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var start = new ProcessStartInfo("dotnet")
+        string hostApplication = Path.GetFullPath(hostPath);
+        bool managedHost = hostApplication.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+        var start = new ProcessStartInfo(managedHost ? "dotnet" : hostApplication)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
-        start.ArgumentList.Add(Path.GetFullPath(hostPath));
+        if (managedHost) start.ArgumentList.Add(hostApplication);
         start.ArgumentList.Add("--candidate-relay-fixture");
         start.ArgumentList.Add(DeviceIdentity.Fingerprint(approved));
         using var host = Process.Start(start) ?? throw new IOException("Could not start candidate query fixture");
@@ -1760,6 +1762,30 @@ internal static class DeviceRelayChecks
                 await Event("session-ended");
                 await Event("listening");
                 Console.WriteLine("PASS approved direct video path enables a later direct session with no directory or Relay");
+
+                var specifiedEndpoint = new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port);
+                using var specified = new SessionClient
+                {
+                    PathPreference = ConnectionPathPreference.SpecifiedDirect,
+                    RequiredDirectEndpoint = specifiedEndpoint,
+                    Transport = new OfflineDirectoryTransport(),
+                    OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true))
+                };
+                var specifiedConnect = specified.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
+                    (_, _) => throw new IOException("Specified path requested fresh trust"), ct);
+                var specifiedApproval = await Event("approval-request");
+                await Send("APPROVE " + specifiedApproval.GetProperty("sessionId").GetString());
+                await specifiedConnect;
+                if (specified.DirectControlEndpoint != specifiedEndpoint || specified.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp) ||
+                    specified.FilePath != SessionPath.DirectTcp || specified.ClipboardPath != SessionPath.DirectTcp || specified.AudioPath != SessionPath.DirectTcp ||
+                    (await specified.Video.Read(ct)).Data.Length == 0)
+                    throw new IOException("The specified pinned endpoint did not carry video, control and all permitted attachments");
+                await Wire.Write(specified.Control, new("ping-v2", Sequence: 1), ct);
+                while (await Wire.Read(specified.Control, ct) is not { Kind: "pong-v2", Sequence: 1 }) { }
+                specified.Dispose();
+                await Event("session-ended");
+                await Event("listening");
+                Console.WriteLine("PASS specified endpoint carries approved pinned video, control and attachments with the directory offline");
             }
             await StartBridge();
             var unavailableAlias = route with { DeviceId = route.DeviceId == "100000000" ? "100000001" : "100000000" };
@@ -1802,6 +1828,8 @@ internal static class DeviceRelayChecks
                 if (recovered.FilePath != SessionPath.Relay || recovered.ClipboardPath != SessionPath.Relay ||
                     recovered.AudioPath != SessionPath.Relay)
                     throw new IOException("Replacement session statistics did not report the restored Relay routes");
+                if (pathCache is not null && recovered.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
+                    throw new IOException("Relay-only recovery selected a cached direct video or control path");
                 Console.WriteLine("PASS unavailable primary directory uses the same-pinned alias for control and attachments");
                 await Wire.Write(recovered.Control, new Packet("ping-v2", 1), ct);
                 while (await Wire.Read(recovered.Control, ct) is not { Kind: "pong-v2", Sequence: 1 }) { }
