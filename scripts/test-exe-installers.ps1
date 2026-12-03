@@ -21,6 +21,8 @@ if ($RelaxPackCandidates) {
     }
 }
 $runAliasLookup='NOT_TESTED';$checks=0;$steps=[Collections.Generic.List[object]]::new();$state='FAIL';$roles=@();$launched=$null;$restorePath=$null;$restoreBytes=$null
+$viewerPreferences = $null
+$viewerDevices = $null
 function Check([bool]$Value,[string]$Message){if(!$Value){throw $Message};$script:checks++}
 function Run([string]$Name,[string]$Exe,[string[]]$Arguments,[bool]$Success=$true){
     $info=[Diagnostics.ProcessStartInfo]::new($Exe);$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.WindowStyle='Hidden'
@@ -133,6 +135,20 @@ try {
         $roles+= [pscustomobject]@{name=$role;installer=$item.file;root=(Join-Path $output ($role+' 中文 & (Apps)'));key=$key;registration=$registration;desktop=$desktop;menu=$menu;release=$item.release;entry=$entry}
     }
     $hostRole=$roles | Where-Object name -EQ Host;$viewerRole=$roles | Where-Object name -EQ Viewer
+    if ($candidateFiles.Count -and $env:GITHUB_ACTIONS -eq 'true') {
+        $preferencesDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RelaxDesk/preferences'
+        $preferencesPath = Join-Path $preferencesDirectory 'viewer.json'
+        $historyPath = Join-Path $preferencesDirectory 'connections.json'
+        $devicesPath = Join-Path $preferencesDirectory 'devices.json'
+        if (Test-Path -LiteralPath $devicesPath) { throw 'Viewer device library already exists on the test runner' }
+        $null = [IO.Directory]::CreateDirectory($preferencesDirectory)
+        $fixture = [Text.Encoding]::UTF8.GetBytes('{"Format":1,"FullScreen":false,"FramesPerSecond":60}')
+        $stream = [IO.File]::Open($preferencesPath, [IO.FileMode]::CreateNew)
+        try { $stream.Write($fixture); $viewerPreferences = $preferencesPath } finally { $stream.Dispose() }
+        $history = [Text.Encoding]::UTF8.GetBytes('{"Format":1,"Entries":[{"Address":"127.0.0.1","Port":9}]}')
+        $stream = [IO.File]::Open($historyPath, [IO.FileMode]::CreateNew)
+        try { $stream.Write($history); $viewerDevices = $devicesPath } finally { $stream.Dispose() }
+    }
     $foreign=Join-Path $output 'foreign-directory';[void][IO.Directory]::CreateDirectory($foreign)
     [IO.File]::WriteAllText((Join-Path $foreign 'keep.txt'),'not installer-owned')
     Install $viewerRole 'reject-foreign-directory' $foreign $false
@@ -185,6 +201,14 @@ try {
         $launched=[Diagnostics.Process]::Start($appInfo)
         Until {$launched.Refresh();$launched.HasExited -or $launched.MainWindowHandle -ne 0}
         Check (!$launched.HasExited -and $launched.MainWindowHandle -ne 0) 'Installed role did not open its normal WPF window'
+        if ($viewerDevices -and $role.name -eq 'Viewer') {
+            Until { Test-Path -LiteralPath $viewerDevices -PathType Leaf }
+            $imported = (Get-Content -LiteralPath $viewerDevices -Raw | ConvertFrom-Json).Entries
+            Check ($imported.Count -eq 1 -and $imported[0].Imported -and $imported[0].Endpoint.Address -ceq '127.0.0.1' -and
+                $imported[0].Preferences.FullScreen -eq $false -and $imported[0].Preferences.FramesPerSecond -eq 60) 'Inno Viewer did not import the legacy history and preferences'
+            $originalViewerPreferences = (Get-FileHash -LiteralPath $viewerPreferences).Hash
+            $originalViewerDevices = (Get-FileHash -LiteralPath $viewerDevices).Hash
+        }
         if($role.name -eq 'Host'){
             $children=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId = '+$launched.Id) | Where-Object Name -EQ 'RelaxDesk.Host.exe')
             Check ($children.Count -eq 0) 'Installing/opening Host implicitly started desktop sharing'
@@ -281,9 +305,23 @@ try {
             Check ($receipt.product.id -ceq "RelaxDesk.$($role.name)" -and
                 (Test-Path -LiteralPath (Join-Path $role.root $role.entry) -PathType Leaf) -and
                 !(Test-Path -LiteralPath $role.registration)) 'RelaxPack did not install to the former Inno fixture root'
+            if ($viewerDevices -and $role.name -eq 'Viewer') {
+                $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $role.root $role.entry))
+                $info.UseShellExecute = $false
+                $launched = [Diagnostics.Process]::Start($info)
+                Until { $launched.Refresh(); $launched.HasExited -or $launched.MainWindowHandle -ne 0 }
+                Check (!$launched.HasExited) 'RelaxPack Viewer did not open its WPF window'
+                $null = $launched.CloseMainWindow()
+                if (!$launched.WaitForExit(15000)) { throw 'RelaxPack Viewer did not exit cleanly' }
+                $launched.Dispose(); $launched = $null
+            }
             Run ($role.name+'-remove-relaxpack-after-inno') $candidate @('--silent','--directory',$role.root,'--uninstall')
             Check (!(Test-Path -LiteralPath $role.root) -and
                 (Get-FileHash -LiteralPath $retainedData).Hash -ceq $retainedHash) 'RelaxPack uninstall left files or changed retained test data'
+            if ($viewerDevices -and $role.name -eq 'Viewer') {
+                Check ((Get-FileHash -LiteralPath $viewerPreferences).Hash -ceq $originalViewerPreferences -and
+                    (Get-FileHash -LiteralPath $viewerDevices).Hash -ceq $originalViewerDevices) 'Installer switch changed Viewer preferences or the imported device library'
+            }
         }
     }
     $state=if($SkipMachineServicePreview){'PASS_ACTUAL_PER_USER_INSTALLER_LIFECYCLE_MACHINE_PREVIEW_SKIPPED'}else{'PASS_ACTUAL_PER_USER_INSTALLER_LIFECYCLE'}
