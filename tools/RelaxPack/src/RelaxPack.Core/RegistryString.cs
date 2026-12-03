@@ -10,23 +10,41 @@ public sealed record RegistryString(string Key, string Name, string Value,
 
     public static void Validate(RegistryString[]? entries, bool allowEnvironment = false)
     {
-        if (entries is not null && entries.Length > (allowEnvironment ? 256 : 128))
-            throw new InvalidDataException("Too many registry values.");
+        if (entries is null)
+            return;
+        int limit = allowEnvironment ? 256 : 128;
+        if (entries.Length > limit)
+            throw ProjectValidation.Error("$.registry", $"Configure at most {limit} registry values.");
         var keys = new HashSet<(string Key, string Name)>();
-        foreach (var entry in entries ?? [])
+        for (int index = 0; index < entries.Length; index++)
         {
-            if (entry is null || entry.Key is not { Length: > 9 and <= 240 }
-                || !(entry.Key.StartsWith("Software/", StringComparison.OrdinalIgnoreCase)
-                     || (allowEnvironment && entry.Key.Equals("Environment", StringComparison.OrdinalIgnoreCase)
-                         && UserEnvironmentVariable.IsValidName(entry.Name)))
-                || entry.Name is not { Length: <= 128 } || entry.Name.Any(char.IsControl)
-                || entry.Value is not { Length: <= 16384 } || entry.Value.Contains('\0')
-                || !keys.Add((entry.Key.ToUpperInvariant(), entry.Name.ToUpperInvariant())))
-                throw new InvalidDataException("Expected unique permitted per-user registry values.");
-            if (entry.Dword && (entry.Key.Equals("Environment", StringComparison.OrdinalIgnoreCase)
-                || !uint.TryParse(entry.Value, NumberStyles.None, CultureInfo.InvariantCulture, out _)))
-                throw new InvalidDataException("A DWORD registry value must be an unsigned decimal integer from 0 to 4294967295 under Software/.");
-            Paths.ValidateRelative(entry.Key);
+            var entry = entries[index];
+            string field = $"$.registry[{index}]";
+            if (entry is null)
+                throw ProjectValidation.Error(field, "Supply a registry value object or remove this entry.");
+            bool environment = allowEnvironment && string.Equals(entry.Key, "Environment", StringComparison.OrdinalIgnoreCase);
+            if (entry.Key is not { Length: > 9 and <= 240 }
+                || (!environment && !entry.Key.StartsWith("Software/", StringComparison.OrdinalIgnoreCase)))
+                throw ProjectValidation.Error(field + ".key", "Use a permitted per-user key under Software/.");
+            if (entry.Name is not { Length: <= 128 } || entry.Name.Any(char.IsControl)
+                || (environment && !UserEnvironmentVariable.IsValidName(entry.Name)))
+                throw ProjectValidation.Error(field + ".name", "Use a valid value name of at most 128 characters without control characters.");
+            if (entry.Value is not { Length: <= 16384 } || entry.Value.Contains('\0'))
+                throw ProjectValidation.Error(field + ".value", "Use a string of at most 16384 characters without NUL.");
+            if (!keys.Add((entry.Key.ToUpperInvariant(), entry.Name.ToUpperInvariant())))
+                throw ProjectValidation.Error(field + ".name", "Remove the duplicate key and value name or choose a unique name.");
+            if (entry.Dword && environment)
+                throw ProjectValidation.Error(field + ".dword", "Use a string for environment variables.");
+            if (entry.Dword && !uint.TryParse(entry.Value, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                throw ProjectValidation.Error(field + ".value", "Use an unsigned decimal integer from 0 to 4294967295 for DWORD values.");
+            try
+            {
+                Paths.ValidateRelative(entry.Key);
+            }
+            catch (InvalidDataException error)
+            {
+                throw ProjectValidation.Error(field + ".key", error.Message);
+            }
         }
     }
 }
@@ -39,12 +57,21 @@ public sealed record UserEnvironmentVariable(string Name, string Value)
 
     public static void Validate(UserEnvironmentVariable[]? entries)
     {
-        if (entries is { Length: > 128 })
-            throw new InvalidDataException("At most 128 environment variables are supported.");
+        if (entries is null)
+            return;
+        if (entries.Length > 128)
+            throw ProjectValidation.Error("$.environmentVariables", "Configure at most 128 environment variables.");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in entries ?? [])
-            if (entry is null || !IsValidName(entry.Name) || !names.Add(entry.Name)
-                || entry.Value is not { Length: <= 16384 } || entry.Value.Contains('\0'))
-                throw new InvalidDataException("$.environmentVariables requires unique variable names and string values.");
+        for (int index = 0; index < entries.Length; index++)
+        {
+            var entry = entries[index];
+            string field = $"$.environmentVariables[{index}]";
+            if (entry is null)
+                throw ProjectValidation.Error(field, "Supply an environment variable object or remove this entry.");
+            if (!IsValidName(entry.Name) || !names.Add(entry.Name))
+                throw ProjectValidation.Error(field + ".name", "Use a unique name starting with an ASCII letter or underscore, followed by letters, digits, or underscores.");
+            if (entry.Value is not { Length: <= 16384 } || entry.Value.Contains('\0'))
+                throw ProjectValidation.Error(field + ".value", "Use a string of at most 16384 characters without NUL.");
+        }
     }
 }
