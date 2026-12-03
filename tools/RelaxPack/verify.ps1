@@ -99,6 +99,18 @@ try {
     if ($LASTEXITCODE) { throw 'CLI init failed for the plain-files directory.' }
     & dotnet $cli validate $generatedProject
     if ($LASTEXITCODE) { throw 'The generated plain-files project did not validate.' }
+    $generated = Get-Content -LiteralPath $generatedProject -Raw | ConvertFrom-Json
+    $generated.sources[0].directory = 'missing-source'
+    $generated | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $invalidProject -Encoding utf8
+    foreach ($verb in 'validate', 'plan') {
+        $unexpectedOutput = & dotnet $cli $verb $invalidProject 2> $diagnosticFile
+        $validationExit = $LASTEXITCODE
+        $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+        if ($validationExit -ne 3 -or $unexpectedOutput -or $diagnostic.code -cne 'INVALID_PROJECT' -or
+            $diagnostic.diagnostic.path -cne '$.sources[0].directory') {
+            throw "CLI $verb did not identify the missing source field."
+        }
+    }
 
     $plainSetup = $compiled.artifacts[0]
     $plainTarget = Join-Path $output 'plain-files-installed'

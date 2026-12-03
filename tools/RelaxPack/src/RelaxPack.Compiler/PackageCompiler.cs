@@ -66,6 +66,16 @@ public static class PackageCompiler
             var source = project.Sources[sourceIndex];
             string sourcePath = $"$.sources[{sourceIndex}]";
             string root = Path.GetFullPath(source.Directory, projectDirectory);
+            FileAttributes sourceAttributes;
+            try { sourceAttributes = File.GetAttributes(root); }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                throw ProjectValidation.Error(sourcePath + ".directory",
+                    $"Source directory does not exist: {root}. Update the path or publish the application before packaging.");
+            }
+            if (!sourceAttributes.HasFlag(FileAttributes.Directory))
+                throw ProjectValidation.Error(sourcePath + ".directory",
+                    $"Source path is a file: {root}. Specify the directory containing the files to package.");
             var include = (source.Include ?? []).Select(CompileGlob).ToArray();
             var exclude = (source.Exclude ?? []).Select(CompileGlob).ToArray();
             var pending = new Stack<string>();
