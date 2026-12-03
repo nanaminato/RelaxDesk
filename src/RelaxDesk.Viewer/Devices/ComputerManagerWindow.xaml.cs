@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -49,6 +50,16 @@ public sealed partial class ComputerManagerWindow : Window
         languages.SelectedValue = localization.CurrentLanguageCode;
         localization.LanguageChanged += RefreshLanguage;
         Closed += (_, _) => localization.LanguageChanged -= RefreshLanguage;
+        if (periodicStatusRefresh)
+        {
+            NetworkChange.NetworkAddressChanged += PresenceNetworkChanged;
+            NetworkChange.NetworkAvailabilityChanged += PresenceAvailabilityChanged;
+            Closed += (_, _) =>
+            {
+                NetworkChange.NetworkAddressChanged -= PresenceNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged -= PresenceAvailabilityChanged;
+            };
+        }
         if (!App.VerificationMode) DiagnosticLogToggle.Bind(diagnostics, DiagnosticLogSetting.Viewer);
         sessions.Changed += UpdateStatuses;
         sessions.Connected += async (device, fingerprint) => await Perform(async () =>
@@ -68,6 +79,16 @@ public sealed partial class ComputerManagerWindow : Window
         Loaded += Initialize;
         Closing += FinishClosing;
     }
+
+    void PresenceNetworkChanged(object? sender, EventArgs args) => QueuePresenceInvalidation();
+    void PresenceAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args) => QueuePresenceInvalidation();
+
+    void QueuePresenceInvalidation() => _ = Dispatcher.InvokeAsync(() =>
+    {
+        if (shutdown) return;
+        presence.Invalidate();
+        UpdateStatuses();
+    });
 
     async void Initialize(object sender, RoutedEventArgs args)
     {

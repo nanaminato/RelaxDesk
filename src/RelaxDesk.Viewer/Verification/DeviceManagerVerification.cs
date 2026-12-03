@@ -152,6 +152,12 @@ public sealed partial class ComputerManagerWindow
                     "the card displays a measured round trip for a pinned alternate address");
                 Check(fallbackPresence.RoundTrip(fallback with { AdditionalEndpoints = [] }) is null,
                     "changing the fallback address invalidates its previous round trip");
+                await fallbackPresence.Refresh([fallback], fallbackPresence.Invalidate, timeout.Token);
+                Check(fallbackPresence.RoundTrip(fallback) is null && fallbackPresence.State(fallback) == ComputerReachability.Unknown,
+                    "a network change clears measured presence and invalidates its scan");
+                await fallbackPresence.Refresh([fallback], () => { }, timeout.Token);
+                Check(fallbackPresence.State(fallback) == ComputerReachability.Online && fallbackPresence.RoundTrip(fallback) is not null,
+                    "the next network generation can publish a fresh status and RTT");
                 Check(fallbackPresence.State(fallback with { AdditionalEndpoints = [new("127.0.0.1", 1)] }) == ComputerReachability.Unknown,
                     "editing alternate addresses invalidates the previous status");
                 Check(await ComputerPresence.Probe(fallback with { VerifiedHostFingerprint = null }, timeout.Token) == ComputerReachability.Offline,

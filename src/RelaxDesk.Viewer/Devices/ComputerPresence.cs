@@ -13,6 +13,13 @@ internal sealed class ComputerPresence
 {
     readonly Dictionary<Guid, (SavedComputer Device, ComputerReachability State, int Failures, TimeSpan? RoundTrip)> states = [];
     readonly SemaphoreSlim scan = new(1, 1);
+    long generation;
+
+    public void Invalidate()
+    {
+        generation++;
+        states.Clear();
+    }
 
     public ComputerReachability State(SavedComputer device) =>
         states.TryGetValue(device.Id, out var current) && SameAddress(device, current.Device)
@@ -35,6 +42,7 @@ internal sealed class ComputerPresence
         if (!await scan.WaitAsync(0, cancellation)) return;
         try
         {
+            long observedGeneration = generation;
             var ids = devices.Select(device => device.Id).ToHashSet();
             foreach (var stale in states.Keys.Where(id => !ids.Contains(id)).ToArray()) states.Remove(stale);
             foreach (var device in devices)
@@ -49,10 +57,11 @@ internal sealed class ComputerPresence
                 await concurrency.WaitAsync(cancellation);
                 try
                 {
+                    if (generation != observedGeneration) return;
                     TimeSpan? roundTrip = null;
                     var result = await Task.Run(() => Probe(device, cancellation, networkSlots,
                         measured => roundTrip = measured), cancellation);
-                    if (cancellation.IsCancellationRequested) return;
+                    if (cancellation.IsCancellationRequested || generation != observedGeneration) return;
                     var previous = states.GetValueOrDefault(device.Id);
                     int failures = result == ComputerReachability.Offline ? Math.Min(previous.Failures + 1, 2) : 0;
                     if (failures == 1)
