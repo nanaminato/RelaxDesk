@@ -11,7 +11,8 @@ param(
     [switch] $OptionalDesktopShortcut,
     [switch] $OfferLaunchAfterInstall,
     [switch] $RegisterViewerRunAlias,
-    [ValidateSet('relaxpack-rdesk.exe', 'rdesk.exe')][string] $ViewerRunAlias = 'relaxpack-rdesk.exe'
+    [ValidateSet('relaxpack-rdesk.exe', 'rdesk.exe')][string] $ViewerRunAlias = 'relaxpack-rdesk.exe',
+    [switch] $StandardLayout
 )
 
 $ErrorActionPreference = 'Stop'
@@ -108,6 +109,7 @@ $results = foreach ($inputRole in $verified) {
         sources = @(@{ directory = $inputRole.Name })
     }
     $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+    if ($StandardLayout) { $project.installDirectory = "{localAppData}/Programs/RelaxDesk/$role" }
     if ($OfferLaunchAfterInstall) { $project.launchAfterInstall = $entry }
     if ($RegisterInstalledApp) {
         $project.registerInstalledApp = $true
@@ -124,7 +126,8 @@ $results = foreach ($inputRole in $verified) {
             )
         }
         $project.shortcuts = @(foreach ($location in 'startMenu', 'desktop') {
-            $shortcut = @{ name = "RelaxDesk $role (RelaxPack candidate)"; location = $location; target = $entry }
+            $shortcutName = if ($StandardLayout) { "RelaxDesk $role" } else { "RelaxDesk $role (RelaxPack candidate)" }
+            $shortcut = @{ name = $shortcutName; location = $location; target = $entry }
             if ($location -eq 'startMenu') { $shortcut.group = 'RelaxDesk' }
             if ($location -eq 'desktop' -and $OptionalDesktopShortcut) { $shortcut.component = 'desktop-shortcut' }
             $shortcut
@@ -182,6 +185,8 @@ $results = foreach ($inputRole in $verified) {
         engineArchitecture = $inspection.engineArchitecture
         installedAppIcon = $manifest.installedAppIcon
         launchAfterInstall = $manifest.launchAfterInstall
+        installDirectory = $manifest.installDirectory
+        standardLayout = $StandardLayout.IsPresent
         optionalDesktopShortcut = $OptionalDesktopShortcut.IsPresent
         sourceVersion = $metadata.version
         registerInstalledApp = $manifest.registerInstalledApp -eq $true

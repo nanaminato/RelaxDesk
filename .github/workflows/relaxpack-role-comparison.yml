@@ -61,7 +61,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'RelaxPack build failed' }
           ./tools/RelaxPack/publish-engine.ps1
           ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall
-          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack-migration -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall -RegisterViewerRunAlias -ViewerRunAlias rdesk.exe
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack-migration -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall -RegisterViewerRunAlias -ViewerRunAlias rdesk.exe -StandardLayout
           ./packaging/relaxpack/Compare-RoleInstallers.ps1 build/comparison-relaxpack/candidates.json build/comparison-inno/installers.json |
             Set-Content -LiteralPath build/comparison.json -Encoding utf8
       - name: Exercise RelaxPack application install and uninstall

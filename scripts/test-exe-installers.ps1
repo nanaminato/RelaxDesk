@@ -8,6 +8,7 @@ if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::O
 $installerRoot = (Resolve-Path -LiteralPath $InstallerDirectory).Path
 $installers = Get-Content -LiteralPath (Join-Path $installerRoot 'installers.json') -Raw | ConvertFrom-Json
 $candidateFiles=@{}
+$standardShortcuts = @{}
 $verifyProductionAlias = $false
 if ($RelaxPackCandidates) {
     $candidateRoot = (Resolve-Path -LiteralPath $RelaxPackCandidates).Path
@@ -21,6 +22,7 @@ if ($RelaxPackCandidates) {
             [IO.Path]::GetExtension($candidateFile) -ine '.exe' -or
             (Get-FileHash -LiteralPath $candidateFile).Hash -ine $candidate[0].sha256) { throw 'Invalid RelaxPack candidate file' }
         $candidateFiles[$baseline.role] = $candidateFile
+        $standardShortcuts[$baseline.role] = $candidate[0].standardLayout -eq $true -and $candidate[0].createShortcuts -eq $true
         if ($baseline.role -ceq 'viewer' -and $candidate[0].viewerRunAlias -ceq 'rdesk.exe') {
             $verifyProductionAlias = $true
         }
@@ -323,6 +325,13 @@ try {
             Check ($receipt.product.id -ceq "RelaxDesk.$($role.name)" -and
                 (Test-Path -LiteralPath (Join-Path $role.root $role.entry) -PathType Leaf) -and
                 !(Test-Path -LiteralPath $role.registration)) 'RelaxPack did not install to the former Inno fixture root'
+            if ($standardShortcuts[$role.name]) {
+                foreach ($shortcut in $role.menu, $role.desktop) {
+                    $shortcutTarget, $shortcutArguments = [InstallerLinkTest]::Read($shortcut)
+                    $expectedTarget = Join-Path $role.root $role.entry
+                    Check ($shortcutTarget -ieq $expectedTarget -and !$shortcutArguments) 'RelaxPack did not restore the standard shortcut name and target'
+                }
+            }
             if ($verifyProductionAlias -and $role.name -eq 'Viewer') {
                 $aliasTarget = Join-Path $role.root 'Viewer/rdesk.exe'
                 $registeredTarget = (Get-Item -LiteralPath $aliasKey).GetValue('')
@@ -341,6 +350,9 @@ try {
             Run ($role.name+'-remove-relaxpack-after-inno') $candidate @('--silent','--directory',$role.root,'--uninstall')
             Check (!(Test-Path -LiteralPath $role.root) -and
                 (Get-FileHash -LiteralPath $retainedData).Hash -ceq $retainedHash) 'RelaxPack uninstall left files or changed retained test data'
+            if ($standardShortcuts[$role.name]) {
+                Check (!(Test-Path -LiteralPath $role.menu) -and !(Test-Path -LiteralPath $role.desktop)) 'RelaxPack uninstall left standard shortcuts'
+            }
             if ($verifyProductionAlias -and $role.name -eq 'Viewer') {
                 $remainingAlias = Get-Item -LiteralPath $aliasKey -ErrorAction SilentlyContinue
                 Check ($null -eq $remainingAlias -or $null -eq $remainingAlias.GetValue('')) 'RelaxPack uninstall left an executable target for rdesk'
