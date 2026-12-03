@@ -82,12 +82,18 @@ try {
 
     $generatedProject = Join-Path $output 'generated-project.json'
     $missingSource = Join-Path $output 'missing-source'
-    $unexpectedOutput = & dotnet $cli init $generatedProject $missingSource 2> $diagnosticFile
-    $initExit = $LASTEXITCODE
-    $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
-    if ($initExit -ne 4 -or $unexpectedOutput -or (Test-Path -LiteralPath $generatedProject) -or
-        $diagnostic.code -cne 'SOURCE_DIRECTORY_NOT_FOUND' -or $diagnostic.diagnostic.path -cne '$.sources[0].directory') {
-        throw 'CLI init must report the missing source without creating a project.'
+    $consoleProject = Join-Path $PSScriptRoot 'examples/dotnet-console/Example.Console.csproj'
+    foreach ($initArguments in @(
+        @('init', $generatedProject, $missingSource),
+        @('init-dotnet', '--trusted', $generatedProject, $consoleProject, $missingSource)
+    )) {
+        $unexpectedOutput = & dotnet $cli @initArguments 2> $diagnosticFile
+        $initExit = $LASTEXITCODE
+        $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+        if ($initExit -ne 4 -or $unexpectedOutput -or (Test-Path -LiteralPath $generatedProject) -or
+            $diagnostic.code -cne 'SOURCE_DIRECTORY_NOT_FOUND' -or $diagnostic.diagnostic.path -cne '$.sources[0].directory') {
+            throw "CLI $($initArguments[0]) must report the missing directory without creating a project."
+        }
     }
     & dotnet $cli init $generatedProject (Join-Path $PSScriptRoot 'examples/files/payload')
     if ($LASTEXITCODE) { throw 'CLI init failed for the plain-files directory.' }

@@ -53,7 +53,7 @@ try
             string path = Path.GetFullPath(args[1]);
             string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[2]));
             if (!Directory.Exists(directory))
-                return Report(new("SOURCE_DIRECTORY_NOT_FOUND", catalog["cliSourceDirectoryNotFound"], Diagnostic: new("$.sources[0].directory", null, null)), 4);
+                return MissingSourceDirectory();
             string name = Path.GetFileName(directory);
             if (name.Length == 0) name = "Application";
             var product = args.Length == 7 ? new Product(args[3], args[4], args[5], args[6])
@@ -82,6 +82,9 @@ try
         {
             string path = Path.GetFullPath(args[2]);
             string input = Path.GetFullPath(args[3]);
+            string published = Path.GetFullPath(args[4]);
+            if (!Directory.Exists(published))
+                return MissingSourceDirectory();
             var projects = await DotNetProject.InspectAsync(input);
             ProjectInfo selected;
             if (args.Length == 7)
@@ -99,7 +102,7 @@ try
                     return Report(new("USAGE", catalog["cliOneProject"]), 2);
                 selected = projects[0];
             }
-            var project = DotNetProject.FromPublish(selected, path, args[4]);
+            var project = DotNetProject.FromPublish(selected, path, published);
             using var output = new FileStream(path, FileMode.CreateNew);
             JsonSerializer.Serialize(output, project, PackJson.Default.Project);
             return Report(new("OK", catalog["created"], [path]));
@@ -154,6 +157,10 @@ catch (Exception error) when (error is IOException or UnauthorizedAccessExceptio
 {
     return Report(new("IO_ERROR", error.Message), 4);
 }
+
+int MissingSourceDirectory() =>
+    Report(new("SOURCE_DIRECTORY_NOT_FOUND", catalog["cliSourceDirectoryNotFound"],
+        Diagnostic: new("$.sources[0].directory", null, null)), 4);
 
 static int Report(CommandResult result, int exitCode = 0)
 {
