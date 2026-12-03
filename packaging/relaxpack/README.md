@@ -44,6 +44,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 在 Windows Home x64 上用下载的 `7a69831` 自包含标准 Viewer 安装包完成了简体中文预览。显式选中桌面组件后，摘要显示 430 个文件、2 个快捷方式，并展示完成页的「打开应用」入口。预览以 0 退出，测试目标未创建。此项只覆盖预览。
 
+后续带品牌的标准交付包同样完成两种模式的构建与迁移，各通过 81 项检查。下载的四个安装包均通过预期 SHA-256、内嵌载荷和角色图标核对，Windows Shell 的 32×32 图标与对应源提交的图标逐像素一致。框架依赖 Viewer 的简体中文预览显示角色图标、23 个文件和 2 个快捷方式，退出时未创建目标目录。[标准交付与报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47125943895#artifacts)
+
 角色对照 CI 通过后，以 `relaxpack-role-installers-framework-dependent` 和 `relaxpack-role-installers-self-contained` 上传未签名 Host、Viewer 候选包及校验清单。每个候选包包含完成页启动选项，可用于测试该入口。CI 候选包使用固定的桌面快捷方式，且默认不登记到「已安装的应用」。要同时验收可选桌面组件和应用登记，请使用下述组合候选配置。
 
 已下载首次双模式交付的四个 Setup.exe，并逐一核对实际长度、候选清单与 SHA256SUMS.txt。CLI 验证了嵌入载荷及完成页应用入口。四个下载包均通过 Windows Home 上的首次静默安装、链接与版本核对、静默卸载和外部数据保留检查。[下载 CI 产物](https://github.com/nanaminato/RelaxDesk/actions/runs/47007361520#artifacts)
