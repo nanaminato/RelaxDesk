@@ -180,6 +180,11 @@ internal sealed class RemoteDesktopSession : IDisposable
         string diagnosticId = Guid.NewGuid().ToString("N");
         if (DiagnosticLogPreference.Enabled)
             global::Android.Util.Log.Info("RelaxDesk", $"connect_start correlation_id={diagnosticId} reconnect={reconnectOnly}");
+        void ReportFirstFrameFailure(string stage, Exception error)
+        {
+            if (DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Info("RelaxDesk", $"first_frame_failure correlation_id={diagnosticId} reconnect={reconnectOnly} stage={stage} error_type={error.GetType().Name}");
+        }
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
@@ -251,9 +256,18 @@ internal sealed class RemoteDesktopSession : IDisposable
                     confirmRdpTakeover: confirmRdpTakeover).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            { throw new TimeoutException(connectStep == "host-approval"
-                ? AndroidStrings.Get("err_timeout_approval")
-                : AndroidStrings.Format("err_timeout_step", connectStep)); }
+            {
+                var error = new TimeoutException(connectStep == "host-approval"
+                    ? AndroidStrings.Get("err_timeout_approval")
+                    : AndroidStrings.Format("err_timeout_step", connectStep));
+                ReportFirstFrameFailure(connectStep, error);
+                throw error;
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested)
+            {
+                ReportFirstFrameFailure(connectStep, error);
+                throw;
+            }
         }
 
         long connectedAt = Stopwatch.GetTimestamp();
@@ -361,6 +375,11 @@ internal sealed class RemoteDesktopSession : IDisposable
             await SessionTermination.Wait(controlReadTask,
                 [controlWriteTask, heartbeatTask, networkProbeTask, videoReadTask, decodeTask, telemetryTask], activeCts.Token,
                 endGrace: TimeSpan.FromMilliseconds(1800)).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested && !HasPresentedFrame)
+        {
+            ReportFirstFrameFailure("media", error);
+            throw;
         }
         finally
         {

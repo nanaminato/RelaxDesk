@@ -938,7 +938,17 @@ public sealed partial class ViewerWindow : Window
             if(ended is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ended).Throw();
         }
         catch (OperationCanceledException error) when (cancellation.IsCancellationRequested) { attemptError=error; LocalizedText.Bind(status,"Text","Ui.App.Text223"); }
-        catch (Exception e) { attemptError=e; if (smoke is null) ViewerSessionLog.Record("connection-error", e); if(e is not RemoteSessionEndedException)ShowConnectionError(e,lastPipelineFailure?.Stage??attemptStage); LocalizedText.Bind(status,"Text",()=>Strings.Get("Ui.App.Text484") + e.Message + Strings.Get("Ui.App.Text062")); }
+        catch (Exception error)
+        {
+            attemptError = error;
+            var stage = lastPipelineFailure?.Stage ?? attemptStage;
+            if (Volatile.Read(ref firstFrameLogged) == 0)
+                ViewerSessionLog.Record($"first-frame-failure stage={stage} reconnect={previousPin is not null}", error, diagnosticId);
+            if (smoke is null)
+                ViewerSessionLog.Record("connection-error", error);
+            if (error is not RemoteSessionEndedException) ShowConnectionError(error, stage);
+            LocalizedText.Bind(status,"Text",()=>Strings.Get("Ui.App.Text484") + error.Message + Strings.Get("Ui.App.Text062"));
+        }
         finally
         {
             if (routeHeartbeat is not null)
