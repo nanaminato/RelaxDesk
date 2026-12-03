@@ -156,16 +156,23 @@ if ($VerifyViewerRunAlias) {
     $originalViewerAlias = Get-DefaultRegistryValue $existingAliasKey
 }
 
-$results = foreach ($role in 'host', 'viewer') {
+$roleCases = foreach ($role in 'host', 'viewer') {
     $after = Get-Candidate $NextCandidates $role
     $before = if (!$FreshOnly) { Get-Candidate $PreviousCandidates $role }
     if ($before -and $before.Revision -ceq $after.Revision) { throw 'Choose candidates built from different source commits.' }
+    if ($SelectDesktopShortcut -and !$after.OptionalDesktop) { throw "No optional desktop shortcut for $role." }
+    [pscustomobject]@{ Role = $role; Before = $before; After = $after }
+}
+
+$results = foreach ($case in $roleCases) {
+    $role = $case.Role
+    $after = $case.After
+    $before = $case.Before
     $target = Join-Path $output "$role-app"
     $sentinel = Join-Path $output "$role-user-data.txt"
     [IO.File]::WriteAllText($sentinel, 'Preserve through every operation.')
     $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
     $initial = $before ?? $after
-    if ($SelectDesktopShortcut -and !$after.OptionalDesktop) { throw "No optional desktop shortcut for $role." }
     $selection = @(if ($SelectDesktopShortcut) { '--components'; 'desktop-shortcut' })
     $install = Invoke-Setup $initial.File $target 0 $selection
     Assert-InstalledRevision $target $initial
