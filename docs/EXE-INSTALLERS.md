@@ -42,6 +42,8 @@ $engine = 'tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe'
 
 标准名称的框架依赖 Host 和 Viewer 已在 Windows Home 的干净标准账户中通过验收。静默安装未指定目录，确认了默认位置、显式选择桌面组件后的两类快捷方式、已安装应用登记、Viewer 的 `rdesk.exe` Shell 启动，以及缓存卸载后的清理。该次验收验证的是本地构建产物。
 
+随后下载并校验了 `7a69831` 的四个标准 CI 安装包，两种部署模式各在独立的 Windows Home 标准账户中通过同一套验收。两轮还核对了应用版本、登记图标和安装大小，以及安装目录外数据的保留。CI 对照的两种迁移模式各通过 81 项检查，包含标准快捷方式和 Inno 回退。[标准交付与迁移报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47117131627#artifacts)
+
 使用干净的 Windows 标准账户复测交付目录。脚本会操作该账户的默认 RelaxDesk 目录、快捷方式、应用登记和 Viewer 别名。存在同名安装或登记时会停止。
 
 ```powershell
