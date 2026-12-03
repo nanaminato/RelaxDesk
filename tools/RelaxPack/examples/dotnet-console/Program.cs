@@ -17,6 +17,8 @@ if (args is ["--native-smoke"])
 Console.WriteLine("Hello from a .NET console app.");
 if (args is ["--wait-for-input"])
     Console.ReadLine();
+if (args is ["--wait-for-timeout"])
+    System.Threading.Thread.Sleep(TimeSpan.FromSeconds(30));
 return 0;
 
 [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

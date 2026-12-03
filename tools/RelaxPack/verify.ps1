@@ -240,6 +240,33 @@ try {
         Write-Output "PASS: publish, initialize, install, run and uninstall $(Split-Path $case -Leaf)."
     }
 
+    $timeoutCase = Join-Path $output 'action-timeout'
+    $null = [IO.Directory]::CreateDirectory($timeoutCase)
+    $timeoutProject = Join-Path $timeoutCase 'project.json'
+    $config = Get-Content -LiteralPath (Join-Path $output 'dotnet-console/package.json') -Raw | ConvertFrom-Json -AsHashtable
+    $config.sources[0].directory = '../dotnet-console/publish'
+    foreach ($phase in 'preInstall', 'postInstall') {
+        $config.actions = @(@{ phase = $phase; executable = 'Example.Console.exe'; arguments = @('--wait-for-timeout'); timeoutSeconds = 1 })
+        $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $timeoutProject -Encoding utf8
+        $result = & dotnet $cli compile $timeoutProject $engine (Join-Path $timeoutCase $phase) | ConvertFrom-Json
+        if ($LASTEXITCODE) { throw "Could not compile $phase timeout fixture." }
+        $target = Join-Path $timeoutCase "$phase-installed"
+        $log = Join-Path $timeoutCase "$phase.log"
+        & $result.artifacts[0] --silent --directory $target --allow-actions --log $log
+        $committed = Test-Path -LiteralPath (Join-Path $target 'Example.Console.exe') -PathType Leaf
+        if ($LASTEXITCODE -ne 4 -or
+            (Get-Content -LiteralPath $log -Raw) -notmatch 'Action exceeded its 1-second timeout: Example\.Console\.exe' -or
+            $committed -ne ($phase -eq 'postInstall') -or
+            (Get-ChildItem -LiteralPath $timeoutCase -Filter "$phase-installed.relaxpack-stage-*")) {
+            throw "Unexpected state after $phase timeout. See $log."
+        }
+        if ($committed) {
+            & $result.artifacts[0] --silent --directory $target --uninstall --allow-actions
+            if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Could not uninstall after postInstall timeout.' }
+        }
+    }
+    Write-Output 'PASS: preInstall timeout discards staging; postInstall timeout preserves the committed installation.'
+
     $solutionDirectory = Join-Path $output 'legacy-solution'
     dotnet new sln --format sln --name 'Legacy' --output $solutionDirectory
     if ($LASTEXITCODE) { throw 'Legacy solution fixture creation failed.' }
