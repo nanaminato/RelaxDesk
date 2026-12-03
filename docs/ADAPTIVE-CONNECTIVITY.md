@@ -151,7 +151,7 @@ Windows Viewer 与 Host 协商 `control-fallback-v1` 后，初始 QUIC 控制流
 
 Host 的 `--direct-control-ticket-contract` 使用固定证书的本机 TLS 验证附件路由。格式错误和跨通道的绑定不会占用待绑定控制槽，重复绑定及已消费票据在槽移除后均被拒绝。角色包验证也执行此检查。
 
-用 `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-legacy-host <旧版 Host.exe>` 验证混合版本。测试客户端照常提供迁移能力，确认旧 Host 忽略该能力后仍可完成审批、通过直连 TCP 出画，并在原 Relay 控制流上应答。已用角色包 `0.4.2-roles.20261203-233456.g832ecc6` 通过该检查。反向能力协商可用 `--relay-direct-control-baseline <新版 Host.exe>` 验证，客户端在该用例省略迁移能力。
+用 `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-legacy-host <旧版 Host.exe>` 验证混合版本。测试客户端照常提供迁移能力，确认旧 Host 忽略该能力后仍可完成审批、通过直连 TCP 出画，并在原 Relay 控制流上应答。2026-12-04 在 Windows Server 本机回环使用角色包 `0.4.2-roles.20261203-233456.g832ecc6` 通过该检查。同轮反向检查 `--relay-direct-control-baseline <新版 Host.exe>` 使用角色包 `0.4.2-roles.20261204-033159.gd0f6787`，客户端省略迁移能力，直连 TCP 视频与 Relay 控制仍通过。该轮新版 Host 从审批到首帧为 494.6 ms（本机合成桌面单次样本）。
 
 在启动 Host 的进程环境中设置 `RELAXDESK_DISABLE_DIRECT_CONTROL_MIGRATION=1`，可让新会话在协商时关闭这项主动迁移。清除变量并重新启动 Host 即可恢复默认行为。认证、授权、直连视频和原有 QUIC 回退仍按各自的能力协商。用 `--relay-direct-control-disabled <Host.exe>` 验证作用范围，角色包测试在提供 `-TestsApplication` 时也运行该用例。
 
