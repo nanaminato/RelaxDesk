@@ -1141,12 +1141,23 @@ internal static class DeviceRelayChecks
                 await Wire.Write(viewer.Control, result, ct);
                 if (ice.InterruptHostProbe)
                 {
-                    var retry = await ReadIceOffer();
+                    var nextOffer = ReadIceOffer();
+                    int tcpFrames = 0;
+                    while (!nextOffer.IsCompleted)
+                    {
+                        var interim = await viewer.Video.Read(ct);
+                        if (viewer.Video.TransportName != "TCP/TLS" || interim.Sequence <= frame.Sequence || interim.Data.Length == 0)
+                            throw new IOException("The cancelled ICE attempt interrupted TCP video during the retry cooldown");
+                        tcpFrames++;
+                    }
+                    var retry = await nextOffer;
+                    if (tcpFrames == 0) throw new IOException("No TCP video observed during ICE retry cooldown");
                     if (result.Width != 0 || retry.Sequence != upgrade.Sequence + 1 || retry.QuicTicket == upgrade.QuicTicket)
                         throw new IOException("ICE network change did not create a fresh attempt and ticket");
                     var retryProbe = await StartProbe(retry);
                     result = await retryProbe;
                     await Wire.Write(viewer.Control, result, ct);
+                    Console.WriteLine($"PASS TCP video continued during the ICE retry cooldown: frames={tcpFrames}");
                     Console.WriteLine("PASS interrupted background ICE releases the old attempt and offers a fresh ticket without reconnecting");
                 }
                 if (ice.ExpectUdp)
