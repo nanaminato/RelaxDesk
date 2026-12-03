@@ -38,6 +38,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 角色对照 CI 通过后，以 `relaxpack-role-installers-framework-dependent` 和 `relaxpack-role-installers-self-contained` 上传未签名 Host、Viewer 候选包及校验清单。每个候选包包含完成页启动选项，可用于测试该入口。CI 候选包使用固定的桌面快捷方式，且默认不登记到「已安装的应用」。要同时验收可选桌面组件和应用登记，请使用下述组合候选配置。
 
+已下载首次双模式交付的四个 Setup.exe，并逐一核对实际长度、候选清单与 SHA256SUMS.txt。CLI 验证了嵌入载荷及完成页应用入口。四个下载包均通过 Windows Home 上的首次静默安装、链接与版本核对、静默卸载和外部数据保留检查。[下载 CI 产物](https://github.com/nanaminato/RelaxDesk/actions/runs/47007361520#artifacts)
+
 在非提权的 Windows Home 测试账号中，使用带 `-OfferLaunchAfterInstall -CreateShortcuts -OptionalDesktopShortcut -RegisterInstalledApp` 的候选包。下面的命令从候选清单定位 Viewer 并复核哈希，然后打开实际安装界面。使用本机独立测试目录，并先确认该目录不存在。
 
 ```powershell
