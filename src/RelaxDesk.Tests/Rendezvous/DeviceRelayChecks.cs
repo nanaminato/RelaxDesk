@@ -1765,28 +1765,38 @@ internal static class DeviceRelayChecks
                 Console.WriteLine("PASS approved direct video path enables a later direct session with no directory or Relay");
 
                 var specifiedEndpoint = new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port);
-                using var specified = new SessionClient
+                await VerifySpecifiedPath(reconnectOnly: false);
+                await VerifySpecifiedPath(reconnectOnly: true);
+                Console.WriteLine("PASS specified endpoint carries approved pinned video, control and attachments through a TCP reconnect with the directory offline");
+
+                async Task VerifySpecifiedPath(bool reconnectOnly)
                 {
-                    PathPreference = ConnectionPathPreference.SpecifiedDirect,
-                    RequiredDirectEndpoint = specifiedEndpoint,
-                    Transport = new OfflineDirectoryTransport(),
-                    OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true))
-                };
-                var specifiedConnect = specified.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
-                    (_, _) => throw new IOException("Specified path requested fresh trust"), ct);
-                var specifiedApproval = await Event("approval-request");
-                await Send("APPROVE " + specifiedApproval.GetProperty("sessionId").GetString());
-                await specifiedConnect;
-                if (specified.DirectControlEndpoint != specifiedEndpoint || specified.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp) ||
-                    specified.FilePath != SessionPath.DirectTcp || specified.ClipboardPath != SessionPath.DirectTcp || specified.AudioPath != SessionPath.DirectTcp ||
-                    (await specified.Video.Read(ct)).Data.Length == 0)
-                    throw new IOException("The specified pinned endpoint did not carry video, control and all permitted attachments");
-                await Wire.Write(specified.Control, new("ping-v2", Sequence: 1), ct);
-                while (await Wire.Read(specified.Control, ct) is not { Kind: "pong-v2", Sequence: 1 }) { }
-                specified.Dispose();
-                await Event("session-ended");
-                await Event("listening");
-                Console.WriteLine("PASS specified endpoint carries approved pinned video, control and attachments with the directory offline");
+                    using var specified = new SessionClient
+                    {
+                        PathPreference = ConnectionPathPreference.SpecifiedDirect,
+                        RequiredDirectEndpoint = specifiedEndpoint,
+                        Transport = new OfflineDirectoryTransport(),
+                        Network = reconnectOnly ? NetworkMode.Tcp : NetworkMode.Auto,
+                        OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true))
+                    };
+                    var specifiedConnect = specified.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
+                        (_, _) => throw new IOException("Specified path requested fresh trust"), ct, reconnectOnly: reconnectOnly);
+                    var specifiedApproval = await Event("approval-request");
+                    if (specifiedApproval.GetProperty("reconnectOnly").GetBoolean() != reconnectOnly ||
+                        specifiedApproval.GetProperty("deviceFingerprint").GetString() != DeviceIdentity.Fingerprint(viewerKey))
+                        throw new IOException("Specified path changed the Viewer device proof or reconnect mode");
+                    await Send("APPROVE " + specifiedApproval.GetProperty("sessionId").GetString());
+                    await specifiedConnect;
+                    if (specified.DirectControlEndpoint != specifiedEndpoint || specified.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp) ||
+                        specified.FilePath != SessionPath.DirectTcp || specified.ClipboardPath != SessionPath.DirectTcp || specified.AudioPath != SessionPath.DirectTcp ||
+                        (await specified.Video.Read(ct)).Data.Length == 0)
+                        throw new IOException("The specified pinned endpoint did not carry video, control and all permitted attachments");
+                    await Wire.Write(specified.Control, new("ping-v2", Sequence: 1), ct);
+                    while (await Wire.Read(specified.Control, ct) is not { Kind: "pong-v2", Sequence: 1 }) { }
+                    specified.Dispose();
+                    await Event("session-ended");
+                    await Event("listening");
+                }
             }
             await StartBridge();
             var unavailableAlias = route with { DeviceId = route.DeviceId == "100000000" ? "100000001" : "100000000" };
