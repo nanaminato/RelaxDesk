@@ -114,14 +114,14 @@ internal sealed class ComputerPresence
             var perRoute = TimeSpan.FromMilliseconds(routes.Length == 1 ? 3000 : Math.Max(250, 2700 / routes.Length));
             foreach (var route in routes)
             {
-                if (deadline.IsCancellationRequested) break;
+                if (deadline.IsCancellationRequested) return Best(result, ComputerReachability.Unknown);
                 var status = await ProbeNetwork(async token =>
                 {
                     using var directory = new DeviceDirectoryClient(route.Directory);
                     var entry = await directory.Lookup(route.DeviceId, token);
                     return entry is null ? ComputerReachability.Offline :
                         route.MatchesFingerprint(entry.HostFingerprint) ? ComputerReachability.Online : ComputerReachability.Unverified;
-                }, perRoute);
+                }, perRoute, ComputerReachability.Unknown);
                 result = Best(result, status);
                 if (result == ComputerReachability.Online) break;
             }
@@ -143,7 +143,8 @@ internal sealed class ComputerPresence
             return result;
         }
 
-        async Task<ComputerReachability> ProbeNetwork(Func<CancellationToken, Task<ComputerReachability>> probe, TimeSpan timeout)
+        async Task<ComputerReachability> ProbeNetwork(Func<CancellationToken, Task<ComputerReachability>> probe, TimeSpan timeout,
+            ComputerReachability unavailable = ComputerReachability.Offline)
         {
             try
             {
@@ -156,8 +157,8 @@ internal sealed class ComputerPresence
                 }
                 finally { networkSlots?.Release(); }
             }
-            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return ComputerReachability.Offline; }
-            catch (Exception error) when (error is HttpRequestException or IOException or SocketException) { return ComputerReachability.Offline; }
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return unavailable; }
+            catch (Exception error) when (error is HttpRequestException or IOException or SocketException) { return unavailable; }
             catch (Exception error) when (error is AuthenticationException || ComputerLibrary.StorageError(error)) { return ComputerReachability.Unverified; }
         }
     }
@@ -165,6 +166,7 @@ internal sealed class ComputerPresence
     static ComputerReachability Best(ComputerReachability first, ComputerReachability second) =>
         first == ComputerReachability.Online || second == ComputerReachability.Online ? ComputerReachability.Online :
         first == ComputerReachability.Unverified || second == ComputerReachability.Unverified ? ComputerReachability.Unverified :
+        first == ComputerReachability.Unknown || second == ComputerReachability.Unknown ? ComputerReachability.Unknown :
         ComputerReachability.Offline;
 
     static async Task<ComputerReachability> ProbeDirect(ConnectionEndpoint endpoint, string? pin, CancellationToken token,

@@ -160,9 +160,9 @@ public sealed partial class ComputerManagerWindow
                     "the next network generation can publish a fresh status and RTT");
                 Check(fallbackPresence.State(fallback with { AdditionalEndpoints = [new("127.0.0.1", 1)] }) == ComputerReachability.Unknown,
                     "editing alternate addresses invalidates the previous status");
-                Check(await ComputerPresence.Probe(fallback with { VerifiedHostFingerprint = null }, timeout.Token) == ComputerReachability.Offline,
+                Check(await ComputerPresence.Probe(fallback with { VerifiedHostFingerprint = null }, timeout.Token) == ComputerReachability.Unknown,
                     "an address without an approved profile fingerprint cannot establish presence");
-                Check(await ComputerPresence.Probe(fallback with { PathPreference = ConnectionPathPreference.RelayOnly }, timeout.Token) == ComputerReachability.Offline &&
+                Check(await ComputerPresence.Probe(fallback with { PathPreference = ConnectionPathPreference.RelayOnly }, timeout.Token) == ComputerReachability.Unknown &&
                     await ComputerPresence.Probe(fallback with { PathPreference = ConnectionPathPreference.DirectOnly }, timeout.Token) == ComputerReachability.Online,
                     "forced paths also constrain device status probes");
                 TimeSpan? relayOnlyRtt = null;
@@ -170,7 +170,7 @@ public sealed partial class ComputerManagerWindow
                 {
                     Endpoint = device.Endpoint,
                     PathPreference = ConnectionPathPreference.RelayOnly
-                }, timeout.Token, observeRoundTrip: rtt => relayOnlyRtt = rtt) == ComputerReachability.Offline && relayOnlyRtt is null,
+                }, timeout.Token, observeRoundTrip: rtt => relayOnlyRtt = rtt) == ComputerReachability.Unknown && relayOnlyRtt is null,
                     "Relay-only presence ignores even a reachable pinned primary direct address");
                 Check(await ComputerPresence.Probe(fallback with
                 {
