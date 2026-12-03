@@ -34,6 +34,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 后续切换演练的两种模式均通过 66 项检查。Host 和 Viewer 从 Inno 正常卸载后，RelaxPack 成功复用原测试路径，写入自身收据并在卸载时清理目录。测试把 Inno 保留的 Host 文件移到安装目录外，再核对切换前后的 SHA-256。此结果覆盖测试夹具中的文件保留。实际应用数据的读取和 Windows Home 上的切换仍待验收。[切换报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47000353993)
 
+新增 Viewer 配置夹具后，框架依赖和自包含模式各通过 69 项检查。Inno 安装的 Viewer 将虚构的旧版连接历史导入设备库，导入项保留了非默认的全屏和帧率偏好。换用 RelaxPack 后，Viewer 正常打开并退出，卸载后偏好文件与设备库的 SHA-256 均保持一致。本次未验证凭据、远端连接或 Windows Home 环境。[Viewer 配置切换报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47001581784)
+
 ## 同载荷实测
 
 本机工作区的 `build/relaxpack-framework-comparison-relaxpack` 和 `build/relaxpack-framework-comparison-inno` 分别保留 `33f4598` 同载荷实验的候选包与 Inno 基线包。比较脚本会独立核对两个目录的 EXE 长度和 SHA-256。较新的 `build/relaxpack-role-report-contract` 保留 `91cd625` 载荷的两份未签名候选包及 `candidates.json`，对应的静默验收报告位于 `build/relaxpack-role-report-validation/fresh-results.json`。这些路径是本机生成目录。
