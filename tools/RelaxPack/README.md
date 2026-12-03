@@ -93,6 +93,8 @@ Successful operations write JSON to stdout except help. Errors use stderr and re
 
 `inspect --package` reads a Setup.exe without executing it. It verifies the embedded archive and each file digest and reports the manifest, executable SHA-256, PE certificate table presence, and `engineArchitecture` from the executable header. The architecture describes Setup.exe. Check the manifest's runtime requirements separately for the installed application. Use SignTool to verify publisher trust.
 
+For a downloaded installer, add `--sha256 HEX` with the expected digest from the publisher's checksum manifest. The CLI verifies the executable digest before opening the payload. A mismatch returns exit code 4 and the locale-independent code `PACKAGE_SHA256_MISMATCH` on stderr.
+
 With only a project path and source directory, `init` uses the directory name as the product name and, when valid, the product ID. Otherwise it starts with `Example.Product`. Review the ID, version `1.0`, and publisher `Unspecified` before distributing a package. Supply all four metadata arguments to set them up front. If the new project JSON is inside the source directory, `init` adds an exclusion for that file. Choose an output directory outside the source.
 
 Successful `compile` output includes `artifacts`, the ordered list of output paths, and `artifactDetails`, which gives each artifact's absolute `path`, size in `bytes`, and lowercase `sha256`. This includes `SHA256SUMS.txt` itself as well as the installer and any portable ZIP.

@@ -91,6 +91,17 @@ try {
         }
     }
     Write-Output 'PASS: CLI JSON diagnostics and build artifact metadata.'
+    $plainSetup = $compiled.artifacts[0]
+    $expectedDigest = (Get-FileHash -LiteralPath $plainSetup).Hash
+    $inspection = & dotnet $cli inspect --package $plainSetup --sha256 $expectedDigest | ConvertFrom-Json
+    if ($LASTEXITCODE -or $inspection.sha256 -cne $expectedDigest.ToLowerInvariant()) {
+        throw 'CLI did not verify the expected package digest.'
+    }
+    $unexpectedOutput = & dotnet $cli --language ja-JP inspect --package $plainSetup --sha256 ('0' * 64) 2> $diagnosticFile
+    $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 4 -or $unexpectedOutput -or $diagnostic.code -cne 'PACKAGE_SHA256_MISMATCH') {
+        throw 'CLI did not reject an unexpected package digest on stderr.'
+    }
 
     $generatedProject = Join-Path $output 'generated-project.json'
     $missingSource = Join-Path $output 'missing-source'
@@ -124,7 +135,6 @@ try {
         }
     }
 
-    $plainSetup = $compiled.artifacts[0]
     $plainTarget = Join-Path $output 'plain-files-installed'
     & $plainSetup --silent --directory $plainTarget
     if ($LASTEXITCODE) { throw 'Plain-files setup failed.' }

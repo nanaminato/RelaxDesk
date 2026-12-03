@@ -11,13 +11,31 @@ public sealed record PlannedFile(string Source, string Destination, string? Comp
 public sealed record InspectedPackage(string Path, long Bytes, string Sha256, bool HasCertificateTable, Manifest Manifest,
     string EngineArchitecture = "unknown");
 
+public sealed class PackageDigestMismatchException(string expected, string actual)
+    : IOException($"Installer SHA-256 mismatch. Expected {expected}, received {actual}.")
+{
+    public string Expected { get; } = expected;
+    public string Actual { get; } = actual;
+}
+
 public static class PackageCompiler
 {
-    public static InspectedPackage Inspect(string path)
+    public static InspectedPackage Inspect(string path) => Inspect(path, null);
+
+    public static InspectedPackage Inspect(string path, string? expectedSha256)
     {
         path = Path.GetFullPath(path);
         Paths.NoLinks(path);
         using var input = File.OpenRead(path);
+        string? digest = null;
+        if (expectedSha256 is not null)
+        {
+            if (expectedSha256.Length != 64 || !expectedSha256.All(Uri.IsHexDigit))
+                throw new ArgumentException("Expected SHA-256 must contain exactly 64 hexadecimal digits.", nameof(expectedSha256));
+            digest = Convert.ToHexStringLower(SHA256.HashData(input));
+            if (!digest.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+                throw new PackageDigestMismatchException(expectedSha256, digest);
+        }
         bool hasCertificateTable = Bundle.GetPayloadEnd(input, out Machine machine) < input.Length;
         string architecture = machine switch
         {
@@ -47,7 +65,7 @@ public static class PackageCompiler
                 throw new InvalidDataException($"Payload verification failed: {file.Path}");
         }
         input.Position = 0;
-        return new InspectedPackage(path, input.Length, Convert.ToHexStringLower(SHA256.HashData(input)),
+        return new InspectedPackage(path, input.Length, digest ?? Convert.ToHexStringLower(SHA256.HashData(input)),
             hasCertificateTable, manifest, architecture);
     }
 

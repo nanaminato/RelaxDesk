@@ -65,10 +65,15 @@ try
             JsonSerializer.Serialize(output, project, PackJson.Default.Project);
             return Report(new("OK", catalog["created"], [path]));
         }
-        case "inspect" when args is [_, "--package", _]:
-            Console.WriteLine(JsonSerializer.Serialize(PackageCompiler.Inspect(args[2]),
+        case "inspect" when args is [_, "--package", _] or [_, "--package", _, "--sha256", _]:
+        {
+            string? expected = args.Length == 5 ? args[4] : null;
+            if (expected is not null && (expected.Length != 64 || !expected.All(Uri.IsHexDigit)))
+                return Report(new("USAGE", catalog["cliInvalidPackageDigest"]), 2);
+            Console.WriteLine(JsonSerializer.Serialize(PackageCompiler.Inspect(args[2], expected),
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
             return 0;
+        }
         case "inspect" when args is [_, "--runtime-requirements", _]:
             if (!File.Exists(args[2]))
                 throw new FileNotFoundException("Windows apphost was not found.", args[2]);
@@ -154,6 +159,10 @@ catch (InvalidDataException error)
     string? path = ProjectValidation.FieldPath(error);
     return Report(new("INVALID_PROJECT", error.Message, Diagnostic: path is null ? null : new(path, null, null)), 3);
 }
+catch (PackageDigestMismatchException error)
+{
+    return Report(new("PACKAGE_SHA256_MISMATCH", $"{catalog["cliPackageDigestMismatch"]} {error.Expected} / {error.Actual}"), 4);
+}
 catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
 {
     return Report(new("IO_ERROR", error.Message), 4);
@@ -169,7 +178,7 @@ int WriteHelp(string? command)
     [
         "init PROJECT DIRECTORY [ID NAME VERSION PUBLISHER]",
         "init-dotnet --trusted PROJECT INPUT PUBLISHED [--project PATH]",
-        "inspect --package SETUP",
+        "inspect --package SETUP [--sha256 HEX]",
         "inspect --trusted PATH",
         "inspect --runtime-requirements EXE",
         "validate PROJECT",

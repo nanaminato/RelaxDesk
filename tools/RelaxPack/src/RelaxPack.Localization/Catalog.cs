@@ -12,6 +12,8 @@ public sealed class Catalog
     {
         ["cliHelp"] = ["RelaxPack commands", "RelaxPack 命令", "RelaxPack 命令", "RelaxPack コマンド"],
         ["cliUsage"] = ["Invalid command or argument count. Run relaxpack help.", "命令或参数数量无效。请运行 relaxpack help。", "命令或引數數量無效。請執行 relaxpack help。", "コマンドまたは引数の数が無効です。relaxpack help を実行してください。"],
+        ["cliInvalidPackageDigest"] = ["Supply exactly 64 hexadecimal SHA-256 digits.", "请提供恰好 64 位十六进制 SHA-256。", "請提供恰好 64 位十六進位 SHA-256。", "SHA-256 を 64 桁の 16 進数で指定してください。"],
+        ["cliPackageDigestMismatch"] = ["Installer SHA-256 mismatch (expected / actual).", "安装包 SHA-256 不匹配（预期值 / 实际值）。", "安裝套件 SHA-256 不符（預期值 / 實際值）。", "インストーラーの SHA-256 が一致しません（期待値 / 実際の値）。"],
         ["cliLanguageOption"] = ["Specify each language option once, with a value before the command.", "请在命令前为每个语言选项指定一个值，且不要重复。", "請在命令前為每個語言選項指定一個值，且請勿重複。", "言語オプションはコマンドの前に値を付けて一度ずつ指定してください。"],
         ["cliLanguageFile"] = ["Could not load the language file.", "无法加载语言文件。", "無法載入語言檔案。", "言語ファイルを読み込めませんでした。"],
         ["cliOneProject"] = ["Select a project with --project PATH. Use inspect --trusted to list projects.", "请用 --project PATH 选择一个项目。可用 inspect --trusted 列出项目。", "請用 --project PATH 選擇一個專案。可用 inspect --trusted 列出專案。", "--project PATH でプロジェクトを選択してください。inspect --trusted で一覧を表示できます。"],
