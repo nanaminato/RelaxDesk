@@ -133,7 +133,8 @@ public sealed partial class ComputerManagerWindow
                 Check(window.presence.State(second) != ComputerReachability.Offline, "first connection failure is debounced");
                 await window.Refresh();
                 Check(window.presence.State(second) == ComputerReachability.Offline, "second failure marks unreachable");
-                var unreachableDirectory = new DeviceDirectorySettings(new Uri("https://127.0.0.1:1/"), Guid.NewGuid());
+                var unreachableDirectory = new DeviceDirectorySettings(new Uri("https://127.0.0.1:1/"), Guid.NewGuid())
+                    { UseSystemProxy = false };
                 var fallback = device with
                 {
                     Endpoint = null,
@@ -166,12 +167,13 @@ public sealed partial class ComputerManagerWindow
                     await ComputerPresence.Probe(fallback with { PathPreference = ConnectionPathPreference.DirectOnly }, timeout.Token) == ComputerReachability.Online,
                     "forced paths also constrain device status probes");
                 TimeSpan? relayOnlyRtt = null;
-                Check(await ComputerPresence.Probe(fallback with
+                var relayOnlyPresence = await ComputerPresence.Probe(fallback with
                 {
                     Endpoint = device.Endpoint,
                     PathPreference = ConnectionPathPreference.RelayOnly
-                }, timeout.Token, observeRoundTrip: rtt => relayOnlyRtt = rtt) == ComputerReachability.Unknown && relayOnlyRtt is null,
-                    "Relay-only presence ignores even a reachable pinned primary direct address");
+                }, timeout.Token, observeRoundTrip: rtt => relayOnlyRtt = rtt);
+                Check(relayOnlyPresence == ComputerReachability.Unknown && relayOnlyRtt is null,
+                    $"Relay-only presence ignores even a reachable pinned primary direct address (status {relayOnlyPresence})");
                 Check(await ComputerPresence.Probe(fallback with
                 {
                     PathPreference = ConnectionPathPreference.SpecifiedDirect,

@@ -123,7 +123,7 @@ internal sealed class ComputerPresence
                         route.MatchesFingerprint(entry.HostFingerprint) ? ComputerReachability.Online : ComputerReachability.Unverified;
                 }, perRoute, ComputerReachability.Unknown);
                 result = Best(result, status);
-                if (result == ComputerReachability.Online) break;
+                if (result is ComputerReachability.Online or ComputerReachability.Unverified) break;
             }
             return result;
         }
@@ -158,6 +158,8 @@ internal sealed class ComputerPresence
                 finally { networkSlots?.Release(); }
             }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return unavailable; }
+            catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error))
+            { return ComputerReachability.Unverified; }
             catch (Exception error) when (error is HttpRequestException or IOException or SocketException) { return unavailable; }
             catch (Exception error) when (error is AuthenticationException || ComputerLibrary.StorageError(error)) { return ComputerReachability.Unverified; }
         }

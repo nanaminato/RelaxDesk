@@ -7,6 +7,10 @@ namespace RelaxDesk.Core;
 
 public sealed class DeviceDirectoryClient : IDisposable
 {
+    public static bool IsAuthenticationFailure(HttpRequestException error) =>
+        error.HttpRequestError == HttpRequestError.SecureConnectionError ||
+        error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+
     readonly Uri server;
     readonly Guid expectedServerId;
     readonly HttpClient http;

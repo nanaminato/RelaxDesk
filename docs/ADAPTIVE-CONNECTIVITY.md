@@ -195,6 +195,8 @@ Windows 设备列表收到系统网络地址或可用性变化通知后，清空
 
 仅 Relay 的设备状态只查询目录入口和别名。目录不可达或超时时显示未知，即使已保存的主直连地址可达也不会显示直连 RTT。收到目录的有效响应且没有在线租约时才可显示离线。Windows 的 `--device-manager-contracts` 覆盖目录不可达及自动模式直连仍可达的场景。
 
+Windows 和 Android 的目录状态检查将 TLS 验证失败、HTTP 401/403 或目录身份不匹配视为未验证，并停止本轮目录别名查询。自动模式仍可通过独立校验的直连探测确认设备在线。
+
 `--loopback-relay` 验证指定地址不可用时不会尝试备用入口。`--relay-host <Host.exe>` 验证目录离线时，初连与仅重连模式都能通过指定地址和固定证书出画并完成控制心跳，文件、剪贴板与音频使用同一选定地址。重连沿用原设备证明。随后验证仅 Relay 重连会忽略已缓存的直连路径。
 
 可用 Windows Viewer 的 `--statistics-contracts <Host.dll> <output>` 验证统计窗口显示活动附件。测试使用合成桌面和 CPU 渲染，Viewer 构建目录需要同架构的 `RelaxDesk.Native.dll`。

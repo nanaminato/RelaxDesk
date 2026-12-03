@@ -135,8 +135,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
             };
             return new(counters is null ? stream : new TrafficAccountingStream(stream, sharedCounters: counters));
         }
-        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError ||
-            error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error))
         { throw new AuthenticationException("Device relay authentication failed", error); }
         catch (Exception error) when (error is HttpRequestException or WebSocketException)
         { throw new IOException("Device relay connection failed", error); }

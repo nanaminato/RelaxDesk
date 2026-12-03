@@ -137,7 +137,7 @@ internal static class DeviceDirectoryChecks
             using (var untrusted = new DeviceDirectoryClient(https, serverId))
             {
                 try { await untrusted.Lookup("100000000", ct); throw new InvalidOperationException("Untrusted TLS accepted"); }
-                catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError) { checks++; }
+                catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error)) { checks++; }
             }
             try { await wrongNamespace.Register(hostKey, fingerprint, ct); throw new InvalidOperationException("Wrong namespace accepted"); }
             catch (AuthenticationException) { checks++; }
@@ -156,7 +156,7 @@ internal static class DeviceDirectoryChecks
             using (var stalePin = new DeviceDirectoryClient(pinned with { CertificateSha256 = new string('F', 64) }))
             {
                 try { await stalePin.Lookup("100000000", ct); throw new InvalidOperationException("Changed pinned certificate accepted"); }
-                catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError) { checks++; }
+                catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error)) { checks++; }
             }
 
             var register = new DeviceDirectoryChallengeRequest(DeviceDirectoryOperation.Register, hostPublicKey, fingerprint);

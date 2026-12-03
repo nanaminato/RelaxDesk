@@ -391,7 +391,13 @@ public sealed partial class MainActivity : Activity
                     using var attempt = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
                     attempt.CancelAfter(TimeSpan.FromMilliseconds(candidates.Length == 1 ? 3000 : Math.Max(250, 2700 / candidates.Length)));
                     try { if (await probe(candidate, attempt.Token)) return online; }
-                    catch (System.Security.Authentication.AuthenticationException) { unverified = true; }
+                    catch (System.Security.Authentication.AuthenticationException)
+                    {
+                        if (online == "Devices.Online") return "Devices.Unverified";
+                        unverified = true;
+                    }
+                    catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error))
+                    { return "Devices.Unverified"; }
                     catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or
                         System.Net.Sockets.SocketException or System.Text.Json.JsonException or OperationCanceledException)
                     { unknown |= online == "Devices.Online"; }
