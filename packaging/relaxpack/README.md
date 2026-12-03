@@ -67,6 +67,8 @@ if (Test-Path -LiteralPath $target) { throw 'Choose an unused install directory'
 
 ## 同载荷实测
 
+在 Windows Home 上，用下载的 `7e8acd4` 候选包验证了两个角色的跨部署模式升级。框架依赖版 `91cd625` 升至自包含版时，Host 和 Viewer 单次升级分别用时 4.034 s 和 1.554 s。自包含版 `427d782` 升至框架依赖版时，分别用时 2.879 s 和 1.461 s。四条升级路径均通过文件占用与降级拦截、修复、程序版本、双快捷方式、卸载及外部数据保留检查。两组源版本不同，计时只代表各自单次运行。
+
 使用 `33f4598` 框架依赖角色载荷和含完成页可选启动功能的引擎，在 Windows Home 上重新构建组合候选。首次静默安装显式选中桌面组件。Host 和 Viewer 均通过双快捷方式、已安装应用登记及图标、版本和缓存卸载验收。Viewer 通过 Windows Shell 按 `relaxpack-rdesk.exe` 名称执行版本检查，卸载清理了候选 App Paths 登记，原有 `rdesk.exe` 登记保持不变。候选包和报告位于本机 `build/relaxpack-home-combined-candidates` 和 `build/relaxpack-home-combined-validation`。本轮只执行静默路径。
 
 在本机 Windows Home x64 build 26300 上，框架依赖的 Host 和 Viewer 候选包从 `91cd625` 升级到 `33f4598`。两个角色通过独立的首次静默安装验收和静默升级验收。核对了程序版本、每个角色的两个快捷方式、已安装应用登记及缓存卸载器、卸载清理和安装目录外数据保留。升级验收额外核对文件占用拦截、降级拦截和修复。Host 和 Viewer 单次升级分别用时 2.330 s 和 1.385 s，采样工作集峰值分别为 33,599,488 B 和 23,097,344 B。本轮候选包未配置 Viewer 运行别名，Inno 迁移与图形安装仍待在 Windows Home 验收。
