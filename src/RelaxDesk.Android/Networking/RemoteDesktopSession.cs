@@ -214,6 +214,11 @@ internal sealed class RemoteDesktopSession : IDisposable
             RequestTotp = requestTotp
         };
         string connectStep = "control-tcp";
+        client.IceRecoveryDiagnostic += message =>
+        {
+            if (DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Info("RelaxDesk", $"{message} correlation_id={diagnosticId}");
+        };
         client.ConnectionStepChanged += step =>
         {
             connectStep = step;
