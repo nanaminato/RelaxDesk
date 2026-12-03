@@ -38,6 +38,8 @@ Windows x64 build 26300，.NET SDK 11.0.100。由当前 Viewer 工程发布目�
 
 ## 同载荷实测
 
+使用 `33f4598` 框架依赖角色载荷和含完成页可选启动功能的引擎，在 Windows Home 上重新构建组合候选。首次静默安装显式选中桌面组件。Host 和 Viewer 均通过双快捷方式、已安装应用登记及图标、版本和缓存卸载验收。Viewer 通过 Windows Shell 按 `relaxpack-rdesk.exe` 名称执行版本检查，卸载清理了候选 App Paths 登记，原有 `rdesk.exe` 登记保持不变。候选包和报告位于本机 `build/relaxpack-home-combined-candidates` 和 `build/relaxpack-home-combined-validation`。本轮只执行静默路径。
+
 在本机 Windows Home x64 build 26300 上，框架依赖的 Host 和 Viewer 候选包从 `91cd625` 升级到 `33f4598`。两个角色通过独立的首次静默安装验收和静默升级验收。核对了程序版本、每个角色的两个快捷方式、已安装应用登记及缓存卸载器、卸载清理和安装目录外数据保留。升级验收额外核对文件占用拦截、降级拦截和修复。Host 和 Viewer 单次升级分别用时 2.330 s 和 1.385 s，采样工作集峰值分别为 33,599,488 B 和 23,097,344 B。本轮候选包未配置 Viewer 运行别名，Inno 迁移与图形安装仍待在 Windows Home 验收。
 
 本机工作区的 `build/relaxpack-framework-comparison-relaxpack` 和 `build/relaxpack-framework-comparison-inno` 分别保留 `33f4598` 同载荷实验的候选包与 Inno 基线包。比较脚本会独立核对两个目录的 EXE 长度和 SHA-256。较新的 `build/relaxpack-role-report-contract` 保留 `91cd625` 载荷的两份未签名候选包及 `candidates.json`，对应的静默验收报告位于 `build/relaxpack-role-report-validation/fresh-results.json`。这些路径是本机生成目录。
