@@ -17,6 +17,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     readonly HttpMessageInvoker? pinnedSockets;
     readonly ECDsa viewerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     readonly TrafficAccountingCounters? videoTraffic;
+    readonly TrafficAccountingCounters? controlTraffic;
     long sequence;
     string? session;
 
@@ -40,10 +41,11 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     }
 
     internal DeviceRelayTransport(DeviceRelayTarget target, HttpMessageHandler handler, HttpMessageInvoker? sockets,
-        bool measureVideo = false)
+        bool measureVideo = false, bool measureControl = false)
     {
         this.target = target;
         videoTraffic = measureVideo ? new TrafficAccountingCounters() : null;
+        controlTraffic = measureControl ? new TrafficAccountingCounters() : null;
         if (sockets is null && target.Directory.CertificateSha256 is not null)
             pinnedSockets = new HttpMessageInvoker(handler, disposeHandler: false);
         this.sockets = sockets ?? pinnedSockets;
@@ -123,8 +125,13 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
                 classifyAuthenticationFailure: true).ConfigureAwait(false);
             opened = true;
             var stream = new RelaySocketStream(socket);
-            return new(kind == SessionStreamKind.Video && videoTraffic is not null
-                ? new TrafficAccountingStream(stream, sharedCounters: videoTraffic) : stream);
+            var counters = kind switch
+            {
+                SessionStreamKind.Video => videoTraffic,
+                SessionStreamKind.Control => controlTraffic,
+                _ => null
+            };
+            return new(counters is null ? stream : new TrafficAccountingStream(stream, sharedCounters: counters));
         }
         catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError ||
             error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
@@ -141,6 +148,8 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     }
 
     internal long VideoRelayReceivedBytes => videoTraffic is null ? 0 : Interlocked.Read(ref videoTraffic.ReadBytes);
+    internal ChannelTrafficSnapshot ControlRelayTraffic => controlTraffic is null ? new(0, 0) :
+        new(Interlocked.Read(ref controlTraffic.ReadBytes), Interlocked.Read(ref controlTraffic.WrittenBytes));
 
     async Task ReleaseReservation(string token)
     {

@@ -16,7 +16,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool InterruptHostProbe = false, bool StartWithDirectTcp = false, bool StandbyUnavailable = false, bool DirectTcpSoak = false,
     bool SameSessionFileRecovery = false, bool SameSessionControlFallback = false, bool ControlIdleSoak = false,
     bool BackgroundIdleSoak = false, bool MoveControlToDirectTcp = false, string? WpfDirectControlViewer = null,
-    bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false);
+    bool DropDirectControlBinding = false, bool MeasureRelayControlBaseline = false, bool MeasureControlTraffic = false);
 
 internal static class DeviceRelayChecks
 {
@@ -658,7 +658,8 @@ internal static class DeviceRelayChecks
             await Event("listening", rejectApproval: true);
 
             using var unavailableStandbySockets = ice?.StandbyUnavailable == true ? new HttpMessageInvoker(new RejectVideoUpgrade(handler())) : null;
-            using var transport = new DeviceRelayTransport(route, handler(), unavailableStandbySockets ?? sockets, measureVideo: ice is null || ice.BackgroundRecovery);
+            using var transport = new DeviceRelayTransport(route, handler(), unavailableStandbySockets ?? sockets,
+                measureVideo: ice is null || ice.BackgroundRecovery, measureControl: ice?.MeasureControlTraffic == true);
             var pathCache = ice is null && !relayOnly ? new ApprovedDirectPathCache(TimeProvider.System, allowLoopbackForTests: true) : null;
             var profile = Guid.NewGuid();
             using var stalledDirect = pathCache is not null ? new TcpListener(IPAddress.Loopback, 0) : null;
@@ -805,6 +806,47 @@ internal static class DeviceRelayChecks
                     migrationRead = null;
                 }
                 firstFrameToDirectControlMs = Stopwatch.GetElapsedTime(firstFrameAt).TotalMilliseconds;
+            }
+            if (ice?.MeasureControlTraffic == true)
+            {
+                var expectedControl = ice.MoveControlToDirectTcp ? SessionPath.PeerTcp : SessionPath.Relay;
+                var expectedPaths = new SessionPaths(SessionPath.PeerTcp, expectedControl);
+                const int requests = 12;
+                long trafficStarted = Stopwatch.GetTimestamp();
+                var initial = transport.ControlRelayTraffic;
+                long lastFrame = frame.Sequence;
+                for (int ping = 0; ping < requests; ping++)
+                {
+                    long sequence = firstPing + ping + 1;
+                    await viewer.WriteControl(new("ping-v2", Sequence: sequence), ct);
+                    var reply = await (migrationRead ?? viewer.ReadControl(ct));
+                    migrationRead = null;
+                    while (reply.Kind != "pong-v2" || reply.Sequence != sequence)
+                        reply = await viewer.ReadControl(ct);
+                    do { lastFrame = (await viewer.Video.Read(ct)).Sequence; }
+                    while (Stopwatch.GetElapsedTime(trafficStarted) < TimeSpan.FromSeconds(ping + 1));
+                    if (viewer.ReadSessionPaths() != expectedPaths)
+                        throw new IOException("Control traffic measurement changed paths");
+                }
+                var final = transport.ControlRelayTraffic;
+                long relayRx = final.ReadBytes - initial.ReadBytes;
+                long relayTx = final.WrittenBytes - initial.WrittenBytes;
+                if (lastFrame <= frame.Sequence || relayTx <= 0 || (ice.MoveControlToDirectTcp ? relayRx != 0 : relayRx <= 0))
+                    throw new IOException("Unexpected steady-state Relay traffic or no advancing video");
+                Console.WriteLine("ADAPTIVE_CONTROL_TRAFFIC " + JsonSerializer.Serialize(new
+                {
+                    Scenario = ice.MoveControlToDirectTcp ? "direct-control-migration" : "relay-control",
+                    DurationMs = Stopwatch.GetElapsedTime(trafficStarted).TotalMilliseconds,
+                    Requests = requests,
+                    RelayReadBytes = relayRx,
+                    RelayWrittenBytes = relayTx
+                }));
+                viewer.Dispose();
+                await Event("session-ended", rejectApproval: true);
+                await Send("STOP");
+                await process.WaitForExitAsync(ct);
+                if (process.ExitCode != 0) throw new IOException(await errors);
+                return;
             }
             if (ice?.BackgroundRecovery == true)
             {
@@ -1049,7 +1091,7 @@ internal static class DeviceRelayChecks
                     Console.WriteLine("PASS first file operation after 35 seconds without a file request verifies the original channel and upload bytes");
                 Console.WriteLine(viewer.FileUsesQuic
                     ? "PASS production QUIC file upload with concurrent " + (viewer.ControlUsesQuic ? "QUIC" : "Relay") + " control pong and video"
-                    : "PASS Relay control pong within one second during a paced file upload");
+                    : $"PASS {viewer.ReadSessionPaths().Control} control pong within one second during a paced file upload");
                 if (viewer.ControlUsesQuic)
                 {
                     var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

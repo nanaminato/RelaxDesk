@@ -63,6 +63,14 @@ if (args is ["--relay-direct-control-baseline", var baselineControlHost])
         (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true, MeasureRelayControlBaseline: true));
     return;
 }
+if (args is ["--relay-direct-control-traffic", var trafficHost, "baseline" or "migration"])
+{
+    bool migrate = args[2] == "migration";
+    await DeviceDirectoryChecks.Run(trafficHost, new(() => null,
+        (_, _) => throw new IOException("Unexpected UDP connection"), false, StartWithDirectTcp: true,
+        MoveControlToDirectTcp: migrate, MeasureRelayControlBaseline: !migrate, MeasureControlTraffic: true));
+    return;
+}
 if (args is ["--relay-direct-control-idle", var idleDirectControlHost])
 {
     await DeviceDirectoryChecks.Run(idleDirectControlHost, new(() => null,
