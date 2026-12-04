@@ -102,6 +102,8 @@ if (Test-Path -LiteralPath $target) { throw 'Choose an unused install directory'
 
 ## 同载荷实测
 
+在 Windows 11 Home x64 build 26300 上，两套框架依赖 Viewer 迁移安装器各交替启动 5 次。由 `Start-Process` 前开始计时，每轮轮询安装器进程及其子进程的 Viewer 主窗口，检测到窗口后关闭，未开始安装。RelaxPack 的首窗口耗时中位数为 312.54 ms（309.38–370.17 ms），Inno 为 839.69 ms（825.05–885.62 ms）。两套安装器均以英文运行。这组数据反映本机从进程启动到检测到窗口的时间，包含 Windows 调度和轮询延迟。[同载荷迁移套件](https://github.com/nanaminato/RelaxDesk/actions/runs/47130071325#artifacts)
+
 提交 `69ac281` 的 Windows 托管对照按部署模式从同一份角色 ZIP 构建 RelaxPack 候选包和 Inno 7.1.1 安装包。每种模式通过 81 项生命周期和迁移检查，确认 Viewer 偏好及设备库保留，并能回退到 Inno。下表为单次测量，编译耗时包含打包进程启动。[验收报告及候选包](https://github.com/nanaminato/RelaxDesk/actions/runs/47322901795#artifacts)
 
 | 部署模式 | 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 |
