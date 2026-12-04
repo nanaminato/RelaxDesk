@@ -465,6 +465,8 @@ static string DescribeError(Catalog catalog, Exception error) =>
     {
         InstallFileInUseException occupied => $"{catalog["fileInUse"]}\n{occupied.RelativePath}",
         InstallTransactionBusyException busy => $"{catalog["transactionBusy"]}\n{busy.Directory}",
+        InstallDiskSpaceException space => $"{catalog["insufficientDiskSpace"]}\n{space.Drive}\n"
+            + $"{catalog["requiredDiskBytes"]}: {space.RequiredBytes}\n{catalog["availableDiskBytes"]}: {space.AvailableBytes}",
         InstallDestinationException destination => (destination.Failure switch
         {
             InstallDestinationFailure.LocalFixedDriveRequired => catalog["destinationOnLocalDrive"],

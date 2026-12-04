@@ -16,7 +16,7 @@ The independent source export from `003f542` passed the Windows x64 and native W
 
 | Operation | Permissions | Failure and recovery |
 | --- | --- | --- |
-| Extract and verify | Write access to the selected local directory's parent | Extracts into a sibling staging directory and checks every digest before replacing anything. |
+| Extract and verify | Write access to the selected local directory's parent | Checks the selected payload size against space available on the destination volume before staging. Insufficient space reports the volume and required and available byte counts. Extracts into a sibling staging directory and checks every digest before replacing anything. |
 | Fresh install | Same | Publishes the staged tree by a same-volume directory rename. The target must be unused. |
 | Upgrade or reinstall | Same | Verifies the existing receipt and files, probes whether Windows allows existing owned files to be opened for writing before replacement, and retains a sibling backup. If Windows integration fails before post-install actions, Setup attempts to revert owned services, registry values and shortcuts, then restore the old tree. If rollback fails, Setup keeps the transaction directories for recovery. |
 | Repair | Same | The installed version's package restores missing files. Modified files require manual review. |

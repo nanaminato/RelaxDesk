@@ -133,8 +133,9 @@ using (var input = File.OpenRead(first[0]))
 using (var archive = Bundle.Open(input))
 {
     var oversized = inspected.Manifest with { Files = [inspected.Manifest.Files[0] with { Bytes = long.MaxValue }] };
-    var error = Expect<IOException>(() => Installer.Apply(root, archive, oversized, "install", _ => { }));
-    Require(error.Message.Contains("Insufficient space", StringComparison.Ordinal) && !Directory.Exists(root)
+    var error = Expect<InstallDiskSpaceException>(() => Installer.Apply(root, archive, oversized, "install", _ => { }));
+    Require(error.Drive == Path.GetPathRoot(root) && error.RequiredBytes == long.MaxValue
+        && error.AvailableBytes >= 0 && error.AvailableBytes < error.RequiredBytes && !Directory.Exists(root)
         && !Directory.EnumerateDirectories(work, "installed.relaxpack-stage-*").Any(),
         "Destination space preflight did not reject an impossible payload before staging");
 }

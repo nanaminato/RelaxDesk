@@ -236,7 +236,7 @@ public static class Installer
         catch (OverflowException error) { throw new InvalidDataException("Package size exceeds the supported range.", error); }
         long availableBytes = drive.AvailableFreeSpace;
         if (totalBytes > availableBytes)
-            throw new IOException($"Insufficient space on {drive.Name}: staging needs at least {totalBytes} bytes; {availableBytes} bytes are available.");
+            throw new InstallDiskSpaceException(drive.Name, totalBytes, availableBytes);
         if (registerInstalledApp is not null)
         {
             if (!machine && MachineInstall.IsAdministrator())
