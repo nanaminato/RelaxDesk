@@ -44,7 +44,7 @@ On Windows build 26300, a local workspace test copied a Windows executable, laun
 
 ## Release gates still open
 
-- Interactive UAC and graphical Windows Settings acceptance on clean Windows 10/11 Home remain open. The elevated Windows runner exercised service registration and removal against the real Service Control Manager.
+- Interactive UAC and machine-scope Windows Settings acceptance on Windows Home remain open. The elevated Windows runner exercised service registration and removal against the real Service Control Manager. Windows 10 Settings still needs a separate check.
 - Per-user registry deployment supports REG_SZ and REG_DWORD. Other registry value types, general machine-scope shell and registry integration, and PATH merging remain open. Automatic service restart and service accounts other than the supported LocalService remain outside the verified scope. Per-user registry and shortcut deployment use forward recovery after application commit. Desktop and Start-menu folder redirection changes during an existing installation remain unverified. Optional file components support CLI selection, localized graphical prompts and a recorded selection for upgrade and repair.
 - A full installation wizard and package-specific visual assets. The Bootstrapper supports localized titles and descriptions, a scrollable localized license dialog, native confirmation, cancellable progress during staging, and result dialogs, plus console interaction and silent operation.
 - Studio's tabs, forms, help, table headers, confirmation prompts and application-level diagnostics support English, Simplified Chinese, Traditional Chinese and Japanese. Underlying SDK, compiler and operating system messages retain their original wording. Studio remembers the interface language selected by the user. The System language option follows the Windows UI culture. `RELAXPACK_LANGUAGE` overrides the startup choice for that process. Studio forwards the active language to the built installer's preview.
@@ -52,6 +52,8 @@ On Windows build 26300, a local workspace test copied a Windows executable, laun
 - Authenticode acceptance with a trusted release certificate and timestamp service, and complete interruption/power-loss coverage.
 
 The ordinary WPF example completed graphical installation and completion-page launch on Windows Home x64. An external consumer also verified the graphical Viewer installation, optional desktop shortcut, completion-page launch, and cached graphical uninstall with a self-contained standard package. Both deployment modes passed silent migration and fallback against Inno Setup on Windows Home x64, including Shell resolution of the application alias after switching installers. [Consumer acceptance artifacts](https://github.com/nanaminato/RelaxDesk/actions/runs/47130071325#artifacts)
+
+On Windows 11 Home x64, the Installed Apps page displayed the per-user plain-files fixture name, version, publisher, and 1.00 KB estimated size. The registered cached engine then silently removed the fixture and its registry values. This fixture used the default icon.
 
 ## Studio desktop acceptance
 
