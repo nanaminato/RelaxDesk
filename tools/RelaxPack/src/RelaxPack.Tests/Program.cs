@@ -12,6 +12,13 @@ if (args is ["--driver-store-tests", var driverTestsDirectory])
     DriverStoreTests.Run(Path.Combine(Path.GetFullPath(driverTestsDirectory), Guid.NewGuid().ToString("N")));
     return 0;
 }
+if (args is ["--driver-store-preflight", var driverRoot, var driverInf, var driverCatalog, var driverTarget, _, ..])
+{
+    DriverPackagePreflight.Verify(driverRoot,
+        [new("preflight", driverInf, driverCatalog, driverTarget, "store", args[5..])]);
+    Console.WriteLine("PASS native Driver Store preflight (no write operations).");
+    return 0;
+}
 if (args.Length is not (2 or 4))
 {
     Console.Error.WriteLine("Usage: RelaxPack.Tests ENGINE.EXE WORK_DIRECTORY [SIGNTOOL.EXE CERTIFICATE_THUMBPRINT]");
@@ -82,6 +89,14 @@ var driverFailure = Expect<DriverPackageValidationException>(() => DriverPackage
     [rootDriver with { Inf = "sample.inf", Catalog = "sample.cat" }]));
 Require(driverFailure.DriverId == rootDriver.Id && driverFailure.InnerException is not null,
     "Invalid driver staging did not report the rejected declaration.");
+var storeDriver = rootDriver with { Mode = "store", HardwareId = null };
+var storeSetup = PackageCompiler.CompileWithArtifacts(driverProject with { Drivers = [storeDriver], PortableZip = false },
+    projectPath, engine, Path.Combine(work, "driver-store-artifact"), driverStoreDeployment: true)[0];
+Require(PackageCompiler.Inspect(storeSetup.Path, storeSetup.Sha256).Manifest is
+    { DriverStoreDeployment: true, DriverValidationOnly: false, Drivers: [{ Mode: "store" }] },
+    "Store package did not preserve its deployment mode.");
+Expect<InvalidDataException>(() => PackageCompiler.CompileWithArtifacts(driverProject, projectPath, engine,
+    Path.Combine(work, "driver-store-root-rejected"), driverStoreDeployment: true));
 foreach (string path in new[] { "../x", "aux.txt", "name:stream", "c:/foo", "a/..", @"a\b", "a." })
     Expect<InvalidDataException>(() => Paths.ValidateRelative(path));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files"), new("files")] }, projectPath));

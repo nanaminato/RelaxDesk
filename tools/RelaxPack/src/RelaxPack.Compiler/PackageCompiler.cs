@@ -201,18 +201,22 @@ public static class PackageCompiler
         .Select(artifact => artifact.Path).ToArray();
 
     public static BuildArtifact[] CompileWithArtifacts(Project project, string projectPath, string enginePath, string outputPath,
-        AuthenticodeOptions? signing = null, bool driverValidationOnly = false)
+        AuthenticodeOptions? signing = null, bool driverValidationOnly = false, bool driverStoreDeployment = false)
     {
         var plan = Plan(project, projectPath);
-        if ((project.Drivers is { Length: > 0 }) != driverValidationOnly)
-            throw ProjectValidation.Error("$.drivers", "Driver projects require --driver-validation-only. This option requires driver declarations.");
-        if (driverValidationOnly)
+        if ((project.Drivers is { Length: > 0 }) != (driverValidationOnly || driverStoreDeployment)
+            || (driverValidationOnly && driverStoreDeployment))
+            throw ProjectValidation.Error("$.drivers", "Driver projects require --driver-validation-only or --driver-store-deployment.");
+        if (driverValidationOnly || driverStoreDeployment)
         {
             Paths.NoLinks(enginePath);
             var version = FileVersionInfo.GetVersionInfo(enginePath);
+            var required = driverStoreDeployment ? new Version(0, 1, 4) : new Version(0, 1, 3);
             if (version.ProductName != "RelaxPack.Bootstrapper" ||
-                new Version(version.FileMajorPart, version.FileMinorPart, version.FileBuildPart) < new Version(0, 1, 3))
-                throw ProjectValidation.Error("$.drivers", "A driver validation package requires RelaxPack Bootstrapper 0.1.3 or later.");
+                new Version(version.FileMajorPart, version.FileMinorPart, version.FileBuildPart) < required)
+                throw ProjectValidation.Error("$.drivers", $"A driver package requires RelaxPack Bootstrapper {required} or later.");
+            if (driverStoreDeployment && project.Drivers!.Any(driver => driver.Mode != "store"))
+                throw ProjectValidation.Error("$.drivers", "This bootstrapper supports deployment for store mode only.");
             if (signing is not null || project.PortableZip || project.RegisterInstalledApp)
                 throw ProjectValidation.Error("$.drivers", "Turn off signing, portable ZIP output and Installed Apps registration for driver validation packages.");
             using var image = File.OpenRead(enginePath);
@@ -279,7 +283,8 @@ public static class PackageCompiler
                     EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope,
                     Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp,
                     InstallerCatalogs: project.InstallerCatalogs, InstalledAppIcon: project.InstalledAppIcon,
-                    LaunchAfterInstall: project.LaunchAfterInstall, Drivers: project.Drivers, DriverValidationOnly: driverValidationOnly);
+                    LaunchAfterInstall: project.LaunchAfterInstall, Drivers: project.Drivers, DriverValidationOnly: driverValidationOnly,
+                    DriverStoreDeployment: driverStoreDeployment);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }

@@ -13,7 +13,7 @@ try
 {
     if (args is ["--version"])
     {
-        Console.WriteLine("RelaxPack Bootstrapper 0.1.3");
+        Console.WriteLine("RelaxPack Bootstrapper 0.1.4");
         return 0;
     }
 
@@ -489,6 +489,7 @@ static string DescribeError(Catalog catalog, Exception error) =>
         DriverPackageValidationException validation => validation.DriverId is { } driver
             ? $"{catalog["driverValidationFailed"]}\n{driver}\n{validation.InnerException?.Message}"
             : catalog["driverValidationCompleted"],
+        DriverStoreDeploymentException deployment => $"{catalog["driverStoreIncomplete"]}\n{deployment.DriverId}: {deployment.Result}",
         InstallTransactionBusyException busy => $"{catalog["transactionBusy"]}\n{busy.Directory}",
         InstallDiskSpaceException space => $"{catalog["insufficientDiskSpace"]}\n{space.Drive}\n"
             + $"{catalog["requiredDiskBytes"]}: {space.RequiredBytes}\n{catalog["availableDiskBytes"]}: {space.AvailableBytes}",

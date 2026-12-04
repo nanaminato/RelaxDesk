@@ -118,7 +118,9 @@ public static class Bundle
         InstallerCatalog.Validate(manifest.InstallerCatalogs);
         var components = Project.ValidateComponents(manifest.Components);
         InstallDriver.Validate(manifest.Drivers, manifest.Scope, components);
-        if (manifest.DriverValidationOnly != (manifest.Drivers is { Length: > 0 })
+        if ((manifest.DriverValidationOnly || manifest.DriverStoreDeployment) != (manifest.Drivers is { Length: > 0 })
+            || (manifest.DriverValidationOnly && manifest.DriverStoreDeployment)
+            || (manifest.DriverStoreDeployment && manifest.Drivers!.Any(driver => driver.Mode != "store"))
             || (manifest.DriverValidationOnly && manifest.RegisterInstalledApp))
             throw new InvalidDataException("Driver packages must be explicitly marked as validation-only.");
         RuntimeRequirement.Validate(manifest.RuntimeRequirements, components);

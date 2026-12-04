@@ -83,7 +83,8 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
         {
             Drivers = project.Drivers is { Length: > 0 }
                 ? project.Drivers.Where(driver => driver.Component is null || selected.Contains(driver.Component))
-                    .Select(driver => new PlannedDriver(driver, "administrator-token", "deployment-unavailable")).ToArray()
+                    .Select(driver => new PlannedDriver(driver, "administrator-token",
+                        driver.Mode == "store" ? "requires-explicit-store-deployment" : "deployment-unavailable")).ToArray()
                 : null,
             CompilationBlocker = project.Drivers is { Length: > 0 } ? "DRIVER_DEPLOYMENT_UNAVAILABLE" : null,
             RegistryTargets =

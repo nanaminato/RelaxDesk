@@ -106,7 +106,9 @@ public static class Installer
         InstallService.Validate(manifest.Services, manifest.Product.Id, manifest.Scope);
         InstallDriver.Validate(manifest.Drivers, manifest.Scope,
             (manifest.Components ?? []).Select(component => component.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
-        if (manifest.DriverValidationOnly != (manifest.Drivers is { Length: > 0 })
+        if ((manifest.DriverValidationOnly || manifest.DriverStoreDeployment) != (manifest.Drivers is { Length: > 0 })
+            || (manifest.DriverValidationOnly && manifest.DriverStoreDeployment)
+            || (manifest.DriverStoreDeployment && manifest.Drivers!.Any(driver => driver.Mode != "store"))
             || (manifest.DriverValidationOnly && (operation != "install" || registerInstalledApp is not null)))
             throw new InvalidDataException("Driver validation packages cannot maintain or register an installation.");
         if (machine)
@@ -142,6 +144,7 @@ public static class Installer
             ? new RegistryDeployment(new WindowsRegistry(machine: true), manifest.Product.Id)
             : new RegistryDeployment(userRegistry ?? new WindowsRegistry(machine: false));
         var services = machine ? new ServiceDeployment(new WindowsServiceRegistry(), root, manifest.Product.Id) : null;
+        var driverStore = machine ? new DriverStoreProductDeployment(parent, log) : null;
         bool resumedUninstall = Directory.Exists(removal);
         if (resumedUninstall)
         {
@@ -156,7 +159,7 @@ public static class Installer
             if (operation == "uninstall")
                 return;
         }
-        Recover(root, backup, manifest.Product.Id, operation == "repair", shortcuts, registry, services, log);
+        Recover(root, backup, manifest.Product.Id, operation == "repair", shortcuts, registry, services, driverStore, log);
 
         var old = ReadInstallation(root, manifest.Product.Id, allowMissing: operation == "repair");
         if (old is null && operation != "install")
@@ -189,6 +192,7 @@ public static class Installer
             if (applicable.Any(action => action.Phase == "preUninstall"))
                 ReadInstallation(root, manifest.Product.Id, allowMissing: false);
             beginCommit?.Invoke();
+            driverStore?.Remove(old);
             // The rename is the commit. The distinct destination makes any
             // interrupted cleanup distinguishable from an interrupted upgrade.
             log("Committing uninstall.");
@@ -221,8 +225,13 @@ public static class Installer
             Files = manifest.Files.Where(file => file.Component is null || enabled.Contains(file.Component)).ToArray(),
             Shortcuts = manifest.Shortcuts?.Where(item => item.Component is null || enabled.Contains(item.Component)).ToArray(),
             SelectedComponents = available.Length == 0 ? null : selected,
-            OwnedRegistry = RegistryDeployment.Resolve(manifest.Registry, manifest.EnvironmentVariables, root)
+            OwnedRegistry = RegistryDeployment.Resolve(manifest.Registry, manifest.EnvironmentVariables, root),
+            Drivers = manifest.Drivers?.Where(driver => driver.Component is null || enabled.Contains(driver.Component)).ToArray()
         };
+        deployed = deployed with { DriverStoreDeployment = manifest.DriverStoreDeployment && deployed.Drivers is { Length: > 0 } };
+        if (deployed.Drivers is { Length: 0 })
+            deployed = deployed with { Drivers = null };
+        DriverStoreProductDeployment.RequireCompatibleUpgrade(old, deployed);
         long totalBytes;
         try { totalBytes = deployed.Files.Sum(file => file.Bytes); }
         catch (OverflowException error) { throw new InvalidDataException("Package size exceeds the supported range.", error); }
@@ -261,10 +270,11 @@ public static class Installer
             }
             if (manifest.DriverValidationOnly)
             {
-                DriverPackagePreflight.Verify(staging, manifest.Drivers!
-                    .Where(driver => driver.Component is null || enabled.Contains(driver.Component)));
+                DriverPackagePreflight.Verify(staging, deployed.Drivers ?? []);
                 throw new DriverPackageValidationException();
             }
+            if (deployed.Drivers is { Length: > 0 } selectedDrivers)
+                DriverPackagePreflight.Verify(staging, selectedDrivers);
             deployed = deployed with { OwnedShortcuts = ShortcutDeployment.Stage(staging, root, deployed) };
             shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts, verifyOnly: true);
             using (var receipt = new FileStream(Path.Combine(staging, Paths.ReceiptName), FileMode.CreateNew))
@@ -336,6 +346,9 @@ public static class Installer
                 }
                 throw;
             }
+            // Once driver publication starts, file rollback alone cannot unwind
+            // Windows state. Keep the published receipt and any previous tree.
+            driverStore?.Publish(root, deployed);
             try
             {
                 if (operation == "install")
@@ -438,7 +451,7 @@ public static class Installer
     }
 
     private static void Recover(string root, string backup, string id, bool allowMissing, ShortcutDeployment shortcuts,
-        RegistryDeployment registry, ServiceDeployment? services, Action<string> log)
+        RegistryDeployment registry, ServiceDeployment? services, DriverStoreProductDeployment? drivers, Action<string> log)
     {
         if (!Directory.Exists(backup))
             return;
@@ -456,6 +469,7 @@ public static class Installer
         shortcuts.Update(prior?.OwnedShortcuts, active?.OwnedShortcuts);
         registry.Update(prior?.OwnedRegistry, active?.OwnedRegistry);
         services?.Update(prior?.Services, active?.Services);
+        drivers?.Publish(root, active);
         RemoveBackup(backup, id);
         log("Finished cleaning up the previous transaction.");
     }
@@ -523,8 +537,20 @@ public static class Installer
             return null;
         InstallerCatalog.Validate(receipt.InstallerCatalogs);
         InstallService.Validate(receipt.Services, id, receipt.Scope);
-        if (receipt.DriverValidationOnly || receipt.Drivers is { Length: > 0 })
-            throw new InvalidDataException("Driver validation packages cannot leave an installation receipt.");
+        if (receipt.DriverValidationOnly || receipt.DriverStoreDeployment != (receipt.Drivers is { Length: > 0 })
+            || (receipt.DriverStoreDeployment && receipt.Drivers!.Any(driver => driver.Mode != "store")))
+            throw new InvalidDataException("Invalid driver installation receipt.");
+        if (receipt.Drivers is { Length: > 0 } drivers)
+        {
+            InstallDriver.Validate(drivers, receipt.Scope,
+                (receipt.Components ?? []).Select(component => component.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
+            var files = receipt.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
+            foreach (var driver in drivers)
+                foreach (var (file, _) in driver.PayloadPaths(0))
+                    if (!files.TryGetValue(file, out var payload)
+                        || !string.Equals(payload.Component, driver.Component, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("A driver file is missing from its installation receipt component.");
+        }
         foreach (var service in receipt.Services ?? [])
             if (!receipt.Files.Any(file => file?.Component is null && string.Equals(file?.Path, service.Executable, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("Service executable is missing from the installation receipt.");

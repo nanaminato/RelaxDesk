@@ -13,6 +13,33 @@ public sealed record DriverPackageInspection(DriverInfInspection Inf, string Arc
 
 public static unsafe partial class WindowsDriverStore
 {
+    internal static void RejectSecondaryInf(string path)
+    {
+        using var handle = SetupOpenInfFile(path, 0, 2, 0);
+        if (handle.IsInvalid)
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        const int capacity = 256;
+        char* buffer = stackalloc char[capacity];
+        for (uint index = 0; ; index++)
+        {
+            if (!SetupEnumInfSections(handle, index, buffer, capacity, out uint length))
+            {
+                int error = Marshal.GetLastPInvokeError();
+                if (error == 259)
+                    return;
+                throw new Win32Exception(error);
+            }
+            if (length is 0 or > capacity)
+                throw new InvalidDataException("Invalid INF section name.");
+            string section = new(buffer, 0, (int)length - 1);
+            if (SetupFindFirstLine(handle, section, "CopyINF", out _))
+                throw new InvalidDataException("Packages with CopyINF require multi-package recovery.");
+            int lookup = Marshal.GetLastPInvokeError();
+            if (unchecked((uint)lookup) is not (0xE0000102 or 0x800F0102))
+                throw new Win32Exception(lookup);
+        }
+    }
+
     public static DriverPackageInspection InspectPackage(string infPath, string architecture, string[] members)
     {
         Machine expected = architecture switch
@@ -144,4 +171,19 @@ public static unsafe partial class WindowsDriverStore
 
     [LibraryImport("setupapi.dll")]
     private static partial void SetupCloseInfFile(nint handle);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct InfContext
+    {
+        public nint Inf, CurrentInf;
+        public uint Section, Line;
+    }
+
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupEnumInfSectionsW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupEnumInfSections(InfHandle handle, uint index, char* buffer, uint capacity, out uint required);
+
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupFindFirstLineW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupFindFirstLine(InfHandle handle, string section, string key, out InfContext context);
 }
