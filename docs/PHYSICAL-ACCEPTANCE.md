@@ -109,6 +109,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 在同一双栈 LAN 上，把已信任目录设备的原 IPv4 备用端点手工改成 Windows 主机的 IPv6 地址与新端口。编辑时目录已停止。新端口使用仅允许平板 IPv6 来源的 IPv6-only TCP 转发器，后端是同一回环合成 Host。转发器收到平板的 IPv6 连接，Host 核对原平板设备密钥，Viewer 沿用已保存的 Host 指纹。视频和控制均为 `DirectTcp`。从尝试开始至首帧为 1,563 ms，协商完成至首帧为 171 ms。两台设备保持双栈，覆盖手工更新后使用 IPv6 传输的应用场景。见 `build/adaptive-tablet-ice/tablet-directory-ipv6-move.log`。
 
+使用同一 ARM64 平板和 `2ed9929` Windows 发布包的回环合成 Host，通过临时 HTTPS 目录及 Relay 建立控制会话。测试后端禁用 UDP，仅向该平板开放 Host 通告的 TCP 候选。控制从 `Relay` 迁到 `PeerTcp`，首帧时视频和控制均为 `PeerTcp`，协商完成至首帧为 580 ms。夹具关闭最后建立的直连 TCP 流后，平板在同一关联 ID 上报告控制回到 `Relay`，视频仍为 `PeerTcp`，未发起新连接。从关闭到测试端观察到回退为 2,842 ms，含日志轮询。见 `build/adaptive-tablet-ice/tablet-direct-control-migration-retry.log`。触摸或按键在切换前后的释放仍需真实桌面验证。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
