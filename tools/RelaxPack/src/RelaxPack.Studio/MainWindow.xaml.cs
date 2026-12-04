@@ -68,6 +68,7 @@ public partial class MainWindow : Window
         RegistryType.ItemsSource = new RegistryTypeOption[]
         {
             new(RegistryValueKind.String, "REG_SZ"),
+            new(RegistryValueKind.ExpandString, "REG_EXPAND_SZ"),
             new(RegistryValueKind.DWord, "REG_DWORD"),
             new(RegistryValueKind.QWord, "REG_QWORD")
         };
@@ -163,7 +164,13 @@ public partial class MainWindow : Window
             registry.Add(new RegistryRow
             {
                 Key = entry.Key, Name = entry.Name, Value = entry.Value,
-                Type = entry.Qword ? RegistryValueKind.QWord : entry.Dword ? RegistryValueKind.DWord : RegistryValueKind.String
+                Type = entry switch
+                {
+                    { ExpandString: true } => RegistryValueKind.ExpandString,
+                    { Qword: true } => RegistryValueKind.QWord,
+                    { Dword: true } => RegistryValueKind.DWord,
+                    _ => RegistryValueKind.String
+                }
             });
         shortcuts.Clear();
         foreach (var entry in project.Shortcuts ?? [])
@@ -262,7 +269,8 @@ public partial class MainWindow : Window
                 string.IsNullOrWhiteSpace(row.Group) ? null : row.Group.Trim(),
                 string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
             registry.Count == 0 ? null : registry.Select(row => new RegistryString(row.Key.Trim(), row.Name, row.Value,
-                Dword: row.Type == RegistryValueKind.DWord, Qword: row.Type == RegistryValueKind.QWord)).ToArray(),
+                Dword: row.Type == RegistryValueKind.DWord, Qword: row.Type == RegistryValueKind.QWord,
+                ExpandString: row.Type == RegistryValueKind.ExpandString)).ToArray(),
             environment.Count == 0 ? null : environment.Select(row => new UserEnvironmentVariable(row.Name.Trim(), row.Value)).ToArray(),
             actions.Count == 0 ? null : actions.Select(row => new InstallAction(row.Phase.Trim(), row.Executable.Trim(),
                 JsonSerializer.Deserialize<string[]>(row.Arguments), row.TimeoutSeconds)).ToArray(),

@@ -235,12 +235,16 @@ public static class PackageCompiler
                 engine.Position = 0;
                 engine.CopyTo(output);
             }
-            if ((project.Registry ?? []).Any(entry => entry.Qword))
+            var registry = project.Registry ?? [];
+            var requiredEngine = registry.Any(entry => entry.ExpandString) ? (Type: "REG_EXPAND_SZ", Version: new Version(0, 1, 2))
+                : registry.Any(entry => entry.Qword) ? (Type: "REG_QWORD", Version: new Version(0, 1, 1))
+                : default;
+            if (requiredEngine.Version is { } minimumVersion)
             {
                 FileVersionInfo info = FileVersionInfo.GetVersionInfo(setupPath);
                 var version = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart);
-                if (info.ProductName != "RelaxPack.Bootstrapper" || version < new Version(0, 1, 1))
-                    throw ProjectValidation.Error("$.registry", "REG_QWORD requires RelaxPack Bootstrapper 0.1.1 or later. Publish a current engine and retry the build.");
+                if (info.ProductName != "RelaxPack.Bootstrapper" || version < minimumVersion)
+                    throw ProjectValidation.Error("$.registry", $"{requiredEngine.Type} requires RelaxPack Bootstrapper {minimumVersion} or later. Publish a current engine and retry the build.");
             }
             string payload = Path.Combine(staging, "payload.tmp");
             Manifest manifest;

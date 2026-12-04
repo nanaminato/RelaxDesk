@@ -169,6 +169,8 @@ Add `registry` in JSON or use Studio's Registry tab. Entries have a `key` under 
 
 `REG_QWORD` requires RelaxPack Bootstrapper 0.1.1 or later. CLI and Studio builds check the Windows executable's version metadata without running it. If the selected engine is older, publish a current engine with `publish-engine.ps1` and select it for the build.
 
+Choose `REG_EXPAND_SZ` in Studio or set `expandString: true` in JSON to preserve references such as `%LOCALAPPDATA%` for Windows to expand when the value is read. This setting requires Bootstrapper 0.1.2 or later and applies to per-user registry entries under `Software/`.
+
 Add `environmentVariables` or use Studio's Environment tab to declare named string values for the current Windows user. Values can include `{installDir}`. Setup tracks these values in its receipt and sends a best-effort Windows environment-change notification after reconciling them. Existing processes keep their inherited environment. This field operates on complete values and does not merge PATH segments. See [Windows user environment behavior](https://learn.microsoft.com/en-us/dotnet/api/System.Environment.SetEnvironmentVariable).
 
 Use Studio's Actions tab or `actions` to declare `preInstall`, `postInstall`, `preUninstall`, or `postUninstall`. The executable must be a required packaged `.exe`. Arguments are passed as a literal array with no shell parsing. The default timeout is 60 seconds. Setup asks before running actions, and silent deployments require `--allow-actions`. Actions run with the setup process's Windows token. Repair and automatic recovery skip actions.

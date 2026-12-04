@@ -685,6 +685,29 @@ if (OperatingSystem.IsWindows())
         Require(key!.GetValue(valueName) is null, "Uninstall left an owned QWORD");
     }
     Registry.CurrentUser.DeleteSubKey(nativeKey, throwOnMissingSubKey: false);
+
+    const string expandableText = @"%LOCALAPPDATA%\Example";
+    var expandableEntry = new RegistryString(dwordKey, valueName, expandableText, ExpandString: true);
+    var expandableProject = project with { Registry = [expandableEntry] };
+    Expect<InvalidDataException>(() => PackageCompiler.Plan(expandableProject with
+        { Registry = [expandableEntry with { Qword = true, Value = "1" }] }, projectPath));
+    var expandableSetup = PackageCompiler.Compile(expandableProject, projectPath, engine, Path.Combine(work, "registry-expandable"))[0];
+    Run(expandableSetup, 0);
+    using (var key = Registry.CurrentUser.OpenSubKey(nativeKey, writable: true))
+    {
+        Require(key is not null && key.GetValueKind(valueName) == RegistryValueKind.ExpandString
+            && Equals(key.GetValue(valueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames), expandableText)
+            && Equals(key.GetValue(valueName), Environment.ExpandEnvironmentVariables(expandableText)),
+            "Setup did not preserve the expandable registry text and its type");
+        key!.SetValue(valueName, expandableText, RegistryValueKind.String);
+        Run(expandableSetup, 4, "--uninstall");
+        Require(Equals(key.GetValue(valueName), expandableText) && Directory.Exists(root),
+            "Uninstall accepted a registry value with a different type");
+        key.SetValue(valueName, expandableText, RegistryValueKind.ExpandString);
+        Run(expandableSetup, 0, "--uninstall");
+        Require(key.GetValue(valueName) is null, "Uninstall left an owned expandable string");
+    }
+    Registry.CurrentUser.DeleteSubKey(nativeKey, throwOnMissingSubKey: false);
 }
 userRegistry.WritesBeforeFailure = 1;
 Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "install"));

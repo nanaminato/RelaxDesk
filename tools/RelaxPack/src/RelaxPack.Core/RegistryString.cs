@@ -5,15 +5,18 @@ namespace RelaxPack.Core;
 
 public sealed record RegistryString(string Key, string Name, string Value,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Dword = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Qword = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Qword = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExpandString = false)
 {
+    public sealed record ExpandableValue(string Text);
+
     public object ToNativeValue()
     {
         if (Dword)
             return unchecked((int)uint.Parse(Value, NumberStyles.None, CultureInfo.InvariantCulture));
         if (Qword)
             return unchecked((long)ulong.Parse(Value, NumberStyles.None, CultureInfo.InvariantCulture));
-        return Value;
+        return ExpandString ? new ExpandableValue(Value) : Value;
     }
 
     public static void Validate(RegistryString[]? entries, bool allowEnvironment = false)
@@ -49,6 +52,8 @@ public sealed record RegistryString(string Key, string Name, string Value,
                 throw ProjectValidation.Error(field + ".qword", "QWORD requires a registry value with DWORD disabled.");
             if (entry.Qword && !ulong.TryParse(entry.Value, NumberStyles.None, CultureInfo.InvariantCulture, out _))
                 throw ProjectValidation.Error(field + ".value", "Use an unsigned decimal integer from 0 to 18446744073709551615 for QWORD values.");
+            if (entry.ExpandString && (entry.Dword || entry.Qword || environment))
+                throw ProjectValidation.Error(field + ".expandString", "Use expandable strings only for registry values with both integer types disabled.");
             try
             {
                 Paths.ValidateRelative(entry.Key);

@@ -38,19 +38,28 @@ internal sealed partial class WindowsRegistry(bool machine) : IUserRegistry
     {
         using var parent = Root.OpenSubKey(key.Replace('/', '\\'));
         object? value = parent?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-        return value is null || parent!.GetValueKind(name) is RegistryValueKind.String or RegistryValueKind.DWord or RegistryValueKind.QWord
-            ? value : RegistryValueKind.Unknown;
+        if (value is null)
+            return null;
+        return parent!.GetValueKind(name) switch
+        {
+            RegistryValueKind.String or RegistryValueKind.DWord or RegistryValueKind.QWord => value,
+            RegistryValueKind.ExpandString when value is string text => new RegistryString.ExpandableValue(text),
+            _ => RegistryValueKind.Unknown
+        };
     }
 
     public void Write(string key, string name, object value)
     {
         using var parent = Root.CreateSubKey(key.Replace('/', '\\'));
-        parent.SetValue(name, value, value switch
-        {
-            int => RegistryValueKind.DWord,
-            long => RegistryValueKind.QWord,
-            _ => RegistryValueKind.String
-        });
+        if (value is RegistryString.ExpandableValue expandable)
+            parent.SetValue(name, expandable.Text, RegistryValueKind.ExpandString);
+        else
+            parent.SetValue(name, value, value switch
+            {
+                int => RegistryValueKind.DWord,
+                long => RegistryValueKind.QWord,
+                _ => RegistryValueKind.String
+            });
         parent.Flush();
     }
 
@@ -94,7 +103,7 @@ internal sealed class RegistryDeployment(IUserRegistry registry, string? machine
         RegistryString.Validate(after, allowEnvironment: true);
         if (machineProductId is not null && (before ?? []).Concat(after ?? []).Any(entry =>
             !entry.Key.Equals(InstalledAppRegistration.Key(machineProductId), StringComparison.OrdinalIgnoreCase)
-            || entry.Qword || entry.Dword != (entry.Name == "EstimatedSize")
+            || entry.ExpandString || entry.Qword || entry.Dword != (entry.Name == "EstimatedSize")
             || entry.Name is not ("DisplayName" or "DisplayVersion" or "Publisher" or "InstallLocation"
                 or "UninstallString" or "QuietUninstallString" or "DisplayIcon" or "EstimatedSize")))
             throw new InvalidDataException("Machine registry operations are limited to this product's Installed Apps entry.");
