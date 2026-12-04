@@ -77,6 +77,7 @@ public partial class MainWindow : Window
         InstallActions.ItemsSource = actions;
         ServiceEntries.ItemsSource = services;
         DriverEntries.ItemsSource = drivers;
+        DriverArchitecture.ItemsSource = new[] { "x64", "arm64" };
         ComponentTranslations.ItemsSource = componentTranslations;
         InstallerMessages.ItemsSource = installerMessages;
         RuntimeFramework.ItemsSource = new[] { "Microsoft.NETCore.App", "Microsoft.WindowsDesktop.App", "Microsoft.AspNetCore.App" };
@@ -106,6 +107,8 @@ public partial class MainWindow : Window
             Resources[key] = messages[languageIndex];
         foreach (var (column, key) in columnLabels)
             column.Header = Resources[key];
+        DriverMode.ItemsSource = new[] { "store", "pnp", "root" }.Select(mode =>
+            new DriverModeOption(mode, Text($"StudioDriverMode.{mode}"))).ToArray();
         if (initializedLanguage)
         {
             try { preferences?.SaveLanguage(selection); }
@@ -738,6 +741,17 @@ public partial class MainWindow : Window
             string phases = string.Join(", ", operation.AppliesTo.Select(phase => catalog[phase]));
             lines.Add($"• {Describe(operation.Id)} ({phases})\n  {Describe(operation.RequiredAccess)} → {Describe(operation.FailureBehavior)}");
         }
+        if (plan.DriverCompileOption is { } driverOption)
+        {
+            lines.Add("");
+            lines.Add(Text("StudioDriverBuildOption", driverOption));
+            foreach (var driver in plan.Drivers ?? [])
+            {
+                var package = driver.Package;
+                string hardware = package.HardwareId is { } id ? $" · {id}" : "";
+                lines.Add($"• {package.Id} · {Text($"StudioDriverMode.{package.Mode}")} · {package.Architecture}{hardware}");
+            }
+        }
         if (plan.RegistryTargets.Length != 0)
         {
             lines.Add("");
@@ -758,6 +772,8 @@ public partial class MainWindow : Window
         try
         {
             var project = ReadCurrent();
+            if (project.Drivers is { Length: > 0 })
+                throw new InvalidDataException(Text("StudioDriverUseCli"));
             if (string.IsNullOrWhiteSpace(Engine.Text) || string.IsNullOrWhiteSpace(Output.Text))
                 throw new InvalidDataException(Text("StudioNeedEngine"));
             string path = projectPath;
@@ -794,6 +810,8 @@ public partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(Engine.Text))
                 throw new InvalidDataException(Text("StudioPreviewEngine"));
             var project = ReadCurrent() with { PortableZip = false };
+            if (project.Drivers is { Length: > 0 })
+                throw new InvalidDataException(Text("StudioDriverUseCli"));
             string path = projectPath;
             string engine = Engine.Text;
             string language = interfaceLanguage;
@@ -884,6 +902,8 @@ public partial class MainWindow : Window
         public string HardwareId { get; set; } = "";
         public string Component { get; set; } = "";
     }
+
+    public sealed record DriverModeOption(string Id, string Label);
 
     public sealed class ServiceRow
     {

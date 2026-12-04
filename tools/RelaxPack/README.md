@@ -127,6 +127,8 @@ On a dedicated VM, `--driver-device-deployment` opts into PnP or ROOT device ope
 
 For a driver project, `driverCompileOption` reports the explicit deployment option for the complete package. The selected driver entries describe Store staging and the device effects of their modes. Operations show signature verification before file replacement, publication after file commit, and driver removal before deleting maintenance files. The preview uses the supplied component selection and does not read an installed product's receipt.
 
+Studio's Drivers page provides the supported architecture and deployment mode choices and opens the same deployment plan. Save the project and use the displayed compile option in the CLI when preparing a driver package for a dedicated Windows VM.
+
 `registryTargets` lists the hive, key, value name, and Windows type for declared registry values and user environment variables. An empty value name means the default value. Studio's deployment preview displays these targets, and the CLI continues to include the original `registry` and `environmentVariables` declarations. Windows Installed Apps registration is reported separately in `installedApp`.
 
 When applicable, `operations` includes `authorize-machine-installation`, `accept-license`, and `offer-launch`. These entries describe which phases require an administrator token or license consent, and when a non-elevated graphical installer can offer to open the installed application.
