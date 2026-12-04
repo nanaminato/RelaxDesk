@@ -57,4 +57,6 @@ On Windows x64 build 26300, Studio imported a plain payload directory, enabled c
 
 For .NET import, Studio opened two-project `.slnx` and legacy `.sln` fixtures, selected a project, and saved its metadata and relative publish source. The CLI compiled the saved projects, and the resulting installers installed, ran, and uninstalled the selected console application.
 
+On Windows x64, CLI import of a console project with MSBuild `ApplicationIcon` wrote a project-relative `.ico` path even though the packaging project lived in a sibling directory. Windows extracted pixel-identical 32 × 32 icons from the published apphost and the compiled Native AOT Setup.exe.
+
 Studio's Build page signed the plain-files example with Windows SDK SignTool and a temporary self-signed certificate. The emitted installer exposed the expected signer thumbprint, and CLI inspection verified its payload and the SHA-256 recorded after signing. Windows did not report the temporary signer as trusted. The test removed the certificate and its private key afterward.
