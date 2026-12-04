@@ -12,7 +12,7 @@ public sealed partial class ViewerWindow
     CancellationTokenSource? connectionRun;
     ConnectionPhase connectionPhase;
     int connectionGeneration;
-    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false, IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints=null, Guid DeviceProfileId=default, ConnectionPathPreference PathPreference=ConnectionPathPreference.Automatic, ConnectionEndpoint? RequiredDirectEndpoint=null, bool RecoverIceAfterTcpReconnect=false, IReadOnlyList<DeviceRelayTarget>? DirectoryAliases=null)
+    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false, IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints=null, Guid DeviceProfileId=default, ConnectionPathPreference PathPreference=ConnectionPathPreference.Automatic, ConnectionEndpoint? RequiredDirectEndpoint=null, bool RecoverUdpAfterTcpReconnect=false, IReadOnlyList<DeviceRelayTarget>? DirectoryAliases=null)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
     sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
         bool RequiresTcpRecovery, bool RouteChanged = false);
@@ -106,7 +106,7 @@ public sealed partial class ViewerWindow
                     result.RequiresTcpRecovery, recoveringNetwork, result.RouteChanged, target.Relay is not null);
                 recoveringNetwork = transportRecovery.RecoveringNetwork;
                 if (transportRecovery.ForceTcp)
-                    target = target with { RecoverIceAfterTcpReconnect = target.RecoverIceAfterTcpReconnect ||
+                    target = target with { RecoverUdpAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect ||
                         target.Network == NetworkMode.Auto, Network = NetworkMode.Tcp };
                 bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);
                 if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || transportRecovery.Retry) || (smoke is not null && !smoke.ReconnectTest))

@@ -188,7 +188,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
-        bool datagrams = allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp ||
+        bool recoverDirectQuic = reconnectOnly && preferTcp && relay is null;
+        bool datagrams = allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp || recoverDirectQuic ||
             reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic && LibjuiceIceVideoPath.Available);
         using var client = new SessionClient
         {
@@ -201,7 +202,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             DeviceProfileId = deviceProfileId,
             Network = preferTcp ? NetworkMode.Tcp : NetworkMode.Auto,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
-            RequestQuicRecovery = datagrams && relay is not null,
+            RequestQuicRecovery = datagrams,
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicControl = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestControlFallback = true,
@@ -210,6 +211,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             OpenIceVideo = datagrams && relay is not null ? () => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) : null,
             OpenRecoveryIceVideo = datagrams && relay is not null ? attempt => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost, stunAttempt: attempt) : null,
             RecoverIceAfterTcpReconnect = preferTcp && datagrams,
+            RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,
             H264Only = true,
             RequestPointerSync = true,
             RequestVideoScaling = true,

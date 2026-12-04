@@ -86,6 +86,7 @@ public sealed class SessionClient : IDisposable
     public Func<IIceVideoPath?>? OpenIceVideo { get; init; }
     public Func<long, IIceVideoPath?>? OpenRecoveryIceVideo { get; init; }
     public bool RecoverIceAfterTcpReconnect { get; init; }
+    public bool RecoverDirectQuicAfterTcpReconnect { get; init; }
     public bool UsesIceVideo => Video?.TransportName == "UDP" &&
         (Volatile.Read(ref recoveredVideoPath) is { } recovered ? recovered.Ice : Volatile.Read(ref iceVideo)) is not null;
     bool initialDirectTcpVideo;
@@ -655,6 +656,9 @@ public sealed class SessionClient : IDisposable
             RecoverIceAfterTcpReconnect && RequestQuicRecovery && ConnectQuic is not null &&
             OpenRecoveryIceVideo is not null && PathPreference == ConnectionPathPreference.Automatic &&
             ActiveTransport is DeviceRelayTransport;
+        bool requestDirectAfterTcpReconnect = userName is not null && reconnectOnly && Network == NetworkMode.Tcp &&
+            RecoverDirectQuicAfterTcpReconnect && RequestQuicRecovery && ConnectQuic is not null &&
+            directPeerAddress is not null && ActiveTransport is DirectTcpSessionTransport;
         bool requestDirectTcp = !relayOnly && RequestDirectTcp && ActiveTransport is DeviceRelayTransport && Network == NetworkMode.Auto && !reconnectOnly;
         bool requestDirectControl = RequestDirectControlMigration && requestDirectTcp && userName is not null;
         var requestedNetwork = ConnectQuic is not null && (directPeerAddress is not null || requestIce) && Network != NetworkMode.Tcp
@@ -687,7 +691,7 @@ public sealed class SessionClient : IDisposable
         if (requestIceRefresh) offeredCodecs = [.. offeredCodecs, IceVideoProtocol.RefreshCapability];
         // The consent-only handshake is compatible with Hosts that accept only video codecs in this list.
         bool requestVideoStandbyKeepAlive = userName is not null && (requestDirectTcp || requestedNetwork == NetworkMode.Auto ||
-            requestIceRecovery || requestIceAfterTcpReconnect);
+            requestIceRecovery || requestIceAfterTcpReconnect || requestDirectAfterTcpReconnect);
         if (requestDirectTcp) offeredCodecs = [.. offeredCodecs, TcpVideoFallbackProtocol.Capability];
         if (requestDirectControl) offeredCodecs = [.. offeredCodecs, DirectControlMigration.Capability];
         if (requestVideoStandbyKeepAlive) offeredCodecs = [.. offeredCodecs, TcpVideoFallbackProtocol.KeepAliveCapability];
@@ -695,6 +699,7 @@ public sealed class SessionClient : IDisposable
             offeredCodecs = [.. offeredCodecs, ControlFallbackChannel.Capability, ControlFallbackChannel.KeepAliveCapability];
         if (requestIceRecovery) offeredCodecs = [.. offeredCodecs, QuicRecoveryProtocol.IceCapability];
         if (requestIceAfterTcpReconnect) offeredCodecs = [.. offeredCodecs, QuicRecoveryProtocol.IceAfterTcpReconnectCapability];
+        if (requestDirectAfterTcpReconnect) offeredCodecs = [.. offeredCodecs, QuicRecoveryProtocol.DirectAfterTcpReconnectCapability];
         bool requestAudioRecovery = userName is not null && RequestAudioRecovery &&
             requestedFeatures.Contains(SessionCapabilities.SystemAudio);
         if (requestAudioRecovery) offeredCodecs = [.. offeredCodecs, AudioRecoveryProtocol.Capability];
@@ -914,7 +919,7 @@ public sealed class SessionClient : IDisposable
              !approval.QuicTicket.All(char.IsAsciiHexDigit) ||
              new[] { approval.Text, approval.DataTicket, approval.ClipboardTicket, approval.AudioTicket }.Contains(approval.QuicTicket)))
             throw new AuthenticationException("Invalid QUIC media offer");
-        if (approval.QuicRecovery is not null && (approval.QuicRecovery != true || !requestQuicRecovery))
+        if (approval.QuicRecovery is not null && (approval.QuicRecovery != true || !(requestQuicRecovery || requestDirectAfterTcpReconnect)))
             throw new AuthenticationException("Unsolicited or invalid QUIC recovery capability");
         if (approval.QuicFile is not null || approval.QuicAttachments is not null || approval.QuicControl is not null ||
             approval.IceVideo is not null && (approval.IceVideo != true || !requestIce || approval.QuicPort == 0))

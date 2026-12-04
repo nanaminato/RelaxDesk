@@ -121,17 +121,22 @@ internal static class VideoHostSession
         bool iceAfterTcpReconnect = hello.Kind == FullControlProtocol.PasswordRequest && hello.ReconnectOnly &&
             hello.Network is null && hello.IceVideo is null &&
             hello.Capabilities?.Contains(QuicRecoveryProtocol.IceAfterTcpReconnectCapability) == true;
+        bool directAfterTcpReconnect = !iceAfterTcpReconnect && !lockedConsole && backend != "test-udp-unavailable" &&
+            hello.Kind == FullControlProtocol.PasswordRequest && hello.ReconnectOnly &&
+            hello.Network is null && hello.IceVideo is null &&
+            hello.Capabilities?.Contains(QuicRecoveryProtocol.DirectAfterTcpReconnectCapability) == true;
         bool iceRecovery = !lockedConsole && backend != "test-udp-unavailable" &&
             Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_BACKGROUND_ICE") != "1" &&
             (iceAfterTcpReconnect || hello.IceVideo == true &&
                 hello.Capabilities?.Contains(QuicRecoveryProtocol.IceCapability) == true) && LibjuiceIceVideoPath.Available;
-        using var datagrams = iceRecovery ? null : OpenDatagrams();
+        using var datagrams = iceRecovery || directAfterTcpReconnect ? null : OpenDatagrams();
         using var iceVideo = hello.IceVideo == true && datagrams is not null
             ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, datagrams.Port), diagnostic: HostSessionLog.Write) : null;
         WindowsQuicDatagrams? OpenDatagrams()
         {
             if (backend == "test-udp-unavailable" ||
-                !(iceRecovery && iceAfterTcpReconnect) && hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)) return null;
+                !(iceRecovery && iceAfterTcpReconnect) && !directAfterTcpReconnect &&
+                    hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)) return null;
             if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto))
                 return null;
             if (hello.IceVideo == true && !LibjuiceIceVideoPath.Available)
@@ -151,7 +156,8 @@ internal static class VideoHostSession
             ? H264444Codec.Probe(decode: false, stop) : null;
         if (highChroma is not null) capabilities = [.. capabilities, "h264-444"];
         bool offerQuic = datagrams is not null && (hello.IceVideo != true || iceVideo is not null);
-        bool recoverVideo = hello.QuicRecovery == true || iceRecovery;
+        bool directRecovery = hello.QuicRecovery == true || directAfterTcpReconnect;
+        bool recoverVideo = directRecovery || iceRecovery;
         bool iceRefresh = offerQuic && iceVideo is not null && !lockedConsole &&
             hello.Capabilities?.Contains(IceVideoProtocol.RefreshCapability) == true;
         var quicTicket = !offerQuic ? null : new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
@@ -255,7 +261,7 @@ internal static class VideoHostSession
         if (offerDirectControl) approvedCodecs = [.. approvedCodecs, DirectControlMigration.Capability];
         if (offerStandbyKeepAlive) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.KeepAliveCapability];
 
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: approvedCodecs, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneAvailable ? MicrophoneProtocol.Format : null), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: approvedCodecs, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: directRecovery ? true : null, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneAvailable ? MicrophoneProtocol.Format : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         if (offerDirectTcp)
         {
@@ -830,7 +836,7 @@ internal static class VideoHostSession
         {
             if (recoverVideo)
             {
-                if (iceRecovery) await firstFrameSent.Task.WaitAsync(session.Token);
+                if (iceRecovery || directAfterTcpReconnect) await firstFrameSent.Task.WaitAsync(session.Token);
                 if (directTcpStandby) await firstStandbyFrameSent.Task.WaitAsync(session.Token);
                 while (quicBudget != 0 && Volatile.Read(ref fallbackRequested) == 0)
                     await Task.Delay(TimeSpan.FromSeconds(1), session.Token);

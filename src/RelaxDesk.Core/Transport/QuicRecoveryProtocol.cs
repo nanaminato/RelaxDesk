@@ -8,6 +8,7 @@ public static class QuicRecoveryProtocol
     public const string ResultKind = "quic-recovery-result-v2";
     public const string IceCapability = "ice-recovery-v2";
     public const string IceAfterTcpReconnectCapability = "ice-after-tcp-reconnect-v2";
+    public const string DirectAfterTcpReconnectCapability = "quic-after-direct-tcp-reconnect-v1";
     public const string IceOfferKind = "quic-ice-recovery-offer-v2";
     public const string IceDescriptionKind = "quic-ice-recovery-description-v2";
     public static readonly TimeSpan IceNominationLimit = TimeSpan.FromSeconds(40);

@@ -127,6 +127,8 @@ Windows Host 收到网络地址或可用性变化通知时，取消尚未提交�
 
 这一阶段升级视频通道。控制、输入、文件、剪贴板和音频仍沿用初始授权通道。后台提名失败时继续播放 TCP 视频，已升级的 UDP 路径丢失时回到原 TCP 视频。Host 设置 `RELAXDESK_DISABLE_BACKGROUND_ICE=1` 可恢复启动时的原 ICE 协商。原生验证入口为 Windows 测试包的 `--relay-background-ice <Host.dll>`，同时覆盖升级、拒绝升级和 UDP 丢失回退。
 
+Windows 和 Android Viewer 从自动模式的直连故障中使用 TCP 重连时，可协商 `quic-after-direct-tcp-reconnect-v1`。在新的已授权会话写出 TCP 首帧后，Host 延后约 5 秒尝试直连 QUIC 视频，使用原固定证书和一次性媒体票据。控制保持在本次重连建立的 TCP 流。旧 Host 忽略新能力，显式 TCP 模式不请求升级。`dotnet <RelaxDesk.Smoke.dll> <Host.exe> --direct-quic-reconnect upgrade` 验证 TCP 首帧、视频升级和原控制心跳，`legacy` 与 `tcp` 分别覆盖旧 Host 和未请求升级。
+
 Windows 角色包默认附带 libjuice、许可证和源码链接，包验证会实际加载 DLL 并运行候选收集。Android 的 ICE 构建使用 `RelaxDeskRequireIce=true` 检查目标 ABI 的原生库和随附通知，构建步骤见 [Android Viewer](ANDROID-VIEWER.md)。
 
 用启用 `-p:RelaxDeskIceTests=true` 的 Windows 测试程序执行 `dotnet <RelaxDesk.Tests.dll> --relay-background-ice-disabled <Host.exe>` 可验证后台 ICE 回滚。客户端仍请求后台恢复，测试仅在子 Host 进程中关闭该能力，确认首次审批后通过初始 ICE 获得证书固定的 QUIC 首帧，并在 UDP 中断后回到同一已授权 Relay 会话。测试目录需有匹配 Host 的 `RelaxDesk.Native.dll`，并用 `RELAXDESK_ICE_LIBRARY` 指向包内 `juice.dll`。
