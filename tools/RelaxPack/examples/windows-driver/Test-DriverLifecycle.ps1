@@ -47,6 +47,15 @@ function Inspect-Store($Version) {
     Invoke-Pack inspect --driver-store (Resolve-Member $work $Version.inf) $state.architecture @files
 }
 
+function Inspect-DriverPackage([string]$Inf, [string[]]$Members) {
+    $arguments = if ($state.mode -eq 'root') {
+        @('--driver-root-package', $Inf, $state.architecture, $state.hardwareId)
+    } else {
+        @('--driver-package', $Inf, $state.architecture)
+    }
+    Invoke-Pack inspect @arguments @Members
+}
+
 function Confirm-Setup($Version) {
     $setup = Resolve-Member $work $Version.setup
     $inspection = Invoke-Pack inspect --package $setup --sha256 $Version.sha256
@@ -96,7 +105,7 @@ if ($Phase -eq 'Prepare') {
         $inputRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetFullPath($inputPackage.directory, (Split-Path -Parent $specPath)))).Path
         $inf = Resolve-Member $inputRoot $inputPackage.inf
         $members = @($inputPackage.members)
-        $report = Invoke-Pack inspect --driver-package $inf $state.architecture @members
+        $report = Inspect-DriverPackage $inf $members
         $catalog = [IO.Path]::GetFileName($report.inf.catalog)
         $sandbox = Join-Path $work $name
         $driver = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'Driver')).FullName
@@ -175,7 +184,7 @@ if ($Phase -eq 'InspectPrepared') {
     foreach ($version in $state.versions.v1, $state.versions.v2) {
         $null = Confirm-Setup $version
         $members = @($version.members)
-        $package = Invoke-Pack inspect --driver-package (Resolve-Member $work $version.inf) $state.architecture @members
+        $package = Inspect-DriverPackage (Resolve-Member $work $version.inf) $members
         if ($package.inf.version -cne $version.version) { throw 'Driver package version differs from the prepared fixture.' }
     }
     $null = Confirm-Setup $state.invalidUpgrade

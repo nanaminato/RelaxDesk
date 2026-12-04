@@ -115,6 +115,8 @@ Run `inspect --driver-package INF x64|arm64 MEMBER [MEMBER ...]` to verify expli
 
 Run `inspect --driver-store INF x64|arm64 MEMBER [MEMBER ...]` on a matching native Windows installation to perform the same checks and look up the package in Driver Store. The JSON result contains the package identity and a published INF name or null. Inspection failures return `DRIVER_STORE_INSPECTION_FAILED` with exit code 4.
 
+Use `inspect --driver-root-package INF x64|arm64 HARDWARE_ID MEMBER [MEMBER ...]` to verify a ROOT package on native Windows of the target architecture. It also asks SetupAPI for the effective INF model section and checks that the requested ID is a primary hardware ID in that section. Setup repeats the check in protected staging and before creating the ROOT device.
+
 On Windows, `inspect --driver-device INSTANCE_ID` returns the current driver binding and hardware IDs for one device, or JSON null if the instance is absent. Use `inspect --driver-hardware HARDWARE_ID` to list exact hardware ID matches, including retained non-present instances. The command preserves multiple matches. Read failures return `DRIVER_DEVICE_INSPECTION_FAILED` with exit code 4.
 
 Use `compile PROJECT [ENGINE] OUTPUT --driver-validation-only` to prepare a distinct driver validation executable for a dedicated VM. It requires a matching Bootstrapper 0.1.3 or later, machine scope, and an unused product installation path. See the [driver deployment design](docs/DRIVER-AND-RUNTIME-DEPLOYMENT.md) for the validation result and current deployment gate.

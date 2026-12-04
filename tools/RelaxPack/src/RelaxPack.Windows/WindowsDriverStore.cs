@@ -40,7 +40,8 @@ public static unsafe partial class WindowsDriverStore
         }
     }
 
-    public static DriverPackageInspection InspectPackage(string infPath, string architecture, string[] members)
+    public static DriverPackageInspection InspectPackage(string infPath, string architecture, string[] members,
+        string? rootHardwareId = null)
     {
         Machine expected = architecture switch
         {
@@ -70,6 +71,9 @@ public static unsafe partial class WindowsDriverStore
         using var catalog = File.OpenRead(inspection.Catalog);
         // Verify the INF against the same open catalog used for every other member.
         DriverCatalog.VerifyMember(inspection.Catalog, inf, infFile.SafeFileHandle);
+        if (rootHardwareId is not null && (!architecture.Equals(inspection.InspectorArchitecture, StringComparison.Ordinal)
+            || !HasRootHardwareId(inf, rootHardwareId)))
+            throw new InvalidDataException("The signed INF does not declare the requested ROOT hardware ID for this Windows platform.");
         foreach (string path in paths)
         {
             using var file = File.OpenRead(path);
@@ -87,6 +91,40 @@ public static unsafe partial class WindowsDriverStore
             DriverCatalog.VerifyMember(inspection.Catalog, path, file.SafeFileHandle);
         }
         return new(inspection, architecture, members);
+    }
+
+    internal static bool HasRootHardwareId(string inf, string hardwareId)
+    {
+        if (!hardwareId.StartsWith("ROOT\\", StringComparison.OrdinalIgnoreCase))
+            return false;
+        using var handle = SetupOpenInfFile(inf, 0, 2, 0);
+        if (handle.IsInvalid)
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        const uint capacity = 4096;
+        char* buffer = stackalloc char[(int)capacity];
+        const string manufacturer = "Manufacturer";
+        int manufacturers = SetupGetLineCount(handle, manufacturer);
+        for (int index = 0; index < manufacturers; index++)
+        {
+            if (!SetupGetLineByIndex(handle, manufacturer, (uint)index, out var context))
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
+            if (!SetupDiGetActualModelsSection(in context, 0, buffer, capacity, out uint length, 0)
+                || length is < 2 or > capacity)
+                continue;
+            string section = new(buffer, 0, (int)length - 1);
+            int models = SetupGetLineCount(handle, section);
+            for (int model = 0; model < models; model++)
+            {
+                if (!SetupGetLineByIndex(handle, section, (uint)model, out var entry))
+                    throw new Win32Exception(Marshal.GetLastPInvokeError());
+                // Field 1 is DDInstall, field 2 is the Hardware ID. Additional IDs are compatibility entries.
+                if (SetupGetFieldCount(in entry) >= 2 && SetupGetStringField(in entry, 2, buffer, capacity, out length)
+                    && length is >= 2 and <= capacity
+                    && new ReadOnlySpan<char>(buffer, (int)length - 1).Equals(hardwareId, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     public static DriverInfInspection InspectInf(string path)
@@ -186,4 +224,23 @@ public static unsafe partial class WindowsDriverStore
     [LibraryImport("setupapi.dll", EntryPoint = "SetupFindFirstLineW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetupFindFirstLine(InfHandle handle, string section, string key, out InfContext context);
+
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupGetLineCountW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int SetupGetLineCount(InfHandle handle, string section);
+
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupGetLineByIndexW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupGetLineByIndex(InfHandle handle, string section, uint index, out InfContext context);
+
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupDiGetActualModelsSectionW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupDiGetActualModelsSection(in InfContext context, nint alternatePlatform,
+        char* section, uint capacity, out uint required, nint reserved);
+
+    [LibraryImport("setupapi.dll")]
+    private static partial uint SetupGetFieldCount(in InfContext context);
+
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupGetStringFieldW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupGetStringField(in InfContext context, uint field, char* buffer, uint capacity, out uint required);
 }

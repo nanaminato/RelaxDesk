@@ -49,7 +49,8 @@ public static class DriverPackagePreflight
                     throw new InvalidDataException("The driver directory is missing declared files.");
                 WindowsDriverStore.RejectSecondaryInf(inf);
             }
-            var inspected = WindowsDriverStore.InspectPackage(inf, driver.Architecture, driver.Members);
+            var inspected = WindowsDriverStore.InspectPackage(inf, driver.Architecture, driver.Members,
+                rootHardwareId: driver.Mode == "root" ? driver.HardwareId : null);
             if (!string.Equals(inspected.Inf.Catalog, catalog, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("SetupAPI resolved a different catalog than the declared file.");
             return inspected;

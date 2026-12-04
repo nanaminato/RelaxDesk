@@ -106,6 +106,7 @@ try
             }
         case "inspect" when args is [_, "--driver-inf", _]:
         case "inspect" when args is [_, "--driver-package" or "--driver-store", _, "x64" or "arm64", _, ..]:
+        case "inspect" when args is [_, "--driver-root-package", _, "x64" or "arm64", _, _, ..]:
             try
             {
                 object result;
@@ -113,7 +114,9 @@ try
                     result = WindowsDriverStore.InspectInf(args[2]);
                 else
                 {
-                    var package = WindowsDriverStore.InspectPackage(args[2], args[3], args[4..]);
+                    bool root = args[1] == "--driver-root-package";
+                    var package = WindowsDriverStore.InspectPackage(args[2], args[3],
+                        root ? args[5..] : args[4..], rootHardwareId: root ? args[4] : null);
                     if (args[1] == "--driver-store")
                     {
                         var identity = NativeDriverStore.Identify(package);
@@ -271,6 +274,7 @@ static string[] Usage() =>
         "inspect --driver-device INSTANCE_ID",
         "inspect --driver-hardware HARDWARE_ID",
         "inspect --driver-package INF x64|arm64 MEMBER [MEMBER ...]",
+        "inspect --driver-root-package INF x64|arm64 HARDWARE_ID MEMBER [MEMBER ...]",
         "inspect --driver-store INF x64|arm64 MEMBER [MEMBER ...]",
         "validate PROJECT",
         "plan PROJECT",

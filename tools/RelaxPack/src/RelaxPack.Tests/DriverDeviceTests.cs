@@ -5,6 +5,8 @@ internal static class DriverDeviceTests
     public static void Run(string directory)
     {
         Directory.CreateDirectory(directory);
+        if (OperatingSystem.IsWindows())
+            CheckRootModels(directory);
         string journal = Path.Combine(directory, "device.json");
         var oldBinding = new DriverDeviceBinding("oem15.inf", "1.0.0.0");
         var newBinding = new DriverDeviceBinding("oem28.inf", "2.0.0.0");
@@ -76,6 +78,33 @@ internal static class DriverDeviceTests
             "An ambiguous physical bind was adopted or reverted on retry.");
         CheckVersionReplacement(directory, physical, original, root);
         Console.WriteLine("PASS device binding, ownership, interruption and reboot recovery.");
+    }
+
+    private static void CheckRootModels(string directory)
+    {
+        string platform = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
+            == System.Runtime.InteropServices.Architecture.Arm64 ? "NTarm64" : "NTamd64";
+        string foreign = platform == "NTarm64" ? "NTamd64" : "NTarm64";
+        string inf = Path.Combine(directory, "root-models.inf");
+        // Read-only fixture exercises Windows' section and string resolution without staging a driver.
+        File.WriteAllText(inf, $$"""
+            [Version]
+            Signature="$Windows NT$"
+            [Manufacturer]
+            Contoso=Devices,{{foreign}},{{platform}},{{platform}}.10.0
+            [Devices.{{platform}}.10.0]
+            Primary=Install,%HardwareId%,ROOT\COMPATIBLE_ONLY
+            [Devices.{{platform}}]
+            Generic=Install,ROOT\GENERIC_ONLY
+            [Devices.{{foreign}}]
+            Foreign=Install,ROOT\FOREIGN_ONLY
+            [Strings]
+            HardwareId="ROOT\RELAXPACK_MODEL"
+            """);
+        Check(WindowsDriverStore.HasRootHardwareId(inf, @"root\relaxpack_model"),
+            "The effective model's primary ROOT ID was not recognized.");
+        foreach (string id in new[] { @"ROOT\COMPATIBLE_ONLY", @"ROOT\GENERIC_ONLY", @"ROOT\FOREIGN_ONLY", @"ROOT\RELAXPACK_MODE" })
+            Check(!WindowsDriverStore.HasRootHardwareId(inf, id), $"Unsupported ROOT ID was accepted: {id}");
     }
 
     private static void CheckVersionReplacement(string directory, DriverDeviceTarget first, DriverDeviceSnapshot original,

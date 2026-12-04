@@ -201,13 +201,14 @@ $verified = foreach ($role in 'Host', 'Viewer') {
         $stem = 'VirtualMicrophoneDriver/RelaxDeskVirtualMicrophone'
         $releaseDriver = & "$repository/scripts/confirm-role-microphone-driver.ps1" -Role $role -Payload $payload -Metadata $metadata -Manifest $manifest
         $sys = 'RelaxDeskVirtualMicrophone.sys'
-        $inspected = Invoke-RelaxPack inspect --driver-package (Join-Path $payload "$stem.inf") x64 $sys | ConvertFrom-Json
+        $hardwareId = 'ROOT\RELAXDESKVIRTUALMICROPHONE'
+        $inspected = Invoke-RelaxPack inspect --driver-root-package (Join-Path $payload "$stem.inf") x64 $hardwareId $sys | ConvertFrom-Json
         if ($LASTEXITCODE -or $inspected.inf.version -cne $releaseDriver.Version -or
             [IO.Path]::GetFileName($inspected.inf.catalog) -cne 'RelaxDeskVirtualMicrophone.cat') {
             throw 'Host driver package, signature, catalog or version validation failed.'
         }
         $driver = @{ id = 'virtual-microphone'; inf = "$stem.inf"; catalog = "$stem.cat"; architecture = 'x64';
-            mode = 'root'; hardwareId = 'ROOT\RELAXDESKVIRTUALMICROPHONE'; members = @($sys) }
+            mode = 'root'; hardwareId = $hardwareId; members = @($sys) }
     }
     [pscustomobject]@{ Role = $role; Name = $name; Metadata = $metadata; ArchiveSha256 = $archiveHash; Driver = $driver }
 }

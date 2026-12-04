@@ -142,7 +142,7 @@ public sealed unsafe partial class NativeDriverDevices(string hardwareId) : IDri
         string source = NativeDriverStore.ResolveStoredInf(target.Binding.PublishedInf!);
         WindowsDriverStore.RejectSecondaryInf(source);
         var inf = WindowsDriverStore.InspectInf(source);
-        if (Version.Parse(inf.Version) != expectedVersion)
+        if (Version.Parse(inf.Version) != expectedVersion || !WindowsDriverStore.HasRootHardwareId(source, target.HardwareId))
             return false;
         const int capacity = 256;
         char* className = stackalloc char[capacity];
