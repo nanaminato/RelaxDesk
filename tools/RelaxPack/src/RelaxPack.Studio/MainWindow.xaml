@@ -456,6 +456,27 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
+            <TabItem Header="{DynamicResource StudioDrivers}">
+                <DockPanel Margin="18">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" TextWrapping="Wrap"
+                               Text="{DynamicResource StudioDriversHint}"/>
+                    <DataGrid x:Name="DriverEntries" AutoGenerateColumns="False" CanUserAddRows="True"
+                              CanUserDeleteRows="True" SelectionMode="Single" HeadersVisibility="Column"
+                              AutomationProperties.Name="{DynamicResource StudioDrivers}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="StudioId" Binding="{Binding Id}" Width="100"/>
+                            <DataGridTextColumn Header="StudioDriverInf" Binding="{Binding Inf}" Width="150"/>
+                            <DataGridTextColumn Header="StudioDriverCatalog" Binding="{Binding Catalog}" Width="150"/>
+                            <DataGridTextColumn Header="StudioRuntimeArchitecture" Binding="{Binding Architecture}" Width="100"/>
+                            <DataGridTextColumn Header="StudioDriverMode" Binding="{Binding Mode}" Width="90"/>
+                            <DataGridTextColumn Header="StudioDriverHardware" Binding="{Binding HardwareId}" Width="150"/>
+                            <DataGridTextColumn Header="StudioComponentId" Binding="{Binding Component}" Width="120"/>
+                            <DataGridTextColumn Header="StudioDriverMembers" Binding="{Binding Members}" Width="180"
+                                                EditingElementStyle="{StaticResource GlobEditor}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
         </TabControl>
     </DockPanel>
 </Window>

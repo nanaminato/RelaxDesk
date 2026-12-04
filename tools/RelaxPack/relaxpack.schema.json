@@ -22,7 +22,8 @@
       "else": {
         "properties": {
           "installDirectory": { "pattern": "^\\{localAppData\\}/.+$", "default": "{localAppData}/Programs/{productId}" },
-          "services": { "maxItems": 0 }
+          "services": { "maxItems": 0 },
+          "drivers": { "maxItems": 0 }
         }
       }
     }
@@ -62,6 +63,33 @@
     "registerInstalledApp": { "type": "boolean", "default": false, "description": "Register the installation in Windows Installed Apps for the selected scope." },
     "installedAppIcon": { "type": ["string", "null"], "pattern": "\\.(?:[Ee][Xx][Ee]|[Ii][Cc][Oo])$", "description": "Required payload file destination for the Installed Apps icon. Requires registerInstalledApp to be true." },
     "launchAfterInstall": { "type": ["string", "null"], "pattern": "\\.[Ee][Xx][Ee]$", "description": "Required executable destination offered after a successful interactive user installation." },
+    "drivers": {
+      "type": ["array", "null"],
+      "maxItems": 16,
+      "description": "Machine-scope driver declarations for validation and planning. Compilation is blocked until driver deployment is available.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "inf", "catalog", "architecture", "mode", "members"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" },
+          "inf": { "type": "string", "pattern": "\\.[Ii][Nn][Ff]$" },
+          "catalog": { "type": "string", "pattern": "\\.[Cc][Aa][Tt]$" },
+          "architecture": { "enum": ["x64", "arm64"] },
+          "mode": { "enum": ["store", "pnp", "root"] },
+          "members": {
+            "type": "array", "minItems": 1, "maxItems": 512, "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 },
+            "contains": { "pattern": "\\.[Ss][Yy][Ss]$" }
+          },
+          "hardwareId": { "type": ["string", "null"], "minLength": 1, "maxLength": 200 },
+          "component": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" }
+        },
+        "if": { "properties": { "mode": { "const": "store" } } },
+        "then": { "properties": { "hardwareId": { "type": "null" } } },
+        "else": { "required": ["hardwareId"], "properties": { "hardwareId": { "type": "string" } } }
+      }
+    },
     "services": {
       "type": ["array", "null"],
       "maxItems": 16,

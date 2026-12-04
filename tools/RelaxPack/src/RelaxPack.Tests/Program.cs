@@ -33,6 +33,35 @@ File.WriteAllText(Path.Combine(source, "keep.txt"), "v1-only");
 
 var project = new Project(1, new Product("Example.Acceptance", "Acceptance", "1.0", "Example"),
     [new Source("files", Exclude: ["**/*.tmp"])], PortableZip: true);
+
+string driverDirectory = Path.Combine(work, "example-driver");
+Directory.CreateDirectory(driverDirectory);
+foreach (string fileName in new[] { "sample.inf", "sample.cat", "sample.sys" })
+    File.WriteAllText(Path.Combine(driverDirectory, fileName), "Mapping fixture only");
+var rootDriver = new InstallDriver("example", "Drivers/sample.inf", "Drivers/sample.cat", "x64", "root",
+    ["sample.sys"], @"ROOT\RelaxPackExample", "driver");
+var driverProject = project with
+{
+    Scope = "machine",
+    Drivers = [rootDriver],
+    Components = [new("driver", "Example driver")],
+    Sources = [.. project.Sources, new Source("example-driver", "Drivers", Component: "driver")]
+};
+Require(ProjectValidation.FieldPath(Expect<InvalidDataException>(() =>
+    PackageCompiler.Plan(driverProject with { Scope = null }, projectPath))) == "$.scope", "Driver was accepted in user scope");
+Require(ProjectValidation.FieldPath(Expect<InvalidDataException>(() =>
+    PackageCompiler.Plan(driverProject with { Drivers = [rootDriver with { Members = ["../sample.sys"] }] }, projectPath)))
+    == "$.drivers[0].members[0]", "Unsafe relative driver member was accepted");
+Require(ProjectValidation.FieldPath(Expect<InvalidDataException>(() =>
+    PackageCompiler.Plan(driverProject with { Sources = [.. project.Sources, new Source("example-driver", "Drivers")] }, projectPath)))
+    == "$.drivers[0].inf", "A driver file mapped to another component was accepted");
+Require(DeploymentPlan.Create(driverProject, projectPath, []).Drivers is { Length: 0 }, "Plan included an unselected driver");
+Require(DeploymentPlan.Create(driverProject, projectPath, ["DRIVER"]) is
+    { CompilationBlocker: "DRIVER_DEPLOYMENT_UNAVAILABLE", Drivers: [{ Package.Mode: "root" }] },
+    "Plan did not expose the selected driver and deployment gate");
+string gatedOutput = Path.Combine(work, "driver-deployment-unavailable");
+Expect<InvalidDataException>(() => PackageCompiler.Compile(driverProject, projectPath, engine, gatedOutput));
+Require(!Directory.Exists(gatedOutput), "Blocked driver build created an output directory");
 foreach (string path in new[] { "../x", "aux.txt", "name:stream", "c:/foo", "a/..", @"a\b", "a." })
     Expect<InvalidDataException>(() => Paths.ValidateRelative(path));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files"), new("files")] }, projectPath));

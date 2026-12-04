@@ -101,7 +101,8 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RegisterInstalledApp = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledAppIcon = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LaunchAfterInstall = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LaunchAfterInstall = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallDriver[]? Drivers = null)
 {
     public void Validate()
     {
@@ -134,6 +135,7 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
         InstallerBranding.Validate(Branding);
         InstallerCatalog.Validate(InstallerCatalogs);
         var components = ValidateComponents(Components);
+        InstallDriver.Validate(Drivers, Scope, components);
         RuntimeRequirement.Validate(RuntimeRequirements, components);
         Shortcut.Validate(Shortcuts, components);
         ValidateComponentTranslations(ComponentTranslations, components);

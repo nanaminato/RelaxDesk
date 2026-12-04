@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<EnvironmentRow> environment = [];
     private readonly ObservableCollection<ActionRow> actions = [];
     private readonly ObservableCollection<ServiceRow> services = [];
+    private readonly ObservableCollection<DriverRow> drivers = [];
     private readonly ObservableCollection<ComponentTranslationRow> componentTranslations = [];
     private readonly Dictionary<DataGridColumn, string> columnLabels = [];
     private readonly ObservableCollection<InstallerMessageRow> installerMessages = [];
@@ -48,7 +49,7 @@ public partial class MainWindow : Window
         if (File.Exists(bundledEngine))
             Engine.Text = bundledEngine;
         DataGrid[] grids = [Sources, Licenses, Branding, Components, ComponentTranslations, InstallerMessages, Shortcuts,
-            RegistryEntries, EnvironmentEntries, InstallActions, ServiceEntries, Runtimes];
+            RegistryEntries, EnvironmentEntries, InstallActions, ServiceEntries, DriverEntries, Runtimes];
         foreach (var column in grids.SelectMany(grid => grid.Columns))
             columnLabels.Add(column, (string)column.Header);
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -75,6 +76,7 @@ public partial class MainWindow : Window
         EnvironmentEntries.ItemsSource = environment;
         InstallActions.ItemsSource = actions;
         ServiceEntries.ItemsSource = services;
+        DriverEntries.ItemsSource = drivers;
         ComponentTranslations.ItemsSource = componentTranslations;
         InstallerMessages.ItemsSource = installerMessages;
         RuntimeFramework.ItemsSource = new[] { "Microsoft.NETCore.App", "Microsoft.WindowsDesktop.App", "Microsoft.AspNetCore.App" };
@@ -149,6 +151,14 @@ public partial class MainWindow : Window
         foreach (var entry in project.Services ?? [])
             services.Add(new ServiceRow { Name = entry.Name, DisplayName = entry.DisplayName, Executable = entry.Executable,
                 AutomaticStart = entry.AutomaticStart });
+        drivers.Clear();
+        foreach (var entry in project.Drivers ?? [])
+            drivers.Add(new DriverRow
+            {
+                Id = entry.Id, Inf = entry.Inf, Catalog = entry.Catalog, Architecture = entry.Architecture,
+                Mode = entry.Mode, Members = string.Join('\n', entry.Members),
+                HardwareId = entry.HardwareId ?? "", Component = entry.Component ?? ""
+            });
         actions.Clear();
         foreach (var entry in project.Actions ?? [])
             actions.Add(new ActionRow
@@ -246,6 +256,8 @@ public partial class MainWindow : Window
         InstallActions.CommitEdit(DataGridEditingUnit.Row, true);
         ServiceEntries.CommitEdit(DataGridEditingUnit.Cell, true);
         ServiceEntries.CommitEdit(DataGridEditingUnit.Row, true);
+        DriverEntries.CommitEdit(DataGridEditingUnit.Cell, true);
+        DriverEntries.CommitEdit(DataGridEditingUnit.Row, true);
         ComponentTranslations.CommitEdit(DataGridEditingUnit.Cell, true);
         ComponentTranslations.CommitEdit(DataGridEditingUnit.Row, true);
         InstallerMessages.CommitEdit(DataGridEditingUnit.Cell, true);
@@ -281,7 +293,11 @@ public partial class MainWindow : Window
             PayloadCompression.SelectedIndex > 0 ? (string)PayloadCompression.SelectedValue : null,
             RegisterInstalledApp.IsChecked == true, ReadInstallerCatalogs(),
             string.IsNullOrWhiteSpace(InstalledAppIcon.Text) ? null : InstalledAppIcon.Text.Trim(),
-            string.IsNullOrWhiteSpace(LaunchAfterInstall.Text) ? null : LaunchAfterInstall.Text.Trim());
+            string.IsNullOrWhiteSpace(LaunchAfterInstall.Text) ? null : LaunchAfterInstall.Text.Trim(),
+            drivers.Count == 0 ? null : drivers.Select(row => new InstallDriver(
+                row.Id.Trim(), row.Inf.Trim(), row.Catalog.Trim(), row.Architecture.Trim(), row.Mode.Trim(),
+                ParseGlobs(row.Members) ?? [], string.IsNullOrWhiteSpace(row.HardwareId) ? null : row.HardwareId.Trim(),
+                string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray());
     }
 
     private InstallerCatalog[]? ReadInstallerCatalogs()
@@ -356,6 +372,8 @@ public partial class MainWindow : Window
             UserEnvironmentVariable.Validate(project.EnvironmentVariables);
             InstallAction.Validate(project.Actions);
             InstallService.Validate(project.Services, project.Product.Id, project.Scope);
+            InstallDriver.Validate(project.Drivers, project.Scope,
+                (project.Components ?? []).Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
         }
         else
             project.Validate();
@@ -805,6 +823,18 @@ public partial class MainWindow : Window
             ? Text("StudioJsonErrorLocation", path ?? "$", line + 1, column + 1)
             : path;
         Log.Text = location is null ? error.Message : $"{location}{Environment.NewLine}{error.Message}";
+    }
+
+    public sealed class DriverRow
+    {
+        public string Id { get; set; } = "";
+        public string Inf { get; set; } = "";
+        public string Catalog { get; set; } = "";
+        public string Architecture { get; set; } = "x64";
+        public string Mode { get; set; } = "store";
+        public string Members { get; set; } = "";
+        public string HardwareId { get; set; } = "";
+        public string Component { get; set; } = "";
     }
 
     public sealed class ServiceRow

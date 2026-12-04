@@ -1,4 +1,5 @@
 using RelaxPack.Core;
+using System.Text.Json.Serialization;
 
 namespace RelaxPack.Compiler;
 
@@ -6,6 +7,7 @@ public sealed record PlannedOperation(string Id, string[] AppliesTo, string Requ
 public sealed record PlannedAction(InstallAction Action, string RequiredAccess, string FailureBehavior);
 public sealed record PlannedInstalledApp(string RegistryHive, string RegistryKey, string? IconDestination);
 public sealed record PlannedRegistryTarget(string Hive, string Key, string Name, string ValueType);
+public sealed record PlannedDriver(InstallDriver Package, string RequiredAccess, string Status);
 
 public sealed record DeploymentPlan(int FormatVersion, Product Product, string Scope, string DirectoryTemplate,
     string ResolvedRelativeDirectory, string[] SelectedComponents, RuntimeRequirement[] RuntimeRequirements,
@@ -14,6 +16,10 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
     PlannedInstalledApp? InstalledApp = null, string? LaunchAfterInstall = null, long PayloadBytes = 0)
 {
     public PlannedRegistryTarget[] RegistryTargets { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PlannedDriver[]? Drivers { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CompilationBlocker { get; init; }
 
     public static DeploymentPlan Create(Project project, string projectPath, string[]? components = null)
     {
@@ -75,6 +81,11 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
                 : null, project.LaunchAfterInstall, payloadBytes)
         {
+            Drivers = project.Drivers is { Length: > 0 }
+                ? project.Drivers.Where(driver => driver.Component is null || selected.Contains(driver.Component))
+                    .Select(driver => new PlannedDriver(driver, "administrator-token", "deployment-unavailable")).ToArray()
+                : null,
+            CompilationBlocker = project.Drivers is { Length: > 0 } ? "DRIVER_DEPLOYMENT_UNAVAILABLE" : null,
             RegistryTargets =
             [
                 .. (project.Registry ?? []).Select(entry => new PlannedRegistryTarget("HKCU", entry.Key, entry.Name, entry switch

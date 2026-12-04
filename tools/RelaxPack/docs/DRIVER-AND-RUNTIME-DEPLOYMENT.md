@@ -21,6 +21,8 @@ Evaluate the existing consumer SetupAPI implementation for transferable API call
 
 The read-only driver inspection command validates the INF through SetupAPI and checks explicitly declared members against the same catalog with the Windows SHA-256 driver trust policy. It checks each listed SYS image's PE machine. The report covers the explicit list. The installer must still verify that the INF's resolved file references are covered, match the effective target platform, and reside in protected staging before using this check for deployment.
 
+The machine-scope `drivers` configuration is available in the project schema and Studio. Each declaration specifies an ID, INF and catalog installation destinations, architecture, mode (`store`, `pnp`, or `root`), member paths relative to the INF, and an optional component. PnP and root modes require a hardware ID. Each required file must be mapped to the declaration's component or, for a base declaration, to the base payload. Plans report selected drivers and a compilation blocker while the lifecycle engine is under development. Compilation rejects any driver declaration before creating an output directory.
+
 ## Recovery contract
 
 Persist intent before each external operation in the protected product container. Record driver package identity, version, published INF, hardware ID, device instance ID, ownership and pending operation. Outcomes distinguish Success, AlreadyInstalled, RebootRequired, Failed and RecoveryRequired. Treat a pre-existing store entry as shared by default. A retry first reconciles observed state with the recorded intent. If ownership or the result is ambiguous, preserve records and report RecoveryRequired.

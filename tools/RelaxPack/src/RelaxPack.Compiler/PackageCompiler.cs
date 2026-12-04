@@ -180,6 +180,12 @@ public static class PackageCompiler
                 throw ProjectValidation.Error($"$.services[{index}].executable",
                     $"Service executable must be in the required base files: {service.Executable}. Check the file mapping and its component.");
         }
+        var drivers = project.Drivers ?? [];
+        for (int index = 0; index < drivers.Length; index++)
+            foreach (var (path, field) in drivers[index].PayloadPaths(index))
+                if (!files.TryGetValue(path, out var driverFile)
+                    || !string.Equals(driverFile.Component, drivers[index].Component, StringComparison.OrdinalIgnoreCase))
+                    throw ProjectValidation.Error(field, $"Driver file must be mapped to the same component as its declaration: {path}.");
         return files.Values.ToArray();
     }
 
@@ -198,6 +204,8 @@ public static class PackageCompiler
         AuthenticodeOptions? signing = null)
     {
         var plan = Plan(project, projectPath);
+        if (project.Drivers is { Length: > 0 })
+            throw ProjectValidation.Error("$.drivers", "Driver projects support validation and planning. Installer deployment is not available yet.");
         var compression = project.Compression switch
         {
             "fastest" => CompressionLevel.Fastest,
