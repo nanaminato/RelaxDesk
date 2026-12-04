@@ -209,12 +209,12 @@
                               CanUserDeleteRows="False" SelectionMode="Single" HeadersVisibility="Column"
                               AutomationProperties.Name="{DynamicResource StudioRuntimePage}">
                         <DataGrid.Columns>
-                            <DataGridComboBoxColumn x:Name="RuntimeFramework" Header="StudioTargetFramework"
+                            <DataGridComboBoxColumn x:Name="RuntimeFramework" Header="StudioTargetFramework" EditingElementStyle="{StaticResource GridComboBoxEditor}"
                                                     SelectedItemBinding="{Binding Framework}" Width="2*"/>
                             <DataGridTextColumn Header="StudioRuntimeMinimum" Binding="{Binding MinimumVersion}" Width="*"/>
-                            <DataGridComboBoxColumn x:Name="RuntimeArchitecture" Header="StudioRuntimeArchitecture"
+                            <DataGridComboBoxColumn x:Name="RuntimeArchitecture" Header="StudioRuntimeArchitecture" EditingElementStyle="{StaticResource GridComboBoxEditor}"
                                                     SelectedItemBinding="{Binding Architecture}" Width="*"/>
-                            <DataGridComboBoxColumn x:Name="RuntimePolicy" Header="StudioRuntimePolicy"
+                            <DataGridComboBoxColumn x:Name="RuntimePolicy" Header="StudioRuntimePolicy" EditingElementStyle="{StaticResource GridComboBoxEditor}"
                                                     SelectedItemBinding="{Binding Policy}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>
@@ -402,7 +402,7 @@
                             <DataGridTextColumn Header="StudioKey" Binding="{Binding Key}" Width="2*"/>
                             <DataGridTextColumn Header="StudioName" Binding="{Binding Name}" Width="*"/>
                             <DataGridTextColumn Header="StudioValue" Binding="{Binding Value}" Width="2*"/>
-                            <DataGridComboBoxColumn x:Name="RegistryType" Header="StudioRegistryType"
+                            <DataGridComboBoxColumn x:Name="RegistryType" Header="StudioRegistryType" EditingElementStyle="{StaticResource GridComboBoxEditor}"
                                                     SelectedValueBinding="{Binding Type}" SelectedValuePath="Kind"
                                                     DisplayMemberPath="Label" Width="*"/>
                         </DataGrid.Columns>

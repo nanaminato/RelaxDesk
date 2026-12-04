@@ -54,6 +54,7 @@ internal static class StudioStrings
         ["StudioLog"] = ["Build log", "构建日志", "建置記錄", "ビルドログ"],
         ["StudioRecentEmpty"] = ["No recent projects", "没有最近项目", "沒有最近的專案", "最近のプロジェクトはありません"],
         ["StudioAddRuntime"] = ["Add runtime", "添加运行时", "新增執行階段", "ランタイムを追加"],
+        ["StudioTargetFramework"] = ["Framework", "框架", "框架", "フレームワーク"],
         ["StudioRuntimeMinimum"] = ["Minimum version", "最低版本", "最低版本", "最低バージョン"],
         ["StudioRuntimeArchitecture"] = ["Architecture", "架构", "架構", "アーキテクチャ"],
         ["StudioRuntimePolicy"] = ["Roll-forward policy", "版本兼容策略", "版本相容性原則", "ロールフォワード ポリシー"],
