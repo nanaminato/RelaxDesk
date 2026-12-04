@@ -69,6 +69,13 @@ jobs:
             -Cli src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll `
             -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe `
             -OutputDirectory out/service-acceptance
+      - name: Upload clean Windows VM runtime kit
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-no-dotnet-vm-kit-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/relaxpack-standalone/out/acceptance/no-dotnet-vm-kit
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload acceptance log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -14,12 +14,18 @@ Create a fixture JSON like the following. Replace the hardware ID and filenames 
 }
 ```
 
-Run the following from the VM. Preparation checks both signed packages, creates an isolated product ID, and emits two unsigned Setup executables with complete driver payloads. With a published CLI inside a complete tools bundle, omit `-Engine` to use the adjacent Bootstrapper.
+Prepare on a Windows machine of the target architecture. Preparation checks both signed packages, creates an isolated product ID, and emits two unsigned Setup executables with complete driver payloads. With a published CLI inside a complete tools bundle, omit `-Engine` to use the adjacent Bootstrapper.
 
 ```powershell
 $script = './examples/windows-driver/Test-DriverLifecycle.ps1'
 $common = @{ Cli = './cli/RelaxPack.Cli.exe'; WorkDirectory = './driver-vm-run' }
 & $script Prepare @common -Fixture ./fixture.json
+```
+
+Copy the entire `driver-vm-run` directory to the VM. Set `$script` and `$common` to the guest paths and verify the copied installers and original package signatures before running setup. Prepared state uses paths relative to `WorkDirectory`. Regenerate older kits that stored absolute paths.
+
+```powershell
+& $script InspectPrepared @common
 & $script Install @common -DedicatedVm
 & $script Upgrade @common -DedicatedVm
 & $script Uninstall @common -DedicatedVm

@@ -381,6 +381,25 @@ Provider="RelaxPack Test"
         Write-Output "PASS: publish, initialize, install, run and uninstall $(Split-Path $case -Leaf)."
     }
 
+    # Portable no-.NET VM kit from the two exercised console packages.
+    $vmKit = [IO.Directory]::CreateDirectory((Join-Path $output 'no-dotnet-vm-kit')).FullName
+    $vmPackages = [ordered]@{ 'FrameworkDependent.exe' = 'dotnet-console'; 'SelfContained.exe' = 'dotnet-single-file-ready-to-run' }
+    $vmHashes = @{}
+    foreach ($name in $vmPackages.Keys) {
+        $setup = @(Get-ChildItem -LiteralPath (Join-Path $output "$($vmPackages[$name])/package") -File -Filter '*-Setup.exe')
+        if ($setup.Count -ne 1) { throw "Expected exactly one console Setup for $name." }
+        $vmFile = Join-Path $vmKit $name
+        Copy-Item -LiteralPath $setup[0].FullName -Destination $vmFile
+        $vmHashes[$name] = (Get-FileHash -LiteralPath $vmFile).Hash
+    }
+    $vmDependent = & dotnet $cli inspect --package (Join-Path $vmKit 'FrameworkDependent.exe') | ConvertFrom-Json
+    if ($LASTEXITCODE -or $vmDependent.manifest.runtimeRequirements.Count -ne 1) { throw 'Invalid VM runtime fixture.' }
+    $vmRequirement = $vmDependent.manifest.runtimeRequirements[0]
+    @{ architecture = $vmRequirement.architecture; framework = $vmRequirement.framework;
+        minimumVersion = $vmRequirement.minimumVersion; sha256 = $vmHashes } |
+        ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $vmKit 'vm-kit.json') -Encoding utf8
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'examples/dotnet-console/Test-NoDotNetRuntime.ps1') -Destination $vmKit
+
     # Mixed deployment fixture
     $mixedCase = Join-Path $output 'mixed-runtime-components'
     $null = [IO.Directory]::CreateDirectory($mixedCase)

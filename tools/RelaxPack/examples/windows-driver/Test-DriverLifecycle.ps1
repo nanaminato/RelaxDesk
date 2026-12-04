@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Install','Upgrade','Uninstall')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('Prepare','InspectPrepared','Install','Upgrade','Uninstall')][string]$Phase,
     [Parameter(Mandatory)][string]$Cli,
     [Parameter(Mandatory)][string]$WorkDirectory,
     [string]$Fixture,
@@ -33,24 +33,33 @@ function Resolve-Member([string]$Root, [string]$Relative) {
         throw "Expected a safe relative fixture member path: $Relative"
     }
     $file = Get-Item -LiteralPath (Join-Path $Root $Relative)
-    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Fixture member is not an ordinary file: $Relative"
+    if ($file.PSIsContainer) { throw "Fixture member is not an ordinary file: $Relative" }
+    for ($path = $file.FullName; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+        if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Fixture member path contains a reparse point: $Relative"
+        }
     }
     $file.FullName
 }
 
 function Inspect-Store($Version) {
     $files = @($Version.members)
-    Invoke-Pack inspect --driver-store $Version.inf $state.architecture @files
+    Invoke-Pack inspect --driver-store (Resolve-Member $work $Version.inf) $state.architecture @files
+}
+
+function Confirm-Setup($Version) {
+    $setup = Resolve-Member $work $Version.setup
+    $inspection = Invoke-Pack inspect --package $setup --sha256 $Version.sha256
+    if (!$inspection.manifest.driverDeviceDeployment -or $inspection.manifest.product.id -cne $state.productId -or
+        $inspection.manifest.product.version -cne $Version.productVersion -or $inspection.engineArchitecture -cne $state.architecture -or
+        $inspection.manifest.drivers.Count -ne 1 -or $inspection.manifest.drivers[0].hardwareId -cne $state.hardwareId) {
+        throw 'The installer differs from the prepared VM fixture.'
+    }
+    $setup
 }
 
 function Invoke-Setup($Version, [bool]$Uninstall) {
-    $inspection = Invoke-Pack inspect --package $Version.setup --sha256 $Version.sha256
-    if (!$inspection.manifest.driverDeviceDeployment -or $inspection.manifest.product.id -cne $state.productId -or
-        $inspection.manifest.product.version -cne $Version.productVersion) {
-        throw 'The installer differs from the prepared VM fixture.'
-    }
-    $start = [Diagnostics.ProcessStartInfo]::new($Version.setup)
+    $start = [Diagnostics.ProcessStartInfo]::new((Confirm-Setup $Version))
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
@@ -75,7 +84,7 @@ if ($Phase -eq 'Prepare') {
     if ($spec.mode -cnotin 'root','pnp' -or $spec.architecture -cnotin 'x64','arm64' -or
         [string]::IsNullOrWhiteSpace($spec.hardwareId)) { throw 'Invalid fixture mode, architecture or hardware ID.' }
     $state = @{
-        productId = 'RelaxPack.DriverVm.' + [Guid]::NewGuid().ToString('N')
+        format = 2; productId = 'RelaxPack.DriverVm.' + [Guid]::NewGuid().ToString('N')
         architecture = $spec.architecture; hardwareId = $spec.hardwareId; mode = $spec.mode
         phase = 'Prepared'; versions = @{}; history = @()
     }
@@ -126,7 +135,8 @@ if ($Phase -eq 'Prepare') {
         $inspection = Invoke-Pack inspect --package $artifact[0].path --sha256 $artifact[0].sha256
         if (!$inspection.manifest.driverDeviceDeployment) { throw 'Missing device deployment marker.' }
         $state.versions[$name] = @{
-            setup = $artifact[0].path; sha256 = $artifact[0].sha256; inf = Join-Path $driver $infName
+            setup = [IO.Path]::GetRelativePath($work, $artifact[0].path).Replace('\', '/')
+            sha256 = $artifact[0].sha256; inf = "$name/Driver/$infName"
             infName = $infName; catalog = $catalog; version = $report.inf.version; members = $members
             productVersion = $productVersion
         }
@@ -136,11 +146,23 @@ if ($Phase -eq 'Prepare') {
     return
 }
 
+$state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+if ($state.format -ne 2 -or $state.productId -cnotmatch '^RelaxPack\.DriverVm\.[0-9a-f]{32}$') {
+    throw 'Invalid or obsolete lifecycle state. Prepare a new fixture with this script.'
+}
+if ($Phase -eq 'InspectPrepared') {
+    foreach ($version in $state.versions.v1, $state.versions.v2) {
+        $null = Confirm-Setup $version
+        $members = @($version.members)
+        $package = Invoke-Pack inspect --driver-package (Resolve-Member $work $version.inf) $state.architecture @members
+        if ($package.inf.version -cne $version.version) { throw 'Driver package version differs from the prepared fixture.' }
+    }
+    Write-Output 'PASS both prepared driver packages. No device or store writes were performed.'
+    return
+}
 if (!$DedicatedVm) { throw 'Device writes require a dedicated VM. Supply -DedicatedVm there.' }
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use an elevated VM terminal.' }
-$state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
-if ($state.productId -cnotmatch '^RelaxPack\.DriverVm\.[0-9a-f]{32}$') { throw 'Invalid isolated product ID.' }
 $app = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ("RelaxPack." + $state.productId + '/App')
 $operation = switch ($Phase) {
     Install { @{ start = 'Prepared'; pending = 'Installing'; done = 'Installed'; version = 'v1' } }
