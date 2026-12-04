@@ -19,6 +19,14 @@ internal static unsafe partial class TextDialog
     public static bool ConfirmOperation(string title, string details, string heading, string action, string cancel) =>
         Show(title, details.ReplaceLineEndings("\r\n"), heading, action, cancel, null, focusDecline: true) == AcceptId;
 
+    public static string? ChooseMaintenance(string title, string details, string heading, string repair, string reinstall, string cancel) =>
+        Show(title, details.ReplaceLineEndings("\r\n"), heading, repair, cancel, null, skip: reinstall, focusDecline: true) switch
+        {
+            AcceptId => "repair",
+            SkipId => "install",
+            _ => null
+        };
+
     public static bool OfferLaunch(string title, string details, string heading, string launch, string close) =>
         Show(title, details.ReplaceLineEndings("\r\n"), heading, launch, close, null, focusDecline: true) == AcceptId;
 

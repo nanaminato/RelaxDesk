@@ -151,7 +151,7 @@ Studio builds a temporary unsigned preview from the current editor contents usin
 
 The Windows x64 plain-files fixture was also exercised with `--preview --gui --language zh-CN`. The confirmation heading and button displayed `预览` and `继续`, then the summary showed one file and zero shortcuts. The process exited without creating the selected installation directory.
 
-The confirmation page shows the publisher, installation scope, destination, and requested version. For an existing installation, Setup reads its receipt to distinguish upgrade from reinstall and show the current version. The installation transaction still verifies ownership before making changes.
+The confirmation page shows the publisher, installation scope, destination, and requested version. For an existing installation, Setup reads its receipt to distinguish an upgrade from a same-version installation. For the same version, interactive Setup offers Repair or Reinstall unless an explicit component selection was supplied. The installation transaction still verifies ownership before making changes.
 
 In graphical mode, setup advances the progress bar as it verifies files in staging. Cancel discards the staged files before the final commit. During repair or upgrade, the previous installation stays in place until commit begins.
 

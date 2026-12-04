@@ -276,12 +276,14 @@ try
         }
         string? currentVersion = preview ? null : Installer.ReadInstalledVersion(directory, manifest.Product.Id);
         string operationLabel = catalog[preview ? "previewTitle" : operation];
+        bool offerMaintenance = false;
         if (operation == "install" && currentVersion is not null)
         {
             int versionOrder = Version.Parse(currentVersion).CompareTo(Version.Parse(manifest.Product.Version));
             if (versionOrder > 0)
                 throw new InvalidDataException(catalog["downgradeBlocked"]);
             operationLabel = catalog[versionOrder < 0 ? "upgrade" : "reinstall"];
+            offerMaintenance = versionOrder == 0 && components is null;
         }
         string shownVersion = operation == "uninstall" ? currentVersion ?? manifest.Product.Version : manifest.Product.Version;
         string summary = $"{manifest.Product.Name} {shownVersion}\n{catalog["publisher"]}: {manifest.Product.Publisher}"
@@ -291,7 +293,15 @@ try
         if (branding is not null)
             summary = $"{branding.Description}\n\n{summary}";
         string confirmLabel = preview ? catalog["continueButton"] : operationLabel;
-        if (!TextDialog.ConfirmOperation(dialogTitle, summary, operationLabel, confirmLabel, catalog["cancelButton"]))
+        if (offerMaintenance)
+        {
+            string? selectedOperation = TextDialog.ChooseMaintenance(dialogTitle, summary, catalog["chooseMaintenance"],
+                catalog["repair"], catalog["reinstall"], catalog["cancelButton"]);
+            if (selectedOperation is null)
+                return 5;
+            operation = selectedOperation;
+        }
+        else if (!TextDialog.ConfirmOperation(dialogTitle, summary, operationLabel, confirmLabel, catalog["cancelButton"]))
             return 5;
     }
     else if (!silent)

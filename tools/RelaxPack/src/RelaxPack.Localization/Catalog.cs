@@ -28,6 +28,7 @@ public sealed class Catalog
         ["install"] = ["Install", "安装", "安裝", "インストール"],
         ["upgrade"] = ["Upgrade", "升级", "升級", "アップグレード"],
         ["reinstall"] = ["Reinstall", "重新安装", "重新安裝", "再インストール"],
+        ["chooseMaintenance"] = ["This version is already installed. Choose an operation.", "已安装此版本。请选择操作。", "已安裝此版本。請選擇操作。", "このバージョンはインストール済みです。操作を選択してください。"],
         ["downgradeBlocked"] = ["A newer version is already installed.", "已安装更新的版本。", "已安裝較新的版本。", "より新しいバージョンが既にインストールされています。"],
         ["publisher"] = ["Publisher", "发布者", "發行者", "発行元"],
         ["scope"] = ["Installation scope", "安装范围", "安裝範圍", "インストール範囲"],
