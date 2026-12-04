@@ -26,6 +26,8 @@
 
 签名时传入 `-SignTool` 和 `-CertificateThumbprint`，需要时间戳时再传入 `-TimestampUrl`。输出清单记录签名完成后的文件哈希。重打历史角色 ZIP 时，可用 `-SourceRevision` 指定载荷清单中的完整提交 SHA。
 
+独立出包工作流首次运行从 `69ac281` 生成两个部署模式的四个 Setup.exe。下载后核对清单哈希，并在 Windows Home x64 的两个临时标准账户中分别验收两种模式。四个包均通过首次静默安装、程序版本检查、两个快捷方式、已安装应用登记、缓存卸载器卸载及外部数据保留检查。两个 Viewer 包还通过 `rdesk.exe` 的 Windows Shell 启动检查。账户及配置文件已清理。[独立出包产物](https://github.com/nanaminato/RelaxDesk/actions/runs/47322901794#artifacts)
+
 需要回退或打包包含虚拟麦克风驱动的角色时，提供已验证的 Inno Setup 7.1.1 编译器目录，使用另一个输出目录。历史预览版工作流仍保留原有发布规则。
 
 ```powershell
