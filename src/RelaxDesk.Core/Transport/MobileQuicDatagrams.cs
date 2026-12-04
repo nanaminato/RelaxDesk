@@ -19,6 +19,11 @@ internal sealed class MobileQuicOpenException(int status) : IOException("Could n
     };
 }
 
+internal sealed class MobileQuicHandshakeException(uint? status) : IOException("Mobile QUIC handshake failed")
+{
+    public uint? Status { get; } = status;
+}
+
 public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, IQuicPathStatistics
 {
     const string Library = "relaxdesk_quic_client";
@@ -43,6 +48,8 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string address, ushort port, byte[] certificate, uint size, out Handle handle);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_budget", CallingConvention = CallingConvention.Cdecl)]
     static extern int Budget(Handle handle);
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_failure_status", CallingConvention = CallingConvention.Cdecl)]
+    static extern int FailureStatus(Handle handle, out uint status);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_send", CallingConvention = CallingConvention.Cdecl)]
     static extern int Send(Handle handle, byte[] bytes, ushort size);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_receive", CallingConvention = CallingConvention.Cdecl)]
@@ -102,7 +109,13 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         {
             cancellation.ThrowIfCancellationRequested();
             int budget = Budget(handle);
-            if (budget < 0) throw new IOException("Mobile QUIC handshake failed");
+            if (budget < 0)
+            {
+                uint? status = null;
+                try { if (FailureStatus(handle, out uint native) == 1) status = native; }
+                catch (EntryPointNotFoundException) { }
+                throw new MobileQuicHandshakeException(status);
+            }
             if (budget > 0) return budget;
             await Task.Delay(5, cancellation).ConfigureAwait(false);
         }

@@ -29,6 +29,8 @@ struct Endpoint {
     std::vector<uint8_t> expectedDer;
     std::mutex gate;
     bool pinned{}, connected{}, failed{};
+    uint32_t failureStatus{};
+    bool hasFailureStatus{};
     uint16_t budget{};
     std::array<Packet, QueueSize> queue{};
     size_t index{}, size{};
@@ -90,6 +92,9 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
         break;
     }
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
+        endpoint.hasFailureStatus = true;
+        endpoint.failureStatus = static_cast<uint32_t>(event->SHUTDOWN_INITIATED_BY_TRANSPORT.Status);
+        [[fallthrough]];
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
     case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
         endpoint.stopped = true;
@@ -102,6 +107,14 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
 }
 
 RD_EXPORT int rd_mobile_quic_abi() { return 2; }
+
+RD_EXPORT int rd_mobile_quic_failure_status(Endpoint* endpoint, uint32_t* status) {
+    if (!endpoint || !status) return 0;
+    std::lock_guard lock(endpoint->gate);
+    if (!endpoint->hasFailureStatus) return 0;
+    *status = endpoint->failureStatus;
+    return 1;
+}
 
 struct MobilePathStatistics {
     uint32_t rtt, variation;

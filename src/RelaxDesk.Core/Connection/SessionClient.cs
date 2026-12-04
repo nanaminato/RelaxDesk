@@ -977,8 +977,14 @@ public sealed class SessionClient : IDisposable
             }
             catch (Exception error) when (!ct.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
             {
-                var step = error is MobileQuicOpenException mobile ? mobile.Stage :
-                    error is OperationCanceledException ? "timeout" : "handshake-or-binding";
+                var step = error switch
+                {
+                    MobileQuicOpenException mobile => mobile.Stage,
+                    MobileQuicHandshakeException { Status: uint status } => $"handshake-status-{status:X8}",
+                    MobileQuicHandshakeException => "handshake",
+                    OperationCanceledException => "timeout",
+                    _ => "handshake-or-binding"
+                };
                 ConnectionStepChanged?.Invoke($"media-quic-{step}");
                 if (Network == NetworkMode.Udp) throw new UdpMediaUnavailableException(UdpMediaFailure.AttachmentFailed, error);
                 VideoFallback = "udp-attach-failed";

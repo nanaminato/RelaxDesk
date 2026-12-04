@@ -83,6 +83,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 细分原生启动错误后，平板通过相同夹具复测，记录 `connect_step=media-quic-handshake-or-binding`。本次失败发生在原生打开调用返回之后，随后 TCP/TLS 会话建立。日志为 `build/adaptive-tablet-quic-stage/tablet-result.log`。
 
+读取原生传输关闭状态后，平板复测记录 `media-quic-handshake-status-0000005C`，TCP/TLS 仍能建立。转发器已绑定 Host 提供的 UDP 端口，未观察到平板的 QUIC 数据报。另在平板 ADB shell 测试了十一项 UDP socket 配置，均成功。状态值 92 尚不足以确定产生原因。日志位于 `build/adaptive-tablet-handshake-status/`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
