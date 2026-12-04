@@ -6,7 +6,9 @@ The compiler writes a deterministic Deflate archive for fixed inputs and engine 
 
 Native AOT x64 is the default engine because a working native executable was substantially smaller than the compressed self-contained .NET fallback. The latter remains an experimentally verified packaging option but extracts native components at startup. Studio's WPF dependencies are separate from both engines.
 
-The independent source export passed the acceptance suite on native Windows 11 ARM64 using `win-arm64`. The suite verifies engine architecture and silent deployment, including application execution for the WPF, console, native DLL, and self-contained single-file examples. Both architectures passed native Service Control Manager and Installed Apps acceptance, Authenticode signed-package inspection and silent lifecycle, and self-contained tools publication. ARM64 graphical setup still requires interactive acceptance. [Windows acceptance logs](https://github.com/nanaminato/RelaxDesk/actions/runs/47109227676#artifacts)
+The x64 Native AOT engine built from `b259763` occupies 5,146,112 bytes. Nine `--version` invocations from a Windows Home x64 tool bundle had a wall-clock median of 14.59 ms and a range of 12.21–375.87 ms. This measures process startup and version output on one machine.
+
+The independent source export from `003f542` passed the Windows x64 and native Windows 11 ARM64 acceptance suite. The suite verifies engine architecture and silent deployment, including application execution for the WPF, console, native DLL, and self-contained single-file examples. Both architectures passed native Service Control Manager and Installed Apps acceptance, Authenticode signed-package inspection and silent lifecycle, and self-contained tools publication with the matching engine architecture. ARM64 graphical setup still requires interactive acceptance. [Windows acceptance logs and tools](https://github.com/nanaminato/RelaxDesk/actions/runs/47325827622#artifacts)
 
 ## Implemented operations
 
