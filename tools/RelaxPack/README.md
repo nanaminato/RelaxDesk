@@ -19,6 +19,8 @@ Use the language selector to choose a Studio language or **System language**. St
 
 The first CI bundle was downloaded and extracted to a Windows Home directory with spaces. Its CLI built the included example, and the generated setup passed silent install and uninstall. CI artifacts are retained for 14 days. [Windows tools workflow](https://github.com/nanaminato/RelaxDesk/actions/workflows/relaxpack-windows.yml)
 
+On Windows Home x64, Studio from a standalone bundle in a path with spaces opened the bundled example, detected the adjacent engine, and produced Setup.exe, a portable ZIP and a checksum manifest. The bundled CLI produced identical SHA-256 values for all three artifacts. The Studio-built installer passed silent installation and uninstall.
+
 ## Build and run
 
 From this directory on Windows, use stable .NET SDK 11.0.100 and Visual Studio Build Tools with the C++ desktop workload and Windows SDK for Native AOT.
