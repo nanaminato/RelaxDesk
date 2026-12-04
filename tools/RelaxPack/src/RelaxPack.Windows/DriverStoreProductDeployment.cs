@@ -37,59 +37,78 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
             var inspected = DriverPackagePreflight.Inspect(appRoot, driver, requireIsolatedDirectory: true);
             var native = new NativeDriverStore(inspected);
             var identity = NativeDriverStore.Identify(inspected);
-            var result = new DriverDeployment(native, Journal(driver)).Install(identity, inspected.Inf.Inf);
+            string? deviceInstance = driver.Mode == "store" ? null : ResolveDeviceInstance(installed!.Product.Id, driver);
+            var result = HasLegacyJournal(driver)
+                ? new DriverDeployment(native, Journal(driver)).Install(identity, inspected.Inf.Inf)
+                : SharedStore(inspected).Acquire(new(installed!.Product.Id, driver.Id, deviceInstance), identity, inspected.Inf.Inf);
             RequireComplete(driver.Id, result);
             if (driver.Mode != "store")
             {
                 var published = native.Find(identity)
                     ?? throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
-                PublishDevice(installed!.Product.Id, driver, new(published.PublishedInf, identity.Version));
+                PublishDevice(driver, deviceInstance!, new(published.PublishedInf, identity.Version));
             }
         }
     }
 
-    public void Remove(Manifest? installed)
+    public void Remove(string appRoot, Manifest? installed)
     {
         foreach (var driver in installed?.Drivers ?? [])
         {
+            Func<DriverDeploymentResult>? removeDevice = null;
             if (driver.Mode != "store")
             {
                 var deployment = DeviceDeployment(driver);
                 var recorded = deployment.RecordedTarget();
                 if (recorded is not null && !MatchesDeclaration(driver, recorded))
                     throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
-                RequireComplete(driver.Id, deployment.Remove());
+                if (recorded is not null)
+                    removeDevice = deployment.Remove;
             }
-            // No product-wide exclusivity registry exists yet. Native removal
-            // keeps an owned entry and its receipt until exclusivity is proven.
-            var result = new DriverDeployment(new NativeDriverStore(), Journal(driver)).Uninstall();
+            DriverDeploymentResult result;
+            if (HasLegacyJournal(driver))
+            {
+                if (removeDevice is not null)
+                    RequireComplete(driver.Id, removeDevice());
+                result = new DriverDeployment(new NativeDriverStore(), Journal(driver)).Uninstall();
+            }
+            else
+            {
+                var inspected = DriverPackagePreflight.Inspect(appRoot, driver, requireIsolatedDirectory: true);
+                result = SharedStore().Release(new(installed!.Product.Id, driver.Id), NativeDriverStore.Identify(inspected), removeDevice);
+            }
             RequireComplete(driver.Id, result);
         }
     }
 
-    private void PublishDevice(string productId, InstallDriver driver, DriverDeviceBinding binding)
+    private string ResolveDeviceInstance(string productId, InstallDriver driver)
     {
         string hardwareId = driver.HardwareId!;
-        var deployment = DeviceDeployment(driver);
-        var target = deployment.RecordedTarget();
+        var target = DeviceDeployment(driver).RecordedTarget();
         if (target is not null)
         {
-            if (!MatchesDeclaration(driver, target) || target.Binding != binding)
+            if (!MatchesDeclaration(driver, target))
                 throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
+            return target.InstanceId;
         }
-        else if (driver.Mode == "root")
+        if (driver.Mode == "root")
         {
             byte[] name = Encoding.UTF8.GetBytes(productId.ToUpperInvariant() + "\0" + driver.Id.ToUpperInvariant());
             var suffix = Convert.ToHexString(SHA256.HashData(name).AsSpan(0, 12));
-            target = new($"{hardwareId}\\{suffix}", hardwareId, binding, true);
+            return $"{hardwareId}\\{suffix}";
         }
-        else
-        {
-            var matches = WindowsDriverDeviceQuery.Find(hardwareId);
-            if (matches is not [{ } candidate] || candidate.Started is null)
-                throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
-            target = new(candidate.InstanceId, hardwareId, binding, false);
-        }
+        var matches = WindowsDriverDeviceQuery.Find(hardwareId);
+        if (matches is not [{ } candidate] || candidate.Started is null)
+            throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
+        return candidate.InstanceId;
+    }
+
+    private void PublishDevice(InstallDriver driver, string instance, DriverDeviceBinding binding)
+    {
+        var deployment = DeviceDeployment(driver);
+        var target = deployment.RecordedTarget() ?? new(instance, driver.HardwareId!, binding, driver.Mode == "root");
+        if (target.Binding != binding)
+            throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
         RequireComplete(driver.Id, deployment.Apply(target));
     }
 
@@ -101,6 +120,21 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
         && string.Equals(driver.HardwareId, target.HardwareId, StringComparison.OrdinalIgnoreCase);
 
     private string Journal(InstallDriver driver) => Path.Combine(container, $"driver-{driver.Id}.json");
+
+    private bool HasLegacyJournal(InstallDriver driver)
+    {
+        string journal = Journal(driver);
+        Paths.NoLinks(journal);
+        return File.Exists(journal);
+    }
+
+    private static SharedDriverStoreDeployment SharedStore(DriverPackageInspection? inspected = null)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException();
+        return new(MachineInstall.PrepareSharedDriverStore(), exclusive =>
+            new NativeDriverStore(inspected, exclusive ? _ => true : null));
+    }
 
     private void RequireComplete(string id, DriverDeploymentResult result)
     {

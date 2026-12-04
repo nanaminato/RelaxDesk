@@ -119,7 +119,7 @@ var storeDriver = rootDriver with { Mode = "store", HardwareId = null };
 var storeSetup = PackageCompiler.CompileWithArtifacts(driverProject with { Drivers = [storeDriver], PortableZip = false },
     projectPath, engine, Path.Combine(work, "driver-store-artifact"), driverStoreDeployment: true)[0];
 Require(PackageCompiler.Inspect(storeSetup.Path, storeSetup.Sha256).Manifest is
-    { DriverStoreDeployment: true, DriverValidationOnly: false, Drivers: [{ Mode: "store" }] },
+    { DriverStoreDeployment: true, SharedDriverClaims: true, DriverValidationOnly: false, Drivers: [{ Mode: "store" }] },
     "Store package did not preserve its deployment mode.");
 Expect<InvalidDataException>(() => PackageCompiler.CompileWithArtifacts(driverProject, projectPath, engine,
     Path.Combine(work, "driver-store-root-rejected"), driverStoreDeployment: true));

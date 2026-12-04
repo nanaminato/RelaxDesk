@@ -117,9 +117,9 @@ On Windows, `inspect --driver-device INSTANCE_ID` returns the current driver bin
 
 Use `compile PROJECT [ENGINE] OUTPUT --driver-validation-only` to prepare a distinct driver validation executable for a dedicated VM. It requires a matching Bootstrapper 0.1.3 or later, machine scope, and an unused product installation path. See the [driver deployment design](docs/DRIVER-AND-RUNTIME-DEPLOYMENT.md) for the validation result and current deployment gate.
 
-For a dedicated VM, `--driver-store-deployment` opts into store-mode publication with Bootstrapper 0.1.4 or later. See the design for the restricted driver directory, retry behavior, and current removal gate.
+For a dedicated VM, `--driver-store-deployment` opts into store-mode publication with Bootstrapper 0.1.6 or later. See the design for the restricted driver directory, retry behavior, and shared ownership rules.
 
-On a dedicated VM, `--driver-device-deployment` opts into PnP or ROOT device operations with Bootstrapper 0.1.5 or later. If Setup returns 3010, restart Windows and run the same operation again to verify the pending binding. Normal product builds keep the driver deployment gate.
+On a dedicated VM, `--driver-device-deployment` opts into PnP or ROOT device operations with Bootstrapper 0.1.6 or later. If Setup returns 3010, restart Windows and run the same operation again to verify the pending binding. Normal product builds keep the driver deployment gate.
 
 `plan --deployment` reports the files selected for a fresh install, their combined uncompressed length in `payloadBytes`, the destination template, prerequisites, and operation access and failure behavior. The size describes the selected source files at planning time. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
 

@@ -45,13 +45,28 @@ public static class MachineInstall
     {
         if (!root.Equals(Destination(productId), StringComparison.OrdinalIgnoreCase))
             throw new IOException("A machine package must use its fixed Program Files directory.");
+        PrepareContainer(Path.GetDirectoryName(root)!, createIfMissing);
+    }
+
+    internal static string PrepareSharedDriverStore()
+    {
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!Path.IsPathFullyQualified(programFiles) || !Directory.Exists(programFiles))
+            throw new IOException("Windows did not provide the Program Files directory.");
+        // The underscore cannot occur in a product ID.
+        string container = Path.Combine(programFiles, "RelaxPack._DriverStore");
+        PrepareContainer(container, createIfMissing: true, allowApplicationReaders: false);
+        return container;
+    }
+
+    private static void PrepareContainer(string container, bool createIfMissing, bool allowApplicationReaders = true)
+    {
         using var identity = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException("Machine scope requires an administrator token.");
         if (!Trusted(identity.Owner))
             throw new UnauthorizedAccessException("The elevated token must assign new objects to Administrators or SYSTEM.");
 
-        string container = Path.GetDirectoryName(root)!;
         string programFiles = Path.GetDirectoryName(container)!;
         Paths.NoLinks(container);
         ValidateSecurity(new DirectoryInfo(programFiles).GetAccessControl());
@@ -66,9 +81,10 @@ public static class MachineInstall
             foreach (var sid in new[] { Administrators, SystemAccount })
                 security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, inherit,
                     PropagationFlags.None, AccessControlType.Allow));
-            foreach (var readOnlySid in new[] { WellKnownSidType.BuiltinUsersSid, WellKnownSidType.LocalServiceSid })
-                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(readOnlySid, null),
-                    FileSystemRights.ReadAndExecute, inherit, PropagationFlags.None, AccessControlType.Allow));
+            if (allowApplicationReaders)
+                foreach (var readOnlySid in new[] { WellKnownSidType.BuiltinUsersSid, WellKnownSidType.LocalServiceSid })
+                    security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(readOnlySid, null),
+                        FileSystemRights.ReadAndExecute, inherit, PropagationFlags.None, AccessControlType.Allow));
             new DirectoryInfo(container).Create(security);
         }
 

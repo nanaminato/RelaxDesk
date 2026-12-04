@@ -190,7 +190,7 @@ public static class Installer
             if (applicable.Any(action => action.Phase == "preUninstall"))
                 ReadInstallation(root, manifest.Product.Id, allowMissing: false);
             beginCommit?.Invoke();
-            driverStore?.Remove(old);
+            driverStore?.Remove(root, old);
             // The rename is the commit. The distinct destination makes any
             // interrupted cleanup distinguishable from an interrupted upgrade.
             log("Committing uninstall.");
@@ -229,7 +229,8 @@ public static class Installer
         deployed = deployed with
         {
             DriverStoreDeployment = manifest.DriverStoreDeployment && deployed.Drivers is { Length: > 0 },
-            DriverDeviceDeployment = manifest.DriverDeviceDeployment && deployed.Drivers?.Any(driver => driver.Mode != "store") == true
+            DriverDeviceDeployment = manifest.DriverDeviceDeployment && deployed.Drivers?.Any(driver => driver.Mode != "store") == true,
+            SharedDriverClaims = manifest.SharedDriverClaims && deployed.Drivers is { Length: > 0 }
         };
         if (deployed.Drivers is { Length: 0 })
             deployed = deployed with { Drivers = null };

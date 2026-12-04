@@ -61,7 +61,61 @@ internal static class DriverStoreTests
             && Open().Uninstall() == DriverDeploymentResult.RecoveryRequired
             && store.RemoveCalls == removals && File.Exists(journal),
             "An ambiguous external change was adopted after restarting.");
+        CheckSharedClaims(directory, identity, published);
         Console.WriteLine("PASS driver store ownership, interrupted staging, version conflict, failure and reboot recovery.");
+    }
+
+    private static void CheckSharedClaims(string directory, DriverStoreIdentity identity, DriverStoreEntry published)
+    {
+        string shared = Path.Combine(directory, "shared");
+        Directory.CreateDirectory(shared);
+        var fake = new FakeStore(published);
+        bool exclusive = false;
+        SharedDriverStoreDeployment Open() => new(shared, permitRemoval =>
+        {
+            exclusive = permitRemoval;
+            return fake;
+        });
+        var first = new DriverStoreClaim("Example.First", "driver", @"ROOT\EXAMPLE\0000");
+        var second = new DriverStoreClaim("Example.Second", "driver", @"ROOT\EXAMPLE\0000");
+        Check(Open().Acquire(first, identity, "verified.inf") == DriverDeploymentResult.Success,
+            "The first product did not stage its driver.");
+        Check(Open().Acquire(second, identity, "verified.inf") == DriverDeploymentResult.AlreadyInstalled
+            && fake.StageCalls == 1, "The second product did not reuse the staged driver.");
+        Check(Open().Release(first, identity, () => throw new InvalidOperationException("A shared binding was changed."))
+            == DriverDeploymentResult.RecoveryRequired, "A device release was attempted while another consumer remained.");
+        Check(Open().Release(first, identity) == DriverDeploymentResult.Success && fake.RemoveCalls == 0,
+            "A nonfinal product removed the shared driver.");
+
+        fake.RemoveResult = DriverDeploymentResult.Failed;
+        Check(Open().Release(second, identity) == DriverDeploymentResult.Failed && exclusive && fake.RemoveCalls == 1,
+            "A failed last-consumer removal was not preserved.");
+        Check(Open().Acquire(first, identity, "verified.inf") == DriverDeploymentResult.RecoveryRequired,
+            "A new consumer bypassed pending removal.");
+        fake.RemoveResult = DriverDeploymentResult.Success;
+        Check(Open().Release(second, identity) == DriverDeploymentResult.Success && fake.RemoveCalls == 2 && fake.Current is null,
+            "The last product did not resume removing its owned entry.");
+
+        fake.Current = published;
+        Check(Open().Acquire(first, identity, "verified.inf") == DriverDeploymentResult.AlreadyInstalled,
+            "A pre-existing external entry could not be used.");
+        Check(Open().Release(first, identity) == DriverDeploymentResult.Success && fake.RemoveCalls == 2 && fake.Current == published,
+            "The shared journal adopted a pre-existing external entry for removal.");
+
+        fake.Current = null;
+        var distinct = second with { DeviceInstance = @"ROOT\EXAMPLE\0001" };
+        Check(Open().Acquire(first, identity, "verified.inf") == DriverDeploymentResult.Success
+            && Open().Acquire(distinct, identity, "verified.inf") == DriverDeploymentResult.AlreadyInstalled,
+            "Distinct devices could not share a Driver Store entry.");
+        Check(Open().Acquire(distinct with { DeviceInstance = first.DeviceInstance }, identity, "verified.inf")
+            == DriverDeploymentResult.RecoveryRequired, "A retry changed its recorded target device.");
+        int calls = 0;
+        Check(Open().Release(first, identity, () => { calls++; return DriverDeploymentResult.Success; })
+            == DriverDeploymentResult.Success && calls == 1 && fake.RemoveCalls == 2,
+            "A distinct device binding could not be removed while preserving its shared Store entry.");
+        Check(Open().Release(distinct, identity, () => { calls++; return DriverDeploymentResult.Success; })
+            == DriverDeploymentResult.Success && calls == 2 && fake.RemoveCalls == 3,
+            "The last distinct device did not release the Store entry.");
     }
 
     private static void Check(bool condition, string message)

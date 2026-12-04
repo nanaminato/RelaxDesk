@@ -214,8 +214,7 @@ public static class PackageCompiler
         {
             Paths.NoLinks(enginePath);
             var version = FileVersionInfo.GetVersionInfo(enginePath);
-            var required = driverDeviceDeployment ? new Version(0, 1, 5)
-                : driverStoreDeployment ? new Version(0, 1, 4) : new Version(0, 1, 3);
+            var required = driverStoreDeployment ? new Version(0, 1, 6) : new Version(0, 1, 3);
             if (version.ProductName != "RelaxPack.Bootstrapper" ||
                 new Version(version.FileMajorPart, version.FileMinorPart, version.FileBuildPart) < required)
                 throw ProjectValidation.Error("$.drivers", $"A driver package requires RelaxPack Bootstrapper {required} or later.");
@@ -288,7 +287,8 @@ public static class PackageCompiler
                     Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp,
                     InstallerCatalogs: project.InstallerCatalogs, InstalledAppIcon: project.InstalledAppIcon,
                     LaunchAfterInstall: project.LaunchAfterInstall, Drivers: project.Drivers, DriverValidationOnly: driverValidationOnly,
-                    DriverStoreDeployment: driverStoreDeployment, DriverDeviceDeployment: driverDeviceDeployment);
+                    DriverStoreDeployment: driverStoreDeployment, DriverDeviceDeployment: driverDeviceDeployment,
+                    SharedDriverClaims: driverStoreDeployment);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }
