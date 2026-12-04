@@ -1,0 +1,75 @@
+name: RelaxDesk standard Windows installers
+
+on:
+  push:
+    branches: [main, 'codex/relaxpack']
+    paths:
+      - '.github/workflows/relaxdesk-standard-installers.yml'
+      - 'scripts/**'
+      - 'packaging/relaxpack/**'
+      - 'tools/RelaxPack/**'
+      - 'src/**'
+      - 'native/**'
+      - 'Directory.Build.*'
+      - 'global.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        deployment: [framework-dependent, self-contained]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          global-json-file: tools/RelaxPack/global.json
+      - name: Publish role ZIPs and compile standard installers
+        shell: pwsh
+        env:
+          ROLE_DEPLOYMENT: ${{ matrix.deployment }}
+        run: |
+          $selfContained = $env:ROLE_DEPLOYMENT -eq 'self-contained'
+          ./scripts/package-roles.ps1 -OutputDirectory build/standard-roles -SelfContained:$selfContained
+          ./scripts/package-installers.ps1 -RoleDirectory build/standard-roles -OutputDirectory build/standard-installers
+      - name: Verify the two standard installers
+        shell: pwsh
+        run: |
+          $output = 'build/standard-installers'
+          $cli = 'tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+          $records = @(Get-Content "$output/candidates.json" -Raw | ConvertFrom-Json)
+          $checksums = @(Get-Content "$output/SHA256SUMS.txt")
+          if ($records.Count -ne 2 -or $checksums.Count -ne 2) { throw 'Expected two installer records and checksums.' }
+          foreach ($role in 'Host','Viewer') {
+            $name = "RelaxDesk-$role-Setup-x64.exe"
+            $matched = @($records | Where-Object role -CEQ $role.ToLowerInvariant())
+            if ($matched.Count -ne 1) { throw "Expected one record for $role." }
+            $record = $matched[0]
+            $setup = Join-Path $output $name
+            if ($record.setup -cne $name -or $record.sourceRevision -cne $env:GITHUB_SHA -or
+                $record.bytes -ne (Get-Item -LiteralPath $setup).Length -or "$($record.sha256) *$name" -cnotin $checksums) {
+              throw "Invalid standard delivery record for $role."
+            }
+            $package = dotnet $cli inspect --package $setup --sha256 $record.sha256 | ConvertFrom-Json
+            if ($LASTEXITCODE -or $package.engineArchitecture -cne 'x64' -or $package.manifest.product.id -cne "RelaxDesk.$role") {
+              throw "Invalid embedded package for $role."
+            }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxdesk-standard-installers-${{ matrix.deployment }}
+          path: |
+            build/standard-installers/*-Setup-x64.exe
+            build/standard-installers/SHA256SUMS.txt
+            build/standard-installers/candidates.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

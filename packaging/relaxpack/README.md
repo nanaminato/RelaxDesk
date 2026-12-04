@@ -17,7 +17,7 @@
 
 ## 常规安装包构建
 
-从仓库根目录运行。常规打包入口默认使用 RelaxPack，生成两个 Setup.exe、`SHA256SUMS.txt` 和 `candidates.json`。对照 CI 也通过该入口生成标准交付包。
+从仓库根目录运行。常规打包入口默认使用 RelaxPack，生成两个 Setup.exe、`SHA256SUMS.txt` 和 `candidates.json`。标准出包 CI 使用同一入口，校验两种部署模式的安装包并上传产物。Inno 对照 CI 继续生成迁移套件和测试报告。
 
 ```powershell
 ./scripts/package-roles.ps1 -OutputDirectory build/release-roles
