@@ -171,8 +171,12 @@ def main():
             if not rows and not group_starts and not reasons:
                 continue
             paths = Counter((row[3], row[4]) for row in rows)
-            histories = [history for key, history in path_history.items()
-                         if key[0] == platform and attempt_modes.get(key) == reconnect]
+            histories = {key: list(history) for key, history in path_history.items()
+                         if key[0] == platform and attempt_modes.get(key) == reconnect}
+            for key, (_, elapsed, _, video, control) in group_frames.items():
+                history = histories.get(key)
+                if history and all(sample[0] != elapsed for sample in history):
+                    history.append((elapsed, video, control))
             groups.append({"platform": platform, "reconnect": reconnect, "observed_first_frames": len(rows),
                            "logged_starts": len(group_starts),
                            "starts_without_first_frame": sum(key not in frames for key in group_starts),
@@ -184,7 +188,7 @@ def main():
                            "attempts_with_path_samples": len(histories),
                            "paths_observed_on_logged_starts": summarize_attempt_paths(group_starts, frames, path_history),
                            "first_direct_after_relay_first_frame": summarize_first_direct_after_relay(group_frames, path_history),
-                           "observed_path_changes": summarize_path_changes(histories),
+                           "observed_path_changes": summarize_path_changes(histories.values()),
                            "first_frame_paths": [{"video": video, "control": control, "count": count}
                                                  for (video, control), count in sorted(paths.items())]})
     ice_counts = Counter((platform, stage, result) for (platform, _, _, stage), result in ice_records.items())
