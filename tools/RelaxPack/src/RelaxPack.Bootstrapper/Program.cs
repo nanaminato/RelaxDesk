@@ -117,10 +117,16 @@ try
         return 2;
     }
     showDialogs = OperatingSystem.IsWindows() && !silent && (preview || gui || (args.Length == 0 && !Console.IsInputRedirected));
-    if (machineReceipt && showDialogs && OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
+    if (machineReceipt && OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
     {
         if (!Paths.IsProductId(productId))
             throw new InvalidDataException("Invalid product ID.");
+        if (silent)
+            throw new UnauthorizedAccessException(catalog["machineSilent"]);
+        dialogTitle = productId!;
+        if (!TextDialog.ConfirmOperation(dialogTitle, catalog["machineUninstallConfirm"], catalog["uninstall"],
+                catalog["continueButton"], catalog["cancelButton"]))
+            return 5;
         return RelaunchElevated(args);
     }
 
@@ -204,7 +210,8 @@ try
         {
             if (silent)
                 throw new UnauthorizedAccessException(catalog["machineSilent"]);
-            if (!showDialogs || !TextDialog.ConfirmOperation(dialogTitle, catalog["machineConfirm"], catalog["allUsers"],
+            string permissionMessage = operation == "uninstall" ? "machineUninstallConfirm" : "machineConfirm";
+            if (!showDialogs || !TextDialog.ConfirmOperation(dialogTitle, catalog[permissionMessage], catalog["allUsers"],
                     catalog["continueButton"], catalog["cancelButton"]))
                 return 5;
             return RelaunchElevated(args, language);
