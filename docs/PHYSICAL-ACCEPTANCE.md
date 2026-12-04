@@ -99,6 +99,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 再次运行该夹具，并在确认 Relay 恢复后解除 UDP 视频中断。平板记录第二次 ICE 提名成功，原连接关联 ID 再次显示 `PeerQuic` 视频和 `Relay` 控制。从停止 UDP 到观察到 Relay 回退为 7,139 ms，从解除中断到观察到再次升级为 14,685 ms，均包含测试端日志轮询，后者也包含重试等待。见 `build/adaptive-tablet-ice-reupgrade/tablet-retry.log`。
 
+同一台 Samsung SM-X510（ARM64，API 36）安装 `2ed9929` 发布构建，通过 USB ADB 操作平板 Wi-Fi，与同一 LAN 的 Windows 合成 Host 经临时目录及 Relay 建立会话。确认视频为 `PeerQuic`、控制为 `Relay` 后关闭 Wi-Fi。测试端在 3,753 ms 后观察到 Wi-Fi 关闭及 Viewer 进入重连。重新启用 Wi-Fi 后，合成 Host 核对了原设备密钥并批准仅重连请求，Viewer 在 9,345 ms 后恢复 Relay 画面，协商完成至重连首帧为 89 ms。首帧后 913 ms，Viewer 再次观察到 `PeerQuic` 视频与 `Relay` 控制。外部时长包含日志轮询。这是同一 Wi-Fi 的单次断开与恢复，使用合成桌面。见 `build/adaptive-tablet-ice/tablet-network-loss.log` 和 `build/adaptive-tablet-ice/tablet-network-loss-reconnect.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
