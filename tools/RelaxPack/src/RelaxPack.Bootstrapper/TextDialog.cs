@@ -81,7 +81,7 @@ internal static unsafe partial class TextDialog
             try
             {
                 var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0,
-                    choices, selected, smallIcon, largeIcon);
+                    choices, selected, smallIcon, largeIcon, 0);
                 nint result = DialogBoxIndirectParam(module, layout, 0, &HandleMessage, (nint)(&documentData));
                 if (result == -1)
                     throw new IOException("Could not open the installer dialog.", new Win32Exception(Marshal.GetLastPInvokeError()));
@@ -99,8 +99,8 @@ internal static unsafe partial class TextDialog
         }
     }
 
-    private readonly record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices,
-        int Selected, nint SmallIcon, nint LargeIcon);
+    private record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices,
+        int Selected, nint SmallIcon, nint LargeIcon, nint HeadingFont);
 
     private static byte[] BuildTemplate(string title, string heading, string? accept, string decline, bool editable, bool choose,
         string? skip, bool includeByDefault, bool focusDecline, bool shortText)
@@ -124,32 +124,33 @@ internal static unsafe partial class TextDialog
         writer.Write(0u);
         writer.Write((ushort)(3 + (accept is null ? 0 : 1) + (skip is null ? 0 : 1)));
         bool singleInput = editable || choose;
-        short height = singleInput ? (short)80 : shortText ? (short)138 : (short)235;
-        Bounds(0, 0, 330, height);
+        short height = singleInput ? (short)96 : shortText ? (short)150 : (short)238;
+        Bounds(0, 0, 348, height);
         writer.Write((ushort)0); // No menu, use the standard dialog class.
         writer.Write((ushort)0);
         WriteText(title);
         writer.Write((ushort)9);
         WriteText("Segoe UI");
 
-        short buttonY = singleInput ? (short)55 : (short)(height - 22);
+        short buttonY = (short)(height - 30);
         uint declineStyle = control | tabStop | (!singleInput && skip is null ? 1u : 0);
         // Windows initially focuses the first enabled tab stop in template order.
         if (focusDecline)
-            Item(declineStyle, 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
-        Item(control | 0x80, 0, 10, 10, 310, 18, CaptionId, staticClass, heading); // SS_NOPREFIX
+            Item(declineStyle, 0, 242, buttonY, 90, 19, DeclineId, buttonClass, decline);
+        Item(control | 0x80, 0, 16, 13, 316, 23, CaptionId, staticClass, heading); // SS_NOPREFIX
         if (choose)
-            Item(control | tabStop | dropDownList, 0, 10, 29, 310, 100, DocumentId, comboBoxClass, "");
+            Item(control | tabStop | dropDownList, 0, 16, 39, 316, 100, DocumentId, comboBoxClass, "");
         else
             Item(control | tabStop | (editable ? autoHorizontalScroll : multilineReadOnlyEdit),
-                clientEdge, 10, 29, 310, editable ? (short)14 : (short)(buttonY - 38), DocumentId, editClass, "");
+                editable || !shortText ? clientEdge : 0, 16, 39, 316,
+                editable ? (short)17 : (short)(buttonY - 48), DocumentId, editClass, "");
         if (accept is not null)
-            Item(control | tabStop | (singleInput || includeByDefault ? 1u : 0), 0, skip is null ? (short)150 : (short)60,
-                buttonY, 80, 14, AcceptId, buttonClass, accept);
+            Item(control | tabStop | (singleInput || includeByDefault ? 1u : 0), 0, skip is null ? (short)144 : (short)46,
+                buttonY, 90, 19, AcceptId, buttonClass, accept);
         if (skip is not null)
-            Item(control | tabStop | (editable || includeByDefault ? 0u : 1), 0, 150, buttonY, 80, 14, SkipId, buttonClass, skip);
+            Item(control | tabStop | (editable || includeByDefault ? 0u : 1), 0, 144, buttonY, 90, 19, SkipId, buttonClass, skip);
         if (!focusDecline)
-            Item(declineStyle, 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
+            Item(declineStyle, 0, 242, buttonY, 90, 19, DeclineId, buttonClass, decline);
         return buffer.ToArray();
 
         void Bounds(short x, short y, short width, short height)
@@ -188,6 +189,8 @@ internal static unsafe partial class TextDialog
         const uint initDialog = 0x0110;
         const uint command = 0x0111;
         const uint close = 0x0010;
+        const uint ncDestroy = 0x0082;
+        const uint setFont = 0x0030;
         const uint setText = 0x000C;
         const uint getText = 0x000D;
         const uint getTextLength = 0x000E;
@@ -201,6 +204,14 @@ internal static unsafe partial class TextDialog
         {
             var data = *(DocumentData*)lParam;
             SetWindowLongPtr(window, dialogUser, lParam);
+            uint dpi = GetDpiForWindow(window);
+            int headingHeight = -(int)((15 * Math.Max(dpi, 96u) + 36) / 72);
+            nint headingFont = CreateFont(headingHeight, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, "Segoe UI");
+            if (headingFont != 0)
+            {
+                ((DocumentData*)lParam)->HeadingFont = headingFont;
+                SendDlgItemMessage(window, CaptionId, setFont, headingFont, 1);
+            }
             if (data.SmallIcon != 0)
                 SendMessage(window, setIcon, 0, data.SmallIcon);
             if (data.LargeIcon != 0)
@@ -225,6 +236,13 @@ internal static unsafe partial class TextDialog
                 || SendDlgItemMessage(window, DocumentId, getTextLength, 0, 0) != data.Length)
                 EndDialog(window, -2);
             return 1;
+        }
+        if (message == ncDestroy)
+        {
+            var data = (DocumentData*)GetWindowLongPtr(window, dialogUser);
+            if (data is not null && data->HeadingFont != 0)
+                DeleteObject(data->HeadingFont);
+            return 0;
         }
         if (message == close)
         {
@@ -275,6 +293,17 @@ internal static unsafe partial class TextDialog
 
     [LibraryImport("user32.dll")]
     private static partial int GetSystemMetrics(int index);
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDpiForWindow(nint window);
+
+    [LibraryImport("gdi32.dll", EntryPoint = "CreateFontW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint CreateFont(int height, int width, int escapement, int orientation, int weight,
+        uint italic, uint underline, uint strikeOut, uint charset, uint outputPrecision, uint clipPrecision,
+        uint quality, uint pitchAndFamily, string face);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial int DeleteObject(nint handle);
 
     [LibraryImport("user32.dll")]
     private static partial int DestroyIcon(nint icon);
