@@ -195,6 +195,8 @@ The lifecycle harness builds two Setup.exe versions with a unique test product I
 .\examples\windows-service\Test-ServicePackage.ps1 -Cli $cli -Engine out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory out/service-acceptance
 ```
 
+Add `-CheckUnelevated` from a regular PowerShell session to verify rejection of silent machine installation and both silent uninstall entry points. The JSON report records the three diagnostics after checking that the fixture leaves no service, Program Files container, or Installed Apps entry.
+
 ### Interactive machine-scope acceptance
 
 Use a disposable Windows desktop with UAC enabled. Run the service harness above without `-RunElevated` from a regular PowerShell 7 window. The two Setup paths, unique product ID, and SCM service name are in `service-result.json`. Use the build that matches the Windows architecture.

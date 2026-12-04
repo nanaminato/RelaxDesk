@@ -1,10 +1,11 @@
 #Requires -Version 7.0
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Build')]
 param(
     [Parameter(Mandatory)][string] $Cli,
     [Parameter(Mandatory)][string] $Engine,
     [Parameter(Mandatory)][string] $OutputDirectory,
-    [switch] $RunElevated
+    [Parameter(ParameterSetName = 'Elevated')][switch] $RunElevated,
+    [Parameter(ParameterSetName = 'Unelevated')][switch] $CheckUnelevated
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,11 +18,15 @@ $cliPath = (Resolve-Path -LiteralPath $Cli).Path
 $enginePath = (Resolve-Path -LiteralPath $Engine).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
 if (Test-Path -LiteralPath $output) { throw 'Choose a fresh output directory.' }
-if ($RunElevated) {
+if ($RunElevated -or $CheckUnelevated) {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     try {
-        if (![Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $isElevated = [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ($RunElevated -and !$isElevated) {
             throw 'Run elevated acceptance from an administrator PowerShell session on a test machine.'
+        }
+        if ($CheckUnelevated -and $isElevated) {
+            throw 'Run permission rejection acceptance from a non-elevated PowerShell session.'
         }
     } finally { $identity.Dispose() }
 }
@@ -64,6 +69,31 @@ $report = [ordered]@{
     productId = $product; serviceName = $name; architecture = $architecture; packages = $packages; scm = 'not-run'
 }
 $reportPath = Join-Path $output 'service-result.json'
+if ($CheckUnelevated) {
+    function Assert-ServiceFixtureAbsent {
+        if ((Test-Path -LiteralPath $container) -or (Test-Path -LiteralPath $uninstallKey) -or
+            (Get-Service -Name $name -ErrorAction SilentlyContinue)) {
+            throw "Unexpected deployment state for $product."
+        }
+    }
+
+    $checks = @(
+        @{ Operation = 'install'; Executable = $packages[0].Setup; Options = @() }
+        @{ Operation = 'package-uninstall'; Executable = $packages[1].Setup; Options = @('--uninstall') }
+        @{ Operation = 'receipt-uninstall'; Executable = $enginePath; Options = @('--uninstall-machine-receipt', '--product-id', $product) }
+    )
+    Assert-ServiceFixtureAbsent
+    $report.permissionRejections = foreach ($check in $checks) {
+        $options = $check.Options
+        $diagnostic = & $check.Executable @options --silent --language en-US 2>&1
+        $exitCode = $LASTEXITCODE
+        if ($exitCode -ne 4 -or "$diagnostic" -notlike '*Run silent all-users operations from an elevated process.*') {
+            throw "Expected a permission rejection for $($check.Operation), got exit $exitCode. $diagnostic"
+        }
+        Assert-ServiceFixtureAbsent
+        [ordered]@{ operation = $check.Operation; exitCode = $exitCode; diagnostic = "$diagnostic" }
+    }
+}
 if (!$RunElevated) {
     $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $reportPath -Encoding utf8
     return
