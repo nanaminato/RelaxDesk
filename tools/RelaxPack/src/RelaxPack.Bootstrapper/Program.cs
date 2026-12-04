@@ -253,7 +253,7 @@ try
             while (true)
             {
                 string? selected = TextDialog.ChooseDirectory(dialogTitle, candidate, catalog["selectDirectory"],
-                    catalog["continueButton"], catalog["cancelButton"]);
+                    catalog["continueButton"], catalog["cancelButton"], catalog["browseParentDirectory"]);
                 if (selected is null)
                     return 5;
                 candidate = selected;

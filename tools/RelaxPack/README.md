@@ -212,7 +212,7 @@ Use a disposable Windows desktop with UAC enabled. Run the service harness above
 
 Record the Windows edition, build, architecture, account type, both Setup hashes, and the observed result of each step. The elevated SCM harness covers the silent lifecycle separately.
 
-The graphical installer lets the user edit the destination as a full Windows path before confirming an install or upgrade. Supplying `--directory` skips the editor. When repairing or uninstalling a copy installed at a custom path, pass that same path with `--directory`.
+The graphical installer lets the user edit the destination as a full Windows path before confirming an install or upgrade. **Browse parent…** opens the Windows folder picker and appends the application folder name to the selected parent. The resulting path stays editable and goes through the same validation as a typed path. Supplying `--directory` skips the editor. When repairing or uninstalling a copy installed at a custom path, pass that same path with `--directory`.
 
 Define optional installation components in `components` with `id`, `name`, and an optional `default` flag. Set `component` on each source assigned to one component. Sources without a component supply the required base files. All component files are included in the portable ZIP. Use Studio's Components tab for definitions and Files for source assignments.
 

@@ -49,6 +49,7 @@ public sealed class Catalog
         ["machineUninstallConfirm"] = ["Removing this application for all users requires administrator approval. Request approval now?", "为所有用户卸载此应用需要管理员授权。是否现在请求授权？", "為所有使用者解除安裝此應用程式需要系統管理員授權。是否立即要求授權？", "すべてのユーザーからこのアプリを削除するには、管理者の承認が必要です。承認を要求しますか？"],
         ["machineSilent"] = ["Run silent all-users operations from an elevated process.", "请从已提权的进程执行面向所有用户的静默操作。", "請從已提升權限的程序執行適用於所有使用者的靜默操作。", "すべてのユーザーを対象とするサイレント操作は、管理者権限のプロセスから実行してください。"],
         ["selectDirectory"] = ["Installation directory", "安装目录", "安裝目錄", "インストール先"],
+        ["browseParentDirectory"] = ["Browse parent…", "浏览上级目录…", "瀏覽上層資料夾…", "親フォルダーを選択…"],
         ["selectLanguage"] = ["Installer language", "安装器语言", "安裝程式語言", "セットアップの言語"],
         ["requireAbsoluteDirectory"] = ["Enter a full Windows directory path.", "请输入完整的 Windows 目录路径。", "請輸入完整的 Windows 目錄路徑。", "Windows フォルダーの完全なパスを入力してください。"],
         ["destinationOnLocalDrive"] = ["Choose a folder below the root of a local fixed drive.", "请在本地固定驱动器上选择一个子目录。", "請在本機固定磁碟機上選取一個子資料夾。", "ローカル固定ドライブのルートより下にあるフォルダーを選択してください。"],

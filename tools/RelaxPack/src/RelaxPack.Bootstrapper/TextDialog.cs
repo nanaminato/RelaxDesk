@@ -42,10 +42,10 @@ internal static unsafe partial class TextDialog
         _ => throw new OperationCanceledException()
     };
 
-    public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline)
+    public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline, string browse)
     {
         var edited = new char[32768];
-        return Show(title, path, heading, accept, decline, edited) == AcceptId
+        return Show(title, path, heading, accept, decline, edited, skip: browse) == AcceptId
             ? new string(edited, 0, Array.IndexOf(edited, '\0')) : null;
     }
 
@@ -147,7 +147,7 @@ internal static unsafe partial class TextDialog
             Item(control | tabStop | (singleInput || includeByDefault ? 1u : 0), 0, skip is null ? (short)150 : (short)60,
                 buttonY, 80, 14, AcceptId, buttonClass, accept);
         if (skip is not null)
-            Item(control | tabStop | (includeByDefault ? 0u : 1), 0, 150, buttonY, 80, 14, SkipId, buttonClass, skip);
+            Item(control | tabStop | (editable || includeByDefault ? 0u : 1), 0, 150, buttonY, 80, 14, SkipId, buttonClass, skip);
         if (!focusDecline)
             Item(declineStyle, 0, 240, buttonY, 80, 14, DeclineId, buttonClass, decline);
         return buffer.ToArray();
@@ -233,9 +233,22 @@ internal static unsafe partial class TextDialog
         }
         if (message == command && (wParam == AcceptId || wParam == DeclineId || wParam == SkipId))
         {
+            var data = *(DocumentData*)GetWindowLongPtr(window, dialogUser);
+            if (wParam == SkipId && data.Capacity != 0)
+            {
+                if (FolderPicker.TrySelect(window, (char*)data.Destination, (uint)data.Capacity))
+                {
+                    string original = new((char*)data.Contents, 0, data.Length);
+                    string leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(original));
+                    string candidate = Path.Join(new string((char*)data.Destination), leaf);
+                    if (candidate.Length < data.Capacity)
+                        fixed (char* path = candidate)
+                            SendDlgItemMessage(window, DocumentId, setText, 0, (nint)path);
+                }
+                return 1;
+            }
             if (wParam == AcceptId)
             {
-                var data = *(DocumentData*)GetWindowLongPtr(window, dialogUser);
                 if (data.Choices != 0)
                 {
                     nint index = SendDlgItemMessage(window, DocumentId, getChoice, 0, 0);
