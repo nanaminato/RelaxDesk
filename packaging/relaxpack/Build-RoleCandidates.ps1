@@ -161,21 +161,10 @@ $verified = foreach ($role in 'Host', 'Viewer') {
             throw 'Driver-bearing roles require a Host candidate with -DriverLifecycleVmCandidate. Use the Inno path for release.'
         }
         $stem = 'VirtualMicrophoneDriver/RelaxDeskVirtualMicrophone'
-        $hashes = @{ cat = $metadata.microphone_driver_catalog_sha256; inf = $metadata.microphone_driver_member_sha256.inf;
-            sys = $metadata.microphone_driver_member_sha256.sys }
-        if ($driverEntries.Count -ne 3 -or !$metadata.microphone_driver_version -or $metadata.microphone_driver_version -eq '0.0.0.1') {
-            throw 'Host must contain the three reviewed distribution driver files and declare a release driver version.'
-        }
-        foreach ($extension in $hashes.Keys) {
-            $member = @($driverEntries | Where-Object { $_.path -ceq "$stem.$extension" })
-            if ($member.Count -ne 1 -or $hashes[$extension] -notmatch '^[0-9a-fA-F]{64}$' -or
-                $member[0].sha256 -ine $hashes[$extension]) {
-                throw "Host driver member does not match release metadata: $stem.$extension"
-            }
-        }
+        $releaseDriver = & "$repository/scripts/confirm-role-microphone-driver.ps1" -Role $role -Payload $payload -Metadata $metadata -Manifest $manifest
         $sys = 'RelaxDeskVirtualMicrophone.sys'
         $inspected = Invoke-RelaxPack inspect --driver-package (Join-Path $payload "$stem.inf") x64 $sys | ConvertFrom-Json
-        if ($LASTEXITCODE -or $inspected.inf.version -cne $metadata.microphone_driver_version -or
+        if ($LASTEXITCODE -or $inspected.inf.version -cne $releaseDriver.Version -or
             [IO.Path]::GetFileName($inspected.inf.catalog) -cne 'RelaxDeskVirtualMicrophone.cat') {
             throw 'Host driver package, signature, catalog or version validation failed.'
         }
