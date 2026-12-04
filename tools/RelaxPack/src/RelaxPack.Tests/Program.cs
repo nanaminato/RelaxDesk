@@ -20,6 +20,18 @@ if (args is ["--driver-store-preflight", var driverRoot, var driverInf, var driv
     Console.WriteLine("PASS native Driver Store preflight (no write operations).");
     return 0;
 }
+if (args is ["--driver-device-preflight", var instance, var hardware])
+{
+    var adapter = new NativeDriverDevices(hardware);
+    var current = adapter.Read(instance) ?? throw new InvalidOperationException("The nominated device was not found.");
+    Guid boot = adapter.BootId;
+    if (boot != new NativeDriverDevices(hardware).BootId || current.Binding.PublishedInf is null
+        || !adapter.CanBind(current, current.Binding)
+        || adapter.CanBind(current with { Binding = new(null, null) }, current.Binding))
+        throw new InvalidOperationException("Native PnP preflight or snapshot comparison failed.");
+    Console.WriteLine("PASS native device driver selection and boot identity (no binding changes).");
+    return 0;
+}
 if (args.Length is not (2 or 4))
 {
     Console.Error.WriteLine("Usage: RelaxPack.Tests ENGINE.EXE WORK_DIRECTORY [SIGNTOOL.EXE CERTIFICATE_THUMBPRINT]");

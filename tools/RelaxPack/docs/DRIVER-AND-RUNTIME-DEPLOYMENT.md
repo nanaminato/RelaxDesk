@@ -43,6 +43,8 @@ The device transaction model journals a specific device instance, its hardware I
 
 The native read path uses Configuration Manager to observe the exact instance, hardware identifiers, published INF, version, optional ownership property, and current device status. Hardware discovery retains all exact matches, including phantom instances, so a caller can distinguish an absent device from an ambiguous target. Missing one half of a reported binding fails inspection instead of reporting an unbound device. No device mutation is exposed through the inspection commands.
 
+The native physical-device adapter opens one device instance, builds a compatible driver list limited to the requested published INF, and requires one candidate with the exact version. It rejects secondary INF directives and compares the current snapshot again before calling DiInstallDevice. An originally unbound device can be restored with the null-driver operation. The adapter reads the Windows boot session GUID and fails closed if it is unavailable. `RelaxPack.Tests --driver-device-preflight INSTANCE_ID HARDWARE_ID` checks driver selection, comparison and boot identity without changing the binding. Native binding write calls remain outside Setup while device ownership and VM acceptance are incomplete.
+
 ## Release evidence
 
 Validate standard Viewer and Host framework-dependent and self-contained packages, plus both driver-bearing Host variants. Host service and elevated input retain self-contained deployment. Record file count, compressed size, runtime and native dependency footprint, installed bytes, and engine size and startup timing. Compare engine measurements using the same architecture, build flags and test machine.

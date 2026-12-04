@@ -31,7 +31,6 @@ public sealed unsafe partial class NativeDriverStore(
             throw new InvalidDataException("Driver identity is missing the INF digest.");
 
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        string repository = Path.Combine(Environment.SystemDirectory, "DriverStore", "FileRepository");
         DriverStoreEntry? found = null;
         foreach (string published in Directory.EnumerateFiles(Path.Combine(windows, "INF"), "oem*.inf"))
         {
@@ -40,27 +39,36 @@ public sealed unsafe partial class NativeDriverStore(
                 !Convert.ToHexString(FileDigest(published)).Equals(identity.InfSha256, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            const int capacity = 32768;
-            var buffer = new char[capacity];
-            fixed (char* location = buffer)
-            {
-                if (!SetupGetInfDriverStoreLocation(published, 0, 0, location, capacity, out _))
-                    throw new Win32Exception(Marshal.GetLastPInvokeError());
-                int end = Array.IndexOf(buffer, '\0');
-                if (end <= 0)
-                    throw new InvalidDataException("SetupAPI returned an invalid Driver Store path.");
-                string storedInf = Path.GetFullPath(new string(buffer, 0, end));
-                string relative = Path.GetRelativePath(repository, storedInf).Replace('\\', '/');
-                Paths.ValidatePayloadPath(relative);
-                var installed = WindowsDriverStore.InspectInf(storedInf);
-                if (Identify(installed, identity.Architecture) != identity)
-                    continue;
-            }
+            var installed = WindowsDriverStore.InspectInf(ResolveStoredInf(name));
+            if (Identify(installed, identity.Architecture) != identity)
+                continue;
             if (found is not null)
                 throw new InvalidDataException("More than one published INF matches the driver package identity.");
             found = new(identity, name);
         }
         return found;
+    }
+
+    internal static string ResolveStoredInf(string name)
+    {
+        Paths.ValidatePayloadPath(name);
+        if (!string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal)
+            || !name.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Expected a published INF filename.");
+        string published = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF", name);
+        const int capacity = 32768;
+        var buffer = new char[capacity];
+        fixed (char* location = buffer)
+            if (!SetupGetInfDriverStoreLocation(published, 0, 0, location, capacity, out _))
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
+        int end = Array.IndexOf(buffer, '\0');
+        if (end <= 0)
+            throw new InvalidDataException("SetupAPI returned an invalid Driver Store path.");
+        string storedInf = Path.GetFullPath(new string(buffer, 0, end));
+        string repository = Path.Combine(Environment.SystemDirectory, "DriverStore", "FileRepository");
+        Paths.ValidatePayloadPath(Path.GetRelativePath(repository, storedInf).Replace('\\', '/'));
+        Paths.NoLinks(storedInf);
+        return storedInf;
     }
 
     public DriverStageResult Stage(string verifiedInf)
