@@ -101,6 +101,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 同一台 Samsung SM-X510（ARM64，API 36）安装 `2ed9929` 发布构建，通过 USB ADB 操作平板 Wi-Fi，与同一 LAN 的 Windows 合成 Host 经临时目录及 Relay 建立会话。确认视频为 `PeerQuic`、控制为 `Relay` 后关闭 Wi-Fi。测试端在 3,753 ms 后观察到 Wi-Fi 关闭及 Viewer 进入重连。重新启用 Wi-Fi 后，合成 Host 核对了原设备密钥并批准仅重连请求，Viewer 在 9,345 ms 后恢复 Relay 画面，协商完成至重连首帧为 89 ms。首帧后 913 ms，Viewer 再次观察到 `PeerQuic` 视频与 `Relay` 控制。外部时长包含日志轮询。这是同一 Wi-Fi 的单次断开与恢复，使用合成桌面。见 `build/adaptive-tablet-ice/tablet-network-loss.log` 和 `build/adaptive-tablet-ice/tablet-network-loss-reconnect.log`。
 
+在同一平板的 `2ed9929` 发布构建中添加手工 LAN 地址，连接仅允许该平板来源的临时合成 Host。首次校验并保存 Host 指纹后，停止并重启 Viewer，从保存的设备卡片重新连接。两次均无目录或 Relay 参与，Host 验证了同一平板设备密钥，第二次连接沿用已保存的 Host 指纹。两次的视频与控制均为 `DirectQuic`，协商完成至首帧分别为 207 ms 和 170 ms。见 `build/adaptive-tablet-quic/tablet-saved-direct.log`。带目录别名的混合设备记录在目录停机时使用备用地址，仍需真机测试。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
