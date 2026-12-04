@@ -34,7 +34,7 @@
       "additionalProperties": false,
       "required": ["id", "name", "version", "publisher"],
       "properties": {
-        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" },
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$", "description": "Stable product identifier. Keep it unchanged across releases so Setup can recognize an installation for upgrade, repair, or uninstall." },
         "name": { "type": "string", "minLength": 1 },
         "version": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+){1,3}$" },
         "publisher": { "type": "string", "minLength": 1 }
@@ -50,9 +50,9 @@
         "properties": {
           "directory": { "type": "string", "minLength": 1, "description": "Path relative to the project JSON." },
           "destination": { "type": "string", "default": "", "description": "Forward-slash subdirectory in the installation root." },
-          "include": { "$ref": "#/$defs/globs" },
-          "exclude": { "$ref": "#/$defs/globs" },
-          "component": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" }
+          "include": { "$ref": "#/$defs/globs", "description": "Select files relative to this source. Omit or use an empty list to select all files." },
+          "exclude": { "$ref": "#/$defs/globs", "description": "Exclude matching files even if they also match include." },
+          "component": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$", "description": "ID of an optional component. Omit to assign these files to the base installation." }
         }
       }
     },
@@ -85,9 +85,9 @@
         "additionalProperties": false,
         "required": ["phase", "executable"],
         "properties": {
-          "phase": { "enum": ["preInstall", "postInstall", "preUninstall", "postUninstall"] },
-          "executable": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$" },
-          "arguments": { "type": ["array", "null"], "maxItems": 64, "items": { "type": "string", "maxLength": 1024 } },
+          "phase": { "enum": ["preInstall", "postInstall", "preUninstall", "postUninstall"], "description": "Run before or after the file transaction commits. Pre-action failure stops commit. Post-action failure is reported after commit." },
+          "executable": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$", "description": "Required payload .exe destination, relative to the installation root. Setup requests consent or requires --allow-actions in silent mode." },
+          "arguments": { "type": ["array", "null"], "maxItems": 64, "items": { "type": "string", "maxLength": 1024 }, "description": "Literal process arguments, passed as separate values." },
           "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 60 }
         }
       }
@@ -101,7 +101,7 @@
         "required": ["name", "value"],
         "properties": {
           "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$" },
-          "value": { "type": "string", "maxLength": 16384 }
+          "value": { "type": "string", "maxLength": 16384, "description": "Complete current-user environment value. Setup expands the case-sensitive {installDir} variable to the resolved installation directory." }
         }
       }
     },
@@ -114,8 +114,8 @@
         "required": ["key", "name", "value"],
         "properties": {
           "key": { "type": "string", "maxLength": 240, "pattern": "^[Ss][Oo][Ff][Tt][Ww][Aa][Rr][Ee]/.+" },
-          "name": { "type": "string", "maxLength": 128 },
-          "value": { "type": "string", "maxLength": 16384 },
+          "name": { "type": "string", "maxLength": 128, "description": "Current-user registry value name. Use an empty string for the key's default value." },
+          "value": { "type": "string", "maxLength": 16384, "description": "REG_SZ data or a decimal DWORD string. In string values, Setup expands the case-sensitive {installDir} variable to the resolved installation directory." },
           "dword": { "type": "boolean", "default": false, "description": "Write REG_DWORD using a decimal string from 0 to 4294967295. Otherwise write REG_SZ." }
         },
         "if": { "required": ["dword"], "properties": { "dword": { "const": true } } },
@@ -237,7 +237,7 @@
   "$defs": {
     "globs": {
       "type": ["array", "null"],
-      "items": { "type": "string", "minLength": 1 }
+      "items": { "type": "string", "minLength": 1, "description": "Use forward slashes. * matches within one segment, ? matches one character, and ** crosses directories." }
     }
   }
 }
