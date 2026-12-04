@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
@@ -225,6 +226,22 @@ public static class PackageCompiler
             string baseName = $"{project.Product.Id}-{project.Product.Version}";
             string installer = baseName + "-Setup.exe";
             string portable = baseName + "-portable.zip";
+            string setupPath = Path.Combine(staging, installer);
+            using (var engine = File.OpenRead(enginePath))
+            using (var output = new FileStream(setupPath, FileMode.CreateNew))
+            {
+                if (Bundle.GetPayloadEnd(engine) != engine.Length)
+                    throw new InvalidDataException("Use an unsigned bootstrapper. Sign the complete setup after bundling.");
+                engine.Position = 0;
+                engine.CopyTo(output);
+            }
+            if ((project.Registry ?? []).Any(entry => entry.Qword))
+            {
+                FileVersionInfo info = FileVersionInfo.GetVersionInfo(setupPath);
+                var version = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart);
+                if (info.ProductName != "RelaxPack.Bootstrapper" || version < new Version(0, 1, 1))
+                    throw ProjectValidation.Error("$.registry", "REG_QWORD requires RelaxPack Bootstrapper 0.1.1 or later. Publish a current engine and retry the build.");
+            }
             string payload = Path.Combine(staging, "payload.tmp");
             Manifest manifest;
             using (var zip = ZipFile.Open(payload, ZipArchiveMode.Create))
@@ -240,15 +257,6 @@ public static class PackageCompiler
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }
 
-            string setupPath = Path.Combine(staging, installer);
-            using (var engine = File.OpenRead(enginePath))
-            using (var output = new FileStream(setupPath, FileMode.CreateNew))
-            {
-                if (Bundle.GetPayloadEnd(engine) != engine.Length)
-                    throw new InvalidDataException("Use an unsigned bootstrapper. Sign the complete setup after bundling.");
-                engine.Position = 0;
-                engine.CopyTo(output);
-            }
             if (project.Icon is not null)
                 ExecutableIcon.Embed(setupPath, Path.GetFullPath(project.Icon, Path.GetDirectoryName(Path.GetFullPath(projectPath))!));
             using (var output = new FileStream(setupPath, FileMode.Append))
