@@ -8,6 +8,7 @@ param(
     [switch] $VerifyInstalledApps,
     [switch] $VerifyInstalledSize,
     [switch] $VerifyShortcuts,
+    [Parameter(ParameterSetName = 'Fresh')][switch] $VerifyRoleIsolation,
     [Parameter(ParameterSetName = 'Fresh')][switch] $SelectDesktopShortcut,
     [Parameter(ParameterSetName = 'Fresh')][switch] $VerifyStandardDelivery,
     [Parameter(ParameterSetName = 'Upgrade')][switch] $VerifyPreviousFlatShortcuts,
@@ -21,6 +22,9 @@ if ($VerifyStandardDelivery) {
     $VerifyViewerRunAlias = $true
 }
 if ($VerifyInstalledSize) { $VerifyInstalledApps = $true }
+if ($VerifyRoleIsolation -and $VerifyInstalledApps) {
+    throw 'Use the workspace-only installation layout for the combined role isolation check.'
+}
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
 $buildRoot = Join-Path $repository 'build'
@@ -38,6 +42,9 @@ function Get-Candidate([string] $directory, [string] $role) {
     $candidates = @(Get-Content -LiteralPath (Join-Path $directory 'candidates.json') -Raw | ConvertFrom-Json)
     $entry = @($candidates | Where-Object role -CEQ $role)
     if ($entry.Count -ne 1) { throw "Expected one $role candidate in $directory." }
+    if ($entry[0].driverLifecycleVmCandidate -eq $true) {
+        throw 'Use a dedicated Windows VM harness for the machine driver candidate.'
+    }
     $file = [IO.Path]::GetFullPath($entry[0].setup, $directory)
     if (!$file.StartsWith($directory + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
         [IO.Path]::GetExtension($file) -ine '.exe' -or !(Test-Path -LiteralPath $file -PathType Leaf)) {
@@ -56,6 +63,63 @@ function Get-Candidate([string] $directory, [string] $role) {
         OptionalDesktop = $entry[0].optionalDesktopShortcut -eq $true; StandardLayout = $entry[0].standardLayout -eq $true;
         RegisterInstalledApp = $entry[0].registerInstalledApp -eq $true; InstallDirectory = $entry[0].installDirectory;
         ViewerRunAlias = $entry[0].viewerRunAlias }
+}
+
+if (!('RelaxDeskPackaging.FileAllocation' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace RelaxDeskPackaging
+{
+    public static class FileAllocation
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileStandardInfo
+        {
+            public long AllocationSize;
+            public long EndOfFile;
+            public uint NumberOfLinks;
+            public byte DeletePending;
+            public byte Directory;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandleEx(
+            SafeFileHandle handle, int informationClass, out FileStandardInfo information, uint size);
+
+        public static long GetBytes(string path)
+        {
+            using (var handle = File.OpenHandle(path))
+            {
+                const int FileStandardInformationClass = 1;
+                if (!GetFileInformationByHandleEx(handle, FileStandardInformationClass,
+                        out var information, (uint)Marshal.SizeOf<FileStandardInfo>()))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), path);
+                return information.AllocationSize;
+            }
+        }
+    }
+}
+'@
+}
+
+function Measure-InstalledTree([string] $target) {
+    $options = [IO.EnumerationOptions]::new()
+    $options.RecurseSubdirectories = $true
+    $options.AttributesToSkip = [IO.FileAttributes]::ReparsePoint
+    $options.IgnoreInaccessible = $false
+    $count = $length = $allocation = 0L
+    foreach ($path in [IO.Directory]::EnumerateFiles($target, '*', $options)) {
+        $count++
+        $length += [IO.FileInfo]::new($path).Length
+        $allocation += [RelaxDeskPackaging.FileAllocation]::GetBytes($path)
+    }
+    @{ Count = $count; LogicalBytes = $length; AllocatedBytes = $allocation }
 }
 
 function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string[]] $extra = @()) {
@@ -302,6 +366,7 @@ $results = foreach ($case in $roleCases) {
         } catch { $runAliasError = $_ }
     }
     $registrationVerified = $false
+    $installedTree = Measure-InstalledTree $target
     $installedSize = $null
     if ($VerifyInstalledApps) {
         $registration = Get-ItemProperty -LiteralPath $key
@@ -372,6 +437,9 @@ $results = foreach ($case in $roleCases) {
         installedAppsRegistrationVerified = $registrationVerified
         previousInstalledSizeKiB = $previousInstalledSize
         installedSizeKiB = $installedSize
+        installedFileCount = $installedTree.Count
+        installedLogicalBytes = $installedTree.LogicalBytes
+        installedAllocatedBytes = $installedTree.AllocatedBytes
         shortcutCountVerified = $verifiedLinks.Count
         viewerRunAliasVerified = $runAliasVerified
         memory = [ordered]@{
@@ -384,6 +452,40 @@ $results = foreach ($case in $roleCases) {
         rejectedDowngrade = if ($before) { $true } else { $null }
         preservedExternalData = $true
     }
+}
+$isolationVerified = $false
+if ($VerifyRoleIsolation) {
+    $hostCase, $viewerCase = $roleCases
+    try {
+        foreach ($case in $roleCases) {
+            $null = Invoke-Setup $case.After.File $case.Target 0
+            Assert-InstalledRevision $case.Target $case.After
+        }
+        foreach ($pair in @(@{ Remove = $hostCase; Keep = $viewerCase }, @{ Remove = $viewerCase; Keep = $hostCase })) {
+            $keep = $pair.Keep
+            $entry = if ($keep.Role -eq 'host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+            $entryPath = Join-Path $keep.Target $entry
+            $beforeHash = (Get-FileHash -LiteralPath $entryPath).Hash
+            $null = Invoke-Setup $pair.Remove.After.File $pair.Remove.Target 0 @('--uninstall')
+            if (Test-Path -LiteralPath $pair.Remove.Target) { throw 'Uninstall did not remove the expected role.' }
+            Assert-InstalledRevision $keep.Target $keep.After
+            if ((Get-FileHash -LiteralPath $entryPath).Hash -cne $beforeHash) { throw 'Uninstall changed the other role.' }
+            $null = Confirm-ApplicationProbe $entryPath '--version' @($keep.After.Version, "v$($keep.After.Version)")
+            if ($pair.Remove.Role -eq 'host') {
+                $null = Invoke-Setup $hostCase.After.File $hostCase.Target 0
+            }
+        }
+        $isolationVerified = $true
+    } finally {
+        foreach ($case in $roleCases) {
+            if (Test-Path -LiteralPath (Join-Path $case.Target '.relaxpack.json')) {
+                $null = Invoke-Setup $case.After.File $case.Target 0 @('--uninstall')
+            }
+        }
+    }
+}
+foreach ($result in $results) {
+    $result | Add-Member -NotePropertyName roleIsolationVerified -NotePropertyValue $isolationVerified
 }
 $reportName = if ($FreshOnly) { 'fresh-results.json' } else { 'upgrade-results.json' }
 $results | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output $reportName) -Encoding utf8

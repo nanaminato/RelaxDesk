@@ -60,7 +60,7 @@ jobs:
           dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
           if ($LASTEXITCODE) { throw 'RelaxPack build failed' }
           ./tools/RelaxPack/publish-engine.ps1
-          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0 -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall
           ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack-migration -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall -RegisterViewerRunAlias -ViewerRunAlias rdesk.exe -StandardLayout
           ./packaging/relaxpack/Compare-RoleInstallers.ps1 build/comparison-relaxpack/candidates.json build/comparison-inno/installers.json |
             Set-Content -LiteralPath build/comparison.json -Encoding utf8
@@ -68,7 +68,17 @@ jobs:
         shell: pwsh
         run: |
           # Hosted runners have an elevated token. RelaxPack user-scope Apps registration requires a standard user.
-          ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates build/comparison-relaxpack -OutputDirectory build/comparison-relaxpack-test -VerifyShortcuts
+          ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates build/comparison-relaxpack -OutputDirectory build/comparison-relaxpack-test -VerifyShortcuts -VerifyRoleIsolation
+          $candidates = Get-Content build/comparison-relaxpack/candidates.json -Raw | ConvertFrom-Json
+          $installed = Get-Content build/comparison-relaxpack-test/fresh-results.json -Raw | ConvertFrom-Json
+          foreach ($candidate in $candidates) {
+            $footprint = $installed | Where-Object role -CEQ $candidate.role
+            if ($footprint.installedFileCount -lt $candidate.payloadFileCount -or
+                $footprint.installedLogicalBytes -lt $candidate.installedPayloadBytes -or
+                $footprint.installedAllocatedBytes -le 0 -or !$footprint.roleIsolationVerified) {
+              throw "Missing or inconsistent installed footprint for $($candidate.role)."
+            }
+          }
       - name: Exercise Inno lifecycle and switch to RelaxPack
         if: ${{ !cancelled() && steps.build_installers.outcome == 'success' }}
         shell: pwsh
