@@ -23,6 +23,7 @@ internal static class DirectQuicReconnectSmoke
         using var host = Process.Start(start) ?? throw new IOException("Host launch failed");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = deadline.Token;
+        UdpLossRelay? udp = null;
         using var viewer = new SessionClient
         {
             Network = NetworkMode.Tcp,
@@ -30,7 +31,11 @@ internal static class DirectQuicReconnectSmoke
             RecoverDirectQuicAfterTcpReconnect = offerUpgrade,
             RequestFileResume = false,
             OpenDeviceKey = () => ECDsa.Create(ECCurve.NamedCurves.nistP256),
-            ConnectQuic = WindowsQuicDatagrams.Connect
+            ConnectQuic = (endpoint, certificate) =>
+            {
+                udp = new UdpLossRelay(endpoint);
+                return WindowsQuicDatagrams.Connect(udp.Endpoint, certificate);
+            }
         };
         try
         {
@@ -61,8 +66,17 @@ internal static class DirectQuicReconnectSmoke
                 var accepted = await viewer.ProbeQuicRecovery(offer, ct);
                 if (accepted.Width <= 0) throw new IOException("Direct QUIC recovery attachment did not bind");
                 await Wire.Write(control, accepted, ct);
-                do { _ = await viewer.Video.Read(ct); }
+                MediaFrame upgraded;
+                do { upgraded = await viewer.Video.Read(ct); }
                 while (viewer.ReadSessionPaths().Video != SessionPath.DirectQuic);
+                var fault = udp ?? throw new IOException("QUIC recovery did not open the UDP fixture");
+                fault.EnableLoss(every: 1);
+                MediaFrame fallback;
+                do { fallback = await viewer.Video.Read(ct); }
+                while (viewer.ReadSessionPaths().Video != SessionPath.DirectTcp);
+                if (fault.Dropped == 0 || !fallback.KeyFrame || fallback.Sequence <= upgraded.Sequence)
+                    throw new IOException("The original TCP video stream did not deliver a fresh key frame after the UDP fault");
+                Console.WriteLine("PASS Loss of recovered direct QUIC video restores the original TCP video stream");
             }
             await Wire.Write(control, new("ping-v2", 2), ct);
             Packet reply;
@@ -78,6 +92,7 @@ internal static class DirectQuicReconnectSmoke
         }
         finally
         {
+            if (udp is not null) await udp.DisposeAsync();
             if (!host.HasExited) { host.Kill(entireProcessTree: true); await host.WaitForExitAsync(); }
             fixture.Delete();
         }

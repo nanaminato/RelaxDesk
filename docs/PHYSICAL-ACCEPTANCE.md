@@ -141,6 +141,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 同版 Windows Host 和 Viewer ZIP 通过 91 项解包回归断言，包含直连重连升级和显式 TCP 模式。机器级服务预览未运行。见 `build/adaptive-direct-reconnect-windows-results/result.json`。
 
+扩展后的 `--direct-quic-reconnect upgrade` 另在 QUIC 视频开始后丢弃该路径全部下行 UDP 数据报，检查原 TCP 视频流收到序号递增的关键帧，并在原控制流上收到心跳回执。此扩展已对同一 ZIP 解包后的 Host 单独运行通过。故障注入使用本机回环夹具。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
