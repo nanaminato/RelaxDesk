@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string] $Bundle,
     [Parameter(Mandatory)][string] $OutputDirectory,
-    [Parameter(Mandatory)][ValidateSet('x64', 'arm64')][string] $Architecture
+    [Parameter(Mandatory)][ValidateSet('x64', 'arm64')][string] $Architecture,
+    [switch] $SelfContained
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,11 +12,30 @@ $bundlePath = (Resolve-Path -LiteralPath $Bundle).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
 $target = Join-Path $output 'installed'
 $cli = Join-Path $bundlePath 'cli/RelaxPack.Cli.exe'
-$engine = Join-Path $bundlePath 'engine/RelaxPack.Bootstrapper.exe'
 $project = Join-Path $bundlePath 'example/project.json'
 
 if (Test-Path -LiteralPath $output) { throw 'Choose a fresh tools acceptance directory.' }
-$result = & $cli compile $project $engine (Join-Path $output 'package') | ConvertFrom-Json
+foreach ($tool in 'cli', 'studio') {
+    $hasRuntime = Test-Path -LiteralPath (Join-Path $bundlePath "$tool/coreclr.dll") -PathType Leaf
+    if ($hasRuntime -ne $SelfContained.IsPresent) { throw "Unexpected runtime bundling for $tool." }
+}
+$capabilities = & $cli capabilities | ConvertFrom-Json
+if ($LASTEXITCODE -or $capabilities.contractVersion -ne 1 -or !$capabilities.bundledBootstrapperDiscovery) {
+    throw 'The published CLI did not report bundle capabilities.'
+}
+$generated = Join-Path $output 'generated.json'
+$null = [IO.Directory]::CreateDirectory($output)
+$null = & $cli init $generated (Join-Path $bundlePath 'example/payload')
+if ($LASTEXITCODE) { throw 'The published CLI failed to initialize the plain payload.' }
+$null = & $cli validate $generated
+if ($LASTEXITCODE) { throw 'The generated configuration failed validation.' }
+$plan = & $cli plan --deployment $generated | ConvertFrom-Json
+if ($LASTEXITCODE -or !$plan) { throw 'The generated configuration failed deployment planning.' }
+$generatedResult = & $cli compile $generated (Join-Path $output 'generated-package') | ConvertFrom-Json
+if ($LASTEXITCODE -or !(Test-Path -LiteralPath $generatedResult.artifactDetails[0].path -PathType Leaf)) {
+    throw 'The published CLI failed to compile the generated configuration.'
+}
+$result = & $cli compile $project (Join-Path $output 'package') | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'The published CLI failed to compile the bundled example.' }
 $setup = $result.artifacts[0]
 $inspection = & $cli inspect --package $setup --sha256 $result.artifactDetails[0].sha256 | ConvertFrom-Json

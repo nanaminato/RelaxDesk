@@ -156,10 +156,9 @@ try {
 
     $generatedProject = Join-Path $output 'generated-project.json'
     $missingSource = Join-Path $output 'missing-source'
-    $consoleProject = Join-Path $PSScriptRoot 'examples/dotnet-console/Example.Console.csproj'
     foreach ($initArguments in @(
         @('init', $generatedProject, $missingSource),
-        @('init-dotnet', '--trusted', $generatedProject, $consoleProject, $missingSource)
+        @('init', $generatedProject, $missingSource, '--entry', 'Example.Console.exe')
     )) {
         $unexpectedOutput = & dotnet $cli @initArguments 2> $diagnosticFile
         $initExit = $LASTEXITCODE
@@ -215,8 +214,8 @@ try {
         $published = Join-Path $case 'publish'
         $project = Join-Path $case 'package.json'
         $csproj = Join-Path $PSScriptRoot "examples/$($app.folder)/$($app.name).csproj"
-        $publishOptions = @(if ($app.singleFile) { '--self-contained'; '--single-file'; '--ready-to-run' })
-        & dotnet $cli publish --trusted $csproj $published '-' $runtime @publishOptions
+        $publishOptions = @(if ($app.singleFile) { '--self-contained'; '-p:PublishSingleFile=true'; '-p:PublishReadyToRun=true' } else { '--no-self-contained' })
+        & dotnet publish $csproj -c Release -o $published -r $runtime @publishOptions
         if ($LASTEXITCODE) { throw "Publish failed for $($app.name)." }
         if ($app.native) {
             $libraryProject = Join-Path $PSScriptRoot 'examples/native-library/Example.Native.csproj'
@@ -226,7 +225,7 @@ try {
             $nativeDirectory = [IO.Directory]::CreateDirectory((Join-Path $published 'native')).FullName
             Copy-Item -LiteralPath (Join-Path $libraryOutput 'Example.Native.dll') -Destination $nativeDirectory
         }
-        & dotnet $cli init-dotnet --trusted $project $csproj $published
+        & dotnet $cli init $project $published --entry "$($app.name).exe"
         if ($LASTEXITCODE) { throw "Project generation failed for $($app.name)." }
         $config = Get-Content -LiteralPath $project -Raw | ConvertFrom-Json
         if ($app.singleFile) {
@@ -391,7 +390,7 @@ try {
     $runtimeConfig.runtimeOptions.framework.version = '10.999.0'
     $runtimeConfig | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $configPath -Encoding utf8
     $rollForwardProject = Join-Path $rollForwardCase 'package.json'
-    $null = & dotnet $cli init-dotnet --trusted $rollForwardProject $consoleProject $rollForwardPayload
+    $null = & dotnet $cli init $rollForwardProject $rollForwardPayload --entry Example.Console.exe
     if ($LASTEXITCODE) { throw 'Could not initialize the roll-forward fixture.' }
     $rollForward = Get-Content -LiteralPath $rollForwardProject -Raw | ConvertFrom-Json
     $requirement = $rollForward.runtimeRequirements[0]
@@ -445,27 +444,7 @@ try {
     if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Could not uninstall the roll-forward fixture.' }
     Write-Output 'PASS: LatestMajor import, installation and application launch with the later runtime.'
 
-    $solutionDirectory = Join-Path $output 'legacy-solution'
-    dotnet new sln --format sln --name 'Legacy' --output $solutionDirectory
-    if ($LASTEXITCODE) { throw 'Legacy solution fixture creation failed.' }
-    $solution = Join-Path $solutionDirectory 'Legacy.sln'
-    $wpfProject = Join-Path $PSScriptRoot 'examples/dotnet-wpf/Example.Wpf.csproj'
-    dotnet sln $solution add $consoleProject $wpfProject
-    if ($LASTEXITCODE) { throw 'Could not add both projects to the legacy solution.' }
-    $inspected = & dotnet $cli inspect --trusted $solution | ConvertFrom-Json
-    if ($LASTEXITCODE -or $inspected.Count -ne 2 -or 'Example.Console' -cnotin $inspected.assemblyName -or
-        'Example.Wpf' -cnotin $inspected.assemblyName) {
-        throw 'Legacy solution inspection did not find both projects.'
-    }
-    $legacyPackage = Join-Path $solutionDirectory 'package.json'
-    $selection = [IO.Path]::GetRelativePath($solutionDirectory, $consoleProject)
-    $null = & dotnet $cli init-dotnet --trusted $legacyPackage $solution $publishedConsole --project $selection
-    if ($LASTEXITCODE) { throw 'Could not initialize a package from the selected legacy solution project.' }
-    $legacy = Get-Content -LiteralPath $legacyPackage -Raw | ConvertFrom-Json
-    if ($legacy.product.id -cne 'Example.Console') { throw 'Legacy solution selected the wrong application.' }
-    $null = & dotnet $cli compile $legacyPackage $engine (Join-Path $solutionDirectory 'compiled')
-    if ($LASTEXITCODE) { throw 'The selected legacy solution project did not compile into Setup.exe.' }
-    Write-Output 'PASS: inspect, select and package a C# project from a legacy .sln.'
+
 } finally {
     try {
         if ($certificate) {

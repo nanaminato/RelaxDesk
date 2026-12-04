@@ -1,6 +1,14 @@
 name: Windows acceptance
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_self_contained:
+        description: Also publish and verify self-contained tools
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,7 +45,7 @@ jobs:
             -Cli src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll `
             -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe `
             -OutputDirectory out/service-acceptance
-      - name: Publish Windows tools
+      - name: Publish framework-dependent Windows tools
         shell: pwsh
         run: |
           $architecture = '${{ matrix.architecture }}'
@@ -48,5 +56,21 @@ jobs:
         with:
           name: relaxpack-tools-win-${{ matrix.architecture }}
           path: out/tools-win-${{ matrix.architecture }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish self-contained Windows tools
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_self_contained
+        shell: pwsh
+        run: |
+          $architecture = '${{ matrix.architecture }}'
+          $runtime = "win-$architecture"
+          ./publish-tools.ps1 -Runtime $runtime -SelfContained -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe
+          ./verify-tools.ps1 -Bundle "out/tools-$runtime-self-contained" -Architecture $architecture -OutputDirectory out/tools-smoke-self-contained -SelfContained
+      - name: Upload self-contained Windows tools
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_self_contained
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-tools-win-${{ matrix.architecture }}-self-contained
+          path: out/tools-win-${{ matrix.architecture }}-self-contained/
           if-no-files-found: error
           retention-days: 14

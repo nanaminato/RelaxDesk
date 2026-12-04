@@ -1,19 +1,19 @@
 # RelaxPack 0.1
 
-RelaxPack builds an experimental, standalone Windows Setup.exe and an optional portable ZIP from one or more file directories. The CLI and WPF Studio share the JSON project model and compiler. Start with [the plain-files project](examples/files/project.json) or an existing publish directory.
+RelaxPack builds a standalone Windows Setup.exe and an optional portable ZIP from one or more file directories. The CLI is the primary automation interface. The CLI and optional WPF Studio share the JSON project model and compiler. Start with [the plain-files project](examples/files/project.json) or an existing publish directory.
 
 ## Windows tools bundle
 
-Extract the `relaxpack-tools-win-x64` or `relaxpack-tools-win-arm64` CI artifact for your Windows architecture and keep its folders together. Open `studio/RelaxPack.Studio.exe`, open `example/project.json`, and select **Build setup** on the Build tab. Studio detects the adjacent engine and defaults to `%LOCALAPPDATA%/RelaxPack/Builds`. Use **Browse** to choose a different output folder or enter a relative path from the project directory. The self-contained CLI and Studio can build ordinary file packages without a .NET installation. Use a .NET SDK when inspecting or publishing .NET projects.
+Extract the `relaxpack-tools-win-x64` or `relaxpack-tools-win-arm64` CI artifact for your Windows architecture and keep its folders together. Open `studio/RelaxPack.Studio.exe`, open `example/project.json`, and select **Build setup** on the Build tab. Studio detects the adjacent engine and defaults to `%LOCALAPPDATA%/RelaxPack/Builds`. Use **Browse** to choose a different output folder or enter a relative path from the project directory. Install the matching architecture of .NET 11 Runtime for the default CLI, or .NET 11 Desktop Runtime for Studio. The bundle includes the native Bootstrapper.
 
 ```powershell
-.\cli\RelaxPack.Cli.exe compile example/project.json engine/RelaxPack.Bootstrapper.exe example-output
+.\cli\RelaxPack.Cli.exe compile example/project.json example-output
 .\studio\RelaxPack.Studio.exe example/project.json
 ```
 
-To assemble the x64 bundle from source, run `./publish-engine.ps1` and then `./publish-tools.ps1`. For ARM64, pass `-Runtime win-arm64` to both scripts. Both published bundles passed CLI compilation, inspection, silent installation and uninstall of the included example on their respective Windows architectures. [Verified bundles](https://github.com/nanaminato/RelaxDesk/actions/runs/47107583474#artifacts)
+To assemble the x64 bundle from source, run `./publish-engine.ps1` and then `./publish-tools.ps1`. For ARM64, pass `-Runtime win-arm64` to both scripts. Pass `-SelfContained` to `publish-tools.ps1` or select `publish_self_contained` when manually running the Windows workflow to build an optional bundle with the runtime included. These bundles use the `-self-contained` suffix. Earlier self-contained bundles passed compilation, inspection, silent installation and uninstall on both architectures. [Verified bundles](https://github.com/nanaminato/RelaxDesk/actions/runs/47107583474#artifacts)
 
-In Studio, **Import .NET project** uses existing published files. **Publish and import** lets you select a Windows runtime identifier and target framework, with optional self-contained, single-file, or ReadyToRun publishing. Studio runs the SDK and uses a fresh child directory of your chosen output folder as the package source.
+In Studio, **Import folder** uses existing built files. **Import runtime requirements** reads supported .NET requirements from a selected EXE and its adjacent runtime configuration.
 
 Use the language selector to choose a Studio language or **System language**. Studio remembers the selection across restarts. The `RELAXPACK_LANGUAGE` environment variable overrides the startup selection for that process.
 
@@ -62,7 +62,7 @@ Set `installedAppIcon` to the case-matching destination of a required `.exe` or 
 
 Uninstall can remove the application after the original Setup.exe is gone. Unsigned packages cache just the engine. Signed packages cache the complete setup to preserve its signature. An install or repair that finds the same cached image verifies its SHA-256 and reuses it without writing a duplicate temporary copy. The Installed Apps size estimate counts the selected payload, rounded up to KiB. The engine removes the owned registration values during uninstall. Cached executables are retained for reuse and currently have no automatic cleanup.
 
-Studio edits product metadata and sources, switches between forms and JSON, can import published files and trusted .NET project metadata, previews the file plan, and builds with a published bootstrapper.
+Studio edits product metadata and sources, switches between forms and JSON, can import published files and static .NET runtime requirements, previews the file plan, and builds with a published bootstrapper.
 
 When the Studio output directory already exists, Build creates a new child directory for the build. Earlier artifacts remain available and Open output opens the latest successful build for the selected project and output path.
 
@@ -76,22 +76,22 @@ On Windows Home, Save As wrote the fixture to a different directory and switched
 
 After building, use **Preview built setup** to open the generated installer's introduction, license, path editor, and component prompts as configured. The preview exits before staging and does not modify the installation. To preview a different language, run `Setup.exe --preview --language ja-JP`. With `--silent --preview`, setup validates its embedded manifest and exits without opening windows or performing any installation.
 
+See the [Agent packaging skill](skills/relaxpack/SKILL.md) for a minimal CLI workflow and the [artifact packaging design](docs/ARTIFACT-PACKAGING.md) for the migration plan.
+
 ## CLI contract
 
 Run `relaxpack --help` to list commands or `relaxpack plan --help` for a command's accepted forms.
 
 | Command | Arguments |
 | --- | --- |
-| `init` | `PROJECT DIRECTORY [ID NAME VERSION PUBLISHER]` |
-| `inspect` | `--trusted CSPROJ_OR_SOLUTION`, `--package SETUP_EXE`, or `--runtime-requirements APP_EXE` |
-| `init-dotnet` | `--trusted OUTPUT_CONFIG INPUT PUBLISHED_DIRECTORY [--project PATH]` |
-| `publish` | `--trusted CSPROJ OUTPUT TFM_OR_- RID_OR_- [--self-contained] [--single-file] [--ready-to-run]` |
+| `init` | `PROJECT DIRECTORY [ID NAME VERSION PUBLISHER] [--entry EXE]` |
+| `inspect` | `--package SETUP_EXE`, or `--runtime-requirements APP_EXE` |
 | `validate` | `PROJECT` |
 | `plan` | `PROJECT` or `--deployment PROJECT [--components ID,ID]` |
-| `compile` | `PROJECT ENGINE_EXE NEW_OUTPUT_DIRECTORY` |
-| `schema`, `version` | No arguments |
+| `compile` | `PROJECT [ENGINE_EXE] NEW_OUTPUT_DIRECTORY` |
+| `capabilities`, `schema`, `version` | No arguments |
 
-Successful operations write JSON to stdout except help. Errors use stderr and return 2 for usage, 3 for invalid data, or 4 for I/O, catalog or SDK failures. CLI language selection uses the current UI culture, then `RELAXPACK_LANGUAGE` if set, then an explicit `--language TAG` if supplied. Global language options go before the command. Pass `--language-file PATH` to override individual messages from a JSON object such as `{"ready":"Ready to package."}`. Missing entries use the selected built-in language. An invalid catalog returns `INVALID_LANGUAGE_FILE`. JSON field names, codes and exit statuses are invariant, and underlying validation and SDK diagnostics retain their original language. MSBuild project files and their imports can execute code. Use `--trusted` only for projects you trust. Publish invokes the SDK, then the compiler consumes the complete published tree, including native files.
+Successful operations write JSON to stdout except help. Errors use stderr and return 2 for usage, 3 for invalid data, or 4 for I/O, catalog or engine discovery failures. CLI language selection uses the current UI culture, then `RELAXPACK_LANGUAGE` if set, then an explicit `--language TAG` if supplied. Global language options go before the command. Pass `--language-file PATH` to override individual messages from a JSON object such as `{"ready":"Ready to package."}`. Missing entries use the selected built-in language. An invalid catalog returns `INVALID_LANGUAGE_FILE`. JSON field names, codes and exit statuses are invariant, and underlying validation and operating system diagnostics retain their original language. Build or publish the application upstream, then pass its output directory to RelaxPack.
 
 `inspect --package` reads a Setup.exe without executing it. It verifies the embedded archive and each file digest and reports the manifest, executable SHA-256, PE certificate table presence, and `engineArchitecture` from the executable header. The architecture describes Setup.exe. Check the manifest's runtime requirements separately for the installed application. Use SignTool to verify publisher trust.
 
@@ -232,9 +232,8 @@ Use Studio's Branding tab or the `branding` JSON array to localize the setup tit
 
 Set `icon` to a project-relative `.ico` path to embed the icon in the generated Setup.exe and show it in native installation dialog title bars. Studio's Branding tab edits the same setting. .NET imports pick up an existing `ApplicationIcon`. Use the published Native AOT bootstrapper for custom icons. Icon resources are written before the payload is appended and before signing.
 
-`init-dotnet` accepts a `.csproj`, `.sln`, or `.slnx` as INPUT. For solutions with multiple projects, use `inspect --trusted INPUT` to discover project paths, then pass `--project PATH` with an absolute path or a path relative to the solution directory.
 
-`init-dotnet` and Studio's .NET import read the named app's published `.runtimeconfig.json` and the native Windows apphost's architecture when both are present. Generated mappings exclude the project JSON when its path is inside the publication directory. Review the inferred requirements before building. Self-contained outputs use their bundled runtime. Legacy runtime policy settings, prerelease or custom frameworks, and outputs without an adjacent runtime configuration or native apphost require manual review.
+`init --entry EXE` and Studio's runtime requirements import read the selected app's `.runtimeconfig.json` and the native Windows apphost's architecture when both are present. Generated mappings exclude the project JSON when its path is inside the publication directory. Review the inferred requirements before building. Self-contained outputs use their bundled runtime. Legacy runtime policy settings, prerelease or custom frameworks, and outputs without an adjacent runtime configuration or native apphost require manual review.
 
 Framework-dependent apps can declare `runtimeRequirements` in JSON or in Studio. For example, an x64 WPF app can declare both `Microsoft.NETCore.App` and `Microsoft.WindowsDesktop.App` with `minimumVersion` set to `11.0.0` and `architecture` set to `x64`. Setup checks for runtimes before install or repair. A non-elevated user install first checks the existing absolute directory selected by `DOTNET_ROOT_<ARCH>`, `DOTNET_ROOT(x86)` for x86 on 64-bit Windows, or `DOTNET_ROOT`, in that order. An existing but incompatible override fails the prerequisite check. System installs and elevated processes check standard Windows installation directories. Manually declared requirements without a policy accept the requested major/minor branch at the specified patch level or higher. Uninstall remains available after the runtime is removed. [Microsoft's .NET root and apphost reference](https://learn.microsoft.com/dotnet/core/tools/dotnet-environment-variables#dotnet_root-dotnet_rootx86-dotnet_root_x86-dotnet_root_x64)
 

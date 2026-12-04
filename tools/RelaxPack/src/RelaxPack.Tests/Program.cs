@@ -401,29 +401,28 @@ string published = Path.Combine(work, "published");
 Directory.CreateDirectory(published);
 File.Copy(engine, Path.Combine(published, "Example.Infer.exe"));
 string runtimeConfig = Path.Combine(published, "Example.Infer.runtimeconfig.json");
-var info = new ProjectInfo("", "Example.Infer", "Inference test", "1.0", "Example", "", "net11.0", "", "", "");
 File.WriteAllText(runtimeConfig, """
     {"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
     """);
-Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is
+Require(DotNetArtifacts.InspectRuntimeRequirements(Path.Combine(published, "Example.Infer.exe")) is
     [{ Framework: "Microsoft.NETCore.App", MinimumVersion: "11.0.0", RollForward: "Minor" }], "Default framework requirement was not inferred");
 File.WriteAllText(runtimeConfig, """
     {"runtimeOptions":{"rollForward":"Disable","frameworks":[
       {"name":"Microsoft.NETCore.App","version":"11.0.0"},
       {"name":"Microsoft.WindowsDesktop.App","version":"11.0.0","rollForward":"LatestPatch"}]}}
     """);
-Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is
+Require(DotNetArtifacts.InspectRuntimeRequirements(Path.Combine(published, "Example.Infer.exe")) is
     [{ ExactVersion: true, RollForward: null }, { ExactVersion: false, RollForward: null }],
     "Explicit framework policies were not inherited or overridden correctly");
 File.WriteAllText(runtimeConfig, """
     {"runtimeOptions":{"rollForward":"LatestMajor","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
     """);
-Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is [{ RollForward: "LatestMajor" }],
+Require(DotNetArtifacts.InspectRuntimeRequirements(Path.Combine(published, "Example.Infer.exe")) is [{ RollForward: "LatestMajor" }],
     "Explicit major roll-forward policy was not inferred");
 File.WriteAllText(runtimeConfig, """
     {"runtimeOptions":{"rollForward":"Unrecognized","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
     """);
-Require(DotNetProject.FromPublish(info, projectPath, published).RuntimeRequirements is null,
+Require(DotNetArtifacts.InspectRuntimeRequirements(Path.Combine(published, "Example.Infer.exe")) is null,
     "Import inferred a requirement despite a custom roll-forward policy");
 var patchRequirement = new RuntimeRequirement("Microsoft.NETCore.App", "11.2.5", "x64");
 var minorRequirement = patchRequirement with { RollForward = "Minor" };

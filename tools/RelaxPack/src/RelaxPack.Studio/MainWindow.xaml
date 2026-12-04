@@ -55,8 +55,7 @@
                 <Button Content="{DynamicResource StudioSave}" Click="SaveProject"/>
                 <Button Content="{DynamicResource StudioSaveAs}" Click="SaveProjectAs"/>
                 <Button Content="{DynamicResource StudioImportFolder}" Click="ImportFolder"/>
-                <Button x:Name="ImportDotNetButton" Content="{DynamicResource StudioImportDotNet}" Click="ImportDotNet"/>
-                <Button x:Name="PublishDotNetButton" Content="{DynamicResource StudioPublishDotNet}" Click="PublishDotNet"/>
+                <Button Content="{DynamicResource StudioInspectRuntime}" Click="InspectRuntime"/>
                 <ComboBox x:Name="InterfaceLanguage" MinWidth="112" VerticalAlignment="Center"
                           AutomationProperties.Name="{DynamicResource StudioLanguage}"
                           ToolTip="{DynamicResource StudioLanguage}" SelectionChanged="ChangeInterfaceLanguage">
