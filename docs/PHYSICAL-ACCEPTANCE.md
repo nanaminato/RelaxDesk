@@ -119,6 +119,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 复测中，回环 `test-audio` Host 启用 `RELAXDESK_TEST_AUDIO_CUT_FILE`，在平板出画且 AudioTrack 首次写入后创建标记文件，关闭首条音频 TCP 流。平板通过 Relay 重新绑定音频，AudioTrack 在同一关联 ID 上记录 `recovery_attempt=1`，未发起新会话。从写入标记到观察到新音频写入为 3,010 ms，含日志轮询。见 `build/adaptive-tablet-ice/tablet-audio-reattach.log`。该测试验证 AudioTrack 接受样本，扬声器的物理输出仍待采样。
 
+可用 `dotnet <RelaxDesk.Smoke.dll> <Host.exe> --audio-recovery-smoke` 复测合成 Host 的实际音频中断处理。用例在回环 TCP 上完成证书固定、密码和设备证明及一次审批，确认新音频第一个样本标记为不连续，旧提议不可重复使用，原控制流仍能返回心跳且原视频序号继续增长。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
