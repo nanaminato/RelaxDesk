@@ -33,6 +33,16 @@ internal static class QuicStreamChecks
             ended.Retry || ended.ForceTcp || unapproved != default)
             throw new IOException("Client transport recovery did not preserve TCP fallback, admission or explicit Host termination");
         Console.WriteLine("PASS simulated default-network change requests bounded recovery only after approval");
+        if (route.ObserveAddresses(46, ["192.0.2.2/24", "2001:db8::2/64"], true) ||
+            route.ObserveAddresses(45, ["192.0.2.3/24"], true) ||
+            route.ObserveAddresses(46, ["2001:db8::2/64", "192.0.2.2/24"], true) ||
+            route.ObserveAddresses(46, ["192.0.2.3/24"], false) ||
+            route.ObserveAddresses(46, ["192.0.2.3/24"], true) ||
+            !route.ObserveAddresses(46, ["192.0.2.3/25"], true) ||
+            !route.Observe(47, true) ||
+            route.ObserveAddresses(47, ["192.0.2.4/24"], true))
+            throw new IOException("Link address changes did not respect the current route and first-frame state");
+        Console.WriteLine("PASS address changes on the existing network only notify an active session");
         await CheckRelayRecoveryErrors();
         if (OperatingSystem.IsWindows() && QuicListener.IsSupported)
             await ProbeStreams();

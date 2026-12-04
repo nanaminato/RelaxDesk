@@ -111,6 +111,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 使用同一 ARM64 平板和 `2ed9929` Windows 发布包的回环合成 Host，通过临时 HTTPS 目录及 Relay 建立控制会话。测试后端禁用 UDP，仅向该平板开放 Host 通告的 TCP 候选。控制从 `Relay` 迁到 `PeerTcp`，首帧时视频和控制均为 `PeerTcp`，协商完成至首帧为 580 ms。夹具关闭最后建立的直连 TCP 流后，平板在同一关联 ID 上报告控制回到 `Relay`，视频仍为 `PeerTcp`，未发起新连接。从关闭到测试端观察到回退为 2,842 ms，含日志轮询。见 `build/adaptive-tablet-ice/tablet-direct-control-migration-retry.log`。触摸或按键在切换前后的释放仍需真实桌面验证。
 
+合入 Android 默认网络地址监听后，在同一平板复跑实体 Wi-Fi 断开与恢复。关闭 Wi-Fi 至观察到重连为 3,077 ms，重新启用至观察到 Relay 首帧为 10,722 ms，均含日志轮询。Host 使用原平板设备密钥批准仅重连请求，协商完成至首帧为 126 ms。见 `build/adaptive-tablet-ice/tablet-network-loss-address-watch.log`。同句柄地址更新由 `--host-listen` 和 `--quic-streams` 的自动化测试覆盖，真机测试使用了 Wi-Fi 开关。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。

@@ -56,7 +56,9 @@ internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCa
     public override void OnLinkPropertiesChanged(Network network, LinkProperties linkProperties)
     {
         if (Volatile.Read(ref closed) != 0 || linkProperties.LinkAddresses is not { } addresses) return;
-        DirectPaths.ObserveAddresses(network.NetworkHandle, addresses.Select(address => address.ToString()!));
+        var snapshot = addresses.Select(address => address.ToString()!).ToArray();
+        DirectPaths.ObserveAddresses(network.NetworkHandle, snapshot);
+        if (changes.ObserveAddresses(network.NetworkHandle, snapshot, presented())) notify();
     }
 
     protected override void Dispose(bool disposing)
