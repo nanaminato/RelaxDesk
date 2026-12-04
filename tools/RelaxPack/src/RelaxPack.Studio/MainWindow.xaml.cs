@@ -210,7 +210,8 @@ public partial class MainWindow : Window
                 Framework = requirement.Framework,
                 MinimumVersion = requirement.MinimumVersion,
                 Architecture = requirement.Architecture,
-                Policy = requirement.ExactVersion ? "Disable" : requirement.RollForward ?? "LatestPatch"
+                Policy = requirement.ExactVersion ? "Disable" : requirement.RollForward ?? "LatestPatch",
+                Component = requirement.Component ?? ""
             });
         sources.Clear();
         foreach (var source in project.Sources)
@@ -299,7 +300,8 @@ public partial class MainWindow : Window
 
     private RuntimeRequirement[]? ReadRuntimes() => runtimes.Count == 0 ? null : runtimes.Select(row =>
         new RuntimeRequirement(row.Framework, row.MinimumVersion.Trim(), row.Architecture, row.Policy == "Disable",
-            row.Policy is "Disable" or "LatestPatch" ? null : row.Policy)).ToArray();
+            row.Policy is "Disable" or "LatestPatch" ? null : row.Policy,
+            string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray();
 
     private void AddRuntime(object sender, RoutedEventArgs args)
     {
@@ -321,6 +323,7 @@ public partial class MainWindow : Window
         public string MinimumVersion { get; set; } = "";
         public string Architecture { get; set; } = "x64";
         public string Policy { get; set; } = "LatestPatch";
+        public string Component { get; set; } = "";
     }
 
     private static string[]? ParseGlobs(string text)
@@ -343,7 +346,8 @@ public partial class MainWindow : Window
                 throw new InvalidDataException(Text("StudioFormInvalid"));
             if (project.Scope == "machine" && project.InstallDirectory is not (null or InstallDirectory.MachineDefault))
                 throw ProjectValidation.Error("$.installDirectory", Text("StudioFixedInstallDirError", InstallDirectory.MachineDefault));
-            RuntimeRequirement.Validate(project.RuntimeRequirements);
+            RuntimeRequirement.Validate(project.RuntimeRequirements,
+                project.Components?.Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
             LicenseText.Validate(project.Licenses);
             InstallerBranding.Validate(project.Branding);
             InstallerCatalog.Validate(project.InstallerCatalogs);
@@ -595,7 +599,8 @@ public partial class MainWindow : Window
             Log.Text = Text("StudioNoRuntimeRequirements");
             return;
         }
-        var project = ReadCurrent(allowIncomplete: true) with { RuntimeRequirements = requirements };
+        var current = ReadCurrent(allowIncomplete: true);
+        var project = current with { RuntimeRequirements = (current.RuntimeRequirements ?? []).Union(requirements).ToArray() };
         if (readingJson)
             RawJson.Text = Serialize(project);
         else

@@ -9,6 +9,8 @@ RelaxPack consumes published files. Product-specific driver identities, migratio
 3. Add declarations and preflight for machine-scope driver packages. Each declaration identifies an INF, associated package files and optional component. A ROOT device is explicitly declared by hardware ID. Validate that all required files are selected together. Show privileges, device creation and reboot effects in the plan.
 4. Integrate owned driver operations and recovery with the installer. Release the driver path only after mock coverage and dedicated VM validation. Replace RelaxDesk's driver-bearing Host guard only after the equivalent machine-scope recipe passes migration and lifecycle tests.
 
+Use `runtimeRequirements[].component` to associate a prerequisite with an optional component. Omit the field for base requirements. Installation resolves defaults, recorded selections or explicit selections before checking runtimes. Repair uses the recorded selection. Equal selected requirements share a single check. Distinct versions or policies remain independent because each application may have different compatibility rules.
+
 ## Trust and platform boundary
 
 For RelaxDesk's standard role ZIPs, run `scripts/package-installers.ps1 -RoleDirectory build/roles -OutputDirectory build/installers -ToolsDirectory PATH`. The directory contains `cli/RelaxPack.Cli.exe` and the bundled engine. Use `-Cli PATH -Engine PATH` to pin a specific CLI and engine. The driver-bearing recipe keeps its existing rejection until lifecycle acceptance.
@@ -28,3 +30,5 @@ During uninstall, reconcile driver operations before removing maintenance files 
 Validate standard Viewer and Host framework-dependent and self-contained packages, plus both driver-bearing Host variants. Host service and elevated input retain self-contained deployment. Record file count, compressed size, runtime and native dependency footprint, installed bytes, and engine size and startup timing. Compare engine measurements using the same architecture, build flags and test machine.
 
 Use mocks for ownership, access failures, retries, reboot and version conflicts. Use a disposable elevated Windows VM for real signed driver acquisition, device creation, rejection of invalid signatures, upgrade, uninstall and post-reboot confirmation. Keep Inno for the driver-bearing Host until migration has been verified. Confirm current-user packages and independent Host/Viewer uninstall remain unaffected.
+
+Local Windows x64 baseline for the RuntimeRequirements change, using the Native AOT Release engine without debug symbols and 21 interleaved warm `--version` samples per build. The preceding UI engine measured 5,171,200 bytes and 13.72 ms median startup (12.57–19.71 ms). The component-runtime engine measured 5,178,880 bytes and 13.42 ms (12.18–16.28 ms). The size increased by 7,680 bytes. This measurement covers process startup and version output.

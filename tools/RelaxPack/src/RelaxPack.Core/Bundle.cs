@@ -113,11 +113,11 @@ public static class Bundle
             || !Paths.IsVersion(manifest.Product.Version) || manifest.Files is null || manifest.Files.Length == 0
             || zip.Entries.Count != manifest.Files.Length + 1)
             throw new InvalidDataException("Invalid package manifest.");
-        RuntimeRequirement.Validate(manifest.RuntimeRequirements);
         LicenseText.Validate(manifest.Licenses);
         InstallerBranding.Validate(manifest.Branding);
         InstallerCatalog.Validate(manifest.InstallerCatalogs);
         var components = Project.ValidateComponents(manifest.Components);
+        RuntimeRequirement.Validate(manifest.RuntimeRequirements, components);
         Project.ValidateComponentTranslations(manifest.ComponentTranslations, components);
         InstallDirectory.ValidateScope(manifest.Scope, manifest.InstallDirectory, manifest.Product.Id,
             manifest.Shortcuts is { Length: > 0 } || manifest.Registry is { Length: > 0 }

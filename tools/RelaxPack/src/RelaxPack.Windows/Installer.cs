@@ -85,7 +85,8 @@ public static class Installer
         ShortcutFolders? shortcutFolders = null, IUserRegistry? userRegistry = null,
         Func<InstallAction[], bool>? authorizeActions = null,
         Func<string, Manifest, RegistryString[]>? registerInstalledApp = null,
-        Action<long, long, string>? reportBytes = null)
+        Action<long, long, string>? reportBytes = null,
+        Action<RuntimeRequirement[]>? verifyRuntime = null)
     {
         if (operation is not ("install" or "repair" or "uninstall"))
             throw new ArgumentException("Unrecognized installation operation.", nameof(operation));
@@ -207,6 +208,7 @@ public static class Installer
                     enabled.Remove(component.Id);
             }
         string[] selected = available.Where(component => enabled.Contains(component.Id)).Select(component => component.Id).ToArray();
+        verifyRuntime?.Invoke(RuntimeRequirement.ForSelection(manifest.RuntimeRequirements, enabled));
         var deployed = manifest with
         {
             Files = manifest.Files.Where(file => file.Component is null || enabled.Contains(file.Component)).ToArray(),

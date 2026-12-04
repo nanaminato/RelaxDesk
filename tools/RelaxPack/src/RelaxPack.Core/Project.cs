@@ -130,11 +130,11 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
         InstallService.Validate(Services, Product.Id, Scope);
         if (Sources is null || Sources.Length == 0)
             throw ProjectValidation.Error("$.sources", "$.sources must contain at least one file source.");
-        RuntimeRequirement.Validate(RuntimeRequirements);
         LicenseText.Validate(Licenses);
         InstallerBranding.Validate(Branding);
         InstallerCatalog.Validate(InstallerCatalogs);
         var components = ValidateComponents(Components);
+        RuntimeRequirement.Validate(RuntimeRequirements, components);
         Shortcut.Validate(Shortcuts, components);
         ValidateComponentTranslations(ComponentTranslations, components);
         if (Icon is not null && (Path.IsPathRooted(Icon)
@@ -290,7 +290,8 @@ public sealed record LicenseText(string Language, string Text)
 
 public sealed record RuntimeRequirement(string Framework, string MinimumVersion, string Architecture,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ExactVersion = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RollForward = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RollForward = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null)
 {
     private static readonly string[] Policies = ["Disable", "LatestPatch", "Minor", "LatestMinor", "Major", "LatestMajor"];
 
@@ -312,7 +313,11 @@ public sealed record RuntimeRequirement(string Framework, string MinimumVersion,
         });
     }
 
-    public static void Validate(RuntimeRequirement[]? requirements)
+    public static RuntimeRequirement[] ForSelection(RuntimeRequirement[]? requirements, IReadOnlySet<string> selected) =>
+        (requirements ?? []).Where(item => item.Component is null || selected.Contains(item.Component))
+            .Select(item => item with { Component = null }).Distinct().ToArray();
+
+    public static void Validate(RuntimeRequirement[]? requirements, IReadOnlySet<string>? components = null)
     {
         var seen = new HashSet<RuntimeRequirement>();
         foreach (var requirement in requirements ?? [])
@@ -324,13 +329,17 @@ public sealed record RuntimeRequirement(string Framework, string MinimumVersion,
                 throw ProjectValidation.Error(field + ".framework", "Choose Microsoft.NETCore.App, Microsoft.WindowsDesktop.App, or Microsoft.AspNetCore.App.");
             if (requirement.Architecture is not ("x64" or "x86" or "arm64"))
                 throw ProjectValidation.Error(field + ".architecture", "Choose x64, x86, or arm64.");
+            if (requirement.Component is { } component && components?.Contains(component) != true)
+                throw ProjectValidation.Error(field + ".component", "Choose an existing component or omit this field.");
             if (!Paths.IsVersion(requirement.MinimumVersion) || requirement.MinimumVersion.Count(c => c == '.') != 2)
                 throw ProjectValidation.Error(field + ".minimumVersion", "Use a runtime version in major.minor.patch form.");
             if (requirement.RollForward is not (null or "Minor" or "LatestMinor" or "Major" or "LatestMajor")
                 || (requirement.ExactVersion && requirement.RollForward is not null))
                 throw ProjectValidation.Error(field + ".rollForward",
                     "Choose Minor, LatestMinor, Major, or LatestMajor, or omit rollForward. Do not combine it with exactVersion.");
-            if (!seen.Add(requirement))
+            var canonical = requirement.Component is null
+                ? requirement : requirement with { Component = requirement.Component.ToUpperInvariant() };
+            if (!seen.Add(canonical))
                 throw ProjectValidation.Error(field, "Remove the duplicate runtime requirement.");
         }
     }

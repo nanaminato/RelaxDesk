@@ -241,6 +241,7 @@
           "framework": { "enum": ["Microsoft.NETCore.App", "Microsoft.WindowsDesktop.App", "Microsoft.AspNetCore.App"] },
           "minimumVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
           "architecture": { "enum": ["x64", "x86", "arm64"] },
+          "component": { "type": "string", "minLength": 1 },
           "exactVersion": { "type": "boolean", "default": false, "description": "Require the specified patch version exactly." },
           "rollForward": { "enum": ["Minor", "LatestMinor", "Major", "LatestMajor", null], "description": "Allow an installed runtime above the specified major/minor branch according to this .NET policy. Omit to allow patches only." }
         },

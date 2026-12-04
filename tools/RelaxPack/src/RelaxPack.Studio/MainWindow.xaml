@@ -216,6 +216,7 @@
                                                     SelectedItemBinding="{Binding Architecture}" Width="*"/>
                             <DataGridComboBoxColumn x:Name="RuntimePolicy" Header="StudioRuntimePolicy" EditingElementStyle="{StaticResource GridComboBoxEditor}"
                                                     SelectedItemBinding="{Binding Policy}" Width="*"/>
+                            <DataGridTextColumn Header="StudioComponentId" Binding="{Binding Component}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>

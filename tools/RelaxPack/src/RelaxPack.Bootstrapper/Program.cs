@@ -366,10 +366,10 @@ try
     try
     {
         Log($"{operation} {manifest.Product.Id} {manifest.Product.Version} at {directory}");
-        if (operation != "uninstall")
+        void VerifyRuntime(RuntimeRequirement[] requirements)
         {
-            var missing = DotNetRuntime.FindMissing(manifest.RuntimeRequirements,
-                    useEnvironment: manifest.RuntimeRequirements is { Length: > 0 } && !machine
+            var missing = DotNetRuntime.FindMissing(requirements,
+                    useEnvironment: requirements.Length > 0 && !machine
                         && OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
                 .Select(runtime => $"{runtime.Framework} {runtime.MinimumVersion} ({runtime.Architecture})"
                     + (runtime.ExactVersion ? $" [{catalog["runtimeExact"]}]" : runtime.RollForward is { } policy ? $" [{policy}]" : ""))
@@ -408,7 +408,8 @@ try
                     return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
                 }, registerInstalledApp: operation != "uninstall" && (registerApp || manifest.RegisterInstalledApp)
                     ? (root, installed) => InstalledApp.Prepare(cachedImage!, installed, root)
-                    : null, reportBytes: showDialogs ? (copied, total, path) => progress?.ReportBytes(copied, total, path) : null);
+                    : null, reportBytes: showDialogs ? (copied, total, path) => progress?.ReportBytes(copied, total, path) : null,
+                verifyRuntime: VerifyRuntime);
         }
         finally
         {

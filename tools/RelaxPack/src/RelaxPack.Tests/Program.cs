@@ -480,6 +480,23 @@ Require(!Directory.Exists(root), "A missing runtime modified the installation di
 Run(first[0], 0);
 Run(requiringRuntime[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "A missing runtime prevented uninstall");
+var optionalRuntimeProject = project with
+{
+    Components = [new InstallComponent("optional-app", "Optional application")],
+    RuntimeRequirements = [unavailable with { Component = "optional-app" }]
+};
+Expect<InvalidDataException>(() => PackageCompiler.Plan(optionalRuntimeProject with { Components = null }, projectPath));
+Require(DeploymentPlan.Create(optionalRuntimeProject, projectPath, []).RuntimeRequirements.Length == 0,
+    "An unselected component contributed a runtime requirement to the plan");
+Require(DeploymentPlan.Create(optionalRuntimeProject, projectPath, ["OPTIONAL-APP"]).RuntimeRequirements
+    .SequenceEqual([unavailable]), "A selected component did not contribute its requirement to the plan");
+var optionalSetup = PackageCompiler.Compile(optionalRuntimeProject, projectPath, engine, Path.Combine(work, "runtime-component"))[0];
+Run(optionalSetup, 4, "--components", "optional-app");
+Require(!Directory.Exists(root), "The selected component's missing runtime did not block installation");
+Run(optionalSetup, 0, "--components", "");
+Run(optionalSetup, 0, "--repair");
+Run(optionalSetup, 0, "--uninstall");
+Require(!Directory.Exists(root), "The component-scoped runtime prevented uninstall");
 LicenseText[] licenseTexts = [new("en-US", "Test-only terms."), new("ja-JP", "試験用の文面です。")];
 InstallerBranding[] branding = [new("en-US", "Example Setup", "English branding"), new("ja-JP", "テストセットアップ", "日本語の説明")];
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Licenses = [licenseTexts[1]] }, projectPath));

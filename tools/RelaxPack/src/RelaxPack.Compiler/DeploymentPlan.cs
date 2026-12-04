@@ -19,6 +19,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
     {
         var files = PackageCompiler.Plan(project, projectPath);
         var selected = ComponentSelection.Resolve(project.Components, components);
+        var requirements = RuntimeRequirement.ForSelection(project.RuntimeRequirements, selected);
         var deployed = files.Where(file => file.Component is null || selected.Contains(file.Component)).ToArray();
         long payloadBytes;
         try { payloadBytes = deployed.Sum(file => new FileInfo(file.Source).Length); }
@@ -34,7 +35,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
         return new DeploymentPlan(1, project.Product, machine ? "machine" : "user", directory,
             machine ? $"RelaxPack.{project.Product.Id}/App" : InstallDirectory.RelativePath(directory, project.Product.Id),
             (project.Components ?? []).Where(component => selected.Contains(component.Id)).Select(component => component.Id).ToArray(),
-            project.RuntimeRequirements ?? [], project.Licenses is not null,
+            requirements, project.Licenses is not null,
             deployed, shortcuts, project.Registry ?? [], project.EnvironmentVariables ?? [],
             (project.Actions ?? []).Select(action => new PlannedAction(action, "execute-with-setup-token",
                 action.Phase is "preInstall" or "preUninstall" ? "abort-before-file-commit" : "report-after-file-commit")).ToArray(),
@@ -47,6 +48,11 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 new("recover-interrupted-transaction", ["install", "upgrade", "repair", "uninstall"],
                     "read-and-write-owned-installation-state", "restore-verified-backup-or-resume-uninstall-cleanup"),
                 new("verify-installed-files", ["upgrade", "repair", "uninstall"], "read-and-probe-owned-files", "abort-before-replacement"),
+                .. requirements.Length > 0 ? new PlannedOperation[]
+                {
+                    new("verify-dotnet-runtime", ["install", "upgrade", "repair"],
+                        "read-dotnet-runtime-directories", "abort-before-staging")
+                } : [],
                 .. ActionConsentOperations(project.Actions),
                 new("check-staging-space", ["install", "upgrade", "repair"], "read-destination-volume", "abort-before-staging"),
                 new("stage-and-verify", ["install", "upgrade", "repair"], "write-install-parent", "discard-staging"),
@@ -104,9 +110,6 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
         if (project.Licenses is not null)
             yield return new("accept-license", ["install", "upgrade", "repair"],
                 "interactive-consent-or-silent-accept-license-option", "cancel-before-transaction");
-        if (project.RuntimeRequirements is { Length: > 0 })
-            yield return new("verify-dotnet-runtime", ["install", "upgrade", "repair"],
-                "read-system-dotnet-directories", "abort-before-file-commit");
     }
 
     private static IEnumerable<PlannedOperation> IntegrationOperations(Project project, bool hasSelectedShortcuts)
