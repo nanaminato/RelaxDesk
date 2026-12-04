@@ -57,6 +57,12 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
             Write(record with { Phase = DriverDevicePhase.Applied });
             return DriverDeploymentResult.AlreadyInstalled;
         }
+        else if (IsUnboundOwnedRoot(record, current))
+        {
+            record = record with { Boot = Boot() };
+            Write(record);
+            return RecordOutcome(record, Invoke(() => devices.Bind(current!, target.Binding)), installing: true);
+        }
         else if (current != record.Before)
             return DriverDeploymentResult.RecoveryRequired;
 
@@ -81,7 +87,8 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
             Delete();
             return DriverDeploymentResult.Success;
         }
-        if (!IsApplied(record, current) || (record.Phase == DriverDevicePhase.Apply && !record.Target.CreateRoot))
+        if ((!IsApplied(record, current) && !IsUnboundOwnedRoot(record, current))
+            || (record.Phase == DriverDevicePhase.Apply && !record.Target.CreateRoot))
             return DriverDeploymentResult.RecoveryRequired;
         record = record with { Phase = DriverDevicePhase.Remove, Boot = Boot() };
         Write(record);
@@ -126,6 +133,10 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
     private static bool IsApplied(DriverDeviceReceipt record, DriverDeviceSnapshot? current) =>
         MatchesDevice(record.Target, current) && current!.Binding == record.Target.Binding
         && (record.Target.CreateRoot ? current.Owner == record.Owner : current.Owner == record.Before!.Owner);
+
+    private static bool IsUnboundOwnedRoot(DriverDeviceReceipt record, DriverDeviceSnapshot? current) =>
+        record.Target.CreateRoot && MatchesDevice(record.Target, current)
+        && current!.Owner == record.Owner && current.Binding is { PublishedInf: null, Version: null };
 
     private static bool MatchesDevice(DriverDeviceTarget target, DriverDeviceSnapshot? current) =>
         current is not null && string.Equals(current.InstanceId, target.InstanceId, StringComparison.OrdinalIgnoreCase)

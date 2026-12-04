@@ -65,12 +65,92 @@ public sealed unsafe partial class NativeDriverDevices(string hardwareId) : IDri
         return reboot ? DriverDeploymentResult.RebootRequired : DriverDeploymentResult.Success;
     }
 
-    public DriverDeploymentResult CreateRoot(DriverDeviceTarget target, Guid owner) => DriverDeploymentResult.Failed;
-    public DriverDeploymentResult RemoveRoot(DriverDeviceSnapshot expected) => DriverDeploymentResult.Failed;
+    public DriverDeploymentResult CreateRoot(DriverDeviceTarget target, Guid owner)
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture != RuntimeInformation.ProcessArchitecture
+            || !MachineInstall.IsAdministrator())
+            return DriverDeploymentResult.Failed;
+        if (owner == Guid.Empty || !TryResolveRootClass(target, out Guid deviceClass))
+            return DriverDeploymentResult.Failed;
+        if (WindowsDriverDeviceQuery.Inspect(target.InstanceId) is not null || WindowsDriverDeviceQuery.Find(hardwareId).Length != 0)
+            return DriverDeploymentResult.RecoveryRequired;
+
+        using var set = SetupDiCreateDeviceInfoList(&deviceClass, 0);
+        Check(!set.IsInvalid);
+        var device = new DeviceInfo { Size = (uint)sizeof(DeviceInfo) };
+        Check(SetupDiCreateDeviceInfo(set, target.InstanceId, in deviceClass, 0, 0, 0, ref device));
+        string ids = hardwareId + "\0\0";
+        fixed (char* data = ids)
+            Check(SetupDiSetDeviceRegistryProperty(set, ref device, 1, (byte*)data, (uint)(ids.Length * sizeof(char))));
+        const uint registerDevice = 0x19;
+        Check(SetupDiCallClassInstaller(registerDevice, set, ref device));
+        Check(SetupDiSetDeviceProperty(set, ref device, in WindowsDriverDeviceQuery.Owner,
+            0x0D, (byte*)&owner, (uint)sizeof(Guid), 0));
+        var created = Read(target.InstanceId);
+        if (created?.Owner != owner)
+            return DriverDeploymentResult.RecoveryRequired;
+        return created.Binding == target.Binding ? DriverDeploymentResult.Success : Bind(created, target.Binding);
+    }
+
+    public DriverDeploymentResult RemoveRoot(DriverDeviceSnapshot expected)
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture != RuntimeInformation.ProcessArchitecture
+            || !MachineInstall.IsAdministrator())
+            return DriverDeploymentResult.Failed;
+        if (expected.Owner is null || expected.Owner == Guid.Empty || !IsRootInstance(expected.InstanceId, expected.HardwareId)
+            || Read(expected.InstanceId) != expected)
+            return DriverDeploymentResult.RecoveryRequired;
+
+        using var set = Open(expected.InstanceId, out var device);
+        // DIF_REMOVE targets this devnode only. Refuse a parent device rather
+        // than asking Windows to remove a subtree.
+        const int noChild = 0x0D;
+        if (CMGetChild(out _, device.Instance, 0) != noChild || Read(expected.InstanceId) != expected)
+            return DriverDeploymentResult.RecoveryRequired;
+        const uint removeDevice = 5;
+        var removal = new RemoveParameters { HeaderSize = 8, Function = removeDevice, Scope = 1 };
+        Check(SetupDiSetClassInstallParams(set, ref device, in removal, (uint)sizeof(RemoveParameters)));
+        Check(SetupDiCallClassInstaller(removeDevice, set, ref device));
+        var parameters = new InstallParameters { Size = (uint)sizeof(InstallParameters) };
+        Check(SetupDiGetDeviceInstallParams(set, ref device, ref parameters));
+        const uint rebootOrRestart = 0x180;
+        return (parameters.Flags & rebootOrRestart) != 0
+            ? DriverDeploymentResult.RebootRequired : DriverDeploymentResult.Success;
+    }
+
+    public bool TryResolveRootClass(DriverDeviceTarget target, out Guid deviceClass)
+    {
+        deviceClass = Guid.Empty;
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException();
+        if (!target.CreateRoot || !string.Equals(target.HardwareId, hardwareId, StringComparison.OrdinalIgnoreCase)
+            || !IsRootInstance(target.InstanceId, target.HardwareId)
+            || !DriverDeployment.IsPublishedInf(target.Binding.PublishedInf)
+            || !Version.TryParse(target.Binding.Version, out var expectedVersion) || expectedVersion.Revision < 0)
+            return false;
+        string source = NativeDriverStore.ResolveStoredInf(target.Binding.PublishedInf!);
+        WindowsDriverStore.RejectSecondaryInf(source);
+        var inf = WindowsDriverStore.InspectInf(source);
+        if (Version.Parse(inf.Version) != expectedVersion)
+            return false;
+        const int capacity = 256;
+        char* className = stackalloc char[capacity];
+        Check(SetupDiGetInfClass(source, out deviceClass, className, capacity, out _));
+        return deviceClass != Guid.Empty;
+    }
+
+    private static bool IsRootInstance(string instance, string id)
+    {
+        if (!id.StartsWith("ROOT\\", StringComparison.OrdinalIgnoreCase) || !instance.StartsWith(id + "\\", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var parts = instance.Split('\\');
+        return parts is [_, { Length: > 0 and <= 100 }, { Length: > 0 and <= 32 }]
+            && parts.Skip(1).All(part => part.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.'));
+    }
 
     private static DeviceSet Open(string instance, out DeviceInfo device)
     {
-        var set = SetupDiCreateDeviceInfoList(0, 0);
+        var set = SetupDiCreateDeviceInfoList(null, 0);
         try
         {
             Check(!set.IsInvalid);
@@ -139,6 +219,8 @@ public sealed unsafe partial class NativeDriverDevices(string hardwareId) : IDri
     [StructLayout(LayoutKind.Sequential)]
     private struct DeviceInfo { public uint Size; public Guid Class; public uint Instance; public nuint Reserved; }
     [StructLayout(LayoutKind.Sequential)]
+    private struct RemoveParameters { public uint HeaderSize, Function, Scope, HardwareProfile; }
+    [StructLayout(LayoutKind.Sequential)]
     private struct InstallParameters
     {
         public uint Size, Flags, FlagsEx;
@@ -163,7 +245,7 @@ public sealed unsafe partial class NativeDriverDevices(string hardwareId) : IDri
     [LibraryImport("ntdll.dll")]
     private static partial int NtQuerySystemInformation(int informationClass, BootInformation* information, uint size, out uint length);
     [LibraryImport("setupapi.dll", SetLastError = true)]
-    private static partial DeviceSet SetupDiCreateDeviceInfoList(nint classGuid, nint window);
+    private static partial DeviceSet SetupDiCreateDeviceInfoList(Guid* classGuid, nint window);
     [LibraryImport("setupapi.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetupDiDestroyDeviceInfoList(nint set);
@@ -186,4 +268,26 @@ public sealed unsafe partial class NativeDriverDevices(string hardwareId) : IDri
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DiInstallDevice(nint parent, DeviceSet set, ref DeviceInfo device, DriverInfo* driver,
         uint flags, [MarshalAs(UnmanagedType.Bool)] out bool reboot);
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupDiCreateDeviceInfoW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupDiCreateDeviceInfo(DeviceSet set, string name, in Guid deviceClass,
+        nint description, nint parent, uint flags, ref DeviceInfo device);
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupDiGetINFClassW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupDiGetInfClass(string inf, out Guid deviceClass, char* className, uint capacity, out uint required);
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupDiSetDeviceRegistryPropertyW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupDiSetDeviceRegistryProperty(DeviceSet set, ref DeviceInfo device, uint property, byte* value, uint size);
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupDiSetDevicePropertyW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupDiSetDeviceProperty(DeviceSet set, ref DeviceInfo device, in WindowsDriverDeviceQuery.PropertyKey key,
+        uint type, byte* value, uint size, uint flags);
+    [LibraryImport("setupapi.dll", EntryPoint = "SetupDiSetClassInstallParamsW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupDiSetClassInstallParams(DeviceSet set, ref DeviceInfo device, in RemoveParameters parameters, uint size);
+    [LibraryImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetupDiCallClassInstaller(uint function, DeviceSet set, ref DeviceInfo device);
+    [LibraryImport("cfgmgr32.dll", EntryPoint = "CM_Get_Child")]
+    private static partial int CMGetChild(out uint child, uint parent, uint flags);
 }

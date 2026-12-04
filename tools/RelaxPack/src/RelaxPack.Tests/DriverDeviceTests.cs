@@ -49,6 +49,14 @@ internal static class DriverDeviceTests
         Check(Open().Remove() == DriverDeploymentResult.Success && fake.Current is null,
             "The exactly owned ROOT instance could not be removed.");
 
+        fake.CreateUnbound = true;
+        Check(Open().Apply(root) == DriverDeploymentResult.RecoveryRequired && fake.Current?.Owner is not null,
+            "An unbound ROOT device lost its pending journal.");
+        Check(Open().Apply(root) == DriverDeploymentResult.Success && fake.Current?.Binding == newBinding,
+            "An owned incomplete ROOT device could not resume binding.");
+        Check(Open().Remove() == DriverDeploymentResult.Success && fake.Current is null, "Resumed ROOT device could not be removed.");
+        Check(Open().Apply(root) == DriverDeploymentResult.RecoveryRequired && Open().Remove() == DriverDeploymentResult.Success,
+            "Uninstall could not remove the marked but unbound ROOT device.");
         fake.Current = original;
         fake.FailAfterChange = true;
         Check(Open().Apply(physical) == DriverDeploymentResult.RecoveryRequired,
@@ -71,6 +79,7 @@ internal static class DriverDeviceTests
         public DriverDeviceSnapshot? Current { get; set; }
         public DriverDeploymentResult Next { get; set; } = DriverDeploymentResult.Success;
         public bool FailAfterChange { get; set; }
+        public bool CreateUnbound { get; set; }
         public int Operations { get; private set; }
 
         public DriverDeviceSnapshot? Read(string instanceId) => Current?.InstanceId == instanceId ? Current : null;
@@ -78,9 +87,14 @@ internal static class DriverDeviceTests
         public DriverDeploymentResult Bind(DriverDeviceSnapshot expected, DriverDeviceBinding desired) =>
             Current == expected ? Change(expected with { Binding = desired }) : DriverDeploymentResult.RecoveryRequired;
 
-        public DriverDeploymentResult CreateRoot(DriverDeviceTarget target, Guid owner) =>
-            Current is null ? Change(new(target.InstanceId, target.HardwareId, target.Binding, owner))
-                : DriverDeploymentResult.RecoveryRequired;
+        public DriverDeploymentResult CreateRoot(DriverDeviceTarget target, Guid owner)
+        {
+            if (Current is not null)
+                return DriverDeploymentResult.RecoveryRequired;
+            var result = Change(new(target.InstanceId, target.HardwareId,
+                CreateUnbound ? new(null, null) : target.Binding, owner));
+            return CreateUnbound ? DriverDeploymentResult.Failed : result;
+        }
 
         public DriverDeploymentResult RemoveRoot(DriverDeviceSnapshot expected) =>
             Current == expected && expected.Owner is not null ? Change(null) : DriverDeploymentResult.RecoveryRequired;

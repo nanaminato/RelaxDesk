@@ -10,7 +10,7 @@ public static unsafe partial class WindowsDriverDeviceQuery
     private static readonly PropertyKey HardwareIds = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 3);
     private static readonly PropertyKey Version = new(new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), 3);
     private static readonly PropertyKey Inf = new(new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), 5);
-    private static readonly PropertyKey Owner = new(new Guid("f5a61451-7646-4937-a68a-0578395749e2"), 2);
+    internal static readonly PropertyKey Owner = new(new Guid("f5a61451-7646-4937-a68a-0578395749e2"), 2);
     private const uint StringType = 0x12, StringListType = 0x2012, GuidType = 0x0D;
     private const int NoSuchNode = 0x0D, BufferSmall = 0x1A, NoSuchValue = 0x25;
 
@@ -162,7 +162,7 @@ public static unsafe partial class WindowsDriverDeviceQuery
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct PropertyKey(Guid Format, uint Id);
+    internal readonly record struct PropertyKey(Guid Format, uint Id);
 
     [LibraryImport("cfgmgr32.dll", EntryPoint = "CM_Locate_DevNodeW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int Locate(out uint node, string instance, uint flags);

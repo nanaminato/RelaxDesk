@@ -32,6 +32,18 @@ if (args is ["--driver-device-preflight", var instance, var hardware])
     Console.WriteLine("PASS native device driver selection and boot identity (no binding changes).");
     return 0;
 }
+if (args is ["--driver-root-preflight", var publishedInf, var driverVersion])
+{
+    const string rootHardware = @"ROOT\RELAXPACK_ROOT_PREFLIGHT";
+    var adapter = new NativeDriverDevices(rootHardware);
+    var target = new DriverDeviceTarget(rootHardware + @"\0000", rootHardware, new(publishedInf, driverVersion), true);
+    if (!adapter.TryResolveRootClass(target, out var deviceClass) || deviceClass == Guid.Empty
+        || adapter.TryResolveRootClass(target with { InstanceId = @"ROOT\DIFFERENT\0000" }, out _)
+        || adapter.TryResolveRootClass(target with { Binding = new(publishedInf, "0.0.0.1") }, out _))
+        throw new InvalidOperationException("Native ROOT device class or instance preflight failed.");
+    Console.WriteLine("PASS native ROOT class, instance and version checks (no device creation).");
+    return 0;
+}
 if (args.Length is not (2 or 4))
 {
     Console.Error.WriteLine("Usage: RelaxPack.Tests ENGINE.EXE WORK_DIRECTORY [SIGNTOOL.EXE CERTIFICATE_THUMBPRINT]");
