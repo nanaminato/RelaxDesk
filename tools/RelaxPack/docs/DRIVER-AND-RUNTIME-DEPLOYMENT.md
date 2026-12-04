@@ -27,6 +27,8 @@ The machine-scope `drivers` configuration is available in the project schema and
 
 Persist intent before each external operation in the protected product container. Record driver package identity, version, published INF, hardware ID, device instance ID, ownership and pending operation. Outcomes distinguish Success, AlreadyInstalled, RebootRequired, Failed and RecoveryRequired. Treat a pre-existing store entry as shared by default. A retry first reconciles observed state with the recorded intent. If ownership or the result is ambiguous, preserve records and report RecoveryRequired.
 
+The Driver Store transaction coordinator persists staging and removal intent with an atomic journal replacement. Its injectable store contract can distinguish an existing package from a new owned entry, confirm that a required reboot has happened, and refuse removal of an entry that is shared or in use. A stage interrupted before the ownership receipt was saved retains its journal and returns RecoveryRequired if the package is now present. Run the independent model tests with `RelaxPack.Tests --driver-store-tests WORK_DIRECTORY`. The installer must provide the protected journal location and product lock when wiring the native adapter. Device ownership and upgrades remain separate from this store-only coordinator.
+
 During uninstall, reconcile driver operations before removing maintenance files and keep the worker and journal until pending reboots are confirmed. Never force-delete a driver package still used by other devices. Record the prior package and binding before upgrades. An ambiguous rollback leaves recoverable state and an error result. Generic external actions remain independent.
 
 ## Release evidence
