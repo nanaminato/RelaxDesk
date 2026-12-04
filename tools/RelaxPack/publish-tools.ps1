@@ -12,6 +12,22 @@ $enginePath = (Get-Item -LiteralPath $Engine).FullName
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
 if (Test-Path -LiteralPath $output) { throw 'Choose a fresh tools output directory.' }
 
+$expectedMachine = if ($Runtime -eq 'win-arm64') { 'Arm64' } else { 'Amd64' }
+$image = [IO.File]::OpenRead($enginePath)
+try {
+    $reader = [System.Reflection.PortableExecutable.PEReader]::new($image)
+    try {
+        $machine = $reader.PEHeaders.CoffHeader.Machine
+        if (!$reader.PEHeaders.PEHeader -or $machine.ToString() -cne $expectedMachine) {
+            throw "Bootstrapper architecture $machine does not match $Runtime. Publish the engine with the same -Runtime."
+        }
+    } finally {
+        $reader.Dispose()
+    }
+} finally {
+    $image.Dispose()
+}
+
 foreach ($tool in 'Cli', 'Studio') {
     $project = Join-Path $PSScriptRoot "src/RelaxPack.$tool/RelaxPack.$tool.csproj"
     $destination = Join-Path $output $tool.ToLowerInvariant()
