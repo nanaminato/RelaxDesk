@@ -220,8 +220,8 @@ public static class PackageCompiler
                 throw ProjectValidation.Error("$.drivers", $"A driver package requires RelaxPack Bootstrapper {required} or later.");
             if (driverStoreDeployment && project.Drivers!.Any(driver => driver.Mode != "store") != driverDeviceDeployment)
                 throw ProjectValidation.Error("$.drivers", "Choose store deployment for store drivers or device deployment for PnP and ROOT drivers.");
-            if (signing is not null || project.PortableZip || project.RegisterInstalledApp)
-                throw ProjectValidation.Error("$.drivers", "Turn off signing, portable ZIP output and Installed Apps registration for experimental driver packages.");
+            if (project.PortableZip || project.RegisterInstalledApp)
+                throw ProjectValidation.Error("$.drivers", "Turn off portable ZIP output and Installed Apps registration for experimental driver packages.");
             using var image = File.OpenRead(enginePath);
             Bundle.GetPayloadEnd(image, out Machine machine);
             string? architecture = machine switch { Machine.Amd64 => "x64", Machine.Arm64 => "arm64", _ => null };
@@ -305,25 +305,9 @@ public static class PackageCompiler
                 var signed = Inspect(setupPath);
                 if (!signed.HasCertificateTable)
                     throw new InvalidDataException("SignTool did not append a PE certificate table.");
-                if (signed.Manifest.Format != manifest.Format || signed.Manifest.Product != manifest.Product
-                    || !signed.Manifest.Files.SequenceEqual(manifest.Files)
-                    || !(signed.Manifest.RuntimeRequirements ?? []).SequenceEqual(manifest.RuntimeRequirements ?? [])
-                    || !(signed.Manifest.Licenses ?? []).SequenceEqual(manifest.Licenses ?? [])
-                    || !(signed.Manifest.Branding ?? []).SequenceEqual(manifest.Branding ?? [])
-                    || !(signed.Manifest.Components ?? []).SequenceEqual(manifest.Components ?? [])
-                    || !(signed.Manifest.ComponentTranslations ?? []).SequenceEqual(manifest.ComponentTranslations ?? [])
-                    || signed.Manifest.InstallDirectory != manifest.InstallDirectory
-                    || signed.Manifest.Scope != manifest.Scope
-                    || signed.Manifest.RegisterInstalledApp != manifest.RegisterInstalledApp
-                    || signed.Manifest.InstalledAppIcon != manifest.InstalledAppIcon
-                    || signed.Manifest.LaunchAfterInstall != manifest.LaunchAfterInstall
-                    || !CatalogsMatch(signed.Manifest.InstallerCatalogs, manifest.InstallerCatalogs)
-                    || !(signed.Manifest.Services ?? []).SequenceEqual(manifest.Services ?? [])
-                    || !(signed.Manifest.Shortcuts ?? []).SequenceEqual(manifest.Shortcuts ?? [])
-                    || !(signed.Manifest.Registry ?? []).SequenceEqual(manifest.Registry ?? [])
-                    || !(signed.Manifest.EnvironmentVariables ?? []).SequenceEqual(manifest.EnvironmentVariables ?? [])
-                    || !ActionsMatch(signed.Manifest.Actions, manifest.Actions)
-                    || signed.Manifest.SelectedComponents is not null)
+                var expectedManifest = JsonSerializer.SerializeToUtf8Bytes(manifest, PackJson.Default.Manifest);
+                var signedManifest = JsonSerializer.SerializeToUtf8Bytes(signed.Manifest, PackJson.Default.Manifest);
+                if (!expectedManifest.AsSpan().SequenceEqual(signedManifest))
                     throw new InvalidDataException("The installer manifest changed during signing.");
                 signedChecksum = signed.Sha256;
             }
@@ -361,16 +345,6 @@ public static class PackageCompiler
                 Directory.Delete(staging, recursive: true);
         }
     }
-
-    private static bool CatalogsMatch(InstallerCatalog[]? left, InstallerCatalog[]? right) =>
-        (left?.Length ?? 0) == (right?.Length ?? 0) && (left ?? []).Zip(right ?? []).All(pair =>
-            pair.First.Language == pair.Second.Language && pair.First.Messages.SequenceEqual(pair.Second.Messages));
-
-    private static bool ActionsMatch(InstallAction[]? left, InstallAction[]? right) =>
-        (left ?? []).Length == (right ?? []).Length
-        && (left ?? []).Zip(right ?? []).All(pair =>
-            (pair.First with { Arguments = null }) == (pair.Second with { Arguments = null })
-            && (pair.First.Arguments ?? []).SequenceEqual(pair.Second.Arguments ?? []));
 
     private static PayloadFile[] WriteFiles(ZipArchive zip, PlannedFile[] plan, string prefix, CompressionLevel compression)
     {

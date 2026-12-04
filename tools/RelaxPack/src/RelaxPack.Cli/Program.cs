@@ -181,21 +181,32 @@ try
             bool explicitEngine = args.Length >= 4 && !args[3].StartsWith("--", StringComparison.Ordinal);
             int optionIndex = explicitEngine ? 4 : 3;
             string[] options = args[optionIndex..];
-            bool driverValidationOnly = options is ["--driver-validation-only"];
-            bool driverStoreDeployment = options is ["--driver-store-deployment"];
-            bool driverDeviceDeployment = options is ["--driver-device-deployment"];
+            static bool IsDriverOption(string option) =>
+                option is "--driver-validation-only" or "--driver-store-deployment" or "--driver-device-deployment";
+            string? driverOption = null;
+            if (options.Length != 0 && IsDriverOption(options[0]))
+            {
+                driverOption = options[0];
+                options = options[1..];
+            }
+            else if (options.Length != 0 && IsDriverOption(options[^1]))
+            {
+                driverOption = options[^1];
+                options = options[..^1];
+            }
             AuthenticodeOptions? signing = null;
             if (options is ["--sign-tool", var tool, "--certificate", var certificate, ..]
                 && (options.Length == 4 || options is [_, _, _, _, "--timestamp", _]))
                 signing = new(tool, certificate, options.Length == 6 ? options[5] : null);
-            else if (options.Length != 0 && !driverValidationOnly && !driverStoreDeployment && !driverDeviceDeployment)
+            else if (options.Length != 0)
                 return Report(new("USAGE", catalog["cliUsage"]), 2);
 
             string? engine = explicitEngine ? args[2] : FindBundledEngine();
             if (engine is null)
                 return Report(new("ENGINE_NOT_FOUND", "Install the complete RelaxPack bundle or supply ENGINE explicitly."), 4);
             var artifacts = PackageCompiler.CompileWithArtifacts(PackageCompiler.Load(args[1]), args[1], engine, args[optionIndex - 1],
-                signing, driverValidationOnly, driverStoreDeployment, driverDeviceDeployment);
+                signing, driverOption == "--driver-validation-only", driverOption == "--driver-store-deployment",
+                driverOption == "--driver-device-deployment");
             return Report(new("OK", catalog["built"], artifacts.Select(artifact => artifact.Path).ToArray(), artifacts));
         }
         default:
@@ -265,9 +276,9 @@ static string[] Usage() =>
         "plan PROJECT",
         "plan --deployment PROJECT [--components ID,ID]",
         "compile PROJECT [ENGINE] OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]]",
-        "compile PROJECT [ENGINE] OUTPUT --driver-validation-only",
-        "compile PROJECT [ENGINE] OUTPUT --driver-store-deployment",
-        "compile PROJECT [ENGINE] OUTPUT --driver-device-deployment",
+        "compile PROJECT [ENGINE] OUTPUT --driver-validation-only [--sign-tool EXE --certificate THUMBPRINT [--timestamp URL]]",
+        "compile PROJECT [ENGINE] OUTPUT --driver-store-deployment [--sign-tool EXE --certificate THUMBPRINT [--timestamp URL]]",
+        "compile PROJECT [ENGINE] OUTPUT --driver-device-deployment [--sign-tool EXE --certificate THUMBPRINT [--timestamp URL]]",
         "capabilities",
         "schema",
         "version"

@@ -197,6 +197,32 @@ Provider="RelaxPack Test"
     if ($inspectExit -ne 4 -or $unexpectedOutput -or $diagnostic.code -cne 'DRIVER_STORE_INSPECTION_FAILED') {
         throw 'Driver Store inspection accepted an unverified package.'
     }
+    if ($Authenticode) {
+        # Compile and inspect only. The fixture files are deliberately untrusted.
+        $signingFixture = Join-Path $output 'driver-signing'
+        $payload = [IO.Directory]::CreateDirectory((Join-Path $signingFixture 'payload')).FullName
+        Copy-Item -LiteralPath $unsignedInf -Destination (Join-Path $payload 'sample.inf')
+        Set-Content -LiteralPath (Join-Path $payload 'sample.cat') -Value 'Untrusted catalog fixture'
+        Set-Content -LiteralPath (Join-Path $payload 'sample.sys') -Value 'Untrusted driver fixture'
+        $driverConfig = @{
+            schemaVersion = 1; scope = 'machine'; sources = @(@{ directory = 'payload' })
+            product = @{ id = 'Example.DriverSigning'; name = 'Driver Signing'; version = '1.0'; publisher = 'Example' }
+            drivers = @(@{ id = 'example'; mode = 'root'; architecture = $architecture; inf = 'sample.inf';
+                catalog = 'sample.cat'; members = @('sample.sys'); hardwareId = 'ROOT\RELAXPACK_SIGNING_FIXTURE' })
+        }
+        $driverProject = Join-Path $signingFixture 'driver.json'
+        $driverConfig | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $driverProject -Encoding utf8
+        $signedDriver = & dotnet $cli compile $driverProject $engine (Join-Path $signingFixture 'setup') --sign-tool $signTool --certificate $certificate.Thumbprint --driver-device-deployment | ConvertFrom-Json
+        if ($LASTEXITCODE) { throw 'Signing the outer driver Setup failed.' }
+        $signedSetup = $signedDriver.artifactDetails[0]
+        $signedInspection = & dotnet $cli inspect --package $signedSetup.path --sha256 $signedSetup.sha256 | ConvertFrom-Json
+        if ($LASTEXITCODE -or !$signedInspection.hasCertificateTable -or !$signedInspection.manifest.driverDeviceDeployment -or
+            !$signedInspection.manifest.driverUpgradeRecovery -or $signedInspection.manifest.drivers[0].hardwareId -cne $driverConfig.drivers[0].hardwareId) {
+            throw 'The signed driver artifact lost its signature, recovery mode or declaration.'
+        }
+        $signer = (Get-AuthenticodeSignature -LiteralPath $signedSetup.path).SignerCertificate
+        if ($signer.Thumbprint -ne $certificate.Thumbprint) { throw 'The signed driver Setup has the wrong signer.' }
+    }
     $absentHardware = 'ROOT\RELAXPACK_VERIFY_' + [Guid]::NewGuid().ToString('N')
     $device = & dotnet $cli inspect --driver-device ($absentHardware + '\0000')
     if ($LASTEXITCODE -or $device -cne 'null') { throw 'Absent device instance did not return JSON null.' }

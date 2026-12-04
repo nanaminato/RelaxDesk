@@ -157,8 +157,8 @@ $verified = foreach ($role in 'Host', 'Viewer') {
     $driverEntries = @($manifest | Where-Object { $_.path -like 'VirtualMicrophoneDriver/*' })
     if ($driverEntries.Count -or $metadata.microphone_driver_version -or $metadata.microphone_driver_catalog_sha256 -or
         $metadata.microphone_driver_member_sha256 -or (Test-Path -LiteralPath (Join-Path $payload 'VirtualMicrophoneDriver'))) {
-        if ($role -ne 'Host' -or !$DriverLifecycleVmCandidate -or $signed) {
-            throw 'Driver-bearing roles require an unsigned Host candidate with -DriverLifecycleVmCandidate. Use the Inno path for release.'
+        if ($role -ne 'Host' -or !$DriverLifecycleVmCandidate) {
+            throw 'Driver-bearing roles require a Host candidate with -DriverLifecycleVmCandidate. Use the Inno path for release.'
         }
         $stem = 'VirtualMicrophoneDriver/RelaxDeskVirtualMicrophone'
         $hashes = @{ cat = $metadata.microphone_driver_catalog_sha256; inf = $metadata.microphone_driver_member_sha256.inf;
