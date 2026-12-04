@@ -64,7 +64,7 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 | 阶段 | 已运行的证据 | 仍需验证 |
 | --- | --- | --- |
 | P0-A 双栈与候选 | `build/adaptive-acceptance-audit/host-listen.txt` 与 Windows ZIP 的 IPv6 文件、控制回退检查 | 双机 IPv4-only、IPv6-only、双栈和实际网卡变化 |
-| P0-B 设备记录与受控发现 | `device-profile-migration.txt`、合成 Host 的目录候选查询和离线指定直连、Android 迁移与固定证书回环、平板目录停机后的备用地址直连 | 地址变更后的离线直连 |
+| P0-B 设备记录与受控发现 | `device-profile-migration.txt`、合成 Host 的目录候选查询和离线指定直连、Android 迁移与固定证书回环、平板目录停机后的备用地址直连及手工更换端口 | 主机 IP 变更后的离线直连 |
 | P0-C 自动选路与 ICE | `loopback-relay.txt`、`quic-streams.txt`、原生 ICE 回归和 30 轮测量 | 普通 NAT、双 NAT、CGNAT、严格 NAT、禁 UDP、Tailscale 直连及 DERP |
 | P1-D 活跃路径升级与回退 | ZIP 校验的控制迁移与回滚、WPF 路由恢复、文件续传 SHA-256 和 30 组 WPF 首帧对照 | Windows Home 和 Server 双机、跨国高延迟和丢包、Android Wi-Fi 与移动网络切换；路由器自动映射属可选项，目前为只读发现 |
 | P2 额外穿透评估 | 已记录本机失败分类和回退原因 | 先按真实网络矩阵采集失败数据，再评估附加穿透技术 |
@@ -104,6 +104,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 在同一平板的 `2ed9929` 发布构建中添加手工 LAN 地址，连接仅允许该平板来源的临时合成 Host。首次校验并保存 Host 指纹后，停止并重启 Viewer，从保存的设备卡片重新连接。两次均无目录或 Relay 参与，Host 验证了同一平板设备密钥，第二次连接沿用已保存的 Host 指纹。两次的视频与控制均为 `DirectQuic`，协商完成至首帧分别为 207 ms 和 170 ms。见 `build/adaptive-tablet-quic/tablet-saved-direct.log`。
 
 同一平板通过设备 ID 保存测试目录及手工 LAN 备用地址。首次经 Relay 校验并保存 Host 指纹，协商完成至首帧为 176 ms。随后关闭 Viewer 和临时目录，确认目录监听端口不可达，启用仅允许该平板来源的 TCP 转发连接回环合成 Host。重启 Viewer 并打开原设备卡片，沿用已保存的 Host 指纹，Host 验证同一平板设备密钥。视频与控制均为 `DirectTcp`，协商完成至首帧为 151 ms，尝试开始至首帧为 1,097 ms。夹具在关闭会话时记录了转发连接重置。见 `build/adaptive-tablet-ice/tablet-directory-offline-after-trust.log`。
+
+另一次平板测试先经可用目录和 Relay 信任同一合成 Host。关闭目录后，在原设备卡片中把手工备用端点改为同一 LAN IP 的新端口。新端口上的转发器仅接受平板来源，原端口未对平板开放。保存后打开原卡片，转发器接收到平板连接，Host 验证同一平板设备密钥，Viewer 沿用已有 Host 指纹。视频和控制均为 `DirectTcp`，协商完成至首帧为 173 ms，尝试开始至首帧为 1,146 ms。见 `build/adaptive-tablet-ice/tablet-directory-address-move.log`。此项覆盖离线手工更换备用端口。
 
 ## 本地控制台诊断记录
 
