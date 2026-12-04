@@ -116,8 +116,7 @@ public static class Installer
         Directory.CreateDirectory(parent);
         string lockPath = root + ".relaxpack-lock";
         Paths.NoLinks(lockPath);
-        using var transaction = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
-            bufferSize: 1, FileOptions.DeleteOnClose);
+        using var transaction = AcquireTransactionLock(root, lockPath);
         Paths.NoLinks(root);
         string backup = root + ".relaxpack-backup";
         Paths.NoLinks(backup);
@@ -349,6 +348,19 @@ public static class Installer
         {
             if (discardStaging && Directory.Exists(staging))
                 Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    private static FileStream AcquireTransactionLock(string root, string lockPath)
+    {
+        try
+        {
+            return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+                bufferSize: 1, FileOptions.DeleteOnClose);
+        }
+        catch (IOException error) when ((error.HResult & 0xFFFF) is 32 or 33)
+        {
+            throw new InstallTransactionBusyException(root, error);
         }
     }
 

@@ -52,6 +52,17 @@ File.WriteAllText(projectPath, "{\"schemaVersion\":1,\"unexpected\":true}");
 Expect<JsonException>(() => PackageCompiler.Load(projectPath));
 
 var first = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "v1"));
+string busyRoot = Path.Combine(work, "busy-install");
+using (var heldLock = new FileStream(busyRoot + ".relaxpack-lock", FileMode.CreateNew, FileAccess.ReadWrite,
+    FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose))
+{
+    string output = RunProcess(first[0], 4, ["--silent", "--directory", busyRoot, "--language", "en-US"]);
+    Require(output.Contains("Another setup operation is using this installation directory.", StringComparison.Ordinal)
+        && output.Contains(busyRoot, StringComparison.Ordinal) && !Directory.Exists(busyRoot),
+        "A competing installer did not report the busy directory or changed the installation");
+}
+RunProcess(first[0], 0, ["--silent", "--directory", busyRoot]);
+RunProcess(first[0], 0, ["--silent", "--directory", busyRoot, "--uninstall"]);
 string receiptRoot = Path.Combine(work, "receipt-install");
 string receiptSetup = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "receipt-package"))[0];
 string extractedEngine = Path.Combine(work, "ExtractedEngine.exe");
