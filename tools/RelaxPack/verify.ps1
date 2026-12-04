@@ -193,6 +193,11 @@ Provider="RelaxPack Test"
     if ($inspectExit -ne 4 -or $unexpectedOutput -or $diagnostic.code -cne 'DRIVER_STORE_INSPECTION_FAILED') {
         throw 'Driver Store inspection accepted an unverified package.'
     }
+    $absentHardware = 'ROOT\RELAXPACK_VERIFY_' + [Guid]::NewGuid().ToString('N')
+    $device = & dotnet $cli inspect --driver-device ($absentHardware + '\0000')
+    if ($LASTEXITCODE -or $device -cne 'null') { throw 'Absent device instance did not return JSON null.' }
+    $matches = & dotnet $cli inspect --driver-hardware $absentHardware
+    if ($LASTEXITCODE -or $matches -cne '[]') { throw 'Absent hardware ID did not return an empty JSON array.' }
 
     $generatedProject = Join-Path $output 'generated-project.json'
     $missingSource = Join-Path $output 'missing-source'

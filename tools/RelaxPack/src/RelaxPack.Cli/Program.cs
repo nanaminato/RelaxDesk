@@ -86,6 +86,19 @@ try
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
             return 0;
         }
+        case "inspect" when args is [_, "--driver-device" or "--driver-hardware", _]:
+            try
+            {
+                object? observation = args[1] == "--driver-device"
+                    ? WindowsDriverDeviceQuery.Inspect(args[2]) : WindowsDriverDeviceQuery.Find(args[2]);
+                Console.WriteLine(JsonSerializer.Serialize(observation,
+                    new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
+                return 0;
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or NotSupportedException)
+            {
+                return Report(new("DRIVER_DEVICE_INSPECTION_FAILED", catalog["cliDriverDeviceFailed"]), 4);
+            }
         case "inspect" when args is [_, "--driver-inf", _]:
         case "inspect" when args is [_, "--driver-package" or "--driver-store", _, "x64" or "arm64", _, ..]:
             try
@@ -233,6 +246,8 @@ static string[] Usage() =>
         "inspect --package SETUP [--sha256 HEX]",
         "inspect --runtime-requirements EXE",
         "inspect --driver-inf INF",
+        "inspect --driver-device INSTANCE_ID",
+        "inspect --driver-hardware HARDWARE_ID",
         "inspect --driver-package INF x64|arm64 MEMBER [MEMBER ...]",
         "inspect --driver-store INF x64|arm64 MEMBER [MEMBER ...]",
         "validate PROJECT",

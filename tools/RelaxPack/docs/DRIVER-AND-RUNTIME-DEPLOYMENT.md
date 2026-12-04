@@ -41,6 +41,8 @@ During uninstall, reconcile driver operations before removing maintenance files 
 
 The device transaction model journals a specific device instance, its hardware ID, the desired INF/version, the prior binding, the boot session, and a ROOT ownership token where applicable. PnP removal restores the exact prior binding and preserves the device. ROOT removal requires the recorded token. An interrupted physical binding is ambiguous even when the current INF matches the desired one. Interrupted ROOT creation can be confirmed after boot changes if the instance, hardware ID, binding and ownership token match. The separate fake-device tests run with `--driver-store-tests`. Connecting these rules to native device operations requires an adapter that can enforce the exact instance, recover the ownership marker, and verify the boot session.
 
+The native read path uses Configuration Manager to observe the exact instance, hardware identifiers, published INF, version, optional ownership property, and current device status. Hardware discovery retains all exact matches, including phantom instances, so a caller can distinguish an absent device from an ambiguous target. Missing one half of a reported binding fails inspection instead of reporting an unbound device. No device mutation is exposed through the inspection commands.
+
 ## Release evidence
 
 Validate standard Viewer and Host framework-dependent and self-contained packages, plus both driver-bearing Host variants. Host service and elevated input retain self-contained deployment. Record file count, compressed size, runtime and native dependency footprint, installed bytes, and engine size and startup timing. Compare engine measurements using the same architecture, build flags and test machine.
