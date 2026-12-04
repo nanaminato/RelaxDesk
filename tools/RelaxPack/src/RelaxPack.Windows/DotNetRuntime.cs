@@ -60,17 +60,19 @@ public static class DotNetRuntime
 
     private static bool HasMatchingHost(string root, string architecture)
     {
-        var machine = architecture switch
-        {
-            "x86" => Machine.I386,
-            "x64" => Machine.Amd64,
-            "arm64" => Machine.Arm64,
-            _ => Machine.Unknown
-        };
         string fxr = Path.Combine(root, "host", "fxr");
         return Directory.Exists(fxr)
-            && Directory.EnumerateDirectories(fxr).Any(directory => HasMachine(Path.Combine(directory, "hostfxr.dll"), machine));
+            && Directory.EnumerateDirectories(fxr).Any(directory =>
+                HasMachine(Path.Combine(directory, "hostfxr.dll"), RuntimeMachine(architecture)));
     }
+
+    private static Machine RuntimeMachine(string architecture) => architecture switch
+    {
+        "x86" => Machine.I386,
+        "x64" => Machine.Amd64,
+        "arm64" => Machine.Arm64,
+        _ => Machine.Unknown
+    };
 
     private static bool HasMachine(string path, Machine machine)
     {
@@ -108,16 +110,57 @@ public static class DotNetRuntime
             string shared = Path.Combine(root, "shared", requirement.Framework);
             if (!Directory.Exists(shared) || !HasMatchingHost(root, requirement.Architecture))
                 return false;
+            Version? preferred = null;
+            string? selected = null;
+            bool latest = requirement.RollForward is "LatestMinor" or "LatestMajor";
             foreach (string directory in Directory.EnumerateDirectories(shared))
+            {
                 if (Version.TryParse(Path.GetFileName(directory), out var version)
                     && requirement.Accepts(version)
-                    && File.Exists(Path.Combine(directory, requirement.Framework + ".deps.json")))
-                    return true;
+                    && File.Exists(Path.Combine(directory, requirement.Framework + ".deps.json"))
+                    && (preferred is null || IsPreferred(version, preferred, latest)))
+                {
+                    preferred = version;
+                    selected = directory;
+                }
+            }
+            return selected is not null && HasFrameworkFiles(selected, requirement);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             // The selected runtime root may disappear or become inaccessible during detection.
         }
         return false;
+    }
+
+    private static bool IsPreferred(Version candidate, Version current, bool latest)
+    {
+        if (latest || (candidate.Major == current.Major && candidate.Minor == current.Minor))
+            return candidate > current;
+        return candidate < current;
+    }
+
+    private static bool HasFrameworkFiles(string directory, RuntimeRequirement requirement)
+    {
+        string sentinel = requirement.Framework switch
+        {
+            "Microsoft.NETCore.App" => "System.Private.CoreLib.dll",
+            "Microsoft.WindowsDesktop.App" => "WindowsBase.dll",
+            "Microsoft.AspNetCore.App" => "Microsoft.AspNetCore.dll",
+            _ => throw new InvalidDataException("Unknown .NET shared framework.")
+        };
+        using var library = File.OpenRead(Path.Combine(directory, sentinel));
+        using var image = new PEReader(library);
+        try
+        {
+            if (image.PEHeaders.CorHeader is null)
+                return false;
+        }
+        catch (BadImageFormatException) { return false; }
+        if (requirement.Framework != "Microsoft.NETCore.App")
+            return true;
+        var machine = RuntimeMachine(requirement.Architecture);
+        return HasMachine(Path.Combine(directory, "coreclr.dll"), machine)
+            && HasMachine(Path.Combine(directory, "hostpolicy.dll"), machine);
     }
 }

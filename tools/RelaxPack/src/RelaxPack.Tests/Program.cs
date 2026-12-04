@@ -1219,6 +1219,28 @@ static void TestRuntimeRoots(string work, string nativeArchitecture)
             "The environment override must take precedence over the registered runtime");
         Require(!DotNetRuntime.FindMissing([installedRuntime], false, _ => null, _ => dotnetRoot).Any(),
             "The standard directory must be used when registration is absent");
+
+        string probeRoot = Path.Combine(work, "framework-file-probe");
+        string host = Directory.EnumerateFiles(Path.Combine(dotnetRoot, "host", "fxr"), "hostfxr.dll", SearchOption.AllDirectories).First();
+        string fxr = Directory.CreateDirectory(Path.Combine(probeRoot, "host", "fxr", liveRuntime.Name)).FullName;
+        File.Copy(host, Path.Combine(fxr, "hostfxr.dll"));
+        string framework = Path.Combine(probeRoot, "shared", installedRuntime.Framework);
+        string current = Directory.CreateDirectory(Path.Combine(framework, liveRuntime.Name)).FullName;
+        string depsName = installedRuntime.Framework + ".deps.json";
+        File.Copy(Path.Combine(liveRuntime.FullName, depsName), Path.Combine(current, depsName));
+        RuntimeRequirement[] Missing(RuntimeRequirement requirement) =>
+            DotNetRuntime.FindMissing([requirement], false, _ => probeRoot, _ => dotnetRoot).ToArray();
+        Require(Missing(installedRuntime).Length == 1, "A deps file alone was accepted as a runtime.");
+        foreach (string file in new[] { "System.Private.CoreLib.dll", "coreclr.dll", "hostpolicy.dll" })
+            File.Copy(Path.Combine(liveRuntime.FullName, file), Path.Combine(current, file));
+        Require(Missing(installedRuntime).Length == 0, "The complete selected framework files were not recognized.");
+        var actualVersion = Version.Parse(liveRuntime.Name);
+        string later = Directory.CreateDirectory(Path.Combine(framework, $"{actualVersion.Major}.{actualVersion.Minor + 1}.0")).FullName;
+        File.Copy(Path.Combine(current, depsName), Path.Combine(later, depsName));
+        Require(Missing(installedRuntime with { ExactVersion = false, RollForward = "Minor" }).Length == 0,
+            "Minor roll-forward selected a farther compatible minor despite a complete nearer match.");
+        Require(Missing(installedRuntime with { ExactVersion = false, RollForward = "LatestMinor" }).Length == 1,
+            "LatestMinor passed using a lower version than the incomplete selected runtime.");
     }
     finally
     {
