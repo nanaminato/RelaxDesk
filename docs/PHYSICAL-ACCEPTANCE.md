@@ -97,6 +97,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 同一平板在 Relay 空闲限时设为 30 秒的夹具中，ICE 升级后保持 `PeerQuic` 路径 35 秒。随后合成 Host 停止发送 UDP 视频和媒体心跳。平板在原连接关联 ID 上观察到视频回到 Relay，控制路径仍为 Relay。发出中断信号至测试端观察到回退为 5,980 ms，含日志轮询。见 `build/adaptive-tablet-ice-fallback/tablet-retry.log`。这次注入只作用于合成视频通道，未改变实体网络。
 
+再次运行该夹具，并在确认 Relay 恢复后解除 UDP 视频中断。平板记录第二次 ICE 提名成功，原连接关联 ID 再次显示 `PeerQuic` 视频和 `Relay` 控制。从停止 UDP 到观察到 Relay 回退为 7,139 ms，从解除中断到观察到再次升级为 14,685 ms，均包含测试端日志轮询，后者也包含重试等待。见 `build/adaptive-tablet-ice-reupgrade/tablet-retry.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
