@@ -405,6 +405,42 @@ try {
     if ($LASTEXITCODE) { throw 'Setup rejected the later major runtime allowed by LatestMajor.' }
     $greeting = & (Join-Path $target 'Example.Console.exe')
     if ($LASTEXITCODE -or $greeting -cne 'Hello from a .NET console app.') { throw 'The .NET host did not run the roll-forward fixture.' }
+
+    $installedRuntime = (& dotnet --list-runtimes) | ForEach-Object {
+        if ($_ -match '^Microsoft\.NETCore\.App (?<version>11\.\d+\.\d+) \[(?<shared>.+)\]$') {
+            [pscustomobject]@{ Version = [version]$Matches.version; Shared = $Matches.shared }
+        }
+    } | Sort-Object Version -Descending | Select-Object -First 1
+    if ($LASTEXITCODE -or !$installedRuntime) { throw 'A native .NET 11 runtime is required for the private runtime fixture.' }
+    $dotnetRoot = Split-Path -Parent (Split-Path -Parent $installedRuntime.Shared)
+    $privateRuntime = Join-Path $rollForwardCase 'private-dotnet'
+    $version = $installedRuntime.Version.ToString()
+    foreach ($component in 'host/fxr', 'shared/Microsoft.NETCore.App') {
+        $destination = [IO.Directory]::CreateDirectory((Join-Path $privateRuntime $component)).FullName
+        Copy-Item -LiteralPath (Join-Path $dotnetRoot "$component/$version") -Destination $destination -Recurse
+    }
+    Copy-Item -LiteralPath (Join-Path $dotnetRoot 'dotnet.exe') -Destination $privateRuntime
+    $runtimeTrace = Join-Path $rollForwardCase 'private-apphost.trace'
+    $variable = "DOTNET_ROOT_$($architecture.ToUpperInvariant())"
+    $probe = [Diagnostics.ProcessStartInfo]::new((Join-Path $target 'Example.Console.exe'))
+    $probe.UseShellExecute = $false
+    $probe.RedirectStandardOutput = $true
+    $probe.Environment[$variable] = $privateRuntime
+    $probe.Environment['DOTNET_HOST_TRACE'] = '1'
+    $probe.Environment['DOTNET_HOST_TRACEFILE'] = $runtimeTrace
+    $process = [Diagnostics.Process]::Start($probe)
+    try {
+        if (!$process.WaitForExit(15000)) {
+            $process.Kill()
+            throw 'Application launch with the private runtime timed out.'
+        }
+        if ($process.ExitCode -or $process.StandardOutput.ReadLine() -cne 'Hello from a .NET console app.' -or
+            !(Select-String -LiteralPath $runtimeTrace -SimpleMatch "Using environment variable $variable=[$privateRuntime]" -Quiet)) {
+            throw "The installed application did not launch using its private $architecture runtime."
+        }
+    } finally { $process.Dispose() }
+    Write-Output "PASS: the installed $architecture apphost launched with its private .NET runtime."
+
     & $result.artifacts[0] --silent --directory $target --uninstall
     if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Could not uninstall the roll-forward fixture.' }
     Write-Output 'PASS: LatestMajor import, installation and application launch with the later runtime.'
