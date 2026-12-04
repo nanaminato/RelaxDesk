@@ -113,6 +113,44 @@ function Measure-RolePayload($payload, $files) {
     @{ RuntimeBytes = $runtimeBytes; NativeBytes = $nativeBytes }
 }
 
+function Get-RoleApplications($inputRole) {
+    $role = $inputRole.Role
+    $expected = if ($inputRole.Metadata.self_contained) { 'self-contained' } else { 'framework-dependent' }
+    $applications = if ($role -eq 'Host') {
+        [ordered]@{
+            'HostUi/RelaxDesk.HostShell.exe' = $expected
+            'Host/RelaxDesk.Host.exe' = $expected
+            'Service/RelaxDesk.Service.exe' = 'self-contained'
+            'ElevatedInput/RelaxDesk.ElevatedInput.exe' = 'self-contained'
+        }
+    } else {
+        [ordered]@{ 'Viewer/RelaxDesk.Viewer.exe' = $expected }
+    }
+    $payload = Join-Path $output $inputRole.Name
+    foreach ($entry in $applications.Keys) {
+        $executable = Join-Path $payload $entry
+        $report = Invoke-RelaxPack inspect --deployment $executable | ConvertFrom-Json
+        if ($LASTEXITCODE) { throw "Could not inspect $role/$entry." }
+        $expectedMode = $applications[$entry]
+        if ($report.deploymentType -cne $expectedMode -or $report.architecture -cne 'x64' -or $report.diagnostic -or
+            ($expectedMode -eq 'framework-dependent' -and !$report.runtimeRequirements) -or
+            ($expectedMode -eq 'self-contained' -and $report.runtimeRequirements)) {
+            $diagnostic = if ($report.diagnostic) { " ($($report.diagnostic))" } else { '' }
+            throw "$role/$entry must be $expectedMode x64. Detected $($report.deploymentType) $($report.architecture)$diagnostic."
+        }
+        if ($expectedMode -eq 'self-contained' -and !$report.singleFile) {
+            $directory = Split-Path -Parent $executable
+            foreach ($file in 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'System.Private.CoreLib.dll') {
+                if (!(Test-Path -LiteralPath (Join-Path $directory $file) -PathType Leaf)) {
+                    throw "Self-contained $role/$entry is missing $file."
+                }
+            }
+        }
+        [pscustomobject]@{ entry = $entry; deploymentType = $report.deploymentType; architecture = $report.architecture;
+            singleFile = $report.singleFile; runtimeRequirements = @($report.runtimeRequirements) }
+    }
+}
+
 $verified = foreach ($role in 'Host', 'Viewer') {
     $name = "RelaxDesk-$role-win-x64"
     $archive = Join-Path $RoleDirectory "$name.zip"
@@ -179,6 +217,8 @@ if ($verified[0].Metadata.version -cne $verified[1].Metadata.version -or
     $verified[0].Metadata.self_contained -ne $verified[1].Metadata.self_contained) {
     throw 'Host and Viewer must have matching package versions and runtime deployment modes.'
 }
+$applicationsByRole = @{}
+foreach ($inputRole in $verified) { $applicationsByRole[$inputRole.Role] = @(Get-RoleApplications $inputRole) }
 
 if ($StandardLayout) {
     $brandPaths = [ordered]@{
@@ -253,16 +293,9 @@ $results = foreach ($inputRole in $verified) {
             value = '{installDir}\Viewer\rdesk.exe'
         })
     }
-    if (!$metadata.self_contained) {
-        $runtimeEntries = @($entry)
-        if ($role -eq 'Host') { $runtimeEntries += 'Host/RelaxDesk.Host.exe' }
-        $requirements = foreach ($runtimeEntry in $runtimeEntries) {
-            $report = Invoke-RelaxPack inspect --runtime-requirements (Join-Path $output "$($inputRole.Name)/$runtimeEntry")
-            if ($LASTEXITCODE) { throw "Could not inspect .NET prerequisites for $role/$runtimeEntry." }
-            $items = $report | ConvertFrom-Json
-            if (!$items) { throw "No supported .NET prerequisites found for framework-dependent $role/$runtimeEntry." }
-            $items
-        }
+    $applications = $applicationsByRole[$role]
+    $requirements = @($applications | ForEach-Object { $_.runtimeRequirements })
+    if ($requirements.Count) {
         $project.runtimeRequirements = @($requirements | Sort-Object framework, minimumVersion, architecture, exactVersion, rollForward -Unique)
     }
     $projectPath = Join-Path $output "$role.json"
@@ -310,6 +343,7 @@ $results = foreach ($inputRole in $verified) {
         optionalDesktopShortcut = $OptionalDesktopShortcut.IsPresent
         sourceVersion = $metadata.version
         deploymentMode = if ($metadata.self_contained) { 'self-contained' } elseif ($role -eq 'Host') { 'mixed' } else { 'framework-dependent' }
+        applications = $applications
         payloadFileCount = $manifest.files.Count
         installedPayloadBytes = ($manifest.files | Measure-Object -Property bytes -Sum).Sum
         dotNetRuntimePackBytes = $footprint.RuntimeBytes
@@ -321,5 +355,5 @@ $results = foreach ($inputRole in $verified) {
         signature = if ($signed) { 'AUTHENTICODE_SIGNED' } else { 'UNSIGNED_EXPERIMENTAL' }
     }
 }
-$results | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'candidates.json') -Encoding utf8
+$results | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'candidates.json') -Encoding utf8
 $results
