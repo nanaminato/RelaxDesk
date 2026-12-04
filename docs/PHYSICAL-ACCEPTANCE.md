@@ -121,6 +121,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 可用 `dotnet <RelaxDesk.Smoke.dll> <Host.exe> --audio-recovery-smoke` 复测合成 Host 的实际音频中断处理。用例在回环 TCP 上完成证书固定、密码和设备证明及一次审批，确认新音频第一个样本标记为不连续，旧提议不可重复使用，原控制流仍能返回心跳且原视频序号继续增长。
 
+校验角色 ZIP 时，传入当前版本的 `-SmokeApplication` 及 `-VerifyAudioRecovery`，可对从 ZIP 解压的 Host 执行同一检查。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。

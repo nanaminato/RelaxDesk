@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery)
 $ErrorActionPreference='Stop'
 if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
 if ($VerifyFirstFrameDiagnostics -and !$TestsApplication) { throw 'First-frame verification requires -TestsApplication.' }
@@ -285,6 +285,10 @@ try {
     Confirm ($inputLifecycle.Contains('PASS one full-control approval enables clipboard, scoped files, audio and display selection over TLS')) 'Packaged whole-connection feature negotiation evidence missing'
     Confirm ($inputLifecycle.Contains('PASS full-control disconnect releases input and requires fresh consent') -and
         $inputLifecycle.Contains('PASS full-control worker loss releases input and requires fresh consent')) 'Packaged full-control input cleanup or fresh consent evidence missing'
+    if ($VerifyAudioRecovery) {
+        $audioRecovery = Invoke-App 'packaged-audio-recovery' $SmokeApplication @($hostExe, '--audio-recovery-smoke')
+        Confirm ($audioRecovery.Contains('PASS Host audio transport reattached after an isolated fault with original video and control intact')) 'Packaged Host audio recovery evidence missing'
+    }
     $lockedTransport = Invoke-App 'packaged-host-locked-console' $hostExe @('--locked-console-transport-contract')
     Confirm ($lockedTransport.Contains('PASS production Host TLS media and real worker pipes: same-account recovery')) 'Packaged locked-console transport evidence missing'
     $deviceTrust = Invoke-App 'packaged-first-approval' $shellExe @('--password-login-contracts',$hostExe,(Join-Path $output 'device-trust-fixtures'))
