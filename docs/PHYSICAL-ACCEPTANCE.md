@@ -64,7 +64,7 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 | 阶段 | 已运行的证据 | 仍需验证 |
 | --- | --- | --- |
 | P0-A 双栈与候选 | `build/adaptive-acceptance-audit/host-listen.txt` 与 Windows ZIP 的 IPv6 文件、控制回退检查 | 双机 IPv4-only、IPv6-only、双栈和实际网卡变化 |
-| P0-B 设备记录与受控发现 | `device-profile-migration.txt`、合成 Host 的目录候选查询和离线指定直连、Android 迁移与固定证书回环 | 真机目录停用、地址变更后的离线直连 |
+| P0-B 设备记录与受控发现 | `device-profile-migration.txt`、合成 Host 的目录候选查询和离线指定直连、Android 迁移与固定证书回环、平板目录停机后的备用地址直连 | 地址变更后的离线直连 |
 | P0-C 自动选路与 ICE | `loopback-relay.txt`、`quic-streams.txt`、原生 ICE 回归和 30 轮测量 | 普通 NAT、双 NAT、CGNAT、严格 NAT、禁 UDP、Tailscale 直连及 DERP |
 | P1-D 活跃路径升级与回退 | ZIP 校验的控制迁移与回滚、WPF 路由恢复、文件续传 SHA-256 和 30 组 WPF 首帧对照 | Windows Home 和 Server 双机、跨国高延迟和丢包、Android Wi-Fi 与移动网络切换；路由器自动映射属可选项，目前为只读发现 |
 | P2 额外穿透评估 | 已记录本机失败分类和回退原因 | 先按真实网络矩阵采集失败数据，再评估附加穿透技术 |
@@ -101,7 +101,9 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 同一台 Samsung SM-X510（ARM64，API 36）安装 `2ed9929` 发布构建，通过 USB ADB 操作平板 Wi-Fi，与同一 LAN 的 Windows 合成 Host 经临时目录及 Relay 建立会话。确认视频为 `PeerQuic`、控制为 `Relay` 后关闭 Wi-Fi。测试端在 3,753 ms 后观察到 Wi-Fi 关闭及 Viewer 进入重连。重新启用 Wi-Fi 后，合成 Host 核对了原设备密钥并批准仅重连请求，Viewer 在 9,345 ms 后恢复 Relay 画面，协商完成至重连首帧为 89 ms。首帧后 913 ms，Viewer 再次观察到 `PeerQuic` 视频与 `Relay` 控制。外部时长包含日志轮询。这是同一 Wi-Fi 的单次断开与恢复，使用合成桌面。见 `build/adaptive-tablet-ice/tablet-network-loss.log` 和 `build/adaptive-tablet-ice/tablet-network-loss-reconnect.log`。
 
-在同一平板的 `2ed9929` 发布构建中添加手工 LAN 地址，连接仅允许该平板来源的临时合成 Host。首次校验并保存 Host 指纹后，停止并重启 Viewer，从保存的设备卡片重新连接。两次均无目录或 Relay 参与，Host 验证了同一平板设备密钥，第二次连接沿用已保存的 Host 指纹。两次的视频与控制均为 `DirectQuic`，协商完成至首帧分别为 207 ms 和 170 ms。见 `build/adaptive-tablet-quic/tablet-saved-direct.log`。带目录别名的混合设备记录在目录停机时使用备用地址，仍需真机测试。
+在同一平板的 `2ed9929` 发布构建中添加手工 LAN 地址，连接仅允许该平板来源的临时合成 Host。首次校验并保存 Host 指纹后，停止并重启 Viewer，从保存的设备卡片重新连接。两次均无目录或 Relay 参与，Host 验证了同一平板设备密钥，第二次连接沿用已保存的 Host 指纹。两次的视频与控制均为 `DirectQuic`，协商完成至首帧分别为 207 ms 和 170 ms。见 `build/adaptive-tablet-quic/tablet-saved-direct.log`。
+
+同一平板通过设备 ID 保存测试目录及手工 LAN 备用地址。首次经 Relay 校验并保存 Host 指纹，协商完成至首帧为 176 ms。随后关闭 Viewer 和临时目录，确认目录监听端口不可达，启用仅允许该平板来源的 TCP 转发连接回环合成 Host。重启 Viewer 并打开原设备卡片，沿用已保存的 Host 指纹，Host 验证同一平板设备密钥。视频与控制均为 `DirectTcp`，协商完成至首帧为 151 ms，尝试开始至首帧为 1,097 ms。夹具在关闭会话时记录了转发连接重置。见 `build/adaptive-tablet-ice/tablet-directory-offline-after-trust.log`。
 
 ## 本地控制台诊断记录
 
