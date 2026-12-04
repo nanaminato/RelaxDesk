@@ -750,8 +750,13 @@ public partial class MainWindow : Window
             Text("StudioPlanPayloadBytes", plan.PayloadBytes),
             Text("StudioPlanOperations")
         };
+        var catalog = new Catalog(interfaceLanguage);
         foreach (var operation in plan.Operations)
-            lines.Add($"• {operation.Id} ({string.Join(", ", operation.AppliesTo)})\n  {operation.RequiredAccess} → {operation.FailureBehavior}");
+        {
+            string name = Resources[$"StudioPlan.{operation.Id}"] as string ?? operation.Id;
+            string phases = string.Join(", ", operation.AppliesTo.Select(phase => catalog[phase]));
+            lines.Add($"• {name} ({phases})\n  {operation.RequiredAccess} → {operation.FailureBehavior}");
+        }
         lines.Add("");
         lines.Add(Text("StudioPlanFiles", Math.Min(filePreviewLimit, plan.Files.Length), plan.Files.Length));
         lines.AddRange(plan.Files.Take(filePreviewLimit).Select(file => $"{file.Destination}  ←  {file.Source}"));
