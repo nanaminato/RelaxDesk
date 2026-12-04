@@ -145,6 +145,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心回归和 `--relay-background-ice-delay` 通过。每方向注入 180 ms 延迟，恢复后的 UDP 观测窗口收到 86 帧，夹具队列丢包为零。切断 UDP 后约 747 ms 回到同一会话的 Relay 视频。见 `build/adaptive-relay-publish-verified/quic-rtt-delay-regression.log`。此项使用本机原生 QUIC 与合成视频。
 
+`056d8e4` Windows Host 和 Viewer ZIP 通过 95 项独立解包断言。首次运行把 Relay 文件计数误用于文件走直连的 WPF 用例，修正测试后完整复跑通过。报告为 `build/adaptive-056d8e4-windows-verified-retry/result.json`，机器级服务预览未运行。对应 ARM64 与 x86_64 APK 均通过原生载荷、签名和 ZIP 对齐检查，ARM64 另通过 ELF 16 KiB 对齐检查。同版 Windows Host 与 ARM64 APK 在平板复测通过，合成桌面先经 Relay 出画并升级到 `PeerQuic`，恢复 Wi-Fi 后 13,283 ms 重新出画，含日志轮询。见 `build/adaptive-tablet-ice/tablet-network-loss-056d8e4.log`。
+
 ## Windows 11 Home 真实桌面
 
 2026-12-04 在同一 LAN 用 Samsung SM-X510（ARM64，API 36，`82d126e` APK）连接 Windows 11 Home 的物理桌面。操作者在 Host 本机与平板核对 TLS 指纹并批准共享，确认平板出画。日志显示视频和控制均为 `DirectQuic`，首帧 QUIC RTT 为 4,909 µs，尝试开始至首帧为 21,420 ms（包括用户确认与审批），协商完成至首帧为 6,972 ms。Host 的确切构建与显示配置未采集。见 `build/adaptive-tablet-ice/tablet-real-home-session.log`。

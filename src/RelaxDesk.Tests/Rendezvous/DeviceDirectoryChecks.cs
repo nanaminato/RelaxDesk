@@ -349,7 +349,7 @@ internal static class DeviceDirectoryChecks
         if (bytesByPath.Values.Sum() != forwardedBytes ||
             bytesByPath.GetValueOrDefault(("Control", "viewer_to_host")) <= 0 ||
             bytesByPath.GetValueOrDefault(("Control", "host_to_viewer")) <= 0 ||
-            bytesByPath.GetValueOrDefault(("File", "viewer_to_host")) <= 0)
+            verifyQuota && bytesByPath.GetValueOrDefault(("File", "viewer_to_host")) <= 0)
             throw new IOException("Relay forwarded bytes were not measured by channel and direction");
         if (soakDuration.HasValue)
         {
