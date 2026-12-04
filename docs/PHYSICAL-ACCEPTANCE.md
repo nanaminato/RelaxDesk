@@ -66,7 +66,7 @@ Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination`
 | P0-A 双栈与候选 | `build/adaptive-acceptance-audit/host-listen.txt` 与 Windows ZIP 的 IPv6 文件、控制回退检查 | 双机 IPv4-only、IPv6-only、双栈和实际网卡变化 |
 | P0-B 设备记录与受控发现 | `device-profile-migration.txt`、合成 Host 的目录候选查询和离线指定直连、Android 迁移与固定证书回环、平板目录停机后的备用地址直连及手工换用 IPv6 | Host 网卡重新分配 IP 后的候选自动发现 |
 | P0-C 自动选路与 ICE | `loopback-relay.txt`、`quic-streams.txt`、原生 ICE 回归和 30 轮测量 | 普通 NAT、双 NAT、CGNAT、严格 NAT、禁 UDP、Tailscale 直连及 DERP |
-| P1-D 活跃路径升级与回退 | ZIP 校验的控制迁移与回滚、WPF 路由恢复、文件续传 SHA-256 和 30 组 WPF 首帧对照 | Windows Home 和 Server 双机、跨国高延迟和丢包、Android Wi-Fi 与移动网络切换；路由器自动映射属可选项，目前为只读发现 |
+| P1-D 活跃路径升级与回退 | ZIP 校验的控制迁移与回滚、WPF 路由恢复、文件续传 SHA-256、30 组 WPF 首帧对照、Android 到 Windows 11 Home 的真实桌面和 Wi-Fi 恢复 | Windows Viewer 与 Home/Server 双机、跨国高延迟和丢包、Android Wi-Fi 与移动网络切换；路由器自动映射属可选项，目前为只读发现 |
 | P2 额外穿透评估 | 已记录本机失败分类和回退原因 | 先按真实网络矩阵采集失败数据，再评估附加穿透技术 |
 
 Windows `d0f6787` 包完成 90 项解包断言，Host ZIP 为 126,599,251 字节，Viewer ZIP 为 43,726,284 字节。报告 `build/adaptive-mf-fallback-role-verification/result.json` 将 Home 双机、UAC/SCM 操作和物理捕获输入标记为未测。Android 的 ARM64 发布构建和预签名 APK 检查已在本机执行，带原生 ICE 的安装、自检及切网仍待设备或 Linux runner 验证。模拟器 API 35 尝试受离线及 WHPX 分区错误阻塞，详见 `build/adaptive-api35-emulator/result.json`。
@@ -128,6 +128,12 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 使用 `82d126e` Windows Host 与 ARM64 APK，在 Samsung SM-X510 的同一 LAN 上完成 30 次独立连接。每次重启 Viewer、复用已确认的 Host 指纹、验证同一平板设备密钥并通过测试夹具审批。临时目录每 20 秒续租，上一轮合成 Host 重新监听后才开始下一轮。首次证书确认所在校准轮单独保留。30 次均通过 Relay 出画，随后视频均观察到 `PeerQuic`，控制继续走 Relay。协商完成至首帧 p50/p95 为 159/210 ms，尝试开始至首帧为 2,778/3,102 ms，首帧至首次观察到视频直连为 852/1,859 ms。升级数字包含路径轮询。更早的预跑因夹具未续租而中断。正式运行的原始日志为 `build/adaptive-tablet-ice/tablet-first-frame-renewed.log`，汇总为 `build/adaptive-tablet-ice/tablet-first-frame-renewed-summary.json`。该结果只覆盖同一 LAN 的合成桌面和初次连接。
 
 在同一平板、局域网及 `82d126e` 发布包上，使用 `RELAXDESK_DISABLE_BACKGROUND_ICE=1` 复测启动 ICE。限时夹具在第 29、30 次未出画前结束，前 28 次均成功，首帧时视频和控制均走 `PeerQuic`。成功样本中，从发起连接至首帧 p50/p95 为 3,189/3,833 ms，协商完成至首帧为 159/175 ms。前述后台 ICE 样本的对应结果为 2,778/3,102 ms 和 159/210 ms。该对照按顺序分轮进行，报告保留两个无首帧记录，无法用来比较两种模式的成功率。见 `build/adaptive-tablet-ice/tablet-first-frame-startup-ice.log` 和 `build/adaptive-tablet-ice/tablet-ice-first-frame-comparison.json`。
+
+## Windows 11 Home 真实桌面
+
+2026-12-04 在同一 LAN 用 Samsung SM-X510（ARM64，API 36，`82d126e` APK）连接 Windows 11 Home 的物理桌面。操作者在 Host 本机与平板核对 TLS 指纹并批准共享，确认平板出画。日志显示视频和控制均为 `DirectQuic`，首帧 QUIC RTT 为 4,909 µs，尝试开始至首帧为 21,420 ms（包括用户确认与审批），协商完成至首帧为 6,972 ms。Host 的确切构建与显示配置未采集。见 `build/adaptive-tablet-ice/tablet-real-home-session.log`。
+
+操作者将焦点放到 Host 的空白记事本后，平板通过会话发送约定的键盘事件，操作者确认文字完整显示。随后使用 USB ADB 短暂关闭平板 Wi-Fi，5,822 ms 后观察到重连。打开 Wi-Fi 后 9,817 ms 恢复真实桌面首帧，重连视频和控制均为 `DirectTcp`，协商完成至首帧为 562 ms。外部时长含日志轮询。测试结束后从平板正常返回设备列表，Wi-Fi 已启用。见 `build/adaptive-tablet-ice/tablet-real-home-wifi.log`。该次真实桌面测试仍需补充 Windows Viewer、触控和跨 NAT 数据。
 
 ## 本地控制台诊断记录
 
