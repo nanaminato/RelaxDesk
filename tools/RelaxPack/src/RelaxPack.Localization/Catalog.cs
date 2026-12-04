@@ -13,6 +13,7 @@ public sealed class Catalog
         ["cliHelp"] = ["RelaxPack commands", "RelaxPack 命令", "RelaxPack 命令", "RelaxPack コマンド"],
         ["driverRebootRequired"] = ["Restart Windows and run the same operation again to verify the driver change.", "请重启 Windows 并重新执行相同操作，以验证驱动更改。", "請重新啟動 Windows，然後再次執行相同操作以驗證驅動程式變更。", "Windows を再起動し、同じ操作をもう一度実行してドライバーの変更を確認してください。"],
         ["cliDriverDeviceFailed"] = ["Could not read the Windows device or its current driver binding.", "无法读取 Windows 设备或其当前驱动绑定。", "無法讀取 Windows 裝置或其目前的驅動程式繫結。", "Windows デバイスまたは現在のドライバーバインドを読み取れませんでした。"],
+        ["cliDriverInstallationFailed"] = ["Could not read the machine installation's driver state. Use an elevated terminal and check the product ID.", "无法读取机器级安装的驱动状态。请在提权终端中检查产品 ID。", "無法讀取系統層級安裝的驅動程式狀態。請在提升權限的終端中檢查產品 ID。", "全ユーザー向けインストールのドライバー状態を取得できませんでした。管理者権限の端末で製品 ID を確認してください。"],
         ["driverStoreIncomplete"] = ["Driver maintenance requires recovery. Keep the installation files and recovery records.", "驱动维护需要恢复。请保留安装文件及恢复记录。", "驅動程式維護需要復原。請保留安裝檔案及復原記錄。", "ドライバーの保守には復旧が必要です。インストールファイルと復旧記録を保持してください。"],
         ["driverOperationFailed"] = ["The driver operation failed.", "驱动操作失败。", "驅動程式操作失敗。", "ドライバーの操作に失敗しました。"],
         ["driverValidationUsage"] = ["Run this validation package without preview, repair, uninstall or registration options.", "请运行此验证包，并省略预览、修复、卸载或注册选项。", "請執行此驗證套件，並省略預覽、修復、解除安裝或註冊選項。", "この検証パッケージはプレビュー、修復、アンインストール、登録のオプションなしで実行してください。"],

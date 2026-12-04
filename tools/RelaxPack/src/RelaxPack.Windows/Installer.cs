@@ -5,8 +5,43 @@ using RelaxPack.Core;
 
 namespace RelaxPack.Windows;
 
+public sealed record DriverInstallationObservation(string ProductId, string? Version, string State, bool HasBackup,
+    InstalledDriverObservation[] Drivers);
+
 public static class Installer
 {
+    public static DriverInstallationObservation InspectMachineDrivers(string productId)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Windows is required.");
+        string root = MachineInstall.Destination(productId);
+        string container = Path.GetDirectoryName(root)!;
+        Paths.NoLinks(container);
+        if (!Directory.Exists(container))
+            return new DriverInstallationObservation(productId, null, "not-installed", false, []);
+        MachineInstall.Prepare(root, productId, createIfMissing: false);
+        string backup = root + ".relaxpack-backup";
+        string removal = root + ".relaxpack-removal";
+        bool hasBackup = Directory.Exists(backup);
+        if (Directory.Exists(removal) && (Directory.Exists(root) || hasBackup))
+            throw new IOException("Conflicting installation state. Preserve the directories and inspect them before retrying.");
+        string location = Directory.Exists(root) ? root
+            : Directory.Exists(removal) ? removal
+            : hasBackup ? backup : root;
+        string state = location == backup ? "backup-only" : location == removal ? "uninstall-cleanup" : "installed";
+        var receipt = ReadReceipt(location, productId);
+        if (receipt is null)
+            return new DriverInstallationObservation(productId, null, "not-installed", hasBackup, []);
+        if (receipt.Scope != "machine" || receipt.DriverValidationOnly)
+            throw new InvalidDataException("Invalid machine driver installation receipt.");
+        InstallDriver.ValidateManifestMode(receipt);
+        InstallDriver.Validate(receipt.Drivers, receipt.Scope,
+            (receipt.Components ?? []).Select(component => component.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        DriverStoreProductDeployment.ValidateDeviceInstances(receipt);
+        var drivers = new DriverStoreProductDeployment(container, _ => { }).Inspect(location, receipt);
+        return new DriverInstallationObservation(receipt.Product.Id, receipt.Product.Version, state, hasBackup, drivers);
+    }
+
     public static System.Diagnostics.Process LaunchInstalledApplication(string root, PayloadFile file)
     {
         if (!OperatingSystem.IsWindows())

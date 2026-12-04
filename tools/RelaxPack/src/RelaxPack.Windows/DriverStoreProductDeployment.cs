@@ -4,8 +4,47 @@ using System.Text;
 
 namespace RelaxPack.Windows;
 
+public sealed record InstalledDriverObservation(InstallDriver Package, string? InstanceId, string? DevicePhase,
+    bool? RebootPending, DriverDeviceInspection? Device, string? PublishedInf, string? StoreDiagnostic);
+
 internal sealed class DriverStoreProductDeployment(string container, Action<string> log)
 {
+    internal InstalledDriverObservation[] Inspect(string root, Manifest receipt)
+    {
+        var observations = new List<InstalledDriverObservation>();
+        foreach (var driver in receipt.Drivers ?? [])
+        {
+            var journal = driver.Mode == "store" ? null : DeviceDeployment(driver).Read();
+            if (journal is not null && !MatchesDeclaration(driver, journal.Target))
+                throw new InvalidDataException("The device journal does not match its installed driver declaration.");
+            string? instance = receipt.DriverDeviceInstances?.SingleOrDefault(item =>
+                item.DriverId.Equals(driver.Id, StringComparison.OrdinalIgnoreCase))?.InstanceId;
+            if (journal is not null)
+            {
+                VerifyPinnedTarget(receipt, driver.Id, journal.Target.InstanceId);
+                instance = journal.Target.InstanceId;
+            }
+            var device = instance is null ? null : WindowsDriverDeviceQuery.Inspect(instance);
+            bool? rebootPending = journal?.Phase is DriverDevicePhase.ApplyReboot or DriverDevicePhase.UpgradeReboot or DriverDevicePhase.RemoveReboot
+                ? new NativeDriverDevices(driver.HardwareId!).BootId == journal.Boot : null;
+
+            string? published = null;
+            string? storeDiagnostic = null;
+            try
+            {
+                var package = DriverPackagePreflight.Inspect(root, driver, requireIsolatedDirectory: true);
+                published = new NativeDriverStore().Find(NativeDriverStore.Identify(package))?.PublishedInf;
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                or System.ComponentModel.Win32Exception or NotSupportedException)
+            {
+                storeDiagnostic = "DRIVER_STORE_INSPECTION_FAILED";
+            }
+            observations.Add(new(driver, instance, journal?.Phase.ToString(), rebootPending, device, published, storeDiagnostic));
+        }
+        return observations.ToArray();
+    }
+
     public InstalledDriverDevice[]? VerifyDevices(Manifest desired, Manifest? prior)
     {
         var targets = new List<InstalledDriverDevice>();

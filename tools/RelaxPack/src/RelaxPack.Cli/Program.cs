@@ -91,17 +91,24 @@ try
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
             return 0;
         }
-        case "inspect" when args is [_, "--driver-device" or "--driver-hardware", _]:
+        case "inspect" when args is [_, "--driver-installation" or "--driver-device" or "--driver-hardware", _]:
             try
             {
-                object? observation = args[1] == "--driver-device"
-                    ? WindowsDriverDeviceQuery.Inspect(args[2]) : WindowsDriverDeviceQuery.Find(args[2]);
+                object? observation = args[1] switch
+                {
+                    "--driver-installation" => Installer.InspectMachineDrivers(args[2]),
+                    "--driver-device" => WindowsDriverDeviceQuery.Inspect(args[2]),
+                    _ => WindowsDriverDeviceQuery.Find(args[2])
+                };
                 Console.WriteLine(JsonSerializer.Serialize(observation,
                     new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
                 return 0;
             }
-            catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or NotSupportedException)
+            catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or NotSupportedException
+                or UnauthorizedAccessException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
             {
+                if (args[1] == "--driver-installation")
+                    return Report(new("DRIVER_INSTALLATION_INSPECTION_FAILED", catalog["cliDriverInstallationFailed"]), 4);
                 return Report(new("DRIVER_DEVICE_INSPECTION_FAILED", catalog["cliDriverDeviceFailed"]), 4);
             }
         case "inspect" when args is [_, "--driver-inf", _]:
@@ -272,6 +279,7 @@ static string[] Usage() =>
         "inspect --deployment EXE",
         "inspect --driver-inf INF",
         "inspect --driver-device INSTANCE_ID",
+        "inspect --driver-installation PRODUCT_ID",
         "inspect --driver-hardware HARDWARE_ID",
         "inspect --driver-package INF x64|arm64 MEMBER [MEMBER ...]",
         "inspect --driver-root-package INF x64|arm64 HARDWARE_ID MEMBER [MEMBER ...]",

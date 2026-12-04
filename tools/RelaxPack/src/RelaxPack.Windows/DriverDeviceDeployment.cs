@@ -246,7 +246,7 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
         return boot != Guid.Empty ? boot : throw new IOException("The Windows boot session could not be identified.");
     }
 
-    private DriverDeviceReceipt? Read()
+    internal DriverDeviceReceipt? Read()
     {
         Paths.NoLinks(journal);
         FileStream file;

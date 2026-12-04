@@ -229,6 +229,12 @@ Provider="RelaxPack Test"
     if ($LASTEXITCODE -or $device -cne 'null') { throw 'Absent device instance did not return JSON null.' }
     $matches = & dotnet $cli inspect --driver-hardware $absentHardware
     if ($LASTEXITCODE -or $matches -cne '[]') { throw 'Absent hardware ID did not return an empty JSON array.' }
+    $absentProduct = 'Example.DriverStatus.' + [Guid]::NewGuid().ToString('N')
+    $absentInstallation = & dotnet $cli inspect --driver-installation $absentProduct | ConvertFrom-Json
+    if ($LASTEXITCODE -or $absentInstallation.state -cne 'not-installed' -or $absentInstallation.drivers.Count -ne 0 -or
+        (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "RelaxPack.$absentProduct"))) {
+        throw 'Read-only inspection reported an unexpected installation or created state.'
+    }
 
     $generatedProject = Join-Path $output 'generated-project.json'
     $missingSource = Join-Path $output 'missing-source'

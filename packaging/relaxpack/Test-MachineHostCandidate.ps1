@@ -124,8 +124,10 @@ if ($code -eq 3010) {
 }
 if ($code) { throw "Setup returned $code. See $log." }
 $devices = @(Invoke-Pack inspect --driver-hardware $hardwareId)
+$identity.installation = Invoke-Pack inspect --driver-installation $product
 if ($Phase -eq 'Uninstall') {
-    if ((Test-Path -LiteralPath $app) -or $devices.Count -or (Test-Path -LiteralPath $registration)) {
+    if ((Test-Path -LiteralPath $app) -or $devices.Count -or (Test-Path -LiteralPath $registration) -or
+        $identity.installation.state -cne 'not-installed') {
         throw 'Uninstall left the Host, its ROOT device or Installed Apps registration.'
     }
     $stored = Invoke-Pack inspect --driver-store $active.inf x64 'RelaxDeskVirtualMicrophone.sys'
@@ -156,7 +158,10 @@ if ($Phase -eq 'Uninstall') {
     }
     $identity.inf = Join-Path $proof 'RelaxDeskVirtualMicrophone.inf'
     $stored = Invoke-Pack inspect --driver-store $identity.inf x64 'RelaxDeskVirtualMicrophone.sys'
-    if (!$stored.publishedInf -or $stored.publishedInf -ine $devices[0].binding.publishedInf) {
+    $observed = @($identity.installation.drivers)
+    if (!$stored.publishedInf -or $stored.publishedInf -ine $devices[0].binding.publishedInf -or
+        $identity.installation.state -cne 'installed' -or $identity.installation.hasBackup -or $observed.Count -ne 1 -or
+        $observed[0].devicePhase -cne 'Applied' -or $observed[0].publishedInf -ine $stored.publishedInf) {
         throw 'Driver Store publication does not match the bound driver.'
     }
     if ($active) {

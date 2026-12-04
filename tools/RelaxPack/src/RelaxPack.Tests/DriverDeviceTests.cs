@@ -9,7 +9,10 @@ internal static class DriverDeviceTests
     {
         Directory.CreateDirectory(directory);
         if (OperatingSystem.IsWindows())
+        {
             CheckRootModels(directory);
+            CheckReadOnlyInspection(directory);
+        }
         CheckTargetSelection();
         string journal = Path.Combine(directory, "device.json");
         var oldBinding = new DriverDeviceBinding("oem15.inf", "1.0.0.0");
@@ -82,6 +85,27 @@ internal static class DriverDeviceTests
             "An ambiguous physical bind was adopted or reverted on retry.");
         CheckVersionReplacement(directory, physical, original, root);
         Console.WriteLine("PASS device binding, ownership, interruption and reboot recovery.");
+    }
+
+    private static void CheckReadOnlyInspection(string directory)
+    {
+        string hardware = @"ROOT\RELAXPACK_READONLY_" + Guid.NewGuid().ToString("N");
+        var root = new InstallDriver("probe", "Drivers/sample.inf", "Drivers/sample.cat",
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+            "root", ["sample.sys"], hardware);
+        var instance = DriverStoreProductDeployment.SelectUnrecordedTarget("Example.ReadOnly", root, [], _ => null)!;
+        var receipt = new Manifest(1, new("Example.ReadOnly", "Example", "1.0", "Example"), [],
+            Scope: "machine", Drivers: [root], DriverStoreDeployment: true, DriverDeviceDeployment: true,
+            DriverDeviceInstances: [new(root.Id, instance)]);
+        string journal = Path.Combine(directory, $"device-driver-{root.Id}.json");
+        var fake = new DeviceModel();
+        Check(new DriverDeviceDeployment(fake, journal).Apply(new(instance, hardware, new("oem42.inf", "1.0.0.0"), true))
+            == DriverDeploymentResult.Success, "Could not prepare the read-only observation fixture.");
+        var before = File.ReadAllBytes(journal);
+        var observations = new DriverStoreProductDeployment(directory, _ => { }).Inspect(directory, receipt);
+        Check(observations is [{ DevicePhase: "Applied", Device: null, StoreDiagnostic: "DRIVER_STORE_INSPECTION_FAILED" }]
+            && observations[0].InstanceId == instance && File.ReadAllBytes(journal).SequenceEqual(before),
+            "Read-only inspection lost the recorded state or changed the device journal.");
     }
 
     private static void CheckTargetSelection()

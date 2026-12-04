@@ -121,6 +121,8 @@ Use `inspect --driver-root-package INF x64|arm64 HARDWARE_ID MEMBER [MEMBER ...]
 
 On Windows, `inspect --driver-device INSTANCE_ID` returns the current driver binding and hardware IDs for one device, or JSON null if the instance is absent. Use `inspect --driver-hardware HARDWARE_ID` to list exact hardware ID matches, including retained non-present instances. The command preserves multiple matches. Read failures return `DRIVER_DEVICE_INSPECTION_FAILED` with exit code 4.
 
+`inspect --driver-installation PRODUCT_ID` reports a machine installation's receipt state, backup presence, selected device instances, journal phase, pending restart and current bindings. It also looks up the verified package in Driver Store without creating files or installing drivers. Use an elevated terminal for an existing protected installation. An absent product returns `not-installed`. If the package files cannot be verified for a Store lookup, that driver's `storeDiagnostic` records the failure while the device and journal observations remain available.
+
 Use `compile PROJECT [ENGINE] OUTPUT --driver-validation-only` to prepare a distinct driver validation executable for a dedicated VM. It requires a matching Bootstrapper 0.1.3 or later, machine scope, and an unused product installation path. See the [driver deployment design](docs/DRIVER-AND-RUNTIME-DEPLOYMENT.md) for the validation result and current deployment gate.
 
 For a dedicated VM, `--driver-store-deployment` opts into store-mode publication with Bootstrapper 0.1.7 or later. See the design for the restricted driver directory, retry behavior, and shared ownership rules.
