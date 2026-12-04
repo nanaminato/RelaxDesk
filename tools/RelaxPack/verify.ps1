@@ -175,6 +175,18 @@ Provider="RelaxPack Test"
             throw "SetupAPI did not reject the unsigned INF in $language."
         }
     }
+    foreach ($driverMembers in @(
+        @('unsigned-driver.sys'),
+        @('../unsigned-driver.sys'),
+        @('unsigned-driver.sys', 'UNSIGNED-DRIVER.SYS')
+    )) {
+        $unexpectedOutput = & dotnet $cli inspect --driver-package $unsignedInf x64 @driverMembers 2> $diagnosticFile
+        $inspectExit = $LASTEXITCODE
+        $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+        if ($inspectExit -ne 4 -or $unexpectedOutput -or $diagnostic.code -cne 'DRIVER_PACKAGE_INVALID') {
+            throw 'Driver package inspection accepted an unsigned package or unsafe member declaration.'
+        }
+    }
 
     $generatedProject = Join-Path $output 'generated-project.json'
     $missingSource = Join-Path $output 'missing-source'

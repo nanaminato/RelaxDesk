@@ -87,9 +87,13 @@ try
             return 0;
         }
         case "inspect" when args is [_, "--driver-inf", _]:
+        case "inspect" when args is [_, "--driver-package", _, "x64" or "arm64", _, ..]:
             try
             {
-                Console.WriteLine(JsonSerializer.Serialize(WindowsDriverStore.InspectInf(args[2]),
+                object result = args[1] == "--driver-package"
+                    ? WindowsDriverStore.InspectPackage(args[2], args[3], args[4..])
+                    : WindowsDriverStore.InspectInf(args[2]);
+                Console.WriteLine(JsonSerializer.Serialize(result,
                     new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
                 return 0;
             }
@@ -98,7 +102,9 @@ try
             {
                 string detail = error is System.ComponentModel.Win32Exception windows
                     ? $" (0x{unchecked((uint)windows.NativeErrorCode):X8})" : "";
-                return Report(new("DRIVER_INF_INVALID", catalog["cliDriverInfInvalid"] + detail), 4);
+                return args[1] == "--driver-package"
+                    ? Report(new("DRIVER_PACKAGE_INVALID", catalog["cliDriverPackageInvalid"] + detail), 4)
+                    : Report(new("DRIVER_INF_INVALID", catalog["cliDriverInfInvalid"] + detail), 4);
             }
         case "inspect" when args is [_, "--runtime-requirements", _]:
             if (!File.Exists(args[2]))
@@ -209,6 +215,7 @@ static string[] Usage() =>
         "inspect --package SETUP [--sha256 HEX]",
         "inspect --runtime-requirements EXE",
         "inspect --driver-inf INF",
+        "inspect --driver-package INF x64|arm64 MEMBER [MEMBER ...]",
         "validate PROJECT",
         "plan PROJECT",
         "plan --deployment PROJECT [--components ID,ID]",

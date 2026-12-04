@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Reflection.PortableExecutable;
 using Microsoft.Win32.SafeHandles;
 using RelaxPack.Core;
 
@@ -8,8 +9,59 @@ namespace RelaxPack.Windows;
 public sealed record DriverInfInspection(string Inf, string Catalog, string Version, string Publisher,
     string InspectorArchitecture);
 
+public sealed record DriverPackageInspection(DriverInfInspection Inf, string Architecture, string[] VerifiedMembers);
+
 public static unsafe partial class WindowsDriverStore
 {
+    public static DriverPackageInspection InspectPackage(string infPath, string architecture, string[] members)
+    {
+        Machine expected = architecture switch
+        {
+            "x64" => Machine.Amd64,
+            "arm64" => Machine.Arm64,
+            _ => throw new ArgumentException(nameof(architecture))
+        };
+        string inf = Path.GetFullPath(infPath);
+        string directory = Path.GetDirectoryName(inf)!;
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool hasDriver = false;
+        foreach (string relative in members)
+        {
+            Paths.ValidatePayloadPath(relative);
+            string path = Path.GetFullPath(relative, directory);
+            if (!paths.Add(path) || string.Equals(path, inf, StringComparison.OrdinalIgnoreCase)
+                || Path.GetExtension(path).Equals(".cat", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException();
+            Paths.NoLinks(path);
+            hasDriver |= Path.GetExtension(path).Equals(".sys", StringComparison.OrdinalIgnoreCase);
+        }
+        if (!hasDriver)
+            throw new InvalidDataException();
+
+        using var infFile = File.OpenRead(inf);
+        var inspection = InspectInf(inf);
+        using var catalog = File.OpenRead(inspection.Catalog);
+        // Verify the INF against the same open catalog used for every other member.
+        DriverCatalog.VerifyMember(inspection.Catalog, inf, infFile.SafeFileHandle);
+        foreach (string path in paths)
+        {
+            using var file = File.OpenRead(path);
+            if (Path.GetExtension(path).Equals(".sys", StringComparison.OrdinalIgnoreCase))
+            {
+                using var pe = new PEReader(file, PEStreamOptions.LeaveOpen);
+                try
+                {
+                    if (pe.PEHeaders.PEHeader is null || pe.PEHeaders.CoffHeader.Machine != expected)
+                        throw new InvalidDataException();
+                }
+                catch (BadImageFormatException error) { throw new InvalidDataException(null, error); }
+                file.Position = 0;
+            }
+            DriverCatalog.VerifyMember(inspection.Catalog, path, file.SafeFileHandle);
+        }
+        return new(inspection, architecture, members);
+    }
+
     public static DriverInfInspection InspectInf(string path)
     {
         if (!OperatingSystem.IsWindows())
