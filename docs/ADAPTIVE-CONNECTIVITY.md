@@ -189,6 +189,8 @@ Windows 和 Android Viewer 可协商 `audio-recovery-v1`。Host 检测到系统�
 
 ## 8. UI 与安全
 
+Relay 的 `relaxdesk.relay.forwarded_bytes` 按 `channel` 和 `direction` 累加成功转发的字节。方向为 `viewer_to_host` 或 `host_to_viewer`。标签只采用协议中固定的通道和方向值，用于分别观测视频和控制流量。
+
 设备列表显示在线/离线/未知、当前路径（LAN/VPN/IPv6/P2P/Relay/混合）和已测 RTT；编辑页可添加多个手工地址和目录别名、查看已发现地址、设置自动/仅直连/指定路径。无实际探测不显示虚假在线或 RTT。Windows/Android 国际化沿用现有资源。默认不持续高频扫描，后台探测限流，移动端考虑电量。目录和 Relay 继续执行配额、票据绑定、认证、撤销；候选来源不可信，限制长度、数量、TTL、请求频率和允许范围，防止 SSRF、LAN 扫描及反射放大；不记录密码、票据、完整 IP 或设备 ID 到公共指标。不得降低端到端 TLS 固定、首次本机审批及设备证明。
 
 Windows 连接统计和工具栏提示分别列出视频、控制、文件、剪贴板和音频的实际路径。Android HUD 显示视频、控制和正在播放的音频路径。未启用的附件不显示为直连，音频和剪贴板重接成功后按新路径显示。

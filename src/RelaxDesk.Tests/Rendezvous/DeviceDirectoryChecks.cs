@@ -305,6 +305,7 @@ internal static class DeviceDirectoryChecks
         var outcomes = new ConcurrentDictionary<string, long>();
         long activeTunnels = 0;
         long forwardedBytes = 0;
+        var bytesByPath = new ConcurrentDictionary<(string Channel, string Direction), long>();
         var activeSamples = new ConcurrentQueue<long>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, observer) =>
@@ -316,7 +317,13 @@ internal static class DeviceDirectoryChecks
         {
             if (instrument.Name == "relaxdesk.relay.active_tunnels")
                 activeSamples.Enqueue(Interlocked.Add(ref activeTunnels, count));
-            else if (instrument.Name == "relaxdesk.relay.forwarded_bytes") Interlocked.Add(ref forwardedBytes, count);
+            else if (instrument.Name == "relaxdesk.relay.forwarded_bytes")
+            {
+                Interlocked.Add(ref forwardedBytes, count);
+                if (tags.Length == 2 && tags[0] is { Key: "channel", Value: string channel } &&
+                    tags[1] is { Key: "direction", Value: string direction })
+                    bytesByPath.AddOrUpdate((channel, direction), count, (_, before) => before + count);
+            }
             else if (tags.Length == 1 && tags[0] is { Key: "outcome", Value: string outcome })
                 outcomes.AddOrUpdate(outcome, count, (_, before) => before + count);
         });
@@ -339,6 +346,11 @@ internal static class DeviceDirectoryChecks
             throw new IOException("Relay did not publish expected bounded channel outcomes");
         if (Interlocked.Read(ref activeTunnels) != 0 || !activeSamples.Any(count => count >= (hostPath is null ? 3 : 2)))
             throw new IOException("Relay active tunnel metric missed concurrent tunnels or did not drain after shutdown");
+        if (bytesByPath.Values.Sum() != forwardedBytes ||
+            bytesByPath.GetValueOrDefault(("Control", "viewer_to_host")) <= 0 ||
+            bytesByPath.GetValueOrDefault(("Control", "host_to_viewer")) <= 0 ||
+            bytesByPath.GetValueOrDefault(("File", "viewer_to_host")) <= 0)
+            throw new IOException("Relay forwarded bytes were not measured by channel and direction");
         if (soakDuration.HasValue)
         {
             Console.WriteLine("PASS Relay soak drained active tunnels at shutdown");

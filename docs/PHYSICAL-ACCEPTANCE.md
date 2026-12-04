@@ -135,6 +135,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 用同一 `82d126e` Host 和 ARM64 APK 补采启动 ICE 组缺少的两次连接，两个样本均以 `PeerQuic` 出画。合并前 28 个有效样本后，启动 ICE 与后台 ICE 各有 30 个有效样本。发起连接至首帧的 p50/p95 分别为 3,189/3,833 ms 和 2,778/3,102 ms，协商完成至首帧分别为 159/175 ms 和 159/210 ms。本次补采为独立批次，原夹具超时的两个记录保留在原始日志中。该对照只报告有效样本的时延。补采日志为 `build/adaptive-tablet-ice/tablet-first-frame-startup-ice-supplement.log`，合并汇总为 `build/adaptive-tablet-ice/tablet-ice-first-frame-comparison-30.json`。测试后已恢复平板原先使用的 APK。
 
+使用新版 Relay 转发计数器测量 Samsung SM-X510 的合成桌面会话。平板先通过 Relay 出画，从协商完成至首帧为 180 ms，之后视频升级为 `PeerQuic`，控制保留 `Relay`。升级后的 6 秒观测窗口内，Host 到 Viewer 的 Relay 视频计数保持在 26,635 字节，控制计数从 8,191 增到 8,820 字节。该窗口只衡量下行字节。见 `build/adaptive-tablet-ice/tablet-relay-video-bytes.log`。
+
 ## Windows 11 Home 真实桌面
 
 2026-12-04 在同一 LAN 用 Samsung SM-X510（ARM64，API 36，`82d126e` APK）连接 Windows 11 Home 的物理桌面。操作者在 Host 本机与平板核对 TLS 指纹并批准共享，确认平板出画。日志显示视频和控制均为 `DirectQuic`，首帧 QUIC RTT 为 4,909 µs，尝试开始至首帧为 21,420 ms（包括用户确认与审批），协商完成至首帧为 6,972 ms。Host 的确切构建与显示配置未采集。见 `build/adaptive-tablet-ice/tablet-real-home-session.log`。

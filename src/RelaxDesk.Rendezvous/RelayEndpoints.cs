@@ -100,7 +100,7 @@ internal static class RelayEndpoints
             var host = await tunnel.HostSocket.Task.WaitAsync(limits.PairTimeout, lifetime.Token);
             RecordEvent("paired");
             ActiveTunnels.Add(1);
-            try { await Copy(client, host, limits, lifetime.Token); }
+            try { await Copy(client, host, kind, limits, lifetime.Token); }
             finally { ActiveTunnels.Add(-1); }
         }
         catch (TimeoutException) { RecordEvent("pair_timeout"); }
@@ -108,7 +108,7 @@ internal static class RelayEndpoints
         finally { relay.FinishTunnel(token, tunnel); }
     }
 
-    static async Task Copy(WebSocket viewer, WebSocket host, RelayLimits limits, CancellationToken cancellation)
+    static async Task Copy(WebSocket viewer, WebSocket host, SessionStreamKind kind, RelayLimits limits, CancellationToken cancellation)
     {
         long bytes = 0;
         using var idle = new CancellationTokenSource(limits.Idle);
@@ -118,15 +118,17 @@ internal static class RelayEndpoints
         {
             if (!cancellation.IsCancellationRequested) RecordEvent("idle_timeout");
         });
-        Task upstream = Pump(viewer, host);
-        Task downstream = Pump(host, viewer);
+        var channelTag = new KeyValuePair<string, object?>("channel", kind.ToString());
+        Task upstream = Pump(viewer, host, "viewer_to_host");
+        Task downstream = Pump(host, viewer, "host_to_viewer");
         await Task.WhenAny(upstream, downstream);
         await lifetime.CancelAsync();
         await Task.WhenAll(upstream, downstream);
 
-        async Task Pump(WebSocket from, WebSocket to)
+        async Task Pump(WebSocket from, WebSocket to, string direction)
         {
             var buffer = new byte[DeviceRelayProtocol.BufferSize];
+            var directionTag = new KeyValuePair<string, object?>("direction", direction);
             var sentAt = Stopwatch.StartNew();
             double nextSend = 0;
             while (!lifetime.IsCancellationRequested)
@@ -147,7 +149,7 @@ internal static class RelayEndpoints
                 nextSend = Math.Max(elapsed - .05, nextSend) + (double)result.Count / limits.BytesPerSecond;
                 if (nextSend > elapsed) await Task.Delay(TimeSpan.FromSeconds(nextSend - elapsed), lifetime.Token);
                 await to.SendAsync(buffer.AsMemory(0, result.Count), WebSocketMessageType.Binary, true, lifetime.Token);
-                ForwardedBytes.Add(result.Count);
+                ForwardedBytes.Add(result.Count, channelTag, directionTag);
             }
         }
     }
