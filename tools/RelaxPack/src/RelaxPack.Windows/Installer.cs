@@ -104,6 +104,11 @@ public static class Installer
             manifest.Shortcuts is { Length: > 0 } || manifest.Registry is { Length: > 0 }
             || manifest.EnvironmentVariables is { Length: > 0 } || manifest.Actions is { Length: > 0 });
         InstallService.Validate(manifest.Services, manifest.Product.Id, manifest.Scope);
+        InstallDriver.Validate(manifest.Drivers, manifest.Scope,
+            (manifest.Components ?? []).Select(component => component.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        if (manifest.DriverValidationOnly != (manifest.Drivers is { Length: > 0 })
+            || (manifest.DriverValidationOnly && (operation != "install" || registerInstalledApp is not null)))
+            throw new InvalidDataException("Driver validation packages cannot maintain or register an installation.");
         if (machine)
             MachineInstall.Prepare(root, manifest.Product.Id, createIfMissing: operation == "install");
         else
@@ -122,6 +127,8 @@ public static class Installer
         Paths.NoLinks(backup);
         string removal = root + ".relaxpack-removal";
         Paths.NoLinks(removal);
+        if (manifest.DriverValidationOnly && new[] { root, backup, removal }.Any(Directory.Exists))
+            throw new InvalidDataException("Driver validation requires an unused product installation location.");
         if (machine)
             foreach (string directory in new[] { root, backup, removal }.Where(Directory.Exists))
             {
@@ -251,6 +258,12 @@ public static class Installer
                 Verify(target, file);
                 log($"Verified {file.Path}");
                 reportProgress?.Invoke(++completed, file.Path);
+            }
+            if (manifest.DriverValidationOnly)
+            {
+                DriverPackagePreflight.Verify(staging, manifest.Drivers!
+                    .Where(driver => driver.Component is null || enabled.Contains(driver.Component)));
+                throw new DriverPackageValidationException();
             }
             deployed = deployed with { OwnedShortcuts = ShortcutDeployment.Stage(staging, root, deployed) };
             shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts, verifyOnly: true);
@@ -510,6 +523,8 @@ public static class Installer
             return null;
         InstallerCatalog.Validate(receipt.InstallerCatalogs);
         InstallService.Validate(receipt.Services, id, receipt.Scope);
+        if (receipt.DriverValidationOnly || receipt.Drivers is { Length: > 0 })
+            throw new InvalidDataException("Driver validation packages cannot leave an installation receipt.");
         foreach (var service in receipt.Services ?? [])
             if (!receipt.Files.Any(file => file?.Component is null && string.Equals(file?.Path, service.Executable, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("Service executable is missing from the installation receipt.");

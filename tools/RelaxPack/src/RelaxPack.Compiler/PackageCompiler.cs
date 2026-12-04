@@ -201,11 +201,26 @@ public static class PackageCompiler
         .Select(artifact => artifact.Path).ToArray();
 
     public static BuildArtifact[] CompileWithArtifacts(Project project, string projectPath, string enginePath, string outputPath,
-        AuthenticodeOptions? signing = null)
+        AuthenticodeOptions? signing = null, bool driverValidationOnly = false)
     {
         var plan = Plan(project, projectPath);
-        if (project.Drivers is { Length: > 0 })
-            throw ProjectValidation.Error("$.drivers", "Driver projects support validation and planning. Installer deployment is not available yet.");
+        if ((project.Drivers is { Length: > 0 }) != driverValidationOnly)
+            throw ProjectValidation.Error("$.drivers", "Driver projects require --driver-validation-only. This option requires driver declarations.");
+        if (driverValidationOnly)
+        {
+            Paths.NoLinks(enginePath);
+            var version = FileVersionInfo.GetVersionInfo(enginePath);
+            if (version.ProductName != "RelaxPack.Bootstrapper" ||
+                new Version(version.FileMajorPart, version.FileMinorPart, version.FileBuildPart) < new Version(0, 1, 3))
+                throw ProjectValidation.Error("$.drivers", "A driver validation package requires RelaxPack Bootstrapper 0.1.3 or later.");
+            if (signing is not null || project.PortableZip || project.RegisterInstalledApp)
+                throw ProjectValidation.Error("$.drivers", "Turn off signing, portable ZIP output and Installed Apps registration for driver validation packages.");
+            using var image = File.OpenRead(enginePath);
+            Bundle.GetPayloadEnd(image, out Machine machine);
+            string? architecture = machine switch { Machine.Amd64 => "x64", Machine.Arm64 => "arm64", _ => null };
+            if (project.Drivers!.Any(driver => driver.Architecture != architecture))
+                throw ProjectValidation.Error("$.drivers", "Each driver must match the bootstrapper architecture.");
+        }
         var compression = project.Compression switch
         {
             "fastest" => CompressionLevel.Fastest,
@@ -232,7 +247,7 @@ public static class PackageCompiler
         try
         {
             string baseName = $"{project.Product.Id}-{project.Product.Version}";
-            string installer = baseName + "-Setup.exe";
+            string installer = baseName + (driverValidationOnly ? "-DriverValidation.exe" : "-Setup.exe");
             string portable = baseName + "-portable.zip";
             string setupPath = Path.Combine(staging, installer);
             using (var engine = File.OpenRead(enginePath))
@@ -264,7 +279,7 @@ public static class PackageCompiler
                     EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope,
                     Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp,
                     InstallerCatalogs: project.InstallerCatalogs, InstalledAppIcon: project.InstalledAppIcon,
-                    LaunchAfterInstall: project.LaunchAfterInstall);
+                    LaunchAfterInstall: project.LaunchAfterInstall, Drivers: project.Drivers, DriverValidationOnly: driverValidationOnly);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }

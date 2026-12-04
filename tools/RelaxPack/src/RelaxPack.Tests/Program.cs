@@ -44,7 +44,8 @@ string driverDirectory = Path.Combine(work, "example-driver");
 Directory.CreateDirectory(driverDirectory);
 foreach (string fileName in new[] { "sample.inf", "sample.cat", "sample.sys" })
     File.WriteAllText(Path.Combine(driverDirectory, fileName), "Mapping fixture only");
-var rootDriver = new InstallDriver("example", "Drivers/sample.inf", "Drivers/sample.cat", "x64", "root",
+string driverArchitecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+var rootDriver = new InstallDriver("example", "Drivers/sample.inf", "Drivers/sample.cat", driverArchitecture, "root",
     ["sample.sys"], @"ROOT\RelaxPackExample", "driver");
 var driverProject = project with
 {
@@ -68,6 +69,19 @@ Require(DeploymentPlan.Create(driverProject, projectPath, ["DRIVER"]) is
 string gatedOutput = Path.Combine(work, "driver-deployment-unavailable");
 Expect<InvalidDataException>(() => PackageCompiler.Compile(driverProject, projectPath, engine, gatedOutput));
 Require(!Directory.Exists(gatedOutput), "Blocked driver build created an output directory");
+var validationPackage = PackageCompiler.CompileWithArtifacts(driverProject with { PortableZip = false }, projectPath,
+    engine, Path.Combine(work, "driver-validation"), driverValidationOnly: true)[0];
+Require(validationPackage.Path.EndsWith("-DriverValidation.exe", StringComparison.Ordinal)
+    && PackageCompiler.Inspect(validationPackage.Path, validationPackage.Sha256).Manifest is
+        { DriverValidationOnly: true, Drivers: [{ Id: "example", Members: ["sample.sys"] }] },
+    "Validation package did not preserve the driver declaration and positive validation-only marker.");
+string invalidDriver = Path.Combine(work, "bad-driver-preflight");
+Directory.CreateDirectory(invalidDriver);
+File.Copy(Path.Combine(driverDirectory, "sample.inf"), Path.Combine(invalidDriver, "sample.inf"));
+var driverFailure = Expect<DriverPackageValidationException>(() => DriverPackagePreflight.Verify(invalidDriver,
+    [rootDriver with { Inf = "sample.inf", Catalog = "sample.cat" }]));
+Require(driverFailure.DriverId == rootDriver.Id && driverFailure.InnerException is not null,
+    "Invalid driver staging did not report the rejected declaration.");
 foreach (string path in new[] { "../x", "aux.txt", "name:stream", "c:/foo", "a/..", @"a\b", "a." })
     Expect<InvalidDataException>(() => Paths.ValidateRelative(path));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files"), new("files")] }, projectPath));

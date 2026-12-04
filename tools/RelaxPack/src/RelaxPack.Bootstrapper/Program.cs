@@ -13,7 +13,7 @@ try
 {
     if (args is ["--version"])
     {
-        Console.WriteLine("RelaxPack Bootstrapper 0.1.2");
+        Console.WriteLine("RelaxPack Bootstrapper 0.1.3");
         return 0;
     }
 
@@ -177,6 +177,8 @@ try
                 embedded[key] = value;
     }
     catalog = new Catalog(language, languageFile, embedded);
+    if (manifest.DriverValidationOnly && (preview || operation != "install" || registerApp))
+        throw new InvalidDataException(catalog["driverValidationUsage"]);
     if (preview && silent)
     {
         ComponentSelection.Resolve(manifest.Components, components);
@@ -484,6 +486,9 @@ static string DescribeError(Catalog catalog, Exception error) =>
     error switch
     {
         InstallFileInUseException occupied => $"{catalog["fileInUse"]}\n{occupied.RelativePath}",
+        DriverPackageValidationException validation => validation.DriverId is { } driver
+            ? $"{catalog["driverValidationFailed"]}\n{driver}\n{validation.InnerException?.Message}"
+            : catalog["driverValidationCompleted"],
         InstallTransactionBusyException busy => $"{catalog["transactionBusy"]}\n{busy.Directory}",
         InstallDiskSpaceException space => $"{catalog["insufficientDiskSpace"]}\n{space.Drive}\n"
             + $"{catalog["requiredDiskBytes"]}: {space.RequiredBytes}\n{catalog["availableDiskBytes"]}: {space.AvailableBytes}",

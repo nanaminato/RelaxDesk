@@ -11,6 +11,9 @@ public sealed class Catalog
     private static readonly Dictionary<string, string[]> Messages = new(StringComparer.Ordinal)
     {
         ["cliHelp"] = ["RelaxPack commands", "RelaxPack 命令", "RelaxPack 命令", "RelaxPack コマンド"],
+        ["driverValidationUsage"] = ["Run this validation package without preview, repair, uninstall or registration options.", "请运行此验证包，并省略预览、修复、卸载或注册选项。", "請執行此驗證套件，並省略預覽、修復、解除安裝或註冊選項。", "この検証パッケージはプレビュー、修復、アンインストール、登録のオプションなしで実行してください。"],
+        ["driverValidationFailed"] = ["Driver package verification failed.", "驱动包验证失败。", "驅動程式套件驗證失敗。", "ドライバーパッケージの検証に失敗しました。"],
+        ["driverValidationCompleted"] = ["Selected driver packages passed verification. This validation package does not install software.", "所选驱动包已通过验证。此验证包不会安装软件。", "選取的驅動程式套件已通過驗證。此驗證套件不會安裝軟體。", "選択したドライバーパッケージの検証に合格しました。この検証パッケージはソフトウェアをインストールしません。"],
         ["cliDriverStoreFailed"] = ["Could not verify the driver package or query the Windows Driver Store on this computer.", "无法验证驱动包或查询本机 Windows Driver Store。", "無法驗證驅動程式套件或查詢本機 Windows Driver Store。", "ドライバーパッケージを検証できないか、この PC の Windows Driver Store を照会できませんでした。"],
         ["cliDriverInfInvalid"] = ["INF verification failed. Supply a Windows driver INF with a valid DriverVer and its trusted catalog in the same directory.", "INF 验证失败。请提供含有效 DriverVer 的 Windows 驱动 INF，并在同一目录放置其受信任的 Catalog。", "INF 驗證失敗。請提供含有效 DriverVer 的 Windows 驅動 INF，並在同一資料夾放置其受信任的 Catalog。", "INF の検証に失敗しました。有効な DriverVer を持つ Windows ドライバー INF と信頼されたカタログを同じフォルダーに配置してください。"],
         ["cliDriverPackageInvalid"] = ["Driver package verification failed. Check the INF, catalog, relative member paths, and SYS architecture.", "驱动包验证失败。请检查 INF、Catalog、成员相对路径和 SYS 架构。", "驅動程式套件驗證失敗。請檢查 INF、Catalog、成員相對路徑及 SYS 架構。", "ドライバーパッケージの検証に失敗しました。INF、カタログ、メンバーの相対パス、SYS のアーキテクチャを確認してください。"],

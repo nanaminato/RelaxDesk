@@ -117,6 +117,10 @@ public static class Bundle
         InstallerBranding.Validate(manifest.Branding);
         InstallerCatalog.Validate(manifest.InstallerCatalogs);
         var components = Project.ValidateComponents(manifest.Components);
+        InstallDriver.Validate(manifest.Drivers, manifest.Scope, components);
+        if (manifest.DriverValidationOnly != (manifest.Drivers is { Length: > 0 })
+            || (manifest.DriverValidationOnly && manifest.RegisterInstalledApp))
+            throw new InvalidDataException("Driver packages must be explicitly marked as validation-only.");
         RuntimeRequirement.Validate(manifest.RuntimeRequirements, components);
         Project.ValidateComponentTranslations(manifest.ComponentTranslations, components);
         InstallDirectory.ValidateScope(manifest.Scope, manifest.InstallDirectory, manifest.Product.Id,
@@ -158,6 +162,15 @@ public static class Bundle
         foreach (var service in manifest.Services ?? [])
             if (!manifest.Files.Any(file => file.Component is null && file.Path.Equals(service.Executable, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException($"Service executable must be in the required base files: {service.Executable}");
+        if (manifest.Drivers is { Length: > 0 } drivers)
+        {
+            var payloadByPath = manifest.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < drivers.Length; index++)
+                foreach (var (path, field) in drivers[index].PayloadPaths(index))
+                    if (!payloadByPath.TryGetValue(path, out var file)
+                        || !string.Equals(file.Component, drivers[index].Component, StringComparison.OrdinalIgnoreCase))
+                        throw ProjectValidation.Error(field, $"Driver file must be mapped to the same component as its declaration: {path}.");
+        }
         foreach (string path in paths)
             for (int index = path.IndexOf('/'); index >= 0; index = path.IndexOf('/', index + 1))
                 if (paths.Contains(path[..index]))
