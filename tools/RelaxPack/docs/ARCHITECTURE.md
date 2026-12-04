@@ -59,6 +59,8 @@ On Windows 11 Home x64, the Installed Apps page displayed the per-user plain-fil
 
 On Windows 11 Home x64, a non-elevated token ran the machine-scope service example's silent install, its silent package uninstall, and the engine's silent machine receipt uninstall. All three returned exit code 4 with the elevated-process diagnostic. The fixture's service, Program Files product container, and HKLM Installed Apps registration were absent before and after each invocation.
 
+On Windows 11 Home x64 build 26300, Bootstrapper 0.1.2 showed the All users confirmation for a freshly built machine-scope service fixture launched without elevation. Cancelling that confirmation returned exit code 5 and left no Program Files product container, HKLM Installed Apps entry, or SCM service. This check ends before Windows displays its UAC prompt.
+
 ## Studio desktop acceptance
 
 On Windows 11 Home x64, Studio loaded a project with a `REG_DWORD` value, changed its type to `REG_QWORD` in the Registry tab, and saved `qword: true` with the original decimal value. The CLI validated and compiled the saved JSON. The resulting Setup wrote `4294967295` as `REG_QWORD` under HKCU and removed the owned value and installation directory during silent uninstall.
