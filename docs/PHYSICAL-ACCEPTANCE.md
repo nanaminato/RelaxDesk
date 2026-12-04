@@ -85,6 +85,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 读取原生传输关闭状态后，平板复测记录 `media-quic-handshake-status-0000005C`，TCP/TLS 仍能建立。转发器已绑定 Host 提供的 UDP 端口，未观察到平板的 QUIC 数据报。另在平板 ADB shell 测试了十一项 UDP socket 配置，均成功。状态值 92 尚不足以确定产生原因。日志位于 `build/adaptive-tablet-handshake-status/`。
 
+将仓库原生 QUIC 探针与同一 ARM64 客户端库在平板 ADB shell 内运行，客户端和服务端均使用设备自身的回环地址。数据报、RTT 统计、可靠流往返和关闭通过，替换后的证书固定值被拒绝。探针及临时证书已从平板清理。此结果验证原生库能在设备上完成握手与传输；应用进程到 Windows 的实验仍未完成 QUIC 握手。见 `build/adaptive-tablet-native-loopback/result.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
