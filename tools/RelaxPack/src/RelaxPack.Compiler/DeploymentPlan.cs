@@ -7,7 +7,7 @@ public sealed record PlannedOperation(string Id, string[] AppliesTo, string Requ
 public sealed record PlannedAction(InstallAction Action, string RequiredAccess, string FailureBehavior);
 public sealed record PlannedInstalledApp(string RegistryHive, string RegistryKey, string? IconDestination);
 public sealed record PlannedRegistryTarget(string Hive, string Key, string Name, string ValueType);
-public sealed record PlannedDriver(InstallDriver Package, string RequiredAccess, string Status);
+public sealed record PlannedDriver(InstallDriver Package, string RequiredAccess, string Status, string[] Effects);
 
 public sealed record DeploymentPlan(int FormatVersion, Product Product, string Scope, string DirectoryTemplate,
     string ResolvedRelativeDirectory, string[] SelectedComponents, RuntimeRequirement[] RuntimeRequirements,
@@ -20,6 +20,8 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
     public PlannedDriver[]? Drivers { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CompilationBlocker { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DriverCompileOption { get; init; }
 
     public static DeploymentPlan Create(Project project, string projectPath, string[]? components = null)
     {
@@ -27,6 +29,9 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
         var selected = ComponentSelection.Resolve(project.Components, components);
         var requirements = RuntimeRequirement.ForSelection(project.RuntimeRequirements, selected);
         var deployed = files.Where(file => file.Component is null || selected.Contains(file.Component)).ToArray();
+        var configuredDrivers = project.Drivers ?? [];
+        var drivers = configuredDrivers.Where(driver => driver.Component is null || selected.Contains(driver.Component)).ToArray();
+        bool changesDevice = configuredDrivers.Any(driver => driver.Mode != "store");
         long payloadBytes;
         try { payloadBytes = deployed.Sum(file => new FileInfo(file.Source).Length); }
         catch (OverflowException)
@@ -62,10 +67,25 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 .. ActionConsentOperations(project.Actions),
                 new("check-staging-space", ["install", "upgrade", "repair"], "read-destination-volume", "abort-before-staging"),
                 new("stage-and-verify", ["install", "upgrade", "repair"], "write-install-parent", "discard-staging"),
+                .. drivers.Length > 0 ? new PlannedOperation[]
+                {
+                    new("verify-driver-packages", ["install", "upgrade", "repair"], "read-protected-staging-and-windows-catalog-trust",
+                        "abort-before-replacement")
+                } : [],
                 new("replace-installation", ["upgrade", "repair"], "rename-in-install-parent", "restore-backup-if-replacement-fails"),
                 new("publish-new-installation", ["install"], "rename-in-install-parent", "discard-staging"),
+                .. drivers.Length > 0 ? new PlannedOperation[]
+                {
+                    new("remove-driver-deployments", ["uninstall"], "administrator-token",
+                        "retain-maintenance-files-and-driver-recovery-records-until-confirmed")
+                } : [],
                 new("remove-installation", ["uninstall"], "rename-in-install-parent", "resume-verified-cleanup-after-rename"),
                 .. IntegrationOperations(project, shortcuts.Length != 0),
+                .. drivers.Length > 0 ? new PlannedOperation[]
+                {
+                    new("publish-driver-deployments", ["install", "upgrade", "repair"], "administrator-token",
+                        "retain-driver-recovery-records-and-any-backup-if-not-confirmed")
+                } : [],
                 .. project.RegisterInstalledApp ? new PlannedOperation[]
                 {
                     new("register-installed-app", ["install", "upgrade", "repair", "uninstall"],
@@ -81,12 +101,20 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
                 : null, project.LaunchAfterInstall, payloadBytes)
         {
-            Drivers = project.Drivers is { Length: > 0 }
-                ? project.Drivers.Where(driver => driver.Component is null || selected.Contains(driver.Component))
-                    .Select(driver => new PlannedDriver(driver, "administrator-token",
-                        driver.Mode == "store" ? "requires-explicit-store-deployment" : "requires-explicit-device-deployment")).ToArray()
-                : null,
-            CompilationBlocker = project.Drivers is { Length: > 0 } ? "DRIVER_DEPLOYMENT_UNAVAILABLE" : null,
+            Drivers = configuredDrivers.Length == 0 ? null : drivers.Select(driver =>
+                new PlannedDriver(driver, "administrator-token",
+                    driver.Mode == "store" ? "requires-explicit-store-deployment" : "requires-explicit-device-deployment",
+                    driver.Mode switch
+                    {
+                        "root" => ["stage-driver-store", "create-and-bind-owned-root-device", "remove-owned-root-device-on-uninstall",
+                            "release-owned-store-claim-on-uninstall"],
+                        "pnp" => ["stage-driver-store", "bind-matching-device-instance", "restore-prior-binding-on-uninstall",
+                            "release-owned-store-claim-on-uninstall"],
+                        _ => ["stage-driver-store", "release-owned-store-claim-on-uninstall"]
+                    })).ToArray(),
+            CompilationBlocker = configuredDrivers.Length > 0 ? "DRIVER_DEPLOYMENT_UNAVAILABLE" : null,
+            DriverCompileOption = configuredDrivers.Length == 0 ? null
+                : changesDevice ? "--driver-device-deployment" : "--driver-store-deployment",
             RegistryTargets =
             [
                 .. (project.Registry ?? []).Select(entry => new PlannedRegistryTarget("HKCU", entry.Key, entry.Name, entry switch

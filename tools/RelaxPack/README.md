@@ -125,6 +125,8 @@ On a dedicated VM, `--driver-device-deployment` opts into PnP or ROOT device ope
 
 `plan --deployment` reports the files selected for a fresh install, their combined uncompressed length in `payloadBytes`, the destination template, prerequisites, and operation access and failure behavior. The size describes the selected source files at planning time. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
 
+For a driver project, `driverCompileOption` reports the explicit deployment option for the complete package. The selected driver entries describe Store staging and the device effects of their modes. Operations show signature verification before file replacement, publication after file commit, and driver removal before deleting maintenance files. The preview uses the supplied component selection and does not read an installed product's receipt.
+
 `registryTargets` lists the hive, key, value name, and Windows type for declared registry values and user environment variables. An empty value name means the default value. Studio's deployment preview displays these targets, and the CLI continues to include the original `registry` and `environmentVariables` declarations. Windows Installed Apps registration is reported separately in `installedApp`.
 
 When applicable, `operations` includes `authorize-machine-installation`, `accept-license`, and `offer-launch`. These entries describe which phases require an administrator token or license consent, and when a non-elevated graphical installer can offer to open the installed application.

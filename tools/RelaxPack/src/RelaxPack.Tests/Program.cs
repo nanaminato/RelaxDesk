@@ -111,10 +111,19 @@ try
         "Driver mapping accepted an undeclared file in the driver directory");
 }
 finally { File.Delete(undeclaredMember); }
-Require(DeploymentPlan.Create(driverProject, projectPath, []).Drivers is { Length: 0 }, "Plan included an unselected driver");
-Require(DeploymentPlan.Create(driverProject, projectPath, ["DRIVER"]) is
-    { CompilationBlocker: "DRIVER_DEPLOYMENT_UNAVAILABLE", Drivers: [{ Package.Mode: "root" }] },
+var noDriverPlan = DeploymentPlan.Create(driverProject, projectPath, []);
+Require(noDriverPlan.Drivers is { Length: 0 } && !noDriverPlan.Operations.Any(item => item.Id.Contains("driver", StringComparison.Ordinal)),
+    "Plan included an unselected driver or its operations");
+var rootPlan = DeploymentPlan.Create(driverProject, projectPath, ["DRIVER"]);
+Require(rootPlan is
+    { CompilationBlocker: "DRIVER_DEPLOYMENT_UNAVAILABLE", DriverCompileOption: "--driver-device-deployment",
+      Drivers: [{ Package.Mode: "root", Effects: [_, "create-and-bind-owned-root-device", ..] }] },
     "Plan did not expose the selected driver and deployment gate");
+var planSteps = rootPlan.Operations.Select(operation => operation.Id).ToList();
+Require(planSteps.IndexOf("verify-driver-packages") < planSteps.IndexOf("replace-installation")
+    && planSteps.IndexOf("publish-driver-deployments") > planSteps.IndexOf("publish-new-installation")
+    && planSteps.IndexOf("remove-driver-deployments") < planSteps.IndexOf("remove-installation"),
+    "Plan did not describe driver operations in installer order");
 string gatedOutput = Path.Combine(work, "driver-deployment-unavailable");
 Expect<InvalidDataException>(() => PackageCompiler.Compile(driverProject, projectPath, engine, gatedOutput));
 Require(!Directory.Exists(gatedOutput), "Blocked driver build created an output directory");
