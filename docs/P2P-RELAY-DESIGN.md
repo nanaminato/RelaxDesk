@@ -78,6 +78,8 @@ Windows 本机使用 `--relay-soak 120` 完成 107 轮，121.3 秒内转发 112,
 
 构建当前 Relay 镜像后，可用 PowerShell 运行 `./scripts/test-relay-container-soak.ps1 -Image relaxdesk-relay -Seconds 120`。脚本将独立容器绑定到本机回环，设置三会话容量，约每 10 秒记录容器 CPU、内存、任务数和网络字节数。客户端每 30 秒续租 Host 目录记录，校验每轮双向数据、超额拒绝和退出后的容量回收。客户端日志中的进程资源属于负载客户端，服务数据见 `container.log`。脚本结束时清理临时容器和数据卷，保留日志。
 
+从 `cdb0eec` ZIP 解包的独立 Windows Relay 进程以 `Relay__MaxSessions=3` 运行同一 HTTPS/WSS 耐久客户端 120 秒。完成 106 轮并发建连、传输与退出，校验了 111,149,056 字节，平均有效负载约 898.0 KiB/s，结束后健康检查通过。独立服务的最后一次采样为工作集 84.4 MiB、专用内存 37.3 MiB、691 个句柄，采样期间增加 6.94 秒 CPU 时间。该结果代表受节奏和容量限制的回环负载。日志及服务端采样见 `build/adaptive-relay-standalone-soak/verified-test.stdout.log` 和 `build/adaptive-relay-standalone-soak/verified-relay-process-samples.csv`。
+
 独立 Linux Relay 在 120.2 秒内完成 106 轮，验证了 111,149,056 字节业务载荷，平均 903.2 KiB/s。容器内存采样峰值 59.38 MiB，启动后的采样为 40–41 个任务，最后一个负载采样的 CPU 为 5.14%。该结果对应单机回环和三会话负载，部署容量仍按实际流量与硬件测量。
 
 更新 HTTPS 证书时，先准备好匹配原域名且受客户端信任的新 PFX，再停止容器、替换挂载目录中的 PFX 并启动容器。PFX 密码变化时用新的环境变量重建容器，继续挂载原 SQLite 数据卷。启动后检查 `/healthz` 和 `/v1/directory`，确认服务器 UUID 保持一致，再检查 Host 重新上线。重启会断开当前中转会话，客户端和 Host 需重新获取票据。自动化覆盖重启后原有设备 ID、撤销记录、旧票据失效，以及替换证书后的 TLS 信任检查。
