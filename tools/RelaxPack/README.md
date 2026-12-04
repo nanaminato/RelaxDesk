@@ -109,6 +109,8 @@ Semantic validation reports `diagnostic.path` for schema version, metadata, sour
 
 When applicable, `operations` includes `authorize-machine-installation`, `accept-license`, and `offer-launch`. These entries describe which phases require an administrator token or license consent, and when a non-elevated graphical installer can offer to open the installed application.
 
+Every operation that changes an installation takes an exclusive transaction lock. The plan also lists recovery of interrupted transactions. For declared external actions, `authorize-external-actions` identifies the operations that request consent or need `--allow-actions` in silent mode. Repair does not run external actions. Inspect `externalActions` for the failure behavior of each declared program.
+
 The `installedApp` field in a deployment plan reports the registry hive, uninstall key, and optional icon destination when the project enables Installed Apps registration. It is `null` when registration is disabled in the project.
 
 A shortcut can reference a declared component through its `component` field. A desktop shortcut can therefore be optional even when its executable is required. The deployment plan and Setup both honor component selection. Silent callers can select components with `--components`, and Setup records the selection for repair and subsequent upgrades.

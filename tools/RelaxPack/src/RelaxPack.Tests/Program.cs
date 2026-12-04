@@ -664,6 +664,17 @@ var actionsProject = project with
     Actions = new[] { "preInstall", "postInstall", "preUninstall", "postUninstall" }
         .Select(phase => new InstallAction(phase, "app.exe", ["--version"])).ToArray()
 };
+var operationPlan = DeploymentPlan.Create(actionsProject, projectPath);
+var actionConsent = operationPlan.Operations.Single(operation => operation.Id == "authorize-external-actions");
+Require(actionConsent.AppliesTo.SequenceEqual(["install", "upgrade", "uninstall"])
+    && actionConsent.RequiredAccess == "interactive-consent-or-silent-allow-actions-option",
+    "The deployment plan did not describe consent for all applicable action phases");
+Require(operationPlan.Operations.Any(operation => operation.Id == "acquire-transaction-lock")
+    && operationPlan.Operations.Any(operation => operation.Id == "recover-interrupted-transaction"),
+    "The deployment plan omitted transaction locking or recovery");
+var installActionPlan = DeploymentPlan.Create(actionsProject with { Actions = [new("postInstall", "app.exe")] }, projectPath);
+Require(installActionPlan.Operations.Single(operation => operation.Id == "authorize-external-actions")
+    .AppliesTo.SequenceEqual(["install", "upgrade"]), "An install-only action was listed for uninstall or repair");
 var actionPackage = PackageCompiler.Compile(actionsProject, projectPath, engine, Path.Combine(work, "actions"));
 Run(actionPackage[0], 5);
 Require(!Directory.Exists(root), "Setup ran without action authorization");

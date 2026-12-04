@@ -39,6 +39,11 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
             [
                 new("verify-package", ["install", "upgrade", "repair", "uninstall"], "read-package", "abort-before-transaction"),
                 .. ConsentOperations(project, machine),
+                new("acquire-transaction-lock", ["install", "upgrade", "repair", "uninstall"],
+                    "exclusive-write-access-to-install-parent", "abort-if-another-transaction-holds-the-lock"),
+                new("recover-interrupted-transaction", ["install", "upgrade", "repair", "uninstall"],
+                    "read-and-write-owned-installation-state", "restore-verified-backup-or-resume-uninstall-cleanup"),
+                .. ActionConsentOperations(project.Actions),
                 new("verify-installed-files", ["upgrade", "repair", "uninstall"], "read-and-probe-owned-files", "abort-before-replacement"),
                 new("check-staging-space", ["install", "upgrade", "repair"], "read-destination-volume", "abort-before-staging"),
                 new("stage-and-verify", ["install", "upgrade", "repair"], "write-install-parent", "discard-staging"),
@@ -60,6 +65,19 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
             ], project.RegisterInstalledApp
                 ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
                 : null, project.LaunchAfterInstall, payloadBytes);
+    }
+
+    private static IEnumerable<PlannedOperation> ActionConsentOperations(InstallAction[]? actions)
+    {
+        if (actions is not { Length: > 0 })
+            yield break;
+        var operations = new List<string>();
+        if (actions.Any(action => action.Phase is "preInstall" or "postInstall"))
+            operations.AddRange(["install", "upgrade"]);
+        if (actions.Any(action => action.Phase is "preUninstall" or "postUninstall"))
+            operations.Add("uninstall");
+        yield return new("authorize-external-actions", operations.ToArray(),
+            "interactive-consent-or-silent-allow-actions-option", "cancel-before-file-commit");
     }
 
     private static IEnumerable<PlannedOperation> ConsentOperations(Project project, bool machine)
