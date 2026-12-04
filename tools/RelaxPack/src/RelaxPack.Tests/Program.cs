@@ -332,6 +332,35 @@ Require(patchRequirement.Accepts(new Version(11, 2, 6)) && !patchRequirement.Acc
     && majorRequirement.Accepts(new Version(12, 0, 0)) && !majorRequirement.Accepts(new Version(11, 2, 4)),
     "Runtime acceptance did not respect the minimum version and allowed branch");
 Expect<InvalidDataException>(() => RuntimeRequirement.Validate([minorRequirement with { ExactVersion = true }]));
+if (OperatingSystem.IsWindows())
+{
+    var liveRuntime = new DirectoryInfo(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
+    var installedRuntime = new RuntimeRequirement("Microsoft.NETCore.App", liveRuntime.Name, nativeArchitecture, ExactVersion: true);
+    string dotnetRoot = liveRuntime.Parent!.Parent!.Parent!.FullName;
+    string emptyRuntime = Directory.CreateDirectory(Path.Combine(work, "empty-runtime")).FullName;
+    string specific = $"DOTNET_ROOT_{nativeArchitecture.ToUpperInvariant()}";
+    string? originalSpecific = Environment.GetEnvironmentVariable(specific);
+    string? originalGeneric = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+    try
+    {
+        Environment.SetEnvironmentVariable(specific, dotnetRoot);
+        Environment.SetEnvironmentVariable("DOTNET_ROOT", emptyRuntime);
+        Require(!DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Any(),
+            "The architecture-specific runtime root did not take precedence");
+        Environment.SetEnvironmentVariable(specific, emptyRuntime);
+        Environment.SetEnvironmentVariable("DOTNET_ROOT", dotnetRoot);
+        Require(DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Single() == installedRuntime,
+            "The runtime check silently ignored an existing but incomplete architecture-specific root");
+        Environment.SetEnvironmentVariable(specific, Path.Combine(emptyRuntime, "missing"));
+        Require(!DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Any(),
+            "The runtime check did not fall back to DOTNET_ROOT when the architecture-specific directory was absent");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable(specific, originalSpecific);
+        Environment.SetEnvironmentVariable("DOTNET_ROOT", originalGeneric);
+    }
+}
 var unavailable = new RuntimeRequirement("Microsoft.NETCore.App", "999.0.0", "x64", ExactVersion: true);
 var unavailableDesktop = new RuntimeRequirement("Microsoft.WindowsDesktop.App", "999.0.0", "x64");
 var requiringRuntime = PackageCompiler.Compile(project with

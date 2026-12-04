@@ -187,7 +187,7 @@ internal static class StudioStrings
         ["StudioPlan.administrator-token-via-uac-or-pre-elevated-silent-process"] = ["Use UAC or start silent setup with administrator rights", "使用 UAC 或从已提权进程运行静默安装", "使用 UAC 或從提升權限的程序執行靜默安裝", "UAC を使用するか、管理者権限でサイレントセットアップを起動"],
         ["StudioPlan.interactive-consent-or-silent-accept-license-option"] = ["Ask for acceptance or require --accept-license in silent mode", "请求同意，静默模式需指定 --accept-license", "要求同意，靜默模式須指定 --accept-license", "対話で同意を求めるか、サイレントモードで --accept-license が必要"],
         ["StudioPlan.cancel-before-transaction"] = ["Cancel before starting the transaction", "在事务开始前取消", "在交易開始前取消", "処理を開始する前にキャンセル"],
-        ["StudioPlan.read-system-dotnet-directories"] = ["Read standard system .NET directories", "读取系统的标准 .NET 目录", "讀取系統的標準 .NET 資料夾", "システムの標準 .NET フォルダーを読み取り"],
+        ["StudioPlan.read-system-dotnet-directories"] = ["Read .NET runtime locations", "读取 .NET 运行时位置", "讀取 .NET 執行階段位置", ".NET ランタイムの場所を読み取り"],
         ["StudioPlan.abort-before-file-commit"] = ["Stop before committing files", "在提交文件前停止", "在提交檔案前停止", "ファイルを確定する前に停止"],
         ["StudioPlan.write-current-user-shell-folders"] = ["Write to the current user's shortcut folders", "写入当前用户的快捷方式目录", "寫入目前使用者的捷徑資料夾", "現在のユーザーのショートカットフォルダーに書き込み"],
         ["StudioPlan.write-current-user-software-registry"] = ["Write to the current user's Software registry keys", "写入当前用户的 Software 注册表项", "寫入目前使用者的 Software 登錄機碼", "現在のユーザーの Software レジストリキーに書き込み"],

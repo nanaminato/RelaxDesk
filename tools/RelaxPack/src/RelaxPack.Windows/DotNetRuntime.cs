@@ -1,17 +1,65 @@
 using System.Runtime.InteropServices;
+using System.Reflection.PortableExecutable;
 using RelaxPack.Core;
 
 namespace RelaxPack.Windows;
 
 public static class DotNetRuntime
 {
-    public static IEnumerable<RuntimeRequirement> FindMissing(IEnumerable<RuntimeRequirement>? requirements)
+    public static IEnumerable<RuntimeRequirement> FindMissing(IEnumerable<RuntimeRequirement>? requirements, bool useEnvironment = false)
     {
         foreach (var requirement in requirements ?? [])
         {
             string? root = GetStandardRoot(requirement.Architecture);
-            if (root is null || !IsInstalled(root, requirement))
+            if (root is not null && useEnvironment && GetEnvironmentRoot(requirement.Architecture) is { } customRoot)
+            {
+                if (!HasMatchingHost(customRoot, requirement.Architecture) || !IsInstalled(customRoot, requirement))
+                    yield return requirement;
+            }
+            else if (root is null || !IsInstalled(root, requirement))
                 yield return requirement;
+        }
+    }
+
+    private static string? GetEnvironmentRoot(string architecture)
+    {
+        string[] names = architecture == "x86" && Environment.Is64BitOperatingSystem
+            ? ["DOTNET_ROOT_X86", "DOTNET_ROOT(x86)", "DOTNET_ROOT"]
+            : [$"DOTNET_ROOT_{architecture.ToUpperInvariant()}", "DOTNET_ROOT"];
+        foreach (string variable in names)
+        {
+            string? path = Environment.GetEnvironmentVariable(variable);
+            if (path is not null && Path.IsPathFullyQualified(path) && Directory.Exists(path))
+                return path;
+        }
+        return null;
+    }
+
+    private static bool HasMatchingHost(string root, string architecture)
+    {
+        var machine = architecture switch
+        {
+            "x86" => Machine.I386,
+            "x64" => Machine.Amd64,
+            "arm64" => Machine.Arm64,
+            _ => Machine.Unknown
+        };
+        string fxr = Path.Combine(root, "host", "fxr");
+        return HasMachine(Path.Combine(root, "dotnet.exe"), machine) && Directory.Exists(fxr)
+            && Directory.EnumerateDirectories(fxr).Any(directory => HasMachine(Path.Combine(directory, "hostfxr.dll"), machine));
+    }
+
+    private static bool HasMachine(string path, Machine machine)
+    {
+        try
+        {
+            using var executable = File.OpenRead(path);
+            using var reader = new PEReader(executable);
+            return reader.PEHeaders.CoffHeader.Machine == machine;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or BadImageFormatException)
+        {
+            return false;
         }
     }
 

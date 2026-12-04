@@ -367,7 +367,9 @@ try
         Log($"{operation} {manifest.Product.Id} {manifest.Product.Version} at {directory}");
         if (operation != "uninstall")
         {
-            var missing = DotNetRuntime.FindMissing(manifest.RuntimeRequirements)
+            var missing = DotNetRuntime.FindMissing(manifest.RuntimeRequirements,
+                    useEnvironment: manifest.RuntimeRequirements is { Length: > 0 } && !machine
+                        && OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
                 .Select(runtime => $"{runtime.Framework} {runtime.MinimumVersion} ({runtime.Architecture})"
                     + (runtime.ExactVersion ? $" [{catalog["runtimeExact"]}]" : runtime.RollForward is { } policy ? $" [{policy}]" : ""))
                 .ToArray();
