@@ -152,6 +152,33 @@ using (var archive = Bundle.Open(input))
 }
 Run(first[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "The installation from the log failure test could not be uninstalled");
+if (OperatingSystem.IsWindows())
+{
+    using var input = File.OpenRead(first[0]);
+    using var archive = Bundle.Open(input);
+    FileStream? heldFile = null;
+    bool retried = false;
+    try
+    {
+        Installer.Apply(root, archive, inspected.Manifest, "install", message =>
+        {
+            if (message.StartsWith("Windows deferred the publish rename", StringComparison.Ordinal))
+            {
+                retried = true;
+                heldFile?.Dispose();
+            }
+        }, beginCommit: () =>
+        {
+            string staging = Directory.EnumerateDirectories(work, "installed.relaxpack-stage-*").Single();
+            heldFile = new FileStream(Path.Combine(staging, "nested", "app.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        });
+    }
+    finally { heldFile?.Dispose(); }
+    Require(retried && File.Exists(Path.Combine(root, "nested", "app.txt"))
+        && !Directory.EnumerateDirectories(work, "installed.relaxpack-stage-*").Any(),
+        "Setup did not retry a temporarily locked staging rename or left staging behind");
+    Run(first[0], 0, "--uninstall");
+}
 using (var input = File.OpenRead(first[0]))
 using (var archive = Bundle.Open(input))
 using (var cancel = new CancellationTokenSource())

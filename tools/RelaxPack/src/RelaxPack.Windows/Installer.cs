@@ -184,24 +184,7 @@ public static class Installer
             // The rename is the commit. The distinct destination makes any
             // interrupted cleanup distinguishable from an interrupted upgrade.
             log("Committing uninstall.");
-            for (int attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    Directory.Move(root, removal);
-                    break;
-                }
-                catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 4 &&
-                    error is IOException or UnauthorizedAccessException &&
-                    error.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070020) or unchecked((int)0x80070021))
-                {
-                    log($"Windows deferred the uninstall rename (0x{error.HResult:X8}); retry {attempt + 1} of 4.");
-                    Thread.Sleep(250);
-                    Paths.NoLinks(removal);
-                    if (ReadInstallation(root, manifest.Product.Id, allowMissing: false) is null)
-                        throw new IOException("The installation disappeared before the uninstall rename.", error);
-                }
-            }
+            MoveForCommit(root, removal, manifest.Product.Id, false, "uninstall", log);
             log("Uninstall committed; removing owned integrations and files.");
             shortcuts.Update(old?.OwnedShortcuts, null);
             registry.Update(old?.OwnedRegistry, null);
@@ -290,15 +273,22 @@ public static class Installer
             services?.Update(old?.Services, deployed.Services, verifyOnly: true);
             beginCommit?.Invoke();
             if (old is not null)
-                Directory.Move(root, backup);
+                MoveForCommit(root, backup, manifest.Product.Id, operation == "repair", "backup", log);
             try
             {
-                Directory.Move(staging, root);
+                MoveForCommit(staging, root, manifest.Product.Id, false, "publish", log);
             }
-            catch
+            catch (Exception publishError) when (old is not null)
             {
-                if (old is not null)
-                    Directory.Move(backup, root);
+                try { MoveForCommit(backup, root, manifest.Product.Id, operation == "repair", "restore", log); }
+                catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException
+                    or InvalidDataException or System.Security.SecurityException)
+                {
+                    discardStaging = false;
+                    throw new IOException($"Publishing the verified installation failed: {publishError.Message} "
+                        + $"The backup could not be restored: {restoreError.Message} Preserve the transaction directories and retry.",
+                        new AggregateException(publishError, restoreError));
+                }
                 throw;
             }
             try
@@ -347,6 +337,30 @@ public static class Installer
         {
             if (discardStaging && Directory.Exists(staging))
                 Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    private static void MoveForCommit(string source, string destination, string productId, bool allowMissingFiles,
+        string phase, Action<string> log)
+    {
+        const int retryLimit = 4;
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(source, destination);
+                return;
+            }
+            catch (Exception error) when (OperatingSystem.IsWindows() && attempt < retryLimit
+                && error is (IOException or UnauthorizedAccessException)
+                && error.HResult is (unchecked((int)0x80070005) or unchecked((int)0x80070020) or unchecked((int)0x80070021)))
+            {
+                log($"Windows deferred the {phase} rename (0x{error.HResult:X8}); retry {attempt + 1} of {retryLimit}.");
+                Thread.Sleep(250);
+                Paths.NoLinks(destination);
+                if (ReadInstallation(source, productId, allowMissingFiles) is null)
+                    throw new IOException($"The source disappeared before the {phase} rename: {source}", error);
+            }
         }
     }
 
