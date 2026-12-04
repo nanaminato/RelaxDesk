@@ -342,7 +342,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             audioOffers.Writer, audioLifetime.Cancel, activeCts.Token);
         var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, activeCts.Token);
         var decodeTask = Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
-        var audioTask = RunAudioAsync(client, audioOffers.Reader, audioLifetime.Token);
+        var audioTask = RunAudioAsync(client, audioOffers.Reader, diagnosticId, audioLifetime.Token);
         var telemetryTask = Task.Run(async () =>
         {
             int ticks = 0;
@@ -433,25 +433,30 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
     }
 
-    async Task RunAudioAsync(SessionClient client, ChannelReader<Packet> offers, CancellationToken cancellation)
+    async Task RunAudioAsync(SessionClient client, ChannelReader<Packet> offers, string diagnosticId, CancellationToken cancellation)
     {
         Stream? stream = client.AudioData;
+        long recoveryAttempt = 0;
         try
         {
             while (stream is not null)
             {
                 var current = stream;
                 using var player = new AndroidAudioPlayer();
+                var path = client.AudioPath;
+                long attempt = recoveryAttempt;
+                Action? onFirstWrite = DiagnosticLogPreference.Enabled ? () =>
+                    global::Android.Util.Log.Info("RelaxDesk", $"audio_first_write correlation_id={diagnosticId} recovery_attempt={attempt} path={path}") : null;
                 lock (audioLock)
                 {
                     player.Muted = audioMuted;
                     audioPlayer = player;
                     audioPathStatus = AndroidStrings.Format("Viewer.AudioPath",
-                        SessionPaths.Label(client.AudioPath, AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true));
+                        SessionPaths.Label(path, AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true));
                 }
                 var playback = Task.Run(async () =>
                 {
-                    try { await player.RunAsync(current, cancellation).ConfigureAwait(false); }
+                    try { await player.RunAsync(current, cancellation, onFirstWrite).ConfigureAwait(false); }
                     finally
                     {
                         current.Dispose();
@@ -478,6 +483,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                     await Observe(playback).ConfigureAwait(false);
                 }
                 stream = await client.ReattachAudio(offer, cancellation).ConfigureAwait(false);
+                recoveryAttempt = offer.Sequence;
             }
         }
         catch (ChannelClosedException) { }

@@ -26,7 +26,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
         }
     }
 
-    public async Task RunAsync(System.IO.Stream audioStream, CancellationToken ct)
+    public async Task RunAsync(System.IO.Stream audioStream, CancellationToken ct, Action? onFirstWrite = null)
     {
         try
         {
@@ -62,7 +62,12 @@ internal sealed class AndroidAudioPlayer : IDisposable
                 {
                     try { track.Flush(); } catch { }
                 }
-                track.Write(frame.Data, 0, frame.Data.Length, WriteMode.Blocking);
+                int written = track.Write(frame.Data, 0, frame.Data.Length, WriteMode.Blocking);
+                if (written > 0 && onFirstWrite is not null)
+                {
+                    onFirstWrite();
+                    onFirstWrite = null;
+                }
             }
         }
         catch (System.OperationCanceledException) when (ct.IsCancellationRequested) { }

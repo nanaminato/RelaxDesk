@@ -183,6 +183,8 @@ Android Viewer 出画后也会探测默认网络变化，与 Windows 共用 500 
 
 Windows 和 Android Viewer 可协商 `audio-recovery-v1`。Host 检测到系统音频传输中断后，通过原授权控制流发放短期一次性票据。Viewer 使用固定证书的 TLS 建立独立音频附件，旧的播放实例结束后再启动新实例，并保留静音设置。每个会话最多重接两次，每次最多等待 8 秒。回环验证入口为 `--audio-recovery-tls` 和 `--relay-host <Host.dll>`，覆盖错误证书、票据重放和 Relay 通道隔离。Android 的 AudioTrack 切换需在真机验证。
 
+启用 Android 诊断后，`audio_first_write` 表示 AudioTrack 已接受该音频流的首批样本。用 `correlation_id` 与视频首帧关联，`recovery_attempt=0` 为初始音频流，正值为重接提议序号。静音期间不会写入样本。该记录用于确认应用提交播放的时间点，听感与设备实际输出需另测。
+
 ## 8. UI 与安全
 
 设备列表显示在线/离线/未知、当前路径（LAN/VPN/IPv6/P2P/Relay/混合）和已测 RTT；编辑页可添加多个手工地址和目录别名、查看已发现地址、设置自动/仅直连/指定路径。无实际探测不显示虚假在线或 RTT。Windows/Android 国际化沿用现有资源。默认不持续高频扫描，后台探测限流，移动端考虑电量。目录和 Relay 继续执行配额、票据绑定、认证、撤销；候选来源不可信，限制长度、数量、TTL、请求频率和允许范围，防止 SSRF、LAN 扫描及反射放大；不记录密码、票据、完整 IP 或设备 ID 到公共指标。不得降低端到端 TLS 固定、首次本机审批及设备证明。
