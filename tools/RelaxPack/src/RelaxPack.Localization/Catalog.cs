@@ -11,6 +11,7 @@ public sealed class Catalog
     private static readonly Dictionary<string, string[]> Messages = new(StringComparer.Ordinal)
     {
         ["cliHelp"] = ["RelaxPack commands", "RelaxPack 命令", "RelaxPack 命令", "RelaxPack コマンド"],
+        ["cliDriverInfInvalid"] = ["INF verification failed. Supply a Windows driver INF with a valid DriverVer and its trusted catalog in the same directory.", "INF 验证失败。请提供含有效 DriverVer 的 Windows 驱动 INF，并在同一目录放置其受信任的 Catalog。", "INF 驗證失敗。請提供含有效 DriverVer 的 Windows 驅動 INF，並在同一資料夾放置其受信任的 Catalog。", "INF の検証に失敗しました。有効な DriverVer を持つ Windows ドライバー INF と信頼されたカタログを同じフォルダーに配置してください。"],
         ["cliUsage"] = ["Invalid command or argument count. Run relaxpack help.", "命令或参数数量无效。请运行 relaxpack help。", "命令或引數數量無效。請執行 relaxpack help。", "コマンドまたは引数の数が無効です。relaxpack help を実行してください。"],
         ["cliInvalidPackageDigest"] = ["Supply exactly 64 hexadecimal SHA-256 digits.", "请提供恰好 64 位十六进制 SHA-256。", "請提供恰好 64 位十六進位 SHA-256。", "SHA-256 を 64 桁の 16 進数で指定してください。"],
         ["cliPackageDigestMismatch"] = ["Installer SHA-256 mismatch (expected / actual).", "安装包 SHA-256 不匹配（预期值 / 实际值）。", "安裝套件 SHA-256 不符（預期值 / 實際值）。", "インストーラーの SHA-256 が一致しません（期待値 / 実際の値）。"],

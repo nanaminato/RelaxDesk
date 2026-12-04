@@ -107,6 +107,8 @@ Semantic validation reports `diagnostic.path` for schema version, metadata, sour
 
 `inspect --runtime-requirements` reads the Windows apphost architecture and the adjacent `.runtimeconfig.json` without executing the app or invoking MSBuild. It emits a JSON array of supported framework requirements or `null` for self-contained apps, missing sidecars, and configurations that use unsupported settings.
 
+On Windows, `inspect --driver-inf PATH` reads an INF's `DriverVer` and asks SetupAPI to verify its signature against the associated catalog. The result reports the local INF and catalog paths, version, signer and inspector architecture. Verification failures return `DRIVER_INF_INVALID` with exit code 4. This read-only preflight covers the INF signature. Driver package member verification and deployment are separate stages described in the [driver deployment design](docs/DRIVER-AND-RUNTIME-DEPLOYMENT.md).
+
 `plan --deployment` reports the files selected for a fresh install, their combined uncompressed length in `payloadBytes`, the destination template, prerequisites, and operation access and failure behavior. The size describes the selected source files at planning time. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
 
 `registryTargets` lists the hive, key, value name, and Windows type for declared registry values and user environment variables. An empty value name means the default value. Studio's deployment preview displays these targets, and the CLI continues to include the original `registry` and `environmentVariables` declarations. Windows Installed Apps registration is reported separately in `installedApp`.

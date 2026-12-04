@@ -154,6 +154,28 @@ try {
         throw 'CLI did not reject an unexpected package digest on stderr.'
     }
 
+    $unsignedInf = Join-Path $output 'unsigned-driver.inf'
+    @'
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%Provider%
+CatalogFile=unsigned-driver.cat
+DriverVer=12/04/2026,1.2.3.4
+[Strings]
+Provider="RelaxPack Test"
+'@ | Set-Content -LiteralPath $unsignedInf -Encoding ascii
+    foreach ($language in 'en-US', 'zh-CN', 'zh-TW', 'ja-JP') {
+        $unexpectedOutput = & dotnet $cli --language $language inspect --driver-inf $unsignedInf 2> $diagnosticFile
+        $inspectExit = $LASTEXITCODE
+        $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+        if ($inspectExit -ne 4 -or $unexpectedOutput -or $diagnostic.code -cne 'DRIVER_INF_INVALID' -or
+            $diagnostic.message -notmatch '0x[0-9A-F]{8}') {
+            throw "SetupAPI did not reject the unsigned INF in $language."
+        }
+    }
+
     $generatedProject = Join-Path $output 'generated-project.json'
     $missingSource = Join-Path $output 'missing-source'
     foreach ($initArguments in @(

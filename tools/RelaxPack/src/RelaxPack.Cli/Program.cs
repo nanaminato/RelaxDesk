@@ -3,6 +3,7 @@ using RelaxPack.Compiler;
 using RelaxPack.Core;
 using RelaxPack.DotNet;
 using RelaxPack.Localization;
+using RelaxPack.Windows;
 
 var catalog = new Catalog(Environment.GetEnvironmentVariable("RELAXPACK_LANGUAGE"));
 try
@@ -85,6 +86,20 @@ try
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
             return 0;
         }
+        case "inspect" when args is [_, "--driver-inf", _]:
+            try
+            {
+                Console.WriteLine(JsonSerializer.Serialize(WindowsDriverStore.InspectInf(args[2]),
+                    new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
+                return 0;
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidDataException
+                or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                string detail = error is System.ComponentModel.Win32Exception windows
+                    ? $" (0x{unchecked((uint)windows.NativeErrorCode):X8})" : "";
+                return Report(new("DRIVER_INF_INVALID", catalog["cliDriverInfInvalid"] + detail), 4);
+            }
         case "inspect" when args is [_, "--runtime-requirements", _]:
             if (!File.Exists(args[2]))
                 throw new FileNotFoundException("Windows apphost was not found.", args[2]);
@@ -193,6 +208,7 @@ static string[] Usage() =>
         "init PROJECT DIRECTORY [ID NAME VERSION PUBLISHER] [--entry EXE]",
         "inspect --package SETUP [--sha256 HEX]",
         "inspect --runtime-requirements EXE",
+        "inspect --driver-inf INF",
         "validate PROJECT",
         "plan PROJECT",
         "plan --deployment PROJECT [--components ID,ID]",

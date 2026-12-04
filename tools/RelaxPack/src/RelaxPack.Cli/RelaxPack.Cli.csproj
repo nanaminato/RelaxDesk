@@ -4,6 +4,7 @@
     <ProjectReference Include="..\RelaxPack.Compiler\RelaxPack.Compiler.csproj" />
     <ProjectReference Include="..\RelaxPack.DotNet\RelaxPack.DotNet.csproj" />
     <ProjectReference Include="..\RelaxPack.Localization\RelaxPack.Localization.csproj" />
+    <ProjectReference Include="..\RelaxPack.Windows\RelaxPack.Windows.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
