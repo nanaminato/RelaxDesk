@@ -141,6 +141,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 用 `e95ed72` ARM64 Viewer 在平板建立只含设备 ID 的记录，未填写主直连或备用地址。合成 Host 在获准 Relay 会话上通告 TCP 候选，第一次首帧是 `PeerTcp` 视频和 `Relay` 控制。关闭会话和临时目录，确认目录端口不可达，再在同一个 Viewer 进程中打开原卡片。平板沿用固定 Host 证书指纹，Host 验证了同一设备密钥。第二次视频和控制均走 `DirectTcp`，尝试开始至首帧 1,122 ms，协商完成至首帧 357 ms。TCP 转发夹具仅接受测试平板来源，连接同一个回环合成 Host。该实测覆盖内存候选离线复用，缓存续期另由 `--relay-host` 的模拟时钟验证。见 `build/adaptive-tablet-ice/tablet-offline-learned-candidate.log`。
 
+另一轮测试沿用上述平板和夹具，确认只含设备 ID 的记录在目录关闭时可在原 Viewer 进程内复用候选，从发起连接至 `DirectTcp` 首帧为 1,226 ms。随后完全重启 Viewer，在目录仍关闭且 Host 直连端口仍开放时打开同一张卡片。设备记录仍存在，新进程的连接在候选阶段失败，未出画。该实验验证已学习的地址只在进程内保留。见 `build/adaptive-tablet-ice/tablet-offline-cache-lifecycle.log`。
+
 ## Windows 11 Home 真实桌面
 
 2026-12-04 在同一 LAN 用 Samsung SM-X510（ARM64，API 36，`82d126e` APK）连接 Windows 11 Home 的物理桌面。操作者在 Host 本机与平板核对 TLS 指纹并批准共享，确认平板出画。日志显示视频和控制均为 `DirectQuic`，首帧 QUIC RTT 为 4,909 µs，尝试开始至首帧为 21,420 ms（包括用户确认与审批），协商完成至首帧为 6,972 ms。Host 的确切构建与显示配置未采集。见 `build/adaptive-tablet-ice/tablet-real-home-session.log`。
