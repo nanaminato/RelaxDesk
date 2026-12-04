@@ -41,15 +41,16 @@ $uninstallKey = "HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/Relax
 $packages = foreach ($version in '1.0', '2.0') {
     $display = "RelaxPack test worker $version ($product)"
     $projectPath = Join-Path $output "project-$version.json"
-    [ordered]@{
-        schemaVersion = 1
-        scope = 'machine'
-        registerInstalledApp = $true
-        installedAppIcon = 'Example.Service.exe'
-        product = @{ id = $product; name = 'RelaxPack service fixture'; version = $version; publisher = 'Example' }
-        sources = @(@{ directory = 'payload'; include = @('Example.Service.exe') })
-        services = @(@{ name = $name; displayName = $display; executable = 'Example.Service.exe'; automaticStart = $version -eq '2.0' })
-    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $projectPath -Encoding utf8
+    $project = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'project.json') -Raw | ConvertFrom-Json -AsHashtable
+    $project.product.id = $product
+    $project.product.name = 'RelaxPack service fixture'
+    $project.product.version = $version
+    $project.sources[0].directory = 'payload'
+    $project.sources[0].include = @('Example.Service.exe')
+    $project.services[0].name = $name
+    $project.services[0].displayName = $display
+    $project.services[0].automaticStart = $version -eq '2.0'
+    $project | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $projectPath -Encoding utf8
     $result = dotnet $cliPath compile $projectPath $enginePath (Join-Path $output "setup-$version") | ConvertFrom-Json
     if ($LASTEXITCODE) { throw "Setup build failed for version $version." }
     $setup = $result.artifacts[0]

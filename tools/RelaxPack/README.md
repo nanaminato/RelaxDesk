@@ -181,7 +181,15 @@ Use `services` or Studio's Services tab for executables that implement the Windo
 
 Windows hosted acceptance verified a real SCM upgrade from manual to automatic startup, confirmed the service stayed stopped after upgrade, and removed it through the registered cached uninstaller. On Windows Home, Studio opened the automatic-start example and saved it with manual startup selected. The CLI accepted the saved project and its deployment plan reflected the edit. Boot-time startup was not exercised. [SCM acceptance](https://github.com/nanaminato/RelaxDesk/actions/runs/47011305293)
 
-The [Windows service example](examples/windows-service) builds a self-contained Native AOT service and two Setup.exe versions. From this directory, use the harness below to build the fixtures. On a disposable Windows test machine, add `-RunElevated` from an administrator PowerShell session to exercise SCM registration, start/stop, running-service rejection, upgrade and uninstall. The harness emits `service-result.json` with the unique test product ID, paths and outcome.
+The [Windows service project](examples/windows-service/project.json) packages a self-contained Native AOT service. Publish its files, then open the same JSON in Studio or compile it with the CLI. Use the architecture of your engine for the service publish.
+
+```powershell
+dotnet publish examples/windows-service/Example.Service.csproj -c Release -r win-x64 -p:PublishAot=true -p:DebugType=None -o out/service-example-publish
+dotnet $cli validate examples/windows-service/project.json
+dotnet $cli compile examples/windows-service/project.json out/engine/RelaxPack.Bootstrapper.exe out/service-example-setup
+```
+
+The lifecycle harness builds two Setup.exe versions with a unique test product ID. On a disposable Windows test machine, add `-RunElevated` from an administrator PowerShell session to exercise SCM registration, start/stop, running-service rejection, upgrade and uninstall. The harness emits `service-result.json` with the paths and outcome.
 
 ```powershell
 .\examples\windows-service\Test-ServicePackage.ps1 -Cli $cli -Engine out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory out/service-acceptance
