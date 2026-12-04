@@ -349,7 +349,7 @@ try
     }
 
     using var cancellation = new CancellationTokenSource();
-    using StreamWriter? log = OpenLog(logPath, directory);
+    using var log = OpenLog(logPath, directory, error => Console.Error.WriteLine($"{catalog["logWriteFailed"]}\n{error.Message}"));
     Console.CancelKeyPress += (_, eventData) =>
     {
         eventData.Cancel = true;
@@ -442,23 +442,19 @@ try
     }
     catch (Exception error) when (error is OperationCanceledException || IsOperationFailure(error))
     {
-        try
+        if (error is OperationCanceledException)
         {
-            if (error is OperationCanceledException)
-            {
-                WriteLog("RESULT CANCELLED exitCode=5");
-                WriteLog(catalog["cancel"]);
-            }
-            else
-            {
-                WriteLog($"RESULT FAILED exitCode=4 exception={error.GetType().Name} hresult=0x{error.HResult:X8}");
-                string details = DescribeError(catalog, error);
-                WriteLog(details);
-                if (!string.Equals(details, error.Message, StringComparison.Ordinal))
-                    WriteLog(error.Message);
-            }
+            WriteLog("RESULT CANCELLED exitCode=5");
+            WriteLog(catalog["cancel"]);
         }
-        catch (IOException) { /* Preserve the original error if writing its diagnostic failed. */ }
+        else
+        {
+            WriteLog($"RESULT FAILED exitCode=4 exception={error.GetType().Name} hresult=0x{error.HResult:X8}");
+            string details = DescribeError(catalog, error);
+            WriteLog(details);
+            if (!string.Equals(details, error.Message, StringComparison.Ordinal))
+                WriteLog(error.Message);
+        }
         throw;
     }
     return 0;
@@ -562,7 +558,7 @@ static int RelaunchElevated(string[] args, string? selectedLanguage = null)
     }
 }
 
-static StreamWriter? OpenLog(string? path, string directory)
+static DeploymentLog? OpenLog(string? path, string directory, Action<Exception> reportFailure)
 {
     if (path is null)
         return null;
@@ -571,5 +567,6 @@ static StreamWriter? OpenLog(string? path, string directory)
     if (!Path.IsPathRooted(relative) && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
         throw new IOException("Write the log outside the installation directory.");
     Paths.NoLinks(path);
-    return new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = true };
+    var writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = true };
+    return new DeploymentLog(writer, reportFailure);
 }

@@ -139,6 +139,8 @@ Omit `--timestamp` for offline signing. Verify the release signature with the Wi
 
 When a log is open, Setup records a language-independent `RESULT SUCCESS`, `RESULT FAILED`, or `RESULT CANCELLED` line with its exit code. Failures record the exception type and HRESULT, the display message, and the original diagnostic when it differs. The log is opened after the initial argument, package and confirmation checks. Early exits and interrupted processes can leave no result line, so automation should also read the process exit code.
 
+Setup requires the requested new log file to open before deployment begins. If the log becomes unwritable during the operation, Setup warns once on standard error and continues the transaction. The log can be incomplete, and the process exit code still reports the deployment outcome.
+
 To ship a custom installer language, use Studio's **Installer messages** tab or set `installerCatalogs` in project JSON. Enter one row per language and message key in Studio. For example, this entry adds a French completion message to Setup.exe.
 
 ```json

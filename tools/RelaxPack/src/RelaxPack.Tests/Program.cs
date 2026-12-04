@@ -141,6 +141,19 @@ using (var archive = Bundle.Open(input))
 }
 using (var input = File.OpenRead(first[0]))
 using (var archive = Bundle.Open(input))
+{
+    var failedWriter = new FailingDeploymentWriter();
+    var logFailures = new List<Exception>();
+    using (var log = new DeploymentLog(failedWriter, logFailures.Add))
+        Installer.Apply(root, archive, inspected.Manifest, "install", log.WriteLine);
+    Require(File.Exists(Path.Combine(root, "nested", "app.txt")) && failedWriter.Attempts == 1
+        && logFailures is [IOException { Message: "Test log write failure." }],
+        "A failing log interrupted the transaction or reported repeated failures");
+}
+Run(first[0], 0, "--uninstall");
+Require(!Directory.Exists(root), "The installation from the log failure test could not be uninstalled");
+using (var input = File.OpenRead(first[0]))
+using (var archive = Bundle.Open(input))
 using (var cancel = new CancellationTokenSource())
 {
     var manifest = Bundle.ReadManifest(archive);
@@ -982,6 +995,19 @@ static void Require(bool result, string reason)
 {
     if (!result)
         throw new InvalidOperationException(reason);
+}
+
+sealed class FailingDeploymentWriter : StringWriter
+{
+    public int Attempts { get; private set; }
+
+    public override void WriteLine(string? value)
+    {
+        Attempts++;
+        throw new IOException("Test log write failure.");
+    }
+
+    protected override void Dispose(bool disposing) => throw new IOException("Test log close failure.");
 }
 
 sealed class AcceptanceRegistry : IUserRegistry

@@ -74,6 +74,7 @@ public sealed class Catalog
         ["cancelInProgress"] = ["Cancelling and cleaning up…", "正在取消并清理…", "正在取消並清理…", "キャンセルして後処理しています…"],
         ["cancel"] = ["Operation canceled.", "操作已取消。", "操作已取消。", "操作をキャンセルしました。"],
         ["failed"] = ["Operation failed", "操作失败", "操作失敗", "操作に失敗しました"],
+        ["logWriteFailed"] = ["The installation log could not be written and may be incomplete.", "无法写入安装日志，日志可能不完整。", "無法寫入安裝記錄，記錄可能不完整。", "インストール ログに書き込めなかったため、ログが不完全な可能性があります。"],
         ["fileInUse"] = ["A file is in use. Close the application and retry.", "文件正在使用。请关闭应用程序后重试。", "檔案正在使用中。請關閉應用程式後再試。", "ファイルは使用中です。アプリケーションを閉じてから再試行してください。"],
         ["insufficientDiskSpace"] = ["There is not enough disk space to prepare the installation files. Free up space and retry.", "磁盘空间不足，无法准备安装文件。请释放空间后重试。", "磁碟空間不足，無法準備安裝檔案。請釋放空間後再試。", "インストール ファイルを準備するための空き容量が不足しています。空き容量を増やして再試行してください。"],
         ["requiredDiskBytes"] = ["Required (bytes)", "所需空间（字节）", "所需空間（位元組）", "必要容量（バイト）"],
