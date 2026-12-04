@@ -160,7 +160,7 @@ Inno 工作集只采样由测试脚本直接启动的进程，未统计其子进
 | Host | Self-contained | `f934495` | 239,005,480 | 1,065 | 536,204,898 | 538,204,152 |
 | Viewer | Self-contained | `f934495` | 116,344,688 | 434 | 267,223,236 | 268,047,016 |
 
-`Build-RoleCandidates.ps1` 会逐个检查角色入口的发布方式和架构，并在 `candidates.json` 中记录各应用及其运行时要求。Host Service 和 ElevatedInput 必须是 x64 自包含发布。非单文件的自包含应用还要包含本地的 hostfxr、hostpolicy、CoreCLR 和核心库。生成的安装先决条件取自实际 Framework-dependent 载荷。
+`Build-RoleCandidates.ps1` 会逐个检查角色入口的发布方式和架构，并在 `candidates.json` 中记录各应用及其运行时要求。Host Service 和 ElevatedInput 必须是 x64 自包含发布。非单文件的自包含应用还要包含 x64 的本地 hostfxr、hostpolicy、CoreCLR 和托管核心库。生成的安装先决条件取自实际 Framework-dependent 载荷。所有 win-x64 角色候选包都使用 x64 Bootstrapper，包括从工具目录自动发现引擎的构建。
 
 使用 `f934495` 自包含候选 Setup 中经哈希核对的原始载荷重新组装输入 ZIP 后，Host 的 .NET Runtime Pack 为 404,070,408 字节，其他原生 PE 为 112,540,672 字节。Viewer 分别为 143,484,024 和 111,435,264 字节。重新生成的两份 Setup 均通过安装、程序启动、卸载和角色隔离测试。
 

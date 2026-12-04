@@ -49,7 +49,24 @@ $cliExtension = [IO.Path]::GetExtension($Cli)
 if ($cliExtension -notin '.dll', '.exe' -or !(Test-Path -LiteralPath $Cli -PathType Leaf)) {
     throw 'Supply a RelaxPack CLI .exe or .dll.'
 }
-if ($Engine) { $Engine = (Resolve-Path -LiteralPath $Engine).Path }
+function Read-PeHeader([string] $path) {
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        $image = [Reflection.PortableExecutable.PEReader]::new($stream, [Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen)
+        try {
+            if ($image.PEHeaders.PEHeader) { $image.PEHeaders }
+        } catch [BadImageFormatException] {
+            # Extensions alone do not identify executables.
+        } finally { $image.Dispose() }
+    } finally { $stream.Dispose() }
+}
+if ($Engine) {
+    $Engine = (Resolve-Path -LiteralPath $Engine).Path
+    $header = Read-PeHeader $Engine
+    if (!$header -or $header.CorHeader -or $header.CoffHeader.Machine -ne 'Amd64') {
+        throw 'The win-x64 role installers require a native x64 Bootstrapper.'
+    }
+}
 function Invoke-RelaxPack {
     if ($cliExtension -ieq '.dll') { & dotnet $Cli @args }
     else { & $Cli @args }
@@ -100,15 +117,8 @@ function Measure-RolePayload($payload, $files) {
             continue
         }
         if ([IO.Path]::GetExtension($file.path) -notin '.dll', '.exe', '.sys') { continue }
-        $stream = [IO.File]::OpenRead((Join-Path $payload $file.path))
-        try {
-            $image = [Reflection.PortableExecutable.PEReader]::new($stream, [Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen)
-            try {
-                if ($image.PEHeaders.PEHeader -and !$image.PEHeaders.CorHeader) { $nativeBytes += $file.bytes }
-            } catch [BadImageFormatException] {
-                # A file extension alone does not establish that the file is native code.
-            } finally { $image.Dispose() }
-        } finally { $stream.Dispose() }
+        $header = Read-PeHeader (Join-Path $payload $file.path)
+        if ($header -and !$header.CorHeader) { $nativeBytes += $file.bytes }
     }
     @{ RuntimeBytes = $runtimeBytes; NativeBytes = $nativeBytes }
 }
@@ -141,8 +151,14 @@ function Get-RoleApplications($inputRole) {
         if ($expectedMode -eq 'self-contained' -and !$report.singleFile) {
             $directory = Split-Path -Parent $executable
             foreach ($file in 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'System.Private.CoreLib.dll') {
-                if (!(Test-Path -LiteralPath (Join-Path $directory $file) -PathType Leaf)) {
+                $runtimeFile = Join-Path $directory $file
+                if (!(Test-Path -LiteralPath $runtimeFile -PathType Leaf)) {
                     throw "Self-contained $role/$entry is missing $file."
+                }
+                $header = Read-PeHeader $runtimeFile
+                if (!$header -or $header.CoffHeader.Machine -ne 'Amd64' -or
+                    [bool]$header.CorHeader -ne ($file -eq 'System.Private.CoreLib.dll')) {
+                    throw "Self-contained $role/$entry has an invalid or non-x64 $file."
                 }
             }
         }
@@ -319,11 +335,11 @@ $results = foreach ($inputRole in $verified) {
     }
     $inspection = Invoke-RelaxPack inspect --package $exe | ConvertFrom-Json
     if ($LASTEXITCODE -or $inspection.sha256 -cne $detail[0].sha256 -or $inspection.bytes -ne $detail[0].bytes -or
-        $inspection.hasCertificateTable -ne $signed -or $inspection.engineArchitecture -notin @('x64', 'arm64') -or
+        $inspection.hasCertificateTable -ne $signed -or $inspection.engineArchitecture -cne 'x64' -or
         $inspection.manifest.product.id -cne $project.product.id -or
         $inspection.manifest.product.version -cne $project.product.version -or
         ($inputRole.Driver -and (!$inspection.manifest.driverDeviceDeployment -or
-            $inspection.manifest.scope -cne 'machine' -or $inspection.engineArchitecture -cne 'x64'))) {
+            $inspection.manifest.scope -cne 'machine'))) {
         throw "Compiled installer did not match the candidate identity or build report: $role"
     }
     $manifest = $inspection.manifest
