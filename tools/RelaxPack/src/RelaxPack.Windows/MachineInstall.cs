@@ -37,7 +37,8 @@ public static class MachineInstall
         string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         if (Path.IsPathFullyQualified(programFiles)
             && Path.GetRelativePath(programFiles, path).StartsWith("RelaxPack.", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("A user-scoped package cannot target a machine installation directory.");
+            throw new InstallDestinationException(InstallDestinationFailure.MachineDirectoryForUserPackage, path,
+                "A user-scoped package cannot target a machine installation directory.");
     }
 
     internal static void Prepare(string root, string productId, bool createIfMissing)

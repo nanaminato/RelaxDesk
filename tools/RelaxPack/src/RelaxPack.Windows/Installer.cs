@@ -35,10 +35,7 @@ public static class Installer
             throw new UnauthorizedAccessException("Run receipt-based user uninstall without elevation.");
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         MachineInstall.PreventUserScopeOverlap(root);
-        var drive = new DriveInfo(Path.GetPathRoot(root)!);
-        if (drive.DriveType != DriveType.Fixed || root.Length <= drive.Name.Length)
-            throw new IOException("Choose a non-root directory on a local fixed drive.");
-        Paths.ValidateRelative(root[drive.Name.Length..].Replace(Path.DirectorySeparatorChar, '/'));
+        ValidateLocalDestination(root);
         return ReadUninstallReceipt(root, productId, machine: false);
     }
 
@@ -98,10 +95,7 @@ public static class Installer
             MachineInstall.Prepare(root, manifest.Product.Id, createIfMissing: operation == "install");
         else
             MachineInstall.PreventUserScopeOverlap(root);
-        var drive = new DriveInfo(Path.GetPathRoot(root)!);
-        if (drive.DriveType != DriveType.Fixed || root.Length <= drive.Name.Length)
-            throw new IOException("Choose a non-root directory on a local fixed drive.");
-        Paths.ValidateRelative(root[drive.Name.Length..].Replace(Path.DirectorySeparatorChar, '/'));
+        var drive = ValidateLocalDestination(root);
         string parent = Path.GetDirectoryName(root)!;
         Paths.NoLinks(root);
         if (operation == "install" && !Path.Exists(Path.Combine(root, Paths.ReceiptName))
@@ -110,7 +104,8 @@ public static class Installer
             for (string? ancestor = parent; ancestor is not null; ancestor = Path.GetDirectoryName(ancestor))
             {
                 if (Path.Exists(Path.Combine(ancestor, Paths.ReceiptName)))
-                    throw new IOException("Choose an installation directory outside an existing RelaxPack installation.");
+                    throw new InstallDestinationException(InstallDestinationFailure.NestedInstallation, root,
+                        "Choose an installation directory outside an existing RelaxPack installation.");
             }
         }
         Directory.CreateDirectory(parent);
@@ -349,6 +344,16 @@ public static class Installer
             if (discardStaging && Directory.Exists(staging))
                 Directory.Delete(staging, recursive: true);
         }
+    }
+
+    private static DriveInfo ValidateLocalDestination(string root)
+    {
+        var drive = new DriveInfo(Path.GetPathRoot(root)!);
+        if (drive.DriveType != DriveType.Fixed || root.Length <= drive.Name.Length)
+            throw new InstallDestinationException(InstallDestinationFailure.LocalFixedDriveRequired, root,
+                "Choose a non-root directory on a local fixed drive.");
+        Paths.ValidateRelative(root[drive.Name.Length..].Replace(Path.DirectorySeparatorChar, '/'));
+        return drive;
     }
 
     private static FileStream AcquireTransactionLock(string root, string lockPath)

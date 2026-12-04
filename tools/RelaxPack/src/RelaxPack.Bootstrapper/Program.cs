@@ -437,6 +437,13 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
     {
         InstallFileInUseException occupied => $"{catalog["fileInUse"]}\n{occupied.RelativePath}",
         InstallTransactionBusyException busy => $"{catalog["transactionBusy"]}\n{busy.Directory}",
+        InstallDestinationException destination => (destination.Failure switch
+        {
+            InstallDestinationFailure.LocalFixedDriveRequired => catalog["destinationOnLocalDrive"],
+            InstallDestinationFailure.NestedInstallation => catalog["destinationOutsideInstallation"],
+            InstallDestinationFailure.MachineDirectoryForUserPackage => catalog["destinationOutsideMachineScope"],
+            _ => destination.Message
+        }) + $"\n{destination.Destination}",
         RegistryValueConflictException conflict => $"{catalog["registryValueConflict"]}\n{conflict.Hive}/{conflict.Key}\n"
             + (conflict.ValueName.Length == 0 ? catalog["registryDefaultValue"] : conflict.ValueName),
         _ => error.Message

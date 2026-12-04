@@ -52,6 +52,10 @@ File.WriteAllText(projectPath, "{\"schemaVersion\":1,\"unexpected\":true}");
 Expect<JsonException>(() => PackageCompiler.Load(projectPath));
 
 var first = PackageCompiler.Compile(project, projectPath, engine, Path.Combine(work, "v1"));
+string driveRoot = Path.GetPathRoot(work)!;
+string driveError = RunProcess(first[0], 4, ["--silent", "--directory", driveRoot, "--language", "en-US"]);
+Require(driveError.Contains("Choose a folder below the root of a local fixed drive.", StringComparison.Ordinal)
+    && driveError.Contains(driveRoot, StringComparison.Ordinal), "Setup did not identify the rejected drive root");
 string busyRoot = Path.Combine(work, "busy-install");
 using (var heldLock = new FileStream(busyRoot + ".relaxpack-lock", FileMode.CreateNew, FileAccess.ReadWrite,
     FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose))
@@ -80,7 +84,9 @@ Require(new FileInfo(receiptSetup).Length > new FileInfo(extractedEngine).Length
 RunProcess(extractedEngine, 0, ["--version"]);
 RunProcess(receiptSetup, 0, ["--silent", "--directory", receiptRoot]);
 string nestedInstall = Path.Combine(receiptRoot, "new-parent", "nested-install");
-RunProcess(first[0], 4, ["--silent", "--directory", nestedInstall]);
+string nestedError = RunProcess(first[0], 4, ["--silent", "--directory", nestedInstall, "--language", "en-US"]);
+Require(nestedError.Contains("Choose a folder outside the existing RelaxPack installation.", StringComparison.Ordinal)
+    && nestedError.Contains(nestedInstall, StringComparison.Ordinal), "Setup did not identify the rejected nested directory");
 Require(!Directory.Exists(Path.GetDirectoryName(nestedInstall)), "Nested setup changed the existing installation");
 Directory.CreateDirectory(nestedInstall);
 RunProcess(first[0], 4, ["--silent", "--directory", nestedInstall]);
