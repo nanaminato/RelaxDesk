@@ -1,0 +1,28 @@
+# Windows driver deployment and mixed application packages
+
+RelaxPack consumes published files. Product-specific driver identities, migration rules and application build choices live in the consuming repository. The native installer remains independent of the application runtime.
+
+## Delivery stages
+
+1. Let product packaging scripts invoke a precompiled CLI executable, a managed CLI DLL, or a complete tools bundle. Preserve input receipts and revision checks. Keep driver-bearing recipes gated.
+2. Extend the existing runtime requirement model with component ownership. Resolve selection before prerequisite checks and use the receipt selection for maintenance. Keep existing unscoped requirements as base requirements. Report unresolved artifact classification separately from packages with a known bundled runtime. Surface the resolved prerequisites in Studio and deployment plans.
+3. Add declarations and preflight for machine-scope driver packages. Each declaration identifies an INF, associated package files and optional component. A ROOT device is explicitly declared by hardware ID. Validate that all required files are selected together. Show privileges, device creation and reboot effects in the plan.
+4. Integrate owned driver operations and recovery with the installer. Release the driver path only after mock coverage and dedicated VM validation. Replace RelaxDesk's driver-bearing Host guard only after the equivalent machine-scope recipe passes migration and lifecycle tests.
+
+## Trust and platform boundary
+
+Reuse MachineInstall for elevation, the protected directory, ACL checks and the transaction lock. Reject driver declarations in a user-scope package. Resolve package paths inside verified staging, identify the architecture-specific INF and catalog using Windows metadata, and verify catalog trust and package-member digests before changing driver state. Match x64 or ARM64 and let Windows enforce its PnP signature policy. Runtime prerequisites continue to use DotNetRuntime. Runtime installation and downloads require a separate feature.
+
+Evaluate the existing consumer SetupAPI implementation for transferable API calls and ownership lessons. Use a small injectable Windows driver-store adapter. Verify INF class, provider, version and hardware IDs before effectful calls. Support staging independently of binding. For root creation, track the exact new instance, and forbid adopting an existing instance solely because it has the requested hardware ID.
+
+## Recovery contract
+
+Persist intent before each external operation in the protected product container. Record driver package identity, version, published INF, hardware ID, device instance ID, ownership and pending operation. Outcomes distinguish Success, AlreadyInstalled, RebootRequired, Failed and RecoveryRequired. Treat a pre-existing store entry as shared by default. A retry first reconciles observed state with the recorded intent. If ownership or the result is ambiguous, preserve records and report RecoveryRequired.
+
+During uninstall, reconcile driver operations before removing maintenance files and keep the worker and journal until pending reboots are confirmed. Never force-delete a driver package still used by other devices. Record the prior package and binding before upgrades. An ambiguous rollback leaves recoverable state and an error result. Generic external actions remain independent.
+
+## Release evidence
+
+Validate standard Viewer and Host framework-dependent and self-contained packages, plus both driver-bearing Host variants. Host service and elevated input retain self-contained deployment. Record file count, compressed size, runtime and native dependency footprint, installed bytes, and engine size and startup timing. Compare engine measurements using the same architecture, build flags and test machine.
+
+Use mocks for ownership, access failures, retries, reboot and version conflicts. Use a disposable elevated Windows VM for real signed driver acquisition, device creation, rejection of invalid signatures, upgrade, uninstall and post-reboot confirmation. Keep Inno for the driver-bearing Host until migration has been verified. Confirm current-user packages and independent Host/Viewer uninstall remain unaffected.
