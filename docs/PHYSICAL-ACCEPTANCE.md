@@ -95,6 +95,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 平板使用临时 HTTPS 目录和 Relay 连接仅监听回环的合成 Host。平板核对目录及 Host 证书，完成设备证明及审批，从协商完成到 Relay 首帧为 194 ms。第一轮 ICE 提名并成功准备 QUIC，首帧后约 410 ms，媒体读取日志切到 UDP。同一关联 ID 随后记录 `PeerQuic` 视频及 `Relay` 控制。目录使用独立的临时数据库，测试后关闭。见 `build/adaptive-tablet-ice/tablet-retry.log`。该结果覆盖同一 LAN 上的真实 Android 后台 ICE 升级，跨 NAT 和实体切网仍需验证。
 
+同一平板在 Relay 空闲限时设为 30 秒的夹具中，ICE 升级后保持 `PeerQuic` 路径 35 秒。随后合成 Host 停止发送 UDP 视频和媒体心跳。平板在原连接关联 ID 上观察到视频回到 Relay，控制路径仍为 Relay。发出中断信号至测试端观察到回退为 5,980 ms，含日志轮询。见 `build/adaptive-tablet-ice-fallback/tablet-retry.log`。这次注入只作用于合成视频通道，未改变实体网络。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
