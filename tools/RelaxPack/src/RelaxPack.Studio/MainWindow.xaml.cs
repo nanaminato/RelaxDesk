@@ -751,11 +751,11 @@ public partial class MainWindow : Window
             Text("StudioPlanOperations")
         };
         var catalog = new Catalog(interfaceLanguage);
+        string Describe(string key) => Resources[$"StudioPlan.{key}"] as string ?? key;
         foreach (var operation in plan.Operations)
         {
-            string name = Resources[$"StudioPlan.{operation.Id}"] as string ?? operation.Id;
             string phases = string.Join(", ", operation.AppliesTo.Select(phase => catalog[phase]));
-            lines.Add($"• {name} ({phases})\n  {operation.RequiredAccess} → {operation.FailureBehavior}");
+            lines.Add($"• {Describe(operation.Id)} ({phases})\n  {Describe(operation.RequiredAccess)} → {Describe(operation.FailureBehavior)}");
         }
         lines.Add("");
         lines.Add(Text("StudioPlanFiles", Math.Min(filePreviewLimit, plan.Files.Length), plan.Files.Length));
