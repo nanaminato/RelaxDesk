@@ -184,16 +184,22 @@ static class HostListenChecks
         cache.Remember(profile, pin, endpoint, generation);
         if (cache.Read(profile, pin).Endpoint is not null) throw new InvalidOperationException("A revoked profile repopulated the cache");
         generation = cache.Read(profile, pin).Generation;
-        cache.ObserveAddresses(101, ["192.0.2.10/24", "2001:db8::10/64"]);
+        cache.ObserveLink(101, ["192.0.2.10/24", "2001:db8::10/64"]);
         cache.Remember(profile, pin, endpoint, generation);
-        cache.ObserveAddresses(100, ["192.0.2.99/24"]);
-        cache.ObserveAddresses(101, ["2001:db8::10/64", "192.0.2.10/24"]);
+        cache.ObserveLink(100, ["192.0.2.99/24"]);
+        cache.ObserveLink(101, ["2001:db8::10/64", "192.0.2.10/24"]);
         if (cache.Find(profile, pin) != oldHint || !cache.IsCurrent(generation))
             throw new InvalidOperationException("Unchanged active link addresses invalidated the cache");
-        cache.ObserveAddresses(101, ["192.0.2.11/24", "2001:db8::10/64"]);
+        cache.ObserveLink(101, ["192.0.2.11/24", "2001:db8::10/64"]);
         cache.Remember(profile, pin, endpoint, generation);
         if (cache.Find(profile, pin) is not null || cache.IsCurrent(generation))
             throw new InvalidOperationException("A changed active link address retained a hint from the old generation");
+        cache.ObserveLink(101, ["192.0.2.11/24", "2001:db8::10/64", "default:0.0.0.0/0:192.0.2.1"]);
+        generation = cache.Read(profile, pin).Generation;
+        cache.Remember(profile, pin, endpoint, generation);
+        cache.ObserveLink(101, ["192.0.2.11/24", "2001:db8::10/64", "default:0.0.0.0/0:192.0.2.2"]);
+        if (cache.Find(profile, pin) is not null || cache.IsCurrent(generation))
+            throw new InvalidOperationException("A changed default gateway retained an old direct hint");
         Console.WriteLine("PASS approved path cache pin, expiry, network generation and revocation");
     }
 

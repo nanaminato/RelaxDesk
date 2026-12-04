@@ -56,9 +56,14 @@ internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCa
     public override void OnLinkPropertiesChanged(Network network, LinkProperties linkProperties)
     {
         if (Volatile.Read(ref closed) != 0 || linkProperties.LinkAddresses is not { } addresses) return;
-        var snapshot = addresses.Select(address => address.ToString()!).ToArray();
-        DirectPaths.ObserveAddresses(network.NetworkHandle, snapshot);
-        if (changes.ObserveAddresses(network.NetworkHandle, snapshot, presented())) notify();
+        var snapshot = addresses.Select(address => address.ToString()!)
+            .Append($"interface:{linkProperties.InterfaceName}")
+            .Concat(linkProperties.Routes
+                .Where(route => route.Destination?.PrefixLength == 0)
+                .Select(route => $"default:{route.Destination}:{route.Gateway?.HostAddress}"))
+            .ToArray();
+        DirectPaths.ObserveLink(network.NetworkHandle, snapshot);
+        if (changes.ObserveLink(network.NetworkHandle, snapshot, presented())) notify();
     }
 
     protected override void Dispose(bool disposing)

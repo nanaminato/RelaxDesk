@@ -14,7 +14,7 @@ public sealed class ApprovedDirectPathCache
     readonly Dictionary<Guid, Entry> entries = [];
     long generation;
     long? defaultNetwork;
-    string[]? defaultAddresses;
+    string[]? defaultLink;
 
     sealed record Entry(string Fingerprint, ConnectionEndpoint Endpoint, long Timestamp);
 
@@ -44,7 +44,7 @@ public sealed class ApprovedDirectPathCache
         {
             if (defaultNetwork == handle) return;
             defaultNetwork = handle;
-            defaultAddresses = null;
+            defaultLink = null;
             InvalidateLocked();
         }
     }
@@ -55,19 +55,19 @@ public sealed class ApprovedDirectPathCache
         {
             if (defaultNetwork != handle) return;
             defaultNetwork = null;
-            defaultAddresses = null;
+            defaultLink = null;
             InvalidateLocked();
         }
     }
 
-    public void ObserveAddresses(long handle, IEnumerable<string> addresses)
+    public void ObserveLink(long handle, IEnumerable<string> linkEntries)
     {
         lock (sync)
         {
             if (defaultNetwork != handle) return;
-            var snapshot = addresses.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            if (defaultAddresses is not null && !defaultAddresses.SequenceEqual(snapshot)) InvalidateLocked();
-            defaultAddresses = snapshot;
+            var snapshot = linkEntries.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            if (defaultLink is not null && !defaultLink.SequenceEqual(snapshot)) InvalidateLocked();
+            defaultLink = snapshot;
         }
     }
 

@@ -7,7 +7,7 @@ public sealed class DefaultNetworkChange(long? initial)
     readonly Lock gate = new();
     long? current = initial;
     bool observed = initial is not null;
-    HashSet<string>? currentAddresses;
+    HashSet<string>? currentLink;
     public static bool CanRetry(Exception failure, bool changeObserved, bool hasApprovedPin) =>
         changeObserved && hasApprovedPin && (failure is OperationCanceledException || ConnectionRecovery.IsTransient(failure));
     public bool Observe(long network, bool hasPresented)
@@ -15,7 +15,7 @@ public sealed class DefaultNetworkChange(long? initial)
         lock (gate)
         {
             bool changed = observed && current != network;
-            if (current != network) currentAddresses = null;
+            if (current != network) currentLink = null;
             current = network;
             observed = true;
             return changed && hasPresented;
@@ -28,19 +28,19 @@ public sealed class DefaultNetworkChange(long? initial)
         {
             if (current != network) return false;
             current = null;
-            currentAddresses = null;
+            currentLink = null;
             return hasPresented;
         }
     }
 
-    public bool ObserveAddresses(long network, IEnumerable<string> addresses, bool hasPresented)
+    public bool ObserveLink(long network, IEnumerable<string> linkEntries, bool hasPresented)
     {
         lock (gate)
         {
             if (current != network) return false;
-            var snapshot = addresses.ToHashSet(StringComparer.Ordinal);
-            bool changed = currentAddresses is not null && !currentAddresses.SetEquals(snapshot);
-            currentAddresses = snapshot;
+            var snapshot = linkEntries.ToHashSet(StringComparer.Ordinal);
+            bool changed = currentLink is not null && !currentLink.SetEquals(snapshot);
+            currentLink = snapshot;
             return changed && hasPresented;
         }
     }
