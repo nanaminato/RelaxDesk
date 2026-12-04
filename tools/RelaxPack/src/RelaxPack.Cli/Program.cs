@@ -134,6 +134,10 @@ try
                     _ => Report(new("DRIVER_PACKAGE_INVALID", catalog["cliDriverPackageInvalid"] + detail), 4)
                 };
             }
+        case "inspect" when args is [_, "--deployment", _]:
+            Console.WriteLine(JsonSerializer.Serialize(DotNetArtifacts.InspectDeployment(args[2]),
+                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
+            return 0;
         case "inspect" when args is [_, "--runtime-requirements", _]:
             if (!File.Exists(args[2]))
                 throw new FileNotFoundException("Windows apphost was not found.", args[2]);
@@ -246,6 +250,7 @@ static string[] Usage() =>
         "init PROJECT DIRECTORY [ID NAME VERSION PUBLISHER] [--entry EXE]",
         "inspect --package SETUP [--sha256 HEX]",
         "inspect --runtime-requirements EXE",
+        "inspect --deployment EXE",
         "inspect --driver-inf INF",
         "inspect --driver-device INSTANCE_ID",
         "inspect --driver-hardware HARDWARE_ID",

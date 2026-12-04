@@ -597,12 +597,19 @@ public partial class MainWindow : Window
         string? folder = PickFolder(Text("StudioPickPublished"));
         if (folder is null || !ConfirmReplace())
             return;
+        var applications = Directory.EnumerateFiles(folder, "*.exe")
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .Select(InspectApplication)
+            .ToArray();
         string name = Path.GetFileName(folder);
         string id = Paths.IsProductId(name) ? name : "Example.Product";
         projectPath = Path.Combine(Path.GetDirectoryName(folder)!, "project.json");
         projectFileHash = null;
         ProjectLocation.SetResourceReference(TextBlock.TextProperty, "StudioUnsaved");
-        LoadForm(new Project(1, new(id, name, "1.0", "My Company"), [new Source(name)]));
+        var requirements = applications.SelectMany(application => application.Requirements).Distinct().ToArray();
+        LoadForm(new Project(1, new(id, name, "1.0", "My Company"), [new Source(name)],
+            RuntimeRequirements: requirements.Length == 0 ? null : requirements));
+        Log.Text = string.Join(Environment.NewLine, applications.Select(application => application.Message));
         savedJson = savedForm = null;
     });
 
@@ -611,19 +618,41 @@ public partial class MainWindow : Window
         var file = new OpenFileDialog { Filter = "Windows executable|*.exe" };
         if (file.ShowDialog(this) != true)
             return;
-        var requirements = DotNetArtifacts.InspectRuntimeRequirements(file.FileName);
-        if (requirements is null)
+        var (requirements, message) = InspectApplication(file.FileName);
+        if (requirements.Length > 0)
         {
-            Log.Text = Text("StudioNoRuntimeRequirements");
-            return;
+            var current = ReadCurrent(allowIncomplete: true);
+            var project = current with { RuntimeRequirements = (current.RuntimeRequirements ?? []).Union(requirements).ToArray() };
+            if (readingJson)
+                RawJson.Text = Serialize(project);
+            else
+                LoadForm(project);
         }
-        var current = ReadCurrent(allowIncomplete: true);
-        var project = current with { RuntimeRequirements = (current.RuntimeRequirements ?? []).Union(requirements).ToArray() };
-        if (readingJson)
-            RawJson.Text = Serialize(project);
-        else
-            LoadForm(project);
+        Log.Text = message;
     });
+
+    private (RuntimeRequirement[] Requirements, string Message) InspectApplication(string executable)
+    {
+        string name = Path.GetFileName(executable);
+        try
+        {
+            var inspection = DotNetArtifacts.InspectDeployment(executable);
+            string deployment = inspection.DeploymentType switch
+            {
+                "framework-dependent" => "StudioFrameworkDependent",
+                "self-contained" => "StudioSelfContained",
+                "native-aot" => "StudioNativeAot",
+                _ => "StudioUnknownDeployment"
+            };
+            string detail = inspection.Diagnostic is null
+                ? "" : $" ({Text("StudioUnconfirmedRuntime")} · {inspection.Diagnostic})";
+            return (inspection.RuntimeRequirements, $"{name} — {Text(deployment)}{detail}");
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+        {
+            return ([], $"{name} — {Text("StudioUnconfirmedRuntime")} (INVALID_DEPLOYMENT_METADATA)");
+        }
+    }
 
     private void AddSource(object sender, RoutedEventArgs args) => Attempt(() =>
     {

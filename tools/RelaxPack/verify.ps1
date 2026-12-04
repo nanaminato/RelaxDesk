@@ -27,6 +27,11 @@ try {
     $engineDirectory = Join-Path $output 'engine'
     & (Join-Path $PSScriptRoot 'publish-engine.ps1') -Runtime $runtime -Output $engineDirectory
     $engine = Join-Path $engineDirectory 'RelaxPack.Bootstrapper.exe'
+    $cli = Join-Path $PSScriptRoot 'src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+    $engineDeployment = & dotnet $cli inspect --deployment $engine | ConvertFrom-Json
+    if ($LASTEXITCODE -or $engineDeployment.deploymentType -cne 'native-aot' -or $engineDeployment.runtimeRequirements) {
+        throw 'Expected the Bootstrapper to be detected as Native AOT without external .NET requirements.'
+    }
     $tests = Join-Path $PSScriptRoot 'src/RelaxPack.Tests/bin/Release/net11.0/RelaxPack.Tests.dll'
     $testArguments = @($tests, $engine, (Join-Path $output 'tests'))
     if ($Authenticode) {
@@ -46,7 +51,6 @@ try {
     dotnet @testArguments
     if ($LASTEXITCODE) { throw "Installer acceptance failed ($LASTEXITCODE)." }
 
-    $cli = Join-Path $PSScriptRoot 'src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
     $help = (& dotnet $cli --help) -join "`n"
     if ($LASTEXITCODE -or $help -notmatch '(?m)^  init ' -or $help -notmatch '(?m)^  compile ') {
         throw 'CLI general help must list supported commands.'
@@ -269,6 +273,12 @@ Provider="RelaxPack Test"
             if ($LASTEXITCODE) { throw 'Native library publish failed.' }
             $nativeDirectory = [IO.Directory]::CreateDirectory((Join-Path $published 'native')).FullName
             Copy-Item -LiteralPath (Join-Path $libraryOutput 'Example.Native.dll') -Destination $nativeDirectory
+        }
+        $deployment = & dotnet $cli inspect --deployment (Join-Path $published "$($app.name).exe") | ConvertFrom-Json
+        $expectedDeployment = if ($app.singleFile) { 'self-contained' } else { 'framework-dependent' }
+        if ($LASTEXITCODE -or $deployment.deploymentType -cne $expectedDeployment -or
+            $deployment.singleFile -ne [bool]$app.singleFile -or $deployment.diagnostic) {
+            throw "Unexpected deployment inspection result for $caseName."
         }
         & dotnet $cli init $project $published --entry "$($app.name).exe"
         if ($LASTEXITCODE) { throw "Project generation failed for $($app.name)." }
