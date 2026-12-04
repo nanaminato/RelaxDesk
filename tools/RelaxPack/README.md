@@ -111,6 +111,8 @@ On Windows, `inspect --driver-inf PATH` reads an INF's `DriverVer` and asks Setu
 
 Run `inspect --driver-package INF x64|arm64 MEMBER [MEMBER ...]` to verify explicitly listed package members against that catalog using native SHA-256 driver trust verification. Supply paths relative to the INF and include at least one SYS. Each listed SYS must match the requested architecture. Failure returns `DRIVER_PACKAGE_INVALID` with exit code 4. This check reports the verified members. Deployment requires separate validation that the input list covers all files referenced by the INF.
 
+Run `inspect --driver-store INF x64|arm64 MEMBER [MEMBER ...]` on a matching native Windows installation to perform the same checks and look up the package in Driver Store. The JSON result contains the package identity and a published INF name or null. Inspection failures return `DRIVER_STORE_INSPECTION_FAILED` with exit code 4.
+
 `plan --deployment` reports the files selected for a fresh install, their combined uncompressed length in `payloadBytes`, the destination template, prerequisites, and operation access and failure behavior. The size describes the selected source files at planning time. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
 
 `registryTargets` lists the hive, key, value name, and Windows type for declared registry values and user environment variables. An empty value name means the default value. Studio's deployment preview displays these targets, and the CLI continues to include the original `registry` and `environmentVariables` declarations. Windows Installed Apps registration is reported separately in `installedApp`.

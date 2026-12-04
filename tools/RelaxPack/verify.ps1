@@ -187,6 +187,12 @@ Provider="RelaxPack Test"
             throw 'Driver package inspection accepted an unsigned package or unsafe member declaration.'
         }
     }
+    $unexpectedOutput = & dotnet $cli inspect --driver-store $unsignedInf x64 'unsigned-driver.sys' 2> $diagnosticFile
+    $inspectExit = $LASTEXITCODE
+    $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json
+    if ($inspectExit -ne 4 -or $unexpectedOutput -or $diagnostic.code -cne 'DRIVER_STORE_INSPECTION_FAILED') {
+        throw 'Driver Store inspection accepted an unverified package.'
+    }
 
     $generatedProject = Join-Path $output 'generated-project.json'
     $missingSource = Join-Path $output 'missing-source'

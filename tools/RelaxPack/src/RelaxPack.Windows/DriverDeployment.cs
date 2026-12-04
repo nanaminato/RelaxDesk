@@ -7,7 +7,7 @@ namespace RelaxPack.Windows;
 public enum DriverDeploymentResult { Success, AlreadyInstalled, RebootRequired, Failed, RecoveryRequired }
 public enum DriverStorePhase { Staging, Installed, StageReboot, Removing, RemoveReboot }
 
-public sealed record DriverStoreIdentity(string Sha256, string Version, string Architecture);
+public sealed record DriverStoreIdentity(string Sha256, string Version, string Architecture, string? InfSha256 = null);
 public sealed record DriverStoreEntry(DriverStoreIdentity Identity, string PublishedInf);
 public sealed record DriverStoreReceipt(DriverStoreIdentity Identity, string? PublishedInf, bool Owned, DriverStorePhase Phase);
 public sealed record DriverStageResult(DriverDeploymentResult Result, string? PublishedInf);
@@ -184,7 +184,7 @@ public sealed class DriverDeployment(IDriverStore store, string journal)
         entry is not null && entry.Identity == receipt.Identity
         && string.Equals(entry.PublishedInf, receipt.PublishedInf, StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsPublishedInf(string? value) => value is { Length: > 7 and <= 18 }
+    internal static bool IsPublishedInf(string? value) => value is { Length: > 7 and <= 18 }
         && value.StartsWith("oem", StringComparison.OrdinalIgnoreCase)
         && value.EndsWith(".inf", StringComparison.OrdinalIgnoreCase)
         && value.AsSpan(3, value.Length - 7).IndexOfAnyExceptInRange('0', '9') < 0;
@@ -192,6 +192,7 @@ public sealed class DriverDeployment(IDriverStore store, string journal)
     private static void ValidateIdentity(DriverStoreIdentity? identity)
     {
         if (identity is null || identity.Sha256 is not { Length: 64 } || !identity.Sha256.All(char.IsAsciiHexDigit)
+            || (identity.InfSha256 is { } infHash && (infHash.Length != 64 || !infHash.All(char.IsAsciiHexDigit)))
             || !Version.TryParse(identity.Version, out var version) || version.Revision < 0
             || identity.Architecture is not ("x64" or "arm64"))
             throw new InvalidDataException("Invalid driver store identity.");

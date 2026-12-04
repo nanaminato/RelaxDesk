@@ -87,12 +87,24 @@ try
             return 0;
         }
         case "inspect" when args is [_, "--driver-inf", _]:
-        case "inspect" when args is [_, "--driver-package", _, "x64" or "arm64", _, ..]:
+        case "inspect" when args is [_, "--driver-package" or "--driver-store", _, "x64" or "arm64", _, ..]:
             try
             {
-                object result = args[1] == "--driver-package"
-                    ? WindowsDriverStore.InspectPackage(args[2], args[3], args[4..])
-                    : WindowsDriverStore.InspectInf(args[2]);
+                object result;
+                if (args[1] == "--driver-inf")
+                    result = WindowsDriverStore.InspectInf(args[2]);
+                else
+                {
+                    var package = WindowsDriverStore.InspectPackage(args[2], args[3], args[4..]);
+                    if (args[1] == "--driver-store")
+                    {
+                        var identity = NativeDriverStore.Identify(package);
+                        var entry = new NativeDriverStore().Find(identity);
+                        result = new { identity, publishedInf = entry?.PublishedInf };
+                    }
+                    else
+                        result = package;
+                }
                 Console.WriteLine(JsonSerializer.Serialize(result,
                     new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
                 return 0;
@@ -102,9 +114,12 @@ try
             {
                 string detail = error is System.ComponentModel.Win32Exception windows
                     ? $" (0x{unchecked((uint)windows.NativeErrorCode):X8})" : "";
-                return args[1] == "--driver-package"
-                    ? Report(new("DRIVER_PACKAGE_INVALID", catalog["cliDriverPackageInvalid"] + detail), 4)
-                    : Report(new("DRIVER_INF_INVALID", catalog["cliDriverInfInvalid"] + detail), 4);
+                return args[1] switch
+                {
+                    "--driver-inf" => Report(new("DRIVER_INF_INVALID", catalog["cliDriverInfInvalid"] + detail), 4),
+                    "--driver-store" => Report(new("DRIVER_STORE_INSPECTION_FAILED", catalog["cliDriverStoreFailed"] + detail), 4),
+                    _ => Report(new("DRIVER_PACKAGE_INVALID", catalog["cliDriverPackageInvalid"] + detail), 4)
+                };
             }
         case "inspect" when args is [_, "--runtime-requirements", _]:
             if (!File.Exists(args[2]))
@@ -216,6 +231,7 @@ static string[] Usage() =>
         "inspect --runtime-requirements EXE",
         "inspect --driver-inf INF",
         "inspect --driver-package INF x64|arm64 MEMBER [MEMBER ...]",
+        "inspect --driver-store INF x64|arm64 MEMBER [MEMBER ...]",
         "validate PROJECT",
         "plan PROJECT",
         "plan --deployment PROJECT [--components ID,ID]",

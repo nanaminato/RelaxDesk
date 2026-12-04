@@ -11,6 +11,7 @@ public sealed class Catalog
     private static readonly Dictionary<string, string[]> Messages = new(StringComparer.Ordinal)
     {
         ["cliHelp"] = ["RelaxPack commands", "RelaxPack 命令", "RelaxPack 命令", "RelaxPack コマンド"],
+        ["cliDriverStoreFailed"] = ["Could not verify the driver package or query the Windows Driver Store on this computer.", "无法验证驱动包或查询本机 Windows Driver Store。", "無法驗證驅動程式套件或查詢本機 Windows Driver Store。", "ドライバーパッケージを検証できないか、この PC の Windows Driver Store を照会できませんでした。"],
         ["cliDriverInfInvalid"] = ["INF verification failed. Supply a Windows driver INF with a valid DriverVer and its trusted catalog in the same directory.", "INF 验证失败。请提供含有效 DriverVer 的 Windows 驱动 INF，并在同一目录放置其受信任的 Catalog。", "INF 驗證失敗。請提供含有效 DriverVer 的 Windows 驅動 INF，並在同一資料夾放置其受信任的 Catalog。", "INF の検証に失敗しました。有効な DriverVer を持つ Windows ドライバー INF と信頼されたカタログを同じフォルダーに配置してください。"],
         ["cliDriverPackageInvalid"] = ["Driver package verification failed. Check the INF, catalog, relative member paths, and SYS architecture.", "驱动包验证失败。请检查 INF、Catalog、成员相对路径和 SYS 架构。", "驅動程式套件驗證失敗。請檢查 INF、Catalog、成員相對路徑及 SYS 架構。", "ドライバーパッケージの検証に失敗しました。INF、カタログ、メンバーの相対パス、SYS のアーキテクチャを確認してください。"],
         ["cliUsage"] = ["Invalid command or argument count. Run relaxpack help.", "命令或参数数量无效。请运行 relaxpack help。", "命令或引數數量無效。請執行 relaxpack help。", "コマンドまたは引数の数が無効です。relaxpack help を実行してください。"],
