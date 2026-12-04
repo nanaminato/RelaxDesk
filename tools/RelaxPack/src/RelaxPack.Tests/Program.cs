@@ -275,9 +275,23 @@ if (OperatingSystem.IsWindows())
         && File.ReadAllText(Path.Combine(retryStaging, "nested", "app.txt")) == "version 2"
         && File.ReadAllText(Path.Combine(retryBackup, "nested", "app.txt")) == "version 1",
         "Blocked publication and restoration did not retain both versions and errors");
-    RunProcess(first[0], 0, ["--silent", "--directory", retryRoot, "--repair"]);
-    Require(File.ReadAllText(Path.Combine(retryRoot, "nested", "app.txt")) == "version 1" && !Directory.Exists(retryBackup),
-        "Repair could not recover the previous installation after both rename locks were released");
+    bool recoveryRetried = false;
+    using (var originalInput = File.OpenRead(first[0]))
+    using (var originalArchive = Bundle.Open(originalInput))
+    using (var recoveryLock = new FileStream(Path.Combine(retryBackup, "nested", "app.txt"), FileMode.Open,
+        FileAccess.Read, FileShare.ReadWrite))
+    {
+        Installer.Apply(retryRoot, originalArchive, Bundle.ReadManifest(originalArchive), "repair", message =>
+        {
+            if (message.StartsWith("Windows deferred the recover rename", StringComparison.Ordinal))
+            {
+                recoveryRetried = true;
+                recoveryLock.Dispose();
+            }
+        });
+    }
+    Require(recoveryRetried && File.ReadAllText(Path.Combine(retryRoot, "nested", "app.txt")) == "version 1"
+        && !Directory.Exists(retryBackup), "Repair did not recover the previous installation after retrying the paused rename");
     RunProcess(second[0], 0, ["--silent", "--directory", retryRoot]);
     Require(File.ReadAllText(Path.Combine(retryRoot, "nested", "app.txt")) == "version 2",
         "The recovered installation could not be upgraded");

@@ -306,9 +306,9 @@ public static class Installer
                     registry.Update(deployed.OwnedRegistry, old?.OwnedRegistry);
                     shortcuts.Update(deployed.OwnedShortcuts, old?.OwnedShortcuts);
                     discardStaging = false;
-                    Directory.Move(root, staging);
+                    MoveForCommit(root, staging, manifest.Product.Id, false, "rollback", log);
                     if (old is not null)
-                        Directory.Move(backup, root);
+                        MoveForCommit(backup, root, manifest.Product.Id, operation == "repair", "restore", log);
                     RemoveBackup(staging, manifest.Product.Id);
                     log("Restored installation state after a Windows integration failure.");
                 }
@@ -429,8 +429,9 @@ public static class Installer
             return;
         if (!Directory.Exists(root))
         {
-            ReadInstallation(backup, id, allowMissing);
-            Directory.Move(backup, root);
+            if (ReadInstallation(backup, id, allowMissing) is null)
+                throw new IOException("The recovery backup disappeared before restoration.");
+            MoveForCommit(backup, root, id, allowMissing, "recover", log);
             log("Restored previous installation after interruption.");
             return;
         }
