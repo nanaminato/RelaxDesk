@@ -61,6 +61,8 @@ On Windows 11 Home x64, a non-elevated token ran the machine-scope service examp
 
 ## Studio desktop acceptance
 
+On Windows 11 Home x64, Studio loaded a project with a `REG_DWORD` value, changed its type to `REG_QWORD` in the Registry tab, and saved `qword: true` with the original decimal value. The CLI validated and compiled the saved JSON. The resulting Setup wrote `4294967295` as `REG_QWORD` under HKCU and removed the owned value and installation directory during silent uninstall.
+
 On Windows x64 build 26300, Studio imported a plain payload directory, enabled current-user Installed Apps registration, selected smallest-output compression, saved the project, and built Setup.exe from the Build tab. The CLI validated the saved JSON and built the same project using the same Native AOT engine. Both installers had SHA-256 `12FEE09E9EA274738A953E998F5EC179AC9B37419B0C736FE020D26B923C3281`.
 
 For .NET import, Studio opened two-project `.slnx` and legacy `.sln` fixtures, selected a project, and saved its metadata and relative publish source. The CLI compiled the saved projects, and the resulting installers installed, ran, and uninstalled the selected console application.
