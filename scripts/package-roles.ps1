@@ -88,13 +88,32 @@ try {
         $FfmpegArchive = Join-Path $root "build/dependencies/ffmpeg-$ffmpegVersion-essentials_build.zip"
         if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
             [void][IO.Directory]::CreateDirectory((Split-Path -Parent $FfmpegArchive))
-            $download = "$FfmpegArchive.$([Guid]::NewGuid().ToString('N')).download"
-            try {
-                Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$ffmpegVersion-essentials_build.zip" -OutFile $download
-                if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'FFmpeg archive SHA-256 mismatch' }
-                Move-Item -LiteralPath $download -Destination $FfmpegArchive
-            } finally {
-                if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
+            $archiveName = "ffmpeg-$ffmpegVersion-essentials_build.zip"
+            $sources = @(
+                "https://www.gyan.dev/ffmpeg/builds/packages/$archiveName"
+                "https://github.com/GyanD/codexffmpeg/releases/download/$ffmpegVersion/$archiveName"
+            )
+            $downloadErrors = [Collections.Generic.List[Exception]]::new()
+            foreach ($source in $sources) {
+                $download = "$FfmpegArchive.$([Guid]::NewGuid().ToString('N')).download"
+                try {
+                    Invoke-WebRequest -Uri $source -OutFile $download
+                    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'FFmpeg archive SHA-256 mismatch' }
+                    try { Move-Item -LiteralPath $download -Destination $FfmpegArchive }
+                    catch {
+                        if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf) -or
+                            (Get-FileHash -LiteralPath $FfmpegArchive -Algorithm SHA256).Hash -cne $ffmpegHash) { throw }
+                    }
+                    break
+                } catch {
+                    $downloadErrors.Add($_.Exception)
+                    Write-Warning "Could not obtain the reviewed FFmpeg archive from $(([uri]$source).Host)."
+                } finally {
+                    if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
+                }
+            }
+            if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
+                throw [AggregateException]::new('Could not download the reviewed FFmpeg archive. Supply it with -FfmpegArchive.', $downloadErrors)
             }
         }
     }
