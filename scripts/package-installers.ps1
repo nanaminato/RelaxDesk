@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string] $OutputDirectory,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $Cli,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $Engine,
+    [Parameter(ParameterSetName = 'RelaxPack')][string] $ToolsDirectory,
     [Parameter(ParameterSetName = 'RelaxPack')]
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $SignTool,
@@ -23,7 +24,13 @@ if ($PSCmdlet.ParameterSetName -eq 'Inno') {
     return
 }
 
-if ([bool]$Cli -ne [bool]$Engine) { throw 'Supply both -Cli and -Engine, or omit both to build RelaxPack.' }
+if ($ToolsDirectory) {
+    if ($Cli -or $Engine) { throw 'Use -ToolsDirectory on its own, or supply -Cli with an optional -Engine.' }
+    $bundle = (Resolve-Path -LiteralPath $ToolsDirectory).Path
+    $Cli = Join-Path $bundle 'cli/RelaxPack.Cli.exe'
+    if (!(Test-Path -LiteralPath $Cli -PathType Leaf)) { throw "RelaxPack CLI is missing from bundle: $Cli" }
+}
+if ($Engine -and !$Cli) { throw '-Engine requires -Cli.' }
 if (($SignTool -or $CertificateThumbprint -or $TimestampUrl) -and (!$SignTool -or !$CertificateThumbprint)) {
     throw 'Signing requires both -SignTool and -CertificateThumbprint.'
 }
@@ -44,8 +51,8 @@ $parameters = @{
     RoleDirectory = $RoleDirectory
     OutputDirectory = $OutputDirectory
     Cli = $Cli
-    Engine = $Engine
 }
+if ($Engine) { $parameters.Engine = $Engine }
 foreach ($name in 'SourceRevision', 'SignTool', 'CertificateThumbprint', 'TimestampUrl') {
     if ($PSBoundParameters.ContainsKey($name)) { $parameters[$name] = $PSBoundParameters[$name] }
 }

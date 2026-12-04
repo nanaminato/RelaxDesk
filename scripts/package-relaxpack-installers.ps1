@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string] $RoleDirectory,
     [Parameter(Mandatory)][string] $Cli,
-    [Parameter(Mandatory)][string] $Engine,
+    [string] $Engine,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
     [string] $SignTool,
@@ -18,7 +18,6 @@ $builder = Join-Path $PSScriptRoot '../packaging/relaxpack/Build-RoleCandidates.
 $parameters = @{
     RoleDirectory = $RoleDirectory
     Cli = $Cli
-    Engine = $Engine
     OutputDirectory = Join-Path $output 'work'
     StandardLayout = $true
     RegisterInstalledApp = $true
@@ -28,6 +27,7 @@ $parameters = @{
     RegisterViewerRunAlias = $true
     ViewerRunAlias = 'rdesk.exe'
 }
+if ($Engine) { $parameters.Engine = $Engine }
 if ($SourceRevision) { $parameters.SourceRevision = $SourceRevision }
 if ($SignTool) { $parameters.SignTool = $SignTool }
 if ($CertificateThumbprint) { $parameters.CertificateThumbprint = $CertificateThumbprint }

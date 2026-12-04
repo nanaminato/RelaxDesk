@@ -11,6 +11,8 @@ RelaxPack consumes published files. Product-specific driver identities, migratio
 
 ## Trust and platform boundary
 
+For RelaxDesk's standard role ZIPs, run `scripts/package-installers.ps1 -RoleDirectory build/roles -OutputDirectory build/installers -ToolsDirectory PATH`. The directory contains `cli/RelaxPack.Cli.exe` and the bundled engine. Use `-Cli PATH -Engine PATH` to pin a specific CLI and engine. The driver-bearing recipe keeps its existing rejection until lifecycle acceptance.
+
 Reuse MachineInstall for elevation, the protected directory, ACL checks and the transaction lock. Reject driver declarations in a user-scope package. Resolve package paths inside verified staging, identify the architecture-specific INF and catalog using Windows metadata, and verify catalog trust and package-member digests before changing driver state. Match x64 or ARM64 and let Windows enforce its PnP signature policy. Runtime prerequisites continue to use DotNetRuntime. Runtime installation and downloads require a separate feature.
 
 Evaluate the existing consumer SetupAPI implementation for transferable API calls and ownership lessons. Use a small injectable Windows driver-store adapter. Verify INF class, provider, version and hardware IDs before effectful calls. Support staging independently of binding. For root creation, track the exact new instance, and forbid adopting an existing instance solely because it has the requested hardware ID.

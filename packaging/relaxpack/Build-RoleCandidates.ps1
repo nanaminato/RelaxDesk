@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string] $RoleDirectory,
     [Parameter(Mandatory)][string] $Cli,
-    [Parameter(Mandatory)][string] $Engine,
+    [string] $Engine,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
     [switch] $RegisterInstalledApp,
@@ -37,7 +37,15 @@ if (!$SourceRevision) {
 }
 $RoleDirectory = (Resolve-Path -LiteralPath $RoleDirectory).Path
 $Cli = (Resolve-Path -LiteralPath $Cli).Path
-$Engine = (Resolve-Path -LiteralPath $Engine).Path
+$cliExtension = [IO.Path]::GetExtension($Cli)
+if ($cliExtension -notin '.dll', '.exe' -or !(Test-Path -LiteralPath $Cli -PathType Leaf)) {
+    throw 'Supply a RelaxPack CLI .exe or .dll.'
+}
+if ($Engine) { $Engine = (Resolve-Path -LiteralPath $Engine).Path }
+function Invoke-RelaxPack {
+    if ($cliExtension -ieq '.dll') { & dotnet $Cli @args }
+    else { & $Cli @args }
+}
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
 if (Test-Path -LiteralPath $output) { throw 'Use a new output directory.' }
 $buildRoot = [IO.Path]::Combine($repository, 'build')
@@ -180,7 +188,7 @@ $results = foreach ($inputRole in $verified) {
         $runtimeEntries = @($entry)
         if ($role -eq 'Host') { $runtimeEntries += 'Host/RelaxDesk.Host.exe' }
         $requirements = foreach ($runtimeEntry in $runtimeEntries) {
-            $report = & dotnet $Cli inspect --runtime-requirements (Join-Path $output "$($inputRole.Name)/$runtimeEntry")
+            $report = Invoke-RelaxPack inspect --runtime-requirements (Join-Path $output "$($inputRole.Name)/$runtimeEntry")
             if ($LASTEXITCODE) { throw "Could not inspect .NET prerequisites for $role/$runtimeEntry." }
             $items = $report | ConvertFrom-Json
             if (!$items) { throw "No supported .NET prerequisites found for framework-dependent $role/$runtimeEntry." }
@@ -192,7 +200,10 @@ $results = foreach ($inputRole in $verified) {
     $project | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $projectPath -Encoding utf8
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $packageDirectory = Join-Path $output "$role-package"
-    $report = & dotnet $Cli compile $projectPath $Engine $packageDirectory @signingArguments
+    $compileArguments = @('compile', $projectPath)
+    if ($Engine) { $compileArguments += $Engine }
+    $compileArguments += @($packageDirectory) + $signingArguments
+    $report = Invoke-RelaxPack @compileArguments
     $clock.Stop()
     if ($LASTEXITCODE) { throw "RelaxPack compilation failed: $role" }
     $compiled = $report | ConvertFrom-Json
@@ -202,7 +213,7 @@ $results = foreach ($inputRole in $verified) {
         $detail[0].sha256 -cnotmatch '^[0-9a-f]{64}$' -or $detail[0].bytes -ne (Get-Item -LiteralPath $exe).Length) {
         throw "Invalid RelaxPack artifact report: $role"
     }
-    $inspection = & dotnet $Cli inspect --package $exe | ConvertFrom-Json
+    $inspection = Invoke-RelaxPack inspect --package $exe | ConvertFrom-Json
     if ($LASTEXITCODE -or $inspection.sha256 -cne $detail[0].sha256 -or $inspection.bytes -ne $detail[0].bytes -or
         $inspection.hasCertificateTable -ne $signed -or $inspection.engineArchitecture -notin @('x64', 'arm64') -or
         $inspection.manifest.product.id -cne $project.product.id -or
