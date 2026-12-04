@@ -115,7 +115,9 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 `3469183` 的 Windows x64 Host 和 Viewer ZIP 完成 88 项独立解包断言，包含 ICE 重新提名、UDP 回退、控制迁移、IPv6 附件和文件续传。跳过机器级服务预览，报告为 `build/adaptive-address-watch-windows-verification/result.json`。Host 和 Viewer ZIP 分别为 126,252,165 和 43,374,673 字节。同一源码的 ARM64 与 x86_64 APK 均通过原生载荷、签名和 ZIP 对齐检查，ARM64 还通过 ELF 16 KiB 对齐检查，且平板已安装 APK 的 SHA-256 与该包一致。x86_64 未执行设备运行验证。
 
-Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合成 Host 的音频。`audio_first_write` 记录 AudioTrack 接受首批样本，`recovery_attempt=0`，与画面首帧使用同一关联 ID。见 `build/adaptive-tablet-ice/tablet-audio-playback.log`。`--audio-recovery-tls` 的 26 项检查覆盖 TLS 音频重接契约和身份检查；合成 Host 的此入口未协商音频重接，平板的 AudioTrack 重建及物理输出仍待测试。
+Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合成 Host 的音频。`audio_first_write` 记录 AudioTrack 接受首批样本，`recovery_attempt=0`，与画面首帧使用同一关联 ID。见 `build/adaptive-tablet-ice/tablet-audio-playback.log`。`--audio-recovery-tls` 的 26 项检查覆盖 TLS 音频重接契约和身份检查。
+
+复测中，回环 `test-audio` Host 启用 `RELAXDESK_TEST_AUDIO_CUT_FILE`，在平板出画且 AudioTrack 首次写入后创建标记文件，关闭首条音频 TCP 流。平板通过 Relay 重新绑定音频，AudioTrack 在同一关联 ID 上记录 `recovery_attempt=1`，未发起新会话。从写入标记到观察到新音频写入为 3,010 ms，含日志轮询。见 `build/adaptive-tablet-ice/tablet-audio-reattach.log`。该测试验证 AudioTrack 接受样本，扬声器的物理输出仍待采样。
 
 ## 本地控制台诊断记录
 

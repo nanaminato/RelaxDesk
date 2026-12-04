@@ -162,7 +162,9 @@ internal static class VideoHostSession
             ? new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15)) : null;
         using var clipboardPullSlot = clipboardPullTicket is null ? null : attachments?.Register("clipboard-pull-v1", clipboardPullTicket);
         var audioTicket=features.Contains(SessionCapabilities.SystemAudio)?new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15)):null;
-        bool audioRecovery = audioTicket is not null && attachments is not null &&
+        string? audioCutFile = backend == "test-audio" && !fileRecovery
+            ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_AUDIO_CUT_FILE") : null;
+        bool audioRecovery = audioTicket is not null && (attachments is not null || audioCutFile is not null) &&
             hello.Capabilities?.Contains(AudioRecoveryProtocol.Capability) == true;
         using var mediaSlot = attachments?.Register("media-v2", ticket);
         using var dataSlot = dataTicket is null ? null : attachments?.Register("data-v2", dataTicket);
@@ -473,7 +475,7 @@ internal static class VideoHostSession
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
         bool prepareDirectControl = offerDirectControl && quicControl is null;
-        bool stopAttachmentListener = attachments is null && !microphoneFixture && !fileRecovery;
+        bool stopAttachmentListener = attachments is null && !microphoneFixture && !fileRecovery && !audioRecovery;
         if (stopAttachmentListener && !prepareDirectControl) listener.Stop();
         async Task<IncomingConnection?> PrepareDirectControl()
         {
@@ -578,21 +580,41 @@ internal static class VideoHostSession
                     await using var sound = new AudioStreamSession(current, true,
                         () => synthetic ? new TestAudioEndpoint(backend == "test-audio-failure") : new WindowsAudio(true),
                         audioLifetime.Token, HostSessionLog.Write);
-                    await sound.Completion;
+                    if (attempt == 1 && audioRecovery && audioCutFile is not null && audioConnection?.Socket is { } socket)
+                    {
+                        using var fixtureLifetime = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);
+                        var cut = CutFixtureAudio(socket, audioCutFile, fixtureLifetime.Token);
+                        try { await sound.Completion; }
+                        finally
+                        {
+                            await fixtureLifetime.CancelAsync();
+                            try { await cut; }
+                            catch (OperationCanceledException) when (fixtureLifetime.IsCancellationRequested) { }
+                        }
+                    }
+                    else await sound.Completion;
                     if (!audioRecovery || !sound.TransportInterrupted || attempt > 2 || audioLifetime.IsCancellationRequested ||
                         !gate.Allows(SessionCapabilities.SystemAudio)) break;
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);
                     deadline.CancelAfter(AudioRecoveryProtocol.AttachTimeout);
                     var ticket = new SessionTicket(DateTimeOffset.UtcNow + AudioRecoveryProtocol.AttachTimeout);
-                    using var slot = attachments!.Register(AudioRecoveryProtocol.BindKind, ticket);
+                    using var slot = attachments?.Register(AudioRecoveryProtocol.BindKind, ticket);
                     await WriteControl(new(AudioRecoveryProtocol.OfferKind, attempt, Text: ticket.Value));
-                    var incoming = await slot.Read(deadline.Token);
-                    if (!AudioRecoveryProtocol.IsBinding(incoming.First, attempt) ||
-                        !gate.Allows(SessionCapabilities.SystemAudio) || !ticket.Consume(incoming.First.Text, DateTimeOffset.UtcNow))
-                        throw new AuthenticationException("Audio recovery binding rejected");
-                    await Wire.Write(incoming.Stream, new(AudioRecoveryProtocol.ApprovedKind, attempt), deadline.Token);
-                    slot.Detach();
-                    current = new TrafficAccountingStream(incoming.Stream, sharedCounters: audioCounters);
+                    var incoming = await Attach(slot, 2048, deadline.Token);
+                    try
+                    {
+                        if (!AudioRecoveryProtocol.IsBinding(incoming.First, attempt) ||
+                            !gate.Allows(SessionCapabilities.SystemAudio) || !ticket.Consume(incoming.First.Text, DateTimeOffset.UtcNow))
+                            throw new AuthenticationException("Audio recovery binding rejected");
+                        await Wire.Write(incoming.Stream, new(AudioRecoveryProtocol.ApprovedKind, attempt), deadline.Token);
+                        slot?.Detach();
+                        current = new TrafficAccountingStream(incoming.Stream, sharedCounters: audioCounters);
+                    }
+                    catch
+                    {
+                        if (slot is null) incoming.Dispose();
+                        throw;
+                    }
                 }
             }
             catch(Exception e){HostSessionLog.Write($"audio_disabled stage=worker error_type={e.GetType().Name}");}
@@ -602,6 +624,13 @@ internal static class VideoHostSession
                 if(!session.IsCancellationRequested)try{await WriteControl(new("component-unavailable-v5",Features:[SessionCapabilities.SystemAudio]));}catch(Exception e){HostSessionLog.Write($"audio_notification_failed error_type={e.GetType().Name}");}
             }
         });
+        static async Task CutFixtureAudio(TcpClient socket, string marker, CancellationToken stop)
+        {
+            while (!File.Exists(marker)) await Task.Delay(100, stop);
+            socket.Client.Shutdown(SocketShutdown.Both);
+            HostSessionLog.Write("test_audio_transport_cut");
+        }
+
         await using var clipboardPullClient = clipboardPullConnection is null ? null :
             new FileTransferClient(clipboardPullConnection.Stream, session.Token, maximumBytesPerSecond: 20 * 1024 * 1024);
         var remoteFiles = clipboardPullClient is null ? null :
