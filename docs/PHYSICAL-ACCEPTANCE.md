@@ -91,6 +91,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 使用一次性合成 Host 构建完成应用端 LAN 直连。该测试构建限定本机监听地址、平板来源地址及随机测试凭据，未使用转发器或真实桌面。平板校验 Host 指纹并完成设备证明及审批，视频和控制均为 `DirectQuic`，协商完成到 H.264 首帧为 214 ms，原生 RTT 为 17,116 µs。结果为 `build/adaptive-tablet-scoped-lan/device-path.log`。临时监听改动未进入源码提交或正常交付包。该结果仅覆盖 LAN 直连，真实桌面、ICE 升级和切网仍有独立验收项。
 
+用相同的受限合成 LAN 场景复测媒体回退。在平板显示 QUIC 首帧后，夹具停止发送 UDP 视频和视频心跳，同时保留 QUIC 控制。平板记录 `udp-datagrams-silent`，视频变为 `DirectTcp`，控制保持 `DirectQuic`，且未发起新连接。发出停止信号到测试端看到路径变更约 6.45 秒，包含日志轮询时间。见 `build/adaptive-tablet-lan-fallback/result.log`。该测试未切换实体网卡。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
