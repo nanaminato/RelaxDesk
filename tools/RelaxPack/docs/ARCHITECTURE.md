@@ -32,6 +32,8 @@ Cancel during staged extraction with Ctrl+C or the graphical progress window. Th
 
 The Windows acceptance suite terminates the actual Setup process tree after it stages an upgrade and reaches its pre-install action. The previous receipt and executable keep their original hashes. A corrected package at the same upgrade version can then install and uninstall, preserving external user data. The forced-exit run leaves the abandoned staging directory available for inspection.
 
+On Windows Home x64, an interactive setup with a single 8 GiB test file showed progress during the file copy. Cancelling from the progress window displayed the cancellation result and returned exit code 5. No installation, staging, or backup directory remained. The Windows progress dialog displayed its Cancel button in the system language while Setup displayed its cancellation result in the selected installer language.
+
 ### Installed uninstaller process
 
 The bundle can recover an unsigned engine from its validated PE prefix without a second compressed engine entry. The prefix includes up to seven alignment bytes. The acceptance harness runs the recovered executable and uses it for receipt-based uninstall. Signed Setup files are rejected by this extraction path because removing the package overlay would invalidate Authenticode.
