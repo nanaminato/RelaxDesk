@@ -1,6 +1,7 @@
 <Window x:Class="RelaxPack.Studio.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="clr-namespace:RelaxPack.Core;assembly=RelaxPack.Core"
         Title="RelaxPack Studio" Width="1050" Height="760" MinWidth="780" MinHeight="590"
         Background="#F1F4FA" Foreground="#17243F" FontFamily="Segoe UI">
     <Window.Resources>
@@ -92,8 +93,33 @@
                             <ComboBoxItem Content="{DynamicResource StudioCurrentUser}"/>
                             <ComboBoxItem Content="{DynamicResource StudioAllUsers}"/>
                         </ComboBox>
-                        <Label Content="{DynamicResource StudioInstallDir}" Target="{Binding ElementName=InstallDirectoryTemplate}"/>
-                        <TextBox x:Name="InstallDirectoryTemplate" ToolTip="{DynamicResource StudioInstallDirHint}"/>
+                        <StackPanel>
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=SetupScope}" Value="1">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Label Content="{DynamicResource StudioInstallDir}" Target="{Binding ElementName=InstallDirectoryTemplate}"/>
+                            <TextBox x:Name="InstallDirectoryTemplate" ToolTip="{DynamicResource StudioInstallDirHint}"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=SetupScope}" Value="1">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Label Content="{DynamicResource StudioFixedInstallDir}" Target="{Binding ElementName=MachineInstallDirectory}"/>
+                            <TextBox x:Name="MachineInstallDirectory" Text="{x:Static core:InstallDirectory.MachineDefault}" IsReadOnly="True"/>
+                        </StackPanel>
                         <CheckBox x:Name="RegisterInstalledApp" Content="{DynamicResource StudioRegistration}"/>
                         <Label Content="{DynamicResource StudioRegistrationIcon}" Target="{Binding ElementName=InstalledAppIcon}"/>
                         <TextBox x:Name="InstalledAppIcon"/>

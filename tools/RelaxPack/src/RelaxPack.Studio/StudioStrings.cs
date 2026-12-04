@@ -65,6 +65,8 @@ internal static class StudioStrings
         ["StudioRuntimeArchitecture"] = ["Architecture", "架构", "架構", "アーキテクチャ"],
         ["StudioRuntimePolicy"] = ["Roll-forward policy", "版本兼容策略", "版本相容性原則", "ロールフォワード ポリシー"],
         ["StudioInstallDirHint"] = ["Example: {localAppData}/Programs/{productId}", "示例：{localAppData}/Programs/{productId}", "範例：{localAppData}/Programs/{productId}", "例：{localAppData}/Programs/{productId}"],
+        ["StudioFixedInstallDir"] = ["Fixed machine installation directory", "固定的机器级安装目录", "固定的電腦層級安裝資料夾", "固定の全ユーザー向けインストール先"],
+        ["StudioFixedInstallDirError"] = ["For machine scope, omit the installation directory or use {0}.", "机器级安装请省略安装目录或使用 {0}。", "電腦層級安裝請省略安裝資料夾或使用 {0}。", "全ユーザー向けではインストール先を省略するか、{0} を使用してください。"],
         ["StudioAddSource"] = ["Add relative source…", "添加相对路径源…", "新增相對路徑來源…", "相対パスのソースを追加…"],
         ["StudioRemove"] = ["Remove selected", "移除选中项", "移除選取項目", "選択項目を削除"],
         ["StudioSourceDir"] = ["Source directory", "源目录", "來源資料夾", "ソースフォルダー"],

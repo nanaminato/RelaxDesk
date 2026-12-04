@@ -159,7 +159,7 @@ public partial class MainWindow : Window
         foreach (var entry in project.Shortcuts ?? [])
             shortcuts.Add(new ShortcutRow { Name = entry.Name, Location = entry.Location, Target = entry.Target,
                 Group = entry.Group ?? "", Component = entry.Component ?? "" });
-        InstallDirectoryTemplate.Text = project.InstallDirectory ?? "";
+        InstallDirectoryTemplate.Text = project.Scope == "machine" ? "" : project.InstallDirectory ?? "";
         SetupScope.SelectedIndex = project.Scope == "machine" ? 1 : 0;
         componentTranslations.Clear();
         foreach (var entry in project.ComponentTranslations ?? [])
@@ -234,6 +234,7 @@ public partial class MainWindow : Window
         InstallerMessages.CommitEdit(DataGridEditingUnit.Row, true);
         Runtimes.CommitEdit(DataGridEditingUnit.Cell, true);
         Runtimes.CommitEdit(DataGridEditingUnit.Row, true);
+        bool machineScope = SetupScope.SelectedIndex == 1;
         return new Project(1, new(ProductId.Text, ProductName.Text, ProductVersion.Text, Publisher.Text),
             sources.Select(row => new Source(row.Directory, row.Destination, ParseGlobs(row.Include), ParseGlobs(row.Exclude),
                 string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
@@ -245,7 +246,8 @@ public partial class MainWindow : Window
             components.Count == 0 ? null : components.Select(row => new InstallComponent(row.Id.Trim(), row.Name, row.Default)).ToArray(),
             componentTranslations.Count == 0 ? null : componentTranslations.Select(row =>
                 new ComponentText(row.Component.Trim(), row.Language.Trim(), row.Name, row.Description)).ToArray(),
-            string.IsNullOrWhiteSpace(InstallDirectoryTemplate.Text) ? null : InstallDirectoryTemplate.Text.Trim(),
+            machineScope ? InstallDirectory.MachineDefault
+                : string.IsNullOrWhiteSpace(InstallDirectoryTemplate.Text) ? null : InstallDirectoryTemplate.Text.Trim(),
             shortcuts.Count == 0 ? null : shortcuts.Select(row => new Shortcut(row.Name.Trim(), row.Location.Trim(), row.Target.Trim(),
                 string.IsNullOrWhiteSpace(row.Group) ? null : row.Group.Trim(),
                 string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
@@ -253,7 +255,7 @@ public partial class MainWindow : Window
             environment.Count == 0 ? null : environment.Select(row => new UserEnvironmentVariable(row.Name.Trim(), row.Value)).ToArray(),
             actions.Count == 0 ? null : actions.Select(row => new InstallAction(row.Phase.Trim(), row.Executable.Trim(),
                 JsonSerializer.Deserialize<string[]>(row.Arguments), row.TimeoutSeconds)).ToArray(),
-            SetupScope.SelectedIndex == 1 ? "machine" : null,
+            machineScope ? "machine" : null,
             services.Count == 0 ? null : services.Select(row => new InstallService(row.Name.Trim(), row.DisplayName, row.Executable.Trim(),
                 row.AutomaticStart)).ToArray(),
             PayloadCompression.SelectedIndex > 0 ? (string)PayloadCompression.SelectedValue : null,
@@ -320,6 +322,8 @@ public partial class MainWindow : Window
                 || project.Sources.Any(source => source is null) || project.Components?.Any(component => component is null) == true
                 || project.ComponentTranslations?.Any(entry => entry is null) == true)
                 throw new InvalidDataException(Text("StudioFormInvalid"));
+            if (project.Scope == "machine" && project.InstallDirectory is not (null or InstallDirectory.MachineDefault))
+                throw ProjectValidation.Error("$.installDirectory", Text("StudioFixedInstallDirError", InstallDirectory.MachineDefault));
             RuntimeRequirement.Validate(project.RuntimeRequirements);
             LicenseText.Validate(project.Licenses);
             InstallerBranding.Validate(project.Branding);
