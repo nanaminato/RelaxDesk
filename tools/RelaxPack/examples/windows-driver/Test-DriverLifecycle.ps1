@@ -1,0 +1,212 @@
+#Requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('Prepare','Install','Upgrade','Uninstall')][string]$Phase,
+    [Parameter(Mandatory)][string]$Cli,
+    [Parameter(Mandatory)][string]$WorkDirectory,
+    [string]$Fixture,
+    [string]$Engine,
+    [switch]$DedicatedVm
+)
+
+$ErrorActionPreference = 'Stop'
+$cliPath = (Resolve-Path -LiteralPath $Cli).Path
+$work = [IO.Path]::GetFullPath($WorkDirectory, $PWD.Path)
+$statePath = Join-Path $work 'lifecycle.json'
+
+function Invoke-Pack {
+    $output = if ([IO.Path]::GetExtension($cliPath) -ieq '.dll') { & dotnet $cliPath @args }
+        else { & $cliPath @args }
+    if ($LASTEXITCODE) { throw "RelaxPack $($args[0]) returned $LASTEXITCODE." }
+    $output | ConvertFrom-Json -AsHashtable
+}
+
+function Save-State {
+    $temporary = "$statePath.$([Guid]::NewGuid().ToString('N')).tmp"
+    [IO.File]::WriteAllText($temporary, (ConvertTo-Json -InputObject $state -Depth 16))
+    [IO.File]::Move($temporary, $statePath, $true)
+}
+
+function Resolve-Member([string]$Root, [string]$Relative) {
+    if ([IO.Path]::IsPathRooted($Relative) -or $Relative.Contains('\') -or $Relative.Contains(':') -or
+        (($Relative -split '/') | Where-Object { $_ -in '', '.', '..' })) {
+        throw "Expected a safe relative fixture member path: $Relative"
+    }
+    $file = Get-Item -LiteralPath (Join-Path $Root $Relative)
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Fixture member is not an ordinary file: $Relative"
+    }
+    $file.FullName
+}
+
+function Inspect-Store($Version) {
+    $files = @($Version.members)
+    Invoke-Pack inspect --driver-store $Version.inf $state.architecture @files
+}
+
+function Invoke-Setup($Version, [bool]$Uninstall) {
+    $inspection = Invoke-Pack inspect --package $Version.setup --sha256 $Version.sha256
+    if (!$inspection.manifest.driverDeviceDeployment -or $inspection.manifest.product.id -cne $state.productId -or
+        $inspection.manifest.product.version -cne $Version.productVersion) {
+        throw 'The installer differs from the prepared VM fixture.'
+    }
+    $start = [Diagnostics.ProcessStartInfo]::new($Version.setup)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($arg in @('--silent','--language','en-US')) { $start.ArgumentList.Add($arg) }
+    if ($Uninstall) { $start.ArgumentList.Add('--uninstall') }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $log = Join-Path $work "$Phase-$([Guid]::NewGuid().ToString('N')).log"
+        [IO.File]::WriteAllText($log, $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult())
+        $process.ExitCode
+    } finally { $process.Dispose() }
+}
+
+if ($Phase -eq 'Prepare') {
+    if (!$Fixture -or (Test-Path -LiteralPath $work)) { throw 'Supply a fixture JSON and a fresh work directory.' }
+    $specPath = (Resolve-Path -LiteralPath $Fixture).Path
+    $spec = Get-Content -LiteralPath $specPath -Raw | ConvertFrom-Json -AsHashtable
+    if ($spec.mode -cnotin 'root','pnp' -or $spec.architecture -cnotin 'x64','arm64' -or
+        [string]::IsNullOrWhiteSpace($spec.hardwareId)) { throw 'Invalid fixture mode, architecture or hardware ID.' }
+    $state = @{
+        productId = 'RelaxPack.DriverVm.' + [Guid]::NewGuid().ToString('N')
+        architecture = $spec.architecture; hardwareId = $spec.hardwareId; mode = $spec.mode
+        phase = 'Prepared'; versions = @{}; history = @()
+    }
+    $null = [IO.Directory]::CreateDirectory($work)
+    foreach ($name in 'v1','v2') {
+        $inputPackage = $spec[$name]
+        $inputRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetFullPath($inputPackage.directory, (Split-Path -Parent $specPath)))).Path
+        $inf = Resolve-Member $inputRoot $inputPackage.inf
+        $members = @($inputPackage.members)
+        $report = Invoke-Pack inspect --driver-package $inf $state.architecture @members
+        $catalog = [IO.Path]::GetFileName($report.inf.catalog)
+        $sandbox = Join-Path $work $name
+        $driver = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'Driver')).FullName
+        $base = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'Base')).FullName
+        [IO.File]::WriteAllText((Join-Path $base 'fixture.txt'), "RelaxPack driver VM fixture $name")
+        foreach ($member in $members) {
+            $source = Resolve-Member (Split-Path -Parent $inf) $member
+            $destination = Join-Path $driver $member
+            $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
+            Copy-Item -LiteralPath $source -Destination $destination
+        }
+        Copy-Item -LiteralPath $inf, $report.inf.catalog -Destination $driver
+        $infName = [IO.Path]::GetFileName($inf)
+        $productVersion = if ($name -eq 'v1') { '1.0' } else { '2.0' }
+        if ($name -eq 'v2') {
+            $older = $state.versions.v1
+            if ([version]$report.inf.version -le [version]$older.version -or $infName -cne $older.infName -or
+                $catalog -cne $older.catalog -or (($members -join [char]10) -cne ($older.members -join [char]10))) {
+                throw 'Version 2 must be newer and use the same INF, catalog and member paths.'
+            }
+        }
+        $project = Join-Path $sandbox 'project.json'
+        @{
+            schemaVersion = 1; scope = 'machine'
+            product = @{ id = $state.productId; name = 'RelaxPack VM driver fixture'; version = $productVersion; publisher = 'RelaxPack' }
+            sources = @(@{ directory = 'Base' }, @{ directory = 'Driver'; destination = 'Driver' })
+            drivers = @(@{
+                id = 'fixture'; inf = "Driver/$infName"; catalog = "Driver/$catalog"; architecture = $state.architecture
+                mode = $state.mode; hardwareId = $state.hardwareId; members = $members
+            })
+        } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $project -Encoding utf8
+        $arguments = @('compile', $project)
+        if ($Engine) { $arguments += (Resolve-Path -LiteralPath $Engine).Path }
+        $arguments += @((Join-Path $sandbox 'package'), '--driver-device-deployment')
+        $build = Invoke-Pack @arguments
+        $artifact = @($build.artifactDetails | Where-Object path -Like '*-Setup.exe')
+        if ($artifact.Count -ne 1) { throw 'Expected one driver setup artifact.' }
+        $inspection = Invoke-Pack inspect --package $artifact[0].path --sha256 $artifact[0].sha256
+        if (!$inspection.manifest.driverDeviceDeployment) { throw 'Missing device deployment marker.' }
+        $state.versions[$name] = @{
+            setup = $artifact[0].path; sha256 = $artifact[0].sha256; inf = Join-Path $driver $infName
+            infName = $infName; catalog = $catalog; version = $report.inf.version; members = $members
+            productVersion = $productVersion
+        }
+    }
+    Save-State
+    Write-Output "Prepared $statePath. Install, Upgrade and Uninstall require a dedicated Windows VM."
+    return
+}
+
+if (!$DedicatedVm) { throw 'Device writes require a dedicated VM. Supply -DedicatedVm there.' }
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use an elevated VM terminal.' }
+$state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+if ($state.productId -cnotmatch '^RelaxPack\.DriverVm\.[0-9a-f]{32}$') { throw 'Invalid isolated product ID.' }
+$app = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ("RelaxPack." + $state.productId + '/App')
+$operation = switch ($Phase) {
+    Install { @{ start = 'Prepared'; pending = 'Installing'; done = 'Installed'; version = 'v1' } }
+    Upgrade { @{ start = 'Installed'; pending = 'Upgrading'; done = 'Upgraded'; version = 'v2' } }
+    Uninstall { @{ start = 'Upgraded'; pending = 'Uninstalling'; done = 'Uninstalled'; version = 'v2' } }
+}
+if ($state.phase -notin $operation.start, $operation.pending) { throw "Invalid phase: $($state.phase)." }
+$retry = $state.phase -eq $operation.pending
+if ($state.phase -eq 'Prepared') {
+    if (Test-Path -LiteralPath $app) { throw 'The test app location is already in use.' }
+    if ((Inspect-Store $state.versions.v1).publishedInf -or (Inspect-Store $state.versions.v2).publishedInf) {
+        throw 'Use a snapshot without either fixture driver package staged.'
+    }
+    $state.before = @(Invoke-Pack inspect --driver-hardware $state.hardwareId)
+    if (($state.mode -eq 'root' -and $state.before.Count -ne 0) -or ($state.mode -eq 'pnp' -and $state.before.Count -ne 1)) {
+        throw 'Fixture must have no ROOT instance or exactly one PnP instance before installation.'
+    }
+}
+$state.phase = $operation.pending
+Save-State
+$version = $state.versions[$operation.version]
+$last = @($state.history) | Select-Object -Last 1
+$alreadyRan = $retry -and $last.operation -eq $Phase -and $last.exitCode -eq 0
+$uninstallMayHaveFinished = $retry -and $Phase -eq 'Uninstall' -and !(Test-Path -LiteralPath $app)
+$exitCode = 0
+if (!$alreadyRan -and !$uninstallMayHaveFinished) {
+    $exitCode = Invoke-Setup $version ($Phase -eq 'Uninstall')
+    $state.history += @{ operation = $Phase; exitCode = $exitCode; utc = [DateTimeOffset]::UtcNow.ToString('o') }
+    Save-State
+}
+if ($exitCode -eq 3010) {
+    Write-Output "Reboot required. Restart the VM and rerun $Phase with the same work directory."
+    exit 3010
+}
+if ($exitCode) { throw "Setup returned $exitCode. Logs and pending state are preserved in $work." }
+
+$devices = @(Invoke-Pack inspect --driver-hardware $state.hardwareId)
+$v1Store = Inspect-Store $state.versions.v1
+$v2Store = Inspect-Store $state.versions.v2
+if ($Phase -eq 'Uninstall') {
+    if ((Test-Path -LiteralPath $app) -or $v1Store.publishedInf -or $v2Store.publishedInf) { throw 'Uninstall left fixture state.' }
+    if ($devices.Count -ne @($state.before).Count -or ($devices.Count -eq 1 -and
+        ($devices[0].instanceId -ine $state.before[0].instanceId -or
+         $devices[0].binding.publishedInf -ine $state.before[0].binding.publishedInf -or
+         $devices[0].binding.version -ne $state.before[0].binding.version -or
+         $devices[0].started -ne $state.before[0].started -or $devices[0].problem -ne $state.before[0].problem))) {
+        throw 'Uninstall did not restore the original device.'
+    }
+} else {
+    $activeStore = if ($Phase -eq 'Install') { $v1Store } else { $v2Store }
+    $inactiveStore = if ($Phase -eq 'Install') { $v2Store } else { $v1Store }
+    if (!(Test-Path -LiteralPath (Join-Path $app 'fixture.txt')) -or !$activeStore.publishedInf -or $inactiveStore.publishedInf -or
+        $devices.Count -ne 1 -or $devices[0].binding.publishedInf -ine $activeStore.publishedInf -or
+        $devices[0].binding.version -ne $version.version -or $devices[0].started -ne $true -or $devices[0].problem -ne 0) {
+        throw "Device, store or application differs after $Phase."
+    }
+    if ($Phase -eq 'Install') {
+        $state.installedInstance = $devices[0].instanceId
+        $state.installedOwner = $devices[0].owner
+        if ($state.mode -eq 'root' -and !$state.installedOwner) { throw 'The new ROOT device has no ownership marker.' }
+        if ($state.mode -eq 'pnp' -and $state.installedInstance -ine $state.before[0].instanceId) { throw 'The wrong PnP instance was installed.' }
+    } elseif ($devices[0].instanceId -ine $state.installedInstance -or $devices[0].owner -ne $state.installedOwner) {
+        throw 'Upgrade changed the instance or ownership marker.'
+    }
+}
+$state.phase = $operation.done
+$state.observed = @{ devices = $devices; v1 = $v1Store; v2 = $v2Store }
+Save-State
+Write-Output "PASS $Phase. Evidence saved to $statePath."

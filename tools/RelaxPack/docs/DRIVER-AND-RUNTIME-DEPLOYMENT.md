@@ -59,6 +59,8 @@ Validate standard Viewer and Host framework-dependent and self-contained package
 
 Use mocks for ownership, access failures, retries, reboot and version conflicts. Use a disposable elevated Windows VM for real signed driver acquisition, device creation, rejection of invalid signatures, upgrade, uninstall and post-reboot confirmation. Keep Inno for the driver-bearing Host until migration has been verified. Confirm current-user packages and independent Host/Viewer uninstall remain unaffected.
 
+The [independent driver VM fixture](../examples/windows-driver/README.md) builds two signed-driver payloads into isolated test packages and runs each lifecycle phase separately. Its evidence records the observed Published INF, bound version and device instance, the original device binding, and any required reboot.
+
 Local Windows x64 baseline for the RuntimeRequirements change, using the Native AOT Release engine without debug symbols and 21 interleaved warm `--version` samples per build. The preceding UI engine measured 5,171,200 bytes and 13.72 ms median startup (12.57–19.71 ms). The component-runtime engine measured 5,178,880 bytes and 13.42 ms (12.18–16.28 ms). The size increased by 7,680 bytes. This measurement covers process startup and version output.
 
 Using the same x64 build settings and sample count, the driver-validation engine measured 5,260,288 bytes, 81,408 bytes larger than the component-runtime engine. In this paired run, median startup was 12.19 ms (11.80–13.23 ms), versus 12.69 ms (11.82–17.58 ms) for the component-runtime engine. This is a version-command smoke measurement rather than an installation or driver benchmark.
