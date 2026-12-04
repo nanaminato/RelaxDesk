@@ -121,7 +121,9 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 可用 `dotnet <RelaxDesk.Smoke.dll> <Host.exe> --audio-recovery-smoke` 复测合成 Host 的实际音频中断处理。用例在回环 TCP 上完成证书固定、密码和设备证明及一次审批，确认新音频第一个样本标记为不连续，旧提议不可重复使用，原控制流仍能返回心跳且原视频序号继续增长。
 
-校验角色 ZIP 时，传入当前版本的 `-SmokeApplication` 及 `-VerifyAudioRecovery`，可对从 ZIP 解压的 Host 执行同一检查。
+校验角色 ZIP 时，传入当前版本的 `-SmokeApplication` 及 `-VerifyAudioRecovery`，可对从 ZIP 解压的 Host 执行同一检查。完整角色回归还要求 Smoke 程序目录包含与发布包匹配的 `RelaxDesk.Native.dll`，供其 QUIC 客户端使用。
+
+`82d126e` 的 Windows Host 和 Viewer ZIP 完成 89 项断言，包含 `packaged-audio-recovery`。Host 和 Viewer ZIP 分别为 126,252,894 和 43,374,650 字节。报告为 `build/adaptive-audio-verified-windows-retry/result.json`，机器级服务预览未运行。同源码 ARM64 和 x86_64 APK 通过原生载荷、签名和 ZIP 对齐检查。使用 ARM64 APK 与新 Host 包在 Samsung 平板复测，音频恢复在同一会话内完成，从注入中断到观察到 AudioTrack 写入为 3,566 ms（含日志轮询）。见 `build/adaptive-tablet-ice/tablet-audio-reattach-release.log`。x86_64 未执行设备运行验证。
 
 ## 本地控制台诊断记录
 
