@@ -5,6 +5,20 @@ using Microsoft.Win32.SafeHandles;
 
 namespace RelaxDesk.Core;
 
+internal sealed class MobileQuicOpenException(int status) : IOException("Could not open mobile QUIC")
+{
+    public string Stage { get; } = status switch
+    {
+        -2 => "api-open",
+        -3 => "registration",
+        -4 => "configuration",
+        -5 => "credentials",
+        -6 => "connection-open",
+        -7 => "connection-start",
+        _ => "unknown"
+    };
+}
+
 public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, IQuicPathStatistics
 {
     const string Library = "relaxdesk_quic_client";
@@ -72,10 +86,11 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     MobileQuicDatagrams(IPEndPoint endpoint, X509Certificate2 certificate)
     {
         byte[] der = certificate.RawData;
-        if (Open(endpoint.Address.ToString(), checked((ushort)endpoint.Port), der, (uint)der.Length, out handle) != 0)
+        int status = Open(endpoint.Address.ToString(), checked((ushort)endpoint.Port), der, (uint)der.Length, out handle);
+        if (status != 0)
         {
             handle.Dispose();
-            throw new IOException("Could not open mobile QUIC");
+            throw new MobileQuicOpenException(status);
         }
     }
 

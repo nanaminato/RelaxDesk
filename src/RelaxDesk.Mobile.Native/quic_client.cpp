@@ -135,8 +135,8 @@ RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint
     try {
         auto endpoint = std::make_unique<Endpoint>();
         endpoint->expectedDer.assign(der, der + length);
-        if (QUIC_FAILED(MsQuicOpen2(&endpoint->api)) ||
-            QUIC_FAILED(endpoint->api->RegistrationOpen(nullptr, &endpoint->registration))) return -1;
+        if (QUIC_FAILED(MsQuicOpen2(&endpoint->api))) return -2;
+        if (QUIC_FAILED(endpoint->api->RegistrationOpen(nullptr, &endpoint->registration))) return -3;
         QUIC_SETTINGS settings{};
         settings.IsSet.DatagramReceiveEnabled = 1;
         settings.DatagramReceiveEnabled = 1;
@@ -146,17 +146,17 @@ RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint
         settings.KeepAliveIntervalMs = 1500;
         QUIC_BUFFER alpn{sizeof(Protocol) - 1, reinterpret_cast<uint8_t*>(const_cast<char*>(Protocol))};
         if (QUIC_FAILED(endpoint->api->ConfigurationOpen(endpoint->registration, &alpn, 1,
-            &settings, sizeof(settings), nullptr, &endpoint->configuration))) return -1;
+            &settings, sizeof(settings), nullptr, &endpoint->configuration))) return -4;
         QUIC_CREDENTIAL_CONFIG credentials{};
         credentials.Type = QUIC_CREDENTIAL_TYPE_NONE;
         // The certificate callback must accept the exact certificate from the existing
         // Host TLS channel. System PKI cannot validate a RelaxDesk private Host certificate.
         credentials.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION |
             QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED | QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES;
-        if (QUIC_FAILED(endpoint->api->ConfigurationLoadCredential(endpoint->configuration, &credentials)) ||
-            QUIC_FAILED(endpoint->api->ConnectionOpen(endpoint->registration, OnConnection, endpoint.get(), &endpoint->connection)) ||
-            QUIC_FAILED(endpoint->api->ConnectionStart(endpoint->connection, endpoint->configuration,
-                QuicAddrGetFamily(&remote), address, port))) return -1;
+        if (QUIC_FAILED(endpoint->api->ConfigurationLoadCredential(endpoint->configuration, &credentials))) return -5;
+        if (QUIC_FAILED(endpoint->api->ConnectionOpen(endpoint->registration, OnConnection, endpoint.get(), &endpoint->connection))) return -6;
+        if (QUIC_FAILED(endpoint->api->ConnectionStart(endpoint->connection, endpoint->configuration,
+            QuicAddrGetFamily(&remote), address, port))) return -7;
         *output = endpoint.release();
         return 0;
     } catch (const std::bad_alloc&) { return -1; }
