@@ -55,6 +55,8 @@ The ordinary WPF example completed graphical installation and completion-page la
 
 On Windows 11 Home x64, the Installed Apps page displayed the per-user plain-files fixture name, version, publisher, and 1.00 KB estimated size. The registered cached engine then silently removed the fixture and its registry values. This fixture used the default icon.
 
+On Windows 11 Home x64, a non-elevated token ran the machine-scope service example's silent install, its silent package uninstall, and the engine's silent machine receipt uninstall. All three returned exit code 4 with the elevated-process diagnostic. The fixture's service, Program Files product container, and HKLM Installed Apps registration were absent before and after each invocation.
+
 ## Studio desktop acceptance
 
 On Windows x64 build 26300, Studio imported a plain payload directory, enabled current-user Installed Apps registration, selected smallest-output compression, saved the project, and built Setup.exe from the Build tab. The CLI validated the saved JSON and built the same project using the same Native AOT engine. Both installers had SHA-256 `12FEE09E9EA274738A953E998F5EC179AC9B37419B0C736FE020D26B923C3281`.
