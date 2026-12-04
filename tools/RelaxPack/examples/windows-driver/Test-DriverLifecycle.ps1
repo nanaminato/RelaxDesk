@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','InspectPrepared','Install','Upgrade','Uninstall')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('Prepare','InspectPrepared','Install','RejectInvalidUpgrade','Upgrade','Uninstall')][string]$Phase,
     [Parameter(Mandatory)][string]$Cli,
     [Parameter(Mandatory)][string]$WorkDirectory,
     [string]$Fixture,
@@ -66,14 +66,16 @@ function Invoke-Setup($Version, [bool]$Uninstall) {
     $start.RedirectStandardError = $true
     foreach ($arg in @('--silent','--language','en-US')) { $start.ArgumentList.Add($arg) }
     if ($Uninstall) { $start.ArgumentList.Add('--uninstall') }
+    $log = Join-Path $work "$Phase-$([Guid]::NewGuid().ToString('N')).log"
+    $start.ArgumentList.Add('--log')
+    $start.ArgumentList.Add($log)
     $process = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
         $process.WaitForExit()
-        $log = Join-Path $work "$Phase-$([Guid]::NewGuid().ToString('N')).log"
-        [IO.File]::WriteAllText($log, $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult())
-        $process.ExitCode
+        [IO.File]::WriteAllText("$log.console.txt", $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult())
+        @{ exitCode = $process.ExitCode; log = [IO.Path]::GetFileName($log) }
     } finally { $process.Dispose() }
 }
 
@@ -84,9 +86,9 @@ if ($Phase -eq 'Prepare') {
     if ($spec.mode -cnotin 'root','pnp' -or $spec.architecture -cnotin 'x64','arm64' -or
         [string]::IsNullOrWhiteSpace($spec.hardwareId)) { throw 'Invalid fixture mode, architecture or hardware ID.' }
     $state = @{
-        format = 2; productId = 'RelaxPack.DriverVm.' + [Guid]::NewGuid().ToString('N')
+        format = 3; productId = 'RelaxPack.DriverVm.' + [Guid]::NewGuid().ToString('N')
         architecture = $spec.architecture; hardwareId = $spec.hardwareId; mode = $spec.mode
-        phase = 'Prepared'; versions = @{}; history = @()
+        phase = 'Prepared'; versions = @{}; history = @(); observations = @{}
     }
     $null = [IO.Directory]::CreateDirectory($work)
     foreach ($name in 'v1','v2') {
@@ -141,13 +143,32 @@ if ($Phase -eq 'Prepare') {
             productVersion = $productVersion
         }
     }
+    $invalid = Join-Path $work 'invalid-upgrade'
+    $null = [IO.Directory]::CreateDirectory($invalid)
+    $v2 = $state.versions.v2
+    $v2Source = Join-Path $work 'v2'
+    Copy-Item -LiteralPath (Join-Path $v2Source 'Base'), (Join-Path $v2Source 'Driver') -Destination $invalid -Recurse
+    $badCatalog = Join-Path $invalid "Driver/$($v2.catalog)"
+    [IO.File]::WriteAllBytes($badCatalog, [byte[]]@(0x30, 0x01, 0xFF))
+    $project = Join-Path $invalid 'project.json'
+    Copy-Item -LiteralPath (Join-Path $v2Source 'project.json') -Destination $project
+    $arguments = @('compile', $project)
+    if ($Engine) { $arguments += (Resolve-Path -LiteralPath $Engine).Path }
+    $arguments += @((Join-Path $invalid 'package'), '--driver-device-deployment')
+    $build = Invoke-Pack @arguments
+    $artifact = @($build.artifactDetails | Where-Object path -Like '*-Setup.exe')
+    if ($artifact.Count -ne 1) { throw 'Expected one invalid-catalog upgrade artifact.' }
+    $state.invalidUpgrade = @{
+        setup = [IO.Path]::GetRelativePath($work, $artifact[0].path).Replace('\', '/')
+        sha256 = $artifact[0].sha256; productVersion = $v2.productVersion
+    }
     Save-State
     Write-Output "Prepared $statePath. Install, Upgrade and Uninstall require a dedicated Windows VM."
     return
 }
 
 $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
-if ($state.format -ne 2 -or $state.productId -cnotmatch '^RelaxPack\.DriverVm\.[0-9a-f]{32}$') {
+if ($state.format -ne 3 -or $state.productId -cnotmatch '^RelaxPack\.DriverVm\.[0-9a-f]{32}$') {
     throw 'Invalid or obsolete lifecycle state. Prepare a new fixture with this script.'
 }
 if ($Phase -eq 'InspectPrepared') {
@@ -157,6 +178,7 @@ if ($Phase -eq 'InspectPrepared') {
         $package = Invoke-Pack inspect --driver-package (Resolve-Member $work $version.inf) $state.architecture @members
         if ($package.inf.version -cne $version.version) { throw 'Driver package version differs from the prepared fixture.' }
     }
+    $null = Confirm-Setup $state.invalidUpgrade
     Write-Output 'PASS both prepared driver packages. No device or store writes were performed.'
     return
 }
@@ -164,6 +186,37 @@ if (!$DedicatedVm) { throw 'Device writes require a dedicated VM. Supply -Dedica
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use an elevated VM terminal.' }
 $app = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ("RelaxPack." + $state.productId + '/App')
+if ($Phase -eq 'RejectInvalidUpgrade') {
+    if ($state.phase -ne 'Installed') { throw 'Install the valid first version before testing a rejected upgrade.' }
+    $receiptPath = Join-Path $app '.relaxpack.json'
+    $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -AsHashtable
+    if ($receipt.product.id -cne $state.productId -or $receipt.product.version -cne $state.versions.v1.productVersion) {
+        throw 'The original fixture installation could not be confirmed.'
+    }
+    $beforeReceipt = (Get-FileHash -LiteralPath $receiptPath).Hash
+    $beforePayload = (Get-FileHash -LiteralPath (Join-Path $app 'fixture.txt')).Hash
+    $beforeDevices = @(Invoke-Pack inspect --driver-hardware $state.hardwareId)
+    $beforeStore = (Inspect-Store $state.versions.v1).publishedInf
+    if ($beforeDevices.Count -ne 1 -or !$beforeStore -or (Inspect-Store $state.versions.v2).publishedInf) {
+        throw 'Unexpected baseline before testing a rejected upgrade.'
+    }
+    $run = Invoke-Setup $state.invalidUpgrade $false
+    $state.history += @{ operation = $Phase; exitCode = $run.exitCode; log = $run.log; utc = [DateTimeOffset]::UtcNow.ToString('o') }
+    Save-State
+    $afterDevices = @(Invoke-Pack inspect --driver-hardware $state.hardwareId)
+    if ($run.exitCode -ne 4 -or
+        (Get-Content -LiteralPath (Join-Path $work $run.log) -Raw) -notmatch 'exception=DriverPackageValidationException' -or
+        (Get-FileHash -LiteralPath $receiptPath).Hash -cne $beforeReceipt -or
+        (Get-FileHash -LiteralPath (Join-Path $app 'fixture.txt')).Hash -cne $beforePayload -or
+        ($afterDevices | ConvertTo-Json -Depth 12 -Compress) -cne ($beforeDevices | ConvertTo-Json -Depth 12 -Compress) -or
+        (Inspect-Store $state.versions.v1).publishedInf -ine $beforeStore -or (Inspect-Store $state.versions.v2).publishedInf) {
+        throw 'Invalid catalog upgrade did not leave the installed application and driver state intact.'
+    }
+    $state.invalidUpgradeRejected = $true
+    Save-State
+    Write-Output 'PASS invalid catalog rejected and prior installation preserved.'
+    return
+}
 $operation = switch ($Phase) {
     Install { @{ start = 'Prepared'; pending = 'Installing'; done = 'Installed'; version = 'v1' } }
     Upgrade { @{ start = 'Installed'; pending = 'Upgrading'; done = 'Upgraded'; version = 'v2' } }
@@ -181,16 +234,22 @@ if ($state.phase -eq 'Prepared') {
         throw 'Fixture must have no ROOT instance or exactly one PnP instance before installation.'
     }
 }
-$state.phase = $operation.pending
-Save-State
 $version = $state.versions[$operation.version]
 $last = @($state.history) | Select-Object -Last 1
+$bootUtc = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o')
+if ($retry -and $last.operation -eq $Phase -and $last.exitCode -eq 3010 -and $last.bootUtc -eq $bootUtc) {
+    Write-Output "Reboot required. Restart the VM before retrying $Phase."
+    exit 3010
+}
+$state.phase = $operation.pending
+Save-State
 $alreadyRan = $retry -and $last.operation -eq $Phase -and $last.exitCode -eq 0
 $uninstallMayHaveFinished = $retry -and $Phase -eq 'Uninstall' -and !(Test-Path -LiteralPath $app)
 $exitCode = 0
 if (!$alreadyRan -and !$uninstallMayHaveFinished) {
-    $exitCode = Invoke-Setup $version ($Phase -eq 'Uninstall')
-    $state.history += @{ operation = $Phase; exitCode = $exitCode; utc = [DateTimeOffset]::UtcNow.ToString('o') }
+    $run = Invoke-Setup $version ($Phase -eq 'Uninstall')
+    $exitCode = $run.exitCode
+    $state.history += @{ operation = $Phase; exitCode = $exitCode; log = $run.log; bootUtc = $bootUtc; utc = [DateTimeOffset]::UtcNow.ToString('o') }
     Save-State
 }
 if ($exitCode -eq 3010) {
@@ -229,6 +288,6 @@ if ($Phase -eq 'Uninstall') {
     }
 }
 $state.phase = $operation.done
-$state.observed = @{ devices = $devices; v1 = $v1Store; v2 = $v2Store }
+$state.observations[$Phase] = @{ devices = $devices; v1 = $v1Store; v2 = $v2Store; bootUtc = $bootUtc }
 Save-State
 Write-Output "PASS $Phase. Evidence saved to $statePath."
