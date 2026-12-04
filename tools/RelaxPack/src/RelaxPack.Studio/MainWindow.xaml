@@ -238,7 +238,11 @@
                 <DockPanel Margin="18">
                     <StackPanel DockPanel.Dock="Top">
                         <Label Content="{DynamicResource StudioIcon}" Target="{Binding ElementName=InstallerIcon}"/>
-                        <TextBox x:Name="InstallerIcon"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="{DynamicResource StudioBrowse}" Click="BrowseInstallerIcon"
+                                    AutomationProperties.Name="{DynamicResource StudioBrowseIcon}" Margin="8,2,0,10"/>
+                            <TextBox x:Name="InstallerIcon"/>
+                        </DockPanel>
                     </StackPanel>
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10"
                                Text="{DynamicResource StudioBrandingHint}"/>

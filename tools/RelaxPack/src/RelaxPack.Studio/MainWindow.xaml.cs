@@ -717,6 +717,19 @@ public partial class MainWindow : Window
             Engine.Text = file.FileName;
     }
 
+    private void BrowseInstallerIcon(object sender, RoutedEventArgs args) => Attempt(() =>
+    {
+        string directory = Path.GetDirectoryName(projectPath)!;
+        var file = new OpenFileDialog
+        {
+            Title = Text("StudioBrowseIcon"),
+            Filter = $"{Text("StudioIconFiles")} (*.ico)|*.ico",
+            InitialDirectory = directory
+        };
+        if (file.ShowDialog(this) == true)
+            InstallerIcon.Text = RebaseProjectPath(directory, file.FileName);
+    });
+
     private void BrowseOutput(object sender, RoutedEventArgs args) => Attempt(() =>
     {
         string? folder = PickFolder(Text("StudioOutputDir"));

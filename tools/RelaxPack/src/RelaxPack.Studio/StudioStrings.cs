@@ -88,6 +88,8 @@ internal static class StudioStrings
         ["StudioLanguageTag"] = ["Language tag", "语言标签", "語言標籤", "言語タグ"],
         ["StudioLicenseText"] = ["License text", "许可文本", "授權文字", "ライセンス本文"],
         ["StudioIcon"] = ["Installer icon (project-relative .ico path)", "安装器图标（项目相对 .ico 路径）", "安裝程式圖示（專案相對 .ico 路徑）", "セットアップのアイコン（プロジェクト相対の .ico パス）"],
+        ["StudioBrowseIcon"] = ["Choose installer icon", "选择安装器图标", "選擇安裝程式圖示", "セットアップのアイコンを選択"],
+        ["StudioIconFiles"] = ["Windows icons", "Windows 图标", "Windows 圖示", "Windows アイコン"],
         ["StudioBrandingHint"] = ["Set the installer title and description for each language. Include en-US as the fallback.", "为每种语言设置安装器标题和描述，并添加 en-US 作为回退语言。", "為每種語言設定安裝程式標題與描述，並加入 en-US 作為備援語言。", "言語ごとにタイトルと説明を設定し、フォールバック用に en-US を含めます。"],
         ["StudioBrandingTranslations"] = ["Installer branding translations", "安装器品牌翻译", "安裝程式品牌翻譯", "セットアップのブランド翻訳"],
         ["StudioTitle"] = ["Title", "标题", "標題", "タイトル"],
