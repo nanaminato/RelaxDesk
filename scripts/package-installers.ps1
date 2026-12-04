@@ -5,6 +5,12 @@ param(
     [Parameter(Mandatory)][string] $OutputDirectory,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $Cli,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $Engine,
+    [Parameter(ParameterSetName = 'RelaxPack')]
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
+    [Parameter(ParameterSetName = 'RelaxPack')][string] $SignTool,
+    [Parameter(ParameterSetName = 'RelaxPack')]
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $CertificateThumbprint,
+    [Parameter(ParameterSetName = 'RelaxPack')][string] $TimestampUrl,
     [Parameter(Mandatory, ParameterSetName = 'Inno')][switch] $UseInno,
     [Parameter(Mandatory, ParameterSetName = 'Inno')][string] $CompilerDirectory
 )
@@ -18,6 +24,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Inno') {
 }
 
 if ([bool]$Cli -ne [bool]$Engine) { throw 'Supply both -Cli and -Engine, or omit both to build RelaxPack.' }
+if (($SignTool -or $CertificateThumbprint -or $TimestampUrl) -and (!$SignTool -or !$CertificateThumbprint)) {
+    throw 'Signing requires both -SignTool and -CertificateThumbprint.'
+}
 if (!$Cli) {
     $tool = Join-Path $PSScriptRoot '../tools/RelaxPack'
     Push-Location $tool
@@ -31,5 +40,13 @@ if (!$Cli) {
         Pop-Location
     }
 }
-& "$PSScriptRoot/package-relaxpack-installers.ps1" -RoleDirectory $RoleDirectory -Cli $Cli `
-    -Engine $Engine -OutputDirectory $OutputDirectory
+$parameters = @{
+    RoleDirectory = $RoleDirectory
+    OutputDirectory = $OutputDirectory
+    Cli = $Cli
+    Engine = $Engine
+}
+foreach ($name in 'SourceRevision', 'SignTool', 'CertificateThumbprint', 'TimestampUrl') {
+    if ($PSBoundParameters.ContainsKey($name)) { $parameters[$name] = $PSBoundParameters[$name] }
+}
+& "$PSScriptRoot/package-relaxpack-installers.ps1" @parameters

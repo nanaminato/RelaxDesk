@@ -24,6 +24,8 @@
 ./scripts/package-installers.ps1 -RoleDirectory build/release-roles -OutputDirectory build/release-installers
 ```
 
+签名时传入 `-SignTool` 和 `-CertificateThumbprint`，需要时间戳时再传入 `-TimestampUrl`。输出清单记录签名完成后的文件哈希。重打历史角色 ZIP 时，可用 `-SourceRevision` 指定载荷清单中的完整提交 SHA。
+
 需要回退或打包包含虚拟麦克风驱动的角色时，提供已验证的 Inno Setup 7.1.1 编译器目录，使用另一个输出目录。历史预览版工作流仍保留原有发布规则。
 
 ```powershell
