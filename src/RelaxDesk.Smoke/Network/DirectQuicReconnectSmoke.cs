@@ -8,7 +8,7 @@ using RelaxDesk.Windows;
 
 internal static class DirectQuicReconnectSmoke
 {
-    public static async Task Run(string hostPath, bool offerUpgrade, bool expectUpgrade)
+    public static async Task Run(string hostPath, bool offerUpgrade, bool expectUpgrade, bool cancelBeforeUpgrade = false)
     {
         var fixture = Directory.CreateTempSubdirectory("relaxdesk-quic-reconnect-");
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -57,6 +57,19 @@ internal static class DirectQuicReconnectSmoke
             if (viewer.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp) ||
                 viewer.SupportsQuicRecovery != expectUpgrade)
                 throw new IOException("Initial reconnect frame or negotiated capability did not match expectations");
+
+            if (cancelBeforeUpgrade)
+            {
+                deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                viewer.Dispose();
+                var ended = await ReadEvent("session-ended");
+                if (ended.GetProperty("sessionId").GetString() != approval.GetProperty("sessionId").GetString() ||
+                    udp is not null)
+                    throw new IOException("Closing the TCP session did not cancel its pending QUIC upgrade");
+                await ReadEvent("listening");
+                Console.WriteLine("PASS Closing the TCP reconnect cancels the pending QUIC upgrade and Host listens again");
+                return;
+            }
 
             if (expectUpgrade)
             {

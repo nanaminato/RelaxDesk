@@ -29,9 +29,10 @@ if(args is [var videoHost,"--video-settings",var videoMode]){try{if(videoMode is
 if(args is ["--history-store-contracts",var historyFixtures]){try{await RelaxDesk.Windows.ConnectionHistoryContracts.Run(historyFixtures);}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
 if(args is ["--audio-device-contracts"]){try{await RelaxDesk.Windows.AudioDeviceContracts.Run().WaitAsync(TimeSpan.FromSeconds(15));}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if (args is [var audioRecoveryHost, "--audio-recovery-smoke"]) { await AudioRecoverySmoke.Run(audioRecoveryHost); return; }
-if (args is [var reconnectHost, "--direct-quic-reconnect", "upgrade" or "legacy" or "tcp"])
+if (args is [var reconnectHost, "--direct-quic-reconnect", "upgrade" or "legacy" or "tcp" or "cancel"])
 {
-    await DirectQuicReconnectSmoke.Run(reconnectHost, offerUpgrade: args[2] != "tcp", expectUpgrade: args[2] == "upgrade");
+    await DirectQuicReconnectSmoke.Run(reconnectHost, offerUpgrade: args[2] != "tcp",
+        expectUpgrade: args[2] is "upgrade" or "cancel", cancelBeforeUpgrade: args[2] == "cancel");
     return;
 }
 if(args is ["--audio-stream-contracts"]){try{await RelaxDesk.Windows.AudioStreamContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}

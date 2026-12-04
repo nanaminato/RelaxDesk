@@ -145,6 +145,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 回退后继续读取 TCP 视频，并等待 Host 发出新序号和新票据。新 UDP 路径恢复后，同一控制会话收到了第二次 QUIC 视频升级的新关键帧。通过 `-VerifyDirectQuicReconnect` 校验角色 ZIP 时也要求上述再次升级证据。
 
+`--direct-quic-reconnect cancel` 在收到 TCP 首帧后立即终止 Viewer 会话，要求 Host 在 4 秒内报告该会话已结束并重新监听。此检查已对解包后的 Host 通过，并纳入 `-VerifyDirectQuicReconnect`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
