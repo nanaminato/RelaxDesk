@@ -8,6 +8,8 @@ Native AOT x64 is the default engine because a working native executable was sub
 
 The x64 Native AOT engine built from `b259763` occupies 5,146,112 bytes. Nine `--version` invocations from a Windows Home x64 tool bundle had a wall-clock median of 14.59 ms and a range of 12.21–375.87 ms. This measures process startup and version output on one machine.
 
+The x64 Native AOT engine from `fc22e12` occupies 5,150,720 bytes. On Windows 11 Home x64 build 26300, 21 sequential `--version` calls had a median wall-clock time of 12.52 ms. The first call after downloading the bundle took 631.32 ms, and the other 20 took 11.69–15.89 ms. The first observation includes any first-launch work performed by Windows. The measurement ends at process exit and covers no package extraction or graphical startup. [Measured engine artifact](https://github.com/nanaminato/RelaxDesk/actions/runs/47330932260#artifacts)
+
 The independent source export from `003f542` passed the Windows x64 and native Windows 11 ARM64 acceptance suite. The suite verifies engine architecture and silent deployment, including application execution for the WPF, console, native DLL, and self-contained single-file examples. Both architectures passed native Service Control Manager and Installed Apps acceptance, Authenticode signed-package inspection and silent lifecycle, and self-contained tools publication with the matching engine architecture. ARM64 graphical setup still requires interactive acceptance. [Windows acceptance logs and tools](https://github.com/nanaminato/RelaxDesk/actions/runs/47325827622#artifacts)
 
 ## Implemented operations
