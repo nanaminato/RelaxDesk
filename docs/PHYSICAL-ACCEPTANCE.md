@@ -113,6 +113,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 合入 Android 默认网络地址监听后，在同一平板复跑实体 Wi-Fi 断开与恢复。关闭 Wi-Fi 至观察到重连为 3,077 ms，重新启用至观察到 Relay 首帧为 10,722 ms，均含日志轮询。Host 使用原平板设备密钥批准仅重连请求，协商完成至首帧为 126 ms。见 `build/adaptive-tablet-ice/tablet-network-loss-address-watch.log`。同句柄地址更新由 `--host-listen` 和 `--quic-streams` 的自动化测试覆盖，真机测试使用了 Wi-Fi 开关。
 
+`3469183` 的 Windows x64 Host 和 Viewer ZIP 完成 88 项独立解包断言，包含 ICE 重新提名、UDP 回退、控制迁移、IPv6 附件和文件续传。跳过机器级服务预览，报告为 `build/adaptive-address-watch-windows-verification/result.json`。Host 和 Viewer ZIP 分别为 126,252,165 和 43,374,673 字节。同一源码的 ARM64 与 x86_64 APK 均通过原生载荷、签名和 ZIP 对齐检查，ARM64 还通过 ELF 16 KiB 对齐检查，且平板已安装 APK 的 SHA-256 与该包一致。x86_64 未执行设备运行验证。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
