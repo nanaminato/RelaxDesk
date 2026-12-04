@@ -5,6 +5,7 @@ using Android.Content.Res;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
+using RelaxDesk.Core;
 using Orientation = Android.Widget.Orientation;
 
 namespace RelaxDesk.Mobile;
@@ -129,7 +130,7 @@ public sealed class SettingsActivity : Activity
     void ShowDiagnosticsMenu()
     {
         string[] items = [AndroidStrings.Get(DiagnosticLogPreference.Enabled ? "diag_disable_logging" : "diag_enable_logging"),
-            AndroidStrings.Get("diag_keystore"), AndroidStrings.Get("diag_probe")];
+            AndroidStrings.Get("diag_keystore"), AndroidStrings.Get("diag_probe"), AndroidStrings.Get("diag_ice_runtime")];
         AndroidTheme.CreateDialogBuilder(this)
             .SetTitle(AndroidStrings.Get("diag_title"))!
             .SetItems(items, async (_, e) =>
@@ -153,6 +154,24 @@ public sealed class SettingsActivity : Activity
                 else if (e.Which == 2)
                 {
                     StartActivity(typeof(RemoteProbeActivity));
+                }
+                else if (e.Which == 3)
+                {
+                    string result = "diag_ice_runtime_ok";
+                    try
+                    {
+                        await Task.Run(LibjuiceIceVideoPath.VerifyRuntime);
+                        if (!MobileQuicDatagrams.Available) result = "diag_ice_runtime_quic_missing";
+                    }
+                    catch (Exception error) when (error is IOException or System.OperationCanceledException or DllNotFoundException or
+                        EntryPointNotFoundException or BadImageFormatException or System.Net.Sockets.SocketException)
+                    {
+                        result = "diag_ice_runtime_gather_failed";
+                        global::Android.Util.Log.Info("RelaxDesk", $"ice_runtime_check error_type={error.GetType().Name}");
+                    }
+                    global::Android.Util.Log.Info("RelaxDesk", $"ice_runtime_check result={result}");
+                    if (!IsFinishing && !IsDestroyed)
+                        Toast.MakeText(this, AndroidStrings.Get(result), ToastLength.Long)?.Show();
                 }
             })!
             .Show();

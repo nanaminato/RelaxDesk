@@ -8,7 +8,21 @@ case "$abi" in arm64-v8a|x86_64) ;; *) echo "Expected arm64-v8a or x86_64" >&2; 
 toolchain="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
 if [[ ! -f "$toolchain" ]]; then echo "Android NDK CMake toolchain missing" >&2; exit 2; fi
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+host_platform=linux-x86_64
+root_cmake="$root"
+case "$(uname -s)" in
+    MINGW*|MSYS*)
+        host_platform=windows-x86_64
+        ANDROID_NDK_ROOT="$(cygpath -au "$ANDROID_NDK_HOME")"
+        export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}ANDROID_NDK_ROOT;PERL5LIB"
+        root_cmake="$(cygpath -am "$root")"
+        toolchain="$(cygpath -am "$toolchain")"
+        command -v perl >/dev/null && command -v make >/dev/null || {
+            echo "Windows Android builds require MSYS-compatible Perl and GNU Make on PATH" >&2; exit 2;
+        }
+        ;;
+esac
+export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$host_platform/bin:$PATH"
 
 mkdir -p build
 msquic="$root/build/android-msquic"
@@ -29,9 +43,21 @@ options=(-G Ninja "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" -DAND
 quic_build="$root/build/android-native-build/$abi/quic"
 juice_build="$root/build/android-native-build/$abi/ice"
 stage="$root/build/android-native/$abi"
-cmake -S src/RelaxDesk.Mobile.Native -B "$quic_build" "${options[@]}" "-DMSQUIC_SOURCE_DIR=$msquic" \
+cmake -S src/RelaxDesk.Mobile.Native -B "$quic_build" "${options[@]}" "-DMSQUIC_SOURCE_DIR=$root_cmake/build/android-msquic" \
     -DQUIC_TLS_LIB=quictls -DQUIC_USE_SYSTEM_LIBCRYPTO=OFF
-cmake --build "$quic_build" --target relaxdesk_quic_client --parallel
+if [[ "$host_platform" == windows-x86_64 ]]; then
+    # Ninja launches this upstream custom command through cmd.exe on Windows.
+    # Invoke the shebang interpreter explicitly and set SYSTEM in the environment.
+    ninja_file="$quic_build/build.ninja"
+    if [[ "$(grep -c 'SYSTEM=Windows ' "$ninja_file" || true)" == 1 ]]; then
+        sed -i 's/SYSTEM=Windows /perl /' "$ninja_file"
+    elif ! grep -q 'perl .*quictls/Configure' "$ninja_file"; then
+        echo "Expected QuicTLS Configure command missing from $ninja_file" >&2; exit 1
+    fi
+    SYSTEM=MSYS cmake --build "$quic_build" --target relaxdesk_quic_client --parallel
+else
+    cmake --build "$quic_build" --target relaxdesk_quic_client --parallel
+fi
 cmake -S "$juice" -B "$juice_build" "${options[@]}" -DNO_TESTS=ON
 cmake --build "$juice_build" --target juice --parallel
 mkdir -p "$stage/notices"

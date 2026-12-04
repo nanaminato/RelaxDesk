@@ -3,7 +3,7 @@ using System.Net.WebSockets;
 namespace RelaxDesk.Core;
 
 // Converts binary WebSocket messages to an ordered stream, independent of message boundaries.
-internal sealed class RelaySocketStream(WebSocket socket) : Stream
+internal sealed class RelaySocketStream(WebSocket socket, Func<CancellationToken, Task>? beforeWrite = null) : Stream
 {
     public override bool CanRead => true;
     public override bool CanWrite => true;
@@ -34,6 +34,7 @@ internal sealed class RelaySocketStream(WebSocket socket) : Stream
             while (!buffer.IsEmpty)
             {
                 int count = Math.Min(buffer.Length, DeviceRelayProtocol.BufferSize);
+                if (beforeWrite is not null) await beforeWrite(cancellationToken).ConfigureAwait(false);
                 await socket.SendAsync(buffer[..count], WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false);
                 buffer = buffer[count..];
             }

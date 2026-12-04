@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -34,8 +35,11 @@ public sealed partial class ComputerManagerWindow : Window
     public ComputerManagerWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "RelaxDesk", "preferences")) { }
 
-    internal ComputerManagerWindow(string directory)
+    readonly bool periodicStatusRefresh;
+
+    internal ComputerManagerWindow(string directory, bool periodicStatusRefresh = true)
     {
+        this.periodicStatusRefresh = periodicStatusRefresh;
         library = new(directory);
         thumbnails = new(Path.Combine(directory, "device-thumbnails"));
         InitializeComponent();
@@ -46,13 +50,27 @@ public sealed partial class ComputerManagerWindow : Window
         languages.SelectedValue = localization.CurrentLanguageCode;
         localization.LanguageChanged += RefreshLanguage;
         Closed += (_, _) => localization.LanguageChanged -= RefreshLanguage;
+        if (periodicStatusRefresh)
+        {
+            NetworkChange.NetworkAddressChanged += PresenceNetworkChanged;
+            NetworkChange.NetworkAvailabilityChanged += PresenceAvailabilityChanged;
+            Closed += (_, _) =>
+            {
+                NetworkChange.NetworkAddressChanged -= PresenceNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged -= PresenceAvailabilityChanged;
+            };
+        }
         if (!App.VerificationMode) DiagnosticLogToggle.Bind(diagnostics, DiagnosticLogSetting.Viewer);
         sessions.Changed += UpdateStatuses;
-        sessions.Connected += async device => await Perform(async () =>
+        sessions.Connected += async (device, fingerprint) => await Perform(async () =>
         {
             await Write(() => library.Change(current => current with
             {
-                Entries = current.Entries.Select(entry => entry.Id == device.Id && entry.TrustKey == device.TrustKey ? entry with { LastConnectedAt = DateTimeOffset.UtcNow } : entry).ToArray()
+                Entries = current.Entries.Select(entry => entry.Id == device.Id && entry.TrustKey == device.TrustKey &&
+                    entry.VerifiedHostFingerprint == device.VerifiedHostFingerprint &&
+                    DeviceDirectoryProtocol.IsHash(fingerprint)
+                    ? entry with { LastConnectedAt = DateTimeOffset.UtcNow, VerifiedHostFingerprint = fingerprint }
+                    : entry).ToArray()
             }));
         });
         sessions.PreferencesChanged += async (device, before, after) => await Perform(() =>
@@ -61,6 +79,16 @@ public sealed partial class ComputerManagerWindow : Window
         Loaded += Initialize;
         Closing += FinishClosing;
     }
+
+    void PresenceNetworkChanged(object? sender, EventArgs args) => QueuePresenceInvalidation();
+    void PresenceAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args) => QueuePresenceInvalidation();
+
+    void QueuePresenceInvalidation() => _ = Dispatcher.InvokeAsync(() =>
+    {
+        if (shutdown) return;
+        presence.Invalidate();
+        UpdateStatuses();
+    });
 
     async void Initialize(object sender, RoutedEventArgs args)
     {
@@ -78,7 +106,7 @@ public sealed partial class ComputerManagerWindow : Window
             if (shutdown) return;
             Apply(loaded);
             add.IsEnabled = true;
-            refreshLoop = RefreshPeriodically();
+            if (periodicStatusRefresh) refreshLoop = RefreshPeriodically();
         }
         finally { loadingLibrary = false; }
     }
@@ -154,7 +182,7 @@ public sealed partial class ComputerManagerWindow : Window
                 ConnectionPhase.Failed => "Failed",
                 _ => presence.State(card.Device).ToString()
             };
-            card.SetStatus(key);
+            card.SetStatus(key, key == "Online" ? presence.RoundTrip(card.Device) : null);
         }
     }
 
@@ -206,6 +234,8 @@ public sealed partial class ComputerManagerWindow : Window
                 directories, server => Write(() => library.RememberDirectory(server))) is not { } result) return;
         string oldAddress = device?.TrustKey ?? "";
         await Write(() => library.Save(result.Device, result.Password, result.Remember));
+        if (result.TrustReset is not null || device is not null && oldAddress != result.Device.TrustKey)
+            ApprovedDirectPathCache.Desktop.Forget(result.Device.Id);
         if (result.TrustReset is { } reset)
             PasswordLoginSettings.SaveServerPin(reset, null);
         if (device is not null && oldAddress != result.Device.TrustKey)
@@ -354,6 +384,7 @@ public sealed partial class ComputerManagerWindow : Window
                 MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         sessions.Close(device.Id);
         await Write(() => library.Delete(device.Id));
+        ApprovedDirectPathCache.Desktop.Forget(device.Id);
         await thumbnails.Delete(device.Id);
     }
 
@@ -507,9 +538,10 @@ public sealed partial class ComputerManagerWindow : Window
             set { if (preview != value) { preview = value; PropertyChanged?.Invoke(this, new(nameof(Thumbnail))); } }
         }
 
-        public void SetStatus(string key)
+        public void SetStatus(string key, TimeSpan? roundTrip = null)
         {
             string text = Strings.Get("Devices." + key);
+            if (roundTrip is { } measured) text += $" · RTT {measured.TotalMilliseconds:F1} ms";
             if (status == text) return;
             status = text;
             StatusColor = key switch

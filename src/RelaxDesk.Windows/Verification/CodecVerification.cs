@@ -5,6 +5,61 @@ namespace RelaxDesk.Windows;
 
 public static class CodecVerification
 {
+    public static async Task MeasureEncoderLifetimeWithRuntime(bool submitFrames)
+    {
+        using var runtime = MediaFoundationLifetime.TryStart() ?? throw new IOException("Media Foundation could not start");
+        await MeasureEncoderLifetime(submitFrames, sameThread: true).ConfigureAwait(false);
+    }
+
+    public static async Task MeasureEncoderLifetime(bool submitFrames, bool sameThread)
+    {
+        const int width = 640, height = 360, iterations = 30;
+        using var process = Process.GetCurrentProcess();
+        byte[]? pixels = submitFrames ? Pattern(width, height, 0) : null;
+        Console.WriteLine($"encoder_lifetime stage=before handles={process.HandleCount} threads={process.Threads.Count}");
+        if (sameThread)
+        {
+            await Task.Factory.StartNew(() =>
+            {
+                for (int iteration = 1; iteration <= iterations; iteration++)
+                {
+                    Encode();
+                    Sample(iteration);
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
+        }
+        else
+        {
+            for (int iteration = 1; iteration <= iterations; iteration++)
+            {
+                await Task.Factory.StartNew(Encode, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+                    .ConfigureAwait(false);
+                Sample(iteration);
+            }
+        }
+        await Task.Delay(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+        process.Refresh();
+        Console.WriteLine($"PASS encoder lifetime submit={submitFrames} same_thread={sameThread} cycles={iterations} idle_handles={process.HandleCount} idle_threads={process.Threads.Count}");
+
+        void Encode()
+        {
+            using var encoder = new H264Encoder(null, width, height, hardware: true);
+            if (pixels is null) return;
+            int encoded = 0;
+            for (int frame = 0; frame < 4; frame++)
+                if (encoder.EncodeBgra(pixels, frame * 333333L, forceKeyFrame: frame == 0) is not null) encoded++;
+            if (encoded == 0) throw new InvalidDataException("Hardware encoder produced no frames");
+        }
+
+        void Sample(int iteration)
+        {
+            if (!GraphicsDiagnostics.Resources().Empty)
+                throw new InvalidOperationException($"Native encoder resources remain after iteration {iteration}");
+            process.Refresh();
+            Console.WriteLine($"encoder_lifetime iteration={iteration} handles={process.HandleCount} threads={process.Threads.Count}");
+        }
+    }
+
     static void StampTemporalMarker(byte[] pixels, int width, int index)
     {
         for (int y = 8; y < 72; y++) for (int x = 16; x < 80; x++)

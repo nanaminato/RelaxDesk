@@ -101,6 +101,17 @@ internal static class SessionAdmissionChecks
             var binding = new IncomingConnection(socket, stream, new("media-v2", Text: ticket.Value));
             Check(router.Route(binding) && await slot.Read(CancellationToken.None) == binding && !router.Route(binding),
                 "matching attachment routed exactly once");
+
+            var standbyTicket = new SessionTicket(now.AddMinutes(1));
+            var standbyBinding = new IncomingConnection(socket, stream, new(TcpVideoFallbackProtocol.Bind, Text: standbyTicket.Value));
+            var socketHandle = socket.Client.SafeHandle;
+            using (var standbySlot = router.Register(TcpVideoFallbackProtocol.Bind, standbyTicket))
+            {
+                Check(AttachmentRouter.IsAttachment(standbyBinding.First) && router.Route(standbyBinding) &&
+                    await standbySlot.Read(CancellationToken.None) == standbyBinding, "standby video routed to its one-use slot");
+                standbySlot.Detach();
+            }
+            Check(!socketHandle.IsClosed && !router.Route(standbyBinding), "detached standby remains live and its slot cannot be replayed");
         }
 
         foreach (string mode in new[] { "confirm", "cancel", "reconnect", "rdp-confirm", "rdp-cancel", "rdp-reconnect", "wrong-password", "rate-limit", "locked-console",

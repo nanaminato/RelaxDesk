@@ -16,13 +16,41 @@ public sealed partial class ViewerWindow
     {
         if(!gate.Allows(SessionCapabilities.SystemAudio))return;
         if(connection.AudioData is null){gate.RevokeFeature(SessionCapabilities.SystemAudio);if(connection.AudioFailure is{} reason)ViewerSessionLog.Record("audio-attach-disabled",new IOException(reason));return;}
-        var sound=new AudioStreamSession(traffic!,false,AudioSinkForVerification??(()=>new WindowsAudio(false)),ct,message=>ViewerSessionLog.Record("audio-disabled",new IOException(message)),synchronizeVideo:true);
+        StartAudioStream(traffic!, connection.SupportsAudioRecovery, ct);
+    }
+    void StartAudioStream(Stream traffic, bool recoverable, CancellationToken ct)
+    {
+        var sound=new AudioStreamSession(traffic,false,AudioSinkForVerification??(()=>new WindowsAudio(false)),ct,message=>ViewerSessionLog.Record("audio-disabled",new IOException(message)),synchronizeVideo:true);
         audioSession=sound;sound.SetVolume(audioVolume,audioMuted);
         _=sound.Completion.ContinueWith(_=>Dispatcher.BeginInvoke(()=>
         {
             if(!ReferenceEquals(audioSession,sound)||ct.IsCancellationRequested)return;
-            DisableAudio();LocalizedText.Bind(status,"Text","Ui.AudioSession.Text164");
+            if (recoverable && sound.TransportInterrupted) RefreshAudioToolbar();
+            else { DisableAudio();LocalizedText.Bind(status,"Text","Ui.AudioSession.Text164"); }
         }),TaskScheduler.Default);
+    }
+    async Task RecoverAudio(SessionClient connection, Packet offer, AccessGate gate, TrafficAccountingCounters counters, CancellationToken ct)
+    {
+        Stream? replacement = null;
+        try
+        {
+            replacement = await connection.ReattachAudio(offer, ct);
+            await Dispatcher.InvokeAsync(async () =>
+            {
+                if (!ReferenceEquals(sessionPermissions, gate) || ct.IsCancellationRequested || !gate.Allows(SessionCapabilities.SystemAudio)) return;
+                await EndAudio();
+                if (ct.IsCancellationRequested || !gate.Allows(SessionCapabilities.SystemAudio)) return;
+                StartAudioStream(new TrafficAccountingStream(replacement!, sharedCounters: counters), recoverable: true, ct);
+                replacement = null;
+                RefreshAudioToolbar();
+            }).Task.Unwrap();
+        }
+        catch (Exception error) when (error is IOException or System.Security.Authentication.AuthenticationException or
+            System.Net.Sockets.SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (!ct.IsCancellationRequested) ViewerSessionLog.Record("audio-reattach-failed", error);
+        }
+        finally { replacement?.Dispose(); }
     }
     void DisableAudio(){sessionPermissions?.RevokeFeature(SessionCapabilities.SystemAudio);audioSession?.Stop();RefreshAudioToolbar();}
     void RefreshAudioToolbar()=>sessionToolbar?.SetAudio(audioSession is not null&&!audioSession.Completion.IsCompleted,audioVolume,audioMuted,(volume,mute)=>{audioVolume=volume;audioMuted=mute;audioSession?.SetVolume(volume,mute);RefreshAudioToolbar();});

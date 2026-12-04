@@ -1,0 +1,35 @@
+using System.Net.Sockets;
+
+namespace RelaxDesk.Core;
+
+internal sealed class TcpVideoStandbyWriter(Stream stream)
+{
+    static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
+    readonly SemaphoreSlim writer = new(1);
+
+    public async Task Write(Packet packet, CancellationToken cancellation)
+    {
+        await writer.WaitAsync(cancellation).ConfigureAwait(false);
+        try { await Wire.Write(stream, packet, cancellation).ConfigureAwait(false); }
+        finally { writer.Release(); }
+    }
+
+    public async Task KeepAlive(CancellationToken cancellation)
+    {
+        using var timer = new PeriodicTimer(Interval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellation).ConfigureAwait(false))
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                await Write(new(TcpVideoFallbackProtocol.KeepAlive), deadline.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Do not leave a partially written packet on the standby stream.
+            if (!cancellation.IsCancellationRequested) stream.Dispose();
+        }
+    }
+}

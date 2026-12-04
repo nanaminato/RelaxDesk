@@ -177,6 +177,7 @@ if (args is [var soakFileHost, "--file-transfer-auto-soak", var soakFileOutput, 
 }
 if(args is [var dataHost,"--reject-data",var dataFixtures]){string root=Path.Combine(Path.GetFullPath(dataFixtures),"rejected-data-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);await SecuritySmoke.Run(dataHost,"--reject-data",root);return;}
 if (args is [var quicHost, "--quic-production"]) { await ProductionQuicSmoke.Run(quicHost); return; }
+if (args is [var retainedQuicHost, "--quic-retained-recovery"]) { await ProductionQuicSmoke.VerifyRetainedQuicRecovery(retainedQuicHost); return; }
 if (args is [var hostWithoutUdp, "--quic-host-unavailable"]) { await ProductionQuicSmoke.VerifyUnavailableHost(hostWithoutUdp); return; }
 if (args is ["--quic-datagram-probe", var quicNative]) { await QuicDatagramSmoke.Run(quicNative); return; }
 if (args is ["--quic-datagram-pkcs12-probe", var pkcs12QuicNative]) { await QuicDatagramSmoke.Run(pkcs12QuicNative, pkcs12: true); return; }

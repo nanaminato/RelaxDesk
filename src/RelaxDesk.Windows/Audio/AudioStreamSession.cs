@@ -22,6 +22,7 @@ public sealed class AudioStreamSession:IAsyncDisposable
     readonly bool synchronizeVideo;readonly AudioPlaybackClock clock=new();
     public Task Completion{get;}
     public string? Failure{get;private set;}
+    public bool TransportInterrupted { get; private set; }
     public long Packets{get;private set;}
     public long PayloadBytes{get;private set;}
     public long SuppressedSilentFrames => Interlocked.Read(ref suppressedSilent);
@@ -71,7 +72,12 @@ public sealed class AudioStreamSession:IAsyncDisposable
                 Packets++;PayloadBytes+=frame.Data.Length;
             }
         }
-        catch(Exception e){Fail(e);}
+        catch(Exception e)
+        {
+            TransportInterrupted = !lifetime.IsCancellationRequested &&
+                e is IOException or System.Net.Sockets.SocketException or OperationCanceledException;
+            Fail(e);
+        }
         finally{Stop();}
     }
     void Device()

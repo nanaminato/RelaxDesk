@@ -8,40 +8,9 @@ using Microsoft.Win32;
 using RelaxDesk.Core;
 namespace RelaxDesk.Viewer;
 
-internal enum SessionPath { DirectTcp, DirectQuic, PeerTcp, PeerQuic, Relay }
-
-internal readonly record struct SessionPaths(SessionPath Video, SessionPath Control)
-{
-    internal static SessionPaths FromTransport(bool usesDirectoryRelay, string videoTransport, bool iceVideo,
-        bool directTcpVideo, bool quicControl) => usesDirectoryRelay
-        ? new(iceVideo && videoTransport == "UDP" ? SessionPath.PeerQuic : directTcpVideo ? SessionPath.PeerTcp : SessionPath.Relay,
-            quicControl ? SessionPath.PeerQuic : SessionPath.Relay)
-        : new(videoTransport == "UDP" ? SessionPath.DirectQuic : SessionPath.DirectTcp,
-            quicControl ? SessionPath.DirectQuic : SessionPath.DirectTcp);
-
-    internal string Describe(bool includeTransport = false) =>
-        Strings.Format("Viewer.SessionPaths", Label(Video, includeTransport), Label(Control, includeTransport));
-
-    static string Label(SessionPath path, bool includeTransport)
-    {
-        string label = path switch
-        {
-            SessionPath.Relay => "Relay",
-            SessionPath.PeerTcp or SessionPath.PeerQuic => "P2P",
-            _ => Strings.Get("Viewer.PathDirect")
-        };
-        if (!includeTransport) return label;
-        return path switch
-        {
-            SessionPath.Relay => $"{label} (WSS)",
-            SessionPath.DirectQuic or SessionPath.PeerQuic => $"{label} (QUIC)",
-            _ => $"{label} (TCP/TLS)"
-        };
-    }
-}
-
-internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null);
-internal readonly record struct ToolbarStatistics(PipelineCounters Counters, string Transport, int TransportRevision, double ControlRtt, SessionPaths? Paths = null);
+internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null);
+internal readonly record struct ToolbarStatistics(PipelineCounters Counters, string Transport, int TransportRevision, double ControlRtt,
+    SessionPaths? Paths = null, string? AttachmentPaths = null);
 internal sealed record ViewerConnectionDetails(string Endpoint, DateTimeOffset ConnectedAt, string ActivityId,
     string Login, int InputVersion, int DisplayVersion, int VideoVersion, string[] Features);
 
@@ -64,12 +33,12 @@ internal sealed partial class SessionStatisticsWindow:Window
         "udp-local-unavailable" => Strings.Get("Ui.SessionStatistics.Text517"),
         "udp-not-offered" => Strings.Get("Ui.SessionStatistics.Text510"),
         "udp-attach-failed" => Strings.Get("Ui.SessionStatistics.Text514"),
-        "direct-tcp-lower-rtt" => Strings.Get("Ui.SessionStatistics.DirectTcpLowerRtt"),
         "udp-datagrams-silent" => Strings.Get("Ui.SessionStatistics.Text513"),
         "udp-interrupted" => Strings.Get("Ui.SessionStatistics.Text512"),
         "udp-host-fallback" => Strings.Get("Ui.SessionStatistics.Text511"),
         "udp-persistent-loss" or "udp-recovered-persistent-loss" => Strings.Get("Ui.SessionStatistics.Text516"),
         "udp-frame-too-large" => Strings.Get("Ui.SessionStatistics.Text519"),
+        TcpVideoFallbackProtocol.Reason => Strings.Get("Ui.SessionStatistics.DirectTcpFallback"),
         "udp-host-send-interrupted" => Strings.Get("Ui.SessionStatistics.Text509"),
         _ => Strings.Get("Ui.SessionStatistics.Text515")
     };
@@ -167,7 +136,8 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string fps = rate is null ? Strings.Get("Ui.SessionStatistics.Text401") : $"{rate.FramesPerSecond:F1}";
                 string traffic = rate is null ? Strings.Get("Ui.SessionStatistics.Text401") : $"{rate.ApplicationMegabitsPerSecond:F3} Mbit/s";
                 string transport = sample.Transport + FallbackDescription(sample.Transport == "TCP/TLS" ? sample.Fallback : null);
-                string mediaSummary = route + "\n" + Strings.Format("Ui.SessionStatistics.Text429",transport,rtt,traffic,fps);
+                string mediaSummary = route + "\n" + (sample.AttachmentPaths is { } attachments ? attachments + "\n" : "") +
+                    Strings.Format("Ui.SessionStatistics.Text429",transport,rtt,traffic,fps);
                 string videoDetails = Strings.Format("Ui.SessionStatistics.Text384",size,connection.InputVersion,connection.DisplayVersion,connection.VideoVersion) +
                     Strings.Format("Ui.SessionStatistics.Text130",features) + "\n" + mediaFormat() + "\n";
                 string header =

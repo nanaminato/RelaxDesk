@@ -50,4 +50,28 @@ dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r androi
 
 `SkipProbeAssetCheck` 用于仅连接真实 Host 的构建，跳过本地合成素材检查；不跳过认证或 Host 批准。需要本地媒体探针时，先按 `scripts/generate-android-probe.sh` 的环境要求生成素材。安装自行构建的 APK 前检查签名和来源；本页不提供通用发布包或正式签名保证。
 
+构建启用 ICE 的 ARM64 APK 时，先在具备 Android NDK、CMake 和 Ninja 的构建环境运行 `scripts/build-android-quic.sh arm64-v8a`。使用以下命令打包，缺少 ABI 对应的 libjuice、QUIC 客户端库或许可证时构建会失败。
+
+也可在 GitHub Actions 手动运行 `RelaxDesk Android ARM64 ICE package`。Linux runner 会记录 NDK 版本，构建并校验 ARM64 APK 的原生库、许可证、16 KiB 对齐和签名。通过后可下载 `relaxdesk-android-arm64-ice` 测试产物，用于真机连接验收。
+
+安装后，在「设置 → 诊断 → 检查原生 ICE 和 QUIC」运行本机自检。该操作用 libjuice 收集回环候选并读取 QUIC 库 ABI。`adb logcat -d -s RelaxDesk:I` 中的 `ice_runtime_check` 可确认结果。自检只访问本机回环，跨设备提名及切换仍需按真机矩阵测试。
+
+对带原生库的 x64 测试 APK，可给 `scripts/test-android-emulator.py` 加 `--require-ice-runtime`。脚本通过诊断菜单触发自检，并等待本次运行的成功结果。APK 缺库、自检失败或没有结果都会使测试失败。
+
+用于原生自检的模拟器可选 API 35、36 或 37，通过 `--api` 指定并核对设备报告的版本。包含真实 Host 连接的 `--quic-host` 测试仍使用 API 36。
+
+在仓库默认分支或 `feat/android-viewer` 手动运行 `RelaxDesk Android emulator smoke` 时，勾选 `native_ice` 可由 Linux runner 构建、检查并安装 x64 原生包，随后执行该自检和原有测试。ARM64 真机包仍由独立的 ARM64 工作流提供。
+
+在 RelaxDesk 上游仓库推送 `codex/adaptive-connectivity-validation` 可触发 ARM64 原生打包。该分支的模拟器工作流始终启用原生自检，推送影响工作流或 Android 测试代码时会触发，亦可手动运行。验证分支未合入默认分支时仍可执行这些检查。
+
+```powershell
+dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
+```
+
+用 `scripts/verify-android-ice-package.ps1 -Apk <APK路径> -Abi arm64-v8a` 检查最终 APK 中的 ELF 架构、原生库和通知文件。传入 `-ReadElf` 并指定 GNU `readelf` 或 NDK 的 `llvm-readelf.exe`，还可校验 Viewer 调用的原生函数均已导出。两个 Android 工作流均启用此检查。实际加载与 UDP 视频升级仍需在设备上验收。
+
+Windows 可从 Git Bash 或 MSYS2 运行同一原生构建脚本。将 `ANDROID_NDK_HOME` 指向 Windows NDK，并将原生 Windows CMake、Ninja、MSYS 兼容的 Perl 和 GNU Make 加入 `PATH`。若 Git for Windows 的 Perl 安装缺少核心模块，使用同版本的模块补全其 `PERL5LIB`，路径使用 MSYS 格式。脚本在 Windows 生成的 Ninja 文件中显式通过 Perl 执行 QuicTLS 配置，第三方源仍保持锁定版本。
+
+2026-12-04 在 Windows Server 2022 使用 Android NDK r30 从锁定的 libjuice 1.7.6、MsQuic 2.5.13 和 QuicTLS 子模块构建 ARM64 与 x86_64 库并打包。两个测试 APK 和构建日志位于 `build/adaptive-windows-native-recipe/`，原生库、通知、签名和 ZIP 对齐检查均通过。ARM64 包内 ELF 段也通过 16 KiB 对齐检查。Windows 可通过环境变量 `RELAXDESK_READELF` 给 `scripts/check-android-apk-pages.py` 指定 NDK 的 `llvm-readelf.exe`。设备端加载和切网仍待验证。
+
 连接失败时先核对两端版本、Host 日志、证书和批准状态。排障资料见[诊断指南](DIAGNOSTICS.md)。

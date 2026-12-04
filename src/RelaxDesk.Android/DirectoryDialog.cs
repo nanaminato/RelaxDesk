@@ -49,12 +49,25 @@ public sealed partial class MainActivity
         var deviceId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"),
             scanned?.DeviceId ?? existing?.Relay?.DeviceId ?? "", InputTypes.ClassNumber);
         deviceId.SetFilters([new InputFilterLengthFilter(9)]);
+        var extraAddresses = AddAdditionalAddressesField(context, fields, palette, existing);
+        var path = AddPathPreferenceField(context, fields, palette, existing, withRelay: true);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
         var feedback = new TextView(context);
+        var aliases = (existing?.AdditionalDirectoryAliases ?? []).ToList();
+        var aliasRows = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
+        var addAlias = new Button(context) { Text = AndroidStrings.Get("Devices.AddDirectoryAlias") };
+        bool canEditAliases = existing?.Relay is { } initialRoute &&
+            DeviceDirectoryProtocol.IsHash(existing.Fingerprint) && initialRoute.MatchesFingerprint(existing.Fingerprint);
         feedback.SetTextColor(palette.PrimaryText);
         feedback.SetTextIsSelectable(true);
         fields.AddView(lookup);
         fields.AddView(feedback);
+        if (canEditAliases)
+        {
+            fields.AddView(new TextView(context) { Text = AndroidStrings.Get("Devices.DirectoryAliases") });
+            fields.AddView(aliasRows);
+            fields.AddView(addAlias);
+        }
         var scroll = new ScrollView(context);
         scroll.AddView(fields);
         builder.SetTitle(AndroidStrings.Get(existing is null ? "Directory.ViewerEntry" : "dialog_edit_pc"))!
@@ -88,6 +101,8 @@ public sealed partial class MainActivity
             bool idle = search is null;
             name.Enabled = origin.Enabled = serverId.Enabled = stunHost.Enabled = deviceId.Enabled = lookup.Enabled = idle;
             if (save is not null) save.Enabled = idle && target is not null;
+            addAlias.Enabled = idle && target is { } found && existing?.Relay is { } original &&
+                !ConnectionStore.SameRelayEndpoint(original, found) && aliases.Count < 15;
             if (dialog.GetButton((int)DialogButtonType.Neutral) is { } delete) delete.Enabled = idle;
         }
         void Notice(string key) => feedback.Text = AndroidStrings.Get(key);
@@ -105,6 +120,45 @@ public sealed partial class MainActivity
         origin.TextChanged += (_, _) => ResetLookup();
         serverId.TextChanged += (_, _) => ResetLookup();
         deviceId.TextChanged += (_, _) => ResetLookup();
+        void RefreshAliases()
+        {
+            aliasRows.RemoveAllViews();
+            foreach (var alias in aliases)
+            {
+                var remove = new Button(context)
+                {
+                    Text = $"{AndroidStrings.Get("Devices.RemoveDirectoryAlias")} · {alias.DeviceId} · {alias.Directory.Origin.AbsoluteUri}"
+                };
+                remove.Click += (_, _) =>
+                {
+                    if (search is not null) return;
+                    aliases.Remove(alias);
+                    RefreshAliases();
+                };
+                aliasRows.AddView(remove);
+            }
+            Refresh();
+        }
+        if (canEditAliases)
+        {
+            addAlias.Click += (_, _) =>
+            {
+                if (search is not null || target is not { } found || existing?.Relay is not { } original ||
+                    aliases.Count >= 15 || ConnectionStore.SameRelayEndpoint(original, found)) return;
+                if (!found.MatchesFingerprint(existing.Fingerprint))
+                {
+                    Notice("Devices.DirectoryAliasMismatch");
+                    return;
+                }
+                if (!aliases.Any(alias => ConnectionStore.SameRelayEndpoint(alias, found))) aliases.Add(found);
+                current = original.Directory;
+                origin.Text = original.Directory.Origin.AbsoluteUri;
+                serverId.Text = original.Directory.ServerId.ToString("D");
+                deviceId.Text = original.DeviceId;
+                ResetLookup();
+                RefreshAliases();
+            };
+        }
         lookup.Click += async (_, _) =>
         {
             if (search is not null) return;
@@ -167,6 +221,7 @@ public sealed partial class MainActivity
         };
         dialog.DismissEvent += (_, _) => { search?.Cancel(); directoryDialog = null; };
         dialog.Show();
+        if (canEditAliases) RefreshAliases();
         save = dialog.GetButton((int)DialogButtonType.Positive)!;
         save.Click += (_, _) =>
         {
@@ -175,16 +230,30 @@ public sealed partial class MainActivity
             if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
             string alias = (name.Text ?? "").Trim();
             if (alias.Length == 0) alias = route.DeviceId;
+            if (!DirectEndpointList.TryParse(extraAddresses.Text ?? "", null, out var additional))
+            {
+                extraAddresses.Error = AndroidStrings.Get("Devices.AdditionalAddressesInvalid");
+                return;
+            }
+            if (!TryReadPath(path, out var preference, out var required)) return;
             try
             {
                 var entry = new SavedHostEntry(alias, route.DeviceId, 0, "", "", DateTime.UtcNow.Ticks)
                 {
                     Relay = route,
-                    StunHost = stun
+                    StunHost = stun,
+                    AdditionalEndpoints = additional.Length == 0 ? null : additional,
+                    PathPreference = preference,
+                    RequiredDirectEndpoint = required
                 };
                 var previous = ConnectionStore.FindRelay(this, route);
                 if (previous is not null)
-                    entry = entry with { Fingerprint = previous.Fingerprint, Username = previous.Username };
+                    entry = entry with { Fingerprint = previous.Fingerprint, Username = previous.Username,
+                        AdditionalDirectoryAliases = route.MatchesFingerprint(previous.Fingerprint)
+                            ? canEditAliases && existing?.Relay is { } original && ConnectionStore.SameRelayEndpoint(original, route)
+                                ? aliases.Count == 0 ? null : aliases.ToArray()
+                                : previous.AdditionalDirectoryAliases
+                            : null };
                 ConnectionStore.SaveOrUpdate(this, entry, existing);
                 if (existing?.Relay is { } oldRoute && !ConnectionStore.SameRelayEndpoint(oldRoute, route))
                     PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username, oldRoute);

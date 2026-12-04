@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
@@ -124,15 +125,29 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     }
 
     // Send is single-producer. The native API owns a copy before returning.
-    public async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation)
+    public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
+        SendAsync(data, cancellation, null);
+
+    public ValueTask SendRecoveredVideoAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
+        SendAsync(data, cancellation, DatagramVideoChannel.HeartbeatInterval);
+
+    async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, TimeSpan? stallLimit)
     {
         if (data.Length is <= 0 or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(data));
         byte[] bytes = MemoryMarshal.TryGetArray(data, out var segment) && segment.Offset == 0 ? segment.Array! : data.ToArray();
+        long? blockedAt = null;
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
             int status = Send(handle, bytes, (ushort)data.Length);
             if (status != Retry) { RequireSuccess(status, "send"); return; }
+            if (stallLimit is { } limit)
+            {
+                // Time only a queue stall. Each accepted fragment starts a new budget.
+                blockedAt ??= Stopwatch.GetTimestamp();
+                if (Stopwatch.GetElapsedTime(blockedAt.Value) >= limit)
+                    throw new IOException("Recovered QUIC video send queue stopped making progress");
+            }
             await Task.Delay(2, cancellation);
         }
     }

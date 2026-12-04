@@ -22,7 +22,14 @@ internal static class RelayEndpoints
         app.MapPost(DeviceRelayProtocol.SessionPath, (DeviceRelayRequest request, DeviceDirectory directory, RelayBroker relay) =>
             request.ServerId == directory.ServerId && directory.Lookup(request.DeviceId) is not null &&
             relay.StartSession(request.DeviceId, request.ViewerKey) is { } token
-                ? Results.Ok(new DeviceRelaySession(token)) : Results.NotFound());
+                ? Results.Ok(new DeviceRelaySession(token, CanCancel: true)) : Results.NotFound());
+        app.MapPost(DeviceRelayProtocol.CancelPath, (HttpContext context, RelayBroker relay) =>
+        {
+            string? token = context.Request.Headers[DeviceRelayProtocol.TokenHeader];
+            return token is not null && DeviceDirectoryProtocol.IsHash(token) &&
+                relay.CancelSession(token, context.Request.Headers[DeviceRelayProtocol.ProofHeader])
+                ? Results.NoContent() : Results.Unauthorized();
+        });
         app.MapGet(DeviceRelayProtocol.HostSignalPath, HostSignal);
         app.MapGet(DeviceRelayProtocol.HostStreamPath, HostStream);
         app.MapGet(DeviceRelayProtocol.ViewerPath, Viewer);

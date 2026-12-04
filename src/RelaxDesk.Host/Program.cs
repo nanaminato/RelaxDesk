@@ -20,6 +20,9 @@ while(args is [var option,var value,.. var remaining]&&option is "--file-root" o
 {if(option=="--file-root")selectedFileRoot=Path.GetFullPath(value);else selectedDisplay=value;args=remaining;}
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
 if (args is ["--status-fixture"]) { await HostStatusFixture.Run(); return; }
+if (args is ["--candidate-relay-fixture", var candidateFixtureDevice]) { await HostStatusFixture.Run(candidateFixtureDevice); return; }
+if (args is ["--candidate-query-check"]) { await HostStatusFixture.CheckCandidateQuery(); return; }
+if (args is ["--direct-control-ticket-contract"]) { await DirectControlTicketContract.Run(); return; }
 if (args is ["--tcp-mapping-contract"])
 {
     var valid = new ExistingTcpMappings.Mapping(true, "TCP", "192.168.1.4", 48200, "203.0.113.44", 8443);
@@ -92,6 +95,12 @@ if(args is ["--secure-desktop-transport-probe",var secureTransportOutput])
 }
 bool interactiveLaunch = args.Length == 0;
 if (args is ["--version"]) { Console.WriteLine(BuildIdentity.Display); return; }
+if (args is ["--ice-runtime-check"])
+{
+    await LibjuiceIceVideoPath.VerifyRuntime();
+    Console.WriteLine("PASS libjuice loopback gathering");
+    return;
+}
 if (args.Length == 0)
 {
     Console.WriteLine("RelaxDesk Host " + BuildIdentity.Display);
@@ -297,6 +306,16 @@ if (args is ["--codec-test", var mode])
     catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
     return;
 }
+if (args is ["--codec-lifetime", "create" or "submit", "same-thread-keep-runtime"])
+{
+    await CodecVerification.MeasureEncoderLifetimeWithRuntime(args[1] == "submit");
+    return;
+}
+if (args is ["--codec-lifetime", "create" or "submit"] or ["--codec-lifetime", "create" or "submit", "same-thread"])
+{
+    await CodecVerification.MeasureEncoderLifetime(submitFrames: args[1] == "submit", sameThread: args.Length == 3);
+    return;
+}
 if (args is ["--capture-test"])
 {
     try
@@ -307,8 +326,8 @@ if (args is ["--capture-test"])
     }
     catch (IOException e) { Console.Error.WriteLine($"Capture test failed: {e.Message}"); Environment.ExitCode = 1; return; }
 }
-if (args.Length is < 2 or > 3 || !HostListenAddress.TryParse(args[0], out var address) || !int.TryParse(args[1], out int port) || port is < 1 or > 65535)
-{ Console.WriteLine("Usage: RelaxDesk.Host [--listen] [--file-root <local directory>] [--display <device name|all>] <local IP|0.0.0.0|::> <port> [backend]"); return; }
+if (args.Length is < 2 or > 3 || !HostListenAddress.TryParseSelection(args[0], out var address, out bool automatic) || !int.TryParse(args[1], out int port) || port is < 1 or > 65535)
+{ Console.WriteLine("Usage: RelaxDesk.Host [--listen] [--file-root <local directory>] [--display <device name|all>] <auto|local IP|0.0.0.0|::> <port> [backend]"); return; }
 string backend = args.Length == 3 ? args[2] : "auto";
 if (backend is not ("auto" or "dxgi" or "gdi" or "test-software" or "test-hardware" or "test-deflate" or "test-oversized-udp" or "test-udp-unavailable" or "test-resolution" or "test-idle" or "test-producer-failure" or "test-runtime-fallback" or "test-capture-recovery" or "test-capture-exhausted" or "test-clipboard" or "test-clipboard-failure" or "test-clipboard-rich" or "test-clipboard-rich-failure" or "test-clipboard-files" or "test-displays" or "test-topology" or "test-topology-init-race" or "test-session-unavailable" or "test-session-locked" or "test-session-switched" or "test-session-desktop" or "test-desktop-pause" or "test-desktop-pause-expiry" or "test-admin-lifecycle" or "test-admin-worker-loss" or "test-full-control" or "test-audio" or "test-audio-failure" or "test-microphone" or "test-video-settings-static" or "test-pointer-sync")) throw new ArgumentException("Unknown capture backend");
 bool syntheticBackend = backend.StartsWith("test-", StringComparison.Ordinal);
@@ -343,12 +362,12 @@ if (!syntheticBackend && !shellMode)
     Environment.ExitCode = 2;
     return;
 }
+// Keep the platform initialized between sessions while native codecs still own their per-thread scopes.
+using var mediaRuntime = MediaFoundationLifetime.TryStart();
 using var mediaIdentity = new HostMediaIdentity(persistent: !syntheticBackend);
 var cert = mediaIdentity.Certificate;
 bool persistent = shellMode || listenMode || interactiveLaunch;
-var listener = new TcpListener(address, port);
-if (address.Equals(IPAddress.IPv6Any))
-    listener.Server.DualMode = false;
+using var listener = syntheticBackend ? HostListenAddress.CreateListener(address, port) : null;
 using var stop = new CancellationTokenSource();
 using var shell = shellMode ? new ShellBridge(stop) : null;
 await using var diagnosticLifetime=HostSessionLog.Lifetime;
@@ -358,21 +377,22 @@ Console.CancelKeyPress += (_, e) =>
     e.Cancel = true;
     HostSessionLog.Write("host_cancel source=console_cancel");
     stop.Cancel();
-    listener.Stop();
+    listener?.Stop();
 };
 try
 {
     if (!syntheticBackend)
     {
-        await new HostAdmission(listener, mediaIdentity, shell!, verifier!, backend, selectedFileRoot,
-            fileResumes, selectedDisplay, stop.Token).Run();
+        using var admissionStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        await new HostAdmission(mediaIdentity, shell!, verifier!, backend, selectedFileRoot,
+            fileResumes, selectedDisplay, admissionStop.Token).Run(address, port, automatic, admissionStop);
         return;
     }
     do
     {
         string token = syntheticBackend ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : "";
         if (syntheticBackend && !shellMode) Console.WriteLine($"SHA256 fingerprint: {cert.GetCertHashString(HashAlgorithmName.SHA256)}\nOne-session pairing token: {token}\nConnection code: {new ConnectionInvitation(address.ToString(), port, cert.GetCertHashString(HashAlgorithmName.SHA256), token).Encode()}");
-        listener.Start(1);
+        listener!.Start(1);
         if (shellMode) ShellBridge.Emit("listening", address.ToString(), port,
             serverFingerprint: verifier is null ? null : cert.GetCertHashString(HashAlgorithmName.SHA256));
         try
@@ -394,6 +414,6 @@ catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
 catch (SocketException) when (stop.IsCancellationRequested) { }
 finally
 {
-    listener.Stop();
+    listener?.Stop();
     if (shellMode) ShellBridge.Emit("ended");
 }

@@ -29,6 +29,8 @@ struct Endpoint {
     std::vector<uint8_t> expectedDer;
     std::mutex gate;
     bool pinned{}, connected{}, failed{};
+    uint32_t failureStatus{};
+    bool hasFailureStatus{};
     uint16_t budget{};
     std::array<Packet, QueueSize> queue{};
     size_t index{}, size{};
@@ -90,6 +92,9 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
         break;
     }
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
+        endpoint.hasFailureStatus = true;
+        endpoint.failureStatus = static_cast<uint32_t>(event->SHUTDOWN_INITIATED_BY_TRANSPORT.Status);
+        [[fallthrough]];
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
     case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
         endpoint.stopped = true;
@@ -102,6 +107,14 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
 }
 
 RD_EXPORT int rd_mobile_quic_abi() { return 2; }
+
+RD_EXPORT int rd_mobile_quic_failure_status(Endpoint* endpoint, uint32_t* status) {
+    if (!endpoint || !status) return 0;
+    std::lock_guard lock(endpoint->gate);
+    if (!endpoint->hasFailureStatus) return 0;
+    *status = endpoint->failureStatus;
+    return 1;
+}
 
 struct MobilePathStatistics {
     uint32_t rtt, variation;
@@ -135,8 +148,8 @@ RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint
     try {
         auto endpoint = std::make_unique<Endpoint>();
         endpoint->expectedDer.assign(der, der + length);
-        if (QUIC_FAILED(MsQuicOpen2(&endpoint->api)) ||
-            QUIC_FAILED(endpoint->api->RegistrationOpen(nullptr, &endpoint->registration))) return -1;
+        if (QUIC_FAILED(MsQuicOpen2(&endpoint->api))) return -2;
+        if (QUIC_FAILED(endpoint->api->RegistrationOpen(nullptr, &endpoint->registration))) return -3;
         QUIC_SETTINGS settings{};
         settings.IsSet.DatagramReceiveEnabled = 1;
         settings.DatagramReceiveEnabled = 1;
@@ -146,17 +159,17 @@ RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint
         settings.KeepAliveIntervalMs = 1500;
         QUIC_BUFFER alpn{sizeof(Protocol) - 1, reinterpret_cast<uint8_t*>(const_cast<char*>(Protocol))};
         if (QUIC_FAILED(endpoint->api->ConfigurationOpen(endpoint->registration, &alpn, 1,
-            &settings, sizeof(settings), nullptr, &endpoint->configuration))) return -1;
+            &settings, sizeof(settings), nullptr, &endpoint->configuration))) return -4;
         QUIC_CREDENTIAL_CONFIG credentials{};
         credentials.Type = QUIC_CREDENTIAL_TYPE_NONE;
         // The certificate callback must accept the exact certificate from the existing
         // Host TLS channel. System PKI cannot validate a RelaxDesk private Host certificate.
         credentials.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION |
             QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED | QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES;
-        if (QUIC_FAILED(endpoint->api->ConfigurationLoadCredential(endpoint->configuration, &credentials)) ||
-            QUIC_FAILED(endpoint->api->ConnectionOpen(endpoint->registration, OnConnection, endpoint.get(), &endpoint->connection)) ||
-            QUIC_FAILED(endpoint->api->ConnectionStart(endpoint->connection, endpoint->configuration,
-                QuicAddrGetFamily(&remote), address, port))) return -1;
+        if (QUIC_FAILED(endpoint->api->ConfigurationLoadCredential(endpoint->configuration, &credentials))) return -5;
+        if (QUIC_FAILED(endpoint->api->ConnectionOpen(endpoint->registration, OnConnection, endpoint.get(), &endpoint->connection))) return -6;
+        if (QUIC_FAILED(endpoint->api->ConnectionStart(endpoint->connection, endpoint->configuration,
+            QuicAddrGetFamily(&remote), address, port))) return -7;
         *output = endpoint.release();
         return 0;
     } catch (const std::bad_alloc&) { return -1; }

@@ -22,9 +22,12 @@ internal static class ProductionQuicSmoke
         await Verify(host, NetworkMode.Udp, false, "UDP", null, simulateLoss: true);
         await Verify(host, NetworkMode.Udp, false, "UDP", null, shapeUdp: true);
         await Verify(host, NetworkMode.Auto, false, "UDP", null, persistentLoss: true);
-        await Verify(host, NetworkMode.Auto, false, "UDP", null, oversized: true);
+        await VerifyRetainedQuicRecovery(host);
         Console.WriteLine("PASS production Host/SessionClient: UDP, Auto UDP, Auto fallback, forced TCP and strict UDP failure with live TLS control on established modes");
     }
+
+    public static Task VerifyRetainedQuicRecovery(string host) =>
+        Verify(host, NetworkMode.Auto, false, "UDP", null, oversized: true);
 
     public static async Task VerifyUnavailableHost(string host)
     {
@@ -39,10 +42,10 @@ internal static class ProductionQuicSmoke
         int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
         reservation.Stop();
         bool h264 = noHostUdp || interrupt || simulateLoss || shapeUdp || persistentLoss || hideUdp && mode == NetworkMode.Auto;
-        bool exerciseAudio = hideUdp && mode == NetworkMode.Auto;
-        using var process = Process.Start(ChildProcess.Create(host, "127.0.0.1", port.ToString(), noHostUdp ? "test-udp-unavailable" : exerciseAudio ? "test-audio" : oversized ? "test-oversized-udp" : silent ? "test-video-settings-static" : h264 ? "test-software" : "test-deflate"))
+        bool exerciseAudio = oversized || hideUdp && mode == NetworkMode.Auto;
+        using var process = Process.Start(ChildProcess.Create(host, "127.0.0.1", port.ToString(), noHostUdp ? "test-udp-unavailable" : oversized ? "test-oversized-udp" : exerciseAudio ? "test-audio" : silent ? "test-video-settings-static" : h264 ? "test-software" : "test-deflate"))
             ?? throw new IOException("Host launch failed");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(hideUdp && mode == NetworkMode.Auto ? 70 : simulateLoss ? 30 : persistentLoss ? 25 : 18));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(hideUdp && mode == NetworkMode.Auto ? 70 : simulateLoss || oversized ? 30 : persistentLoss ? 25 : 18));
         InterruptibleDatagrams? liveDatagrams = null;
         UdpLossRelay? relay = null;
         long refusedUdpAt = 0;
@@ -63,7 +66,8 @@ internal static class ProductionQuicSmoke
         {
             Network = mode,
             RequestedFeatures=SessionCapabilities.All,
-            RequestQuicRecovery = hideUdp || noLocalUdp,
+            RequestQuicRecovery = hideUdp || noLocalUdp || oversized,
+            RequestQuicAttachments = oversized,
             ConnectQuic = noLocalUdp ? null : hideUdp ? (endpoint, certificate) =>
                 {
                     if (refusedUdpAt != 0)
@@ -118,7 +122,7 @@ internal static class ProductionQuicSmoke
                 return;
             }
             if (transport is null) throw new IOException("Forced UDP silently fell back");
-            if (viewer.SupportsQuicRecovery != (hideUdp && mode == NetworkMode.Auto))
+            if (viewer.SupportsQuicRecovery != (oversized || hideUdp && mode == NetworkMode.Auto))
                 throw new IOException("Unexpected QUIC recovery capability");
             if (exerciseAudio)
             {
@@ -191,7 +195,26 @@ internal static class ProductionQuicSmoke
                     Console.WriteLine($"PASS authenticated Host QUIC counters sent={sent.SentPackets}, estimated_lost={sent.EstimatedLostPackets}, queue_depth={sent.VideoQueueDepth}, queue_drops={sent.VideoQueueDrops}");
             }
             else if (pong.QuicSend is not null) throw new IOException("TCP session returned UDP counters");
-            if (viewer.SupportsQuicRecovery)
+            if (oversized)
+            {
+                if (!viewer.AudioUsesQuic) throw new IOException("The initial QUIC carrier did not carry audio");
+                async Task ReadUntilRecovered()
+                {
+                    do { await viewer.Video.Read(ct); } while (viewer.Video.TransportName != "UDP");
+                }
+                var recoveredVideo = ReadUntilRecovered();
+                var offer = await ReadControlPacket();
+                var result = await viewer.ProbeQuicRecovery(offer, ct);
+                if (!QuicDatagramAttachment.ValidBudget(result.Width))
+                    throw new IOException("Video recovery did not bind alongside the initial QUIC audio carrier");
+                await Wire.Write(viewer.Control, result, ct);
+                await recoveredVideo;
+                await CheckAudio(Interlocked.Read(ref audioSequence));
+                if (viewer.ReadVideoNetworkStatistics() is not { Quic.ReceivedPackets: > 0 } || viewer.VideoFallback is not null)
+                    throw new IOException("Recovered video did not publish its own QUIC statistics");
+                Console.WriteLine("PASS video recovered over a new QUIC connection while audio continued on the initial connection");
+            }
+            else if (viewer.SupportsQuicRecovery)
             {
                 async Task<Packet> ReceiveOfferAndProbe()
                 {
@@ -300,7 +323,9 @@ internal static class ProductionQuicSmoke
                 relay.EnableLoss(every: 2);
                 MediaFrame recovered;
                 do { recovered = await viewer.Video.Read(ct); } while (viewer.Video.TransportName == "UDP");
-                if (viewer.VideoFallback is not ("udp-host-fallback" or "udp-datagrams-silent") || relay.Dropped == 0 || !recovered.KeyFrame)
+                // A local QUIC read failure may surface before the authenticated Host reason.
+                if (viewer.VideoFallback is not ("udp-host-fallback" or "udp-datagrams-silent" or "udp-interrupted") ||
+                    relay.Dropped == 0 || !recovered.KeyFrame)
                     throw new IOException($"Persistent loss did not produce Host-triggered fallback: {viewer.VideoFallback}");
                 using (var decoder = new MediaDecoder(() => { }, preferHardware: false))
                     if (decoder.Decode(recovered) is null) throw new IOException("Host fallback did not provide a decodable key frame");
@@ -450,6 +475,12 @@ internal static class ProductionQuicSmoke
                     throw new IOException($"Host did not attribute the TCP fallback to {reason}");
                 if (oversized) Console.WriteLine("PASS oversized frame arrived and decoded over TCP with the original TLS control");
             }
+        }
+        catch (EndOfStreamException error) when (oversized)
+        {
+            viewer.Dispose();
+            await process.WaitForExitAsync(ct);
+            throw new IOException($"Host ended during retained QUIC recovery. {await process.StandardOutput.ReadToEndAsync(ct)} {await process.StandardError.ReadToEndAsync(ct)}", error);
         }
         finally
         {

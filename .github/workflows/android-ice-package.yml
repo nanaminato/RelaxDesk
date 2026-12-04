@@ -1,0 +1,60 @@
+name: RelaxDesk Android ARM64 ICE package
+on:
+  push:
+    branches: [codex/adaptive-connectivity-validation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'nanaminato/RelaxDesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: 11.0.100
+      - name: Prepare Android SDK and build native libraries
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/relaxdesk-sdk"
+          mkdir -p "$sdk"/{platforms,build-tools}
+          fetch_sdk() {
+            local archive
+            archive="$(mktemp)"
+            curl -fsSL --retry 2 --max-time 240 "https://dl.google.com/android/repository/$1" -o "$archive"
+            printf '%s  %s\n' "$2" "$archive" | sha1sum -c
+            unzip -q "$archive" -d "$sdk/$3"
+            rm "$archive"
+          }
+          fetch_sdk platform-37.0_r02.zip ed8ebf7f8822a4de5686d427f237d2fa30ff7410 platforms
+          fetch_sdk build-tools_r37_linux.zip 70954e99f4c3d9d46ee70fa32624672fe7cd6ebe build-tools
+          fetch_sdk platform-tools_r37.0.3-linux.zip e1579b288a7ae4e9bc28dedec6a154d78b3c04ed .
+          mv "$sdk/build-tools/android-37.0" "$sdk/build-tools/37.0.0"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\nJAVA_HOME=%s\n' "$sdk" "$sdk" "$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          : "${ANDROID_NDK_LATEST_HOME:?Runner Android NDK is required}"
+          cat "$ANDROID_NDK_LATEST_HOME/source.properties"
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" bash scripts/build-android-quic.sh arm64-v8a
+      - name: Package and verify ARM64 APK
+        run: |
+          set -euo pipefail
+          dotnet workload install android --skip-manifest-update --source https://api.nuget.org/v3/index.json
+          dotnet build src/RelaxDesk.Android -c Release -r android-arm64 --artifacts-path build/arm64-ice-package \
+            -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true \
+            -p:RelaxDeskMobileNativeDir="$PWD/build/android-native" \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
+          apk="$PWD/build/arm64-ice-package/bin/RelaxDesk.Android/release_android-arm64/com.relaxdesk.viewer.probe-Signed.apk"
+          pwsh -NoProfile -File scripts/verify-android-ice-package.ps1 -Apk "$apk" -ReadElf readelf
+          python3 scripts/check-android-apk-pages.py "$apk" "$ANDROID_HOME/build-tools/37.0.0/zipalign"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxdesk-android-arm64-ice
+          path: build/arm64-ice-package/bin/RelaxDesk.Android/release_android-arm64/*-Signed.apk
+          if-no-files-found: error

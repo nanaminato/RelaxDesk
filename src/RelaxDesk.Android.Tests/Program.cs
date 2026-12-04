@@ -27,6 +27,8 @@ if (args is ["--serve-recovery-probe", var recoveryAsset])
 }
 
 ConnectionQrChecks.Run();
+SavedHostDocumentChecks.Run();
+NetworkChangeProbeChecks.Run();
 
 int checks = 0;
 void Check(bool pass, string message)

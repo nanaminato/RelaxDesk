@@ -70,7 +70,14 @@ public sealed partial class ViewerWindow
                     window.networkMode.SelectedIndex = 0;
                     Console.WriteLine("PASS WPF forced UDP failed locally without requesting Host approval");
                 }
-                running=window.ConnectVideo();await Until(()=>window.smokeFrames>0);
+                running = window.ConnectVideo();
+                await Until(() => window.smokeFrames > 0 || running.IsCompleted);
+                if (window.smokeFrames == 0)
+                {
+                    await running;
+                    throw new IOException($"Viewer stopped before its first frame in {window.lastPipelineFailure?.Stage ?? "connection setup"}",
+                        window.lastPipelineFailure?.Error);
+                }
                 await Until(()=>Volatile.Read(ref clipboard.Reads)>0);clipboard.CopyText();
                 if(window.sessionToolbar?.StatisticsAction.IsEnabled!=true||window.statisticsWindow is not null)throw new IOException("Statistics auto-opened or missing action");
                 var actual=window.statisticsSource??throw new IOException("Source missing");int snapshots=0;int switchPath=0;
@@ -100,6 +107,12 @@ public sealed partial class ViewerWindow
                     throw new IOException("Connection information did not open as an owned modal dialog");
                 foreach (string label in new[] { "采样时间（UTC）", "活动 ID", "本地系统", "可用带宽：未测量", "地址：127.0.0.1:", "共享物理桌面", "控制 直连 (TCP/TLS)" })
                     if (!panel.DisplayText.Contains(label)) throw new IOException($"Connection details missing: {label}");
+                if (!udp && !oversized &&
+                    (!panel.DisplayText.Contains("文件 直连 (TCP/TLS)") ||
+                     !panel.DisplayText.Contains("剪贴板 直连 (TCP/TLS)")))
+                    throw new IOException("The statistics dialog did not render the active file and clipboard paths");
+                if (oversized && (!panel.DisplayText.Contains("文件 直连") || !panel.DisplayText.Contains("剪贴板 直连")))
+                    throw new IOException("Video fallback removed the active file or clipboard path");
                 string? copied = null;
                 panel.WriteToClipboard = report => copied = report;
                 panel.ShareReportButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

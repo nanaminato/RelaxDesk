@@ -15,13 +15,13 @@ internal static class ViewerSessionLog
         var log = verification ?? (normal.IsValueCreated ? normal.Value : null);
         if (log is not null) log.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
-    public static void Record(string operation, Exception? error = null)
+    public static void Record(string operation, Exception? error = null, string? correlationId = null)
     {
         // Deliberately exclude textbox contents, credentials and exception
         // messages that might contain a complete user-supplied invitation.
         var log = verification;
         if (log is null && RelaxDesk.Windows.DiagnosticLogSetting.Viewer.Enabled) log = normal.Value;
-        log?.TryWrite($"correlation_id={RelaxDesk.Windows.DiagnosticCorrelation.Current} operation={operation} error_type={error?.GetType().Name ?? "none"} hresult=0x{error?.HResult ?? 0:X8}");
+        log?.TryWrite($"correlation_id={correlationId ?? RelaxDesk.Windows.DiagnosticCorrelation.Current} operation={operation} error_type={error?.GetType().Name ?? "none"} hresult=0x{error?.HResult ?? 0:X8}");
     }
 
     public static void Cursor(string? sessionId, string stage, RemotePointerUpdate? update = null,

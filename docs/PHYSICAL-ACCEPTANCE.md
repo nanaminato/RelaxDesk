@@ -22,3 +22,105 @@
 锁屏、UAC、管理员窗口、显卡设备丢失与跨账户服务是独立场景；普通桌面成功不能代替它们。
 
 每项记录通过、失败或未测，附版本和复现步骤。性能采样按[比较方法](BENCHMARKS.md)和[弱网指南](WEAK-NETWORK-TESTING.md)执行；没有外部仪器时将物理 input-to-photon 标为未测。
+
+## 自适应选路证据
+
+本地原生回归于 2026-12-04 使用 `e4d2eb4` x64 Host ZIP 解出的程序和 `juice.dll` 执行 `--relay-host-ice`。IPv6 ICE 数据报、迟到 STUN 候选刷新、备用 STUN 轮换、QUIC 控制与文件并发、UDP 丢失时的同会话回退、以及中断上传的 SHA-256 续传校验均通过。日志为 `build/adaptive-native-ice-role-verification/full-ice-regression.txt`。STUN 与网络故障由本地夹具模拟。
+
+同日用 `d0f6787` x64 角色包的 Host 与 `juice.dll` 执行 `--relay-background-ice-network-change`。注入网络变化后，第二轮 ICE 使用新票据并成功提名，TCP 在等待重试时继续接收画面。切断新 UDP 路径后在原批准会话内回到 Relay。该次本机样本从审批到首帧 518.5 ms，从首帧到升级 15.58 s，切断 UDP 到回退 1.09 s。升级后的观测窗口内 Relay 视频流量为 0 字节。日志为 `build/adaptive-packaged-network-change/result.log`。物理网卡切换仍需双机验证。
+
+用同一角色包在本机分别运行 `--relay-background-ice-idle <Host.exe> initial` 和 `reconnect`。首次连接和 TCP 重连在后台 ICE 升级后均继续传输 UDP 视频 35 秒，超过配置的 30 秒 Relay 空闲时限。切断 UDP 后在原批准会话内恢复 Relay 视频，两个样本分别耗时 1,059.9 ms 和 1,061.3 ms。日志为 `build/adaptive-packaged-standby/initial.log` 和 `reconnect.log`。
+
+在 Windows Viewer 打开诊断日志后，按 [自适应连接架构的场景矩阵](ADAPTIVE-CONNECTIVITY.md#9-实施顺序与验收) 逐项测试。使用日志中同一 `correlation_id` 的 `first-frame` 和 `adaptive_path` 行核对首帧与视频、控制路径的变化。`attempt_ms` 从本次连接尝试开始计时，包含首次审批等待。`after_connect_ms` 从会话协商完成计时。控制或视频切换时，`adaptive_path` 使用同一时钟，记录 Viewer 首次观察到该路径的时间。另记外部断网或恢复的操作时刻、实际网络类型和测试结果。每个场景单独汇总，同一本机回环结果留在自动化报告中。
+
+在 Android Viewer 打开诊断日志后，可用 `adb logcat -d -s RelaxDesk:I` 读取 `first_frame_presented` 与 `adaptive_path`。用同一 `correlation_id` 配对。一轮重连生成新的关联 ID，首帧行以 `reconnect=True` 标识。路径每秒观察一次，短于采样周期的变化可能不会单独出现。
+
+Windows 和 Android Viewer 的 `ice_recovery_gather`、`ice_recovery_nomination` 和 `ice_recovery_quic` 使用同一连接关联 ID，并记录 ICE 提议序号。`result=staged` 表示 QUIC 视频通道已准备就绪，实际出画路径仍以 `adaptive_path` 为准。
+
+汇总报告的 `ice_recovery_stages` 按平台、阶段和结果给出观察次数，包括本机 ICE agent 不可用、候选收集、提名及 QUIC 准备就绪。同一 Viewer 连接中，同一提议的同一阶段只计一次。各阶段计数可用于定位样本在哪一步中止，实际直连仍按观察到的视频路径统计。
+
+`--relay-background-ice-quic-failure <Host.exe>` 在提名成功后注入 QUIC 建立失败。Viewer 为同一次提议记录 `nomination result=nominated` 和 `quic result=failed`，TCP 视频和原业务通道继续工作。
+
+同一场景的 Viewer 日志可用 `python scripts/summarize-adaptive-first-frames.py <log> [<log> ...]` 汇总。输出按平台及首次连接或重连分组，给出观察到的首帧样本数、p50/p95 和首帧时的路径分布。导出 Android 日志请使用 UTF-8。另行记录未出画的连接、失败阶段和切换操作时刻，才能统计成功率和切换耗时。
+
+新版 Windows `connect-start` 和 Android `connect_start` 行记录关联 ID 与重连标记。汇总同时统计记录到起点的尝试及其中没有匹配首帧的数量。截取不完整、放弃连接或诊断中途关闭都可能只留下起点，因此该计数需要与现场逐次记录核对。
+
+首帧前抛出的连接或媒体错误可用 Windows `first-frame-failure` 或 Android `first_frame_failure` 行定位。按 `correlation_id` 关联同一尝试，记录 `stage` 和 `error_type`。诊断只记录阶段和异常类型，用户主动取消可能只留下起点。
+
+汇总中的 `failures_without_first_frame` 按阶段和异常类型统计明确的首帧前失败，`starts_without_outcome` 统计既无首帧又无明确错误的起点。后者包括取消或日志截断，需与现场记录核对。
+
+`observed_path_changes` 按视频或控制汇总同一个连接内观察到的路径变化，并按会话协商完成后的时间给出 p50/p95。首条路径记录是观测起点，重连使用新关联 ID，无法关联的记录另计。切换耗时仍需与断网或恢复的操作时刻配对。
+
+`paths_observed_on_logged_starts` 以同组有起点记录的尝试为分母，按视频和控制统计曾观察到各路径的尝试数。`any_direct` 合计每条通道至少观察到一次直连的尝试，同一尝试切换到多种直连路径也只计一次。先用现场逐次记录核对起点、未出画记录和观测窗口，再用这些计数计算该场景的直连成功率。
+
+`first_direct_after_relay_first_frame` 分别汇总首帧时仍走 Relay 的视频或控制通道，报告后续观测到直连的次数及从首帧到首次观测直连的 p50/p95。时间包含 Viewer 的观测采样间隔。首帧已经走直连的通道无需计入这一升级指标。
+
+`dotnet <RelaxDesk.Tests.dll> --relay-wpf-denied-first-frame <Host.exe> <Viewer.exe>` 在本机合成 Host 上拒绝首次审批。测试要求 WPF 不呈现任何帧，并核对起点和 `awaiting-approval` 失败日志使用同一关联 ID。
+
+校验 Windows 角色 ZIP 时，可向 `scripts/verify-role-packages.ps1` 同时传入 `-TestsApplication` 和 `-VerifyFirstFrameDiagnostics`，在解包后的版本上运行上述用例。
+
+## 阶段验收状态
+
+| 阶段 | 已运行的证据 | 仍需验证 |
+| --- | --- | --- |
+| P0-A 双栈与候选 | `build/adaptive-acceptance-audit/host-listen.txt` 与 Windows ZIP 的 IPv6 文件、控制回退检查 | 双机 IPv4-only、IPv6-only、双栈和实际网卡变化 |
+| P0-B 设备记录与受控发现 | `device-profile-migration.txt`、合成 Host 的目录候选查询和离线指定直连、Android 迁移与固定证书回环、平板目录停机后的备用地址直连及手工换用 IPv6 | Host 网卡重新分配 IP 后的候选自动发现 |
+| P0-C 自动选路与 ICE | `loopback-relay.txt`、`quic-streams.txt`、原生 ICE 回归和 30 轮测量 | 普通 NAT、双 NAT、CGNAT、严格 NAT、禁 UDP、Tailscale 直连及 DERP |
+| P1-D 活跃路径升级与回退 | ZIP 校验的控制迁移与回滚、WPF 路由恢复、文件续传 SHA-256 和 30 组 WPF 首帧对照 | Windows Home 和 Server 双机、跨国高延迟和丢包、Android Wi-Fi 与移动网络切换；路由器自动映射属可选项，目前为只读发现 |
+| P2 额外穿透评估 | 已记录本机失败分类和回退原因 | 先按真实网络矩阵采集失败数据，再评估附加穿透技术 |
+
+Windows `d0f6787` 包完成 90 项解包断言，Host ZIP 为 126,599,251 字节，Viewer ZIP 为 43,726,284 字节。报告 `build/adaptive-mf-fallback-role-verification/result.json` 将 Home 双机、UAC/SCM 操作和物理捕获输入标记为未测。Android 的 ARM64 发布构建和预签名 APK 检查已在本机执行，带原生 ICE 的安装、自检及切网仍待设备或 Linux runner 验证。模拟器 API 35 尝试受离线及 WHPX 分区错误阻塞，详见 `build/adaptive-api35-emulator/result.json`。
+
+包含证书交接修复的 Windows `5522068` 包完成 87 项解包断言，跳过机器级服务预览。Host ZIP 为 126,246,544 字节，Viewer ZIP 为 43,373,291 字节。报告为 `build/adaptive-final-identity-full-verification/result.json`，涵盖原生 ICE、切网后重新提名、IPv6 文件续传、控制迁移与回退、审批拒绝和首帧统计。
+
+Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 ELF 架构、导出符号、通知及 APK 签名检查。为排除 API 35 Play 商店平板镜像的影响，本机另用校验过的 Google APIs API 36 x86_64 revision 7 镜像冷启动独立 AVD。单核软件模式等待 240 秒后仍停在 ADB offline，未进入安装及应用自检。启动结果为 `build/adaptive-emulator-alternate-image/boot-result.txt`。需要可正常启动的模拟器执行 x86_64 自检，以及 ARM64 真机验证实际加载和切网。
+
+将官方 Windows 模拟器从 37.2.12 换为单独解压的稳定版 37.3.10 后，API 36 镜像仍无法启动。WHPX 创建分区时返回 `0xC0350005`，显式启用 TCG 软件模式后模拟器以 `0xC0000005` 退出。两次均未进入 APK 安装。见 `build/adaptive-emulator-version-comparison/accel-on-errors.log` 和 `tcg-result.txt`。
+
+随后在 Samsung SM-X510 平板（ARM64，API 36）安装 `cc9639d` 原生 APK。「检查原生 ICE 和 QUIC」返回 `diag_ice_runtime_ok`。通过临时 ADB TCP 反向转发连接仅监听回环的 Windows 合成 Host，平板校验证书、完成设备证明及审批并呈现 TCP/TLS 首帧。该次会话协商完成至首帧为 385 ms，尝试开始至首帧为 6,256 ms，后者包含证书确认及审批。测试结束后移除转发。日志为 `build/adaptive-tablet/native-runtime.log` 和 `build/adaptive-tablet/first-frame.log`。仍需用正常 LAN 路径验证 QUIC 视频、活跃 ICE 升级和实机切网。
+
+同一台平板经限制来源的局域网转发器访问仅监听回环的合成 Host，两次呈现了 TCP/TLS 首帧，协商完成至首帧分别为 195 ms 和 208 ms。加入初始选路原因日志后，复测记录 `fallback=udp-attach-failed`，说明 Viewer 收到了 QUIC 提议，但附件绑定未完成。该测试使用转发器，当前日志无法进一步归因于端点还是转发器。见 `build/adaptive-tablet-quic/device-paths.log` 和 `build/adaptive-tablet-quic-diagnostics/tablet-result.log`。
+
+细分原生启动错误后，平板通过相同夹具复测，记录 `connect_step=media-quic-handshake-or-binding`。本次失败发生在原生打开调用返回之后，随后 TCP/TLS 会话建立。日志为 `build/adaptive-tablet-quic-stage/tablet-result.log`。
+
+读取原生传输关闭状态后，平板复测记录 `media-quic-handshake-status-0000005C`，TCP/TLS 仍能建立。转发器已绑定 Host 提供的 UDP 端口，未观察到平板的 QUIC 数据报。另在平板 ADB shell 测试了十一项 UDP socket 配置，均成功。状态值 92 尚不足以确定产生原因。日志位于 `build/adaptive-tablet-handshake-status/`。
+
+将仓库原生 QUIC 探针与同一 ARM64 客户端库在平板 ADB shell 内运行，客户端和服务端均使用设备自身的回环地址。数据报、RTT 统计、可靠流往返和关闭通过，替换后的证书固定值被拒绝。探针及临时证书已从平板清理。此结果验证原生库能在设备上完成握手与传输；应用进程到 Windows 的实验仍未完成 QUIC 握手。见 `build/adaptive-tablet-native-loopback/result.log`。
+
+进一步让同一 ARM64 原生客户端通过实际 LAN 直连 Windows 临时 QUIC 监听器。使用固定的临时证书完成握手，双向交换测试数据报，可用数据报预算为 1,187 字节。该测试独立于应用的视频会话和转发器，日志为 `build/adaptive-native-lan/result.log`。直接连接合成 Host 的应用用例仍受该测试模式的回环限制，未进入视频协商。真实桌面验收仍走 Host 窗口的共享与审批流程。
+
+使用一次性合成 Host 构建完成应用端 LAN 直连。该测试构建限定本机监听地址、平板来源地址及随机测试凭据，未使用转发器或真实桌面。平板校验 Host 指纹并完成设备证明及审批，视频和控制均为 `DirectQuic`，协商完成到 H.264 首帧为 214 ms，原生 RTT 为 17,116 µs。结果为 `build/adaptive-tablet-scoped-lan/device-path.log`。临时监听改动未进入源码提交或正常交付包。该结果仅覆盖 LAN 直连，真实桌面、ICE 升级和切网仍有独立验收项。
+
+用相同的受限合成 LAN 场景复测媒体回退。在平板显示 QUIC 首帧后，夹具停止发送 UDP 视频和视频心跳，同时保留 QUIC 控制。平板记录 `udp-datagrams-silent`，视频变为 `DirectTcp`，控制保持 `DirectQuic`，且未发起新连接。发出停止信号到测试端看到路径变更约 6.45 秒，包含日志轮询时间。见 `build/adaptive-tablet-lan-fallback/result.log`。该测试未切换实体网卡。
+
+平板使用临时 HTTPS 目录和 Relay 连接仅监听回环的合成 Host。平板核对目录及 Host 证书，完成设备证明及审批，从协商完成到 Relay 首帧为 194 ms。第一轮 ICE 提名并成功准备 QUIC，首帧后约 410 ms，媒体读取日志切到 UDP。同一关联 ID 随后记录 `PeerQuic` 视频及 `Relay` 控制。目录使用独立的临时数据库，测试后关闭。见 `build/adaptive-tablet-ice/tablet-retry.log`。该结果覆盖同一 LAN 上的真实 Android 后台 ICE 升级，跨 NAT 和实体切网仍需验证。
+
+同一平板在 Relay 空闲限时设为 30 秒的夹具中，ICE 升级后保持 `PeerQuic` 路径 35 秒。随后合成 Host 停止发送 UDP 视频和媒体心跳。平板在原连接关联 ID 上观察到视频回到 Relay，控制路径仍为 Relay。发出中断信号至测试端观察到回退为 5,980 ms，含日志轮询。见 `build/adaptive-tablet-ice-fallback/tablet-retry.log`。这次注入只作用于合成视频通道，未改变实体网络。
+
+再次运行该夹具，并在确认 Relay 恢复后解除 UDP 视频中断。平板记录第二次 ICE 提名成功，原连接关联 ID 再次显示 `PeerQuic` 视频和 `Relay` 控制。从停止 UDP 到观察到 Relay 回退为 7,139 ms，从解除中断到观察到再次升级为 14,685 ms，均包含测试端日志轮询，后者也包含重试等待。见 `build/adaptive-tablet-ice-reupgrade/tablet-retry.log`。
+
+同一台 Samsung SM-X510（ARM64，API 36）安装 `2ed9929` 发布构建，通过 USB ADB 操作平板 Wi-Fi，与同一 LAN 的 Windows 合成 Host 经临时目录及 Relay 建立会话。确认视频为 `PeerQuic`、控制为 `Relay` 后关闭 Wi-Fi。测试端在 3,753 ms 后观察到 Wi-Fi 关闭及 Viewer 进入重连。重新启用 Wi-Fi 后，合成 Host 核对了原设备密钥并批准仅重连请求，Viewer 在 9,345 ms 后恢复 Relay 画面，协商完成至重连首帧为 89 ms。首帧后 913 ms，Viewer 再次观察到 `PeerQuic` 视频与 `Relay` 控制。外部时长包含日志轮询。这是同一 Wi-Fi 的单次断开与恢复，使用合成桌面。见 `build/adaptive-tablet-ice/tablet-network-loss.log` 和 `build/adaptive-tablet-ice/tablet-network-loss-reconnect.log`。
+
+在同一平板的 `2ed9929` 发布构建中添加手工 LAN 地址，连接仅允许该平板来源的临时合成 Host。首次校验并保存 Host 指纹后，停止并重启 Viewer，从保存的设备卡片重新连接。两次均无目录或 Relay 参与，Host 验证了同一平板设备密钥，第二次连接沿用已保存的 Host 指纹。两次的视频与控制均为 `DirectQuic`，协商完成至首帧分别为 207 ms 和 170 ms。见 `build/adaptive-tablet-quic/tablet-saved-direct.log`。
+
+同一平板通过设备 ID 保存测试目录及手工 LAN 备用地址。首次经 Relay 校验并保存 Host 指纹，协商完成至首帧为 176 ms。随后关闭 Viewer 和临时目录，确认目录监听端口不可达，启用仅允许该平板来源的 TCP 转发连接回环合成 Host。重启 Viewer 并打开原设备卡片，沿用已保存的 Host 指纹，Host 验证同一平板设备密钥。视频与控制均为 `DirectTcp`，协商完成至首帧为 151 ms，尝试开始至首帧为 1,097 ms。夹具在关闭会话时记录了转发连接重置。见 `build/adaptive-tablet-ice/tablet-directory-offline-after-trust.log`。
+
+另一次平板测试先经可用目录和 Relay 信任同一合成 Host。关闭目录后，在原设备卡片中把手工备用端点改为同一 LAN IP 的新端口。新端口上的转发器仅接受平板来源，原端口未对平板开放。保存后打开原卡片，转发器接收到平板连接，Host 验证同一平板设备密钥，Viewer 沿用已有 Host 指纹。视频和控制均为 `DirectTcp`，协商完成至首帧为 173 ms，尝试开始至首帧为 1,146 ms。见 `build/adaptive-tablet-ice/tablet-directory-address-move.log`。此项覆盖离线手工更换备用端口。
+
+在同一双栈 LAN 上，把已信任目录设备的原 IPv4 备用端点手工改成 Windows 主机的 IPv6 地址与新端口。编辑时目录已停止。新端口使用仅允许平板 IPv6 来源的 IPv6-only TCP 转发器，后端是同一回环合成 Host。转发器收到平板的 IPv6 连接，Host 核对原平板设备密钥，Viewer 沿用已保存的 Host 指纹。视频和控制均为 `DirectTcp`。从尝试开始至首帧为 1,563 ms，协商完成至首帧为 171 ms。两台设备保持双栈，覆盖手工更新后使用 IPv6 传输的应用场景。见 `build/adaptive-tablet-ice/tablet-directory-ipv6-move.log`。
+
+使用同一 ARM64 平板和 `2ed9929` Windows 发布包的回环合成 Host，通过临时 HTTPS 目录及 Relay 建立控制会话。测试后端禁用 UDP，仅向该平板开放 Host 通告的 TCP 候选。控制从 `Relay` 迁到 `PeerTcp`，首帧时视频和控制均为 `PeerTcp`，协商完成至首帧为 580 ms。夹具关闭最后建立的直连 TCP 流后，平板在同一关联 ID 上报告控制回到 `Relay`，视频仍为 `PeerTcp`，未发起新连接。从关闭到测试端观察到回退为 2,842 ms，含日志轮询。见 `build/adaptive-tablet-ice/tablet-direct-control-migration-retry.log`。触摸或按键在切换前后的释放仍需真实桌面验证。
+
+合入 Android 默认网络地址监听后，在同一平板复跑实体 Wi-Fi 断开与恢复。关闭 Wi-Fi 至观察到重连为 3,077 ms，重新启用至观察到 Relay 首帧为 10,722 ms，均含日志轮询。Host 使用原平板设备密钥批准仅重连请求，协商完成至首帧为 126 ms。见 `build/adaptive-tablet-ice/tablet-network-loss-address-watch.log`。同句柄地址更新由 `--host-listen` 和 `--quic-streams` 的自动化测试覆盖，真机测试使用了 Wi-Fi 开关。
+
+`3469183` 的 Windows x64 Host 和 Viewer ZIP 完成 88 项独立解包断言，包含 ICE 重新提名、UDP 回退、控制迁移、IPv6 附件和文件续传。跳过机器级服务预览，报告为 `build/adaptive-address-watch-windows-verification/result.json`。Host 和 Viewer ZIP 分别为 126,252,165 和 43,374,673 字节。同一源码的 ARM64 与 x86_64 APK 均通过原生载荷、签名和 ZIP 对齐检查，ARM64 还通过 ELF 16 KiB 对齐检查，且平板已安装 APK 的 SHA-256 与该包一致。x86_64 未执行设备运行验证。
+
+Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合成 Host 的音频。`audio_first_write` 记录 AudioTrack 接受首批样本，`recovery_attempt=0`，与画面首帧使用同一关联 ID。见 `build/adaptive-tablet-ice/tablet-audio-playback.log`。`--audio-recovery-tls` 的 26 项检查覆盖 TLS 音频重接契约和身份检查。
+
+复测中，回环 `test-audio` Host 启用 `RELAXDESK_TEST_AUDIO_CUT_FILE`，在平板出画且 AudioTrack 首次写入后创建标记文件，关闭首条音频 TCP 流。平板通过 Relay 重新绑定音频，AudioTrack 在同一关联 ID 上记录 `recovery_attempt=1`，未发起新会话。从写入标记到观察到新音频写入为 3,010 ms，含日志轮询。见 `build/adaptive-tablet-ice/tablet-audio-reattach.log`。该测试验证 AudioTrack 接受样本，扬声器的物理输出仍待采样。
+
+## 本地控制台诊断记录
+
+2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
+
+旧版 `--video-desktop` 自动入口尝试以命令行直接启动真实桌面共享，被 Host 拒绝，未建立会话。真实桌面的端到端验收应从 Host 窗口启动密码共享，由本机操作者批准，再在 Viewer 核对画面和输入。上述控制台诊断未测 Windows Home、物理扫描输出或双机 LAN。

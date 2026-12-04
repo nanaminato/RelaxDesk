@@ -179,6 +179,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         string rtt = sample.ControlRtt < 0 ? "—" : $"{sample.ControlRtt:F1} ms";
         connectionTiming = $"{sample.Transport}   ·   RTT {rtt}";
         statistics.ToolTip = (sample.Paths is { } paths ? paths.Describe(includeTransport: true) + "\n" : "") +
+            (sample.AttachmentPaths is { } attachments ? attachments + "\n" : "") +
             mediaRate + "\n" + connectionTiming;
     }
     internal MenuItem AudioAction=>audio;

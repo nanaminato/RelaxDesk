@@ -92,6 +92,16 @@ public sealed partial class ComputerManagerWindow
                 var options = new ViewerPreferences { FullScreen = false, Gpu = false, Network = 1 };
                 var first = await StartHost("Session A", options);
                 var second = await StartHost("Session B", options with { FramesPerSecond = 60, VideoMaximumHeight = 720 });
+                string secondPin = PasswordLoginSettings.ReadServerPin(second.TrustKey)!;
+                second = second with
+                {
+                    Relay = new(new(new Uri("https://127.0.0.1:1/"), Guid.NewGuid()), "123456789", secondPin),
+                    Endpoint = null,
+                    AdditionalEndpoints = [new("127.0.0.1", 1)],
+                    PathPreference = ConnectionPathPreference.SpecifiedDirect,
+                    RequiredDirectEndpoint = second.Endpoint,
+                    VerifiedHostFingerprint = secondPin
+                };
                 await window.Write(() => window.library.Save(first, "", false));
                 await window.Write(() => window.library.Save(second, "", false));
                 await window.Write(() => window.library.Change(value => value with { SaveThumbnails = true }));
@@ -108,6 +118,10 @@ public sealed partial class ComputerManagerWindow
                     (view.FindName("image") as Image)?.Source is null) ||
                     window.collection!.Entries.Any(device => device.LastConnectedAt is null))
                     throw new IOException("Two independent windows with authorized frames and successful history were expected");
+                if (window.collection!.Entries.Any(device =>
+                    !DeviceDirectoryProtocol.IsHash(device.VerifiedHostFingerprint) ||
+                    device.VerifiedHostFingerprint != PasswordLoginSettings.ReadServerPin(hosts.Single(host => host.Device.Id == device.Id).Device.TrustKey)))
+                    throw new IOException("The managed device did not retain the approved session certificate fingerprint");
                 window.sessions.Close(first.Id);
                 await firstRun.WaitAsync(ct);
                 if (window.sessions.Phase(first.Id) != ConnectionPhase.Idle || window.sessions.Phase(second.Id) != ConnectionPhase.Connected)
@@ -121,7 +135,7 @@ public sealed partial class ComputerManagerWindow
                 await window.ClearThumbnails();
                 if (window.thumbnails.Load(second.Id) is not null)
                     throw new IOException("Cleared thumbnail was retained");
-                Console.WriteLine("PASS managed Viewer password/TLS and Host approval: two independent frame-producing sessions, duplicate click, recent timestamps, thumbnail capture and cleanup, and isolated disconnect");
+                Console.WriteLine("PASS managed Viewer password/TLS and Host approval: two independent sessions, pinned direct connection with an unreachable directory, history and thumbnail cleanup, and isolated disconnect");
             }
             catch (Exception error)
             {

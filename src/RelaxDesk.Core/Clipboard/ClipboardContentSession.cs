@@ -1,5 +1,4 @@
 using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Threading.Channels;
 
 namespace RelaxDesk.Core;
@@ -9,6 +8,7 @@ namespace RelaxDesk.Core;
 public sealed class ClipboardContentSession : IAsyncDisposable
 {
     static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan RecoveryLimit = TimeSpan.FromSeconds(30);
     readonly AccessGate gate;
     readonly CancellationTokenSource stop;
     readonly CancellationToken parent;
@@ -113,14 +113,17 @@ public sealed class ClipboardContentSession : IAsyncDisposable
 
                 current = null;
                 int delaySeconds = 1;
-                while (!ct.IsCancellationRequested && ClipboardFormats.Granted(gate).Any)
+                using var recoveryDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                recoveryDeadline.CancelAfter(RecoveryLimit);
+                var recovery = recoveryDeadline.Token;
+                while (!recovery.IsCancellationRequested && ClipboardFormats.Granted(gate).Any)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds), ct);
                     try
                     {
-                        current = await reattach(ct);
+                        await Task.Delay(TimeSpan.FromSeconds(delaySeconds), recovery);
+                        current = await reattach(recovery);
                         if (current is null) break;
-                        if (ct.IsCancellationRequested || !ClipboardFormats.Granted(gate).Any)
+                        if (recovery.IsCancellationRequested || !ClipboardFormats.Granted(gate).Any)
                         {
                             Close(current);
                             current = null;
@@ -130,8 +133,9 @@ public sealed class ClipboardContentSession : IAsyncDisposable
                         diagnostic("clipboard_rich_recovered");
                         break;
                     }
-                    catch (Exception error) when (!ct.IsCancellationRequested &&
-                        error is IOException or SocketException or AuthenticationException or OperationCanceledException)
+                    catch (OperationCanceledException) when (recovery.IsCancellationRequested) { break; }
+                    catch (Exception error) when (!recovery.IsCancellationRequested &&
+                        error is IOException or SocketException or OperationCanceledException)
                     {
                         diagnostic($"clipboard_rich_recovery_retry error_type={error.GetType().Name}");
                         delaySeconds = Math.Min(delaySeconds * 2, 15);

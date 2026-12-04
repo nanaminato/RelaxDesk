@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -17,6 +18,42 @@ internal static class VideoHostSession
 {
     sealed record DesktopBinding(long Epoch, long DisplayGeneration);
     sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt);
+    sealed class IceAttemptNetworkWatch : IDisposable
+    {
+        readonly object sync = new();
+        readonly CancellationTokenSource lifetime;
+        bool disposed;
+
+        public IceAttemptNetworkWatch(CancellationToken session)
+        {
+            lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
+            NetworkChange.NetworkAddressChanged += AddressChanged;
+            NetworkChange.NetworkAvailabilityChanged += AvailabilityChanged;
+        }
+
+        public CancellationToken Token => lifetime.Token;
+
+        void AddressChanged(object? sender, EventArgs args) => Cancel();
+        void AvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args) => Cancel();
+
+        public void Cancel()
+        {
+            lock (sync)
+                if (!disposed) lifetime.Cancel();
+        }
+
+        public void Dispose()
+        {
+            NetworkChange.NetworkAddressChanged -= AddressChanged;
+            NetworkChange.NetworkAvailabilityChanged -= AvailabilityChanged;
+            lock (sync)
+            {
+                if (disposed) return;
+                disposed = true;
+                lifetime.Dispose();
+            }
+        }
+    }
     sealed record RecoveredPath(WindowsQuicDatagrams Datagrams, DatagramVideoChannel Video)
     {
         public QuicBitrateController Adaptation { get; } = new();
@@ -24,12 +61,14 @@ internal static class VideoHostSession
     sealed record RecoveryProbe(long Attempt)
     {
         public TaskCompletionSource<Packet> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<string?> IceDescription { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
     public static async Task Run(TcpListener listener, TcpClient controlSocket, SslStream control, HostMediaIdentity identity,
         Packet hello, string backend, CancellationToken stop, string[]? grantedFeatures = null, string? selectedFileRoot = null, FileTransferResumeStore? fileResumes=null,string? selectedDisplay=null,AdminInputConnection? elevated=null,string? shellSessionId=null, AttachmentRouter? attachments=null,
         SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null,
         WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null,
-        Func<string?>? commitAdmission=null, HostMicrophoneDriver? microphoneDriver = null)
+        Func<string?>? commitAdmission=null, HostMicrophoneDriver? microphoneDriver = null, bool splitStack = false,
+        string? deviceFingerprint = null)
     {
         var certificate = identity.Certificate;
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
@@ -76,16 +115,31 @@ internal static class VideoHostSession
         var clipboardSources = !synthetic && features.Contains(SessionCapabilities.ClipboardFiles) ? new ClipboardFileSources() : null;
         if(!lockedConsole && fileRoot is null)throw new InvalidDataException("Current session requires file staging");
         bool resumeFiles=hello.FileResume&&fileRoot is not null&&fileResumes is not null&&clipboardSources is null;
+        bool fileRecovery = resumeFiles && (attachments is not null || synthetic) &&
+            hello.Capabilities?.Contains(FileRecoveryProtocol.Capability) == true;
         string? fileScope=resumeFiles?await fileResumes!.Scope():null;
-        using var datagrams = OpenDatagrams();
+        bool iceAfterTcpReconnect = hello.Kind == FullControlProtocol.PasswordRequest && hello.ReconnectOnly &&
+            hello.Network is null && hello.IceVideo is null &&
+            hello.Capabilities?.Contains(QuicRecoveryProtocol.IceAfterTcpReconnectCapability) == true;
+        bool iceRecovery = !lockedConsole && backend != "test-udp-unavailable" &&
+            Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_BACKGROUND_ICE") != "1" &&
+            (iceAfterTcpReconnect || hello.IceVideo == true &&
+                hello.Capabilities?.Contains(QuicRecoveryProtocol.IceCapability) == true) && LibjuiceIceVideoPath.Available;
+        using var datagrams = iceRecovery ? null : OpenDatagrams();
         using var iceVideo = hello.IceVideo == true && datagrams is not null
-            ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, datagrams.Port)) : null;
+            ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, datagrams.Port), diagnostic: HostSessionLog.Write) : null;
         WindowsQuicDatagrams? OpenDatagrams()
         {
-            if (backend == "test-udp-unavailable" || hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)) return null;
-            if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto || !LibjuiceIceVideoPath.Available))
+            if (backend == "test-udp-unavailable" ||
+                !(iceRecovery && iceAfterTcpReconnect) && hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)) return null;
+            if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto))
                 return null;
-            try { return identity.Listen(hello.IceVideo == true ? IPAddress.Loopback : ((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address); }
+            if (hello.IceVideo == true && !LibjuiceIceVideoPath.Available)
+            {
+                HostSessionLog.Write("ice_agent result=native-unavailable");
+                return null;
+            }
+            try { return identity.Listen(hello.IceVideo == true ? IPAddress.Loopback : HostListenAddress.Normalize(((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address)); }
             catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
             {
                 HostSessionLog.Write($"udp_unavailable type={error.GetType().Name}");
@@ -97,6 +151,9 @@ internal static class VideoHostSession
             ? H264444Codec.Probe(decode: false, stop) : null;
         if (highChroma is not null) capabilities = [.. capabilities, "h264-444"];
         bool offerQuic = datagrams is not null && (hello.IceVideo != true || iceVideo is not null);
+        bool recoverVideo = hello.QuicRecovery == true || iceRecovery;
+        bool iceRefresh = offerQuic && iceVideo is not null && !lockedConsole &&
+            hello.Capabilities?.Contains(IceVideoProtocol.RefreshCapability) == true;
         var quicTicket = !offerQuic ? null : new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var ticket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var dataTicket = fileRoot is null ? null : new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
@@ -105,12 +162,26 @@ internal static class VideoHostSession
             ? new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15)) : null;
         using var clipboardPullSlot = clipboardPullTicket is null ? null : attachments?.Register("clipboard-pull-v1", clipboardPullTicket);
         var audioTicket=features.Contains(SessionCapabilities.SystemAudio)?new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15)):null;
+        string? audioCutFile = backend == "test-audio" && !fileRecovery
+            ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_AUDIO_CUT_FILE") : null;
+        bool audioRecovery = audioTicket is not null && (attachments is not null || audioCutFile is not null) &&
+            hello.Capabilities?.Contains(AudioRecoveryProtocol.Capability) == true;
         using var mediaSlot = attachments?.Register("media-v2", ticket);
         using var dataSlot = dataTicket is null ? null : attachments?.Register("data-v2", dataTicket);
         using var clipboardSlot = clipboardTicket is null ? null : attachments?.Register("clipboard-v2", clipboardTicket);
         using var audioSlot = audioTicket is null ? null : attachments?.Register("audio-v2", audioTicket);
         var listening = (IPEndPoint)listener.LocalEndpoint;
         bool offerDirectTcp = hello.DirectTcp == true && !lockedConsole && (synthetic || !IPAddress.IsLoopback(listening.Address));
+        bool offerDirectControl = offerDirectTcp && hello.Capabilities?.Contains(DirectControlMigration.Capability) == true;
+        if (offerDirectControl && Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_DIRECT_CONTROL_MIGRATION") == "1")
+        {
+            offerDirectControl = false;
+            HostSessionLog.Write("direct_control_migration result=disabled");
+        }
+        bool offerTcpFallback = offerDirectTcp &&
+            hello.Capabilities?.Contains(TcpVideoFallbackProtocol.Capability) == true;
+        bool offerStandbyKeepAlive = (offerTcpFallback || recoverVideo || hello.Network == NetworkMode.Auto && offerQuic) &&
+            hello.Capabilities?.Contains(TcpVideoFallbackProtocol.KeepAliveCapability) == true;
 
         async Task<IncomingConnection> Attach(AttachmentRouter.Slot? slot, int limit, CancellationToken ct)
         {
@@ -170,26 +241,45 @@ internal static class VideoHostSession
         string? microphoneUnavailable = !microphoneAvailable && hello.MicrophoneFormat == MicrophoneProtocol.Format
             ? GetMicrophoneUnavailable()
             : null;
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: capabilities, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneAvailable ? MicrophoneProtocol.Format : null), stop);
+        string[] approvedCodecs = iceRecovery ? [.. capabilities, QuicRecoveryProtocol.IceCapability] :
+            iceRefresh ? [.. capabilities, IceVideoProtocol.RefreshCapability] : capabilities;
+        if (audioRecovery) approvedCodecs = [.. approvedCodecs, AudioRecoveryProtocol.Capability];
+        bool offerControlFallback = hello.QuicControl == true && !lockedConsole &&
+            hello.Capabilities?.Contains(ControlFallbackChannel.Capability) == true;
+        bool offerControlKeepAlive = offerControlFallback &&
+            hello.Capabilities?.Contains(ControlFallbackChannel.KeepAliveCapability) == true;
+        if (offerControlFallback) approvedCodecs = [.. approvedCodecs, ControlFallbackChannel.Capability];
+        if (offerControlKeepAlive) approvedCodecs = [.. approvedCodecs, ControlFallbackChannel.KeepAliveCapability];
+        if (fileRecovery && dataTicket is not null) approvedCodecs = [.. approvedCodecs, FileRecoveryProtocol.Capability];
+        if (offerTcpFallback) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.Capability];
+        if (offerDirectControl) approvedCodecs = [.. approvedCodecs, DirectControlMigration.Capability];
+        if (offerStandbyKeepAlive) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.KeepAliveCapability];
+
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: approvedCodecs, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: hello.QuicRecovery, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneAvailable ? MicrophoneProtocol.Format : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         if (offerDirectTcp)
         {
-            bool dualMode = listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode;
-            var existing = await ExistingTcpMappings.Discover(listening, dualMode, attach.Token);
-            await DirectTcpCandidates.Send(control, listening, dualMode, attach.Token,
-                Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), existing);
+            bool bothFamilies = splitStack || listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode;
+            var existing = await ExistingTcpMappings.Discover(listening, bothFamilies, attach.Token);
+            await DirectTcpCandidates.Send(control, listening, bothFamilies, attach.Token,
+                Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), existing, HostSessionLog.Write);
         }
         int quicBudget = 0;
         bool tryQuicFile = false, tryQuicAttachments = false, tryQuicControl = false;
         if (offerQuic)
         {
-            bool direct = iceVideo is null || await IceVideoProtocol.Exchange(control, iceVideo, attach.Token);
+            bool direct = iceVideo is null || await IceVideoProtocol.Exchange(control, iceVideo, attach.Token, HostSessionLog.Write, refresh: iceRefresh);
             using var probe = CancellationTokenSource.CreateLinkedTokenSource(attach.Token);
             probe.CancelAfter(QuicDatagramAttachment.ProbeLimit);
             async Task<int> BindDatagrams()
             {
                 if (!direct) return 0;
-                try { return await QuicDatagramAttachment.Accept(datagrams!, quicTicket!, probe.Token); }
+                try
+                {
+                    int budget = await QuicDatagramAttachment.Accept(datagrams!, quicTicket!, probe.Token);
+                    HostSessionLog.Write("udp_attach result=bound");
+                    return budget;
+                }
                 catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
                 {
                     if (error is not OperationCanceledException || !attach.IsCancellationRequested)
@@ -229,6 +319,7 @@ internal static class VideoHostSession
             await Wire.Write(control, new("quic-media-selected-v2", Width: quicBudget, QuicFile: tryQuicFile ? true : null, QuicAttachments: tryQuicAttachments ? true : null, QuicControl: tryQuicControl ? true : null), attach.Token);
         }
         else if (hello.Network == NetworkMode.Udp) return;
+        HostSessionLog.Write($"initial_video_transport transport={(quicBudget == 0 ? "tcp-tls" : "quic")} ice_requested={hello.IceVideo == true}");
 
         using var mediaConnection = quicBudget == 0 || hello.Network == NetworkMode.Auto ? await Attach(mediaSlot, 8192, attach.Token) : null;
         var media = mediaConnection?.Stream;
@@ -242,11 +333,66 @@ internal static class VideoHostSession
                 throw new AuthenticationException("Media binding rejected");
             await Wire.Write(media!, new Packet("media-approved-v2"), attach.Token);
         }
+        IncomingConnection? relayVideoConnection = null;
+        if (offerTcpFallback)
+        {
+            var choice = await Wire.Read(control, attach.Token, 2048);
+            if (choice.Width is < 0 or > 1 || choice != new Packet(TcpVideoFallbackProtocol.Select, Width: choice.Width) ||
+                choice.Width == 1 && (quicBudget != 0 || media is null))
+                throw new AuthenticationException("Invalid TCP video fallback selection");
+            if (choice.Width == 1)
+            {
+                var fallbackTicket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(10));
+                using var slot = attachments?.Register(TcpVideoFallbackProtocol.Bind, fallbackTicket);
+                await Wire.Write(control, new(TcpVideoFallbackProtocol.Offer, Text: fallbackTicket.Value), attach.Token);
+                using var standbyAttach = CancellationTokenSource.CreateLinkedTokenSource(attach.Token);
+                var bindingTask = BindStandby();
+                try
+                {
+                    var decision = await Wire.Read(control, attach.Token, 2048);
+                    if (decision.Width is < 0 or > 1 || decision != new Packet(TcpVideoFallbackProtocol.Decision, Width: decision.Width))
+                        throw new AuthenticationException("Invalid TCP video fallback decision");
+                    if (decision.Width == 1)
+                    {
+                        var bound = await bindingTask;
+                        slot?.Detach();
+                        relayVideoConnection = bound;
+                    }
+                }
+                finally
+                {
+                    if (relayVideoConnection is null)
+                    {
+                        await standbyAttach.CancelAsync();
+                        try { (await bindingTask).Dispose(); }
+                        catch (OperationCanceledException) when (standbyAttach.IsCancellationRequested) { }
+                    }
+                }
+
+                async Task<IncomingConnection> BindStandby()
+                {
+                    var incoming = await Attach(slot, 2048, standbyAttach.Token);
+                    try
+                    {
+                        var binding = incoming.First;
+                        if (binding != new Packet(TcpVideoFallbackProtocol.Bind, Text: binding.Text) ||
+                            !fallbackTicket.Consume(binding.Text, DateTimeOffset.UtcNow))
+                            throw new AuthenticationException("TCP video fallback binding rejected");
+                        await Wire.Write(incoming.Stream, new(TcpVideoFallbackProtocol.Ready), standbyAttach.Token);
+                        return incoming;
+                    }
+                    catch { incoming.Dispose(); throw; }
+                }
+            }
+        }
+        using var ownedRelayVideo = relayVideoConnection;
+        var standbyMedia = relayVideoConnection?.Stream ?? media;
+        bool directTcpStandby = relayVideoConnection is not null;
         IVideoFrameChannel videoChannel = quicBudget != 0
             ? new DatagramVideoChannel(quicBudget, datagrams!.SendAsync, datagrams!.ReceiveAsync, displayVersion != 0, video is not null)
             : new TcpTlsVideoChannel(media!, displayVersion != 0, video is not null);
-        IVideoFrameChannel? standbyVideo = (quicBudget != 0 || hello.QuicRecovery == true) && media is not null
-            ? new TcpTlsVideoChannel(media, displayVersion != 0, video is not null) : null;
+        IVideoFrameChannel? standbyVideo = (directTcpStandby || quicBudget != 0 || recoverVideo) && standbyMedia is not null
+            ? new TcpTlsVideoChannel(standbyMedia, displayVersion != 0, video is not null) : null;
         HostSessionLog.Write($"media_transport={videoChannel.TransportName}");
         Task<SslStream?> SelectQuicAttachment(string? kind = null) => QuicAttachment.Select(control, host: true, async deadline =>
         {
@@ -326,49 +472,165 @@ internal static class VideoHostSession
         }
         using var ownedAudio = audioConnection;
         var audioData = audioConnection?.Stream;
-        if (attachments is null && !microphoneFixture) listener.Stop();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
+        bool prepareDirectControl = offerDirectControl && quicControl is null;
+        bool stopAttachmentListener = attachments is null && !microphoneFixture && !fileRecovery && !audioRecovery;
+        if (stopAttachmentListener && !prepareDirectControl) listener.Stop();
+        async Task<IncomingConnection?> PrepareDirectControl()
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(attach.Token, session.Token);
+            var select = await Wire.Read(control, deadline.Token, 2048);
+            if (select.Width is < 0 or > 1 || select != new Packet(DirectControlMigration.SelectKind, Width: select.Width))
+                throw new AuthenticationException("Invalid direct control selection");
+            if (select.Width == 0) return null;
+
+            deadline.CancelAfter(DirectControlMigration.PrepareLimit + TimeSpan.FromSeconds(1));
+            var ticket = new SessionTicket(DateTimeOffset.UtcNow + DirectControlMigration.PrepareLimit);
+            using var slot = attachments?.Register(DirectControlMigration.BindKind, ticket);
+            await Wire.Write(control, new(DirectControlMigration.TicketKind, 1, Text: ticket.Value), deadline.Token);
+            var binding = Bind();
+            bool attached = false;
+            try
+            {
+                var prepared = await Wire.Read(control, deadline.Token, 2048);
+                if (prepared.Width is < 0 or > 1 || prepared != new Packet(DirectControlMigration.PreparedKind, Width: prepared.Width))
+                    throw new AuthenticationException("Invalid direct control preparation result");
+                if (prepared.Width == 0) return null;
+                var incoming = await binding;
+                slot?.Detach();
+                attached = true;
+                return incoming;
+            }
+            finally
+            {
+                if (!attached)
+                {
+                    await deadline.CancelAsync();
+                    try { (await binding).Dispose(); }
+                    catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+                    catch (Exception error) when (ConnectionRecovery.IsTransient(error)) { }
+                }
+            }
+
+            async Task<IncomingConnection> Bind()
+            {
+                var incoming = await Attach(slot, 2048, deadline.Token);
+                try
+                {
+                    if (!DirectControlMigration.IsTicket(incoming.First, DirectControlMigration.BindKind) ||
+                        !ticket.Consume(incoming.First.Text, DateTimeOffset.UtcNow))
+                        throw new AuthenticationException("Direct control attachment binding rejected");
+                    if (synthetic && Environment.GetEnvironmentVariable("RELAXDESK_TEST_DROP_DIRECT_CONTROL_BIND") == "1")
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
+                        throw new IOException("Synthetic direct control channel closed before acknowledgement");
+                    }
+                    await Wire.Write(incoming.Stream, new(DirectControlMigration.BoundKind, 1), deadline.Token);
+                    return incoming;
+                }
+                catch { incoming.Dispose(); throw; }
+            }
+        }
         void RetireInitialVideoPath()
         {
-            if (quicControl is not null) return;
+            if (directTcpStandby) mediaConnection?.Dispose();
+            if (quicControl is not null || dataConnection is { Socket: null } ||
+                clipboardConnection is { Socket: null } || clipboardPullConnection is { Socket: null } ||
+                audioConnection is { Socket: null }) return;
             datagrams?.Dispose();
             iceVideo?.Dispose();
         }
-        var controlTraffic = new TrafficAccountingStream(quicControl ?? control, leaveOpen: true);
-        var dataTraffic = data is null ? null : new TrafficAccountingStream(data);
+        var controlCounters = new TrafficAccountingCounters();
+        var controlTraffic = new TrafficAccountingStream(quicControl ?? control, leaveOpen: quicControl is null, sharedCounters: controlCounters);
+        ControlFallbackChannel? controlFallback = null;
+        var directControlReady = prepareDirectControl
+            ? new TaskCompletionSource<DirectControlMigration?>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        async Task WriteControlPacket(Packet packet, CancellationToken token)
+        {
+            var migration = directControlReady is null ? null : await directControlReady.Task.WaitAsync(token);
+            await (migration?.Write(packet, token) ?? controlFallback?.Write(packet, token) ?? Wire.Write(controlTraffic, packet, token));
+        }
+        var fileCounters = new TrafficAccountingCounters();
+        var dataTraffic = data is null ? null : new TrafficAccountingStream(data, sharedCounters: fileCounters);
         var clipboardCounters = new TrafficAccountingCounters();
         var clipboardTraffic = clipboardData is null ? null : new TrafficAccountingStream(clipboardData, sharedCounters: clipboardCounters);
-        var audioTraffic = audioData is null ? null : new TrafficAccountingStream(audioData);
+        var audioCounters = new TrafficAccountingCounters();
+        var audioTraffic = audioData is null ? null : new TrafficAccountingStream(audioData, sharedCounters: audioCounters);
         long mediaSentBytes = 0, microphoneReceivedBytes = 0;
         var queue = new LatestQueue<QueuedFrame>(QuicSendStatistics.HostVideoQueueCapacity);
         var gate = new AccessGate(); gate.Approve(features,hello.InputVersion,displayVersion,hello.VideoVersion, videoScaling: videoScaling);
         using var controlWrite = new SemaphoreSlim(1);
         async Task WriteControl(Packet packet)
         {
+            if (directControlReady is not null) await directControlReady.Task.WaitAsync(session.Token);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token); deadline.CancelAfter(TimeSpan.FromSeconds(2));
             await controlWrite.WaitAsync(deadline.Token);
-            try { await Wire.Write(controlTraffic, packet, deadline.Token); }
+            try { await WriteControlPacket(packet, deadline.Token); }
             finally { controlWrite.Release(); }
         }
         using var audioLifetime=CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         var audioWorker=audioTicket is null?Task.CompletedTask:Task.Run(async()=>
         {
+            Stream? current = audioTraffic;
             try
             {
-                if(audioTraffic is not null&&gate.Allows(SessionCapabilities.SystemAudio))
+                for (long attempt = 1; current is not null && gate.Allows(SessionCapabilities.SystemAudio); attempt++)
                 {
-                    await using var sound=new AudioStreamSession(audioTraffic,true,()=>synthetic?new TestAudioEndpoint(backend=="test-audio-failure"):new WindowsAudio(true),audioLifetime.Token,HostSessionLog.Write);
-                    await sound.Completion;
+                    await using var sound = new AudioStreamSession(current, true,
+                        () => synthetic ? new TestAudioEndpoint(backend == "test-audio-failure") : new WindowsAudio(true),
+                        audioLifetime.Token, HostSessionLog.Write);
+                    if (attempt == 1 && audioRecovery && audioCutFile is not null && audioConnection?.Socket is { } socket)
+                    {
+                        using var fixtureLifetime = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);
+                        var cut = CutFixtureAudio(socket, audioCutFile, fixtureLifetime.Token);
+                        try { await sound.Completion; }
+                        finally
+                        {
+                            await fixtureLifetime.CancelAsync();
+                            try { await cut; }
+                            catch (OperationCanceledException) when (fixtureLifetime.IsCancellationRequested) { }
+                        }
+                    }
+                    else await sound.Completion;
+                    if (!audioRecovery || !sound.TransportInterrupted || attempt > 2 || audioLifetime.IsCancellationRequested ||
+                        !gate.Allows(SessionCapabilities.SystemAudio)) break;
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);
+                    deadline.CancelAfter(AudioRecoveryProtocol.AttachTimeout);
+                    var ticket = new SessionTicket(DateTimeOffset.UtcNow + AudioRecoveryProtocol.AttachTimeout);
+                    using var slot = attachments?.Register(AudioRecoveryProtocol.BindKind, ticket);
+                    await WriteControl(new(AudioRecoveryProtocol.OfferKind, attempt, Text: ticket.Value));
+                    var incoming = await Attach(slot, 2048, deadline.Token);
+                    try
+                    {
+                        if (!AudioRecoveryProtocol.IsBinding(incoming.First, attempt) ||
+                            !gate.Allows(SessionCapabilities.SystemAudio) || !ticket.Consume(incoming.First.Text, DateTimeOffset.UtcNow))
+                            throw new AuthenticationException("Audio recovery binding rejected");
+                        await Wire.Write(incoming.Stream, new(AudioRecoveryProtocol.ApprovedKind, attempt), deadline.Token);
+                        slot?.Detach();
+                        current = new TrafficAccountingStream(incoming.Stream, sharedCounters: audioCounters);
+                    }
+                    catch
+                    {
+                        if (slot is null) incoming.Dispose();
+                        throw;
+                    }
                 }
             }
             catch(Exception e){HostSessionLog.Write($"audio_disabled stage=worker error_type={e.GetType().Name}");}
             finally
             {
-                gate.RevokeFeature(SessionCapabilities.SystemAudio);audioTraffic?.Dispose();
+                gate.RevokeFeature(SessionCapabilities.SystemAudio);current?.Dispose();
                 if(!session.IsCancellationRequested)try{await WriteControl(new("component-unavailable-v5",Features:[SessionCapabilities.SystemAudio]));}catch(Exception e){HostSessionLog.Write($"audio_notification_failed error_type={e.GetType().Name}");}
             }
         });
+        static async Task CutFixtureAudio(TcpClient socket, string marker, CancellationToken stop)
+        {
+            while (!File.Exists(marker)) await Task.Delay(100, stop);
+            socket.Client.Shutdown(SocketShutdown.Both);
+            HostSessionLog.Write("test_audio_transport_cut");
+        }
+
         await using var clipboardPullClient = clipboardPullConnection is null ? null :
             new FileTransferClient(clipboardPullConnection.Stream, session.Token, maximumBytesPerSecond: 20 * 1024 * 1024);
         var remoteFiles = clipboardPullClient is null ? null :
@@ -377,12 +639,39 @@ internal static class VideoHostSession
         using var fileSession = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         var fileWorker = dataTraffic is null ? Task.CompletedTask : Task.Run(async () =>
         {
-            try { var server = remoteFiles is not null
+            var current = dataTraffic;
+            IncomingConnection? recovered = null;
+            try
+            {
+                var server = remoteFiles is not null
                     ? new FileTransferServer(null, gate, fileSources: clipboardSources)
                     : new FileTransferServer(fileRoot, gate, resumeFiles ? fileResumes : null,
-                        () => !stop.IsCancellationRequested, token => clipboardReady.Task.WaitAsync(token), clipboardSources);
-                await server.Run(dataTraffic, fileSession.Token); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException)
+                        () => !stop.IsCancellationRequested, token => clipboardReady.Task.WaitAsync(token), clipboardSources,
+                        resumeOwner: deviceFingerprint);
+                try { await server.Run(current, fileSession.Token); }
+                catch (Exception error) when (fileRecovery && FileTransferServer.IsTransportInterrupted(error) &&
+                    !fileSession.IsCancellationRequested && gate.Allows(SessionCapabilities.FileTransfer))
+                {
+                    current.Dispose();
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(fileSession.Token);
+                    deadline.CancelAfter(FileRecoveryProtocol.AttachTimeout);
+                    var recoveryTicket = new SessionTicket(DateTimeOffset.UtcNow + FileRecoveryProtocol.AttachTimeout);
+                    using (var slot = attachments?.Register(FileRecoveryProtocol.BindKind, recoveryTicket))
+                    {
+                        await WriteControl(new(FileRecoveryProtocol.OfferKind, 1, Text: recoveryTicket.Value));
+                        recovered = await Attach(slot, 2048, deadline.Token);
+                        if (!FileRecoveryProtocol.IsBinding(recovered.First) || !gate.Allows(SessionCapabilities.FileTransfer) ||
+                            !recoveryTicket.Consume(recovered.First.Text, DateTimeOffset.UtcNow))
+                            throw new AuthenticationException("File recovery binding rejected");
+                        await Wire.Write(recovered.Stream, new(FileRecoveryProtocol.ApprovedKind, 1), deadline.Token);
+                        slot?.Detach();
+                    }
+                    current = new TrafficAccountingStream(recovered.Stream, sharedCounters: fileCounters);
+                    await server.Run(current, fileSession.Token);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or AuthenticationException or
+                InvalidDataException or OperationCanceledException or SocketException or System.Text.Json.JsonException)
             {
                 gate.RevokeFeature(SessionCapabilities.FileTransfer);
                 if (!session.IsCancellationRequested)
@@ -392,7 +681,12 @@ internal static class VideoHostSession
                     catch (Exception) when (session.IsCancellationRequested) { }
                 }
             }
-            finally { dataTraffic.Dispose();if(fileResumes is not null&&(stop.IsCancellationRequested))await fileResumes.Clear(); }
+            finally
+            {
+                current.Dispose();
+                recovered?.Dispose();
+                if (fileResumes is not null && stop.IsCancellationRequested) await fileResumes.Clear();
+            }
         }, session.Token);
         using var clipboardLifetime=CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         IContentClipboard CreateRichClipboard()
@@ -527,49 +821,123 @@ internal static class VideoHostSession
         int fallbackRequested = 0;
         string? hostFallbackReason = null;
         RecoveryProbe? currentProbe = null;
+        long lastRecoveryOffer = 0;
         int recoveryAborted = 0;
         RecoveredPath? recoveryVideo = null, activeRecovered = null;
+        var firstFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstStandbyFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task WatchQuicRecovery()
         {
-            if (hello.QuicRecovery == true)
+            if (recoverVideo)
             {
+                if (iceRecovery) await firstFrameSent.Task.WaitAsync(session.Token);
+                if (directTcpStandby) await firstStandbyFrameSent.Task.WaitAsync(session.Token);
                 while (quicBudget != 0 && Volatile.Read(ref fallbackRequested) == 0)
                     await Task.Delay(TimeSpan.FromSeconds(1), session.Token);
+                Task<Packet>? cancelledOffer = null;
                 for (long attempt = 1; ; attempt++)
                 {
+                    if (cancelledOffer is not null)
+                    {
+                        // A legacy Viewer can still be finishing this offer. Do
+                        // not overlap its nomination with the next offer.
+                        try { await cancelledOffer.WaitAsync(TimeSpan.FromSeconds(50), session.Token); }
+                        catch (TimeoutException) { }
+                        Volatile.Write(ref currentProbe, null);
+                        cancelledOffer = null;
+                    }
                     // An initial attachment failure has not switched away from
                     // a live UDP path. Retry it sooner, then use the normal cooldown.
-                    var interval = quicBudget == 0 && attempt == 1
+                    var interval = iceRecovery && attempt == 1 ? TimeSpan.Zero : quicBudget == 0 && attempt == 1
                         ? TimeSpan.FromSeconds(5) : QuicRecoveryProtocol.MinimumRetryInterval;
                     await Task.Delay(interval, session.Token);
+                    using var network = iceRecovery ? new IceAttemptNetworkWatch(session.Token) : null;
+                    var attemptToken = network?.Token ?? session.Token;
                     using var candidate = OpenDatagrams();
                     if (candidate is null) continue;
-                    var recoveryTicket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(10));
-                    var current = new RecoveryProbe(attempt);
-                    Volatile.Write(ref currentProbe, current);
-                    await WriteControl(QuicRecoveryProtocol.Offer(attempt, candidate.Port, recoveryTicket.Value));
-                    using var probe = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
-                    probe.CancelAfter(QuicDatagramAttachment.ProbeLimit + TimeSpan.FromSeconds(1));
-                    int bound = 0;
-                    try { bound = await QuicDatagramAttachment.Accept(candidate, recoveryTicket, probe.Token); }
-                    catch (Exception error) when (!session.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error)) { }
+                    using var recoveryIce = iceRecovery
+                        ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1)
+                        : null;
                     try
                     {
-                        var result = await current.Result.Task.WaitAsync(TimeSpan.FromSeconds(2), session.Token);
-                        int budget = QuicRecoveryProtocol.ReadResult(result, attempt, bound);
-                        HostSessionLog.Write($"udp_recovery_probe budget={budget}");
-                        if (budget != 0)
+                        string? description = recoveryIce is null ? null :
+                            await IceVideoProtocol.GatherRecoveryDescription(recoveryIce, attemptToken,
+                                message => HostSessionLog.Write($"{message} attempt={attempt}"));
+                        if (iceRecovery && description is null) continue;
+                        attemptToken.ThrowIfCancellationRequested();
+                        var recoveryTicket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(iceRecovery ? 50 : 10));
+                        var current = new RecoveryProbe(attempt);
+                        Volatile.Write(ref currentProbe, current);
+                        Interlocked.Exchange(ref lastRecoveryOffer, attempt);
+                        await WriteControl(description is null ? QuicRecoveryProtocol.Offer(attempt, candidate.Port, recoveryTicket.Value) :
+                            QuicRecoveryProtocol.IceOffer(attempt, candidate.Port, recoveryTicket.Value, description));
+                        if (synthetic && attempt == 1 && Environment.GetEnvironmentVariable("RELAXDESK_TEST_ICE_NETWORK_CHANGE") == "1")
+                            network?.Cancel();
+                        if (recoveryIce is not null)
                         {
-                            Volatile.Write(ref recoveryAborted, 0);
-                            Volatile.Write(ref hostFallbackReason, null);
-                            Volatile.Write(ref recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
-                                candidate.SendAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null)));
-                            Interlocked.Exchange(ref forceKeyFrame, 1);
-                            while (Volatile.Read(ref recoveryVideo) is not null)
-                                await Task.Delay(TimeSpan.FromMilliseconds(200), session.Token);
+                            using var nomination = CancellationTokenSource.CreateLinkedTokenSource(attemptToken);
+                            nomination.CancelAfter(QuicRecoveryProtocol.IceNominationLimit + TimeSpan.FromSeconds(2));
+                            try
+                            {
+                                string? remote = await current.IceDescription.Task.WaitAsync(nomination.Token);
+                                if (remote is null)
+                                    continue;
+                                var nominated = recoveryIce.Nominate(remote, nomination.Token);
+                                if (await Task.WhenAny(nominated, current.Result.Task) == current.Result.Task &&
+                                    (await current.Result.Task).Width == 0)
+                                {
+                                    await nomination.CancelAsync();
+                                    try { await nominated; }
+                                    catch (OperationCanceledException) when (!session.IsCancellationRequested) { }
+                                    attemptToken.ThrowIfCancellationRequested();
+                                    continue;
+                                }
+                                if (!await nominated)
+                                {
+                                    HostSessionLog.Write("ice_recovery_nomination result=failed");
+                                    continue;
+                                }
+                            }
+                            catch (OperationCanceledException) when (!attemptToken.IsCancellationRequested)
+                            {
+                                HostSessionLog.Write("ice_recovery_nomination result=timeout");
+                                continue;
+                            }
                         }
+                        using var probe = CancellationTokenSource.CreateLinkedTokenSource(attemptToken);
+                        probe.CancelAfter(QuicDatagramAttachment.ProbeLimit + TimeSpan.FromSeconds(1));
+                        int bound = 0;
+                        try { bound = await QuicDatagramAttachment.Accept(candidate, recoveryTicket, probe.Token); }
+                        catch (Exception error) when (!attemptToken.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error)) { }
+                        try
+                        {
+                            var result = await current.Result.Task.WaitAsync(TimeSpan.FromSeconds(2), attemptToken);
+                            int budget = QuicRecoveryProtocol.ReadResult(result, attempt, bound);
+                            HostSessionLog.Write($"udp_recovery_probe budget={budget}");
+                            if (budget != 0)
+                            {
+                                network?.Dispose();
+                                attemptToken.ThrowIfCancellationRequested();
+                                Volatile.Write(ref recoveryAborted, 0);
+                                Volatile.Write(ref hostFallbackReason, null);
+                                Volatile.Write(ref recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
+                                    candidate.SendRecoveredVideoAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null)));
+                                Interlocked.Exchange(ref forceKeyFrame, 1);
+                                while (Volatile.Read(ref recoveryVideo) is not null)
+                                    await Task.Delay(TimeSpan.FromMilliseconds(200), session.Token);
+                            }
+                        }
+                        catch (TimeoutException) { HostSessionLog.Write("udp_recovery_probe result=timeout"); }
                     }
-                    catch (TimeoutException) { HostSessionLog.Write("udp_recovery_probe result=timeout"); }
+                    catch (OperationCanceledException) when (!session.IsCancellationRequested && attemptToken.IsCancellationRequested)
+                    {
+                        cancelledOffer = Volatile.Read(ref currentProbe)?.Result.Task;
+                        HostSessionLog.Write("ice_recovery_probe result=network-changed");
+                    }
+                    finally
+                    {
+                        if (cancelledOffer is null) Volatile.Write(ref currentProbe, null);
+                    }
                 }
             }
             await Task.Delay(Timeout.Infinite, session.Token);
@@ -583,7 +951,7 @@ internal static class VideoHostSession
         }
         async Task WatchNetworkQuality()
         {
-            if (adaptation is null && hello.QuicRecovery != true) { await Task.Delay(Timeout.Infinite, session.Token); return; }
+            if (adaptation is null && !recoverVideo) { await Task.Delay(Timeout.Infinite, session.Token); return; }
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             while (await timer.WaitForNextTickAsync(session.Token))
             {
@@ -621,7 +989,18 @@ internal static class VideoHostSession
         {
             while (standbyVideo is not null)
             {
-                if (await Wire.Read(media!, session.Token, 2048) != new Packet("media-fallback-v2"))
+                Packet request;
+                try { request = await Wire.Read(standbyMedia!, session.Token, 2048); }
+                catch (Exception error) when ((directTcpStandby || quicBudget != 0 || Volatile.Read(ref activeRecovered) is not null) &&
+                    !session.IsCancellationRequested &&
+                    error is IOException or SocketException)
+                {
+                    // An active video path can outlive its optional standby.
+                    break;
+                }
+                if (offerStandbyKeepAlive && request == new Packet(TcpVideoFallbackProtocol.KeepAlive))
+                    continue;
+                if (request != new Packet("media-fallback-v2"))
                     throw new InvalidDataException("Invalid TCP media fallback request");
                 if (Volatile.Read(ref currentProbe) is not null)
                 {
@@ -632,6 +1011,8 @@ internal static class VideoHostSession
                     }
                     else AbortRecoveredPath();
                 }
+                else if (directTcpStandby) RequestTcpFallback(TcpVideoFallbackProtocol.Reason);
+                else if (quicBudget == 0) continue;
                 else if (adaptation?.UnderLoss == true)
                     RequestTcpFallback("udp-persistent-loss");
                 else RequestTcpFallback();
@@ -641,7 +1022,6 @@ internal static class VideoHostSession
         var pauseClock = backend == "test-desktop-pause-expiry" ? new TestDesktopPauseClock() : null;
         var desktopPause = new DesktopElevationPause(pauseClock);
         bool simulatedPause = backend == "test-desktop-pause" || pauseClock is not null;
-        var firstFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int transitionPhase = 0;
         WindowsSessionSnapshot TestDesktop() =>
             new(1, 0, true, "Default", Volatile.Read(ref transitionPhase) == 1 ? null : "Default");
@@ -676,6 +1056,15 @@ internal static class VideoHostSession
             if (elevated is not null) elevated.Release(session.Token).GetAwaiter().GetResult();
             else inputDesktop?.ReleaseAll();
         }
+        void ReleaseControlInput()
+        {
+            int held = synthetic ? inputDesktop?.HeldCount ?? 0 : 0;
+            ReleaseDisplayInput();
+            if (synthetic) HostSessionLog.Write($"test_control_handoff_release before={held} after={inputDesktop?.HeldCount ?? 0}");
+        }
+        if (offerControlFallback && quicControl is not null)
+            controlFallback = new(controlTraffic, new TrafficAccountingStream(control, leaveOpen: true, sharedCounters: controlCounters),
+                host: true, session.Token, ReleaseControlInput, keepStandbyAlive: offerControlKeepAlive);
         bool elevatedInputForwarded = false;
         int ignoredDisplayInputs=0;
         bool ordinaryInputBlocked = false;
@@ -684,15 +1073,38 @@ internal static class VideoHostSession
             ? new(initialDesktop.Epoch, displays!.Switch.Generation) : null;
         var input = Task.Run(async () =>
         {
+            using var directControl = prepareDirectControl ? await PrepareDirectControl() : null;
+            if (prepareDirectControl && stopAttachmentListener) listener.Stop();
+            var directControlMigration = directControl is null ? null : new DirectControlMigration(controlTraffic,
+                new TrafficAccountingStream(directControl.Stream, sharedCounters: controlCounters), host: true, session.Token, ReleaseControlInput);
+            directControlReady?.TrySetResult(directControlMigration);
+            if (directControlMigration is not null)
+            {
+                await firstFrameSent.Task.WaitAsync(session.Token);
+                await directControlMigration.OfferAfterFirstFrame(session.Token);
+            }
             while (true)
             {
-                var packet = await SessionControl.Read(controlTraffic, session.Token);
-                if (packet.Kind == QuicRecoveryProtocol.ResultKind && Volatile.Read(ref currentProbe) is { } probe)
+                var packet = await (directControlMigration?.Read(session.Token) ?? controlFallback?.Read(session.Token) ??
+                    SessionControl.Read(controlTraffic, session.Token));
+                if (packet.Kind == QuicRecoveryProtocol.IceDescriptionKind)
                 {
-                    if (packet.Sequence > 0 && packet.Sequence < probe.Attempt &&
-                        packet == QuicRecoveryProtocol.Result(packet.Sequence, packet.Width) &&
-                        (packet.Width == 0 || QuicDatagramAttachment.ValidBudget(packet.Width))) continue;
-                    if (packet.Sequence != probe.Attempt || !probe.Result.TrySetResult(packet))
+                    var pendingIce = Volatile.Read(ref currentProbe);
+                    if (!iceRecovery || !QuicRecoveryProtocol.IsIceDescription(packet) ||
+                        packet.Sequence > Interlocked.Read(ref lastRecoveryOffer) ||
+                        pendingIce?.Attempt == packet.Sequence &&
+                        !pendingIce.IceDescription.TrySetResult(IceVideoProtocol.FilterDescription(packet.Text)))
+                        throw new InvalidDataException("Unexpected ICE recovery description");
+                    continue;
+                }
+                if (packet.Kind == QuicRecoveryProtocol.ResultKind)
+                {
+                    if (packet.Sequence <= 0 || packet != QuicRecoveryProtocol.Result(packet.Sequence, packet.Width) ||
+                        packet.Width != 0 && !QuicDatagramAttachment.ValidBudget(packet.Width))
+                        throw new InvalidDataException("Invalid QUIC recovery result");
+                    var probe = Volatile.Read(ref currentProbe);
+                    if (packet.Sequence > Interlocked.Read(ref lastRecoveryOffer) ||
+                        probe?.Attempt == packet.Sequence && !probe.Result.TrySetResult(packet))
                         throw new InvalidDataException("Unexpected QUIC recovery result");
                     continue;
                 }
@@ -871,7 +1283,7 @@ internal static class VideoHostSession
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
-            bool usingStandby = quicBudget == 0 && standbyVideo is not null;
+            bool usingStandby = quicBudget == 0 && standbyVideo is not null && !directTcpStandby;
             bool usingRecoveredUdp = false;
             bool oversized = backend == "test-oversized-udp";
             Task<QueuedFrame>? pending = null;
@@ -944,7 +1356,8 @@ internal static class VideoHostSession
                     catch (Exception error) when (!usingStandby && standbyVideo is not null && !session.IsCancellationRequested &&
                         QuicDatagramAttachment.Recoverable(error))
                     {
-                        RequestTcpFallback(error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
+                        RequestTcpFallback(directTcpStandby ? TcpVideoFallbackProtocol.Reason :
+                            error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
                         if (error is not DatagramFrameSizeException || (frame.Codec == MediaCodec.H264 && !frame.KeyFrame))
                             continue;
                         // The length check runs before any UDP fragment is sent.
@@ -958,6 +1371,7 @@ internal static class VideoHostSession
                     Interlocked.Add(ref mediaSentBytes, frameBytes);
                     metrics.Frame(frameBytes);
                     firstFrameSent.TrySetResult();
+                    if (usingStandby && !usingRecoveredUdp) firstStandbyFrameSent.TrySetResult();
                 }
             }
             finally { Console.WriteLine("media " + metrics.Report(queue.Dropped + stale, queue.Depth)); }
@@ -1090,7 +1504,7 @@ internal static class VideoHostSession
                         null => inputWorkerFailed ? SessionEndReason.InputWorkerUnavailable : (SessionEndReason?)null,
                         _ => SessionEndReason.WindowsSessionUnavailable
                     };
-                    await Wire.Write(controlTraffic, new("session-ended-v2", Text: "host-ended", EndReason: reason), terminal.Token);
+                    await WriteControlPacket(new("session-ended-v2", Text: "host-ended", EndReason: reason), terminal.Token);
                     if (reason == SessionEndReason.ExternalRdpTookOver)
                         HostSessionLog.Write("viewer_session_ended reason=ExternalRdpTookOver");
                 }

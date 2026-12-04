@@ -1,5 +1,7 @@
-param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics)
 $ErrorActionPreference='Stop'
+if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
+if ($VerifyFirstFrameDiagnostics -and !$TestsApplication) { throw 'First-frame verification requires -TestsApplication.' }
 $repository=Split-Path $PSScriptRoot -Parent
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh verification directory under repository/build'}
@@ -7,13 +9,15 @@ if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::O
 $steps=New-Object 'Collections.Generic.List[object]'
 $checks=0;$status='FAIL';$details=$null
 function Confirm([bool]$Condition,[string]$Message){if(!$Condition){throw $Message};$script:checks++}
-function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int]$Seconds=90,[int]$ExpectedExitCode=0){
+function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int]$Seconds=90,[int]$ExpectedExitCode=0,[string]$IceLibrary=''){
     $applicationPath=[IO.Path]::GetFullPath($Application)
     $info=[Diagnostics.ProcessStartInfo]::new()
     $info.FileName=if($applicationPath.EndsWith('.dll',[StringComparison]::OrdinalIgnoreCase)){'dotnet'}else{$applicationPath}
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
     if($info.FileName -eq 'dotnet'){$info.ArgumentList.Add($applicationPath)}
     if ($Arguments -contains "--h264-444-probe") { [void]$info.Environment.Remove("RELAXDESK_FFMPEG_444") }
+    if ($Arguments -contains "--ice-runtime-check") { [void]$info.Environment.Remove("RELAXDESK_ICE_LIBRARY") }
+    if ($IceLibrary) { $info.Environment['RELAXDESK_ICE_LIBRARY'] = $IceLibrary }
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$timer=[Diagnostics.Stopwatch]::StartNew()
     try {
@@ -94,6 +98,25 @@ try {
             !$hostPackage.metadata.microphone_driver_member_sha256) 'Host metadata declares an absent microphone driver'
     }
     $hostExe=Join-Path $hostPackage.root 'Host/RelaxDesk.Host.exe';$shellExe=Join-Path $hostPackage.root 'HostUi/RelaxDesk.HostShell.exe';$serviceExe=Join-Path $hostPackage.root 'Service/RelaxDesk.Service.exe';$viewerExe=Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Viewer.exe'
+    $iceVersion=$hostPackage.metadata.ice_version
+    $iceHash=$hostPackage.metadata.ice_sha256
+    Confirm ($iceVersion -ceq $viewerPackage.metadata.ice_version -and $iceHash -ceq $viewerPackage.metadata.ice_sha256) 'libjuice manifest mismatch'
+    Confirm ([bool]$iceVersion -eq [bool]$iceHash) 'Incomplete libjuice manifest'
+    foreach($package in $packages){
+        $roleFolder=if($package.metadata.role -eq 'host'){'Host'}else{'Viewer'}
+        $iceDll=Join-Path $package.root "$roleFolder/juice.dll"
+        Confirm ((Test-Path -LiteralPath $iceDll -PathType Leaf) -eq [bool]$iceVersion) 'libjuice payload differs from manifest'
+        if($iceVersion){
+            Confirm ($iceVersion -ceq '1.7.6' -and (Get-FileHash -LiteralPath $iceDll -Algorithm SHA256).Hash -ceq $iceHash) 'libjuice binary or version mismatch'
+            foreach($notice in @('LICENSE','SOURCE.txt')){
+                Confirm (Test-Path -LiteralPath (Join-Path $package.root "ThirdParty/libjuice-$iceVersion/$notice") -PathType Leaf) 'libjuice redistribution notice missing'
+            }
+        }
+    }
+    if($iceVersion){
+        $null=Invoke-App 'host-ice-runtime' $hostExe @('--ice-runtime-check')
+        $null=Invoke-App 'viewer-ice-runtime' $viewerExe @('--ice-runtime-check')
+    }
     $deployment=Invoke-App 'host-runtime' $hostExe @('--deployment-info') | ConvertFrom-Json
     $usesBundledRuntime = $deployment.runtime.StartsWith((Join-Path $hostPackage.root 'Host')+'\',[StringComparison]::OrdinalIgnoreCase)
     Confirm ($deployment.x64 -and $usesBundledRuntime -eq $hostPackage.metadata.self_contained -and $deployment.version -ceq $hostPackage.metadata.version) 'Host runtime does not match package metadata'
@@ -186,6 +209,7 @@ try {
         $quicSession.Contains('PASS Auto recovered UDP again after previously recovering and falling back') -and
         $quicSession.Contains('PASS recovered-path loss triggered Host TCP fallback') -and
         $quicSession.Contains('PASS session TLS audio continued through repeated TCP/UDP video switches') -and
+        $quicSession.Contains('PASS video recovered over a new QUIC connection while audio continued on the initial connection') -and
         $quicSession.Contains('PASS healthy static UDP video stayed connected through the datagram silence interval') -and
         $quicSession.Contains('PASS requested static desktop refresh delivered a decodable key frame over the same UDP path')) 'Packaged Host QUIC, fallback, or static refresh evidence missing'
     Confirm ($quicSession -match '(?m)^PASS shaped UDP 524288 B/s cap, 8/20 ms delay pulses, shaped_packets=[1-9][0-9]*, reordered_pairs=[1-9][0-9]*, QUIC_reordered=[1-9][0-9]*, advancing H\.264 and jitter statistics') 'Packaged Host shaped UDP delay, reordering or jitter evidence missing'
@@ -202,6 +226,53 @@ try {
         $udpFiles.Contains('PASS concurrent video and files with UDP media capped')) 'Packaged Host shared UDP video and TLS file bandwidth evidence missing'
     $clipboardCopy = Invoke-App 'packaged-file-copy' $viewerExe @('--unified-session-contracts', $hostExe, (Join-Path $output 'file-copy-fixtures')) 150
     Confirm ($clipboardCopy.Contains('PASS single session approval: automatic remote/local file clipboard copy')) 'Packaged automatic file copy evidence missing'
+    $fileReattach = Invoke-App 'packaged-file-reattach' $viewerExe @('--file-reattach-contracts', $hostExe, (Join-Path $output 'file-reattach-fixtures')) 90
+    Confirm ($fileReattach -match 'PASS WPF kept the same upload job, resumed at byte [1-9][0-9]*, and matched SHA-256.*with live video and original control') 'Packaged file reattachment and upload queue evidence missing'
+    $controlFallback = Invoke-App 'packaged-control-fallback' $viewerExe @('--control-fallback-contracts', $hostExe, (Join-Path $output 'control-fallback-fixtures')) 90
+    Confirm ($controlFallback -match 'PASS WPF replaced failed QUIC control with original TLS.*while UDP video and file attachment continued') 'Packaged QUIC control handoff evidence missing'
+    if ([Net.Sockets.Socket]::OSSupportsIPv6) {
+        $ipv6Files = Invoke-App 'packaged-ipv6-file-reattach' $viewerExe @('--file-reattach-contracts', $hostExe, (Join-Path $output 'ipv6-file-fixtures'), 'ipv6')
+        Confirm ($ipv6Files.Contains('PASS WPF IPv6 loopback session retained TCP video and control during file reattachment')) 'Packaged IPv6 TCP recovery evidence missing'
+        $ipv6Control = Invoke-App 'packaged-ipv6-control-fallback' $viewerExe @('--control-fallback-contracts', $hostExe, (Join-Path $output 'ipv6-control-fixtures'), 'ipv6')
+        Confirm ($ipv6Control.Contains('PASS WPF IPv6 loopback session retained UDP video after control fallback')) 'Packaged IPv6 QUIC fallback evidence missing'
+    } else {
+        $steps.Add([pscustomobject]@{name='packaged-ipv6-sessions';status='NOT_TESTED';reason='IPv6 is unavailable on this OS'})
+    }
+    $ticketCheck = Invoke-App 'packaged-direct-control-ticket' $hostExe @('--direct-control-ticket-contract')
+    Confirm ($ticketCheck.Contains('PASS pinned TLS direct control attachment rejects malformed, wrong-channel and replayed bindings')) 'Packaged direct control ticket isolation evidence missing'
+    if ($TestsApplication) {
+        $directControl = Invoke-App 'packaged-direct-control-migration' $TestsApplication @('--relay-direct-control-migration', $hostExe, $viewerExe)
+        Confirm ($directControl -match '(?m)^PASS WPF Relay direct control returned to the same Relay session .*with video still presenting') 'Packaged Relay to direct control migration evidence missing'
+        $reconnectedControl = Invoke-App 'packaged-direct-control-reconnect' $TestsApplication @('--relay-direct-control-wpf-reconnect', $hostExe, $viewerExe)
+        Confirm ($reconnectedControl.Contains('PASS WPF automatically recovered video and control on pinned Relay after both control paths closed')) 'Packaged dual-path control recovery evidence missing'
+        $reattachedFile = Invoke-App 'packaged-direct-control-file-reattach' $TestsApplication @('--relay-direct-control-wpf-file-reattach', $hostExe, $viewerExe)
+        Confirm ($reattachedFile.Contains('while direct control and video remained active') -and
+            $reattachedFile.Contains('PASS WPF reattached upload matches the original SHA-256')) 'Packaged file recovery with direct control evidence missing'
+        $rollbackControl = Invoke-App 'packaged-direct-control-rollback' $TestsApplication @('--relay-direct-control-disabled', $hostExe)
+        Confirm ($rollbackControl.Contains('PASS Host rollback keeps authorized Relay control and direct TCP video')) 'Packaged direct control rollback evidence missing'
+    }
+    if ($VerifyAdaptiveIce) {
+        $iceLibrary = Join-Path $hostPackage.root 'Host/juice.dll'
+        Confirm (Test-Path -LiteralPath $iceLibrary -PathType Leaf) 'Adaptive ICE verification requires the packaged ICE library'
+        $testNative = Join-Path (Split-Path ([IO.Path]::GetFullPath($TestsApplication))) 'RelaxDesk.Native.dll'
+        Confirm ((Test-Path -LiteralPath $testNative -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $testNative -Algorithm SHA256).Hash -ceq $native[0]) 'Adaptive ICE test client needs the packaged RelaxDesk.Native.dll in its output directory'
+        $changed = Invoke-App 'packaged-ice-network-change' $TestsApplication @('--relay-background-ice-network-change', $hostExe) -IceLibrary $iceLibrary
+        Confirm ($changed.Contains('PASS interrupted background ICE releases the old attempt and offers a fresh ticket without reconnecting') -and
+            $changed.Contains('PASS background ICE upgrades TCP video after first frame with unchanged control, file, audio and clipboard') -and
+            $changed.Contains('PASS loss of the nominated UDP path switches to Relay in the same approved session')) 'Packaged ICE network-change evidence missing'
+        $rollback = Invoke-App 'packaged-ice-rollback' $TestsApplication @('--relay-background-ice-disabled', $hostExe) -IceLibrary $iceLibrary
+        Confirm ($rollback.Contains('PASS background ICE rollback retains startup ICE, pinned QUIC video, and the approved Relay session')) 'Packaged ICE rollback evidence missing'
+        $attachmentFailure = Invoke-App 'packaged-ice-quic-failure' $TestsApplication @('--relay-background-ice-quic-failure', $hostExe) -IceLibrary $iceLibrary
+        Confirm ($attachmentFailure.Contains('ice_recovery_quic result=failed') -and
+            $attachmentFailure.Contains('PASS an unsuccessful background ICE attempt leaves TCP video and business channels active')) 'Packaged ICE attachment failure evidence missing'
+    } else {
+        $steps.Add([pscustomobject]@{name='packaged-adaptive-ice';status='NOT_TESTED';reason='Native adaptive ICE verification was not requested'})
+    }
+    if ($VerifyFirstFrameDiagnostics) {
+        $deniedFrame = Invoke-App 'packaged-denied-first-frame' $TestsApplication @('--relay-wpf-denied-first-frame', $hostExe, $viewerExe)
+        Confirm ($deniedFrame.Contains('operation=first-frame-failure stage=awaiting-approval reconnect=False error_type=HostConsentRejectedException')) 'Packaged Viewer rejection diagnostic evidence missing'
+    }
 
     $fallbackStatistics = Invoke-App 'packaged-viewer-fallback-statistics' $viewerExe @('--statistics-contracts', $hostExe, (Join-Path $output 'fallback-statistics-fixtures'), 'oversized') 150
     Confirm ($fallbackStatistics.Contains('PASS WPF shows the authenticated oversized UDP frame fallback reason')) 'Packaged Viewer fallback statistics evidence missing'

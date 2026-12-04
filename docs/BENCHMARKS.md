@@ -13,6 +13,104 @@ MSTSC requires an RDP-enabled comparison host (e.g. Windows Pro/Server); Home is
 - Same tasks and measurement instruments. Repeat samples; report median/P50, P95, distributions and confidence limits when available.
 - Compare MSTSC, RelaxDesk, and (when available) a high-performance pixel-streaming tool such as Sunshine/Moonlight.
 
+## Adaptive ICE phase timing
+
+Build the Windows test target with `-p:RelaxDeskIceTests=true` and use a matching x64 Host build. The Host and test output directories must both be able to load the packaged `RelaxDesk.Native.dll`. Supply the pinned build of `juice.dll` to the runner.
+
+```powershell
+scripts/measure-adaptive-ice.ps1 -TestsDll $testsDll -HostDll $hostDll -IceLibrary $juiceDll -OutputDirectory build/adaptive-ice-timing -Samples 30
+```
+
+The runner executes the synthetic loopback scenarios serially. It saves each run's logs, raw measurements and nearest-rank p50/p95 in `result.json`. A run measures approval submission to the first frame received by SessionClient, first frame to the first keyframe on the upgraded path, and the deliberate UDP cut to the first TCP fallback frame. The rejected-nomination scenario records the first-frame time and verifies continued TCP media. Use physical Windows Home and Android fixtures to measure presentation latency, input responsiveness and network-specific success rates.
+
+For successful upgrades, the result also includes the Viewer fallback trigger, the authenticated Host reason when available, and received Relay video bytes at upgrade and during the next 250 ms. The counter covers inner TLS bytes carried as WebSocket payload on the video channel. It excludes WebSocket/TCP/IP overhead and all other channels.
+
+The 2026-12-04 run used the `115d814` Windows x64 Host package and the `ea05d4c` test client on Windows Server 2022 build 20348. All 30 runs completed each of the three scenarios. Each cell shows p50 / p95 in milliseconds.
+
+| Scenario | Approval to first frame | First frame to QUIC keyframe | UDP cut to TCP frame |
+| --- | ---: | ---: | ---: |
+| Background upgrade | 537.52 / 556.19 | 486.96 / 533.69 | 1,112.85 / 1,136.72 |
+| TCP reconnect | 517.94 / 543.70 | 312.26 / 501.75 | 1,112.52 / 1,147.15 |
+| Rejected nomination | 516.60 / 531.25 | — | — |
+
+The 90 measurements are in `build/adaptive-ice-current-benchmark/result.json`. New reports also include the OS version and SHA-256 hashes for the test runner, Host entry point and ICE library. The loopback measurements do not establish NAT traversal rates or physical display latency.
+
+In those samples, received Relay video bytes at upgrade were 163,126 / 193,348 (p50 / p95) for background upgrade and 71,337 / 193,348 for TCP reconnect. All 60 successful upgrades recorded zero Relay video bytes in the following 250 ms. After the forced UDP cut, all 60 recorded Viewer reason `udp-host-fallback` and authenticated Host reason `udp-host-send-interrupted`. New reports expose these distributions and reason counts in `RelaySummary`.
+
+The Windows test runner also accepts `--relay-background-ice-delay <Host.dll>`. This applies a 180 ms propagation delay in each direction after the QUIC upgrade, verifies sustained video over that path, then cuts UDP and verifies same-session TCP fallback. The proxy counts delayed datagrams separately in each direction and rejects a run if its own queues drop packets. The delay setting is a fixture parameter, independent of the native QUIC RTT estimate.
+
+`--relay-background-ice-delay-loss <Host.exe>` additionally drops every 50th downstream UDP datagram after the first QUIC frame. The fixture verifies a Relay keyframe in the original session whether the loss triggers fallback or the fixture cuts UDP after the observation window. It counts injected loss separately from queue overflow. With the `0cfb3dc` Host on Windows Server 2022, the loss triggered fallback with `udp-datagrams-silent` after three observed UDP frames and ten injected drops. The separate delay-only run delivered 84 UDP frames before the forced cut and restored Relay video in 762.81 ms. Both are loopback observations. Logs are in `build/adaptive-delay-loss/`.
+
+The loss fixture emits `ADAPTIVE_LOSS_SAMPLE` with the fallback trigger and time from enabling impairment to the first Relay frame. If the fixture has to cut UDP, it also reports cut-to-frame time separately. In three runs with `0cfb3dc`, the loss triggered fallback between 5.20 and 5.61 seconds after impairment began, with four UDP frames and 10–11 injected drops per run. Queue overflow was zero. The `udp-datagrams-silent` reason refers to the lack of a complete frame or heartbeat within the media deadline. Arrival of partial frame fragments alone can still produce this reason. Logs and samples are in `build/adaptive-loss-timing/`.
+
+The `--relay-background-ice-network-change <Host.dll>` fixture reads TCP video while waiting for the next ICE offer, as a live viewer would. On 2026-12-04, the `528b11b` x64 Host package delivered 399 TCP frames during the simulated retry interval, the first QUIC keyframe arrived 15.37 s after the first TCP frame, and TCP recovered 1.08 s after the UDP cut. The client received zero Relay video bytes in the 250 ms observation after upgrade in this run. An earlier fixture left TCP unread during the retry interval, allowing queued payload to enter its post-upgrade count. The counter measures delivery to the application and cannot identify when a queued payload was sent. The revised run is recorded at `build/adaptive-ice-rollback-windows/network-change-continuity.txt`.
+
+The packaged `528b11b` x64 Host also passed both `--relay-background-ice-idle <Host.exe> initial|reconnect` fixtures on 2026-12-04. In each run the Relay video standby forwarded zero downstream bytes during at least 35 seconds of active UDP video under a 30-second Relay idle limit. Cutting UDP restored TCP/TLS video in the same approved session in 1,080.08 ms after initial connection and 1,083.14 ms after TCP reconnect. The original control stream answered a heartbeat after fallback in both runs. Raw logs are `build/adaptive-ice-rollback-windows/standby-idle-initial.txt` and `build/adaptive-ice-rollback-windows/standby-idle-reconnect.txt`.
+
+On 2026-12-04 the packaged x64 Host from `528b11b` passed one run of each delayed loopback fixture. After applying the delay, the nominated ICE path delivered 85 frames in the four-second observation, with 2,309 downstream and 532 upstream datagrams delayed and zero proxy queue drops. Cutting UDP returned video to the same approved Relay session in 743.14 ms. The independent delayed-control fixture returned a matching Relay pong 553.47 ms after cutting direct control, preserving video and files. Raw logs are in `build/adaptive-ice-rollback-windows/delayed.txt` and `build/adaptive-ice-rollback-windows/delayed-control.txt`. These are single-run observations using separate delay models.
+
+## Adaptive control timing
+
+```powershell
+scripts/measure-adaptive-control.ps1 -TestsDll $testsDll -HostApplication $hostExe -OutputDirectory build/adaptive-control-timing -Samples 30
+```
+
+The runner starts a fresh synthetic Host and authenticated HTTPS/WSS Relay fixture for each run. A sample pairs two sessions from the same build. Both use direct TCP video and start with Relay control. The baseline keeps control on Relay, and the other session requests direct control migration. The runner reverses the order for each successive pair. It records approval submission to first frame received by SessionClient for both sessions, and records first frame to observed direct control and direct cut to the matching Relay pong for the migration session. Observation includes the initial control round trip and test polling. The report contains per-run logs, raw measurements, paired first-frame differences, and nearest-rank p50/p95. A run must pass the session and attachment assertions before entering the summary. Physical presentation and NAT success rates require separate tests.
+
+The 2026-12-04 run with the packaged x64 Host from revision `999a966` completed 30 of 30 loopback runs. Approval to first frame measured 503.31/516.50 ms (p50/p95), first frame to observed direct control 19.77/20.78 ms, and direct cut to Relay pong 13.81/14.69 ms.
+
+The 2026-12-04 paired run used the packaged x64 Host from revision `528b11b` on Windows build 20348 and completed all 30 pairs. Times are in milliseconds.
+
+| Measurement | p50 | p95 |
+| --- | ---: | ---: |
+| Approval to first frame, Relay control | 499.90 | 515.04 |
+| Approval to first frame, direct control migration | 501.99 | 519.84 |
+| Paired first-frame difference, migration minus Relay | 3.70 | 30.94 |
+| First frame to observed direct control | 19.88 | 20.72 |
+| Direct cut to matched Relay pong | 13.63 | 14.70 |
+
+The local report at `build/adaptive-diagnostics-control-benchmark/result.json` contains the 60 individual samples and binary hashes. The session client measured receipt, and physical presentation, NAT traversal, and cross-network reliability still require the device matrix.
+
+The packaged `5522068` Host completed a fresh 30-pair run on Windows Server 2022. Approval to first-frame receipt was 503.68/518.32 ms with Relay control and 503.97/521.37 ms with migration enabled (p50/p95). The paired migration-minus-baseline difference was −2.97/+27.52 ms. First frame to direct control took 19.78/20.95 ms, and the cut to a matching Relay pong took 13.67/14.85 ms. The report with all 60 synthetic loopback samples is `build/adaptive-current-control-benchmark/result.json`.
+
+A separate set of 30 alternating pairs on the same packaged Host measured first frame at 503.70/512.02 ms (p50/p95) with Relay control and 508.06/517.75 ms with migration enabled. The within-pair migration-minus-baseline differences were +3.18 ms p50 and +21.99 ms p95. These are descriptive loopback results, with no established non-inferiority margin.
+
+Thirty `--relay-direct-control-migration <Host.exe> <Viewer.exe>` runs used both ZIP-extracted x64 applications from `d0f6787` on 2026-12-04. The WPF CPU renderer reported its first frame at 522/536 ms from attempt start and at 65/69 ms from completed negotiation (p50/p95). The toolbar showed Relay control again 108.3/124.8 ms after the direct control cut. All 30 runs presented video and retained the original session and file attachment through fallback. Raw logs and summaries are in `build/adaptive-wpf-present-benchmark/`. The fixture measures software presentation and toolbar observation on one machine. Physical scanout and cross-device latency require independent measurements.
+
+The paired WPF baseline `--relay-wpf-control-baseline <Host.exe> <Viewer.exe>` keeps direct TCP video and disables direct control migration on the fixture Host. On 2026-12-04, 30 alternating pairs using the `d0f6787` Host package and the same local Viewer build completed both scenarios. Attempt start to first presentation was 519/533 ms with Relay control and 519/541 ms with migration enabled (p50/p95). Within-pair differences were 0/27 ms from attempt start and −1/6 ms from completed negotiation. The comparison is descriptive and uses synthetic loopback. Raw logs and paired results are in `build/adaptive-wpf-paired/`.
+
+`dotnet <RelaxDesk.Tests.dll> --relay-direct-control-delayed-relay <Host.exe>` adds 180 ms to each control WebSocket message write in both directions immediately before cutting direct control. The fixture verifies injected delay on both sides, acknowledgment on the original Relay stream, and continuous video with the same file attachment. The measurement includes handoff signaling and the subsequent heartbeat. It models serialized control writes on loopback, with media and other attachment paths outside the delay injection.
+
+The packaged `5522068` Host passed both delay fixtures on Windows Server 2022. Delayed Relay control recovered a matching pong 553.65 ms after the direct cut, with video and the file attachment intact. In the separate UDP delay fixture, 84 frames arrived during the 180 ms delay in each direction. Cutting UDP restored Relay video in 758.08 ms in the same approved session. These are individual loopback samples with different delay injection points. Logs are in `build/adaptive-5522068-latency/`.
+
+To measure steady-state control carriage, run `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-traffic <Host.exe> baseline` and repeat with `migration`. Each run checks that direct TCP video advances and the expected control route stays active while 12 control heartbeats receive matching replies over roughly 12 seconds. The counters cover inner TLS bytes carried on the Viewer-side Relay control WebSocket, including standby keepalive traffic. They exclude the initial route setup, WebSocket framing, outer TLS, TCP/IP, and other channels.
+
+One loopback pair on revision `999a966` measured 5,598 bytes in each direction for Relay control, compared with zero incoming and 482 outgoing bytes during direct control with Relay standby. This pair measures the fixed heartbeat workload only.
+
+Three alternating pairs using the `0cfb3dc` x64 Host reproduced those byte counts in every approximately 12-second loopback sample. All six sessions confirmed release of tracked native resources on disconnect. The sampled Host peak was 771–773 handles with Relay control and 772–779 with direct control. Process-wide handles remained above the initial idle snapshot after disconnect. See `build/adaptive-0cfb3dc-control-traffic/result.json` for both snapshots and the per-session CPU and memory measurements.
+
+The same command samples the Host process once per heartbeat and reports sampled maxima for working set, private bytes, and handles. CPU milliseconds are the Host process CPU-time delta across the window. The report also includes the idle listener snapshot, the snapshot when the listener returns after disconnect, and confirmation that the native session resources were released. Process-wide caches and runtime initialization can persist after disconnect. Sequential sessions in the same long-running process require separate evidence for a leak assessment.
+
+Run `dotnet <RelaxDesk.Tests.dll> --relay-direct-control-sequential <Host.exe>` for 10 separately approved sessions on one Host process. Each session checks direct video, migrates Relay control to direct TCP, cuts direct control, verifies the original Relay pong and preserved video/file attachments, then disconnects. Use `baseline` to keep control on Relay, or append `baseline 30` and `migration 30` for longer comparisons. The fixture checks native session resource release at each disconnect and records the Host's memory, handles, threads, and TCP states for the fixture listener endpoint. It repeats the snapshot three seconds after stopping the Relay bridge for up to 10 sessions, or after 20 seconds for a longer run. Connected TCP sockets remaining at that point fail the test. Total handle counts also include process-wide resources outside the listener endpoint.
+
+The packaged `0cfb3dc` Host completed 10 baseline and 10 migration sessions with hardware H.264, with one Host process per group. Each session released the tracked native resources. Neither listener had connected TCP sockets in the three-second idle snapshot. Both began at 347 handles and ended at 728 with Relay control and 710 with migration. These process snapshots do not measure indefinite retention. Raw results are in `build/adaptive-0cfb3dc-sequential/`.
+
+For a codec comparison, add `deflate` to request only Deflate or `software` to force the synthetic Host's software H.264 backend. The first-frame codec and the Host's encoder mode are recorded separately. On the 2026-12-04 loopback runs, the default H.264 baseline and migration groups had 1,002 and 998 handles after 30 sessions and the idle window. The Deflate baseline had 583 and the software H.264 baseline had 603. No connected TCP entries remained on the fixture listener in any of those final snapshots. These runs narrow the larger increase to the default encoder configuration on the test machine. Individual retained handles still need attribution.
+
+After explicitly shutting down the hardware encoder activation object, the same 30-session groups still ended with 992 and 1,018 handles after the idle window. Hardware and software codec smoke tests and native session cleanup checks passed. This lifecycle correction did not resolve the measured process-wide handle increase.
+
+Use `RelaxDesk.Host.exe --codec-lifetime create` to create and destroy 30 hardware H.264 encoders without submitting frames, or use `submit` to submit four generated BGRA frames per encoder. The probe checks that tracked native objects are released after every iteration and records process handles after 20 seconds of idle time. Add `same-thread` to run all iterations on one dedicated thread. The same growth reproduced without a network connection, a decoder, or frame submission. An independent D3D11-device-only experiment retained fewer handles and did not account for the full increase.
+
+Sending the stream-end messages and explicitly detaching the D3D manager before shutting down the encoder preserved hardware and software codec correctness. The create-only, same-thread test still ended with 751 handles after the idle window, versus 765 in the previous run. The 30-session Relay migration regression passed and ended at 952 handles. These individual measurements do not establish a change in the long-run retention rate.
+
+For the `b057a6b` x64 Host package, 30 Deflate baseline sessions and 30 Deflate migration sessions each passed their per-session native cleanup checks on 2026-12-04. After the 20-second idle window, neither group had connected TCP sockets on the fixture listener. The baseline process went from 335 to 589 handles and the migration process from 329 to 577. These single-run process snapshots leave the retained handles unattributed. Raw results are in `build/adaptive-current-resource-comparison/`.
+
+Two more 30-session migration groups used the same package with hardware and software H.264. Every session released tracked native resources, and neither listener retained connected TCP sockets after 20 seconds. The hardware group continued growing through the last ten sessions, from 981 handles at session 20 to 1,084 at session 30 and 1,041 after idle. The software group went from 661 to 643 and ended at 599. Deflate migration went from 616 to 617 and ended at 577. The comparison reproduces the greater handle retention with hardware encoding on this machine. It leaves the handle types and their lifetime unresolved. See `build/adaptive-current-resource-comparison/codec-comparison.json`.
+
+An isolated `b057a6b` Host run of `--codec-lifetime create same-thread` passed all 30 hardware encoder lifecycles without opening a network session or submitting frames. Windows Process Snapshotting sampled handle types at 175 ms and 31.06 s from launch. The largest increases were `WaitCompletionPacket` (+119), `Event` (+107), `IRTimer` (+47), `TpWorkerFactory` (+24) and `IoCompletion` (+23). The earliest snapshot was taken after process launch and includes some initialization. The snapshots classify handles without identifying their creating component or determining whether the objects are retained indefinitely. See `build/adaptive-handle-types/type-comparison.json`. [Windows Process Snapshotting API](https://learn.microsoft.com/en-us/windows/win32/api/_proc_snap/)
+
+The Host now retains one successful Media Foundation initialization for the listener lifetime and releases it at shutdown. An isolated comparison of `--codec-lifetime create same-thread` and `--codec-lifetime create same-thread-keep-runtime` completed all 30 cycles in each mode, ending at 774 and 407 handles after idle. A separate 30-session hardware H.264 migration run against the updated Host passed all cleanup checks and ended at 677 handles, compared with 1,041 in the earlier `b057a6b` package run. The new run retained no connected TCP sockets on the test listener. These measurements use the same native DLL and loopback fixture. The updated Host was a local build and the previous Host came from the ZIP. Results are in `build/adaptive-mf-lifetime/`. [Media Foundation startup and shutdown](https://learn.microsoft.com/en-us/windows/win32/medfound/initializing-media-foundation)
+
 ## Device-manager verification
 
 Run these checks after building Host and Viewer for Windows.

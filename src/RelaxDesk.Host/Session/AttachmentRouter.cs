@@ -69,6 +69,9 @@ internal sealed class AttachmentRouter
     {
         if (connection.First.Kind == MicrophoneAttachment.BindKind && !MicrophoneAttachment.IsBinding(connection.First))
             return false;
+        if (connection.First.Kind == DirectControlMigration.BindKind &&
+            !DirectControlMigration.IsTicket(connection.First, DirectControlMigration.BindKind))
+            return false;
         if (connection.First.Text is not { Length: 64 } ticket) return false;
         lock (sync)
             return slots.TryGetValue((connection.First.Kind, ticket), out var slot)
@@ -76,8 +79,9 @@ internal sealed class AttachmentRouter
     }
 
     internal static bool IsAttachment(Packet packet) =>
-        packet.Data is null && packet.Kind is ("media-v2" or "data-v2" or "clipboard-v2" or "audio-v2" or
-            "clipboard-pull-v1" or ClipboardRecoveryProtocol.BindKind or MicrophoneAttachment.BindKind);
+        packet.Data is null && packet.Kind is ("media-v2" or TcpVideoFallbackProtocol.Bind or "data-v2" or "clipboard-v2" or "audio-v2" or
+            "clipboard-pull-v1" or ClipboardRecoveryProtocol.BindKind or AudioRecoveryProtocol.BindKind or
+            FileRecoveryProtocol.BindKind or DirectControlMigration.BindKind or MicrophoneAttachment.BindKind);
 
     // The caller has already authorized the outer carrier for this session.
     // Preserve the inner Host TLS and attachment-ticket protocol on that carrier.

@@ -1,29 +1,35 @@
 name: RelaxDesk Android emulator smoke
 on:
   push:
-    branches: [feat/android-viewer]
+    branches: [feat/android-viewer, codex/adaptive-connectivity-validation]
     paths:
       - '.github/workflows/android-viewer-smoke.yml'
       - 'scripts/test-android-emulator.py'
       - 'src/RelaxDesk.Android/**'
       - 'src/RelaxDesk.Android.Tests/AndroidProbeFixtureHost.cs'
   workflow_dispatch:
+    inputs:
+      native_ice:
+        description: Build the native x64 ICE and QUIC libraries and run the in-app self-test
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-viewer-smoke
+  group: android-viewer-smoke-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   install-and-sign:
-    if: github.repository == 'nanaminato/RelaxDesk' && github.ref == 'refs/heads/feat/android-viewer'
+    if: github.repository == 'nanaminato/RelaxDesk' && (github.ref == 'refs/heads/feat/android-viewer' || github.ref == 'refs/heads/codex/adaptive-connectivity-validation' || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch))
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: ${{ (github.ref == 'refs/heads/codex/adaptive-connectivity-validation' || inputs.native_ice) && 35 || 22 }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
+      REQUIRE_NATIVE_ICE: ${{ github.ref == 'refs/heads/codex/adaptive-connectivity-validation' || inputs.native_ice || false }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -68,10 +74,20 @@ jobs:
             sudo apt-get install -y -qq ffmpeg
           fi
           bash scripts/generate-android-probe.sh
+          native_args=()
+          if [[ "$REQUIRE_NATIVE_ICE" == true ]]; then
+            : "${ANDROID_NDK_LATEST_HOME:?Runner Android NDK is required}"
+            cat "$ANDROID_NDK_LATEST_HOME/source.properties"
+            ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" bash scripts/build-android-quic.sh x86_64
+            native_args=(-p:RelaxDeskRequireIce=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native")
+          fi
           dotnet build src/RelaxDesk.Android -c Debug -m:1 \
-            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:RuntimeIdentifier=android-x64
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:RuntimeIdentifier=android-x64 "${native_args[@]}"
           apk="$PWD/src/RelaxDesk.Android/bin/Debug/net11.0-android37.0/android-x64/com.relaxdesk.viewer.probe-Signed.apk"
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          if [[ "$REQUIRE_NATIVE_ICE" == true ]]; then
+            pwsh -NoProfile -File scripts/verify-android-ice-package.ps1 -Apk "$apk" -Abi x86_64 -ReadElf readelf
+          fi
           dotnet build src/RelaxDesk.Android.Tests -c Release -m:1
           echo "PROBE_APK=$apk" >> "$GITHUB_ENV"
       - name: Boot API 37, install APK and run Keystore checks
@@ -108,9 +124,11 @@ jobs:
             -no-snapshot -accel on -gpu swiftshader -no-metrics > "$RUNNER_TEMP/relaxdesk-emulator.log" 2>&1 &
           vm=$!
           trap 'kill "$vm" 2>/dev/null || true' EXIT
+          native_check=()
+          if [[ "$REQUIRE_NATIVE_ICE" == true ]]; then native_check=(--require-ice-runtime); fi
           if ! python3 scripts/test-android-emulator.py "$PROBE_APK" --adb "$adb" --aapt "$ANDROID_HOME/build-tools/37.0.0/aapt" \
-            --fixture src/RelaxDesk.Android.Tests/bin/Release/net11.0/RelaxDesk.Android.Tests.dll src/RelaxDesk.Android/Assets/probe.rdm2; then
-            "$adb" -s "$ANDROID_SERIAL" logcat -d -s RelaxDeskDeviceKey:E RelaxDeskCodec:E || true
+            --fixture src/RelaxDesk.Android.Tests/bin/Release/net11.0/RelaxDesk.Android.Tests.dll src/RelaxDesk.Android/Assets/probe.rdm2 "${native_check[@]}"; then
+            "$adb" -s "$ANDROID_SERIAL" logcat -d -s RelaxDesk:I RelaxDeskDeviceKey:E RelaxDeskCodec:E || true
             grep -v 'androidboot.qemu.adb.pubkey' "$RUNNER_TEMP/relaxdesk-emulator.log" | tail -30
             exit 1
           fi

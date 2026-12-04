@@ -5,9 +5,10 @@ namespace RelaxDesk.Windows;
 
 // One independently authorized operation at a time. Resumable resources remain
 // inside the process-local, bounded store; a new grant is mandatory to reattach.
-public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null)
+public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null)
 {
     sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
+    public static bool IsTransportInterrupted(Exception error) => error is TransportFailure;
     public async Task Run(Stream data, CancellationToken ct)
     {
         if (root is null && fileSources is null) throw new InvalidOperationException("Missing clipboard sources");
@@ -93,7 +94,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                 }
                 else if (request.Resumable)
                 {
-                    retained = request.ResumeToken is null ? await resumes!.Begin(request.Path!, 0, false, true) : await resumes!.Resume(request.ResumeToken, request.Path!, 0, false, true);
+                    retained = request.ResumeToken is null ? await resumes!.Begin(request.Path!, 0, false, true, resumeOwner) : await resumes!.Resume(request.ResumeToken, request.Path!, 0, false, true, resumeOwner);
                     activeId = request.Id;
                 }
                 else legacySource = root!.OpenRead(request.Path!);
@@ -194,12 +195,12 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                             if (!createStage) root!.CreateDirectory(message.Path!);
                             await Send(new("result", message.Id)); break;
                         case "forget" when upload is null && retained is null && resumes is not null:
-                            await resumes.Forget(message.ResumeToken!); await Send(new("result", message.Id)); break;
+                            await resumes.Forget(message.ResumeToken!, resumeOwner); await Send(new("result", message.Id)); break;
                         case "upload" when upload is null && retained is null:
                             AuthorizeClipboardStage(message.Path!);
                             if (message.Resumable)
                             {
-                                retained = message.ResumeToken is null ? await resumes!.Begin(message.Path!, message.Length, message.Overwrite, false) : await resumes!.Resume(message.ResumeToken, message.Path!, message.Length, message.Overwrite, false);
+                                retained = message.ResumeToken is null ? await resumes!.Begin(message.Path!, message.Length, message.Overwrite, false, resumeOwner) : await resumes!.Resume(message.ResumeToken, message.Path!, message.Length, message.Overwrite, false, resumeOwner);
                                 upload = retained.Upload;
                             }
                             else upload = root!.CreateUpload(message.Path!, message.Length, message.Overwrite);

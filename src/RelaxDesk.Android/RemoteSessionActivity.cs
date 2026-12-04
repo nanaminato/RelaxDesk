@@ -38,6 +38,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     internal const string ExtraRelayDirectoryFingerprint = "rd_relay_directory_fingerprint";
     internal const string ExtraStunHost = "rd_stun_host";
     DeviceRelayTarget? relayTarget;
+    bool declinedRelayLan;
     string? relayStunHost;
     bool invalidRelay;
 
@@ -267,6 +268,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         ApplyTheme();
         ApplyResponsiveLayout();
         autoConnectPending = PopulateFromIntentOrStore() && savedInstanceState is null;
+        hostInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
+        portInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
+        userInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
         EnterImmersiveMode();
     }
 
@@ -553,7 +557,11 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             return;
         }
 
-        if (relayTarget is null && !HasLanPermission())
+        var savedRelay = relayTarget is { } route ? ConnectionStore.FindRelay(this, route) : null;
+        if (!HasLanPermission() && (relayTarget is null ||
+            savedRelay?.PathPreference is ConnectionPathPreference.DirectOnly or ConnectionPathPreference.SpecifiedDirect ||
+            !declinedRelayLan && savedRelay is { Fingerprint.Length: > 0,
+                PathPreference: ConnectionPathPreference.Automatic }))
         {
             retryAutoAfterPermission = useSavedPassword;
             requestingPermission = true;
@@ -616,6 +624,12 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         }
     }
 
+    void ClearEditedCredentials()
+    {
+        autoConnectPending = false;
+        passInput.Text = "";
+    }
+
     void ShowConnectionProgress(bool connecting)
     {
         connectionFields.Visibility = connectBtn.Visibility = connecting ? ViewStates.Gone : ViewStates.Visible;
@@ -629,18 +643,29 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         // An Intent/list row may predate a completed certificate confirmation.
         // Resolve trust for the actual endpoint on every attempt.
         var route = relayTarget;
-        var savedRelay = route is null ? null : ConnectionStore.FindRelay(this, route);
+        var saved = route is null ? ConnectionStore.FindDirect(this, ip, port) : ConnectionStore.FindRelay(this, route);
+        var pathPreference = saved?.PathPreference ?? ConnectionPathPreference.Automatic;
         string pinToUse = route is not null
-            ? route.MatchesFingerprint(savedRelay?.Fingerprint ?? "") ? route.HostFingerprint : ""
-            : ConnectionStore.Load(this).FirstOrDefault(e => e.Relay is null &&
-                string.Equals(e.Host, ip, StringComparison.OrdinalIgnoreCase) && e.Port == port)?.Fingerprint ?? "";
-        if (route is null)
-            ConnectionStore.SaveOrUpdate(this, new SavedHostEntry(displayName, ip, port, pinToUse, username, DateTime.UtcNow.Ticks));
-        else if (savedRelay is not null)
+            ? route.MatchesFingerprint(saved?.Fingerprint ?? "") ? route.HostFingerprint : ""
+            : saved?.Fingerprint ?? "";
+        var additional = HasLanPermission() ? saved?.AdditionalEndpoints : null;
+        var directEntry = saved ?? new SavedHostEntry(displayName, ip, port, pinToUse, username, DateTime.UtcNow.Ticks);
+        try
         {
-            if (savedRelay.Username.Length > 0 && savedRelay.Username != username)
-                PasswordStore.Clear(this, ip, port, savedRelay.Username, route);
-            ConnectionStore.SaveOrUpdate(this, savedRelay with { Username = username, LastUsedUtcTicks = DateTime.UtcNow.Ticks });
+            if (route is null)
+                ConnectionStore.SaveOrUpdate(this, directEntry with { Username = username, LastUsedUtcTicks = DateTime.UtcNow.Ticks });
+            else if (saved is not null)
+            {
+                ConnectionStore.SaveOrUpdate(this, saved with { Username = username, LastUsedUtcTicks = DateTime.UtcNow.Ticks });
+                if (saved.Username.Length > 0 && saved.Username != username)
+                    PasswordStore.Clear(this, ip, port, saved.Username, route);
+            }
+        }
+        catch (IOException)
+        {
+            ShowConnectionProgress(false);
+            statusText.Text = AndroidStrings.Get("qr_save_failed");
+            return;
         }
 
         var cts = new CancellationTokenSource();
@@ -749,7 +774,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                     };
                     string? verified = null;
                     var observedSession = activeSession;
-                    using var network = AndroidDefaultNetworkWatch.Start(this, () => observedSession.HasPresentedFrame, attempt);
+                    using var network = AndroidDefaultNetworkWatch.Start(this, () => observedSession.HasPresentedFrame,
+                        observedSession.NotifyNetworkChanged);
                     try
                     {
                         await activeSession.RunAsync(ip, port, approvedPin ?? pinToUse, username, password,
@@ -760,15 +786,22 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                             {
                                 verified = pin;
                                 if (!recovering && route is null)
-                                    ConnectionStore.SaveOrUpdate(this,
-                                        new SavedHostEntry(displayName, ip, port, pin, username, DateTime.UtcNow.Ticks));
+                                    ConnectionStore.SaveOrUpdate(this, directEntry with
+                                    { Fingerprint = pin, Username = username, LastUsedUtcTicks = DateTime.UtcNow.Ticks });
                                 else if (!recovering && route is not null && pin != pinToUse && route.MatchesFingerprint(pin) &&
-                                    ConnectionStore.FindRelay(this, route) is { } saved)
-                                    ConnectionStore.SaveOrUpdate(this, saved with { Fingerprint = pin });
+                                    ConnectionStore.FindRelay(this, route) is { } verifiedRelay)
+                                    ConnectionStore.SaveOrUpdate(this, verifiedRelay with { Fingerprint = pin });
                             }, attempt.Token,
                             recovering ? null : ConfirmSessionTakeoverAsync,
                             recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering, relayTarget: route,
-                            preferTcp: preferRelayTcp, stunHost: relayStunHost, requestTotp: RequestTotpAsync);
+                            preferTcp: preferRelayTcp, stunHost: relayStunHost, requestTotp: RequestTotpAsync,
+                            additionalDirectEndpoints: preferRelayTcp && pathPreference != ConnectionPathPreference.DirectOnly ? null : additional,
+                            directPathCache: network is not null && (!preferRelayTcp || pathPreference == ConnectionPathPreference.DirectOnly) && HasLanPermission()
+                                ? AndroidDefaultNetworkWatch.DirectPaths : null,
+                            deviceProfileId: saved?.Id ?? Guid.Empty, pathPreference: pathPreference,
+                            requiredDirectEndpoint: saved?.RequiredDirectEndpoint,
+                            directoryAliases: route == saved?.Relay ? saved?.AdditionalDirectoryAliases : null,
+                            allowLocalCandidates: HasLanPermission());
                         break;
                     }
                     catch (Exception error) when (!cts.IsCancellationRequested)
@@ -785,7 +818,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                             }
                         }
                         var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(error, approvedPin is not null,
-                            activeSession.RequiresTcpRecovery, recoveringNetwork, network?.Changed == true, route is not null);
+                            activeSession.RequiresTcpRecovery, recoveringNetwork, activeSession.NetworkChangePending, route is not null);
                         recoveringNetwork = transportRecovery.RecoveringNetwork;
                         preferRelayTcp |= transportRecovery.ForceTcp;
                         bool retryDesktop = ConnectionRecovery.CanRetryDesktop(error, recoveringDesktop);
@@ -808,6 +841,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 }
             }
             catch (System.OperationCanceledException) when (cts.IsCancellationRequested) { endMessage = AndroidStrings.Get("disconnected"); }
+            catch (RequiredConnectionPathUnavailableException) { endMessage = AndroidStrings.Get("Devices.RequiredPathUnavailable"); }
             catch (HostConsentRejectedException) { endMessage = AndroidStrings.Get("err_host_rejected"); }
             catch (PasswordLoginRejectedException)
             {
@@ -1132,7 +1166,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                         ? $"\n↑ {NetworkTrafficRate.Format(rate.UploadKbps, showTrafficInBytes)}  ↓ {NetworkTrafficRate.Format(rate.DownloadKbps, showTrafficInBytes)}"
                         : "";
                 }
-                hudText.Text = activeSession.VideoSettingsStatus + "\n" + activeSession.Telemetry.FormatHud() +
+                string audioPath = activeSession.AudioPathStatus is { } activeAudio ? "\n" + activeAudio : "";
+                hudText.Text = activeSession.VideoSettingsStatus + "\n" + activeSession.SessionPathStatus + audioPath + "\n" + activeSession.Telemetry.FormatHud() +
                     $"\n{AndroidStrings.Get("pointer_hud")} {viewport.CursorNormalizedX},{viewport.CursorNormalizedY}" + trafficHudLine;
             }
             ScheduleHudTick(activeSession, !sampleTraffic);
@@ -1437,9 +1472,14 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         if (IsFinishing || IsDestroyed) return;
         if (!HasLanPermission())
         {
-            ShowConnectionProgress(false);
-            statusText.Text = AndroidStrings.Get("err_lan_permission_denied");
-            return;
+            if (relayTarget is not { } route || ConnectionStore.FindRelay(this, route)?.PathPreference is
+                ConnectionPathPreference.DirectOnly or ConnectionPathPreference.SpecifiedDirect)
+            {
+                ShowConnectionProgress(false);
+                statusText.Text = AndroidStrings.Get("err_lan_permission_denied");
+                return;
+            }
+            declinedRelayLan = true;
         }
         if (retryAuto)
         {

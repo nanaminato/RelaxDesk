@@ -45,7 +45,7 @@ internal sealed class ComputerLibrary(string directory)
         }).ToArray();
         // Migration leaves the existing endpoint-scoped credential intact. Its use is restricted
         // to imported entries, and an explicit edit switches the record to its own credential.
-        return new(1, entries);
+        return new(SavedComputerStore.CurrentFormat, entries);
     }
 
     public ViewerCredential? ReadLegacyCredential(SavedComputer device) => device.Imported && device.Endpoint is { } endpoint
@@ -86,7 +86,9 @@ internal sealed class ComputerLibrary(string directory)
         Task.Run(() => store.Update(current => change(current ?? throw new InvalidDataException("Device collection unavailable")), replaceBackup));
 
     public static DeviceDirectorySettings[] DirectoryChoices(SavedComputers collection, DeviceDirectorySettings? legacy = null) =>
-        (collection.DirectoryServers ?? []).Concat(collection.Entries.Select(entry => entry.Relay?.Directory).OfType<DeviceDirectorySettings>())
+        (collection.DirectoryServers ?? []).Concat(collection.Entries.SelectMany(entry =>
+            (entry.Relay is { } primary ? new[] { primary } : []).Concat(entry.AdditionalDirectoryAliases ?? [])
+                .Select(alias => alias.Directory)))
             .Concat(legacy is null ? [] : [legacy])
             .DistinctBy(server => (server.Origin, server.ServerId)).ToArray();
 

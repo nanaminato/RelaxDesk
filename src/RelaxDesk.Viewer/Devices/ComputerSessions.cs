@@ -19,7 +19,7 @@ internal sealed class ComputerSessions
 
     internal Action<ViewerWindow>? ConfigureWindowForVerification { get; set; }
     public event Action? Changed;
-    public event Action<SavedComputer>? Connected;
+    public event Action<SavedComputer, string>? Connected;
     public event Action<SavedComputer, ViewerPreferences, ViewerPreferences>? PreferencesChanged;
 
     public ConnectionPhase Phase(Guid id) => sessions.TryGetValue(id, out var entry)
@@ -78,10 +78,10 @@ internal sealed class ComputerSessions
                 entry.Window = window;
                 ConfigureWindowForVerification?.Invoke(window);
                 window.ThumbnailFrame = thumbnail;
-                window.ManagedConnected = () =>
+                window.ManagedConnected = fingerprint =>
                 {
                     entry.Connected = true;
-                    Connected?.Invoke(device);
+                    Connected?.Invoke(device, fingerprint);
                     Changed?.Invoke();
                 };
                 window.ManagedPhaseChanged = _ => Changed?.Invoke();

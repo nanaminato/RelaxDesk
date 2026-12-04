@@ -1,4 +1,5 @@
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ import zipfile
 if len(sys.argv) != 3:
     raise SystemExit("Usage: python3 scripts/check-android-apk-pages.py APK ZIPALIGN|--elf-only")
 apk, zipalign = sys.argv[1:]
+readelf = os.environ.get("RELAXDESK_READELF", "readelf")
 page = 16 * 1024
 if zipalign == "--elf-only":
     print("ELF checks only; run zipalign separately against the same APK")
@@ -27,7 +29,7 @@ with TemporaryDirectory() as directory, zipfile.ZipFile(apk) as package:
         path = Path(directory) / "library.so"
         with package.open(entry) as source, open(path, "wb") as output:
             shutil.copyfileobj(source, output)
-        result = subprocess.run(["readelf", "-Wl", path], text=True, capture_output=True, check=True)
+        result = subprocess.run([readelf, "-Wl", path], text=True, capture_output=True, check=True)
         loads, relros = [], []
         for line in result.stdout.splitlines():
             fields = line.split()
