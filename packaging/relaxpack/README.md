@@ -286,3 +286,11 @@ $setup = '.\build\relaxpack-viewer-check\RelaxDesk.Viewer-0.4.2-Setup.exe'
 & $setup --silent --directory "$PWD/build/relaxpack-viewer-check/install"
 & $setup --silent --directory "$PWD/build/relaxpack-viewer-check/install" --uninstall
 ```
+
+## Driver lifecycle candidate
+
+The Inno machine Host remains the shipping installer for the virtual microphone. For acceptance in a dedicated **x64 Windows VM**, add `-DriverLifecycleVmCandidate` to `Build-RoleCandidates.ps1` and supply the existing Host ZIP with the distribution driver plus its matched Viewer ZIP. Supply `-Cli` as a tool bundle directory, CLI executable, or CLI DLL. The script verifies both input archives and their file receipts, checks the declared driver hashes and INF version, and calls the RelaxPack catalog and member verifier before compiling the ROOT-device declaration.
+
+The VM Host uses machine scope, the protected default Program Files path, and the candidate identity `RelaxDesk.Host.Machine.Candidate`. Its Setup is unsigned, while its driver must pass catalog verification. The Viewer remains a user installation. Per-user shortcut and launch options apply to the Viewer only in this mode. The report includes the payload file count, logical installed payload bytes before installer metadata and filesystem allocation, the compressed Setup size, .NET runtime-pack assets listed by each application dependency receipt, and other native PE files including executable hosts and drivers.
+
+Use a clean VM checkpoint for the first candidate install. For the Inno migration test, record the installed Host version and preserve Host settings, uninstall Inno with its own uninstaller, restart if requested, and check that its virtual microphone instance is gone before installing the candidate. Upgrades and uninstall of the candidate use the same RelaxPack product identity. To return to the Inno path, uninstall the candidate with its own maintenance executable, confirm completion after any requested restart, then install the Inno package. The in-place identity or state handoff between the two installer engines is a separate release gate.

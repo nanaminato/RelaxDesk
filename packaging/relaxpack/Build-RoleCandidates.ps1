@@ -13,6 +13,7 @@ param(
     [switch] $RegisterViewerRunAlias,
     [ValidateSet('relaxpack-rdesk.exe', 'rdesk.exe')][string] $ViewerRunAlias = 'relaxpack-rdesk.exe',
     [switch] $StandardLayout,
+    [switch] $DriverLifecycleVmCandidate,
     [string] $SignTool,
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $CertificateThumbprint,
     [string] $TimestampUrl
@@ -37,6 +38,13 @@ if (!$SourceRevision) {
 }
 $RoleDirectory = (Resolve-Path -LiteralPath $RoleDirectory).Path
 $Cli = (Resolve-Path -LiteralPath $Cli).Path
+if (Test-Path -LiteralPath $Cli -PathType Container) {
+    $tool = @('cli/RelaxPack.Cli.exe', 'RelaxPack.Cli.exe', 'cli/RelaxPack.Cli.dll', 'RelaxPack.Cli.dll') |
+        ForEach-Object { Join-Path $Cli $_ } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$tool) { throw 'The RelaxPack tool directory has no CLI executable or DLL.' }
+    $Cli = $tool
+}
 $cliExtension = [IO.Path]::GetExtension($Cli)
 if ($cliExtension -notin '.dll', '.exe' -or !(Test-Path -LiteralPath $Cli -PathType Leaf)) {
     throw 'Supply a RelaxPack CLI .exe or .dll.'
@@ -67,6 +75,44 @@ function Assert-RoleMember([string] $relative) {
     }
 }
 
+function Measure-RolePayload($payload, $files) {
+    $runtimePaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $files) {
+        if ($file.path -notlike '*.deps.json') { continue }
+        $deps = Get-Content -LiteralPath (Join-Path $payload $file.path) -Raw | ConvertFrom-Json -AsHashtable
+        $directory = [IO.Path]::GetDirectoryName($file.path).Replace('\', '/')
+        foreach ($library in $deps.targets[$deps.runtimeTarget.name].GetEnumerator()) {
+            if ($library.Key -notlike 'runtimepack.*') { continue }
+            foreach ($kind in 'runtime', 'native', 'resources') {
+                if (!$library.Value[$kind]) { continue }
+                foreach ($asset in $library.Value[$kind].Keys) {
+                    $name = [IO.Path]::GetFileName($asset)
+                    if ($kind -eq 'resources') { $name = "$($library.Value[$kind][$asset].locale)/$name" }
+                    $null = $runtimePaths.Add($(if ($directory) { "$directory/$name" } else { $name }))
+                }
+            }
+        }
+    }
+    $runtimeBytes = $nativeBytes = 0L
+    foreach ($file in $files) {
+        if ($runtimePaths.Contains($file.path)) {
+            $runtimeBytes += $file.bytes
+            continue
+        }
+        if ([IO.Path]::GetExtension($file.path) -notin '.dll', '.exe', '.sys') { continue }
+        $stream = [IO.File]::OpenRead((Join-Path $payload $file.path))
+        try {
+            $image = [Reflection.PortableExecutable.PEReader]::new($stream, [Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen)
+            try {
+                if ($image.PEHeaders.PEHeader -and !$image.PEHeaders.CorHeader) { $nativeBytes += $file.bytes }
+            } catch [BadImageFormatException] {
+                # A file extension alone does not establish that the file is native code.
+            } finally { $image.Dispose() }
+        } finally { $stream.Dispose() }
+    }
+    @{ RuntimeBytes = $runtimeBytes; NativeBytes = $nativeBytes }
+}
+
 $verified = foreach ($role in 'Host', 'Viewer') {
     $name = "RelaxDesk-$role-win-x64"
     $archive = Join-Path $RoleDirectory "$name.zip"
@@ -88,9 +134,6 @@ $verified = foreach ($role in 'Host', 'Viewer') {
 
     $payload = Join-Path $output $name
     $metadata = Get-Content -LiteralPath (Join-Path $payload 'package.json') -Raw | ConvertFrom-Json
-    if ($metadata.microphone_driver_version -or (Test-Path -LiteralPath (Join-Path $payload 'VirtualMicrophoneDriver'))) {
-        throw 'Driver-bearing Host role packages require the current Inno machine installer. Supply the standard driver-free role package for comparison.'
-    }
     if ($metadata.role -cne $role.ToLowerInvariant() -or $metadata.rid -cne 'win-x64' -or $metadata.revision -ine $SourceRevision -or
         $metadata.self_contained -isnot [bool] -or $metadata.working_tree_dirty -ne $false -or
         !$metadata.version -or $metadata.file_version -notmatch '^\d+(?:\.\d+){3}$') {
@@ -110,8 +153,38 @@ $verified = foreach ($role in 'Host', 'Viewer') {
     }
     $files = @(Get-ChildItem -LiteralPath $payload -File -Recurse -Force)
     if ($files.Count -ne $owned.Count + 1) { throw "Role payload contains unlisted files: $role" }
-    [pscustomobject]@{ Role = $role; Name = $name; Metadata = $metadata; ArchiveSha256 = $archiveHash }
+    $driver = $null
+    $driverEntries = @($manifest | Where-Object { $_.path -like 'VirtualMicrophoneDriver/*' })
+    if ($driverEntries.Count -or $metadata.microphone_driver_version -or $metadata.microphone_driver_catalog_sha256 -or
+        $metadata.microphone_driver_member_sha256 -or (Test-Path -LiteralPath (Join-Path $payload 'VirtualMicrophoneDriver'))) {
+        if ($role -ne 'Host' -or !$DriverLifecycleVmCandidate -or $signed) {
+            throw 'Driver-bearing roles require an unsigned Host candidate with -DriverLifecycleVmCandidate. Use the Inno path for release.'
+        }
+        $stem = 'VirtualMicrophoneDriver/RelaxDeskVirtualMicrophone'
+        $hashes = @{ cat = $metadata.microphone_driver_catalog_sha256; inf = $metadata.microphone_driver_member_sha256.inf;
+            sys = $metadata.microphone_driver_member_sha256.sys }
+        if ($driverEntries.Count -ne 3 -or !$metadata.microphone_driver_version -or $metadata.microphone_driver_version -eq '0.0.0.1') {
+            throw 'Host must contain the three reviewed distribution driver files and declare a release driver version.'
+        }
+        foreach ($extension in $hashes.Keys) {
+            $member = @($driverEntries | Where-Object { $_.path -ceq "$stem.$extension" })
+            if ($member.Count -ne 1 -or $hashes[$extension] -notmatch '^[0-9a-fA-F]{64}$' -or
+                $member[0].sha256 -ine $hashes[$extension]) {
+                throw "Host driver member does not match release metadata: $stem.$extension"
+            }
+        }
+        $sys = 'RelaxDeskVirtualMicrophone.sys'
+        $inspected = Invoke-RelaxPack inspect --driver-package (Join-Path $payload "$stem.inf") x64 $sys | ConvertFrom-Json
+        if ($LASTEXITCODE -or $inspected.inf.version -cne $metadata.microphone_driver_version -or
+            [IO.Path]::GetFileName($inspected.inf.catalog) -cne 'RelaxDeskVirtualMicrophone.cat') {
+            throw 'Host driver package, signature, catalog or version validation failed.'
+        }
+        $driver = @{ id = 'virtual-microphone'; inf = "$stem.inf"; catalog = "$stem.cat"; architecture = 'x64';
+            mode = 'root'; hardwareId = 'ROOT\RELAXDESKVIRTUALMICROPHONE'; members = @($sys) }
+    }
+    [pscustomobject]@{ Role = $role; Name = $name; Metadata = $metadata; ArchiveSha256 = $archiveHash; Driver = $driver }
 }
+if ($DriverLifecycleVmCandidate -and !$verified[0].Driver) { throw 'The VM driver candidate requires a verified driver-bearing Host ZIP.' }
 if ($verified[0].Metadata.version -cne $verified[1].Metadata.version -or
     $verified[0].Metadata.file_version -cne $verified[1].Metadata.file_version -or
     $verified[0].Metadata.self_contained -ne $verified[1].Metadata.self_contained) {
@@ -154,12 +227,19 @@ $results = foreach ($inputRole in $verified) {
         $project.installDirectory = "{localAppData}/Programs/RelaxDesk/$role"
         $project.icon = "$role.ico"
     }
-    if ($OfferLaunchAfterInstall) { $project.launchAfterInstall = $entry }
+    if ($inputRole.Driver) {
+        $project.product.id = 'RelaxDesk.Host.Machine.Candidate'
+        $project.product.name = 'RelaxDesk Host (driver lifecycle candidate)'
+        $project.scope = 'machine'
+        $project.Remove('installDirectory')
+        $project.drivers = @($inputRole.Driver)
+    }
+    if ($OfferLaunchAfterInstall -and !$inputRole.Driver) { $project.launchAfterInstall = $entry }
     if ($RegisterInstalledApp) {
         $project.registerInstalledApp = $true
         $project.installedAppIcon = $entry
     }
-    if ($CreateShortcuts) {
+    if ($CreateShortcuts -and !$inputRole.Driver) {
         if ($OptionalDesktopShortcut) {
             $project.components = @(@{ id = 'desktop-shortcut'; name = 'Desktop shortcut' })
             $project.componentTranslations = @(
@@ -203,6 +283,7 @@ $results = foreach ($inputRole in $verified) {
     $compileArguments = @('compile', $projectPath)
     if ($Engine) { $compileArguments += $Engine }
     $compileArguments += @($packageDirectory) + $signingArguments
+    if ($inputRole.Driver) { $compileArguments += '--driver-device-deployment' }
     $report = Invoke-RelaxPack @compileArguments
     $clock.Stop()
     if ($LASTEXITCODE) { throw "RelaxPack compilation failed: $role" }
@@ -217,10 +298,13 @@ $results = foreach ($inputRole in $verified) {
     if ($LASTEXITCODE -or $inspection.sha256 -cne $detail[0].sha256 -or $inspection.bytes -ne $detail[0].bytes -or
         $inspection.hasCertificateTable -ne $signed -or $inspection.engineArchitecture -notin @('x64', 'arm64') -or
         $inspection.manifest.product.id -cne $project.product.id -or
-        $inspection.manifest.product.version -cne $project.product.version) {
+        $inspection.manifest.product.version -cne $project.product.version -or
+        ($inputRole.Driver -and (!$inspection.manifest.driverDeviceDeployment -or
+            $inspection.manifest.scope -cne 'machine' -or $inspection.engineArchitecture -cne 'x64'))) {
         throw "Compiled installer did not match the candidate identity or build report: $role"
     }
     $manifest = $inspection.manifest
+    $footprint = Measure-RolePayload (Join-Path $output $inputRole.Name) $manifest.files
     [pscustomobject]@{
         role = $role.ToLowerInvariant()
         setup = [IO.Path]::GetRelativePath($output, $exe)
@@ -236,6 +320,12 @@ $results = foreach ($inputRole in $verified) {
         standardLayout = $StandardLayout.IsPresent
         optionalDesktopShortcut = $OptionalDesktopShortcut.IsPresent
         sourceVersion = $metadata.version
+        deploymentMode = if ($metadata.self_contained) { 'self-contained' } elseif ($role -eq 'Host') { 'mixed' } else { 'framework-dependent' }
+        payloadFileCount = $manifest.files.Count
+        installedPayloadBytes = ($manifest.files | Measure-Object -Property bytes -Sum).Sum
+        dotNetRuntimePackBytes = $footprint.RuntimeBytes
+        nonRuntimeNativePeBytes = $footprint.NativeBytes
+        driverLifecycleVmCandidate = $null -ne $inputRole.Driver
         registerInstalledApp = $manifest.registerInstalledApp -eq $true
         createShortcuts = $manifest.shortcuts.Count -gt 0
         viewerRunAlias = if ($RegisterViewerRunAlias -and $role -eq 'Viewer') { $ViewerRunAlias } else { $null }
