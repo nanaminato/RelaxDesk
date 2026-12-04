@@ -195,6 +195,7 @@ internal static class StudioStrings
         ["StudioPlan.administer-local-service-control-manager"] = ["Manage services through the local Service Control Manager", "通过本地服务控制管理器管理服务", "透過本機服務控制管理員管理服務", "ローカルのサービス コントロール マネージャーでサービスを管理"],
         ["StudioPlan.revert-owned-state-on-upgrade-failure-or-reconcile-on-retry"] = ["Restore owned integration on upgrade failure or reconcile it on retry", "升级失败时恢复受管理的系统集成，或在重试时协调状态", "升級失敗時復原受管理的系統整合，或在重試時同步狀態", "アップグレードの失敗時に管理対象の設定を復元、または再試行時に同期"],
         ["StudioPlanPayloadBytes"] = ["Selected payload: {0:N0} bytes", "所选载荷：{0:N0} 字节", "所選承載內容：{0:N0} 位元組", "選択したペイロード：{0:N0} バイト"],
+        ["StudioPlanRegistryTargets"] = ["Registry targets", "注册表写入目标", "登錄寫入目標", "レジストリの書き込み先"],
         ["StudioPlanFiles"] = ["File mappings ({0} of {1})", "文件映射（显示 {0} / {1}）", "檔案對應（顯示 {0} / {1}）", "ファイルの割り当て（{1} 件中 {0} 件）"],
         ["StudioNeedEngine"] = ["Select an engine and enter an output directory.", "请选择安装引擎并输入输出目录。", "請選擇安裝引擎並輸入輸出資料夾。", "エンジンを選択し、出力先を入力してください。"],
         ["StudioNeedSigning"] = ["Signing requires both a trusted SignTool path and a certificate thumbprint.", "签名需要受信任的 SignTool 路径和证书指纹。", "簽章需要受信任的 SignTool 路徑與憑證指紋。", "署名には信頼できる SignTool のパスと証明書の拇印が必要です。"],

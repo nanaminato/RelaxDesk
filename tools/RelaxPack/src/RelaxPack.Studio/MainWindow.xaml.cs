@@ -776,6 +776,13 @@ public partial class MainWindow : Window
             string phases = string.Join(", ", operation.AppliesTo.Select(phase => catalog[phase]));
             lines.Add($"• {Describe(operation.Id)} ({phases})\n  {Describe(operation.RequiredAccess)} → {Describe(operation.FailureBehavior)}");
         }
+        if (plan.RegistryTargets.Length != 0)
+        {
+            lines.Add("");
+            lines.Add(Text("StudioPlanRegistryTargets"));
+            lines.AddRange(plan.RegistryTargets.Select(target => $"• {target.Hive}/{target.Key}  "
+                + $"{(target.Name.Length == 0 ? catalog["registryDefaultValue"] : target.Name)}  ({target.ValueType})"));
+        }
         lines.Add("");
         lines.Add(Text("StudioPlanFiles", Math.Min(filePreviewLimit, plan.Files.Length), plan.Files.Length));
         lines.AddRange(plan.Files.Take(filePreviewLimit).Select(file => $"{file.Destination}  ←  {file.Source}"));

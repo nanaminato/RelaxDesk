@@ -5,6 +5,7 @@ namespace RelaxPack.Compiler;
 public sealed record PlannedOperation(string Id, string[] AppliesTo, string RequiredAccess, string FailureBehavior);
 public sealed record PlannedAction(InstallAction Action, string RequiredAccess, string FailureBehavior);
 public sealed record PlannedInstalledApp(string RegistryHive, string RegistryKey, string? IconDestination);
+public sealed record PlannedRegistryTarget(string Hive, string Key, string Name, string ValueType);
 
 public sealed record DeploymentPlan(int FormatVersion, Product Product, string Scope, string DirectoryTemplate,
     string ResolvedRelativeDirectory, string[] SelectedComponents, RuntimeRequirement[] RuntimeRequirements,
@@ -12,6 +13,8 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
     UserEnvironmentVariable[] EnvironmentVariables, PlannedAction[] ExternalActions, InstallService[] Services, PlannedOperation[] Operations,
     PlannedInstalledApp? InstalledApp = null, string? LaunchAfterInstall = null, long PayloadBytes = 0)
 {
+    public PlannedRegistryTarget[] RegistryTargets { get; init; } = [];
+
     public static DeploymentPlan Create(Project project, string projectPath, string[]? components = null)
     {
         var files = PackageCompiler.Plan(project, projectPath);
@@ -38,13 +41,13 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
             project.Services ?? [],
             [
                 new("verify-package", ["install", "upgrade", "repair", "uninstall"], "read-package", "abort-before-transaction"),
-                .. ConsentOperations(project, machine),
+                .. PreflightOperations(project, machine),
                 new("acquire-transaction-lock", ["install", "upgrade", "repair", "uninstall"],
                     "exclusive-write-access-to-install-parent", "abort-if-another-transaction-holds-the-lock"),
                 new("recover-interrupted-transaction", ["install", "upgrade", "repair", "uninstall"],
                     "read-and-write-owned-installation-state", "restore-verified-backup-or-resume-uninstall-cleanup"),
-                .. ActionConsentOperations(project.Actions),
                 new("verify-installed-files", ["upgrade", "repair", "uninstall"], "read-and-probe-owned-files", "abort-before-replacement"),
+                .. ActionConsentOperations(project.Actions),
                 new("check-staging-space", ["install", "upgrade", "repair"], "read-destination-volume", "abort-before-staging"),
                 new("stage-and-verify", ["install", "upgrade", "repair"], "write-install-parent", "discard-staging"),
                 new("replace-installation", ["upgrade", "repair"], "rename-in-install-parent", "restore-backup-if-replacement-fails"),
@@ -64,7 +67,20 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                 } : []
             ], project.RegisterInstalledApp
                 ? new PlannedInstalledApp(machine ? "HKLM" : "HKCU", InstalledAppRegistration.Key(project.Product.Id), project.InstalledAppIcon)
-                : null, project.LaunchAfterInstall, payloadBytes);
+                : null, project.LaunchAfterInstall, payloadBytes)
+        {
+            RegistryTargets =
+            [
+                .. (project.Registry ?? []).Select(entry => new PlannedRegistryTarget("HKCU", entry.Key, entry.Name, entry switch
+                {
+                    { ExpandString: true } => "REG_EXPAND_SZ",
+                    { Qword: true } => "REG_QWORD",
+                    { Dword: true } => "REG_DWORD",
+                    _ => "REG_SZ"
+                })),
+                .. (project.EnvironmentVariables ?? []).Select(entry => new PlannedRegistryTarget("HKCU", "Environment", entry.Name, "REG_SZ"))
+            ]
+        };
     }
 
     private static IEnumerable<PlannedOperation> ActionConsentOperations(InstallAction[]? actions)
@@ -80,7 +96,7 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
             "interactive-consent-or-silent-allow-actions-option", "cancel-before-file-commit");
     }
 
-    private static IEnumerable<PlannedOperation> ConsentOperations(Project project, bool machine)
+    private static IEnumerable<PlannedOperation> PreflightOperations(Project project, bool machine)
     {
         if (machine)
             yield return new("authorize-machine-installation", ["install", "upgrade", "repair", "uninstall"],
@@ -88,15 +104,15 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
         if (project.Licenses is not null)
             yield return new("accept-license", ["install", "upgrade", "repair"],
                 "interactive-consent-or-silent-accept-license-option", "cancel-before-transaction");
+        if (project.RuntimeRequirements is { Length: > 0 })
+            yield return new("verify-dotnet-runtime", ["install", "upgrade", "repair"],
+                "read-system-dotnet-directories", "abort-before-file-commit");
     }
 
     private static IEnumerable<PlannedOperation> IntegrationOperations(Project project, bool hasSelectedShortcuts)
     {
         string[] lifecycle = ["install", "upgrade", "repair", "uninstall"];
         const string recoverOwnedState = "revert-owned-state-on-upgrade-failure-or-reconcile-on-retry";
-        if (project.RuntimeRequirements is { Length: > 0 })
-            yield return new("verify-dotnet-runtime", ["install", "upgrade", "repair"],
-                "read-system-dotnet-directories", "abort-before-file-commit");
         if (hasSelectedShortcuts)
             yield return new("reconcile-shortcuts", lifecycle, "write-current-user-shell-folders", recoverOwnedState);
         if (project.Registry is { Length: > 0 })

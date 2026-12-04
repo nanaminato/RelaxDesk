@@ -109,6 +109,8 @@ Semantic validation reports `diagnostic.path` for schema version, metadata, sour
 
 `plan --deployment` reports the files selected for a fresh install, their combined uncompressed length in `payloadBytes`, the destination template, prerequisites, and operation access and failure behavior. The size describes the selected source files at planning time. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
 
+`registryTargets` lists the hive, key, value name, and Windows type for declared registry values and user environment variables. An empty value name means the default value. Studio's deployment preview displays these targets, and the CLI continues to include the original `registry` and `environmentVariables` declarations. Windows Installed Apps registration is reported separately in `installedApp`.
+
 When applicable, `operations` includes `authorize-machine-installation`, `accept-license`, and `offer-launch`. These entries describe which phases require an administrator token or license consent, and when a non-elevated graphical installer can offer to open the installed application.
 
 Every operation that changes an installation takes an exclusive transaction lock. The plan also lists recovery of interrupted transactions. For declared external actions, `authorize-external-actions` identifies the operations that request consent or need `--allow-actions` in silent mode. Repair does not run external actions. Inspect `externalActions` for the failure behavior of each declared program.

@@ -593,6 +593,19 @@ var registryV1 = PackageCompiler.Compile(registryProject, projectPath, engine, P
 var registryOperations = DeploymentPlan.Create(registryProject, projectPath).Operations;
 Require(registryOperations.Any(operation => operation.Id == "reconcile-registry")
     && registryOperations.Any(operation => operation.Id == "reconcile-environment"), "Plan omitted user registry operations");
+var registryPreview = DeploymentPlan.Create(registryProject with
+{
+    Registry = [.. registryProject.Registry!, new(registryKey, "Expandable", "%LOCALAPPDATA%", ExpandString: true),
+        new(registryKey, "Dword", "1", Dword: true), new(registryKey, "Qword", "1", Qword: true)]
+}, projectPath);
+Require(registryPreview.RegistryTargets.SequenceEqual(new PlannedRegistryTarget[]
+{
+    new("HKCU", registryKey, "", "REG_SZ"),
+    new("HKCU", registryKey, "Expandable", "REG_EXPAND_SZ"),
+    new("HKCU", registryKey, "Dword", "REG_DWORD"),
+    new("HKCU", registryKey, "Qword", "REG_QWORD"),
+    new("HKCU", "Environment", "EXAMPLE_HOME", "REG_SZ")
+}), "Plan did not report the addresses and types written by user registry operations");
 var registryV2 = PackageCompiler.Compile(registryProject with
 {
     Product = registryProject.Product with { Version = "2.0" },
