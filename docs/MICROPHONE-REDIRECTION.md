@@ -182,6 +182,8 @@ WASAPI 共享模式由 Windows 音频引擎在应用捕获缓冲区与设备之�
 
 当前工作区没有 Microsoft 签名的设备驱动包。正式 Windows Server 驱动需要通过 HLK 并由 Microsoft 硬件签名流程签名。客户端与 Server 可统一沿用 HLK 线路。 [WDK](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk) · [驱动签名选项](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings)
 
+2026-12-05 从提交 `7f46cbd` 重新构建了 x64 `0.1.0.1` 的送签输入。WDK NuGet 的 Microsoft 作者与仓库签名均通过验证，InfVerif 和 Inf2Cat 通过，Inf2Cat 报告零错误、零警告。三件套归档 `RelaxDeskVirtualMicrophone-0.1.0.1-x64-UNSIGNED.zip` 的 SHA-256 为 `FEC66588487CCFAEE73A491FB97E81210C7C0BCE37E83D8578CC85EC73F83442`。本地的 `signing-input.json` 记录了源提交、WDK 哈希和每个文件的字节数及 SHA-256。RelaxPack 的部署预检拒绝了此未签名输入。收到正式签名包后，应使用返回的三件套重新计算摘要，再分别生成 Mixed 和 Self-contained Host 候选。
+
 带测试音的实验室构建会在内核调试输出中记录 `RelaxDesk lab WaveRT attempt`。用记录中的 UTC FILETIME（从 1601 年起的 100 ns 计数）、进程 ID、Session ID 和登录 LUID，与 WASAPI 探针的打开窗口及登录标识对照。记录取自主令牌，只反映 PortCls 回调所在的进程。共享模式下，同一内核流还可能服务多个应用，因此需同时保留两个应用的实际采集日志。
 
 日志核验脚本可接收 `-WaveRtLog <内核调试日志>`，统计每个应用从开始打开到打开完成或被拒绝期间的内核打开事件，并分别统计主令牌及线程模拟令牌的匹配数。实验室正向探测可用 `-ExpectLabToneInObserver` 记录两个应用均读取到 600 Hz 测试音。令牌统计仅用于诊断，隔离判定仍以应用采集结果为准。
