@@ -38,6 +38,13 @@ jobs:
           $native = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
           if ($native -cne '${{ matrix.architecture }}') { throw "Unexpected runner architecture: $native" }
           ./verify.ps1 -Authenticode
+      - name: Upload clean Windows VM runtime kit
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-no-dotnet-vm-kit-${{ matrix.architecture }}
+          path: out/acceptance/no-dotnet-vm-kit/
+          if-no-files-found: error
+          retention-days: 14
       - name: Exercise Windows Service Control Manager
         shell: pwsh
         run: |
