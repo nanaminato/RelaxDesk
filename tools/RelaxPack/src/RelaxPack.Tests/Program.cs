@@ -667,6 +667,24 @@ if (OperatingSystem.IsWindows())
         Require(key.GetValue(valueName) is null, "Uninstall left an owned DWORD");
     }
     Registry.CurrentUser.DeleteSubKey(nativeKey, throwOnMissingSubKey: false);
+
+    const string qwordMaximum = "18446744073709551615";
+    var qwordEntry = new RegistryString(dwordKey, valueName, qwordMaximum, Qword: true);
+    var qwordProject = project with { Registry = [qwordEntry] };
+    Expect<InvalidDataException>(() => PackageCompiler.Plan(qwordProject with
+        { Registry = [qwordEntry with { Value = "18446744073709551616" }] }, projectPath));
+    Expect<InvalidDataException>(() => PackageCompiler.Plan(qwordProject with
+        { Registry = [qwordEntry with { Dword = true }] }, projectPath));
+    var qwordSetup = PackageCompiler.Compile(qwordProject, projectPath, engine, Path.Combine(work, "registry-qword"))[0];
+    Run(qwordSetup, 0);
+    using (var key = Registry.CurrentUser.OpenSubKey(nativeKey))
+    {
+        Require(key is not null && key.GetValueKind(valueName) == RegistryValueKind.QWord && Equals(key.GetValue(valueName), -1L),
+            "Setup did not write the full unsigned QWORD range");
+        Run(qwordSetup, 0, "--uninstall");
+        Require(key!.GetValue(valueName) is null, "Uninstall left an owned QWORD");
+    }
+    Registry.CurrentUser.DeleteSubKey(nativeKey, throwOnMissingSubKey: false);
 }
 userRegistry.WritesBeforeFailure = 1;
 Expect<IOException>(() => ApplyRegistryTest(registryV2[0], "install"));

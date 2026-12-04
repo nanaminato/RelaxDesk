@@ -4,9 +4,17 @@ using System.Text.Json.Serialization;
 namespace RelaxPack.Core;
 
 public sealed record RegistryString(string Key, string Name, string Value,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Dword = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Dword = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Qword = false)
 {
-    public object ToNativeValue() => Dword ? unchecked((int)uint.Parse(Value, NumberStyles.None, CultureInfo.InvariantCulture)) : Value;
+    public object ToNativeValue()
+    {
+        if (Dword)
+            return unchecked((int)uint.Parse(Value, NumberStyles.None, CultureInfo.InvariantCulture));
+        if (Qword)
+            return unchecked((long)ulong.Parse(Value, NumberStyles.None, CultureInfo.InvariantCulture));
+        return Value;
+    }
 
     public static void Validate(RegistryString[]? entries, bool allowEnvironment = false)
     {
@@ -37,6 +45,10 @@ public sealed record RegistryString(string Key, string Name, string Value,
                 throw ProjectValidation.Error(field + ".dword", "Use a string for environment variables.");
             if (entry.Dword && !uint.TryParse(entry.Value, NumberStyles.None, CultureInfo.InvariantCulture, out _))
                 throw ProjectValidation.Error(field + ".value", "Use an unsigned decimal integer from 0 to 4294967295 for DWORD values.");
+            if (entry.Qword && (entry.Dword || environment))
+                throw ProjectValidation.Error(field + ".qword", "QWORD requires a registry value with DWORD disabled.");
+            if (entry.Qword && !ulong.TryParse(entry.Value, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                throw ProjectValidation.Error(field + ".value", "Use an unsigned decimal integer from 0 to 18446744073709551615 for QWORD values.");
             try
             {
                 Paths.ValidateRelative(entry.Key);

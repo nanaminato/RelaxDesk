@@ -111,6 +111,7 @@ internal static class StudioStrings
         ["StudioUserRegistry"] = ["Per-user registry strings", "用户注册表字符串", "每位使用者的登錄字串", "ユーザー別レジストリ文字列"],
         ["StudioKey"] = ["Key", "键", "機碼", "キー"],
         ["StudioRegistryDword"] = ["DWORD (decimal)", "DWORD（十进制）", "DWORD（十進位）", "DWORD（10 進数）"],
+        ["StudioRegistryQword"] = ["QWORD (decimal)", "QWORD（十进制）", "QWORD（十進位）", "QWORD（10 進数）"],
         ["StudioEnvironmentHint"] = ["Configure string environment variables for the current Windows user.", "配置当前 Windows 用户的字符串环境变量。", "設定目前 Windows 使用者的字串環境變數。", "現在の Windows ユーザーの文字列環境変数を設定します。"],
         ["StudioUserEnvironment"] = ["Per-user environment variables", "用户环境变量", "每位使用者的環境變數", "ユーザー別環境変数"],
         ["StudioVariable"] = ["Variable", "变量", "變數", "変数"],

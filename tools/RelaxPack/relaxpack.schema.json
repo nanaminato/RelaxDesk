@@ -115,10 +115,15 @@
         "properties": {
           "key": { "type": "string", "maxLength": 240, "pattern": "^[Ss][Oo][Ff][Tt][Ww][Aa][Rr][Ee]/.+" },
           "name": { "type": "string", "maxLength": 128, "description": "Current-user registry value name. Use an empty string for the key's default value." },
-          "value": { "type": "string", "maxLength": 16384, "description": "REG_SZ data or a decimal DWORD string. In string values, Setup expands the case-sensitive {installDir} variable to the resolved installation directory." },
-          "dword": { "type": "boolean", "default": false, "description": "Write REG_DWORD using a decimal string from 0 to 4294967295. Otherwise write REG_SZ." }
+          "value": { "type": "string", "maxLength": 16384, "description": "REG_SZ data or an unsigned decimal integer string. In string values, Setup expands the case-sensitive {installDir} variable to the resolved installation directory." },
+          "dword": { "type": "boolean", "default": false, "description": "Write REG_DWORD using a decimal string from 0 to 4294967295." },
+          "qword": { "type": "boolean", "default": false, "description": "Write REG_QWORD using a decimal string from 0 to 18446744073709551615." }
         },
-        "if": { "required": ["dword"], "properties": { "dword": { "const": true } } },
+        "not": { "required": ["dword", "qword"], "properties": { "dword": { "const": true }, "qword": { "const": true } } },
+        "if": { "anyOf": [
+          { "required": ["dword"], "properties": { "dword": { "const": true } } },
+          { "required": ["qword"], "properties": { "qword": { "const": true } } }
+        ] },
         "then": { "properties": { "value": { "pattern": "^[0-9]+$" } } }
       }
     },
