@@ -195,6 +195,17 @@ The lifecycle harness builds two Setup.exe versions with a unique test product I
 .\examples\windows-service\Test-ServicePackage.ps1 -Cli $cli -Engine out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory out/service-acceptance
 ```
 
+### Interactive machine-scope acceptance
+
+Use a disposable Windows desktop with UAC enabled. Run the service harness above without `-RunElevated` from a regular PowerShell 7 window. The two Setup paths, unique product ID, and SCM service name are in `service-result.json`. Use the build that matches the Windows architecture.
+
+1. Open the version 1.0 Setup from that window with `Start-Process -FilePath $report.packages[0].Setup -ArgumentList '--gui' -Wait -PassThru`, where `$report` is the parsed JSON report. Decline the Windows UAC prompt. Verify exit code 5 and confirm that the generated service name, its Installed Apps entry, and `Program Files/RelaxPack.<productId>/App` are absent.
+2. Open the same package again, approve UAC and confirm installation. Verify the completion dialog and exit code 0. Check `Get-CimInstance Win32_Service -Filter "Name = '$($report.serviceName)'"` for a stopped LocalService worker with manual startup. In Windows Settings, open Installed Apps (Apps & features on Windows 10) and check the fixture's name, version, publisher, and size.
+3. Open the version 2.0 Setup in the same way and approve elevation. Verify the displayed version and the service's automatic startup mode. The worker should remain stopped immediately after the upgrade.
+4. Uninstall from the Settings entry, approve UAC, and confirm removal. Refresh Settings and verify that the entry, SCM service, and `App` directory are gone. The protected sibling uninstaller cache may remain.
+
+Record the Windows edition, build, architecture, account type, both Setup hashes, and the observed result of each step. The elevated SCM harness covers the silent lifecycle separately.
+
 The graphical installer lets the user edit the destination as a full Windows path before confirming an install or upgrade. Supplying `--directory` skips the editor. When repairing or uninstalling a copy installed at a custom path, pass that same path with `--directory`.
 
 Define optional installation components in `components` with `id`, `name`, and an optional `default` flag. Set `component` on each source assigned to one component. Sources without a component supply the required base files. All component files are included in the portable ZIP. Use Studio's Components tab for definitions and Files for source assignments.
