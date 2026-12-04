@@ -32,6 +32,16 @@ internal static class DriverDeviceTests
             "Post-reboot verification did not preserve the physical device.");
 
         fake.Next = DriverDeploymentResult.Success;
+        fake.Operational = false;
+        Check(Open().Apply(physical) == DriverDeploymentResult.RecoveryRequired && File.Exists(journal),
+            "The expected binding was credited while the device was not operational.");
+        int appliedCalls = fake.Operations;
+        fake.Operational = true;
+        Check(Open().Apply(physical) == DriverDeploymentResult.AlreadyInstalled && fake.Operations == appliedCalls,
+            "A health-only retry performed a second binding.");
+        Check(Open().Remove() == DriverDeploymentResult.Success && fake.Current == original,
+            "The recovered device did not restore the original binding.");
+
         fake.Current = new(root.InstanceId, root.HardwareId, newBinding, null);
         int calls = fake.Operations;
         Check(Open().Apply(root) == DriverDeploymentResult.RecoveryRequired && fake.Operations == calls,
@@ -87,8 +97,13 @@ internal static class DriverDeviceTests
             && Open().Remove() == DriverDeploymentResult.RebootRequired,
             "The replacement was considered complete before its required reboot.");
         fake.BootId = Guid.NewGuid();
-        Check(Open().Upgrade(next) == DriverDeploymentResult.Success && fake.Current!.Binding == next.Binding,
-            "Post-reboot replacement was not confirmed.");
+        fake.Operational = false;
+        Check(Open().Upgrade(next) == DriverDeploymentResult.RecoveryRequired && fake.Current!.Binding == next.Binding,
+            "Post-reboot replacement was confirmed before the device became operational.");
+        int replacementCalls = fake.Operations;
+        fake.Operational = true;
+        Check(Open().Upgrade(next) == DriverDeploymentResult.AlreadyInstalled && fake.Operations == replacementCalls,
+            "The post-reboot health retry rebound the driver.");
         fake.Next = DriverDeploymentResult.Success;
         Check(Open().Remove() == DriverDeploymentResult.Success && fake.Current == original,
             "Uninstall after upgrade did not restore the original pre-product binding.");
@@ -124,9 +139,11 @@ internal static class DriverDeviceTests
         public DriverDeploymentResult Next { get; set; } = DriverDeploymentResult.Success;
         public bool FailAfterChange { get; set; }
         public bool CreateUnbound { get; set; }
+        public bool Operational { get; set; } = true;
         public int Operations { get; private set; }
 
         public DriverDeviceSnapshot? Read(string instanceId) => Current?.InstanceId == instanceId ? Current : null;
+        public bool IsOperational(DriverDeviceSnapshot expected) => Operational && Current == expected;
 
         public DriverDeploymentResult Bind(DriverDeviceSnapshot expected, DriverDeviceBinding desired) =>
             Current == expected ? Change(expected with { Binding = desired }) : DriverDeploymentResult.RecoveryRequired;

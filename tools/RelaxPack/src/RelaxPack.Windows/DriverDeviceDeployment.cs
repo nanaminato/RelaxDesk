@@ -12,6 +12,7 @@ public interface IDriverDevices
 {
     Guid BootId { get; }
     DriverDeviceSnapshot? Read(string instanceId);
+    bool IsOperational(DriverDeviceSnapshot expected);
     // Implementations must operate on this exact instance and reject a changed snapshot.
     DriverDeploymentResult Bind(DriverDeviceSnapshot expected, DriverDeviceBinding desired);
     DriverDeploymentResult CreateRoot(DriverDeviceTarget target, Guid owner);
@@ -31,7 +32,8 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
     internal DriverDeviceTarget? RecordedTarget() => Read()?.Target;
 
     internal bool IsConfirmed(DriverDeviceTarget target) => Read() is { Phase: DriverDevicePhase.Applied } record
-        && record.Target == target && IsApplied(record, devices.Read(target.InstanceId));
+        && record.Target == target && devices.Read(target.InstanceId) is { } current
+        && IsApplied(record, current) && devices.IsOperational(current);
 
     public DriverDeploymentResult Apply(DriverDeviceTarget target)
     {
@@ -52,7 +54,7 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
             if (target.CreateRoot && current is not null || !target.CreateRoot && !MatchesDevice(target, current))
                 return DriverDeploymentResult.RecoveryRequired;
             if (current?.Binding == target.Binding)
-                return DriverDeploymentResult.AlreadyInstalled;
+                return devices.IsOperational(current) ? DriverDeploymentResult.AlreadyInstalled : DriverDeploymentResult.RecoveryRequired;
             record = new(target, current, target.CreateRoot ? Guid.NewGuid() : null, DriverDevicePhase.Apply, Boot());
             Write(record);
         }
@@ -62,8 +64,7 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
             // could also have been changed by another installer during a crash.
             if (!target.CreateRoot || record.Boot == Boot())
                 return DriverDeploymentResult.RecoveryRequired;
-            Write(record with { Phase = DriverDevicePhase.Applied });
-            return DriverDeploymentResult.AlreadyInstalled;
+            return Confirm(record, installing: true);
         }
         else if (IsUnboundOwnedRoot(record, current))
         {
@@ -117,7 +118,7 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
             return DriverDeploymentResult.RebootRequired;
         var current = devices.Read(record.Target.InstanceId);
         if (record.Phase == DriverDevicePhase.UpgradeReboot)
-            return IsApplied(record, current) ? FinishUpgrade(record) : DriverDeploymentResult.RecoveryRequired;
+            return IsApplied(record, current) ? FinishUpgrade(record, current!) : DriverDeploymentResult.RecoveryRequired;
         // A crash after binding and before committing the journal is ambiguous.
         // Observing the desired INF alone cannot establish the result of the call.
         var previous = record with { Target = record.Target with { Binding = record.PreviousBinding! } };
@@ -136,7 +137,7 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
         }
         var after = devices.Read(record.Target.InstanceId);
         if (outcome == DriverDeploymentResult.Success && IsApplied(record, after))
-            return FinishUpgrade(record);
+            return FinishUpgrade(record, after!);
         if (outcome == DriverDeploymentResult.Failed && IsApplied(previous, after))
         {
             Write(previous with { Phase = DriverDevicePhase.Applied, PreviousBinding = null });
@@ -145,10 +146,10 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
         return DriverDeploymentResult.RecoveryRequired;
     }
 
-    private DriverDeploymentResult FinishUpgrade(DriverDeviceReceipt record)
+    private DriverDeploymentResult FinishUpgrade(DriverDeviceReceipt record, DriverDeviceSnapshot current)
     {
         Write(record with { Phase = DriverDevicePhase.Applied, PreviousBinding = null });
-        return DriverDeploymentResult.Success;
+        return devices.IsOperational(current) ? DriverDeploymentResult.Success : DriverDeploymentResult.RecoveryRequired;
     }
 
     public DriverDeploymentResult Remove()
@@ -207,7 +208,12 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
         if (installing ? !IsApplied(record, current) : current != record.Before)
             return DriverDeploymentResult.RecoveryRequired;
         if (installing)
+        {
+            // Record ownership of the confirmed binding so retries can check health without rebinding.
             Write(record with { Phase = DriverDevicePhase.Applied });
+            if (!devices.IsOperational(current!))
+                return DriverDeploymentResult.RecoveryRequired;
+        }
         else
             Delete();
         return installing && repeat ? DriverDeploymentResult.AlreadyInstalled : DriverDeploymentResult.Success;

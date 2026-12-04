@@ -55,6 +55,8 @@ For dedicated-VM testing, opt into PnP or ROOT writes with `compile PROJECT [ENG
 
 Setup's `--log` emits stable result tokens for driver operations. `REBOOT_REQUIRED` pairs with exit code 3010. `RECOVERY_REQUIRED`, `DRIVER_FAILED`, and `DRIVER_VALIDATION_FAILED` use exit code 4 and include the driver ID. A completed validation-only run uses `DRIVER_VALIDATION_COMPLETE` and exit code 4. Successful and already-installed driver steps retain their individual `DRIVER` entries, followed by the overall Setup result.
 
+Device deployment and upgrade require Windows to report the exact bound instance as started without a configuration problem. If binding is confirmed but the device is unavailable or reports a problem, Setup keeps the recovery records and reports `RECOVERY_REQUIRED`. A retry can confirm that the same binding is now operational without binding it again.
+
 ## Release evidence
 
 Validate standard Viewer and Host framework-dependent and self-contained packages, plus both driver-bearing Host variants. Host service and elevated input retain self-contained deployment. Record file count, compressed size, runtime and native dependency footprint, installed bytes, and engine size and startup timing. Compare engine measurements using the same architecture, build flags and test machine.

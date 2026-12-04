@@ -29,9 +29,20 @@ public sealed unsafe partial class NativeDriverDevices(string hardwareId) : IDri
         var observed = WindowsDriverDeviceQuery.Inspect(instanceId);
         if (observed is null)
             return null;
+        return Snapshot(observed);
+    }
+
+    public bool IsOperational(DriverDeviceSnapshot expected)
+    {
+        var observed = WindowsDriverDeviceQuery.Inspect(expected.InstanceId);
+        return observed is { Started: true, Problem: 0 } && Snapshot(observed) == expected;
+    }
+
+    private DriverDeviceSnapshot Snapshot(DriverDeviceInspection observed)
+    {
         if (!observed.HardwareIds.Contains(hardwareId, StringComparer.OrdinalIgnoreCase))
             throw new InvalidDataException("The device instance has a different hardware ID.");
-        return new(instanceId, hardwareId, observed.Binding, observed.Owner);
+        return new(observed.InstanceId, hardwareId, observed.Binding, observed.Owner);
     }
 
     public bool CanBind(DriverDeviceSnapshot expected, DriverDeviceBinding desired)

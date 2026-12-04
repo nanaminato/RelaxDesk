@@ -44,8 +44,10 @@ public static unsafe partial class WindowsDriverDeviceQuery
         int result = Status(out uint status, out uint problem, node, 0);
         if (result != NoSuchNode)
             Check(result);
+        const uint started = 0x8, hasProblem = 0x400;
         return new(instanceId, ids, new(inf, version), owner,
-            result == 0 ? (status & 8) != 0 : null, result == 0 ? problem : null);
+            result == 0 ? (status & started) != 0 : null,
+            result == 0 ? ((status & hasProblem) != 0 ? problem : 0u) : null);
     }
 
     public static DriverDeviceInspection[] Find(string hardwareId)
