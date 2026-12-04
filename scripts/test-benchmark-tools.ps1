@@ -35,4 +35,18 @@ try {
     Check ($null -eq $rows[0].CpuPercent -and $rows[0].WorkingSetBytes -gt 0 -and $rows[0].StartedUtcTicks -eq $starts[$PID]) 'First CPU sample/working set/identity contract'
     Reject { & "$PSScriptRoot/measure-resources.ps1" -ProcessIds @($PID,$PID) -Seconds 1 -OutputPath $one } 'Duplicate PID accepted'
 } finally { $self.Dispose() }
-Write-Output "PASS $checks benchmark identity/quoting/actual resource sampling contracts; no desktop or input exercised; fixtures=$OutputDirectory"
+
+$adaptiveLog = Join-Path $OutputDirectory 'adaptive-reconnect.log'
+$attempt = '0123456789abcdef0123456789abcdef'
+@"
+I RelaxDesk: first_frame_presented correlation_id=$attempt after_connect_ms=431 attempt_ms=2871 reconnect=True video_path=DirectTcp control_path=DirectTcp
+I RelaxDesk: adaptive_path correlation_id=$attempt after_connect_ms=6007 video_path=DirectQuic control_path=DirectTcp
+"@ | Set-Content -LiteralPath $adaptiveLog -Encoding utf8
+$adaptiveJson = & python "$PSScriptRoot/summarize-adaptive-first-frames.py" $adaptiveLog $adaptiveLog
+Check ($LASTEXITCODE -eq 0) 'Adaptive reconnect log could not be summarized'
+$adaptive = $adaptiveJson | ConvertFrom-Json
+$transitions = @($adaptive.groups[0].observed_path_changes)
+Check ($adaptive.groups[0].reconnect -and $adaptive.duplicate_records -eq 2 -and $transitions.Count -eq 1) 'Duplicate exports or missing path transition'
+$transition = $transitions[0]
+Check ($transition.channel -eq 'video' -and $transition.from -eq 'DirectTcp' -and $transition.to -eq 'DirectQuic' -and $transition.count -eq 1 -and $transition.observed_after_connect_ms.p50 -eq 6007) 'Incorrect transition from the reconnect first-frame path'
+Write-Output "PASS $checks benchmark and adaptive summary contracts; no desktop or input exercised; fixtures=$OutputDirectory"
