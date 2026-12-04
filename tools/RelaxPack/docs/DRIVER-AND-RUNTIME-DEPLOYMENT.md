@@ -39,6 +39,8 @@ Uninstall detaches shared entries from the product receipt without deleting thei
 
 During uninstall, reconcile driver operations before removing maintenance files and keep the worker and journal until pending reboots are confirmed. Never force-delete a driver package still used by other devices. Record the prior package and binding before upgrades. An ambiguous rollback leaves recoverable state and an error result. Generic external actions remain independent.
 
+The device transaction model journals a specific device instance, its hardware ID, the desired INF/version, the prior binding, the boot session, and a ROOT ownership token where applicable. PnP removal restores the exact prior binding and preserves the device. ROOT removal requires the recorded token. An interrupted physical binding is ambiguous even when the current INF matches the desired one. Interrupted ROOT creation can be confirmed after boot changes if the instance, hardware ID, binding and ownership token match. The separate fake-device tests run with `--driver-store-tests`. Connecting these rules to native device operations requires an adapter that can enforce the exact instance, recover the ownership marker, and verify the boot session.
+
 ## Release evidence
 
 Validate standard Viewer and Host framework-dependent and self-contained packages, plus both driver-bearing Host variants. Host service and elevated input retain self-contained deployment. Record file count, compressed size, runtime and native dependency footprint, installed bytes, and engine size and startup timing. Compare engine measurements using the same architecture, build flags and test machine.

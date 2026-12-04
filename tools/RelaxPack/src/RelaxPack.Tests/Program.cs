@@ -10,6 +10,7 @@ using RelaxPack.Windows;
 if (args is ["--driver-store-tests", var driverTestsDirectory])
 {
     DriverStoreTests.Run(Path.Combine(Path.GetFullPath(driverTestsDirectory), Guid.NewGuid().ToString("N")));
+    DriverDeviceTests.Run(Path.Combine(Path.GetFullPath(driverTestsDirectory), Guid.NewGuid().ToString("N")));
     return 0;
 }
 if (args is ["--driver-store-preflight", var driverRoot, var driverInf, var driverCatalog, var driverTarget, _, ..])
@@ -28,6 +29,7 @@ if (args.Length is not (2 or 4))
 string engine = Path.GetFullPath(args[0]);
 string work = Path.Combine(Path.GetFullPath(args[1]), "acceptance-" + Guid.NewGuid().ToString("N"));
 DriverStoreTests.Run(Path.Combine(work, "driver-store-model"));
+DriverDeviceTests.Run(Path.Combine(work, "driver-device-model"));
 string source = Path.Combine(work, "files");
 string root = Path.Combine(work, "installed");
 string file = Path.Combine(root, "nested", "app.txt");
