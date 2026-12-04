@@ -236,8 +236,10 @@ public static class PackageCompiler
                 throw ProjectValidation.Error("$.drivers", $"A driver package requires RelaxPack Bootstrapper {required} or later.");
             if (driverStoreDeployment && project.Drivers!.Any(driver => driver.Mode != "store") != driverDeviceDeployment)
                 throw ProjectValidation.Error("$.drivers", "Choose store deployment for store drivers or device deployment for PnP and ROOT drivers.");
-            if (project.PortableZip || project.RegisterInstalledApp)
-                throw ProjectValidation.Error("$.drivers", "Turn off portable ZIP output and Installed Apps registration for experimental driver packages.");
+            if (project.PortableZip)
+                throw ProjectValidation.Error("$.portableZip", "Driver packages require Setup and cannot be published as a portable ZIP.");
+            if (driverValidationOnly && project.RegisterInstalledApp)
+                throw ProjectValidation.Error("$.registerInstalledApp", "A driver validation package cannot register an installed application.");
             using var image = File.OpenRead(enginePath);
             Bundle.GetPayloadEnd(image, out Machine machine);
             string? architecture = machine switch { Machine.Amd64 => "x64", Machine.Arm64 => "arm64", _ => null };

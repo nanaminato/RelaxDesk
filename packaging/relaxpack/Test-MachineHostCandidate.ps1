@@ -74,6 +74,16 @@ $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
 $active = if (Test-Path -LiteralPath $stateFile) { Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json -AsHashtable }
 $app = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "RelaxPack.$product/App"
 $receiptPath = Join-Path $app '.relaxpack.json'
+$registration = "HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/RelaxPack.$product"
+$cache = Join-Path (Split-Path -Parent $app) 'Uninstallers'
+function Confirm-CachedUninstaller([string]$worker) {
+    $sha = [IO.Path]::GetFileNameWithoutExtension($worker)
+    if ((Split-Path -Parent $worker) -ine $cache -or $sha -cnotmatch '^[a-f0-9]{64}$' -or
+        [IO.Path]::GetExtension($worker) -ine '.exe' -or
+        (Get-FileHash -LiteralPath $worker).Hash -ine $sha) {
+        throw 'Installed Apps did not point to a verified protected maintenance executable.'
+    }
+}
 $pending = if (Test-Path -LiteralPath $rebootFile) { Get-Content -LiteralPath $rebootFile -Raw | ConvertFrom-Json -AsHashtable }
 if ($pending) {
     if ($pending.phase -cne $Phase -or $pending.packageSha256 -cne $identity.packageSha256) {
@@ -82,7 +92,8 @@ if ($pending) {
     if ($pending.boot -eq $boot) { Write-Output 'Restart Windows before retrying this operation.'; exit 3010 }
 }
 if ($Phase -eq 'Install' -and !$pending) {
-    if ($active -or (Test-Path -LiteralPath $app) -or @(Invoke-Pack inspect --driver-hardware $hardwareId).Count -or
+    if ($active -or (Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $registration) -or
+        @(Invoke-Pack inspect --driver-hardware $hardwareId).Count -or
         (Invoke-Pack inspect --driver-store $sourceInf x64 'RelaxDeskVirtualMicrophone.sys').publishedInf) {
         throw 'Use a clean snapshot without an installed Host candidate, microphone instance or staged candidate driver.'
     }
@@ -95,8 +106,15 @@ if ($Phase -eq 'Install' -and !$pending) {
 
 $log = Join-Path $evidence "$Phase-$([guid]::NewGuid().ToString('N')).log"
 $arguments = @('--silent','--language','en-US','--log',$log)
-if ($Phase -eq 'Uninstall') { $arguments += '--uninstall' }
-$setupConsole = & $setup @arguments 2>&1
+$worker = $setup
+if ($Phase -eq 'Uninstall') {
+    if ($active.cachedUninstaller) {
+        $worker = $active.cachedUninstaller
+        Confirm-CachedUninstaller $worker
+        $arguments += @('--uninstall-machine-receipt','--product-id',$product)
+    } else { $arguments += '--uninstall' }
+}
+$setupConsole = & $worker @arguments 2>&1
 $code = $LASTEXITCODE
 $setupConsole | Set-Content -LiteralPath "$log.console.txt" -Encoding utf8
 if ($code -eq 3010) {
@@ -107,7 +125,9 @@ if ($code -eq 3010) {
 if ($code) { throw "Setup returned $code. See $log." }
 $devices = @(Invoke-Pack inspect --driver-hardware $hardwareId)
 if ($Phase -eq 'Uninstall') {
-    if ((Test-Path -LiteralPath $app) -or $devices.Count) { throw 'Uninstall left the Host or its ROOT device.' }
+    if ((Test-Path -LiteralPath $app) -or $devices.Count -or (Test-Path -LiteralPath $registration)) {
+        throw 'Uninstall left the Host, its ROOT device or Installed Apps registration.'
+    }
     $stored = Invoke-Pack inspect --driver-store $active.inf x64 'RelaxDeskVirtualMicrophone.sys'
     if ($stored.publishedInf) { throw 'Uninstall left the candidate driver publication in Driver Store.' }
     Remove-Item -LiteralPath $stateFile
@@ -142,6 +162,17 @@ if ($Phase -eq 'Uninstall') {
     if ($active) {
         $priorStore = Invoke-Pack inspect --driver-store $active.inf x64 'RelaxDeskVirtualMicrophone.sys'
         if ($priorStore.publishedInf) { throw 'Upgrade did not retire the previous driver package.' }
+    }
+    if ($package.manifest.registerInstalledApp) {
+        $installedApp = Get-ItemProperty -LiteralPath $registration
+        $match = [regex]::Match($installedApp.QuietUninstallString,
+            '^"([^"]+)" --uninstall-machine-receipt --product-id ' + [regex]::Escape($product) + ' --silent$')
+        if (!$match.Success -or $installedApp.InstallLocation -ine $app -or $installedApp.DisplayVersion -cne $identity.version) {
+            throw 'Unexpected machine Installed Apps registration.'
+        }
+        $worker = $match.Groups[1].Value
+        Confirm-CachedUninstaller $worker
+        $identity.cachedUninstaller = $worker
     }
     $identity.instanceId = $devices[0].instanceId
     $identity.owner = $devices[0].owner

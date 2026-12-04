@@ -154,6 +154,16 @@ var deviceSetup = PackageCompiler.CompileWithArtifacts(driverProject with { Port
 Require(PackageCompiler.Inspect(deviceSetup.Path, deviceSetup.Sha256).Manifest is
     { DriverStoreDeployment: true, DriverDeviceDeployment: true, DriverValidationOnly: false, Drivers: [{ Mode: "root" }] },
     "Device package did not preserve its explicit deployment mode.");
+var registeredDeviceSetup = PackageCompiler.CompileWithArtifacts(
+    driverProject with { PortableZip = false, RegisterInstalledApp = true }, projectPath, engine,
+    Path.Combine(work, "driver-device-registered"), driverDeviceDeployment: true)[0];
+Require(PackageCompiler.Inspect(registeredDeviceSetup.Path).Manifest is
+    { Scope: "machine", DriverDeviceDeployment: true, RegisterInstalledApp: true },
+    "Device setup did not preserve the machine Installed Apps declaration.");
+Require(ProjectValidation.FieldPath(Expect<InvalidDataException>(() => PackageCompiler.CompileWithArtifacts(
+    driverProject with { PortableZip = false, RegisterInstalledApp = true }, projectPath, engine,
+    Path.Combine(work, "driver-validation-registered"), driverValidationOnly: true))) == "$.registerInstalledApp",
+    "Validation-only driver setup accepted Installed Apps registration.");
 foreach (string path in new[] { "../x", "aux.txt", "name:stream", "c:/foo", "a/..", @"a\b", "a." })
     Expect<InvalidDataException>(() => Paths.ValidateRelative(path));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files"), new("files")] }, projectPath));
