@@ -64,7 +64,51 @@ internal static class DriverDeviceTests
         Check(Open().Apply(physical) == DriverDeploymentResult.RecoveryRequired
             && Open().Remove() == DriverDeploymentResult.RecoveryRequired && File.Exists(journal),
             "An ambiguous physical bind was adopted or reverted on retry.");
+        CheckVersionReplacement(directory, physical, original, root);
         Console.WriteLine("PASS device binding, ownership, interruption and reboot recovery.");
+    }
+
+    private static void CheckVersionReplacement(string directory, DriverDeviceTarget first, DriverDeviceSnapshot original,
+        DriverDeviceTarget root)
+    {
+        string journal = Path.Combine(directory, "upgrade.json");
+        var fake = new DeviceModel { Current = original };
+        DriverDeviceDeployment Open() => new(fake, journal);
+        var next = first with { Binding = new("oem52.inf", "3.0.0.0") };
+        Check(Open().Apply(first) == DriverDeploymentResult.Success, "First driver binding failed.");
+        Check(Open().Upgrade(first with { Binding = new("oem11.inf", "1.0.0.0") }) == DriverDeploymentResult.Failed,
+            "Upgrade accepted a downgrade.");
+        fake.Next = DriverDeploymentResult.Failed;
+        Check(Open().Upgrade(next) == DriverDeploymentResult.Failed && fake.Current!.Binding == first.Binding,
+            "A failed upgrade did not retain the previously confirmed binding.");
+        fake.Next = DriverDeploymentResult.RebootRequired;
+        Check(Open().Upgrade(next) == DriverDeploymentResult.RebootRequired
+            && Open().Apply(next) == DriverDeploymentResult.RebootRequired
+            && Open().Remove() == DriverDeploymentResult.RebootRequired,
+            "The replacement was considered complete before its required reboot.");
+        fake.BootId = Guid.NewGuid();
+        Check(Open().Upgrade(next) == DriverDeploymentResult.Success && fake.Current!.Binding == next.Binding,
+            "Post-reboot replacement was not confirmed.");
+        fake.Next = DriverDeploymentResult.Success;
+        Check(Open().Remove() == DriverDeploymentResult.Success && fake.Current == original,
+            "Uninstall after upgrade did not restore the original pre-product binding.");
+
+        fake.Current = null;
+        Check(Open().Apply(root) == DriverDeploymentResult.Success, "Original ROOT creation failed.");
+        Guid? marker = fake.Current?.Owner;
+        var rootNext = root with { Binding = next.Binding };
+        Check(Open().Upgrade(rootNext) == DriverDeploymentResult.Success && fake.Current?.Owner == marker
+            && fake.Current?.Binding == rootNext.Binding, "ROOT replacement did not preserve its device identity.");
+        Check(Open().Remove() == DriverDeploymentResult.Success && fake.Current is null,
+            "ROOT removal failed after driver replacement.");
+
+        fake.Current = original;
+        Check(Open().Apply(first) == DriverDeploymentResult.Success, "Repeat first binding failed.");
+        fake.FailAfterChange = true;
+        Check(Open().Upgrade(next) == DriverDeploymentResult.RecoveryRequired
+            && Open().Apply(next) == DriverDeploymentResult.RecoveryRequired
+            && Open().Remove() == DriverDeploymentResult.RecoveryRequired && File.Exists(journal),
+            "An ambiguous replacement discarded its recovery record.");
     }
 
     private static void Check(bool condition, string message)
@@ -102,6 +146,8 @@ internal static class DriverDeviceTests
         private DriverDeploymentResult Change(DriverDeviceSnapshot? value)
         {
             Operations++;
+            if (Next == DriverDeploymentResult.Failed)
+                return Next;
             Current = value;
             if (FailAfterChange)
                 throw new UnauthorizedAccessException();

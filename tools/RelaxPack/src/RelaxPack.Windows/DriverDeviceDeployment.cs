@@ -18,10 +18,11 @@ public interface IDriverDevices
     DriverDeploymentResult RemoveRoot(DriverDeviceSnapshot expected);
 }
 
-public enum DriverDevicePhase { Apply, Applied, ApplyReboot, Remove, RemoveReboot }
+public enum DriverDevicePhase { Apply, Applied, ApplyReboot, Remove, RemoveReboot, Upgrade, UpgradeReboot }
 
 public sealed record DriverDeviceReceipt(DriverDeviceTarget Target, DriverDeviceSnapshot? Before, Guid? Owner,
-    DriverDevicePhase Phase, Guid Boot);
+    DriverDevicePhase Phase, Guid Boot,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DriverDeviceBinding? PreviousBinding = null);
 
 // The caller holds the machine product transaction lock. The journal must be
 // outside the application directory and inherit the protected container ACL.
@@ -35,6 +36,8 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
         var record = Read();
         if (record is not null)
         {
+            if (record.Phase is DriverDevicePhase.Upgrade or DriverDevicePhase.UpgradeReboot)
+                return record.Target == target ? ContinueUpgrade(record) : DriverDeploymentResult.RecoveryRequired;
             if (record.Target != target || record.Phase is DriverDevicePhase.Remove or DriverDevicePhase.RemoveReboot)
                 return DriverDeploymentResult.RecoveryRequired;
             if (record.Phase is DriverDevicePhase.Applied or DriverDevicePhase.ApplyReboot)
@@ -74,11 +77,85 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
         return RecordOutcome(record, outcome, installing: true);
     }
 
+    public DriverDeploymentResult Upgrade(DriverDeviceTarget target)
+    {
+        Validate(target);
+        var record = Read();
+        if (record is null)
+            return DriverDeploymentResult.RecoveryRequired;
+        if (record.Phase is DriverDevicePhase.Upgrade or DriverDevicePhase.UpgradeReboot)
+            return record.Target == target ? ContinueUpgrade(record) : DriverDeploymentResult.RecoveryRequired;
+        if (record.Phase != DriverDevicePhase.Applied
+            || !string.Equals(record.Target.InstanceId, target.InstanceId, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(record.Target.HardwareId, target.HardwareId, StringComparison.OrdinalIgnoreCase)
+            || record.Target.CreateRoot != target.CreateRoot)
+            return DriverDeploymentResult.RecoveryRequired;
+        if (record.Target.Binding == target.Binding)
+            return Confirm(record, installing: true);
+        if (Version.Parse(target.Binding.Version!) <= Version.Parse(record.Target.Binding.Version!))
+            return DriverDeploymentResult.Failed;
+        if (!IsApplied(record, devices.Read(record.Target.InstanceId)))
+            return DriverDeploymentResult.RecoveryRequired;
+        record = record with
+        {
+            Target = target,
+            PreviousBinding = record.Target.Binding,
+            Phase = DriverDevicePhase.Upgrade,
+            Boot = Boot()
+        };
+        Write(record);
+        return ContinueUpgrade(record);
+    }
+
+    private DriverDeploymentResult ContinueUpgrade(DriverDeviceReceipt record)
+    {
+        Guid boot = Boot();
+        if (record.Phase == DriverDevicePhase.UpgradeReboot && record.Boot == boot)
+            return DriverDeploymentResult.RebootRequired;
+        var current = devices.Read(record.Target.InstanceId);
+        if (record.Phase == DriverDevicePhase.UpgradeReboot)
+            return IsApplied(record, current) ? FinishUpgrade(record) : DriverDeploymentResult.RecoveryRequired;
+        // A crash after binding and before committing the journal is ambiguous.
+        // Observing the desired INF alone cannot establish the result of the call.
+        var previous = record with { Target = record.Target with { Binding = record.PreviousBinding! } };
+        if (!IsApplied(previous, current))
+            return DriverDeploymentResult.RecoveryRequired;
+        if (record.Boot != boot)
+        {
+            record = record with { Boot = boot };
+            Write(record);
+        }
+        var outcome = Invoke(() => devices.Bind(current!, record.Target.Binding));
+        if (outcome == DriverDeploymentResult.RebootRequired)
+        {
+            Write(record with { Phase = DriverDevicePhase.UpgradeReboot });
+            return outcome;
+        }
+        var after = devices.Read(record.Target.InstanceId);
+        if (outcome == DriverDeploymentResult.Success && IsApplied(record, after))
+            return FinishUpgrade(record);
+        if (outcome == DriverDeploymentResult.Failed && IsApplied(previous, after))
+        {
+            Write(previous with { Phase = DriverDevicePhase.Applied, PreviousBinding = null });
+            return outcome;
+        }
+        return DriverDeploymentResult.RecoveryRequired;
+    }
+
+    private DriverDeploymentResult FinishUpgrade(DriverDeviceReceipt record)
+    {
+        Write(record with { Phase = DriverDevicePhase.Applied, PreviousBinding = null });
+        return DriverDeploymentResult.Success;
+    }
+
     public DriverDeploymentResult Remove()
     {
         var record = Read();
         if (record is null)
             return DriverDeploymentResult.Success;
+        if (record.Phase is DriverDevicePhase.Upgrade or DriverDevicePhase.UpgradeReboot)
+            return record.Phase == DriverDevicePhase.UpgradeReboot && record.Boot == Boot()
+                ? DriverDeploymentResult.RebootRequired : DriverDeploymentResult.RecoveryRequired;
         if (record.Phase == DriverDevicePhase.RemoveReboot)
             return Confirm(record, installing: false);
         if (record.Phase == DriverDevicePhase.ApplyReboot && record.Boot == Boot())
@@ -174,6 +251,10 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
                 ?? throw new InvalidDataException("The driver device journal is empty.");
             Validate(receipt.Target);
             if (!Enum.IsDefined(receipt.Phase) || receipt.Boot == Guid.Empty
+                || ((receipt.Phase is DriverDevicePhase.Upgrade or DriverDevicePhase.UpgradeReboot)
+                    != (receipt.PreviousBinding is not null))
+                || (receipt.PreviousBinding is { } prior && (!ValidBinding(prior) || prior.PublishedInf is null
+                    || Version.Parse(prior.Version!) >= Version.Parse(receipt.Target.Binding.Version!)))
                 || (receipt.Target.CreateRoot ? receipt.Before is not null || receipt.Owner is null || receipt.Owner == Guid.Empty
                     : receipt.Owner is not null || !MatchesDevice(receipt.Target, receipt.Before) || !ValidBinding(receipt.Before!.Binding)))
                 throw new InvalidDataException("The driver device journal is inconsistent.");
