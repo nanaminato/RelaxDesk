@@ -72,6 +72,11 @@ public sealed record DeploymentPlan(int FormatVersion, Product Product, string S
                     new("verify-driver-packages", ["install", "upgrade", "repair"], "read-protected-staging-and-windows-catalog-trust",
                         "abort-before-replacement")
                 } : [],
+                .. drivers.Any(driver => driver.Mode != "store") ? new PlannedOperation[]
+                {
+                    new("verify-driver-device-targets", ["install", "upgrade", "repair"], "read-windows-device-state",
+                        "abort-before-replacement")
+                } : [],
                 new("replace-installation", ["upgrade", "repair"], "rename-in-install-parent", "restore-backup-if-replacement-fails"),
                 new("publish-new-installation", ["install"], "rename-in-install-parent", "discard-staging"),
                 .. drivers.Length > 0 ? new PlannedOperation[]

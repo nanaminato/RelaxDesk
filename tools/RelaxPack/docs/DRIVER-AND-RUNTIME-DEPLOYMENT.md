@@ -57,6 +57,8 @@ Setup's `--log` emits stable result tokens for driver operations. `REBOOT_REQUIR
 
 Device deployment and upgrade require Windows to report the exact bound instance as started without a configuration problem. If binding is confirmed but the device is unavailable or reports a problem, Setup keeps the recovery records and reports `RECOVERY_REQUIRED`. A retry can confirm that the same binding is now operational without binding it again.
 
+Before committing application files, Setup checks any newly selected device targets. PnP requires one present device instance matching the declared hardware ID. ROOT requires both the declared hardware ID and the generated instance ID to be unoccupied. Setup checks newly selected targets again before acquiring a Store claim. If a target changes between those checks, it keeps the recovery state and stops publication. Existing deployments continue to use their recorded instance.
+
 ## Release evidence
 
 Validate standard Viewer and Host framework-dependent and self-contained packages, plus both driver-bearing Host variants. Host service and elevated input retain self-contained deployment. Record file count, compressed size, runtime and native dependency footprint, installed bytes, and engine size and startup timing. Compare engine measurements using the same architecture, build flags and test machine.

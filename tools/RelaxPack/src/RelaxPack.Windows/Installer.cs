@@ -279,6 +279,7 @@ public static class Installer
             if (deployed.Drivers is { Length: > 0 } selectedDrivers)
                 DriverPackagePreflight.Verify(staging, selectedDrivers, requireIsolatedDirectory: true);
             driverStore?.VerifyUpgrade(root, old, staging, deployed);
+            var driverTargets = driverStore?.VerifyDevices(deployed);
             deployed = deployed with { OwnedShortcuts = ShortcutDeployment.Stage(staging, root, deployed) };
             shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts, verifyOnly: true);
             using (var receipt = new FileStream(Path.Combine(staging, Paths.ReceiptName), FileMode.CreateNew))
@@ -352,7 +353,7 @@ public static class Installer
             }
             // Once driver publication starts, file rollback alone cannot unwind
             // Windows state. Keep the published receipt and any previous tree.
-            driverStore?.Publish(root, deployed, backup, old);
+            driverStore?.Publish(root, deployed, backup, old, driverTargets);
             try
             {
                 if (operation == "install")

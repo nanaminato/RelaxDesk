@@ -6,6 +6,15 @@ namespace RelaxPack.Windows;
 
 internal sealed class DriverStoreProductDeployment(string container, Action<string> log)
 {
+    public Dictionary<string, string> VerifyDevices(Manifest desired)
+    {
+        var targets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var driver in desired.Drivers ?? [])
+            if (driver.Mode != "store")
+                targets.Add(driver.Id, ResolveDeviceInstance(desired.Product.Id, driver, beforeCommit: true));
+        return targets;
+    }
+
     public void VerifyUpgrade(string appRoot, Manifest? prior, string staging, Manifest desired)
     {
         if (prior?.Drivers is not { Length: > 0 } oldDrivers)
@@ -39,7 +48,8 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
             && after.TryGetValue(entry.Path, out var second) && first.Sha256 == second.Sha256 && first.Bytes == second.Bytes);
     }
 
-    public void Publish(string appRoot, Manifest? installed, string? backupRoot = null, Manifest? prior = null)
+    public void Publish(string appRoot, Manifest? installed, string? backupRoot = null, Manifest? prior = null,
+        IReadOnlyDictionary<string, string>? verifiedTargets = null)
     {
         foreach (var driver in installed?.Drivers ?? [])
         {
@@ -47,6 +57,9 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
             var native = new NativeDriverStore(inspected);
             var identity = NativeDriverStore.Identify(inspected);
             string? deviceInstance = driver.Mode == "store" ? null : ResolveDeviceInstance(installed!.Product.Id, driver);
+            if (verifiedTargets?.TryGetValue(driver.Id, out string? verifiedInstance) == true
+                && !string.Equals(deviceInstance, verifiedInstance, StringComparison.OrdinalIgnoreCase))
+                throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
             var claim = new DriverStoreClaim(installed!.Product.Id, driver.Id, deviceInstance);
             var previous = prior?.Drivers?.SingleOrDefault(item => item.Id.Equals(driver.Id, StringComparison.OrdinalIgnoreCase));
             DriverStoreIdentity? superseded = previous is not null && !SamePayload(prior!, installed, previous)
@@ -110,7 +123,7 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
         }
     }
 
-    private string ResolveDeviceInstance(string productId, InstallDriver driver)
+    private string ResolveDeviceInstance(string productId, InstallDriver driver, bool beforeCommit = false)
     {
         string hardwareId = driver.HardwareId!;
         var target = DeviceDeployment(driver).RecordedTarget();
@@ -120,16 +133,25 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
                 throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
             return target.InstanceId;
         }
+        string? instance = SelectUnrecordedTarget(productId, driver, WindowsDriverDeviceQuery.Find(hardwareId),
+            WindowsDriverDeviceQuery.Inspect);
+        return instance ?? throw new DriverStoreDeploymentException(driver.Id,
+            beforeCommit ? DriverDeploymentResult.Failed : DriverDeploymentResult.RecoveryRequired);
+    }
+
+    internal static string? SelectUnrecordedTarget(string productId, InstallDriver driver, DriverDeviceInspection[] matches,
+        Func<string, DriverDeviceInspection?> inspect)
+    {
         if (driver.Mode == "root")
         {
+            if (matches.Length != 0)
+                return null;
             byte[] name = Encoding.UTF8.GetBytes(productId.ToUpperInvariant() + "\0" + driver.Id.ToUpperInvariant());
             var suffix = Convert.ToHexString(SHA256.HashData(name).AsSpan(0, 12));
-            return $"{hardwareId}\\{suffix}";
+            string instance = $"{driver.HardwareId}\\{suffix}";
+            return inspect(instance) is null ? instance : null;
         }
-        var matches = WindowsDriverDeviceQuery.Find(hardwareId);
-        if (matches is not [{ } candidate] || candidate.Started is null)
-            throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
-        return candidate.InstanceId;
+        return matches is [{ Started: not null } candidate] ? candidate.InstanceId : null;
     }
 
     private void PublishDevice(InstallDriver driver, string instance, DriverDeviceBinding binding)

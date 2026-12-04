@@ -160,6 +160,8 @@ internal static class StudioStrings
         ["StudioPlan.check-staging-space"] = ["Check free disk space", "检查可用磁盘空间", "檢查可用磁碟空間", "空きディスク容量を確認"],
         ["StudioPlan.stage-and-verify"] = ["Stage and verify files", "暂存并校验文件", "暫存並驗證檔案", "ファイルを準備して検証"],
         ["StudioPlan.verify-driver-packages"] = ["Verify driver signatures", "验证驱动签名", "驗證驅動程式簽章", "ドライバーの署名を検証"],
+        ["StudioPlan.verify-driver-device-targets"] = ["Verify target devices", "检查目标设备", "檢查目標裝置", "対象デバイスを確認"],
+        ["StudioPlan.read-windows-device-state"] = ["Read Windows device state", "读取 Windows 设备状态", "讀取 Windows 裝置狀態", "Windows デバイスの状態を読み取り"],
         ["StudioPlan.publish-driver-deployments"] = ["Deploy drivers", "部署驱动", "部署驅動程式", "ドライバーを展開"],
         ["StudioPlan.remove-driver-deployments"] = ["Remove owned driver deployments", "移除本安装包管理的驱动", "移除本套件管理的驅動程式", "このパッケージが管理するドライバーを削除"],
         ["StudioPlan.administrator-token"] = ["Administrator rights", "管理员权限", "系統管理員權限", "管理者権限"],

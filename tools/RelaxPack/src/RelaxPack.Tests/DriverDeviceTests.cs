@@ -1,4 +1,5 @@
 using RelaxPack.Windows;
+using RelaxPack.Core;
 
 internal static class DriverDeviceTests
 {
@@ -7,6 +8,7 @@ internal static class DriverDeviceTests
         Directory.CreateDirectory(directory);
         if (OperatingSystem.IsWindows())
             CheckRootModels(directory);
+        CheckTargetSelection();
         string journal = Path.Combine(directory, "device.json");
         var oldBinding = new DriverDeviceBinding("oem15.inf", "1.0.0.0");
         var newBinding = new DriverDeviceBinding("oem28.inf", "2.0.0.0");
@@ -78,6 +80,29 @@ internal static class DriverDeviceTests
             "An ambiguous physical bind was adopted or reverted on retry.");
         CheckVersionReplacement(directory, physical, original, root);
         Console.WriteLine("PASS device binding, ownership, interruption and reboot recovery.");
+    }
+
+    private static void CheckTargetSelection()
+    {
+        const string hardware = @"PCI\VEN_1234&DEV_0042";
+        const string root = @"ROOT\RELAXPACK_EXAMPLE";
+        var driver = new InstallDriver("example", "Driver/example.inf", "Driver/example.cat", "x64", "pnp", ["example.sys"], hardware);
+        var present = new DriverDeviceInspection(hardware + @"\FIRST", [hardware], new(null, null), null, true, 0);
+        var phantom = present with { InstanceId = hardware + @"\SECOND", Started = null, Problem = null };
+        string? Select(DriverDeviceInspection[] matches) =>
+            DriverStoreProductDeployment.SelectUnrecordedTarget("Example.Product", driver, matches, _ => null);
+        Check(Select([present]) == present.InstanceId, "A uniquely identified PnP instance did not pass selection.");
+        Check(Select([]) is null && Select([phantom]) is null && Select([present, phantom]) is null,
+            "A missing, non-present or ambiguous PnP instance passed selection.");
+
+        driver = driver with { Mode = "root", HardwareId = root };
+        string? target = Select([]);
+        Check(target is not null && target.StartsWith(root + "\\", StringComparison.Ordinal) && target == Select([]),
+            "An available ROOT instance ID was not deterministic.");
+        var occupant = present with { HardwareIds = [root], InstanceId = target! };
+        Check(Select([occupant]) is null && DriverStoreProductDeployment.SelectUnrecordedTarget(
+            "Example.Product", driver, [], _ => occupant) is null,
+            "An existing ROOT hardware ID or exact instance passed selection.");
     }
 
     private static void CheckRootModels(string directory)
