@@ -76,6 +76,26 @@ try {
     }
 
     $example = Join-Path $PSScriptRoot 'examples/files/project.json'
+    $schema = Join-Path $PSScriptRoot 'relaxpack.schema.json'
+    $schemaProject = Get-Content -LiteralPath $example -Raw | ConvertFrom-Json -AsHashtable
+    foreach ($boundary in @(
+        @{ Type = 'dword'; Value = '4294967295'; Valid = $true },
+        @{ Type = 'dword'; Value = '4294967296'; Valid = $false },
+        @{ Type = 'qword'; Value = '00018446744073709551615'; Valid = $true },
+        @{ Type = 'qword'; Value = '18446744073709551616'; Valid = $false },
+        @{ Type = 'qword'; Value = '0'; Valid = $true },
+        @{ Type = 'qword'; Value = "1`n"; Valid = $false }
+    )) {
+        $entry = @{ key = 'Software/Example'; name = 'Counter'; value = $boundary.Value }
+        $entry[$boundary.Type] = $true
+        $schemaProject.registry = @($entry)
+        $json = $schemaProject | ConvertTo-Json -Depth 20
+        if ((Test-Json -Json $json -SchemaFile $schema -ErrorAction SilentlyContinue) -ne $boundary.Valid) {
+            throw "JSON Schema returned the wrong result for $($boundary.Type) value '$($boundary.Value)'."
+        }
+    }
+    Write-Host 'PASS: JSON Schema enforces unsigned DWORD and QWORD decimal boundaries.'
+
     foreach ($scenario in @(
         @{ Inputs = @{ scope = 'invalid' }; Path = '$.scope' },
         @{ Inputs = @{ installDirectory = '{localAppData}/../escape' }; Path = '$.installDirectory' },
