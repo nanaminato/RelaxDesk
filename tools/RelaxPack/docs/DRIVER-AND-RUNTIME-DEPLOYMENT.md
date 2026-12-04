@@ -76,3 +76,5 @@ The x64 device-deployment build measured 5,668,864 bytes, an increase of 243,712
 The x64 shared-claims build measured 5,737,472 bytes, an increase of 68,608 bytes over the device-deployment build. In 21 paired warm `--version` samples, median startup was 13.29 ms (12.43–19.33 ms) versus 13.46 ms (12.20–18.41 ms).
 
 The x64 driver-upgrade engine measured 5,747,712 bytes, an increase of 10,240 bytes from the shared-claims build. In 21 paired warm version calls, median startup was 13.93 ms (11.82–17.27 ms), versus 13.68 ms (12.31–19.49 ms) for the shared-claims build.
+
+The x64 engine from `10958cf` with explicit driver result tokens occupied 5,777,408 bytes. Its immediate predecessor, `e2512c8`, occupied 5,775,360 bytes. In one local run of 20 interleaved warm `--version` invocations per binary, median launch through exit was 11.87 ms and 11.67 ms respectively. The corresponding p95 values were 14.75 ms and 31.61 ms. This small sample measures the version command and does not isolate effects on driver operations or graphical startup.
