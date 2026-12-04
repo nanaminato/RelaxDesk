@@ -229,7 +229,8 @@ public static class PackageCompiler
         {
             Paths.NoLinks(enginePath);
             var version = FileVersionInfo.GetVersionInfo(enginePath);
-            var required = driverStoreDeployment ? new Version(0, 1, 7) : new Version(0, 1, 3);
+            var required = driverDeviceDeployment ? new Version(0, 1, 8)
+                : driverStoreDeployment ? new Version(0, 1, 7) : new Version(0, 1, 3);
             if (version.ProductName != "RelaxPack.Bootstrapper" ||
                 new Version(version.FileMajorPart, version.FileMinorPart, version.FileBuildPart) < required)
                 throw ProjectValidation.Error("$.drivers", $"A driver package requires RelaxPack Bootstrapper {required} or later.");

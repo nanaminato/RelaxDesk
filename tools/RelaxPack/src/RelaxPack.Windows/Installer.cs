@@ -279,8 +279,11 @@ public static class Installer
             if (deployed.Drivers is { Length: > 0 } selectedDrivers)
                 DriverPackagePreflight.Verify(staging, selectedDrivers, requireIsolatedDirectory: true);
             driverStore?.VerifyUpgrade(root, old, staging, deployed);
-            var driverTargets = driverStore?.VerifyDevices(deployed);
-            deployed = deployed with { OwnedShortcuts = ShortcutDeployment.Stage(staging, root, deployed) };
+            deployed = deployed with
+            {
+                DriverDeviceInstances = driverStore?.VerifyDevices(deployed, old),
+                OwnedShortcuts = ShortcutDeployment.Stage(staging, root, deployed)
+            };
             shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts, verifyOnly: true);
             using (var receipt = new FileStream(Path.Combine(staging, Paths.ReceiptName), FileMode.CreateNew))
             {
@@ -353,7 +356,7 @@ public static class Installer
             }
             // Once driver publication starts, file rollback alone cannot unwind
             // Windows state. Keep the published receipt and any previous tree.
-            driverStore?.Publish(root, deployed, backup, old, driverTargets);
+            driverStore?.Publish(root, deployed, backup, old);
             try
             {
                 if (operation == "install")
@@ -556,6 +559,7 @@ public static class Installer
                         || !string.Equals(payload.Component, driver.Component, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("A driver file is missing from its installation receipt component.");
         }
+        DriverStoreProductDeployment.ValidateDeviceInstances(receipt);
         foreach (var service in receipt.Services ?? [])
             if (!receipt.Files.Any(file => file?.Component is null && string.Equals(file?.Path, service.Executable, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("Service executable is missing from the installation receipt.");

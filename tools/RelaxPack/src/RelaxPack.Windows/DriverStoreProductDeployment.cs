@@ -6,13 +6,45 @@ namespace RelaxPack.Windows;
 
 internal sealed class DriverStoreProductDeployment(string container, Action<string> log)
 {
-    public Dictionary<string, string> VerifyDevices(Manifest desired)
+    public InstalledDriverDevice[]? VerifyDevices(Manifest desired, Manifest? prior)
     {
-        var targets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var targets = new List<InstalledDriverDevice>();
         foreach (var driver in desired.Drivers ?? [])
             if (driver.Mode != "store")
-                targets.Add(driver.Id, ResolveDeviceInstance(desired.Product.Id, driver, beforeCommit: true));
-        return targets;
+            {
+                string instance = ResolveDeviceInstance(desired.Product.Id, driver, beforeCommit: true);
+                VerifyPinnedTarget(prior, driver.Id, instance);
+                targets.Add(new(driver.Id, instance));
+            }
+        var result = targets.Count == 0 ? null : targets.ToArray();
+        ValidateDeviceInstances(desired with { DriverDeviceInstances = result });
+        return result;
+    }
+
+    internal static void ValidateDeviceInstances(Manifest receipt)
+    {
+        if (receipt.DriverDeviceInstances is not { } targets)
+            return;
+        var declarations = (receipt.Drivers ?? []).Where(item => item.Mode != "store")
+            .ToDictionary(item => item.Id, StringComparer.OrdinalIgnoreCase);
+        var instances = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!receipt.DriverDeviceDeployment || targets.Length == 0 || targets.Length != declarations.Count)
+            throw new InvalidDataException("Invalid driver device selections in the installation receipt.");
+        foreach (var target in targets)
+            if (target?.DriverId is null || !declarations.Remove(target.DriverId, out var driver)
+                || target.InstanceId is not { Length: > 0 and <= 200 } instance || instance.Any(char.IsControl)
+                || instance.Split('\\') is not [{ Length: > 0 }, { Length: > 0 }, { Length: > 0 }]
+                || !instances.Add(instance) || (driver.Mode == "root" &&
+                    !instance.Equals(RootInstanceId(receipt.Product.Id, driver), StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Invalid driver device selections in the installation receipt.");
+    }
+
+    internal static void VerifyPinnedTarget(Manifest? receipt, string driverId, string observedInstance)
+    {
+        var selection = receipt?.DriverDeviceInstances?.SingleOrDefault(item =>
+            item.DriverId.Equals(driverId, StringComparison.OrdinalIgnoreCase));
+        if (selection is not null && !selection.InstanceId.Equals(observedInstance, StringComparison.OrdinalIgnoreCase))
+            throw new DriverStoreDeploymentException(driverId, DriverDeploymentResult.RecoveryRequired);
     }
 
     public void VerifyUpgrade(string appRoot, Manifest? prior, string staging, Manifest desired)
@@ -48,8 +80,7 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
             && after.TryGetValue(entry.Path, out var second) && first.Sha256 == second.Sha256 && first.Bytes == second.Bytes);
     }
 
-    public void Publish(string appRoot, Manifest? installed, string? backupRoot = null, Manifest? prior = null,
-        IReadOnlyDictionary<string, string>? verifiedTargets = null)
+    public void Publish(string appRoot, Manifest? installed, string? backupRoot = null, Manifest? prior = null)
     {
         foreach (var driver in installed?.Drivers ?? [])
         {
@@ -57,9 +88,8 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
             var native = new NativeDriverStore(inspected);
             var identity = NativeDriverStore.Identify(inspected);
             string? deviceInstance = driver.Mode == "store" ? null : ResolveDeviceInstance(installed!.Product.Id, driver);
-            if (verifiedTargets?.TryGetValue(driver.Id, out string? verifiedInstance) == true
-                && !string.Equals(deviceInstance, verifiedInstance, StringComparison.OrdinalIgnoreCase))
-                throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
+            if (deviceInstance is not null)
+                VerifyPinnedTarget(installed, driver.Id, deviceInstance);
             var claim = new DriverStoreClaim(installed!.Product.Id, driver.Id, deviceInstance);
             var previous = prior?.Drivers?.SingleOrDefault(item => item.Id.Equals(driver.Id, StringComparison.OrdinalIgnoreCase));
             DriverStoreIdentity? superseded = previous is not null && !SamePayload(prior!, installed, previous)
@@ -105,7 +135,10 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
                 if (recorded is not null && !MatchesDeclaration(driver, recorded))
                     throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
                 if (recorded is not null)
+                {
+                    VerifyPinnedTarget(installed, driver.Id, recorded.InstanceId);
                     removeDevice = deployment.Remove;
+                }
             }
             DriverDeploymentResult result;
             if (HasLegacyJournal(driver))
@@ -146,12 +179,17 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
         {
             if (matches.Length != 0)
                 return null;
-            byte[] name = Encoding.UTF8.GetBytes(productId.ToUpperInvariant() + "\0" + driver.Id.ToUpperInvariant());
-            var suffix = Convert.ToHexString(SHA256.HashData(name).AsSpan(0, 12));
-            string instance = $"{driver.HardwareId}\\{suffix}";
+            string instance = RootInstanceId(productId, driver);
             return inspect(instance) is null ? instance : null;
         }
         return matches is [{ Started: not null } candidate] ? candidate.InstanceId : null;
+    }
+
+    private static string RootInstanceId(string productId, InstallDriver driver)
+    {
+        byte[] name = Encoding.UTF8.GetBytes(productId.ToUpperInvariant() + "\0" + driver.Id.ToUpperInvariant());
+        var suffix = Convert.ToHexString(SHA256.HashData(name).AsSpan(0, 12));
+        return $"{driver.HardwareId}\\{suffix}";
     }
 
     private void PublishDevice(InstallDriver driver, string instance, DriverDeviceBinding binding)

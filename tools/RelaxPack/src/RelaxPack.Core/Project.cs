@@ -224,6 +224,8 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
 
 public sealed record PayloadFile(string Path, long Bytes, string Sha256,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null);
+public sealed record InstalledDriverDevice(string DriverId, string InstanceId);
+
 public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RuntimeRequirement[]? RuntimeRequirements = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LicenseText[]? Licenses = null,
@@ -249,7 +251,8 @@ public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverStoreDeployment = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverDeviceDeployment = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SharedDriverClaims = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverUpgradeRecovery = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverUpgradeRecovery = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstalledDriverDevice[]? DriverDeviceInstances = null);
 
 public sealed record InstallerBranding(string Language, string Title, string Description)
 {

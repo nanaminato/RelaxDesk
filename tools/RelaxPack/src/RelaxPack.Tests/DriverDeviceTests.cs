@@ -1,5 +1,7 @@
 using RelaxPack.Windows;
 using RelaxPack.Core;
+using System.IO.Compression;
+using System.Text.Json;
 
 internal static class DriverDeviceTests
 {
@@ -103,6 +105,39 @@ internal static class DriverDeviceTests
         Check(Select([occupant]) is null && DriverStoreProductDeployment.SelectUnrecordedTarget(
             "Example.Product", driver, [], _ => occupant) is null,
             "An existing ROOT hardware ID or exact instance passed selection.");
+
+        driver = driver with { Mode = "pnp", HardwareId = hardware };
+        var package = new Manifest(1, new("Example.Product", "Example", "1.0", "Example"),
+            [new("payload.txt", 0, new string('0', 64))], Scope: "machine", Drivers: [driver],
+            DriverStoreDeployment: true, DriverDeviceDeployment: true);
+        DriverStoreProductDeployment.ValidateDeviceInstances(package);
+        var installed = package with { DriverDeviceInstances = [new(driver.Id, present.InstanceId)] };
+        var recovered = JsonSerializer.Deserialize(JsonSerializer.SerializeToUtf8Bytes(installed, PackJson.Default.Manifest),
+            PackJson.Default.Manifest)!;
+        DriverStoreProductDeployment.ValidateDeviceInstances(recovered);
+        DriverStoreProductDeployment.VerifyPinnedTarget(recovered, driver.Id.ToUpperInvariant(), present.InstanceId.ToLowerInvariant());
+        try
+        {
+            DriverStoreProductDeployment.VerifyPinnedTarget(recovered, driver.Id, phantom.InstanceId);
+            throw new InvalidOperationException("Recovery accepted a different PnP instance than the receipt selected.");
+        }
+        catch (DriverStoreDeploymentException error) when (error.Result == DriverDeploymentResult.RecoveryRequired) { }
+
+        using var buffer = new MemoryStream();
+        using (var output = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var manifest = output.CreateEntry(Bundle.ManifestName).Open())
+                JsonSerializer.Serialize(manifest, installed, PackJson.Default.Manifest);
+            output.CreateEntry("files/payload.txt");
+        }
+        buffer.Position = 0;
+        using var archive = new ZipArchive(buffer, ZipArchiveMode.Read);
+        try
+        {
+            Bundle.ReadManifest(archive);
+            throw new InvalidOperationException("A package supplied its own installed device selection.");
+        }
+        catch (InvalidDataException error) when (error.Message == "Packages cannot specify installed ownership state.") { }
     }
 
     private static void CheckRootModels(string directory)

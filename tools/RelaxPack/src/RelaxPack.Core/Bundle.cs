@@ -131,7 +131,8 @@ public static class Bundle
         UserEnvironmentVariable.Validate(manifest.EnvironmentVariables);
         InstallAction.Validate(manifest.Actions);
         InstallService.Validate(manifest.Services, manifest.Product.Id, manifest.Scope);
-        if (manifest.SelectedComponents is not null || manifest.OwnedShortcuts is not null || manifest.OwnedRegistry is not null)
+        if (manifest.SelectedComponents is not null || manifest.OwnedShortcuts is not null || manifest.OwnedRegistry is not null
+            || manifest.DriverDeviceInstances is not null)
             throw new InvalidDataException("Packages cannot specify installed ownership state.");
 
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
