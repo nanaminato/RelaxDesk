@@ -102,14 +102,14 @@ if (Test-Path -LiteralPath $target) { throw 'Choose an unused install directory'
 
 ## 同载荷实测
 
-同步 main 的 `d576183` 后，Windows 托管 CI 从合并提交 `7754e5b` 生成标准角色载荷。各部署模式的两个打包器使用完全相同的角色 ZIP。两个模式均通过 69 项 Inno 生命周期与切换验收，且 Viewer 偏好迁移结果为 `VERIFIED`。以下为单次构建测量。[验收报告及候选包](https://github.com/nanaminato/RelaxDesk/actions/runs/47094399220#artifacts)
+提交 `69ac281` 的 Windows 托管对照按部署模式从同一份角色 ZIP 构建 RelaxPack 候选包和 Inno 7.1.1 安装包。每种模式通过 81 项生命周期和迁移检查，确认 Viewer 偏好及设备库保留，并能回退到 Inno。下表为单次测量，编译耗时包含打包进程启动。[验收报告及候选包](https://github.com/nanaminato/RelaxDesk/actions/runs/47322901795#artifacts)
 
 | 部署模式 | 角色 | RelaxPack EXE | Inno EXE | RelaxPack 编译 | Inno 编译 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 框架依赖 | Host | 131,036,520 B | 92,505,290 B | 5.689 s | 31.140 s |
-| 框架依赖 | Viewer | 48,322,416 B | 34,100,947 B | 2.008 s | 11.870 s |
-| 自包含 | Host | 238,608,224 B | 167,757,340 B | 12.306 s | 58.231 s |
-| 自包含 | Viewer | 116,119,288 B | 81,441,340 B | 5.986 s | 28.351 s |
+| 框架依赖 | Host | 131,060,576 B | 92,525,385 B | 7.846 s | 35.546 s |
+| 框架依赖 | Viewer | 48,346,448 B | 34,107,768 B | 2.432 s | 12.794 s |
+| 自包含 | Host | 238,632,216 B | 167,757,141 B | 12.272 s | 58.092 s |
+| 自包含 | Viewer | 116,143,352 B | 81,429,583 B | 5.966 s | 29.244 s |
 
 实际下载的四个标准候选包也在 Windows Home 上完成了从 `7e8acd4` 到 `7754e5b` 的同部署模式升级。框架依赖 Host／Viewer 单次升级用时 2.609／1.066 s，自包含用时 4.022／2.004 s。四条路径均通过文件占用与降级拦截、修复、两类快捷方式、程序版本、静默卸载和外部数据保留检查。
 
