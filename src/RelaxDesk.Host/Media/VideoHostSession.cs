@@ -964,7 +964,7 @@ internal static class VideoHostSession
                 var recovered = Volatile.Read(ref activeRecovered);
                 if (recovered is not null)
                 {
-                    if (recovered.Datagrams.ReadPathStatistics()?.Send is { } recoveredSample)
+                    if (recovered.Datagrams.ReadPathStatistics() is { Send: not null } recoveredSample)
                     {
                         recovered.Adaptation.Observe(recoveredSample);
                         if (recovered.Adaptation.PreferReliableMedia && ReferenceEquals(recovered, Volatile.Read(ref activeRecovered)))
@@ -974,7 +974,8 @@ internal static class VideoHostSession
                         }
                     }
                 }
-                else if (adaptation is not null && Volatile.Read(ref fallbackRequested) == 0 && datagrams!.ReadPathStatistics()?.Send is { } sample)
+                else if (adaptation is not null && Volatile.Read(ref fallbackRequested) == 0 &&
+                    datagrams!.ReadPathStatistics() is { Send: not null } sample)
                 {
                     adaptation.Observe(sample);
                     if (standbyVideo is not null && adaptation.PreferReliableMedia)
