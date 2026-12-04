@@ -32,6 +32,20 @@ foreach ($view in 'Registry32', 'Registry64') {
 }
 
 $kit = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'vm-kit.json') -Raw | ConvertFrom-Json
+$nativeArchitecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+if ($nativeArchitecture -ieq 'AMD64') { $nativeArchitecture = 'x64' }
+if ($nativeArchitecture -ine $kit.architecture) {
+    throw "The $($kit.architecture) kit requires a matching Windows VM. Found $nativeArchitecture."
+}
+$windows = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$osEvidence = [ordered]@{
+    edition = $windows.EditionID
+    installationType = $windows.InstallationType
+    build = $windows.CurrentBuildNumber
+    updateBuildRevision = $windows.UBR
+    architecture = $nativeArchitecture.ToLowerInvariant()
+    powershellVersion = $PSVersionTable.PSVersion.ToString()
+}
 $files = @('FrameworkDependent.exe', 'SelfContained.exe')
 foreach ($name in $files) {
     $expected = $kit.sha256.$name
@@ -66,7 +80,7 @@ $arguments = '--silent --language en-US --directory "' + $target + '"'
 $dependent = Join-Path $PSScriptRoot $files[0]
 $standalone = Join-Path $PSScriptRoot $files[1]
 $reportPath = Join-Path $work 'results.json'
-$report = [ordered]@{ expected = $kit; windowsVersion = [Environment]::OSVersion.Version.ToString(); status = 'failed' }
+$report = [ordered]@{ expected = $kit; windows = $osEvidence; status = 'failed' }
 try {
     $report.bootstrapper = Invoke-Fixture $standalone '--version'
     if ($report.bootstrapper.code -ne 0 -or $report.bootstrapper.stdout -notmatch 'RelaxPack Bootstrapper') {
