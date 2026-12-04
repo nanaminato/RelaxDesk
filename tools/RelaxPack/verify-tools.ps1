@@ -21,10 +21,24 @@ $setup = $result.artifacts[0]
 $inspection = & $cli inspect --package $setup --sha256 $result.artifactDetails[0].sha256 | ConvertFrom-Json
 if ($LASTEXITCODE -or $inspection.engineArchitecture -cne $Architecture) { throw 'Unexpected bundled engine architecture.' }
 
+$portable = @($result.artifactDetails | Where-Object path -Like '*-portable.zip')
+if ($portable.Count -ne 1 -or (Get-FileHash -LiteralPath $portable[0].path).Hash -ine $portable[0].sha256) {
+    throw 'The bundled example did not produce the expected portable ZIP.'
+}
+$expanded = Join-Path $output 'portable'
+Expand-Archive -LiteralPath $portable[0].path -DestinationPath $expanded
+$portableProgram = Join-Path $expanded 'hello.cmd'
+$bundledProgram = Join-Path $bundlePath 'example/payload/hello.cmd'
+if ((Get-FileHash -LiteralPath $portableProgram).Hash -cne (Get-FileHash -LiteralPath $bundledProgram).Hash) {
+    throw 'The extracted portable program differs from the bundled example.'
+}
+$message = & $portableProgram
+if ($LASTEXITCODE -or $message -cne 'Hello from a plain Windows program.') { throw 'Portable program did not run as expected.' }
+
 & $setup --silent --directory $target
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath (Join-Path $target 'hello.cmd') -PathType Leaf)) {
     throw 'Bundled setup failed to install.'
 }
 & $setup --silent --directory $target --uninstall
 if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Bundled setup failed to uninstall.' }
-"PASS $Architecture tool bundle compile, verification, silent install and uninstall."
+"PASS $Architecture tool bundle compile, portable launch, verification, silent install and uninstall."
