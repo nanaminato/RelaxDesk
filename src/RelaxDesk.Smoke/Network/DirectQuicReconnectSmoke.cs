@@ -8,8 +8,10 @@ using RelaxDesk.Windows;
 
 internal static class DirectQuicReconnectSmoke
 {
-    public static async Task Run(string hostPath, bool offerUpgrade, bool expectUpgrade, bool cancelBeforeUpgrade = false)
+    public static async Task Run(string hostPath, string mode)
     {
+        bool offerUpgrade = mode != "tcp";
+        bool expectUpgrade = mode is "upgrade" or "cancel" or "probe-failure";
         var fixture = Directory.CreateTempSubdirectory("relaxdesk-quic-reconnect-");
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -33,6 +35,7 @@ internal static class DirectQuicReconnectSmoke
             OpenDeviceKey = () => ECDsa.Create(ECCurve.NamedCurves.nistP256),
             ConnectQuic = (endpoint, certificate) =>
             {
+                if (mode == "probe-failure") throw new IOException("Injected QUIC attachment failure");
                 udp = new UdpLossRelay(endpoint);
                 return WindowsQuicDatagrams.Connect(udp.Endpoint, certificate);
             }
@@ -53,12 +56,12 @@ internal static class DirectQuicReconnectSmoke
             var control = viewer.Control;
             if (viewer.DisplayState is { } display)
                 await Wire.Write(control, new("display-ready-v2", 1, DisplayGeneration: display.Generation), ct);
-            _ = await viewer.Video.Read(ct);
+            var firstTcp = await viewer.Video.Read(ct);
             if (viewer.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp) ||
                 viewer.SupportsQuicRecovery != expectUpgrade)
                 throw new IOException("Initial reconnect frame or negotiated capability did not match expectations");
 
-            if (cancelBeforeUpgrade)
+            if (mode == "cancel")
             {
                 deadline.CancelAfter(TimeSpan.FromSeconds(4));
                 viewer.Dispose();
@@ -71,7 +74,19 @@ internal static class DirectQuicReconnectSmoke
                 return;
             }
 
-            if (expectUpgrade)
+            if (mode == "probe-failure")
+            {
+                var offer = await ReadRecoveryOffer();
+                var rejected = await viewer.ProbeQuicRecovery(offer, ct);
+                if (rejected != QuicRecoveryProtocol.Result(offer.Sequence, 0))
+                    throw new IOException("Failed direct QUIC probe reported a usable attachment");
+                await Wire.Write(control, rejected, ct);
+                var nextTcp = await viewer.Video.Read(ct);
+                if (nextTcp.Sequence <= firstTcp.Sequence ||
+                    viewer.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp))
+                    throw new IOException("Failed direct QUIC probe interrupted TCP video");
+            }
+            else if (expectUpgrade)
             {
                 var offer = await ReadRecoveryOffer();
                 var accepted = await viewer.ProbeQuicRecovery(offer, ct);
@@ -118,7 +133,9 @@ internal static class DirectQuicReconnectSmoke
             while (reply.Kind != "pong-v2" || reply.Sequence != 2);
             if (viewer.ReadSessionPaths().Control != SessionPath.DirectTcp)
                 throw new IOException("Direct video upgrade changed the authenticated TCP control path");
-            Console.WriteLine(expectUpgrade
+            Console.WriteLine(mode == "probe-failure"
+                ? "PASS Failed direct QUIC probe preserves TCP video and control"
+                : expectUpgrade
                 ? "PASS Direct TCP reconnect presents a first frame and upgrades video to QUIC on the original TCP control flow"
                 : offerUpgrade
                     ? "PASS Legacy Host ignores the direct QUIC reconnect capability and preserves TCP video and control"

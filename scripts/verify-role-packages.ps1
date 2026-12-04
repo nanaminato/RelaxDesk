@@ -212,6 +212,8 @@ try {
         Confirm ($tcpOnly.Contains('PASS Explicit TCP reconnect does not negotiate a QUIC video upgrade')) 'Packaged Host explicit TCP recovery evidence missing'
         $cancelled = Invoke-App 'packaged-direct-quic-cancel' $SmokeApplication @($hostExe, '--direct-quic-reconnect', 'cancel')
         Confirm ($cancelled.Contains('PASS Closing the TCP reconnect cancels the pending QUIC upgrade and Host listens again')) 'Packaged Host direct QUIC cancellation evidence missing'
+        $failedProbe = Invoke-App 'packaged-direct-quic-probe-failure' $SmokeApplication @($hostExe, '--direct-quic-reconnect', 'probe-failure')
+        Confirm ($failedProbe.Contains('PASS Failed direct QUIC probe preserves TCP video and control')) 'Packaged Host direct QUIC probe failure evidence missing'
     }
     $quicSession = Invoke-App 'packaged-host-quic' $SmokeApplication @($hostExe, '--quic-production') 150
     Confirm ($quicSession.Contains('PASS production Host/SessionClient: UDP, Auto UDP, Auto fallback') -and

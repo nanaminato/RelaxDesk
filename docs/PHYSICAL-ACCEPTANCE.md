@@ -147,6 +147,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 `--direct-quic-reconnect cancel` 在收到 TCP 首帧后立即终止 Viewer 会话，要求 Host 在 4 秒内报告该会话已结束并重新监听。此检查已对解包后的 Host 通过，并纳入 `-VerifyDirectQuicReconnect`。
 
+`--direct-quic-reconnect probe-failure` 在 TCP 重连出画后令 Viewer 的第一次 QUIC 附件探测失败。Viewer 在原控制流返回零预算，继续从原 TCP 视频流读帧并接收心跳回执。此检查已对同一 ZIP 解包的 Host 通过，纳入 `-VerifyDirectQuicReconnect`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
