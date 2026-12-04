@@ -61,6 +61,8 @@ On Windows 11 Home x64, a non-elevated token ran the machine-scope service examp
 
 On Windows 11 Home x64 build 26300, Bootstrapper 0.1.2 showed the All users confirmation for a freshly built machine-scope service fixture launched without elevation. Cancelling that confirmation returned exit code 5 and left no Program Files product container, HKLM Installed Apps entry, or SCM service. This check ends before Windows displays its UAC prompt.
 
+On Windows 11 Home x64 build 26300, RelaxPack imported a published framework-dependent .NET 10 console application's x86 prerequisite from its output. Setup rejected an x64 runtime root assigned to `DOTNET_ROOT_X86` before staging. With that variable pointing to an absent directory, Setup accepted the private x86 runtime supplied via `DOTNET_ROOT(x86)`. The installed application reported an x86 process and the host trace confirmed the private root. Silent uninstall removed the fixture.
+
 ## Studio desktop acceptance
 
 On Windows 11 Home x64, Studio loaded a project with a `REG_DWORD` value, changed its type to `REG_QWORD` in the Registry tab, and saved `qword: true` with the original decimal value. The CLI validated and compiled the saved JSON. The resulting Setup wrote `4294967295` as `REG_QWORD` under HKCU and removed the owned value and installation directory during silent uninstall.
