@@ -77,6 +77,8 @@ Android ARM64 与 x86_64 原生包均已从锁定源码交叉编译，并通过 
 
 将官方 Windows 模拟器从 37.2.12 换为单独解压的稳定版 37.3.10 后，API 36 镜像仍无法启动。WHPX 创建分区时返回 `0xC0350005`，显式启用 TCG 软件模式后模拟器以 `0xC0000005` 退出。两次均未进入 APK 安装。见 `build/adaptive-emulator-version-comparison/accel-on-errors.log` 和 `tcg-result.txt`。
 
+随后在 Samsung SM-X510 平板（ARM64，API 36）安装 `cc9639d` 原生 APK。「检查原生 ICE 和 QUIC」返回 `diag_ice_runtime_ok`。通过临时 ADB TCP 反向转发连接仅监听回环的 Windows 合成 Host，平板校验证书、完成设备证明及审批并呈现 TCP/TLS 首帧。该次会话协商完成至首帧为 385 ms，尝试开始至首帧为 6,256 ms，后者包含证书确认及审批。测试结束后移除转发。日志为 `build/adaptive-tablet/native-runtime.log` 和 `build/adaptive-tablet/first-frame.log`。仍需用正常 LAN 路径验证 QUIC 视频、活跃 ICE 升级和实机切网。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
