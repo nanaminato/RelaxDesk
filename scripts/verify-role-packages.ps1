@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery,[switch]$VerifyDirectQuicReconnect)
 $ErrorActionPreference='Stop'
 if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
 if ($VerifyFirstFrameDiagnostics -and !$TestsApplication) { throw 'First-frame verification requires -TestsApplication.' }
@@ -202,6 +202,12 @@ try {
         if($mode -eq 'auto-recovery-cpu'){
             Confirm ($session -match 'recovery_tcp_frames=[1-9][0-9]* recovery_udp_frames=[1-9][0-9]*') 'Packaged Viewer Auto transport switch missing'
         }
+    }
+    if ($VerifyDirectQuicReconnect) {
+        $upgraded = Invoke-App 'packaged-direct-quic-reconnect' $SmokeApplication @($hostExe, '--direct-quic-reconnect', 'upgrade')
+        Confirm ($upgraded.Contains('PASS Direct TCP reconnect presents a first frame and upgrades video to QUIC on the original TCP control flow')) 'Packaged Host direct QUIC recovery evidence missing'
+        $tcpOnly = Invoke-App 'packaged-direct-tcp-reconnect' $SmokeApplication @($hostExe, '--direct-quic-reconnect', 'tcp')
+        Confirm ($tcpOnly.Contains('PASS Explicit TCP reconnect does not negotiate a QUIC video upgrade')) 'Packaged Host explicit TCP recovery evidence missing'
     }
     $quicSession = Invoke-App 'packaged-host-quic' $SmokeApplication @($hostExe, '--quic-production') 150
     Confirm ($quicSession.Contains('PASS production Host/SessionClient: UDP, Auto UDP, Auto fallback') -and

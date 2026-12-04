@@ -123,6 +123,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 校验角色 ZIP 时，传入当前版本的 `-SmokeApplication` 及 `-VerifyAudioRecovery`，可对从 ZIP 解压的 Host 执行同一检查。完整角色回归还要求 Smoke 程序目录包含与发布包匹配的 `RelaxDesk.Native.dll`，供其 QUIC 客户端使用。
 
+传入 `-VerifyDirectQuicReconnect` 可对解包后的 Host 检查 TCP 首帧之后的直连 QUIC 视频升级、原 TCP 控制流及显式 TCP 模式。
+
 `82d126e` 的 Windows Host 和 Viewer ZIP 完成 89 项断言，包含 `packaged-audio-recovery`。Host 和 Viewer ZIP 分别为 126,252,894 和 43,374,650 字节。报告为 `build/adaptive-audio-verified-windows-retry/result.json`，机器级服务预览未运行。同源码 ARM64 和 x86_64 APK 通过原生载荷、签名和 ZIP 对齐检查。使用 ARM64 APK 与新 Host 包在 Samsung 平板复测，音频恢复在同一会话内完成，从注入中断到观察到 AudioTrack 写入为 3,566 ms（含日志轮询）。见 `build/adaptive-tablet-ice/tablet-audio-reattach-release.log`。x86_64 未执行设备运行验证。
 
 使用 `82d126e` Windows Host 与 ARM64 APK，在 Samsung SM-X510 的同一 LAN 上完成 30 次独立连接。每次重启 Viewer、复用已确认的 Host 指纹、验证同一平板设备密钥并通过测试夹具审批。临时目录每 20 秒续租，上一轮合成 Host 重新监听后才开始下一轮。首次证书确认所在校准轮单独保留。30 次均通过 Relay 出画，随后视频均观察到 `PeerQuic`，控制继续走 Relay。协商完成至首帧 p50/p95 为 159/210 ms，尝试开始至首帧为 2,778/3,102 ms，首帧至首次观察到视频直连为 852/1,859 ms。升级数字包含路径轮询。更早的预跑因夹具未续租而中断。正式运行的原始日志为 `build/adaptive-tablet-ice/tablet-first-frame-renewed.log`，汇总为 `build/adaptive-tablet-ice/tablet-first-frame-renewed-summary.json`。该结果只覆盖同一 LAN 的合成桌面和初次连接。
@@ -134,6 +136,10 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 2026-12-04 在同一 LAN 用 Samsung SM-X510（ARM64，API 36，`82d126e` APK）连接 Windows 11 Home 的物理桌面。操作者在 Host 本机与平板核对 TLS 指纹并批准共享，确认平板出画。日志显示视频和控制均为 `DirectQuic`，首帧 QUIC RTT 为 4,909 µs，尝试开始至首帧为 21,420 ms（包括用户确认与审批），协商完成至首帧为 6,972 ms。Host 的确切构建与显示配置未采集。见 `build/adaptive-tablet-ice/tablet-real-home-session.log`。
 
 操作者将焦点放到 Host 的空白记事本后，平板通过会话发送约定的键盘事件，操作者确认文字完整显示。随后使用 USB ADB 短暂关闭平板 Wi-Fi，5,822 ms 后观察到重连。打开 Wi-Fi 后 9,817 ms 恢复真实桌面首帧，重连视频和控制均为 `DirectTcp`，协商完成至首帧为 562 ms。外部时长含日志轮询。测试结束后从平板正常返回设备列表，Wi-Fi 已启用。见 `build/adaptive-tablet-ice/tablet-real-home-wifi.log`。该次真实桌面测试仍需补充 Windows Viewer、触控和跨 NAT 数据。
+
+在 Windows 11 Home 重新部署 `994e351` 并批准平板连接后，复测 DirectQuic 会话的 Wi-Fi 断开恢复。初次脚本检测到了一个已结束会话的旧首帧，超时退出并恢复 Wi-Fi。随后在再次出画的会话上执行用例。关闭 Wi-Fi 到观察到重连为 6,014 ms，重新开启到观察到 `DirectTcp` 首帧为 9,758 ms。该首帧后 5,482 ms，Viewer 在同一重连关联 ID 上报告视频切为 `DirectQuic`、控制维持 `DirectTcp`。外部时长包含日志轮询，测试后已断开且 Wi-Fi 已启用。见 `build/adaptive-tablet-ice/tablet-real-home-direct-upgrade-retry.log`。
+
+同版 Windows Host 和 Viewer ZIP 通过 91 项解包回归断言，包含直连重连升级和显式 TCP 模式。机器级服务预览未运行。见 `build/adaptive-direct-reconnect-windows-results/result.json`。
 
 ## 本地控制台诊断记录
 
