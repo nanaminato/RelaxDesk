@@ -137,6 +137,8 @@ Omit `--timestamp` for offline signing. Verify the release signature with the Wi
 
 `Setup.exe` accepts `--silent`, `--gui`, `--directory PATH`, `--repair`, `--uninstall`, `--log NEW_FILE`, `--language TAG` and `--language-file FILE`. Opening Setup.exe without arguments and without redirected input shows native Windows confirmation and result dialogs. Use `--gui` with explicit options or `--silent` for automation. English, Simplified Chinese, Traditional Chinese and Japanese are available for top-level prompts and Studio forms. Detailed engine errors and Studio diagnostics currently use English. An external catalog is a JSON object mapping keys such as `confirmGui`, `complete` and `failed` to strings. Exit codes are 0 for success, 2 for usage, 4 for errors and 5 for cancellation.
 
+When a log is open, Setup records a language-independent `RESULT SUCCESS`, `RESULT FAILED`, or `RESULT CANCELLED` line with its exit code. Failures record the exception type and HRESULT, the display message, and the original diagnostic when it differs. The log is opened after the initial argument, package and confirmation checks. Early exits and interrupted processes can leave no result line, so automation should also read the process exit code.
+
 To ship a custom installer language, use Studio's **Installer messages** tab or set `installerCatalogs` in project JSON. Enter one row per language and message key in Studio. For example, this entry adds a French completion message to Setup.exe.
 
 ```json

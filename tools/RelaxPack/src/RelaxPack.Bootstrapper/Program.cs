@@ -355,9 +355,10 @@ try
         eventData.Cancel = true;
         cancellation.Cancel();
     };
+    void WriteLog(string message) => log?.WriteLine($"{DateTimeOffset.UtcNow:O} {message}");
     void Log(string message)
     {
-        log?.WriteLine($"{DateTimeOffset.UtcNow:O} {message}");
+        WriteLog(message);
         if (!silent)
             Console.WriteLine(message);
     }
@@ -393,6 +394,7 @@ try
                         return true;
                     if (silent)
                     {
+                        WriteLog(catalog["actionsSilent"]);
                         Console.Error.WriteLine(catalog["actionsSilent"]);
                         return false;
                     }
@@ -436,10 +438,27 @@ try
             else
                 ShowResult(dialogTitle, catalog, operation, catalog["complete"]);
         }
+        WriteLog("RESULT SUCCESS exitCode=0");
     }
-    catch (Exception error)
+    catch (Exception error) when (error is OperationCanceledException || IsOperationFailure(error))
     {
-        log?.WriteLine($"{DateTimeOffset.UtcNow:O} {error.Message}");
+        try
+        {
+            if (error is OperationCanceledException)
+            {
+                WriteLog("RESULT CANCELLED exitCode=5");
+                WriteLog(catalog["cancel"]);
+            }
+            else
+            {
+                WriteLog($"RESULT FAILED exitCode=4 exception={error.GetType().Name} hresult=0x{error.HResult:X8}");
+                string details = DescribeError(catalog, error);
+                WriteLog(details);
+                if (!string.Equals(details, error.Message, StringComparison.Ordinal))
+                    WriteLog(error.Message);
+            }
+        }
+        catch (IOException) { /* Preserve the original error if writing its diagnostic failed. */ }
         throw;
     }
     return 0;
@@ -451,9 +470,7 @@ catch (OperationCanceledException)
         ShowResult(dialogTitle, catalog, "cancel", "");
     return 5;
 }
-catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
-    or System.ComponentModel.Win32Exception
-    or ArgumentException or NotSupportedException or System.Text.Json.JsonException or System.Security.SecurityException)
+catch (Exception error) when (IsOperationFailure(error))
 {
     string details = DescribeError(catalog, error);
     Console.Error.WriteLine($"{catalog["failed"]}: {details}");
@@ -461,6 +478,10 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
         ShowResult(dialogTitle, catalog, "failed", details);
     return 4;
 }
+
+static bool IsOperationFailure(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException
+    or System.ComponentModel.Win32Exception or ArgumentException or NotSupportedException
+    or System.Text.Json.JsonException or System.Security.SecurityException;
 
 static string DescribeError(Catalog catalog, Exception error) =>
     error switch

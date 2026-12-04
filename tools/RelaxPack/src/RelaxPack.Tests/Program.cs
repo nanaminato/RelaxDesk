@@ -702,7 +702,9 @@ if (OperatingSystem.IsWindows())
         Require(conflict.Contains("An existing registry value conflicts with this operation.", StringComparison.Ordinal)
             && conflict.Contains($"HKCU/{dwordKey}", StringComparison.Ordinal)
             && conflict.Contains(valueName, StringComparison.Ordinal)
-            && File.ReadAllText(conflictLog).Contains("Registry value is unowned or was modified", StringComparison.Ordinal),
+            && File.ReadAllText(conflictLog).Contains("Registry value is unowned or was modified", StringComparison.Ordinal)
+            && File.ReadAllText(conflictLog).Contains("RESULT FAILED exitCode=4 exception=RegistryValueConflictException", StringComparison.Ordinal)
+            && File.ReadAllText(conflictLog).Contains("An existing registry value conflicts with this operation.", StringComparison.Ordinal),
             "Registry conflict did not report the registry address and original diagnostic");
         Require(Equals(key.GetValue(valueName), maximum) && Directory.Exists(root), "Uninstall overwrote a changed registry type");
         key.SetValue(valueName, -1, RegistryValueKind.DWord);
@@ -777,12 +779,17 @@ var installActionPlan = DeploymentPlan.Create(actionsProject with { Actions = [n
 Require(installActionPlan.Operations.Single(operation => operation.Id == "authorize-external-actions")
     .AppliesTo.SequenceEqual(["install", "upgrade"]), "An install-only action was listed for uninstall or repair");
 var actionPackage = PackageCompiler.Compile(actionsProject, projectPath, engine, Path.Combine(work, "actions"));
-Run(actionPackage[0], 5);
+string cancelledLog = Path.Combine(work, "actions-cancelled.log");
+Run(actionPackage[0], 5, "--language", "ja-JP", "--log", cancelledLog);
+Require(File.ReadAllText(cancelledLog).Contains("RESULT CANCELLED exitCode=5", StringComparison.Ordinal)
+    && File.ReadAllText(cancelledLog).Contains("操作をキャンセルしました。", StringComparison.Ordinal),
+    "Setup did not log the outcome and localized cancellation text");
 Require(!Directory.Exists(root), "Setup ran without action authorization");
 string installLog = Path.Combine(work, "actions-install.log");
 string uninstallLog = Path.Combine(work, "actions-uninstall.log");
 Run(actionPackage[0], 0, "--allow-actions", "--log", installLog);
-Require(File.ReadAllText(installLog).Contains("Running preInstall") && File.ReadAllText(installLog).Contains("Running postInstall"),
+Require(File.ReadAllText(installLog).Contains("Running preInstall") && File.ReadAllText(installLog).Contains("Running postInstall")
+    && File.ReadAllText(installLog).Contains("RESULT SUCCESS exitCode=0", StringComparison.Ordinal),
     "Setup did not run both install actions");
 Run(actionPackage[0], 0, "--uninstall", "--allow-actions", "--log", uninstallLog);
 Require(!Directory.Exists(root) && File.ReadAllText(uninstallLog).Contains("Running preUninstall")
