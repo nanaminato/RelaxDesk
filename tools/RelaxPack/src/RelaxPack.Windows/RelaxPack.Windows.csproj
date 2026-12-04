@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <InternalsVisibleTo Include="RelaxPack.Tests" />
     <ProjectReference Include="..\RelaxPack.Core\RelaxPack.Core.csproj" />
   </ItemGroup>
 

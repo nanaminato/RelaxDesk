@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Reflection.PortableExecutable;
+using Microsoft.Win32;
 using RelaxPack.Core;
 
 namespace RelaxPack.Windows;
@@ -7,18 +8,40 @@ namespace RelaxPack.Windows;
 public static class DotNetRuntime
 {
     public static IEnumerable<RuntimeRequirement> FindMissing(IEnumerable<RuntimeRequirement>? requirements, bool useEnvironment = false)
+        => FindMissing(requirements, useEnvironment, GetRegisteredRoot, GetStandardRoot);
+
+    internal static IEnumerable<RuntimeRequirement> FindMissing(IEnumerable<RuntimeRequirement>? requirements,
+        bool useEnvironment, Func<string, string?> registeredRoot, Func<string, string?> standardRoot)
     {
         foreach (var requirement in requirements ?? [])
         {
-            string? root = GetStandardRoot(requirement.Architecture);
-            if (root is not null && useEnvironment && GetEnvironmentRoot(requirement.Architecture) is { } customRoot)
-            {
-                if (!HasMatchingHost(customRoot, requirement.Architecture) || !IsInstalled(customRoot, requirement))
-                    yield return requirement;
-            }
-            else if (root is null || !IsInstalled(root, requirement))
+            string? fallback = standardRoot(requirement.Architecture);
+            string? root = fallback is null ? null
+                : (useEnvironment ? GetEnvironmentRoot(requirement.Architecture) : null)
+                    ?? registeredRoot(requirement.Architecture) ?? fallback;
+            if (root is null || !IsInstalled(root, requirement))
                 yield return requirement;
         }
+    }
+
+    private static string? GetRegisteredRoot(string architecture)
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+        try
+        {
+            // The apphost uses the 32-bit registry view for every target architecture.
+            using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32);
+            using var key = hive.OpenSubKey($@"SOFTWARE\dotnet\Setup\InstalledVersions\{architecture}");
+            if (key?.GetValue("InstallLocation", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is string path
+                && Path.IsPathFullyQualified(path) && key.GetValueKind("InstallLocation") == RegistryValueKind.String)
+                return path;
+        }
+        catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            // A failed registry read leaves the default apphost location eligible.
+        }
+        return null;
     }
 
     private static string? GetEnvironmentRoot(string architecture)
@@ -45,7 +68,7 @@ public static class DotNetRuntime
             _ => Machine.Unknown
         };
         string fxr = Path.Combine(root, "host", "fxr");
-        return HasMachine(Path.Combine(root, "dotnet.exe"), machine) && Directory.Exists(fxr)
+        return Directory.Exists(fxr)
             && Directory.EnumerateDirectories(fxr).Any(directory => HasMachine(Path.Combine(directory, "hostfxr.dll"), machine));
     }
 
@@ -80,14 +103,21 @@ public static class DotNetRuntime
 
     private static bool IsInstalled(string root, RuntimeRequirement requirement)
     {
-        string shared = Path.Combine(root, "shared", requirement.Framework);
-        if (!File.Exists(Path.Combine(root, "dotnet.exe")) || !Directory.Exists(shared))
-            return false;
-        foreach (string directory in Directory.EnumerateDirectories(shared))
-            if (Version.TryParse(Path.GetFileName(directory), out var version)
-                && requirement.Accepts(version)
-                && File.Exists(Path.Combine(directory, requirement.Framework + ".deps.json")))
-                return true;
+        try
+        {
+            string shared = Path.Combine(root, "shared", requirement.Framework);
+            if (!Directory.Exists(shared) || !HasMatchingHost(root, requirement.Architecture))
+                return false;
+            foreach (string directory in Directory.EnumerateDirectories(shared))
+                if (Version.TryParse(Path.GetFileName(directory), out var version)
+                    && requirement.Accepts(version)
+                    && File.Exists(Path.Combine(directory, requirement.Framework + ".deps.json")))
+                    return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // The selected runtime root may disappear or become inaccessible during detection.
+        }
         return false;
     }
 }

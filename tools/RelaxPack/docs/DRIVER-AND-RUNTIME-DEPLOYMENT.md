@@ -63,6 +63,8 @@ The [independent driver VM fixture](../examples/windows-driver/README.md) builds
 
 Local Windows x64 baseline for the RuntimeRequirements change, using the Native AOT Release engine without debug symbols and 21 interleaved warm `--version` samples per build. The preceding UI engine measured 5,171,200 bytes and 13.72 ms median startup (12.57–19.71 ms). The component-runtime engine measured 5,178,880 bytes and 13.42 ms (12.18–16.28 ms). The size increased by 7,680 bytes. This measurement covers process startup and version output.
 
+The local x64 driver-upgrade baseline and the Native AOT build with registered runtime lookup both occupied 5,747,712 bytes. Across 20 interleaved warm `--version` runs per binary, the baseline median and p95 were 12.51 and 15.33 ms. With registered lookup they were 12.10 and 16.08 ms. One warm-up per binary was excluded. These times cover launch through exit and exclude runtime detection, graphical startup, and installation.
+
 Using the same x64 build settings and sample count, the driver-validation engine measured 5,260,288 bytes, 81,408 bytes larger than the component-runtime engine. In this paired run, median startup was 12.19 ms (11.80–13.23 ms), versus 12.69 ms (11.82–17.58 ms) for the component-runtime engine. This is a version-command smoke measurement rather than an installation or driver benchmark.
 
 The subsequent x64 store-publication build measured 5,425,152 bytes, an increase of 164,864 bytes from the validation build. In 21 paired warm `--version` samples per build, median startup was 12.87 ms (12.17–13.36 ms), versus 13.02 ms (12.18–30.71 ms) for the validation build.

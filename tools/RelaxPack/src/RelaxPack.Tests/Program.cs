@@ -7,6 +7,13 @@ using RelaxPack.Core;
 using RelaxPack.DotNet;
 using RelaxPack.Windows;
 
+if (args is ["--runtime-root-tests", var runtimeTestsDirectory])
+{
+    TestRuntimeRoots(Path.Combine(Path.GetFullPath(runtimeTestsDirectory), Guid.NewGuid().ToString("N")),
+        System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant());
+    Console.WriteLine("PASS runtime root search precedence.");
+    return 0;
+}
 if (args is ["--driver-store-tests", var driverTestsDirectory])
 {
     DriverStoreTests.Run(Path.Combine(Path.GetFullPath(driverTestsDirectory), Guid.NewGuid().ToString("N")));
@@ -529,34 +536,7 @@ Require(patchRequirement.Accepts(new Version(11, 2, 6)) && !patchRequirement.Acc
     "Runtime acceptance did not respect the minimum version and allowed branch");
 Expect<InvalidDataException>(() => RuntimeRequirement.Validate([minorRequirement with { ExactVersion = true }]));
 if (OperatingSystem.IsWindows())
-{
-    var liveRuntime = new DirectoryInfo(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
-    var installedRuntime = new RuntimeRequirement("Microsoft.NETCore.App", liveRuntime.Name, nativeArchitecture, ExactVersion: true);
-    string dotnetRoot = liveRuntime.Parent!.Parent!.Parent!.FullName;
-    string emptyRuntime = Directory.CreateDirectory(Path.Combine(work, "empty-runtime")).FullName;
-    string specific = $"DOTNET_ROOT_{nativeArchitecture.ToUpperInvariant()}";
-    string? originalSpecific = Environment.GetEnvironmentVariable(specific);
-    string? originalGeneric = Environment.GetEnvironmentVariable("DOTNET_ROOT");
-    try
-    {
-        Environment.SetEnvironmentVariable(specific, dotnetRoot);
-        Environment.SetEnvironmentVariable("DOTNET_ROOT", emptyRuntime);
-        Require(!DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Any(),
-            "The architecture-specific runtime root did not take precedence");
-        Environment.SetEnvironmentVariable(specific, emptyRuntime);
-        Environment.SetEnvironmentVariable("DOTNET_ROOT", dotnetRoot);
-        Require(DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Single() == installedRuntime,
-            "The runtime check silently ignored an existing but incomplete architecture-specific root");
-        Environment.SetEnvironmentVariable(specific, Path.Combine(emptyRuntime, "missing"));
-        Require(!DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Any(),
-            "The runtime check did not fall back to DOTNET_ROOT when the architecture-specific directory was absent");
-    }
-    finally
-    {
-        Environment.SetEnvironmentVariable(specific, originalSpecific);
-        Environment.SetEnvironmentVariable("DOTNET_ROOT", originalGeneric);
-    }
-}
+    TestRuntimeRoots(work, nativeArchitecture);
 var unavailable = new RuntimeRequirement("Microsoft.NETCore.App", "999.0.0", "x64", ExactVersion: true);
 var unavailableDesktop = new RuntimeRequirement("Microsoft.WindowsDesktop.App", "999.0.0", "x64");
 var requiringRuntime = PackageCompiler.Compile(project with
@@ -1189,6 +1169,44 @@ static T Expect<T>(Action action) where T : Exception
     try { action(); }
     catch (T error) { return error; }
     throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+}
+
+static void TestRuntimeRoots(string work, string nativeArchitecture)
+{
+    var liveRuntime = new DirectoryInfo(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
+    var installedRuntime = new RuntimeRequirement("Microsoft.NETCore.App", liveRuntime.Name, nativeArchitecture, ExactVersion: true);
+    string dotnetRoot = liveRuntime.Parent!.Parent!.Parent!.FullName;
+    string emptyRuntime = Directory.CreateDirectory(Path.Combine(work, "empty-runtime")).FullName;
+    string specific = $"DOTNET_ROOT_{nativeArchitecture.ToUpperInvariant()}";
+    string? originalSpecific = Environment.GetEnvironmentVariable(specific);
+    string? originalGeneric = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+    try
+    {
+        Environment.SetEnvironmentVariable(specific, dotnetRoot);
+        Environment.SetEnvironmentVariable("DOTNET_ROOT", emptyRuntime);
+        Require(!DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Any(),
+            "The architecture-specific runtime root did not take precedence");
+        Environment.SetEnvironmentVariable(specific, emptyRuntime);
+        Environment.SetEnvironmentVariable("DOTNET_ROOT", dotnetRoot);
+        Require(DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Single() == installedRuntime,
+            "The runtime check silently ignored an existing but incomplete architecture-specific root");
+        Environment.SetEnvironmentVariable(specific, Path.Combine(emptyRuntime, "missing"));
+        Require(!DotNetRuntime.FindMissing([installedRuntime], useEnvironment: true).Any(),
+            "The runtime check did not fall back to DOTNET_ROOT when the architecture-specific directory was absent");
+        Require(!DotNetRuntime.FindMissing([installedRuntime], false, _ => dotnetRoot, _ => emptyRuntime).Any(),
+            "The registered runtime was not preferred over the standard directory");
+        Require(DotNetRuntime.FindMissing([installedRuntime], false, _ => emptyRuntime, _ => dotnetRoot).Single() == installedRuntime,
+            "An incompatible registered runtime must not silently fall back to the standard directory");
+        Require(!DotNetRuntime.FindMissing([installedRuntime], true, _ => emptyRuntime, _ => emptyRuntime).Any(),
+            "The environment override must take precedence over the registered runtime");
+        Require(!DotNetRuntime.FindMissing([installedRuntime], false, _ => null, _ => dotnetRoot).Any(),
+            "The standard directory must be used when registration is absent");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable(specific, originalSpecific);
+        Environment.SetEnvironmentVariable("DOTNET_ROOT", originalGeneric);
+    }
 }
 
 static void Require(bool result, string reason)
