@@ -39,6 +39,18 @@ public static class Installer
         return ReadUninstallReceipt(root, productId, machine: false);
     }
 
+    public static string CheckUserDestination(string directory)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Windows is required.");
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        MachineInstall.PreventUserScopeOverlap(root);
+        ValidateLocalDestination(root);
+        Paths.NoLinks(root);
+        CheckNestedDestination(root);
+        return root;
+    }
+
     public static Manifest ReadMachineUninstallReceipt(string productId)
     {
         if (!OperatingSystem.IsWindows())
@@ -98,16 +110,8 @@ public static class Installer
         var drive = ValidateLocalDestination(root);
         string parent = Path.GetDirectoryName(root)!;
         Paths.NoLinks(root);
-        if (operation == "install" && !Path.Exists(Path.Combine(root, Paths.ReceiptName))
-            && !Path.Exists(Path.Combine(root + ".relaxpack-backup", Paths.ReceiptName)))
-        {
-            for (string? ancestor = parent; ancestor is not null; ancestor = Path.GetDirectoryName(ancestor))
-            {
-                if (Path.Exists(Path.Combine(ancestor, Paths.ReceiptName)))
-                    throw new InstallDestinationException(InstallDestinationFailure.NestedInstallation, root,
-                        "Choose an installation directory outside an existing RelaxPack installation.");
-            }
-        }
+        if (operation == "install")
+            CheckNestedDestination(root);
         Directory.CreateDirectory(parent);
         string lockPath = root + ".relaxpack-lock";
         Paths.NoLinks(lockPath);
@@ -354,6 +358,17 @@ public static class Installer
                 "Choose a non-root directory on a local fixed drive.");
         Paths.ValidateRelative(root[drive.Name.Length..].Replace(Path.DirectorySeparatorChar, '/'));
         return drive;
+    }
+
+    private static void CheckNestedDestination(string root)
+    {
+        if (Path.Exists(Path.Combine(root, Paths.ReceiptName))
+            || Path.Exists(Path.Combine(root + ".relaxpack-backup", Paths.ReceiptName)))
+            return;
+        for (string? ancestor = Path.GetDirectoryName(root); ancestor is not null; ancestor = Path.GetDirectoryName(ancestor))
+            if (Path.Exists(Path.Combine(ancestor, Paths.ReceiptName)))
+                throw new InstallDestinationException(InstallDestinationFailure.NestedInstallation, root,
+                    "Choose an installation directory outside an existing RelaxPack installation.");
     }
 
     private static FileStream AcquireTransactionLock(string root, string lockPath)

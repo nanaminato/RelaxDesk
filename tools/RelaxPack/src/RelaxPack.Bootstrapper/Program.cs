@@ -249,19 +249,29 @@ try
     {
         if (canChooseDirectory)
         {
+            string candidate = directory;
             while (true)
             {
-                string? selected = TextDialog.ChooseDirectory(dialogTitle, directory, catalog["selectDirectory"],
+                string? selected = TextDialog.ChooseDirectory(dialogTitle, candidate, catalog["selectDirectory"],
                     catalog["continueButton"], catalog["cancelButton"]);
                 if (selected is null)
                     return 5;
+                candidate = selected;
                 if (!Path.IsPathFullyQualified(selected))
                 {
                     ShowResult(dialogTitle, catalog, "failed", catalog["requireAbsoluteDirectory"]);
                     continue;
                 }
-                directory = Path.GetFullPath(selected);
-                break;
+                try
+                {
+                    directory = Installer.CheckUserDestination(selected);
+                    break;
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
+                    or NotSupportedException or System.Security.SecurityException)
+                {
+                    ShowResult(dialogTitle, catalog, "failed", DescribeError(catalog, error));
+                }
             }
         }
         string? currentVersion = preview ? null : Installer.ReadInstalledVersion(directory, manifest.Product.Id);
@@ -433,7 +443,15 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
     or System.ComponentModel.Win32Exception
     or ArgumentException or NotSupportedException or System.Text.Json.JsonException or System.Security.SecurityException)
 {
-    string details = error switch
+    string details = DescribeError(catalog, error);
+    Console.Error.WriteLine($"{catalog["failed"]}: {details}");
+    if (showDialogs)
+        ShowResult(dialogTitle, catalog, "failed", details);
+    return 4;
+}
+
+static string DescribeError(Catalog catalog, Exception error) =>
+    error switch
     {
         InstallFileInUseException occupied => $"{catalog["fileInUse"]}\n{occupied.RelativePath}",
         InstallTransactionBusyException busy => $"{catalog["transactionBusy"]}\n{busy.Directory}",
@@ -448,11 +466,6 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
             + (conflict.ValueName.Length == 0 ? catalog["registryDefaultValue"] : conflict.ValueName),
         _ => error.Message
     };
-    Console.Error.WriteLine($"{catalog["failed"]}: {details}");
-    if (showDialogs)
-        ShowResult(dialogTitle, catalog, "failed", details);
-    return 4;
-}
 
 static void ShowResult(string title, Catalog catalog, string heading, string details)
 {
