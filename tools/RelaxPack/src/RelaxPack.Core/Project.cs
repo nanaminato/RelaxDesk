@@ -363,10 +363,12 @@ public partial class PackJson : JsonSerializerContext;
 
 public sealed record BuildArtifact(string Path, long Bytes, string Sha256);
 public sealed record JsonDiagnostic(string? Path, long? Line, long? ByteColumn);
+public sealed record CommandWarning(string Code, string Path);
 
 public sealed record CommandResult(string Code, string Message, string[]? Artifacts = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BuildArtifact[]? ArtifactDetails = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonDiagnostic? Diagnostic = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonDiagnostic? Diagnostic = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CommandWarning[]? Warnings = null);
 
 public static partial class Paths
 {

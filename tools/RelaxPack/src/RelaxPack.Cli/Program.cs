@@ -61,6 +61,7 @@ try
             var product = args.Length is 7 or 9 ? new Product(args[3], args[4], args[5], args[6])
                 : new Product(Paths.IsProductId(name) ? name : "Example.Product", name, "1.0", "Unspecified");
             RuntimeRequirement[]? requirements = null;
+            CommandWarning[]? warnings = null;
             if (args.Length is 5 or 9)
             {
                 string entry = args[^1].Replace('\\', '/');
@@ -69,13 +70,17 @@ try
                 Paths.NoLinks(executable);
                 if (!File.Exists(executable))
                     return Report(new("ENTRY_NOT_FOUND", $"Executable does not exist: {executable}"), 4);
-                requirements = DotNetArtifacts.InspectRuntimeRequirements(executable);
+                var inspection = DotNetArtifacts.InspectDeployment(executable);
+                if (inspection.RuntimeRequirements is { Length: > 0 } inferred)
+                    requirements = inferred;
+                if (inspection.Diagnostic is { } diagnostic)
+                    warnings = [new(diagnostic, entry)];
             }
             var project = new Project(1, product, [Source.FromDirectory(directory, path)], RuntimeRequirements: requirements);
             project.Validate();
             using var output = new FileStream(path, FileMode.CreateNew);
             JsonSerializer.Serialize(output, project, PackJson.Default.Project);
-            return Report(new("OK", catalog["created"], [path]));
+            return Report(new("OK", catalog["created"], [path], Warnings: warnings));
         }
         case "inspect" when args is [_, "--package", _] or [_, "--package", _, "--sha256", _]:
         {

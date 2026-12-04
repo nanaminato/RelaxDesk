@@ -11,6 +11,8 @@ internal static class StudioStrings
         ["StudioSave"] = ["Save", "保存", "儲存", "保存"],
         ["StudioSaveAs"] = ["Save as…", "另存为…", "另存新檔…", "名前を付けて保存…"],
         ["StudioInspectRuntime"] = ["Inspect application…", "检查应用…", "檢查應用程式…", "アプリを検査…"],
+        ["StudioScanMappedApps"] = ["Scan package applications", "扫描安装包中的应用", "掃描安裝套件中的應用程式", "パッケージ内のアプリを検査"],
+        ["StudioNoMappedApps"] = ["The package contains no mapped executables.", "安装包中没有已映射的可执行文件。", "安裝套件中沒有已對應的可執行檔。", "パッケージにマッピング済みの実行ファイルがありません。"],
         ["StudioFrameworkDependent"] = ["Framework-dependent", "依赖框架", "依賴架構", "フレームワーク依存"],
         ["StudioSelfContained"] = ["Self-contained", "自包含", "自包含", "自己完結型"],
         ["StudioNativeAot"] = ["Native AOT", "Native AOT", "Native AOT", "Native AOT"],

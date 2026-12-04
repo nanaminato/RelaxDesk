@@ -631,9 +631,27 @@ public partial class MainWindow : Window
         Log.Text = message;
     });
 
-    private (RuntimeRequirement[] Requirements, string Message) InspectApplication(string executable)
+    private void ScanMappedApplications(object sender, RoutedEventArgs args) => Attempt(() =>
     {
-        string name = Path.GetFileName(executable);
+        var current = ReadCurrent();
+        var applications = PackageCompiler.Plan(current, projectPath)
+            .Where(file => Path.GetExtension(file.Destination).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            .Select(file => InspectApplication(file.Source, file.Destination, file.Component))
+            .ToArray();
+        var requirements = (current.RuntimeRequirements ?? []).Concat(applications.SelectMany(app => app.Requirements))
+            .DistinctBy(requirement => requirement with { Component = requirement.Component?.ToUpperInvariant() })
+            .ToArray();
+        if (requirements.Length != (current.RuntimeRequirements?.Length ?? 0))
+            LoadForm(current with { RuntimeRequirements = requirements });
+        Log.Text = applications.Length == 0 ? Text("StudioNoMappedApps")
+            : string.Join(Environment.NewLine, applications.Select(app => app.Message));
+    });
+
+    private (RuntimeRequirement[] Requirements, string Message) InspectApplication(string executable) =>
+        InspectApplication(executable, Path.GetFileName(executable), null);
+
+    private (RuntimeRequirement[] Requirements, string Message) InspectApplication(string executable, string label, string? component)
+    {
         try
         {
             var inspection = DotNetArtifacts.InspectDeployment(executable);
@@ -646,11 +664,12 @@ public partial class MainWindow : Window
             };
             string detail = inspection.Diagnostic is null
                 ? "" : $" ({Text("StudioUnconfirmedRuntime")} · {inspection.Diagnostic})";
-            return (inspection.RuntimeRequirements, $"{name} — {Text(deployment)}{detail}");
+            var requirements = inspection.RuntimeRequirements.Select(requirement => requirement with { Component = component }).ToArray();
+            return (requirements, $"{label} — {Text(deployment)}{detail}");
         }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
         {
-            return ([], $"{name} — {Text("StudioUnconfirmedRuntime")} (INVALID_DEPLOYMENT_METADATA)");
+            return ([], $"{label} — {Text("StudioUnconfirmedRuntime")} (INVALID_DEPLOYMENT_METADATA)");
         }
     }
 

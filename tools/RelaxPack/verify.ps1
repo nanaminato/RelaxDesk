@@ -355,6 +355,49 @@ Provider="RelaxPack Test"
         Write-Output "PASS: publish, initialize, install, run and uninstall $(Split-Path $case -Leaf)."
     }
 
+    # Mixed deployment fixture
+    $mixedCase = Join-Path $output 'mixed-runtime-components'
+    $null = [IO.Directory]::CreateDirectory($mixedCase)
+    $mixedProject = Join-Path $mixedCase 'project.json'
+    $optionalSource = '../dotnet-console/publish'
+    $optionalApp = Join-Path $mixedCase "$optionalSource/Example.Console.exe"
+    $optional = & dotnet $cli inspect --deployment $optionalApp | ConvertFrom-Json
+    if ($LASTEXITCODE -or $optional.runtimeRequirements.Count -ne 1) {
+        throw 'Could not inspect the optional framework-dependent application.'
+    }
+    # A deliberately unavailable prerequisite makes component mistakes observable on any runner.
+    $config = @{
+        schemaVersion = 1
+        product = @{ id = 'Example.MixedRuntime'; name = 'Mixed Runtime'; version = '1.0'; publisher = 'Example' }
+        sources = @(
+            @{ directory = '../dotnet-single-file-ready-to-run/publish'; destination = 'base' },
+            @{ directory = $optionalSource; destination = 'optional'; component = 'optional-app' }
+        )
+        components = @(@{ id = 'optional-app'; name = 'Optional application' })
+        runtimeRequirements = @(@{ framework = $optional.runtimeRequirements[0].framework; minimumVersion = '999.0.0';
+            architecture = $optional.runtimeRequirements[0].architecture; exactVersion = $true; component = 'optional-app' })
+    }
+    $config | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $mixedProject -Encoding utf8
+    $mixed = & dotnet $cli compile $mixedProject $engine (Join-Path $mixedCase 'package') | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Mixed deployment package build failed.' }
+    $target = Join-Path $mixedCase 'installed'
+    $setup = $mixed.artifacts[0]
+    $failed = (& $setup --silent --directory $target --components optional-app 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 4 -or (Test-Path -LiteralPath $target) -or $failed -notmatch 'Microsoft\.NETCore\.App 999\.0\.0') {
+        throw 'The optional application did not block installation with its missing prerequisite.'
+    }
+    & $setup --silent --directory $target --components ''
+    if ($LASTEXITCODE -or (Test-Path -LiteralPath (Join-Path $target 'optional'))) {
+        throw 'An unselected optional runtime prevented base installation or leaked optional files.'
+    }
+    $greeting = & (Join-Path $target 'base/Example.Console.exe')
+    if ($LASTEXITCODE -or $greeting -cne 'Hello from a .NET console app.') { throw 'The installed base application failed.' }
+    & $setup --silent --directory $target --repair
+    if ($LASTEXITCODE) { throw 'Repair forgot the persisted component selection.' }
+    & $setup --silent --directory $target --uninstall
+    if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Mixed deployment uninstall failed.' }
+    Write-Output 'PASS: mixed deployment applies only selected runtime prerequisites and preserves selection on repair.'
+
     $timeoutCase = Join-Path $output 'action-timeout'
     $null = [IO.Directory]::CreateDirectory($timeoutCase)
     $timeoutProject = Join-Path $timeoutCase 'project.json'
