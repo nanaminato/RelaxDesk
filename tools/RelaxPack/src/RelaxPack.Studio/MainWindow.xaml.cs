@@ -65,6 +65,12 @@ public partial class MainWindow : Window
         Components.ItemsSource = components;
         Shortcuts.ItemsSource = shortcuts;
         RegistryEntries.ItemsSource = registry;
+        RegistryType.ItemsSource = new RegistryTypeOption[]
+        {
+            new(RegistryValueKind.String, "REG_SZ"),
+            new(RegistryValueKind.DWord, "REG_DWORD"),
+            new(RegistryValueKind.QWord, "REG_QWORD")
+        };
         EnvironmentEntries.ItemsSource = environment;
         InstallActions.ItemsSource = actions;
         ServiceEntries.ItemsSource = services;
@@ -154,7 +160,11 @@ public partial class MainWindow : Window
             environment.Add(new EnvironmentRow { Name = entry.Name, Value = entry.Value });
         registry.Clear();
         foreach (var entry in project.Registry ?? [])
-            registry.Add(new RegistryRow { Key = entry.Key, Name = entry.Name, Value = entry.Value, Dword = entry.Dword, Qword = entry.Qword });
+            registry.Add(new RegistryRow
+            {
+                Key = entry.Key, Name = entry.Name, Value = entry.Value,
+                Type = entry.Qword ? RegistryValueKind.QWord : entry.Dword ? RegistryValueKind.DWord : RegistryValueKind.String
+            });
         shortcuts.Clear();
         foreach (var entry in project.Shortcuts ?? [])
             shortcuts.Add(new ShortcutRow { Name = entry.Name, Location = entry.Location, Target = entry.Target,
@@ -251,7 +261,8 @@ public partial class MainWindow : Window
             shortcuts.Count == 0 ? null : shortcuts.Select(row => new Shortcut(row.Name.Trim(), row.Location.Trim(), row.Target.Trim(),
                 string.IsNullOrWhiteSpace(row.Group) ? null : row.Group.Trim(),
                 string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
-            registry.Count == 0 ? null : registry.Select(row => new RegistryString(row.Key.Trim(), row.Name, row.Value, row.Dword, row.Qword)).ToArray(),
+            registry.Count == 0 ? null : registry.Select(row => new RegistryString(row.Key.Trim(), row.Name, row.Value,
+                Dword: row.Type == RegistryValueKind.DWord, Qword: row.Type == RegistryValueKind.QWord)).ToArray(),
             environment.Count == 0 ? null : environment.Select(row => new UserEnvironmentVariable(row.Name.Trim(), row.Value)).ToArray(),
             actions.Count == 0 ? null : actions.Select(row => new InstallAction(row.Phase.Trim(), row.Executable.Trim(),
                 JsonSerializer.Deserialize<string[]>(row.Arguments), row.TimeoutSeconds)).ToArray(),
@@ -907,10 +918,11 @@ public partial class MainWindow : Window
         public string Value { get; set; } = "";
     }
 
+    public sealed record RegistryTypeOption(RegistryValueKind Kind, string Label);
+
     public sealed class RegistryRow
     {
-        public bool Dword { get; set; }
-        public bool Qword { get; set; }
+        public RegistryValueKind Type { get; set; } = RegistryValueKind.String;
         public string Key { get; set; } = "";
         public string Name { get; set; } = "";
         public string Value { get; set; } = "";
