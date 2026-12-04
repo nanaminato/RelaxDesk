@@ -72,11 +72,19 @@ internal static class DeviceRelayChecks
         var server = new Uri(origin);
         if (server.Scheme != Uri.UriSchemeHttps || !IPAddress.TryParse(server.Host, out var address) || !IPAddress.IsLoopback(address))
             throw new ArgumentException("Container fixture requires loopback HTTPS");
+        string? serverPin = null;
         SocketsHttpHandler Handler() => new()
         {
             AllowAutoRedirect = false, SslOptions = new SslClientAuthenticationOptions
             {
-                CertificateChainPolicy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { cert } }
+                CertificateChainPolicy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { cert } },
+                RemoteCertificateValidationCallback = (_, leaf, _, errors) =>
+                {
+                    if (errors != SslPolicyErrors.None || leaf is null) return false;
+                    string fingerprint = leaf.GetCertHashString(HashAlgorithmName.SHA256);
+                    string expected = Interlocked.CompareExchange(ref serverPin, fingerprint, null) ?? fingerprint;
+                    return expected == fingerprint;
+                }
             }
         };
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(60) + (soakDuration ?? TimeSpan.Zero));
@@ -84,7 +92,8 @@ internal static class DeviceRelayChecks
         var identity = await client.GetFromJsonAsync<DeviceDirectoryServer>("/v1/directory", ct.Token)
             ?? throw new IOException("Container directory unavailable");
         var folder = Directory.CreateTempSubdirectory("relaxdesk-relay-container-");
-        try { await Run(new(server, identity.ServerId), Handler, hostPath, folder.FullName, ct.Token, soakDuration: soakDuration, relayOnly: true); }
+        try { await Run(new(server, identity.ServerId, serverPin ?? throw new IOException("Missing Relay TLS fingerprint")), Handler,
+            hostPath, folder.FullName, ct.Token, soakDuration: soakDuration, relayOnly: true); }
         finally { folder.Delete(recursive: true); }
     }
 

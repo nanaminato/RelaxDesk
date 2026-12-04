@@ -137,6 +137,8 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 使用新版 Relay 转发计数器测量 Samsung SM-X510 的合成桌面会话。平板先通过 Relay 出画，从协商完成至首帧为 180 ms，之后视频升级为 `PeerQuic`，控制保留 `Relay`。升级后的 6 秒观测窗口内，Host 到 Viewer 的 Relay 视频计数保持在 26,635 字节，控制计数从 8,191 增到 8,820 字节。该窗口只衡量下行字节。见 `build/adaptive-tablet-ice/tablet-relay-video-bytes.log`。
 
+将 `cdb0eec` 的 Relay 发布为独立进程后，通过回环 HTTPS/WSS 完成内层 TLS、合成 Host 画面和输入、文件 SHA-256 续传、备用目录重连和断开测试。对同一 SQLite 文件重启进程后，健康端点正常且目录 UUID 保持一致。本轮运行在 Windows，Docker 不可用。发布包为 `build/RelaxDesk-Relay-cdb0eec.zip`，报告在 `build/adaptive-relay-publish-verified/`。
+
 ## Windows 11 Home 真实桌面
 
 2026-12-04 在同一 LAN 用 Samsung SM-X510（ARM64，API 36，`82d126e` APK）连接 Windows 11 Home 的物理桌面。操作者在 Host 本机与平板核对 TLS 指纹并批准共享，确认平板出画。日志显示视频和控制均为 `DirectQuic`，首帧 QUIC RTT 为 4,909 µs，尝试开始至首帧为 21,420 ms（包括用户确认与审批），协商完成至首帧为 6,972 ms。Host 的确切构建与显示配置未采集。见 `build/adaptive-tablet-ice/tablet-real-home-session.log`。

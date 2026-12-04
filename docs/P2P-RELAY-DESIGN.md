@@ -66,6 +66,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 
 `relaxdesk.relay.channel_events` 以固定的 `outcome` 统计配对成功、授权拒绝、配对容量耗尽、配对超时、通道配额耗尽和空闲超时（`idle_timeout`）。指标不带设备 ID、票据或网络地址。运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --device-directory` 可验证生产 HTTPS/WSS 路径。测试将文件通道额度设为 128 KiB，将空闲超时设为 30 秒，验证文件流达到上限后关闭、无流量的音频通道到期关闭，以及双向 TLS 控制连接仍可传输数据。
 
+`relaxdesk.relay.forwarded_bytes` 使用固定的 `channel` 和 `direction` 标签。独立 Relay 回归通过传入的签发证书验证初次 HTTPS 连接，并记录已验证的服务端证书指纹供后续备用目录连接使用。该流程不需要修改操作系统的信任库。
+
 `Relay__PairTimeoutSeconds` 默认 12 秒，可设为 1–12 秒。Host 未在期限内连接对应通道时，Relay 关闭等待连接，票据随即失效，并释放待配对名额。回环测试验证超时后新会话可复用名额。
 
 同一回环检查将会话容量设为 3，验证多个已配对会话同时转发、拒绝超额申请、拒绝用另一 Viewer 的身份绑定通道，以及断开一个会话后新会话接续转发。服务停止后，活跃隧道计数归零。
