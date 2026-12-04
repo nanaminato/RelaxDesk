@@ -205,10 +205,11 @@ Provider="RelaxPack Test"
         Set-Content -LiteralPath (Join-Path $payload 'sample.cat') -Value 'Untrusted catalog fixture'
         Set-Content -LiteralPath (Join-Path $payload 'sample.sys') -Value 'Untrusted driver fixture'
         $driverConfig = @{
-            schemaVersion = 1; scope = 'machine'; sources = @(@{ directory = 'payload' })
+            schemaVersion = 1; scope = 'machine'
+            sources = @(@{ directory = 'payload'; destination = 'Driver' })
             product = @{ id = 'Example.DriverSigning'; name = 'Driver Signing'; version = '1.0'; publisher = 'Example' }
-            drivers = @(@{ id = 'example'; mode = 'root'; architecture = $architecture; inf = 'sample.inf';
-                catalog = 'sample.cat'; members = @('sample.sys'); hardwareId = 'ROOT\RELAXPACK_SIGNING_FIXTURE' })
+            drivers = @(@{ id = 'example'; mode = 'root'; architecture = $architecture; inf = 'Driver/sample.inf';
+                catalog = 'Driver/sample.cat'; members = @('sample.sys'); hardwareId = 'ROOT\RELAXPACK_SIGNING_FIXTURE' })
         }
         $driverProject = Join-Path $signingFixture 'driver.json'
         $driverConfig | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $driverProject -Encoding utf8

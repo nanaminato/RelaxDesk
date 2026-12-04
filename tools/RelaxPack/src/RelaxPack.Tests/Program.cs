@@ -102,6 +102,15 @@ Require(ProjectValidation.FieldPath(Expect<InvalidDataException>(() =>
 Require(ProjectValidation.FieldPath(Expect<InvalidDataException>(() =>
     PackageCompiler.Plan(driverProject with { Sources = [.. project.Sources, new Source("example-driver", "Drivers")] }, projectPath)))
     == "$.drivers[0].inf", "A driver file mapped to another component was accepted");
+string undeclaredMember = Path.Combine(driverDirectory, "unlisted.bin");
+File.WriteAllText(undeclaredMember, "not a declared driver member");
+try
+{
+    Require(ProjectValidation.FieldPath(Expect<InvalidDataException>(() =>
+        PackageCompiler.Plan(driverProject, projectPath))) == "$.drivers[0].inf",
+        "Driver mapping accepted an undeclared file in the driver directory");
+}
+finally { File.Delete(undeclaredMember); }
 Require(DeploymentPlan.Create(driverProject, projectPath, []).Drivers is { Length: 0 }, "Plan included an unselected driver");
 Require(DeploymentPlan.Create(driverProject, projectPath, ["DRIVER"]) is
     { CompilationBlocker: "DRIVER_DEPLOYMENT_UNAVAILABLE", Drivers: [{ Package.Mode: "root" }] },

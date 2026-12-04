@@ -182,10 +182,25 @@ public static class PackageCompiler
         }
         var drivers = project.Drivers ?? [];
         for (int index = 0; index < drivers.Length; index++)
-            foreach (var (path, field) in drivers[index].PayloadPaths(index))
+        {
+            var driver = drivers[index];
+            int separator = driver.Inf.LastIndexOf('/');
+            if (separator < 0)
+                throw ProjectValidation.Error($"$.drivers[{index}].inf", "Place each driver package in a dedicated payload subdirectory.");
+            string directory = driver.Inf[..(separator + 1)];
+            var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (path, field) in driver.PayloadPaths(index))
+            {
                 if (!files.TryGetValue(path, out var driverFile)
-                    || !string.Equals(driverFile.Component, drivers[index].Component, StringComparison.OrdinalIgnoreCase))
+                    || !string.Equals(driverFile.Component, driver.Component, StringComparison.OrdinalIgnoreCase))
                     throw ProjectValidation.Error(field, $"Driver file must be mapped to the same component as its declaration: {path}.");
+                expected.Add(path);
+            }
+            string? extra = files.Keys.FirstOrDefault(path =>
+                path.StartsWith(directory, StringComparison.OrdinalIgnoreCase) && !expected.Contains(path));
+            if (extra is not null)
+                throw ProjectValidation.Error($"$.drivers[{index}].inf", $"Move the undeclared file out of the driver directory: {extra}.");
+        }
         return files.Values.ToArray();
     }
 

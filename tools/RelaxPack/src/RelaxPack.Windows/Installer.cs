@@ -273,7 +273,7 @@ public static class Installer
             }
             if (manifest.DriverValidationOnly)
             {
-                DriverPackagePreflight.Verify(staging, deployed.Drivers ?? []);
+                DriverPackagePreflight.Verify(staging, deployed.Drivers ?? [], requireIsolatedDirectory: true);
                 throw new DriverPackageValidationException();
             }
             if (deployed.Drivers is { Length: > 0 } selectedDrivers)
