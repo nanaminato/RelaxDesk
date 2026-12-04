@@ -30,6 +30,9 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
 {
     internal DriverDeviceTarget? RecordedTarget() => Read()?.Target;
 
+    internal bool IsConfirmed(DriverDeviceTarget target) => Read() is { Phase: DriverDevicePhase.Applied } record
+        && record.Target == target && IsApplied(record, devices.Read(target.InstanceId));
+
     public DriverDeploymentResult Apply(DriverDeviceTarget target)
     {
         Validate(target);

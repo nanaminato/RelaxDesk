@@ -11,6 +11,7 @@ public sealed record InstallDriver(string Id, string Inf, string Catalog, string
         bool includesDrivers = manifest.Drivers is { Length: > 0 };
         if ((manifest.DriverValidationOnly || manifest.DriverStoreDeployment) != includesDrivers
             || (manifest.SharedDriverClaims && !manifest.DriverStoreDeployment)
+            || (manifest.DriverUpgradeRecovery && !manifest.SharedDriverClaims)
             || (manifest.DriverValidationOnly && (manifest.DriverStoreDeployment || manifest.RegisterInstalledApp))
             || manifest.DriverDeviceDeployment != (manifest.DriverStoreDeployment &&
                 manifest.Drivers?.Any(driver => driver.Mode != "store") == true))

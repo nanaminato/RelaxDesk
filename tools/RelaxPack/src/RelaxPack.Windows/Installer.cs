@@ -230,11 +230,11 @@ public static class Installer
         {
             DriverStoreDeployment = manifest.DriverStoreDeployment && deployed.Drivers is { Length: > 0 },
             DriverDeviceDeployment = manifest.DriverDeviceDeployment && deployed.Drivers?.Any(driver => driver.Mode != "store") == true,
-            SharedDriverClaims = manifest.SharedDriverClaims && deployed.Drivers is { Length: > 0 }
+            SharedDriverClaims = manifest.SharedDriverClaims && deployed.Drivers is { Length: > 0 },
+            DriverUpgradeRecovery = manifest.DriverUpgradeRecovery && deployed.Drivers is { Length: > 0 }
         };
         if (deployed.Drivers is { Length: 0 })
             deployed = deployed with { Drivers = null };
-        DriverStoreProductDeployment.RequireCompatibleUpgrade(old, deployed);
         long totalBytes;
         try { totalBytes = deployed.Files.Sum(file => file.Bytes); }
         catch (OverflowException error) { throw new InvalidDataException("Package size exceeds the supported range.", error); }
@@ -278,6 +278,7 @@ public static class Installer
             }
             if (deployed.Drivers is { Length: > 0 } selectedDrivers)
                 DriverPackagePreflight.Verify(staging, selectedDrivers, requireIsolatedDirectory: true);
+            driverStore?.VerifyUpgrade(root, old, staging, deployed);
             deployed = deployed with { OwnedShortcuts = ShortcutDeployment.Stage(staging, root, deployed) };
             shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts, verifyOnly: true);
             using (var receipt = new FileStream(Path.Combine(staging, Paths.ReceiptName), FileMode.CreateNew))
@@ -351,7 +352,7 @@ public static class Installer
             }
             // Once driver publication starts, file rollback alone cannot unwind
             // Windows state. Keep the published receipt and any previous tree.
-            driverStore?.Publish(root, deployed);
+            driverStore?.Publish(root, deployed, backup, old);
             try
             {
                 if (operation == "install")
@@ -472,7 +473,7 @@ public static class Installer
         shortcuts.Update(prior?.OwnedShortcuts, active?.OwnedShortcuts);
         registry.Update(prior?.OwnedRegistry, active?.OwnedRegistry);
         services?.Update(prior?.Services, active?.Services);
-        drivers?.Publish(root, active);
+        drivers?.Publish(root, active, backup, prior);
         RemoveBackup(backup, id);
         log("Finished cleaning up the previous transaction.");
     }

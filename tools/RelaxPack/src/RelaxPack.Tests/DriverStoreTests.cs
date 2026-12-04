@@ -116,6 +116,31 @@ internal static class DriverStoreTests
         Check(Open().Release(distinct, identity, () => { calls++; return DriverDeploymentResult.Success; })
             == DriverDeploymentResult.Success && calls == 2 && fake.RemoveCalls == 3,
             "The last distinct device did not release the Store entry.");
+        CheckReplacementClaims(shared, identity, published, first);
+    }
+
+    private static void CheckReplacementClaims(string shared, DriverStoreIdentity oldIdentity, DriverStoreEntry published,
+        DriverStoreClaim owner)
+    {
+        var nextIdentity = oldIdentity with { Sha256 = new string('b', 64), Version = "2.0.0.0" };
+        var former = new FakeStore(published);
+        var newer = new FakeStore(new(nextIdentity, "oem51.inf"));
+        SharedDriverStoreDeployment Old() => new(shared, _ => former);
+        SharedDriverStoreDeployment Next() => new(shared, _ => newer);
+        Check(Old().Acquire(owner, oldIdentity, "old.inf") == DriverDeploymentResult.Success
+            && Next().Acquire(owner, nextIdentity, "new.inf") == DriverDeploymentResult.Success,
+            "Both packages could not be held during replacement.");
+        Check(Old().Release(owner, oldIdentity, () => DriverDeploymentResult.RebootRequired)
+            == DriverDeploymentResult.RebootRequired && former.RemoveCalls == 0 && newer.Current is not null,
+            "Replacement released a claim before the device reboot was confirmed.");
+        Check(Old().Release(owner, oldIdentity, () => DriverDeploymentResult.RecoveryRequired)
+            == DriverDeploymentResult.RecoveryRequired && former.RemoveCalls == 0,
+            "Replacement removed an old package after an ambiguous device result.");
+        Check(Old().Release(owner, oldIdentity, () => DriverDeploymentResult.Success)
+            == DriverDeploymentResult.Success && former.Current is null && newer.Current is not null,
+            "Confirmed replacement did not retire only the old package.");
+        Check(Old().Release(owner, oldIdentity) == DriverDeploymentResult.Success && former.RemoveCalls == 1,
+            "A retry after confirmed replacement repeated old package removal.");
     }
 
     private static void Check(bool condition, string message)

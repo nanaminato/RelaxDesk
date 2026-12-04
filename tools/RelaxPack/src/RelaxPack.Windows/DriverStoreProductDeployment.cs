@@ -6,7 +6,7 @@ namespace RelaxPack.Windows;
 
 internal sealed class DriverStoreProductDeployment(string container, Action<string> log)
 {
-    public static void RequireCompatibleUpgrade(Manifest? prior, Manifest desired)
+    public void VerifyUpgrade(string appRoot, Manifest? prior, string staging, Manifest desired)
     {
         if (prior?.Drivers is not { Length: > 0 } oldDrivers)
             return;
@@ -16,9 +16,18 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
             if (!next.TryGetValue(old.Id, out var current)
                 || old.Inf != current.Inf || old.Catalog != current.Catalog || old.Architecture != current.Architecture
                 || old.Mode != current.Mode || !string.Equals(old.HardwareId, current.HardwareId, StringComparison.OrdinalIgnoreCase)
-                || !old.Members.SequenceEqual(current.Members, StringComparer.OrdinalIgnoreCase)
-                || !SamePayload(prior, desired, old))
+                || !old.Members.SequenceEqual(current.Members, StringComparer.OrdinalIgnoreCase))
                 throw new DriverStoreDeploymentException(old.Id, DriverDeploymentResult.RecoveryRequired);
+            if (SamePayload(prior, desired, old))
+                continue;
+            if (!prior.SharedDriverClaims || !desired.DriverUpgradeRecovery || HasLegacyJournal(old)
+                || Version.Parse(desired.Product.Version) <= Version.Parse(prior.Product.Version)
+                || (old.Mode != "store" && DeviceDeployment(old).RecordedTarget() is null))
+                throw new DriverStoreDeploymentException(old.Id, DriverDeploymentResult.RecoveryRequired);
+            var previousPackage = DriverPackagePreflight.Inspect(appRoot, old, requireIsolatedDirectory: true);
+            var nextPackage = DriverPackagePreflight.Inspect(staging, current, requireIsolatedDirectory: true);
+            if (Version.Parse(nextPackage.Inf.Version) <= Version.Parse(previousPackage.Inf.Version))
+                throw new DriverStoreDeploymentException(old.Id, DriverDeploymentResult.Failed);
         }
     }
 
@@ -30,7 +39,7 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
             && after.TryGetValue(entry.Path, out var second) && first.Sha256 == second.Sha256 && first.Bytes == second.Bytes);
     }
 
-    public void Publish(string appRoot, Manifest? installed)
+    public void Publish(string appRoot, Manifest? installed, string? backupRoot = null, Manifest? prior = null)
     {
         foreach (var driver in installed?.Drivers ?? [])
         {
@@ -38,16 +47,36 @@ internal sealed class DriverStoreProductDeployment(string container, Action<stri
             var native = new NativeDriverStore(inspected);
             var identity = NativeDriverStore.Identify(inspected);
             string? deviceInstance = driver.Mode == "store" ? null : ResolveDeviceInstance(installed!.Product.Id, driver);
+            var claim = new DriverStoreClaim(installed!.Product.Id, driver.Id, deviceInstance);
+            var previous = prior?.Drivers?.SingleOrDefault(item => item.Id.Equals(driver.Id, StringComparison.OrdinalIgnoreCase));
+            DriverStoreIdentity? superseded = previous is not null && !SamePayload(prior!, installed, previous)
+                ? NativeDriverStore.Identify(DriverPackagePreflight.Inspect(backupRoot!, previous, requireIsolatedDirectory: true))
+                : null;
+            if (superseded is not null && (!installed.DriverUpgradeRecovery
+                || !prior!.SharedDriverClaims || HasLegacyJournal(driver)))
+                throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
             var result = HasLegacyJournal(driver)
                 ? new DriverDeployment(native, Journal(driver)).Install(identity, inspected.Inf.Inf)
-                : SharedStore(inspected).Acquire(new(installed!.Product.Id, driver.Id, deviceInstance), identity, inspected.Inf.Inf);
+                : SharedStore(inspected).Acquire(claim, identity, inspected.Inf.Inf);
             RequireComplete(driver.Id, result);
             if (driver.Mode != "store")
             {
                 var published = native.Find(identity)
                     ?? throw new DriverStoreDeploymentException(driver.Id, DriverDeploymentResult.RecoveryRequired);
-                PublishDevice(driver, deviceInstance!, new(published.PublishedInf, identity.Version));
+                var binding = new DriverDeviceBinding(published.PublishedInf, identity.Version);
+                if (superseded is not null)
+                {
+                    var deployment = DeviceDeployment(driver);
+                    var target = new DriverDeviceTarget(deviceInstance!, driver.HardwareId!, binding, driver.Mode == "root");
+                    Func<DriverDeploymentResult>? switchBinding = deployment.IsConfirmed(target)
+                        ? null : () => deployment.Upgrade(target);
+                    RequireComplete(driver.Id, SharedStore().Release(claim, superseded, switchBinding));
+                    continue;
+                }
+                PublishDevice(driver, deviceInstance!, binding);
             }
+            if (superseded is not null)
+                RequireComplete(driver.Id, SharedStore().Release(claim, superseded));
         }
     }
 
