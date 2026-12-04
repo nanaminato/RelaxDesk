@@ -6,6 +6,16 @@ public sealed record InstallDriver(string Id, string Inf, string Catalog, string
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HardwareId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null)
 {
+    public static void ValidateManifestMode(Manifest manifest)
+    {
+        bool includesDrivers = manifest.Drivers is { Length: > 0 };
+        if ((manifest.DriverValidationOnly || manifest.DriverStoreDeployment) != includesDrivers
+            || (manifest.DriverValidationOnly && (manifest.DriverStoreDeployment || manifest.RegisterInstalledApp))
+            || manifest.DriverDeviceDeployment != (manifest.DriverStoreDeployment &&
+                manifest.Drivers?.Any(driver => driver.Mode != "store") == true))
+            throw ProjectValidation.Error("$.drivers", "Driver declarations do not match the requested package mode.");
+    }
+
     public static void Validate(InstallDriver[]? drivers, string? scope, IReadOnlySet<string> components)
     {
         if (drivers is not { Length: > 0 })

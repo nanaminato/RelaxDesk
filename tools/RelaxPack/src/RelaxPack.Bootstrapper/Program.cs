@@ -13,7 +13,7 @@ try
 {
     if (args is ["--version"])
     {
-        Console.WriteLine("RelaxPack Bootstrapper 0.1.4");
+        Console.WriteLine("RelaxPack Bootstrapper 0.1.5");
         return 0;
     }
 
@@ -450,6 +450,11 @@ try
             WriteLog("RESULT CANCELLED exitCode=5");
             WriteLog(catalog["cancel"]);
         }
+        else if (error is DriverStoreDeploymentException { Result: DriverDeploymentResult.RebootRequired })
+        {
+            WriteLog("RESULT REBOOT_REQUIRED exitCode=3010");
+            WriteLog(DescribeError(catalog, error));
+        }
         else
         {
             WriteLog($"RESULT FAILED exitCode=4 exception={error.GetType().Name} hresult=0x{error.HResult:X8}");
@@ -468,6 +473,14 @@ catch (OperationCanceledException)
     if (showDialogs)
         ShowResult(dialogTitle, catalog, "cancel", "");
     return 5;
+}
+catch (DriverStoreDeploymentException error) when (error.Result == DriverDeploymentResult.RebootRequired)
+{
+    string details = DescribeError(catalog, error);
+    Console.Error.WriteLine(details);
+    if (showDialogs)
+        ShowResult(dialogTitle, catalog, "driverRebootRequired", details);
+    return 3010;
 }
 catch (Exception error) when (IsOperationFailure(error))
 {
@@ -489,7 +502,8 @@ static string DescribeError(Catalog catalog, Exception error) =>
         DriverPackageValidationException validation => validation.DriverId is { } driver
             ? $"{catalog["driverValidationFailed"]}\n{driver}\n{validation.InnerException?.Message}"
             : catalog["driverValidationCompleted"],
-        DriverStoreDeploymentException deployment => $"{catalog["driverStoreIncomplete"]}\n{deployment.DriverId}: {deployment.Result}",
+        DriverStoreDeploymentException deployment =>
+            $"{catalog[deployment.Result == DriverDeploymentResult.RebootRequired ? "driverRebootRequired" : "driverStoreIncomplete"]}\n{deployment.DriverId}: {deployment.Result}",
         InstallTransactionBusyException busy => $"{catalog["transactionBusy"]}\n{busy.Directory}",
         InstallDiskSpaceException space => $"{catalog["insufficientDiskSpace"]}\n{space.Drive}\n"
             + $"{catalog["requiredDiskBytes"]}: {space.RequiredBytes}\n{catalog["availableDiskBytes"]}: {space.AvailableBytes}",

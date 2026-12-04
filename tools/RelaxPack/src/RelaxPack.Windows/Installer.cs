@@ -106,10 +106,8 @@ public static class Installer
         InstallService.Validate(manifest.Services, manifest.Product.Id, manifest.Scope);
         InstallDriver.Validate(manifest.Drivers, manifest.Scope,
             (manifest.Components ?? []).Select(component => component.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
-        if ((manifest.DriverValidationOnly || manifest.DriverStoreDeployment) != (manifest.Drivers is { Length: > 0 })
-            || (manifest.DriverValidationOnly && manifest.DriverStoreDeployment)
-            || (manifest.DriverStoreDeployment && manifest.Drivers!.Any(driver => driver.Mode != "store"))
-            || (manifest.DriverValidationOnly && (operation != "install" || registerInstalledApp is not null)))
+        InstallDriver.ValidateManifestMode(manifest);
+        if (manifest.DriverValidationOnly && (operation != "install" || registerInstalledApp is not null))
             throw new InvalidDataException("Driver validation packages cannot maintain or register an installation.");
         if (machine)
             MachineInstall.Prepare(root, manifest.Product.Id, createIfMissing: operation == "install");
@@ -228,7 +226,11 @@ public static class Installer
             OwnedRegistry = RegistryDeployment.Resolve(manifest.Registry, manifest.EnvironmentVariables, root),
             Drivers = manifest.Drivers?.Where(driver => driver.Component is null || enabled.Contains(driver.Component)).ToArray()
         };
-        deployed = deployed with { DriverStoreDeployment = manifest.DriverStoreDeployment && deployed.Drivers is { Length: > 0 } };
+        deployed = deployed with
+        {
+            DriverStoreDeployment = manifest.DriverStoreDeployment && deployed.Drivers is { Length: > 0 },
+            DriverDeviceDeployment = manifest.DriverDeviceDeployment && deployed.Drivers?.Any(driver => driver.Mode != "store") == true
+        };
         if (deployed.Drivers is { Length: 0 })
             deployed = deployed with { Drivers = null };
         DriverStoreProductDeployment.RequireCompatibleUpgrade(old, deployed);
@@ -274,7 +276,7 @@ public static class Installer
                 throw new DriverPackageValidationException();
             }
             if (deployed.Drivers is { Length: > 0 } selectedDrivers)
-                DriverPackagePreflight.Verify(staging, selectedDrivers);
+                DriverPackagePreflight.Verify(staging, selectedDrivers, requireIsolatedDirectory: true);
             deployed = deployed with { OwnedShortcuts = ShortcutDeployment.Stage(staging, root, deployed) };
             shortcuts.Update(old?.OwnedShortcuts, deployed.OwnedShortcuts, verifyOnly: true);
             using (var receipt = new FileStream(Path.Combine(staging, Paths.ReceiptName), FileMode.CreateNew))
@@ -537,9 +539,9 @@ public static class Installer
             return null;
         InstallerCatalog.Validate(receipt.InstallerCatalogs);
         InstallService.Validate(receipt.Services, id, receipt.Scope);
-        if (receipt.DriverValidationOnly || receipt.DriverStoreDeployment != (receipt.Drivers is { Length: > 0 })
-            || (receipt.DriverStoreDeployment && receipt.Drivers!.Any(driver => driver.Mode != "store")))
+        if (receipt.DriverValidationOnly)
             throw new InvalidDataException("Invalid driver installation receipt.");
+        InstallDriver.ValidateManifestMode(receipt);
         if (receipt.Drivers is { Length: > 0 } drivers)
         {
             InstallDriver.Validate(drivers, receipt.Scope,

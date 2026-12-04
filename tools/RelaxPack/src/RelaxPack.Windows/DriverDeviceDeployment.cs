@@ -27,6 +27,8 @@ public sealed record DriverDeviceReceipt(DriverDeviceTarget Target, DriverDevice
 // outside the application directory and inherit the protected container ACL.
 public sealed class DriverDeviceDeployment(IDriverDevices devices, string journal)
 {
+    internal DriverDeviceTarget? RecordedTarget() => Read()?.Target;
+
     public DriverDeploymentResult Apply(DriverDeviceTarget target)
     {
         Validate(target);
@@ -88,7 +90,8 @@ public sealed class DriverDeviceDeployment(IDriverDevices devices, string journa
             return DriverDeploymentResult.Success;
         }
         if ((!IsApplied(record, current) && !IsUnboundOwnedRoot(record, current))
-            || (record.Phase == DriverDevicePhase.Apply && !record.Target.CreateRoot))
+            || (record.Phase == DriverDevicePhase.Apply && (!record.Target.CreateRoot
+                || (IsApplied(record, current) && record.Boot == Boot()))))
             return DriverDeploymentResult.RecoveryRequired;
         record = record with { Phase = DriverDevicePhase.Remove, Boot = Boot() };
         Write(record);

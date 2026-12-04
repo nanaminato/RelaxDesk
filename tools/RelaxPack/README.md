@@ -119,6 +119,8 @@ Use `compile PROJECT [ENGINE] OUTPUT --driver-validation-only` to prepare a dist
 
 For a dedicated VM, `--driver-store-deployment` opts into store-mode publication with Bootstrapper 0.1.4 or later. See the design for the restricted driver directory, retry behavior, and current removal gate.
 
+On a dedicated VM, `--driver-device-deployment` opts into PnP or ROOT device operations with Bootstrapper 0.1.5 or later. If Setup returns 3010, restart Windows and run the same operation again to verify the pending binding. Normal product builds keep the driver deployment gate.
+
 `plan --deployment` reports the files selected for a fresh install, their combined uncompressed length in `payloadBytes`, the destination template, prerequisites, and operation access and failure behavior. The size describes the selected source files at planning time. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
 
 `registryTargets` lists the hive, key, value name, and Windows type for declared registry values and user environment variables. An empty value name means the default value. Studio's deployment preview displays these targets, and the CLI continues to include the original `registry` and `environmentVariables` declarations. Windows Installed Apps registration is reported separately in `installedApp`.

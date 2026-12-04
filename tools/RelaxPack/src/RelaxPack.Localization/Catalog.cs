@@ -11,6 +11,7 @@ public sealed class Catalog
     private static readonly Dictionary<string, string[]> Messages = new(StringComparer.Ordinal)
     {
         ["cliHelp"] = ["RelaxPack commands", "RelaxPack 命令", "RelaxPack 命令", "RelaxPack コマンド"],
+        ["driverRebootRequired"] = ["Restart Windows and run the same operation again to verify the driver change.", "请重启 Windows 并重新执行相同操作，以验证驱动更改。", "請重新啟動 Windows，然後再次執行相同操作以驗證驅動程式變更。", "Windows を再起動し、同じ操作をもう一度実行してドライバーの変更を確認してください。"],
         ["cliDriverDeviceFailed"] = ["Could not read the Windows device or its current driver binding.", "无法读取 Windows 设备或其当前驱动绑定。", "無法讀取 Windows 裝置或其目前的驅動程式繫結。", "Windows デバイスまたは現在のドライバーバインドを読み取れませんでした。"],
         ["driverStoreIncomplete"] = ["Driver Store maintenance is incomplete. Preserve the installation and its recovery records.", "Driver Store 维护未完成。请保留安装目录及其恢复记录。", "Driver Store 維護未完成。請保留安裝目錄及其復原記錄。", "Driver Store の保守が完了していません。インストール先と復旧記録を保持してください。"],
         ["driverValidationUsage"] = ["Run this validation package without preview, repair, uninstall or registration options.", "请运行此验证包，并省略预览、修复、卸载或注册选项。", "請執行此驗證套件，並省略預覽、修復、解除安裝或註冊選項。", "この検証パッケージはプレビュー、修復、アンインストール、登録のオプションなしで実行してください。"],

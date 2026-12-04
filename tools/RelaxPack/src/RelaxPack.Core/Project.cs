@@ -246,7 +246,8 @@ public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LaunchAfterInstall = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallDriver[]? Drivers = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverValidationOnly = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverStoreDeployment = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverStoreDeployment = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverDeviceDeployment = false);
 
 public sealed record InstallerBranding(string Language, string Title, string Description)
 {

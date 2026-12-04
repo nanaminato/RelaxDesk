@@ -201,24 +201,28 @@ public static class PackageCompiler
         .Select(artifact => artifact.Path).ToArray();
 
     public static BuildArtifact[] CompileWithArtifacts(Project project, string projectPath, string enginePath, string outputPath,
-        AuthenticodeOptions? signing = null, bool driverValidationOnly = false, bool driverStoreDeployment = false)
+        AuthenticodeOptions? signing = null, bool driverValidationOnly = false, bool driverStoreDeployment = false,
+        bool driverDeviceDeployment = false)
     {
         var plan = Plan(project, projectPath);
-        if ((project.Drivers is { Length: > 0 }) != (driverValidationOnly || driverStoreDeployment)
-            || (driverValidationOnly && driverStoreDeployment))
-            throw ProjectValidation.Error("$.drivers", "Driver projects require --driver-validation-only or --driver-store-deployment.");
+        if ((project.Drivers is { Length: > 0 }) != (driverValidationOnly || driverStoreDeployment || driverDeviceDeployment)
+            || (driverValidationOnly && (driverStoreDeployment || driverDeviceDeployment))
+            || (driverStoreDeployment && driverDeviceDeployment))
+            throw ProjectValidation.Error("$.drivers", "Driver projects require one explicit validation, store or device deployment option.");
+        driverStoreDeployment |= driverDeviceDeployment;
         if (driverValidationOnly || driverStoreDeployment)
         {
             Paths.NoLinks(enginePath);
             var version = FileVersionInfo.GetVersionInfo(enginePath);
-            var required = driverStoreDeployment ? new Version(0, 1, 4) : new Version(0, 1, 3);
+            var required = driverDeviceDeployment ? new Version(0, 1, 5)
+                : driverStoreDeployment ? new Version(0, 1, 4) : new Version(0, 1, 3);
             if (version.ProductName != "RelaxPack.Bootstrapper" ||
                 new Version(version.FileMajorPart, version.FileMinorPart, version.FileBuildPart) < required)
                 throw ProjectValidation.Error("$.drivers", $"A driver package requires RelaxPack Bootstrapper {required} or later.");
-            if (driverStoreDeployment && project.Drivers!.Any(driver => driver.Mode != "store"))
-                throw ProjectValidation.Error("$.drivers", "This bootstrapper supports deployment for store mode only.");
+            if (driverStoreDeployment && project.Drivers!.Any(driver => driver.Mode != "store") != driverDeviceDeployment)
+                throw ProjectValidation.Error("$.drivers", "Choose store deployment for store drivers or device deployment for PnP and ROOT drivers.");
             if (signing is not null || project.PortableZip || project.RegisterInstalledApp)
-                throw ProjectValidation.Error("$.drivers", "Turn off signing, portable ZIP output and Installed Apps registration for driver validation packages.");
+                throw ProjectValidation.Error("$.drivers", "Turn off signing, portable ZIP output and Installed Apps registration for experimental driver packages.");
             using var image = File.OpenRead(enginePath);
             Bundle.GetPayloadEnd(image, out Machine machine);
             string? architecture = machine switch { Machine.Amd64 => "x64", Machine.Arm64 => "arm64", _ => null };
@@ -284,7 +288,7 @@ public static class PackageCompiler
                     Services: project.Services, RegisterInstalledApp: project.RegisterInstalledApp,
                     InstallerCatalogs: project.InstallerCatalogs, InstalledAppIcon: project.InstalledAppIcon,
                     LaunchAfterInstall: project.LaunchAfterInstall, Drivers: project.Drivers, DriverValidationOnly: driverValidationOnly,
-                    DriverStoreDeployment: driverStoreDeployment);
+                    DriverStoreDeployment: driverStoreDeployment, DriverDeviceDeployment: driverDeviceDeployment);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }

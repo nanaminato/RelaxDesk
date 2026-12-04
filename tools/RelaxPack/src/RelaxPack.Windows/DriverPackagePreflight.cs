@@ -12,13 +12,13 @@ public sealed class DriverPackageValidationException(string? driverId = null, Ex
 
 public static class DriverPackagePreflight
 {
-    public static void Verify(string staging, IEnumerable<InstallDriver> drivers)
+    public static void Verify(string staging, IEnumerable<InstallDriver> drivers, bool requireIsolatedDirectory = false)
     {
         foreach (var driver in drivers)
-            Inspect(staging, driver);
+            Inspect(staging, driver, requireIsolatedDirectory);
     }
 
-    internal static DriverPackageInspection Inspect(string staging, InstallDriver driver)
+    internal static DriverPackageInspection Inspect(string staging, InstallDriver driver, bool requireIsolatedDirectory = false)
     {
         try
         {
@@ -27,10 +27,10 @@ public static class DriverPackagePreflight
                 throw new PlatformNotSupportedException("Use a native Windows installer matching the driver architecture.");
             string inf = Paths.Under(staging, driver.Inf);
             string catalog = Paths.Under(staging, driver.Catalog);
-            if (driver.Mode == "store")
+            if (driver.Mode == "store" || requireIsolatedDirectory)
             {
                 if (!driver.Inf.Contains('/'))
-                    throw new InvalidDataException("Place each store package in a dedicated payload subdirectory.");
+                    throw new InvalidDataException("Place each driver package in a dedicated payload subdirectory.");
                 string directory = Path.GetDirectoryName(inf)!;
                 var expected = driver.PayloadPaths(0)
                     .Select(item => Paths.Under(staging, item.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);

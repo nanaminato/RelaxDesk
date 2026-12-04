@@ -123,6 +123,11 @@ Require(PackageCompiler.Inspect(storeSetup.Path, storeSetup.Sha256).Manifest is
     "Store package did not preserve its deployment mode.");
 Expect<InvalidDataException>(() => PackageCompiler.CompileWithArtifacts(driverProject, projectPath, engine,
     Path.Combine(work, "driver-store-root-rejected"), driverStoreDeployment: true));
+var deviceSetup = PackageCompiler.CompileWithArtifacts(driverProject with { PortableZip = false }, projectPath,
+    engine, Path.Combine(work, "driver-device-artifact"), driverDeviceDeployment: true)[0];
+Require(PackageCompiler.Inspect(deviceSetup.Path, deviceSetup.Sha256).Manifest is
+    { DriverStoreDeployment: true, DriverDeviceDeployment: true, DriverValidationOnly: false, Drivers: [{ Mode: "root" }] },
+    "Device package did not preserve its explicit deployment mode.");
 foreach (string path in new[] { "../x", "aux.txt", "name:stream", "c:/foo", "a/..", @"a\b", "a." })
     Expect<InvalidDataException>(() => Paths.ValidateRelative(path));
 Expect<InvalidDataException>(() => PackageCompiler.Plan(project with { Sources = [new("files"), new("files")] }, projectPath));
