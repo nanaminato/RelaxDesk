@@ -102,6 +102,8 @@ if (Test-Path -LiteralPath $target) { throw 'Choose an unused install directory'
 
 ## 同载荷实测
 
+在 Windows 11 Home x64 上，提交 `91a1f65` 的框架依赖候选包通过 Host 和 Viewer 的首次静默安装及卸载。两套安装均核对了已安装 `juice.dll` 的 SHA-256，并从安装目录运行实际应用的 `--ice-runtime-check`，成功收集 libjuice 回环候选。该检查已加入候选包生命周期脚本，结果记录在 `iceRuntimeVerified`。本轮覆盖回环运行时冒烟测试。[对应候选包及迁移报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47341902296#artifacts)
+
 引擎 0.1.1 所在的提交 `ab83a51` 重新完成了框架依赖和自包含两种模式的托管对照。两种模式均通过 RelaxPack 首次安装和卸载、Inno 用户级生命周期、Viewer 偏好迁移及 Inno 回退。Windows 托管环境的 Shell 未能按名称解析 `rdesk.exe`，报告单独记录了该项。四组同载荷产物中，RelaxPack 编译耗时为 2.03–10.55 秒，Inno 7.1.1 为 14.33–52.52 秒。RelaxPack 的安装包更大。各角色的具体体积、构建耗时及载荷哈希记录在 `comparison.json`。[0.1.1 对照报告和实际安装包](https://github.com/nanaminato/RelaxDesk/actions/runs/47333941289#artifacts)
 
 在 Windows 11 Home x64 build 26300 上，两套框架依赖 Viewer 迁移安装器各交替启动 5 次。由 `Start-Process` 前开始计时，每轮轮询安装器进程及其子进程的 Viewer 主窗口，检测到窗口后关闭，未开始安装。RelaxPack 的首窗口耗时中位数为 312.54 ms（309.38–370.17 ms），Inno 为 839.69 ms（825.05–885.62 ms）。两套安装器均以英文运行。这组数据反映本机从进程启动到检测到窗口的时间，包含 Windows 调度和轮询延迟。[同载荷迁移套件](https://github.com/nanaminato/RelaxDesk/actions/runs/47130071325#artifacts)

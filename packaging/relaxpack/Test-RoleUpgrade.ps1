@@ -111,20 +111,25 @@ function Assert-InstalledRevision([string] $target, $candidate) {
     }
 }
 
-function Confirm-ApplicationVersion([string] $file, [string] $version) {
+function Confirm-ApplicationProbe([string] $file, [string] $argument, [string[]] $expectedOutput) {
     $start = [Diagnostics.ProcessStartInfo]::new($file)
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
-    $start.ArgumentList.Add('--version')
+    $start.RedirectStandardError = $true
+    $start.ArgumentList.Add($argument)
+    if ($argument -ceq '--ice-runtime-check') { [void]$start.Environment.Remove('RELAXDESK_ICE_LIBRARY') }
     $process = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
         if (!$process.WaitForExit(15000)) {
-            throw "Application version probe is still running: $file (PID $($process.Id))."
+            $process.Kill($true)
+            $process.WaitForExit()
+            throw "Application probe $argument timed out: $file."
         }
         $reported = $stdout.GetAwaiter().GetResult().Trim()
-        if ($process.ExitCode -ne 0 -or $reported -cnotin @($version, "v$version")) {
-            throw "Application version probe failed for $file (exit $($process.ExitCode), version '$reported')."
+        if ($process.ExitCode -ne 0 -or $reported -cnotin $expectedOutput) {
+            throw "Application probe $argument failed for $file (exit $($process.ExitCode), output '$reported'). $($stderr.GetAwaiter().GetResult())"
         }
         return $reported
     } finally { $process.Dispose() }
@@ -246,7 +251,20 @@ $results = foreach ($case in $roleCases) {
         'Host/RelaxDesk.Host.exe', 'HostUi/RelaxDesk.HostShell.exe'
     } else { 'Viewer/RelaxDesk.Viewer.exe' }
     foreach ($relative in $executables) {
-        $applicationVersions[$relative] = Confirm-ApplicationVersion (Join-Path $target $relative) $after.Version
+        $applicationVersions[$relative] = Confirm-ApplicationProbe (Join-Path $target $relative) '--version' @($after.Version, "v$($after.Version)")
+    }
+    $iceRuntimeVerified = $false
+    $installedPackage = Get-Content -LiteralPath (Join-Path $target 'package.json') -Raw | ConvertFrom-Json
+    if ($installedPackage.ice_version -or $installedPackage.ice_sha256) {
+        $roleFolder = if ($role -eq 'host') { 'Host' } else { 'Viewer' }
+        $iceLibrary = Join-Path $target "$roleFolder/juice.dll"
+        if (!$installedPackage.ice_version -or $installedPackage.ice_sha256 -notmatch '^[a-f0-9]{64}$' -or
+            !(Test-Path -LiteralPath $iceLibrary -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $iceLibrary -Algorithm SHA256).Hash -ine $installedPackage.ice_sha256) {
+            throw "The installed $role libjuice library is missing or differs from its role manifest."
+        }
+        $null = Confirm-ApplicationProbe (Join-Path $target @($executables)[0]) '--ice-runtime-check' @('PASS libjuice loopback gathering')
+        $iceRuntimeVerified = $true
     }
     $verifiedLinks = @()
     if ($VerifyShortcuts) {
@@ -350,6 +368,7 @@ $results = foreach ($case in $roleCases) {
         repairMs = $repair.elapsedMs
         uninstallMs = $uninstall.elapsedMs
         applicationVersions = $applicationVersions
+        iceRuntimeVerified = $iceRuntimeVerified
         installedAppsRegistrationVerified = $registrationVerified
         previousInstalledSizeKiB = $previousInstalledSize
         installedSizeKiB = $installedSize
