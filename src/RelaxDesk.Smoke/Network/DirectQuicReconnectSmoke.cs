@@ -21,7 +21,7 @@ internal static class DirectQuicReconnectSmoke
             "127.0.0.1", port.ToString(), "test-software");
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, secret));
         using var host = Process.Start(start) ?? throw new IOException("Host launch failed");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         var ct = deadline.Token;
         UdpLossRelay? udp = null;
         using var viewer = new SessionClient
@@ -60,9 +60,7 @@ internal static class DirectQuicReconnectSmoke
 
             if (expectUpgrade)
             {
-                Packet offer;
-                do { offer = await SessionControl.Read(control, ct); }
-                while (offer.Kind != QuicRecoveryProtocol.OfferKind);
+                var offer = await ReadRecoveryOffer();
                 var accepted = await viewer.ProbeQuicRecovery(offer, ct);
                 if (accepted.Width <= 0) throw new IOException("Direct QUIC recovery attachment did not bind");
                 await Wire.Write(control, accepted, ct);
@@ -77,6 +75,29 @@ internal static class DirectQuicReconnectSmoke
                 if (fault.Dropped == 0 || !fallback.KeyFrame || fallback.Sequence <= upgraded.Sequence)
                     throw new IOException("The original TCP video stream did not deliver a fresh key frame after the UDP fault");
                 Console.WriteLine("PASS Loss of recovered direct QUIC video restores the original TCP video stream");
+
+                await fault.DisposeAsync();
+                udp = null;
+                var retryOffer = ReadRecoveryOffer();
+                Task<MediaFrame> next = viewer.Video.Read(ct);
+                int tcpFrames = 0;
+                while (await Task.WhenAny(retryOffer, next) == next)
+                {
+                    if ((await next).Sequence > fallback.Sequence) tcpFrames++;
+                    next = viewer.Video.Read(ct);
+                }
+                var retry = await retryOffer;
+                if (tcpFrames == 0 || retry.Sequence <= offer.Sequence || retry.QuicTicket == offer.QuicTicket)
+                    throw new IOException("Direct QUIC retry did not preserve TCP video and use a fresh offer and ticket");
+                var retryResult = await viewer.ProbeQuicRecovery(retry, ct);
+                if (retryResult.Width <= 0) throw new IOException("Second direct QUIC attachment did not bind");
+                await Wire.Write(control, retryResult, ct);
+                var restored = await next;
+                while (viewer.ReadSessionPaths().Video != SessionPath.DirectQuic)
+                    restored = await viewer.Video.Read(ct);
+                if (!restored.KeyFrame || restored.Sequence <= fallback.Sequence)
+                    throw new IOException("The second direct QUIC upgrade did not deliver a fresh key frame");
+                Console.WriteLine("PASS Direct video upgrades again with a fresh QUIC ticket after TCP fallback");
             }
             await Wire.Write(control, new("ping-v2", 2), ct);
             Packet reply;
@@ -107,6 +128,14 @@ internal static class DirectQuicReconnectSmoke
                     return document.RootElement.Clone();
             }
             throw new IOException($"Host did not report {expected}");
+        }
+
+        async Task<Packet> ReadRecoveryOffer()
+        {
+            Packet packet;
+            do { packet = await SessionControl.Read(viewer.Control, ct); }
+            while (packet.Kind != QuicRecoveryProtocol.OfferKind);
+            return packet;
         }
     }
 }

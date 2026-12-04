@@ -207,6 +207,7 @@ try {
         $upgraded = Invoke-App 'packaged-direct-quic-reconnect' $SmokeApplication @($hostExe, '--direct-quic-reconnect', 'upgrade')
         Confirm ($upgraded.Contains('PASS Direct TCP reconnect presents a first frame and upgrades video to QUIC on the original TCP control flow')) 'Packaged Host direct QUIC recovery evidence missing'
         Confirm ($upgraded.Contains('PASS Loss of recovered direct QUIC video restores the original TCP video stream')) 'Packaged Host recovered direct QUIC fallback evidence missing'
+        Confirm ($upgraded.Contains('PASS Direct video upgrades again with a fresh QUIC ticket after TCP fallback')) 'Packaged Host repeated direct QUIC recovery evidence missing'
         $tcpOnly = Invoke-App 'packaged-direct-tcp-reconnect' $SmokeApplication @($hostExe, '--direct-quic-reconnect', 'tcp')
         Confirm ($tcpOnly.Contains('PASS Explicit TCP reconnect does not negotiate a QUIC video upgrade')) 'Packaged Host explicit TCP recovery evidence missing'
     }
