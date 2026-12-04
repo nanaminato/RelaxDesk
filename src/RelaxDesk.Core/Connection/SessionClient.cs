@@ -1230,6 +1230,9 @@ public sealed class SessionClient : IDisposable
             openAudioRecovery = token => Open(SessionStreamKind.AudioRecovery, "audio-recovery", deadline: token);
         if (SupportsFileRecovery)
             openFileRecovery = token => Open(SessionStreamKind.FileRecovery, "file-recovery", deadline: token);
+        if (approvedDirectEndpoint is null && RequiredDirectEndpoint is null && usingDirectCandidate &&
+            Transport is DeviceRelayTransport && directPeerAddress is not null)
+            approvedDirectEndpoint = new(directPeerAddress, port);
         if (approvedDirectEndpoint is not null)
             cache?.Remember(DeviceProfileId, expected, approvedDirectEndpoint, observedGeneration);
         PhaseChanged?.Invoke(ConnectionPhase.Connected);

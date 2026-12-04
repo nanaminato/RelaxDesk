@@ -26,6 +26,14 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
 
 internal static class DeviceRelayChecks
 {
+    sealed class CandidateClock : TimeProvider
+    {
+        long timestamp;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => timestamp;
+        public void Advance(TimeSpan elapsed) => timestamp += elapsed.Ticks;
+    }
+
     sealed record HostResourceSample(double CpuMs, long WorkingSetBytes, long PrivateBytes, int Handles, int Threads);
     sealed class RejectVideoUpgrade(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
@@ -899,7 +907,8 @@ internal static class DeviceRelayChecks
             using var transport = new DeviceRelayTransport(route, handler(), unavailableStandbySockets ?? sockets,
                 measureVideo: ice is null || ice.BackgroundRecovery, measureControl: ice?.MeasureControlTraffic == true,
                 delayControlWriteForTests: delayViewerWrite);
-            var pathCache = ice is null && !relayOnly ? new ApprovedDirectPathCache(TimeProvider.System, allowLoopbackForTests: true) : null;
+            var candidateClock = new CandidateClock();
+            var pathCache = ice is null && !relayOnly ? new ApprovedDirectPathCache(candidateClock, allowLoopbackForTests: true) : null;
             var profile = Guid.NewGuid();
             using var stalledDirect = pathCache is not null ? new TcpListener(IPAddress.Loopback, 0) : null;
             stalledDirect?.Start();
@@ -1789,10 +1798,12 @@ internal static class DeviceRelayChecks
             {
                 if (pathCache.Read(profile, fingerprint).Endpoint != new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port))
                     throw new IOException("Successfully bound direct video did not populate the approved path cache");
+                candidateClock.Advance(TimeSpan.FromMinutes(4));
+                using var offlineDirectory = new DeviceRelayTransport(route);
                 using var offline = new SessionClient
                 {
                     PathPreference = ConnectionPathPreference.DirectOnly,
-                    Transport = new OfflineDirectoryTransport(), DirectPathCache = pathCache, DeviceProfileId = profile,
+                    Transport = offlineDirectory, DirectPathCache = pathCache, DeviceProfileId = profile,
                     OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true))
                 };
                 var offlineConnect = offline.ConnectWithPassword(route.DeviceId, 48200, fingerprint, user, password,
@@ -1802,10 +1813,14 @@ internal static class DeviceRelayChecks
                 await offlineConnect;
                 if (offline.DirectControlEndpoint?.Port != endpoint.Port || (await offline.Video.Read(ct)).Data.Length == 0)
                     throw new IOException("The approved path did not establish direct control and video without the directory");
+                candidateClock.Advance(TimeSpan.FromMinutes(1));
+                if (pathCache.Find(profile, fingerprint) != offline.DirectControlEndpoint)
+                    throw new IOException("The authorized offline direct session did not refresh its verified endpoint");
                 offline.Dispose();
                 await Event("session-ended");
                 await Event("listening");
                 Console.WriteLine("PASS approved direct video path enables a later direct session with no directory or Relay");
+                Console.WriteLine("PASS authorized offline direct session refreshes its identity-bound candidate lifetime");
 
                 var specifiedEndpoint = new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port);
                 await VerifySpecifiedPath(reconnectOnly: false);
