@@ -239,6 +239,53 @@ File.Delete(Path.Combine(source, "keep.txt"));
 var second = PackageCompiler.Compile(project with { Product = project.Product with { Version = "2.0" } },
     projectPath, engine, Path.Combine(work, "v2"));
 
+if (OperatingSystem.IsWindows())
+{
+    string retryRoot = Path.Combine(work, "rename-recovery");
+    string retryBackup = retryRoot + ".relaxpack-backup";
+    string? retryStaging = null;
+    RunProcess(first[0], 0, ["--silent", "--directory", retryRoot]);
+    using var input = File.OpenRead(second[0]);
+    using var archive = Bundle.Open(input);
+    FileStream? heldStagingFile = null;
+    FileStream? heldBackupFile = null;
+    IOException failure;
+    try
+    {
+        failure = Expect<IOException>(() => Installer.Apply(retryRoot, archive, Bundle.ReadManifest(archive), "install", message =>
+        {
+            if (message.StartsWith("Windows deferred the publish rename", StringComparison.Ordinal))
+                heldBackupFile ??= new FileStream(Path.Combine(retryBackup, "nested", "app.txt"), FileMode.Open,
+                    FileAccess.Read, FileShare.ReadWrite);
+        }, beginCommit: () =>
+        {
+            retryStaging = Directory.EnumerateDirectories(work, "rename-recovery.relaxpack-stage-*").Single();
+            heldStagingFile = new FileStream(Path.Combine(retryStaging, "nested", "app.txt"), FileMode.Open,
+                FileAccess.Read, FileShare.ReadWrite);
+        }));
+    }
+    finally
+    {
+        heldBackupFile?.Dispose();
+        heldStagingFile?.Dispose();
+    }
+    Require(failure.InnerException is AggregateException { InnerExceptions.Count: 2 }
+        && failure.Message.Contains("The backup could not be restored", StringComparison.Ordinal)
+        && !Directory.Exists(retryRoot) && retryStaging is not null
+        && File.ReadAllText(Path.Combine(retryStaging, "nested", "app.txt")) == "version 2"
+        && File.ReadAllText(Path.Combine(retryBackup, "nested", "app.txt")) == "version 1",
+        "Blocked publication and restoration did not retain both versions and errors");
+    RunProcess(first[0], 0, ["--silent", "--directory", retryRoot, "--repair"]);
+    Require(File.ReadAllText(Path.Combine(retryRoot, "nested", "app.txt")) == "version 1" && !Directory.Exists(retryBackup),
+        "Repair could not recover the previous installation after both rename locks were released");
+    RunProcess(second[0], 0, ["--silent", "--directory", retryRoot]);
+    Require(File.ReadAllText(Path.Combine(retryRoot, "nested", "app.txt")) == "version 2",
+        "The recovered installation could not be upgraded");
+    RunProcess(second[0], 0, ["--silent", "--directory", retryRoot, "--uninstall"]);
+    Require(!Directory.Exists(retryRoot), "Uninstall left the recovered test installation");
+    Directory.Delete(retryStaging!, recursive: true);
+}
+
 using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
     Run(second[0], 4);
 Require(File.ReadAllText(file) == "version 1", "Failed upgrade changed the old installation");
