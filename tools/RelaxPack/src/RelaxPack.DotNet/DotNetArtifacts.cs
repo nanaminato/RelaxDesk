@@ -1,11 +1,15 @@
 using System.Reflection.PortableExecutable;
+using System.Reflection.Metadata;
+using System.Runtime.Versioning;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using RelaxPack.Core;
 
 namespace RelaxPack.DotNet;
 
 public sealed record DotNetArtifactInspection(string DeploymentType, string? Architecture, bool SingleFile,
-    RuntimeRequirement[] RuntimeRequirements, string? Diagnostic = null);
+    RuntimeRequirement[] RuntimeRequirements, string? Diagnostic = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetFramework = null);
 
 public static class DotNetArtifacts
 {
@@ -33,8 +37,16 @@ public static class DotNetArtifacts
                 Machine.Arm64 => "arm64",
                 _ => null
             };
-            if (headers.CorHeader is not null)
-                return new("managed-executable", architecture, false, [], "UNRECOGNIZED_MANAGED_RUNTIME");
+            if (headers.CorHeader is { } managed)
+            {
+                var framework = ReadLegacyFramework(image.GetMetadataReader());
+                if (framework is null)
+                    return new("managed-executable", architecture, false, [], "UNRECOGNIZED_MANAGED_RUNTIME");
+                if (architecture == "x86" && managed.Flags.HasFlag(CorFlags.ILOnly)
+                    && !managed.Flags.HasFlag(CorFlags.Requires32Bit))
+                    architecture = "anycpu";
+                return new("net-framework", architecture, false, [], "LEGACY_FRAMEWORK_RUNTIME_NOT_CHECKED", framework.FullName);
+            }
 
             long bundleOffset = DotNetExecutableMetadata.GetBundleHeaderOffset(image);
             if (bundleOffset != 0)
@@ -61,6 +73,40 @@ public static class DotNetArtifacts
         {
             throw new InvalidDataException($"Invalid Windows executable: {executable}", error);
         }
+    }
+
+    private static FrameworkName? ReadLegacyFramework(MetadataReader metadata)
+    {
+        if (!metadata.IsAssembly)
+            return null;
+        foreach (var handle in metadata.GetAssemblyDefinition().GetCustomAttributes())
+        {
+            var attribute = metadata.GetCustomAttribute(handle);
+            if (attribute.Constructor.Kind != HandleKind.MemberReference)
+                continue;
+            var constructor = metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor);
+            if (constructor.Parent.Kind != HandleKind.TypeReference)
+                continue;
+            var type = metadata.GetTypeReference((TypeReferenceHandle)constructor.Parent);
+            if (!metadata.StringComparer.Equals(type.Namespace, "System.Runtime.Versioning")
+                || !metadata.StringComparer.Equals(type.Name, "TargetFrameworkAttribute")
+                || type.ResolutionScope.Kind != HandleKind.AssemblyReference
+                || !metadata.StringComparer.Equals(metadata.GetAssemblyReference((AssemblyReferenceHandle)type.ResolutionScope).Name, "mscorlib"))
+                continue;
+            var blob = metadata.GetBlobReader(attribute.Value);
+            if (blob.Length is < 3 or > 4096 || blob.ReadUInt16() != 1)
+                return null;
+            string? value = blob.ReadSerializedString();
+            if (value is null)
+                return null;
+            try
+            {
+                var framework = new FrameworkName(value);
+                return framework.Identifier.Equals(".NETFramework", StringComparison.OrdinalIgnoreCase) ? framework : null;
+            }
+            catch (ArgumentException) { return null; }
+        }
+        return null;
     }
 
     private static DotNetArtifactInspection InspectConfiguration(JsonElement root, string? architecture, bool singleFile)

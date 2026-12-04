@@ -16,6 +16,7 @@ internal static class StudioStrings
         ["StudioFrameworkDependent"] = ["Framework-dependent", "依赖框架", "依賴架構", "フレームワーク依存"],
         ["StudioSelfContained"] = ["Self-contained", "自包含", "自包含", "自己完結型"],
         ["StudioNativeAot"] = ["Native AOT", "Native AOT", "Native AOT", "Native AOT"],
+        ["StudioNetFramework"] = [".NET Framework", ".NET Framework", ".NET Framework", ".NET Framework"],
         ["StudioUnknownDeployment"] = ["Unknown deployment", "未知发布类型", "未知發佈類型", "不明な展開形式"],
         ["StudioUnconfirmedRuntime"] = ["Runtime requirements could not be verified", "无法确认运行时要求", "無法確認執行階段需求", "ランタイム要件を確認できません"],
         ["StudioNoRuntimeRequirements"] = ["No supported external runtime requirements detected.", "未检测到受支持的外部运行时要求。", "未偵測到支援的外部執行階段需求。", "対応する外部ランタイム要件が検出されませんでした。"],

@@ -663,12 +663,14 @@ public partial class MainWindow : Window
                 "framework-dependent" => "StudioFrameworkDependent",
                 "self-contained" => "StudioSelfContained",
                 "native-aot" => "StudioNativeAot",
+                "net-framework" => "StudioNetFramework",
                 _ => "StudioUnknownDeployment"
             };
             string detail = inspection.Diagnostic is null
                 ? "" : $" ({Text("StudioUnconfirmedRuntime")} · {inspection.Diagnostic})";
             var requirements = inspection.RuntimeRequirements.Select(requirement => requirement with { Component = component }).ToArray();
-            return (requirements, $"{label} — {Text(deployment)}{detail}");
+            string framework = inspection.TargetFramework is { } target ? $" · {target}" : "";
+            return (requirements, $"{label} — {Text(deployment)}{framework}{detail}");
         }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
         {

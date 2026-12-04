@@ -277,6 +277,36 @@ Provider="RelaxPack Test"
     if ($LASTEXITCODE -or (Test-Path -LiteralPath $plainTarget)) { throw 'Plain-files uninstall failed.' }
     Write-Output 'PASS: install, run and uninstall the plain Windows files example.'
 
+    $frameworkCase = Join-Path $output 'net-framework'
+    $frameworkPayload = [IO.Directory]::CreateDirectory((Join-Path $frameworkCase 'payload')).FullName
+    $frameworkApp = Join-Path $frameworkPayload 'Example.Framework.exe'
+    $legacyCompiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    $frameworkReference = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8/mscorlib.dll'
+    & $legacyCompiler /nologo /nostdlib+ /platform:anycpu "/reference:$frameworkReference" "/out:$frameworkApp" (Join-Path $PSScriptRoot 'examples/net-framework/Program.cs')
+    if ($LASTEXITCODE) { throw '.NET Framework fixture build failed.' }
+    $frameworkProject = Join-Path $frameworkCase 'project.json'
+    $legacy = & dotnet $cli inspect --deployment $frameworkApp | ConvertFrom-Json
+    if ($LASTEXITCODE -or $legacy.deploymentType -cne 'net-framework' -or $legacy.architecture -cne 'anycpu' -or
+        $legacy.targetFramework -cne '.NETFramework,Version=v4.8' -or
+        $legacy.runtimeRequirements -or $legacy.diagnostic -cne 'LEGACY_FRAMEWORK_RUNTIME_NOT_CHECKED') {
+        throw 'CLI did not distinguish .NET Framework from modern .NET requirements.'
+    }
+    $legacyInit = & dotnet $cli init $frameworkProject $frameworkPayload --entry 'Example.Framework.exe' | ConvertFrom-Json
+    if ($LASTEXITCODE -or $legacyInit.warnings[0].code -cne 'LEGACY_FRAMEWORK_RUNTIME_NOT_CHECKED') {
+        throw 'Project initialization did not report the legacy framework diagnostic.'
+    }
+    $legacyBuild = & dotnet $cli compile $frameworkProject $engine (Join-Path $frameworkCase 'package') | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw '.NET Framework package build failed.' }
+    $legacySetup = $legacyBuild.artifacts[0]
+    $legacyTarget = Join-Path $frameworkCase 'installed'
+    & $legacySetup --silent --directory $legacyTarget
+    if ($LASTEXITCODE) { throw '.NET Framework example install failed.' }
+    $greeting = & (Join-Path $legacyTarget 'Example.Framework.exe')
+    if ($LASTEXITCODE -or $greeting -cne 'Hello from a .NET Framework app.') { throw '.NET Framework example failed to run.' }
+    & $legacySetup --silent --directory $legacyTarget --uninstall
+    if ($LASTEXITCODE -or (Test-Path -LiteralPath $legacyTarget)) { throw '.NET Framework example uninstall failed.' }
+    Write-Output 'PASS: inspect, package, install, run and uninstall a .NET Framework application.'
+
     foreach ($app in @(
         @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @() },
         @{ folder = 'dotnet-console'; name = 'Example.Console'; framework = 'Microsoft.NETCore.App'; arguments = @('--native-smoke'); native = $true },
