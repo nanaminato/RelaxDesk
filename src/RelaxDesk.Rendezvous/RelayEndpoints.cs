@@ -20,9 +20,14 @@ internal static class RelayEndpoints
     {
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(10) });
         app.MapPost(DeviceRelayProtocol.SessionPath, (DeviceRelayRequest request, DeviceDirectory directory, RelayBroker relay) =>
-            request.ServerId == directory.ServerId && directory.Lookup(request.DeviceId) is not null &&
-            relay.StartSession(request.DeviceId, request.ViewerKey) is { } token
-                ? Results.Ok(new DeviceRelaySession(token, CanCancel: true)) : Results.NotFound());
+        {
+            if (request.ServerId != directory.ServerId)
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+            return directory.Lookup(request.DeviceId) is not null &&
+                relay.StartSession(request.DeviceId, request.ViewerKey) is { } token
+                ? Results.Ok(new DeviceRelaySession(token, CanCancel: true)) : Results.NotFound();
+        });
         app.MapPost(DeviceRelayProtocol.CancelPath, (HttpContext context, RelayBroker relay) =>
         {
             string? token = context.Request.Headers[DeviceRelayProtocol.TokenHeader];

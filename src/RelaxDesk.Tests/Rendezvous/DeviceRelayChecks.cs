@@ -148,8 +148,25 @@ internal static class DeviceRelayChecks
             }
             catch (WebSocketException) { }
         }
-        using (var wrong = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath, new DeviceRelayRequest(Guid.NewGuid(), deviceId, viewerKey), ct))
-            if (wrong.StatusCode != HttpStatusCode.NotFound) throw new IOException("Relay accepted the wrong namespace");
+        Guid wrongServerId = Guid.NewGuid();
+        using (var wrong = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath, new DeviceRelayRequest(wrongServerId, deviceId, viewerKey), ct))
+        {
+            if (wrong.StatusCode == HttpStatusCode.Forbidden)
+            {
+                var alias = new DeviceRelayTarget(settings, deviceId, fingerprint);
+                var primary = new DeviceRelayTarget(settings with { ServerId = wrongServerId }, deviceId, fingerprint);
+                using var transport = new DeviceRelayTransport(primary, [alias]);
+                try
+                {
+                    using var stream = (await transport.OpenAsync(deviceId, 0, SessionStreamKind.Control, ct)).Stream;
+                    throw new IOException("Relay transport accepted the wrong namespace");
+                }
+                catch (AuthenticationException error) when (error.InnerException is HttpRequestException { StatusCode: HttpStatusCode.Forbidden }) { }
+                Console.WriteLine("PASS Relay namespace mismatch stops alias fallback");
+            }
+            else if (!relayOnly || wrong.StatusCode != HttpStatusCode.NotFound)
+                throw new IOException($"Unexpected Relay namespace rejection: {wrong.StatusCode}");
+        }
         if (verifyQuota)
         {
             using var response = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath, new DeviceRelayRequest(settings.ServerId, deviceId, viewerKey), ct);
