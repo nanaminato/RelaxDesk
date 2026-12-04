@@ -205,7 +205,7 @@ if ($Phase -eq 'RejectInvalidUpgrade') {
     Save-State
     $afterDevices = @(Invoke-Pack inspect --driver-hardware $state.hardwareId)
     if ($run.exitCode -ne 4 -or
-        (Get-Content -LiteralPath (Join-Path $work $run.log) -Raw) -notmatch 'exception=DriverPackageValidationException' -or
+        (Get-Content -LiteralPath (Join-Path $work $run.log) -Raw) -notmatch 'RESULT (DRIVER_VALIDATION_FAILED exitCode=4 driver=fixture|FAILED exitCode=4 exception=DriverPackageValidationException)' -or
         (Get-FileHash -LiteralPath $receiptPath).Hash -cne $beforeReceipt -or
         (Get-FileHash -LiteralPath (Join-Path $app 'fixture.txt')).Hash -cne $beforePayload -or
         ($afterDevices | ConvertTo-Json -Depth 12 -Compress) -cne ($beforeDevices | ConvertTo-Json -Depth 12 -Compress) -or

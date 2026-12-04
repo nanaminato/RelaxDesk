@@ -53,6 +53,8 @@ The ROOT adapter resolves the signed published INF's device class, rejects an ex
 
 For dedicated-VM testing, opt into PnP or ROOT writes with `compile PROJECT [ENGINE] OUTPUT --driver-device-deployment` and Bootstrapper 0.1.7 or later. The protected installer verifies all selected package members, then publishes the driver before changing a device. PnP requires a unique exact hardware ID match and keeps the recorded instance on retry. ROOT uses a stable product/driver-derived instance ID and a journaled ownership marker. Uninstall restores or removes the device before asking the store coordinator to release the package. If native device work needs a restart, Setup emits exit code 3010 and retains the journals and product files so the same operation can confirm the new boot and binding.
 
+Setup's `--log` emits stable result tokens for driver operations. `REBOOT_REQUIRED` pairs with exit code 3010. `RECOVERY_REQUIRED`, `DRIVER_FAILED`, and `DRIVER_VALIDATION_FAILED` use exit code 4 and include the driver ID. A completed validation-only run uses `DRIVER_VALIDATION_COMPLETE` and exit code 4. Successful and already-installed driver steps retain their individual `DRIVER` entries, followed by the overall Setup result.
+
 ## Release evidence
 
 Validate standard Viewer and Host framework-dependent and self-contained packages, plus both driver-bearing Host variants. Host service and elevated input retain self-contained deployment. Record file count, compressed size, runtime and native dependency footprint, installed bytes, and engine size and startup timing. Compare engine measurements using the same architecture, build flags and test machine.

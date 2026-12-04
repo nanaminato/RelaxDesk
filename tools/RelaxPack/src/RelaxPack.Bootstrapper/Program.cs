@@ -450,9 +450,22 @@ try
             WriteLog("RESULT CANCELLED exitCode=5");
             WriteLog(catalog["cancel"]);
         }
-        else if (error is DriverStoreDeploymentException { Result: DriverDeploymentResult.RebootRequired })
+        else if (error is DriverStoreDeploymentException deployment)
         {
-            WriteLog("RESULT REBOOT_REQUIRED exitCode=3010");
+            string result = deployment.Result switch
+            {
+                DriverDeploymentResult.RebootRequired => "REBOOT_REQUIRED exitCode=3010",
+                DriverDeploymentResult.RecoveryRequired => "RECOVERY_REQUIRED exitCode=4",
+                _ => "DRIVER_FAILED exitCode=4"
+            };
+            WriteLog($"RESULT {result} driver={deployment.DriverId}");
+            WriteLog(DescribeError(catalog, error));
+        }
+        else if (error is DriverPackageValidationException validation)
+        {
+            WriteLog(validation.DriverId is { } driver
+                ? $"RESULT DRIVER_VALIDATION_FAILED exitCode=4 driver={driver}"
+                : "RESULT DRIVER_VALIDATION_COMPLETE exitCode=4");
             WriteLog(DescribeError(catalog, error));
         }
         else
@@ -502,8 +515,12 @@ static string DescribeError(Catalog catalog, Exception error) =>
         DriverPackageValidationException validation => validation.DriverId is { } driver
             ? $"{catalog["driverValidationFailed"]}\n{driver}\n{validation.InnerException?.Message}"
             : catalog["driverValidationCompleted"],
-        DriverStoreDeploymentException deployment =>
-            $"{catalog[deployment.Result == DriverDeploymentResult.RebootRequired ? "driverRebootRequired" : "driverStoreIncomplete"]}\n{deployment.DriverId}: {deployment.Result}",
+        DriverStoreDeploymentException deployment => $"{catalog[deployment.Result switch
+        {
+            DriverDeploymentResult.RebootRequired => "driverRebootRequired",
+            DriverDeploymentResult.RecoveryRequired => "driverStoreIncomplete",
+            _ => "driverOperationFailed"
+        }]}\n{deployment.DriverId}: {deployment.Result}",
         InstallTransactionBusyException busy => $"{catalog["transactionBusy"]}\n{busy.Directory}",
         InstallDiskSpaceException space => $"{catalog["insufficientDiskSpace"]}\n{space.Drive}\n"
             + $"{catalog["requiredDiskBytes"]}: {space.RequiredBytes}\n{catalog["availableDiskBytes"]}: {space.AvailableBytes}",
