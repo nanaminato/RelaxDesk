@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WindowsPerformanceRecorder Version="1.0" Author="RelaxDesk">
+  <Profiles>
+    <EventCollector Id="Collector" Name="RelaxDesk EndpointBuilder events">
+      <BufferSize Value="128"/><Buffers Value="64"/>
+    </EventCollector>
+    <EventProvider Id="EndpointBuilder" Name="0e7e8596-d648-5c94-adbd-3d780faa58e8" Level="5" Stack="true"/>
+    <EventProvider Id="KsLab" NonPagedMemory="true" Name="743d7528-7485-4e63-a299-06f37c12eb47" Level="5"/>
+    <EventProvider Id="KernelStreaming" NonPagedMemory="true" Name="548c4417-ce45-41ff-99dd-528f01ce0fe1" Level="5"/>
+    <Profile Id="EndpointStacks.Verbose.File" Name="EndpointStacks" Description="EndpointBuilder events with user call stacks" LoggingMode="File" DetailLevel="Verbose">
+      <Collectors><EventCollectorId Value="Collector"><EventProviders><EventProviderId Value="EndpointBuilder"/><EventProviderId Value="KsLab"/><EventProviderId Value="KernelStreaming"/></EventProviders></EventCollectorId></Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

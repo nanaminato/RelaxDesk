@@ -39,6 +39,18 @@ inline KSDATARANGE_AUDIO capture_range{
     capture_channels, capture_bits, capture_bits, capture_rate, capture_rate
 };
 
+// EndpointBuilder probes a pin's PCM capability with a bare 64-byte
+// KSDATAFORMAT before it has selected a concrete stream format. The probe does
+// not initialize Flags, SampleSize or Reserved, so only the size and the three
+// format GUIDs are part of the contract.
+inline bool IsBareCaptureFormatProbe(const KSDATAFORMAT* data, ULONG available) noexcept
+{
+    return data && available == sizeof(KSDATAFORMAT) && data->FormatSize == sizeof(KSDATAFORMAT) &&
+        IsEqualGUID(data->MajorFormat, capture_format.DataFormat.MajorFormat) &&
+        IsEqualGUID(data->SubFormat, capture_format.DataFormat.SubFormat) &&
+        IsEqualGUID(data->Specifier, capture_format.DataFormat.Specifier);
+}
+
 inline NTSTATUS ValidateCaptureFormat(const KSDATAFORMAT* data, ULONG available) noexcept
 {
     if (!data || available < sizeof(KSDATAFORMAT) || data->FormatSize > available || data->FormatSize < sizeof(KSDATAFORMAT) + sizeof(WAVEFORMATEX) ||

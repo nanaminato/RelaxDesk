@@ -88,6 +88,7 @@ Host 本机设置中的「安装或升级虚拟麦克风」和「卸载虚拟麦
 git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/source
 ./scripts/build-microphone-opus.ps1
 ./scripts/test-virtual-microphone-buffer.ps1
+./scripts/test-virtual-microphone-format.ps1
 ./scripts/build-virtual-microphone-driver.ps1
 dotnet build RelaxDesk.sln -c Release --artifacts-path build/microphone -p:RelaxDeskOpusDirectory="$PWD/build/opus/codec"
 ./build/microphone/bin/RelaxDesk.Tests/release/RelaxDesk.Tests.exe --microphone-contracts
@@ -195,3 +196,31 @@ WASAPI 共享模式由 Windows 音频引擎在应用捕获缓冲区与设备之�
 `RelaxDesk.Smoke.exe --virtual-microphone-lab-preflight` 可只读检查测试机实际生效的内核代码完整性策略。实验室安装及升级入口在读取安装包前要求测试签名和内核代码完整性同时启用，并要求管理员令牌。本机已实测入口拒绝安装，未执行 PnP 操作。
 
 用 Visual Studio `dumpbin /imports` 实测当前 SYS 的外部模块只有 `portcls.sys`、`ntoskrnl.exe` 和 `HAL.dll`。其中包含 `ExAllocatePool2`，与 INF 申明的最低 Windows build 19041 一致。此检查验证二进制依赖范围，系统版本兼容性仍以真实驱动加载和 WASAPI 端点测试为准。
+
+## 2026-12-05 WASAPI 打开失败定位
+
+Windows 11 家庭版上，端点可枚举并显示为活动状态，但共享模式 `IAudioClient::Initialize` 和 `GetMixFormat` 返回 `0x88890008`，独占模式在 `GetDevicePeriod` 同样失败，600 Hz 录音探针无法进入采集。KS 用户态探针可以打开采集 pin，说明设备接口和引脚本身可用。
+
+从 `build/ks-da7` 的 ETL 可看到音频服务先记录 `RefreshDeviceFormat`，随后在 `DefaultDeviceFormatComputationError` 中失败。失败调用链为 `EffectPack::GetMixFormat` → `EffectPack::RefreshDeviceFormat` → `CEndpointCharacteristics::GetDeviceFormatInternal` → `CEndpointCharacteristics::GetDefaultFormat` → `CEndpointCharacteristics::GetComputedDefaultFormat`，WIL 记录位于 `endpointcharacteristics.cpp:6468`。最终，`GetMixFormat` 的格式校验返回 `AUDCLNT_E_UNSUPPORTED_FORMAT`，因此缺少 `PKEY_AudioEngine_DeviceFormat`（探针读到 `vt=0`），共享模式也就无法建立混音格式。
+
+端点创建阶段的 KS 记录暴露了两个契约问题：
+
+1. 音频服务在 13:37:19 用 64 字节的裸 `KSDATAFORMAT` 探测 `KSPROPERTY_PIN_PROPOSEDATAFORMAT`。该探测只初始化 `FormatSize` 和 `MajorFormat`/`SubFormat`/`Specifier`，`Flags`、`SampleSize` 和 `Reserved` 是未初始化值（ETL 中为 `0x760065` 等）。驱动的裸头分支却要求这些字段为 0，于是返回 `STATUS_NO_MATCH`。音频服务随后虽然读到了 `KSPROPERTY_PIN_MODEDATAFORMATS`，但默认格式计算仍沿用不完整的端点格式能力。
+2. 桥接 pin 的 `KSPROPERTY_AUDIOSIGNALPROCESSING_MODES` 返回 `STATUS_NOT_SUPPORTED`。该属性对所有 pin factory 都有效，桥接/环回 pin 应返回 `KSMULTIPLE_ITEM.Count=0` 的成功结果，而不是失败。
+
+修复内容：
+
+- `ProposeCaptureFormat` 的裸头探测只校验 `ValueSize`、`FormatSize` 和三个格式 GUID，不再要求调用方未初始化的字段为 0。
+- `GetModes`/`CaptureModeFormats` 对桥接 pin 返回空的成功结果；采集 pin 继续报告默认和 RAW 两种模式。
+- `DataRangeIntersection` 在验证客户端范围包含 48 kHz、单声道、16 位 PCM 后返回 `STATUS_NOT_IMPLEMENTED`，由 PortCls 按客户端范围构造结果格式（与 SysVAD 示例一致）。此前驱动直接返回固定的 `KSDATAFORMAT_WAVEFORMATEXTENSIBLE`，音频服务在默认格式复核阶段拒绝了该结果。
+
+构建结果：普通包 `RelaxDeskVirtualMicrophone.sys` 为 23,040 字节，实验音包为 29,696 字节；两个输出目录的 INF 均通过 `InfVerif`，`capture_buffer_checks.exe` 的 90 项 PCM 缓冲检查通过，`test-virtual-microphone-format.ps1` 的格式契约检查通过（裸 64 字节探测接受未初始化的 `Flags`/`SampleSize`/`Reserved`，并拒绝错误大小和非 PCM 子类型）。上述修改尚未在装有虚拟麦克风的 Windows 11 家庭版或专用 VM 上复测。验收时应依次确认：
+
+```powershell
+./build/microphone/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe --virtual-microphone-wasapi format
+./build/microphone/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe --virtual-microphone-wasapi tone 600 20
+./build/microphone/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe --virtual-microphone-wasapi raw-tone 600 20
+./build/microphone/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe --virtual-microphone-wasapi exclusive-tone 600 3
+```
+
+复测时同时确认 `PKEY_AudioEngine_DeviceFormat` 为 `VT_BLOB`，Windows 音频日志不再出现 `DefaultDeviceFormatComputationError`，并保留 `build/ks-da7` 同类 KS 追踪以比较 `KSPROPERTY_PIN_PROPOSEDATAFORMAT` 与 `DATAINTERSECTION` 的状态。

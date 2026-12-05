@@ -54,8 +54,27 @@ public:
 
     STDMETHODIMP_(NTSTATUS) GetModes(ULONG pin, GUID* modes, ULONG* count) override
     {
+#ifdef RELAXDESK_LAB_TONE
+        const ULONG capacity = modes && count ? *count : 0;
+        const auto status = ReadModes(pin, modes, count);
+        lab_trace::Record(false, KSPROPSETID_AudioSignalProcessing, KSPROPERTY_AUDIOSIGNALPROCESSING_MODES,
+            KSPROPERTY_TYPE_GET, pin, MAXULONG, capacity * sizeof(GUID),
+            NT_SUCCESS(status) ? *count * sizeof(GUID) : 0, status);
+        return status;
+    }
+
+    static NTSTATUS ReadModes(ULONG pin, GUID* modes, ULONG* count)
+    {
+#endif
         if (!count || pin >= RTL_NUMBER_OF(wave_pins)) return STATUS_INVALID_PARAMETER;
-        if (pin != wave_capture_pin) return STATUS_NOT_SUPPORTED;
+        // KSPROPERTY_AUDIOSIGNALPROCESSING_MODES is defined for every pin
+        // factory. A bridge pin has no stream formats of its own, so it must
+        // report an empty mode list instead of failing the query.
+        if (pin != wave_capture_pin)
+        {
+            *count = 0;
+            return STATUS_SUCCESS;
+        }
         constexpr ULONG required = RTL_NUMBER_OF(capture_modes);
         if (modes && *count < required) return STATUS_BUFFER_TOO_SMALL;
         if (modes) RtlCopyMemory(modes, capture_modes, sizeof(capture_modes));
@@ -66,10 +85,21 @@ public:
     STDMETHODIMP_(NTSTATUS) DataRangeIntersection(ULONG pin, PKSDATARANGE client, PKSDATARANGE matching,
         ULONG length, PVOID output, PULONG required) override
     {
+#ifdef RELAXDESK_LAB_TONE
+        const auto status = Intersect(pin, client, matching, length, output, required);
+        lab_trace::Record(false, KSPROPSETID_Pin, KSPROPERTY_PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET,
+            pin, MAXULONG, length, required ? *required : 0, status);
+        return status;
+    }
+
+    static NTSTATUS Intersect(ULONG pin, PKSDATARANGE client, PKSDATARANGE matching,
+        ULONG length, PVOID output, PULONG required)
+    {
+#endif
         if (!required) return STATUS_INVALID_PARAMETER;
         *required = 0;
         if (pin != wave_capture_pin || !client || client->FormatSize < sizeof(KSDATARANGE) ||
-            !matching || matching->FormatSize < sizeof(KSDATARANGE_AUDIO))
+            !matching || matching->FormatSize < sizeof(KSDATARANGE))
             return STATUS_NO_MATCH;
         constexpr GUID wildcard{};
         const auto matches = [&](const GUID& requested, const GUID& offered) noexcept {
@@ -94,11 +124,15 @@ public:
             !(IsEqualGUID(client->MajorFormat, wildcard) || IsEqualGUID(client->SubFormat, wildcard) ||
                 IsEqualGUID(client->Specifier, wildcard)))
             return STATUS_NO_MATCH;
-        *required = sizeof(capture_format);
-        if (length == 0) return STATUS_BUFFER_OVERFLOW;
-        if (!output || length < *required) return STATUS_BUFFER_TOO_SMALL;
-        RtlCopyMemory(output, &capture_format, *required);
-        return STATUS_SUCCESS;
+        // Let PortCls build the intersection from the client's range. The
+        // class handler returns the plain KSDATAFORMAT_WAVEFORMATEX that the
+        // audio service's default-format computation expects; a fixed
+        // KSDATAFORMAT_WAVEFORMATEXTENSIBLE returned from here is rejected by
+        // the service's format validation and produces
+        // AUDCLNT_E_UNSUPPORTED_FORMAT / DefaultDeviceFormatComputationError.
+        UNREFERENCED_PARAMETER(length);
+        UNREFERENCED_PARAMETER(output);
+        return STATUS_NOT_IMPLEMENTED;
     }
 
     STDMETHODIMP_(NTSTATUS) Init(PUNKNOWN, PRESOURCELIST, PPORTWAVERT) override { return STATUS_SUCCESS; }

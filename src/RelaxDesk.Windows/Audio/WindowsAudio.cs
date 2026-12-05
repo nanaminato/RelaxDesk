@@ -35,7 +35,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
             if (deviceId is null) Check(enumerator.GetDefaultAudioEndpoint(microphone ? 1 : 0, microphone ? 2 : 0, out device));
             else Check(enumerator.GetDevice(deviceId, out device));
             Check(device.GetId(out string id));DeviceId=id;
-            var iid=typeof(IAudioClient).GUID;Check(device.Activate(ref iid,23,0,out clientObject));client=(IAudioClient)clientObject;
+            var iid=typeof(IAudioClient).GUID;Check(device.Activate(ref iid,23,0,out clientObject), "IMMDevice.Activate(IAudioClient)");client=(IAudioClient)clientObject;
             if (raw)
             {
                 var properties = new AudioClientProperties { Size = (uint)Marshal.SizeOf<AudioClientProperties>(), Options = 1 };
@@ -49,7 +49,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
             long duration = 1_000_000, period = 0;
             if (exclusive)
             {
-                Check(client.GetDevicePeriod(out period, out _));
+                Check(client.GetDevicePeriod(out period, out _), "IAudioClient.GetDevicePeriod");
                 duration = period;
             }
             int initialized = client.Initialize(exclusive ? 1 : 0, flags, duration, period, ref format, 0);
@@ -67,7 +67,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
                 client = (IAudioClient)clientObject;
                 initialized = client.Initialize(1, flags, alignedPeriod, alignedPeriod, ref format, 0);
             }
-            Check(initialized);
+            Check(initialized, "IAudioClient.Initialize");
             if (captureReady is not null)
             {
                 var handle = captureReady.SafeWaitHandle;
@@ -92,6 +92,14 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         if (checkDesktop) WindowsSessionAccess.EnsureAllowed();
     }
     static void Check(int result){Marshal.ThrowExceptionForHR(result);}
+    static void Check(int result, string operation)
+    {
+        if (result < 0 && Marshal.GetExceptionForHR(result) is { } error)
+        {
+            error.Data["WasapiOperation"] = operation;
+            throw error;
+        }
+    }
     public bool IsDefaultDevice()
     {
         Guard();

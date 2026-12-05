@@ -1,6 +1,7 @@
 #pragma once
 
 #include "capture_format.h"
+#include "lab_ks_trace.h"
 
 namespace relaxdesk::microphone {
 
@@ -82,7 +83,79 @@ inline NTSTATUS ProposeCaptureFormat(PPCPROPERTY_REQUEST request)
     if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT) return FormatPropertySupport(request, KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_GET);
     if (request->Verb & KSPROPERTY_TYPE_GET) return WritePropertyValue(request, capture_format);
     if ((request->Verb & KSPROPERTY_TYPE_SET) == 0) return STATUS_INVALID_DEVICE_REQUEST;
-    return ValidateCaptureFormat(static_cast<const KSDATAFORMAT*>(request->Value), request->ValueSize);
+    const auto data = static_cast<const KSDATAFORMAT*>(request->Value);
+    // EndpointBuilder probes subtypes with a bare KS header before it has
+    // selected a concrete stream format. It does not initialize Flags,
+    // SampleSize or Reserved in that 64-byte capability probe (observed as
+    // non-zero garbage in the ETL), so only the size and GUIDs are meaningful
+    // here. Rejecting the probe makes the audio service fall back to a format
+    // computation that ends in AUDCLNT_E_UNSUPPORTED_FORMAT.
+    const auto status = IsBareCaptureFormatProbe(data, request->ValueSize) ? STATUS_SUCCESS :
+        ValidateCaptureFormat(data, request->ValueSize);
+#ifdef RELAXDESK_LAB_TONE
+    if (data && request->ValueSize >= sizeof(KSDATAFORMAT))
+    {
+        TraceLoggingWrite(lab_trace::provider, "ProposedFormatHeader",
+            TraceLoggingUInt32(pin, "Pin"), TraceLoggingUInt32(request->ValueSize, "Available"),
+            TraceLoggingUInt32(data->FormatSize, "FormatSize"), TraceLoggingHexUInt32(data->Flags, "Flags"),
+            TraceLoggingUInt32(data->SampleSize, "SampleSize"), TraceLoggingGuid(data->MajorFormat, "Major"),
+            TraceLoggingGuid(data->SubFormat, "Subtype"), TraceLoggingGuid(data->Specifier, "Specifier"),
+            TraceLoggingNTStatus(status, "Status"));
+        if (data->FormatSize >= sizeof(KSDATAFORMAT) + sizeof(WAVEFORMATEX) &&
+            data->FormatSize <= request->ValueSize && IsEqualGUID(data->Specifier, capture_format.DataFormat.Specifier))
+        {
+            const auto& pcm = *reinterpret_cast<const WAVEFORMATEX*>(data + 1);
+            TraceLoggingWrite(lab_trace::provider, "ProposedWaveFormat",
+                TraceLoggingUInt16(pcm.wFormatTag, "Tag"), TraceLoggingUInt16(pcm.nChannels, "Channels"),
+                TraceLoggingUInt32(pcm.nSamplesPerSec, "Rate"), TraceLoggingUInt16(pcm.wBitsPerSample, "Bits"),
+                TraceLoggingUInt16(pcm.nBlockAlign, "Align"), TraceLoggingUInt32(pcm.nAvgBytesPerSec, "AverageBytes"),
+                TraceLoggingUInt16(pcm.cbSize, "Extra"), TraceLoggingNTStatus(status, "Status"));
+            if (pcm.wFormatTag == WAVE_FORMAT_EXTENSIBLE && data->FormatSize >= sizeof(capture_format))
+            {
+                const auto& wave = reinterpret_cast<const KSDATAFORMAT_WAVEFORMATEXTENSIBLE*>(data)->WaveFormatExt;
+                TraceLoggingWrite(lab_trace::provider, "ProposedWaveExtensible",
+                    TraceLoggingUInt16(wave.Samples.wValidBitsPerSample, "ValidBits"),
+                    TraceLoggingHexUInt32(wave.dwChannelMask, "ChannelMask"), TraceLoggingGuid(wave.SubFormat, "Subtype"),
+                    TraceLoggingNTStatus(status, "Status"));
+            }
+        }
+    }
+#endif
+    return status;
+}
+
+inline NTSTATUS CaptureModeFormats(PPCPROPERTY_REQUEST request)
+{
+    if (!request->Instance || request->InstanceSize < pin_instance_bytes) return STATUS_INVALID_PARAMETER;
+    const auto instance = static_cast<const UCHAR*>(request->Instance);
+    ULONG pin;
+    RtlCopyMemory(&pin, instance, sizeof(pin));
+    if (pin >= RTL_NUMBER_OF(wave_pins)) return STATUS_INVALID_PARAMETER;
+    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT) return FormatPropertySupport(request, KSPROPERTY_TYPE_GET);
+    if (!(request->Verb & KSPROPERTY_TYPE_GET)) return STATUS_INVALID_DEVICE_REQUEST;
+    // Only the capture pin streams a mode-specific format. The bridge pin is
+    // still a valid pin factory target, so answer it with an empty list rather
+    // than STATUS_NOT_SUPPORTED. The audio service treats a failed mode query
+    // as a broken endpoint and cannot then compute the default device format.
+    if (pin != wave_capture_pin)
+    {
+        constexpr KSMULTIPLE_ITEM empty{sizeof(KSMULTIPLE_ITEM), 0};
+        return WritePropertyValue(request, empty);
+    }
+    if (request->InstanceSize < pin_instance_bytes + sizeof(GUID)) return STATUS_INVALID_PARAMETER;
+    GUID mode;
+    RtlCopyMemory(&mode, instance + pin_instance_bytes, sizeof(mode));
+    if (!IsEqualGUID(mode, capture_modes[0]) && !IsEqualGUID(mode, capture_modes[1])) return STATUS_NOT_SUPPORTED;
+
+    struct format_list
+    {
+        KSMULTIPLE_ITEM header;
+        ULONGLONG offset;
+        KSDATAFORMAT_WAVEFORMATEXTENSIBLE format;
+    };
+    static_assert(offsetof(format_list, format) % sizeof(ULONGLONG) == 0);
+    constexpr format_list result{{sizeof(format_list), 1}, offsetof(format_list, format), capture_format};
+    return WritePropertyValue(request, result);
 }
 
 inline NTSTATUS PreferredCaptureFormat(PPCPROPERTY_REQUEST request)
@@ -160,8 +233,9 @@ inline PCPROPERTY_ITEM wave_properties[]{
 #ifdef RELAXDESK_LAB_TONE
     {&lab_stream_property, 0, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, ReadLabStreamCounts},
 #endif
-    {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, ProposeCaptureFormat},
-    {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, PreferredCaptureFormat}
+    {&pin_property_set, KSPROPERTY_PIN_MODEDATAFORMATS, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, RELAXDESK_KS_HANDLER(false, CaptureModeFormats)},
+    {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, RELAXDESK_KS_HANDLER(false, ProposeCaptureFormat)},
+    {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, RELAXDESK_KS_HANDLER(false, PreferredCaptureFormat)}
 };
 DEFINE_PCAUTOMATION_TABLE_PROP(wave_automation, wave_properties);
 

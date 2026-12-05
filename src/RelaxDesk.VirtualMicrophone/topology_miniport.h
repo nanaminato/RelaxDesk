@@ -45,8 +45,8 @@ inline NTSTATUS JackDescription(PPCPROPERTY_REQUEST request)
 
 inline constexpr GUID jack_property_set{STATICGUIDOF(KSPROPSETID_Jack)};
 inline PCPROPERTY_ITEM topology_properties[]{
-    {&jack_property_set, KSPROPERTY_JACK_DESCRIPTION, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, JackDescription},
-    {&jack_property_set, KSPROPERTY_JACK_DESCRIPTION2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, JackDescription}
+    {&jack_property_set, KSPROPERTY_JACK_DESCRIPTION, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, RELAXDESK_KS_HANDLER(true, JackDescription)},
+    {&jack_property_set, KSPROPERTY_JACK_DESCRIPTION2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, RELAXDESK_KS_HANDLER(true, JackDescription)}
 };
 DEFINE_PCAUTOMATION_TABLE_PROP(topology_automation, topology_properties);
 
@@ -93,10 +93,18 @@ public:
         return STATUS_SUCCESS;
     }
 
-    STDMETHODIMP_(NTSTATUS) DataRangeIntersection(ULONG, PKSDATARANGE, PKSDATARANGE,
-        ULONG, PVOID, PULONG required) override
+    STDMETHODIMP_(NTSTATUS) DataRangeIntersection(ULONG pin, PKSDATARANGE, PKSDATARANGE,
+        ULONG length, PVOID, PULONG required) override
     {
+        if (!required) return STATUS_INVALID_PARAMETER;
         *required = 0;
+#ifdef RELAXDESK_LAB_TONE
+        lab_trace::Record(true, KSPROPSETID_Pin, KSPROPERTY_PIN_DATAINTERSECTION,
+            KSPROPERTY_TYPE_GET, pin, MAXULONG, length, 0, STATUS_NOT_IMPLEMENTED);
+#else
+        UNREFERENCED_PARAMETER(pin);
+        UNREFERENCED_PARAMETER(length);
+#endif
         return STATUS_NOT_IMPLEMENTED;
     }
 

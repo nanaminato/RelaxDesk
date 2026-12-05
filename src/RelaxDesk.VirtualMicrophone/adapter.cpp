@@ -76,5 +76,10 @@ extern "C" DRIVER_INITIALIZE DriverEntry;
 NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
 {
     const auto status = PcInitializeAdapterDriver(driver, registryPath, AddDevice);
-    return NT_SUCCESS(status) ? relaxdesk::microphone::dispatch::initialize(driver) : status;
+    if (!NT_SUCCESS(status)) return status;
+    const auto dispatch_status = relaxdesk::microphone::dispatch::initialize(driver);
+#ifdef RELAXDESK_LAB_TONE
+    if (NT_SUCCESS(dispatch_status)) return relaxdesk::microphone::lab_trace::Initialize(driver);
+#endif
+    return dispatch_status;
 }

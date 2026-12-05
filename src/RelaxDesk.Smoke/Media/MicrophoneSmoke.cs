@@ -120,7 +120,7 @@ internal static class MicrophoneSmoke
                 if (formatOnly)
                 {
                     stage = "mix-format";
-                    var format = WindowsAudio.ReadMicrophoneMixFormat(deviceId!);
+                    var format = WindowsAudio.ReadMicrophoneMixFormat(deviceId!, Console.WriteLine);
                     passed = format.Rate == MicrophoneProtocol.SampleRate && format.Channels == 1;
                     Console.WriteLine($"{label} WASAPI mix rate={format.Rate} channels={format.Channels} bits={format.Bits} tag=0x{format.Tag:X4} result={(passed ? "PASS" : "FAIL")}");
                     return;
@@ -159,10 +159,14 @@ internal static class MicrophoneSmoke
             }
             catch (WindowsSessionUnavailableException error)
             {
+                if (error.Data["WasapiOperation"] is string operation)
+                    Console.Error.WriteLine($"{label} failed call={operation}");
                 Console.Error.WriteLine($"{label} WASAPI stage={stage} reason=interactive-desktop-unavailable detail={error.Reason}");
             }
             catch (Exception error)
             {
+                if (error.Data["WasapiOperation"] is string operation)
+                    Console.Error.WriteLine($"{label} failed call={operation}");
                 Console.Error.WriteLine($"{label} WASAPI stage={stage} utc={DateTimeOffset.UtcNow:O} mode={mode} type={error.GetType().Name} HRESULT=0x{error.HResult:X8}");
             }
         }) { IsBackground = true, Name = "RelaxDesk virtual microphone verification" };
