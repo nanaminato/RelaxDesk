@@ -222,3 +222,5 @@ Android `a4a4049` 在 ARM64 平板上通过 APK 原生 ICE 载荷检查和原位
 随后复测记录到 6 Mbps 目标下的两个尖峰。一个约 2 秒的窗口有 42 次由发送队列丢帧触发的强制关键帧、0 次 Viewer 请求，关键帧 4,826,256 字节，总计 5,564,519 字节（22.24 Mbps）。另一个窗口分别为 50 次和 0 次，关键帧 6,023,972 字节，总计 6,344,960 字节（25.33 Mbps）。在这两段，网络发送积压导致队列丢编码参考帧，Host 连续强制生成更大的 IDR。
 
 Host 在普通桌面 H.264 发送队列已满时等到有空位再采集和编码。修复版实际会话日志没有再出现队列丢帧触发的强制关键帧，但 Relay 积压时实际编码帧率会下降。用 8 Mbps 开始同画面的长对照时，Relay 连接中断，未取得 6 Mbps 配对窗口。该轮不用于判定 8→6 Mbps 及原热点 QUIC 稳定性。聚合诊断见 `build/real-cross-nat-acceptance/host-live-6mbps-qp.log`、`host-live-keyframe-causes.log` 和 `host-live-queue-backpressure.log`，原始码流已删除。
+
+长对照重试中，修复版在同一会话收到 8→6 Mbps 请求。Intel MFT 原位更新返回 `S_FALSE`，读回仍为 8 Mbps；Host 重建后成功读回 6 Mbps，设置确认仍为 30 FPS。重连后的 8 Mbps 窗口实际编码 57 帧/2.005 秒、2,216,843 字节。切换后的完整 6 Mbps 窗口只有 35 帧/2.004 秒、1,855,171 字节，随后 Relay 视频发送再次停止。帧数差异使两个窗口无法用于码率结论。日志为 `build/real-cross-nat-acceptance/host-live-8to6-retry.log`。核心测试通过 19,188 项。
