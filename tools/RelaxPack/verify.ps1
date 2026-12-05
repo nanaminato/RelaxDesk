@@ -82,6 +82,10 @@ try {
 
     $example = Join-Path $PSScriptRoot 'examples/files/project.json'
     $schema = Join-Path $PSScriptRoot 'relaxpack.schema.json'
+    $cliSchema = (& dotnet $cli schema) -join "`n"
+    if ($LASTEXITCODE -or $cliSchema -cne ((Get-Content -LiteralPath $schema) -join "`n")) {
+        throw 'CLI schema output differs from the source schema.'
+    }
     $schemaProject = Get-Content -LiteralPath $example -Raw | ConvertFrom-Json -AsHashtable
     foreach ($boundary in @(
         @{ Type = 'dword'; Value = '4294967295'; Valid = $true },

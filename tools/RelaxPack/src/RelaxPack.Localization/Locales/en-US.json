@@ -85,5 +85,8 @@
   "verified": "Verified",
   "ready": "Project and source mappings are valid.",
   "created": "Project created.",
-  "built": "Package built."
+  "built": "Package built.",
+  "cliHelpTopic": "Use relaxpack help COMMAND for command-specific usage.",
+  "cliEntryNotFound": "Executable does not exist:",
+  "machineFixedOptions": "Machine packages use a fixed Program Files target. Omit --directory, --log and --language-file."
 }

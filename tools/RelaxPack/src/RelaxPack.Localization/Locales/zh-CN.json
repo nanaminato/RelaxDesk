@@ -85,5 +85,8 @@
   "verified": "已校验",
   "ready": "项目与文件映射有效。",
   "created": "项目已创建。",
-  "built": "安装包已生成。"
+  "built": "安装包已生成。",
+  "cliHelpTopic": "使用 relaxpack help COMMAND 查看指定命令的用法。",
+  "cliEntryNotFound": "可执行文件不存在：",
+  "machineFixedOptions": "计算机范围的安装包使用固定的 Program Files 目录。请省略 --directory、--log 和 --language-file。"
 }

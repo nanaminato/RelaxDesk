@@ -85,5 +85,8 @@
   "verified": "検証済み",
   "ready": "プロジェクトとファイルの割り当ては有効です。",
   "created": "プロジェクトを作成しました。",
-  "built": "パッケージを作成しました。"
+  "built": "パッケージを作成しました。",
+  "cliHelpTopic": "コマンドごとの使い方は relaxpack help COMMAND で確認できます。",
+  "cliEntryNotFound": "実行ファイルが見つかりません:",
+  "machineFixedOptions": "コンピューター全体のパッケージは固定の Program Files フォルダーを使用します。--directory、--log、--language-file を省略してください。"
 }

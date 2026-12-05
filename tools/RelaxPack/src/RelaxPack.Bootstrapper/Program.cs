@@ -140,7 +140,7 @@ try
         : Bundle.ReadManifest(zip!);
     bool machine = manifest.Scope == "machine";
     if (machine && (directory is not null || logPath is not null || languageFile is not null))
-        throw new InvalidDataException("Machine packages use their fixed Program Files target and built-in language resources.");
+        throw new InvalidDataException(catalog["machineFixedOptions"]);
     string desiredLanguage = language ?? CultureInfo.CurrentUICulture.Name;
     var builtIn = catalog;
     if (showDialogs && language is null)

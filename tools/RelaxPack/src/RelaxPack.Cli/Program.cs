@@ -48,8 +48,13 @@ try
         case "version" when args.Length == 1:
             return Report(new("OK", "0.1.0"));
         case "schema" when args.Length == 1:
-            Console.Write(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "relaxpack.schema.json")));
+        {
+            using var stream = typeof(Program).Assembly.GetManifestResourceStream("relaxpack.schema.json")
+                ?? throw new InvalidOperationException("The embedded RelaxPack schema is missing.");
+            using var reader = new StreamReader(stream);
+            Console.Write(reader.ReadToEnd());
             return 0;
+        }
         case "init" when args.Length is 3 or 7 || (args.Length is 5 or 9 && args[^2] == "--entry"):
         {
             string path = Path.GetFullPath(args[1]);
@@ -69,7 +74,7 @@ try
                 string executable = Path.Combine(directory, entry);
                 Paths.NoLinks(executable);
                 if (!File.Exists(executable))
-                    return Report(new("ENTRY_NOT_FOUND", $"Executable does not exist: {executable}"), 4);
+                    return Report(new("ENTRY_NOT_FOUND", $"""{catalog["cliEntryNotFound"]} {executable}"""), 4);
                 var inspection = DotNetArtifacts.InspectDeployment(executable);
                 if (inspection.RuntimeRequirements is { Length: > 0 } inferred)
                     requirements = inferred;
@@ -255,6 +260,7 @@ int WriteHelp(string? command)
         return Report(new("USAGE", catalog["cliUsage"]), 2);
     Console.WriteLine(catalog["cliHelp"]);
     Console.WriteLine("relaxpack [--language TAG] [--language-file PATH] COMMAND");
+    Console.WriteLine(catalog["cliHelpTopic"]);
     foreach (string line in lines)
         Console.WriteLine("  " + line);
     return 0;

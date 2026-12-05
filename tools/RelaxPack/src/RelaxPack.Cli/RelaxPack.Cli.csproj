@@ -15,6 +15,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="../../relaxpack.schema.json" Link="relaxpack.schema.json" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../relaxpack.schema.json" LogicalName="relaxpack.schema.json" />
   </ItemGroup>
 </Project>

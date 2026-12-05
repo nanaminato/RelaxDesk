@@ -85,5 +85,8 @@
   "verified": "已驗證",
   "ready": "專案與檔案對應有效。",
   "created": "專案已建立。",
-  "built": "安裝套件已建立。"
+  "built": "安裝套件已建立。",
+  "cliHelpTopic": "使用 relaxpack help COMMAND 查看指定命令的用法。",
+  "cliEntryNotFound": "執行檔不存在：",
+  "machineFixedOptions": "電腦範圍的安裝套件使用固定的 Program Files 目錄。請省略 --directory、--log 和 --language-file。"
 }
