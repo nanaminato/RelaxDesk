@@ -238,3 +238,42 @@ Windows 11 家庭版上，端点可枚举并显示为活动状态，但共享模
 ```
 
 复测时同时确认 `PKEY_AudioEngine_DeviceFormat` 为 `VT_BLOB`，Windows 音频日志不再出现 `DefaultDeviceFormatComputationError`，并保留 `build/ks-da7` 同类 KS 追踪以比较 `KSPROPERTY_PIN_PROPOSEDATAFORMAT` 与 `DATAINTERSECTION` 的状态。
+
+### 共享模式不连续的复测
+
+本机保留的 `build/capture-buffer.log` 与 ETW 记录了 1920 字节、两个 480 帧 packet（每包 10 ms）。该次共享录音收到 139680 个样本，匹配 145 个检测帧，最长失配为 0 帧，因 8 次不连续而失败。另一次报告为 7 次。移除 packet 约束、将最小周期改为 20 ms、提高探针优先级均未消除故障。向引擎报告双倍缓冲大小曾造成双倍取样。
+
+新的合成测试音构建复用 `scripts/virtual-microphone-lab/KsRequests.wprp` 中的 `EndpointStacks` profile。先在有快照和恢复路径的 Windows 11 家庭版 VM 验证设备启动。随后单独录制每个模式的 ETL，并保留不启用 ETW 的对照，因为追踪开销可能改变调度。
+
+- `CaptureBuffer` 记录引擎请求和实际分配的字节数、packet 数和每包帧数。
+- `CaptureNotify` 记录发出通知前采样的 QPC 和累计帧数。用相邻记录检查通知间隔，并查看是否已经跨过一个以上的 packet 边界。
+- `CaptureReadPacket` 记录预期和返回的 packet 编号、读包时的累计帧数和 QPC、首样本 QPC 以及 `MoreData`。同一次连续采集内，返回编号大于预期表示驱动跳过了旧 packet。用 QPC 对照通知与读包延迟。若编号连续而 WASAPI 仍报告不连续，再检查 QPC 递增和引擎到客户端的读取路径。
+
+启动完成后，用 `pnputil /enum-interfaces /enabled /class "{6994AD04-93EF-11D0-A3CC-00A0C9223196}" /instanceid "ROOT\RELAXDESKVIRTUALMICROPHONE\0000" /properties` 检查 `Wave` 接口的 `{9404F781-7191-409B-8B0B-80BF6EC229AE},2`。INF 中的键和二进制类型与 WDK 一致，实际启用接口上的属性仍需验证。0.0.0.20 在 `StartDevice` 内枚举并写入 PnP 接口属性后曾挂在设备启动阶段。复测使用外部只读查询，保留可恢复快照。
+
+在目标硬件上，连续运行三次 `RelaxDesk.Smoke.exe --virtual-microphone-wasapi format`，再分别运行 `tone 600 3` 和 `raw-tone 600 3`（沿用相同的可执行文件和选项前缀）。共享录音验收仍要求 `discontinuities=0`、至少 50 个匹配帧、最长失配不超过 25 帧且输出 `result=PASS`。新增追踪尚未经过设备启动和录音实测。
+
+VMware Windows 11 家庭版 Build 26300 的基线复测使用已安装的 `0.0.0.1`（`oem9.inf`）。PnP 状态为 OK、错误码为 0，驱动服务为 Running。在已登录的交互式会话执行三次 `format`，均在 `IAudioClient.GetMixFormat` 返回 `0x88890008`，退出码为 1。`tone 600 3` 和 `raw-tone 600 3` 均在 `IAudioClient.Initialize` 返回同一错误，尚未进入采样。原驱动已导出到客体用户目录的 `RelaxDesk-Driver-Rollback-001`。
+
+经授权在客体内信任实验签名，验证目录签名为 Valid 后安装 `nomode-lab` 的 `0.0.0.14`（`oem11.inf`）。设备即时启动，无需重启。测后 PnP 状态仍为 OK、错误码为 0，驱动服务为 Running。交互式会话中的 `format` 连续三次 PASS（48 kHz、单声道、32 位、`0xFFFE`）。两个音调探针均成功初始化并采到 600 Hz，仍因不连续判为 FAIL。
+
+| 客体探针 | 通知 | 样本 | 不连续 | 匹配帧 | 最长失配 | 结果 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `tone 600 3` | 279 | 135840 | 16 | 141 | 0 | FAIL |
+| `raw-tone 600 3` | 283 | 135360 | 18 | 141 | 0 | FAIL |
+
+客体日志位于用户目录的 `RelaxDesk-Wasapi-Validation\wasapi-014.log`。
+
+### VMware packet 追踪与定时器修复
+
+带追踪的 `0.0.0.15`（`oem12.inf`）在同一 VM 启动成功。完整 ETW 下，`format` 三次 PASS，共享和 RAW 分别报告 16 和 14 次 WASAPI 不连续。WaveRT 在两条路径各跳过 14 个 packet。跳号时，引擎在最近一次通知后约 1–3 帧即读包，但两槽缓冲已开始覆盖最旧的 packet。平均通知间隔分别为 504.09 和 503.43 帧，高于协商的 480 帧，延迟逐次累积。共享录音的 WASAPI 不连续计数高于驱动跳号数，追踪没有解释每一次客户端不连续。
+
+`0.0.0.16`（`oem13.inf`）改用单次高分辨率定时器。每次回调按采集时钟的帧数和分数余量计算下一个 packet 边界，并在有完整未读 packet 时通知。缓冲仍为两个 480 帧 packet。两条路径的平均通知间隔降到 480.02 和 480.09 帧，各有 302 个连续读包，零跳号。两个版本都在有快照的 VM 中即时启动，未重启。
+
+| `0.0.0.16` 探针 | 关闭 ETW | 完整 ETW |
+| --- | --- | --- |
+| `format` | 两组各连续 3 次 PASS | 连续 3 次 PASS |
+| `tone 600 3` | 4 次 PASS，每次零不连续、150 个匹配帧、最长失配 0 | PASS，零不连续、150 个匹配帧 |
+| `raw-tone 600 3` | 4 次 PASS，每次零不连续、150 个匹配帧、最长失配 0 | 首次 1 次不连续、114 个匹配帧而 FAIL，驱动编号连续。复测 PASS，零不连续、151 个匹配帧 |
+
+同样的严格判据用于所有运行。完整 ETW 下首次 RAW 的单次客户端不连续尚未定位。原始 ETL、XML 和探针日志保存在本地 `build/vm-ssh/trace015` 与 `build/vm-ssh/trace016`。普通包和实验音包均通过 WDK 构建及 INF 验证，92 项缓冲检查和格式契约检查通过。物理机未安装或运行本次构建。

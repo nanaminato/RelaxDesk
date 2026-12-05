@@ -20,6 +20,7 @@ int main(int argc, char** argv)
     position.reset(now);
     position.advance(now + 100, 960, 48000, 2);
     if (!check(position.offset() == 0)) return 1;
+    if (!check(position.ticks_until_next_packet(480, 48000) == 99'900)) return 1;
     if (!check(capture_position::first_readable_packet(1920, 960, 1920) == 0) ||
         !check(capture_position::first_readable_packet(1921, 960, 1920) == 1) ||
         !check(capture_position::first_readable_packet(2880, 960, 1920) == 1) ||
@@ -32,6 +33,7 @@ int main(int argc, char** argv)
     if (!check(position.offset() == 2)) return 1;
     position.advance(now + 200'000, 960, 48000, 2);
     if (!check(position.offset() == 0)) return 1;
+    if (!check(position.ticks_until_next_packet(480, 48000) == 100'000)) return 1;
     position.resume(now + 1'000'000);
     position.advance(now + 1'100'000, 960, 48000, 2);
     if (!check(position.offset() == 960)) return 1;
