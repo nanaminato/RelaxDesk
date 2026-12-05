@@ -249,3 +249,18 @@ Host 在普通桌面 H.264 发送队列已满时等到有空位再采集和编�
 | 10 | 2 Mbps | 30.572 | 300 | 9.813 | 15,443,152 | 4.0411 |
 
 30 FPS 上限下原位更新返回 S_OK，CodecAPI 均值读回 2 Mbps，输出媒体类型保留会话初始的 6 Mbps。10 FPS 上限复核时两档分别重建，CodecAPI CBR 均值和输出媒体类型都与目标匹配，实际均编码 300 帧。4→2 Mbps 仅减少 228,645 字节（1.46%），两档均无发送队列触发或 Viewer 关键帧请求。此对照证明 Microsoft 软件 MFT 在该输入上也能复现输出没有随目标明显下降的现象，未确定 Intel 内部控码的具体限制。根据验收门槛未开始热点 QUIC。Host 日志见 `build/real-cross-nat-acceptance/host-usb-software-4to2.log`。
+
+#### 软硬 H.264 宏块 QP 与 Media Foundation 输入时钟
+
+同一平板 USB TCP/TLS 直连本机 Host，同一原始四秒循环画面，DISPLAY2，2560×1440、10 FPS 上限。两种编码器均进入 native `encoder_context::encode`。Host 传入约 102 ms 间隔的 PTS，native 给 Media Foundation 的样本时长固定为 100 ms。每档预热至少 8 秒。每档解析从关键帧开始的 56 帧（806,400 个 16×16 宏块）的 FFmpeg 软件解码 `-debug qp` 输出，另取独立的约 30 秒窗口汇总编码字节。
+
+| 编码器 | 目标 | 宏块 QP 中位数 | QP 51 占比 | PTS 间隔中位数 | 秒 | 帧数 | 编码字节 | 实际 Mbps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Intel Quick Sync | 4 Mbps | 49 | 26.7856% | 102.0045 ms | 30.643 | 300 | 15,224,370 | 3.9746 |
+| Intel Quick Sync | 2 Mbps | 51 | 99.9990% | 102.2013 ms | 30.651 | 300 | 14,589,381 | 3.8079 |
+| Microsoft 软件 MFT | 4 Mbps | 51 | 100% | 102.0115 ms | 30.537 | 300 | 15,990,808 | 4.1892 |
+| Microsoft 软件 MFT | 2 Mbps | 51 | 100% | 101.6724 ms | 30.528 | 300 | 14,862,992 | 3.8949 |
+
+四个短样本的输入 PTS 全部严格递增，输出帧 PTS 与对应输入一致。两种编码器四个档位的 CBR 平均值与输出媒体类型均读回目标。硬件目标降低后宏块 QP 从中位数 49 升至 51，说明码率目标确实改变了其量化。软件两档均在 QP 51。该结论适用于这段高复杂度画面与本轮测得的帧率。长窗口中硬件和软件输出分别只下降 4.17% 和 7.05%，均无 Viewer 关键帧请求或 Host 队列丢帧触发，2 Mbps 档仍输出约 3.8–3.9 Mbps。根据验收门槛未启动热点 QUIC。
+
+证据位于 `build/real-cross-nat-acceptance/` 内的 `host-usb-mbqp-*.log`、`host-usb-mbqp-*-summary.json`、`host-usb-mbqp-histograms.jsonl` 和四份 `qp-*.csv`。保留统计和时间戳，完成分析后清理桌面原始码流。
