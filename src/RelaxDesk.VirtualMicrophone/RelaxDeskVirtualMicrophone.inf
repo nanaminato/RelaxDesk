@@ -26,7 +26,24 @@ DriverFiles=13
 RelaxDeskVirtualMicrophone.sys
 
 [MicrophoneDevice.NT]
+Include=ks.inf,wdmaudio.inf
+Needs=KS.Registration,WDMAUDIO.Registration
 CopyFiles=DriverFiles
+AddReg=WaveDriverRegistration
+
+[WaveDriverRegistration]
+HKR,,AssociatedFilters,,"wdmaud"
+HKR,,Driver,,RelaxDeskVirtualMicrophone.sys
+HKR,Drivers,SubClasses,,"wave"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%EndpointName%
+
+[MicrophoneDevice.NT.HW]
+AddReg=AudioDeviceProperties
+
+[AudioDeviceProperties]
+; FILE_DEVICE_SOUND
+HKR,,DeviceType,0x00010001,0x1D
 
 [MicrophoneDevice.NT.Services]
 AddService=RelaxDeskVirtualMicrophone,0x00000002,MicrophoneService
@@ -47,6 +64,12 @@ AddInterface=%TopologyCategory%,Topology,TopologyInterface
 
 [EndpointInterface]
 AddReg=EndpointProperties
+AddProperty=WavePacketProperties
+
+[WavePacketProperties]
+; KSAUDIO_PACKETSIZE_CONSTRAINTS2. Notification packets have a minimum of 1 ms
+; (10000 x 100 ns), WORD alignment, and no additional mode-specific constraints.
+{9404F781-7191-409B-8B0B-80BF6EC229AE},2,0x1003,,10,27,00,00,01,00,00,00,00,00,00,00,00,00,00,00
 
 [TopologyInterface]
 AddReg=EndpointProperties,CaptureEndpointProperties
@@ -56,7 +79,7 @@ HKR,,CLSID,,%KsProxy%
 HKR,,FriendlyName,,%EndpointName%
 
 [CaptureEndpointProperties]
-HKR,EP\0,%EndpointAssociation%,,%AnyNode%
+HKR,EP\0,%EndpointAssociation%,,%MicrophoneNode%
 HKR,EP\0,%EndpointEventDriven%,0x00010001,1
 ; Serialized VT_BLOB containing WAVEFORMATEXTENSIBLE, 48 kHz mono PCM16, front center.
 HKR,EP\0,%EndpointOemFormat%,0x00000001,41,00,00,00,28,00,00,00,FE,FF,01,00,80,BB,00,00,00,77,01,00,02,00,10,00,16,00,10,00,04,00,00,00,01,00,00,00,00,00,10,00,80,00,00,AA,00,38,9B,71
@@ -69,7 +92,7 @@ AudioCategory="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
 CaptureCategory="{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
 RealtimeCategory="{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
 TopologyCategory="{DDA54A40-1E4C-11D1-A050-405705C10000}"
-AnyNode="{00000000-0000-0000-0000-000000000000}"
+MicrophoneNode="{DFF21BE1-F70F-11D0-B917-00A0C9223196}"
 EndpointAssociation="{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
 EndpointEventDriven="{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7"
 EndpointOemFormat="{E4870E26-3CC5-4CD2-BA46-CA0A9A70ED04},3"

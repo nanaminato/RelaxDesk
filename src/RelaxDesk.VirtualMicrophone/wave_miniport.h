@@ -107,9 +107,24 @@ public:
         ULONG pin, BOOLEAN capture, PKSDATAFORMAT format) override
     {
         *stream = nullptr;
-        if (!capture || pin != wave_capture_pin || !port) return STATUS_INVALID_PARAMETER;
+#ifdef RELAXDESK_LAB_TONE
+        TrackLabStream(lab_stream_event::entered);
+#endif
+        if (!capture || pin != wave_capture_pin || !port)
+        {
+#ifdef RELAXDESK_LAB_TONE
+            TrackLabStream(lab_stream_event::bad_arguments);
+#endif
+            return STATUS_INVALID_PARAMETER;
+        }
         const auto status = ValidateCaptureFormat(format, format ? format->FormatSize : 0);
-        if (!NT_SUCCESS(status)) return status;
+        if (!NT_SUCCESS(status))
+        {
+#ifdef RELAXDESK_LAB_TONE
+            TrackLabStream(lab_stream_event::bad_format);
+#endif
+            return status;
+        }
 #ifdef RELAXDESK_LAB_TONE
         if (KeGetCurrentIrql() == PASSIVE_LEVEL)
         {
@@ -153,14 +168,26 @@ public:
             }
         }
 #endif
-        if (InterlockedCompareExchange(&capture_stream_open_, 1, 0) != 0) return STATUS_DEVICE_BUSY;
+        if (InterlockedCompareExchange(&capture_stream_open_, 1, 0) != 0)
+        {
+#ifdef RELAXDESK_LAB_TONE
+            TrackLabStream(lab_stream_event::busy);
+#endif
+            return STATUS_DEVICE_BUSY;
+        }
         auto instance = wave_stream::Create(port, static_cast<IMiniportWaveRT*>(this), &capture_stream_open_);
         if (!instance)
         {
+#ifdef RELAXDESK_LAB_TONE
+            TrackLabStream(lab_stream_event::allocation_failed);
+#endif
             InterlockedExchange(&capture_stream_open_, 0);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         *stream = instance;
+#ifdef RELAXDESK_LAB_TONE
+        TrackLabStream(lab_stream_event::opened);
+#endif
         return STATUS_SUCCESS;
     }
 

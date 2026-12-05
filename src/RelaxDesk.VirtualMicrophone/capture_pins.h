@@ -36,6 +36,20 @@ inline PCCONNECTION_DESCRIPTOR wave_connections[]{
 };
 static_assert(RTL_NUMBER_OF(wave_pins) == wave_capture_pin + 1);
 
+template<typename T>
+inline NTSTATUS WritePropertyValue(PPCPROPERTY_REQUEST request, const T& value)
+{
+    if (request->ValueSize == 0)
+    {
+        request->ValueSize = sizeof(T);
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    if (!request->Value || request->ValueSize < sizeof(T)) return STATUS_BUFFER_TOO_SMALL;
+    RtlCopyMemory(request->Value, &value, sizeof(T));
+    request->ValueSize = sizeof(T);
+    return STATUS_SUCCESS;
+}
+
 inline NTSTATUS FormatPropertySupport(PPCPROPERTY_REQUEST request, ULONG verb)
 {
     const ULONG access = verb | KSPROPERTY_TYPE_BASICSUPPORT;
@@ -48,7 +62,7 @@ inline NTSTATUS FormatPropertySupport(PPCPROPERTY_REQUEST request, ULONG verb)
         RtlCopyMemory(request->Value, &description, sizeof(description));
         request->ValueSize = sizeof(description);
     }
-    else if (request->ValueSize == sizeof(access))
+    else if (request->ValueSize >= sizeof(access))
     {
         RtlCopyMemory(request->Value, &access, sizeof(access));
         request->ValueSize = sizeof(access);
@@ -65,7 +79,8 @@ inline NTSTATUS ProposeCaptureFormat(PPCPROPERTY_REQUEST request)
     ULONG pin;
     RtlCopyMemory(&pin, request->Instance, sizeof(pin));
     if (pin != wave_capture_pin) return STATUS_NOT_SUPPORTED;
-    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT) return FormatPropertySupport(request, KSPROPERTY_TYPE_SET);
+    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT) return FormatPropertySupport(request, KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_GET);
+    if (request->Verb & KSPROPERTY_TYPE_GET) return WritePropertyValue(request, capture_format);
     if ((request->Verb & KSPROPERTY_TYPE_SET) == 0) return STATUS_INVALID_DEVICE_REQUEST;
     return ValidateCaptureFormat(static_cast<const KSDATAFORMAT*>(request->Value), request->ValueSize);
 }
@@ -111,8 +126,41 @@ inline NTSTATUS PreferredCaptureFormat(PPCPROPERTY_REQUEST request)
 }
 
 inline constexpr GUID pin_property_set{STATICGUIDOF(KSPROPSETID_Pin)};
+#ifdef RELAXDESK_LAB_TONE
+inline constexpr GUID lab_stream_property{0x22e48d9a, 0xc72f, 0x45a0, {0xb5, 0xaf, 0xb2, 0xde, 0x4f, 0x86, 0xe2, 0x8d}};
+enum class lab_stream_event { entered, bad_arguments, bad_format, busy, allocation_failed, opened, count };
+inline volatile LONG lab_stream_counts[static_cast<unsigned>(lab_stream_event::count)]{};
+
+inline void TrackLabStream(lab_stream_event event) noexcept
+{
+    InterlockedIncrement(&lab_stream_counts[static_cast<unsigned>(event)]);
+}
+
+inline NTSTATUS ReadLabStreamCounts(PPCPROPERTY_REQUEST request)
+{
+    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
+        return FormatPropertySupport(request, KSPROPERTY_TYPE_GET);
+    if (!(request->Verb & KSPROPERTY_TYPE_GET)) return STATUS_INVALID_DEVICE_REQUEST;
+    constexpr ULONG required = sizeof(lab_stream_counts);
+    if (request->ValueSize == 0)
+    {
+        request->ValueSize = required;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    if (!request->Value || request->ValueSize < required) return STATUS_BUFFER_TOO_SMALL;
+    LONG values[RTL_NUMBER_OF(lab_stream_counts)];
+    for (ULONG i = 0; i < RTL_NUMBER_OF(values); ++i)
+        values[i] = InterlockedCompareExchange(&lab_stream_counts[i], 0, 0);
+    RtlCopyMemory(request->Value, values, required);
+    request->ValueSize = required;
+    return STATUS_SUCCESS;
+}
+#endif
 inline PCPROPERTY_ITEM wave_properties[]{
-    {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, ProposeCaptureFormat},
+#ifdef RELAXDESK_LAB_TONE
+    {&lab_stream_property, 0, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, ReadLabStreamCounts},
+#endif
+    {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, ProposeCaptureFormat},
     {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, PreferredCaptureFormat}
 };
 DEFINE_PCAUTOMATION_TABLE_PROP(wave_automation, wave_properties);

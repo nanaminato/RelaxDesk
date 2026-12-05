@@ -16,20 +16,20 @@ inline PCCONNECTION_DESCRIPTOR topology_connections[]{{PCFILTER_NODE, 0, PCFILTE
 
 inline NTSTATUS JackDescription(PPCPROPERTY_REQUEST request)
 {
-    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
-    {
-        constexpr ULONG access = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT;
-        if (request->ValueSize < sizeof(access) || !request->Value) return STATUS_BUFFER_TOO_SMALL;
-        RtlCopyMemory(request->Value, &access, sizeof(access));
-        request->ValueSize = sizeof(access);
-        return STATUS_SUCCESS;
-    }
-    if ((request->Verb & KSPROPERTY_TYPE_GET) == 0 || request->InstanceSize < sizeof(ULONG) ||
-        !request->Instance)
-        return STATUS_INVALID_PARAMETER;
+    if (!request->Instance || request->InstanceSize < pin_instance_bytes) return STATUS_INVALID_PARAMETER;
     ULONG pin;
     RtlCopyMemory(&pin, request->Instance, sizeof(pin));
     if (pin != 0) return STATUS_INVALID_DEVICE_REQUEST;
+    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
+        return FormatPropertySupport(request, KSPROPERTY_TYPE_GET);
+    if (!(request->Verb & KSPROPERTY_TYPE_GET)) return STATUS_INVALID_DEVICE_REQUEST;
+    if (request->PropertyItem->Id == KSPROPERTY_JACK_DESCRIPTION2)
+    {
+        struct { KSMULTIPLE_ITEM items; KSJACK_DESCRIPTION2 jack; } description{};
+        description.items = {sizeof(description), 1};
+        // A permanently connected virtual jack has no dynamic presence or latency capabilities.
+        return WritePropertyValue(request, description);
+    }
     struct response
     {
         KSMULTIPLE_ITEM items;
@@ -40,20 +40,13 @@ inline NTSTATUS JackDescription(PPCPROPERTY_REQUEST request)
         {KSAUDIO_SPEAKER_MONO, 0, eConnTypeUnknown, eGeoLocNotApplicable,
             eGenLocOther, ePortConnIntegratedDevice, TRUE}
     };
-    if (request->ValueSize == 0)
-    {
-        request->ValueSize = sizeof(result);
-        return STATUS_BUFFER_OVERFLOW;
-    }
-    if (request->ValueSize < sizeof(result) || !request->Value) return STATUS_BUFFER_TOO_SMALL;
-    RtlCopyMemory(request->Value, &result, sizeof(result));
-    request->ValueSize = sizeof(result);
-    return STATUS_SUCCESS;
+    return WritePropertyValue(request, result);
 }
 
 inline constexpr GUID jack_property_set{STATICGUIDOF(KSPROPSETID_Jack)};
 inline PCPROPERTY_ITEM topology_properties[]{
-    {&jack_property_set, KSPROPERTY_JACK_DESCRIPTION, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, JackDescription}
+    {&jack_property_set, KSPROPERTY_JACK_DESCRIPTION, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, JackDescription},
+    {&jack_property_set, KSPROPERTY_JACK_DESCRIPTION2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, JackDescription}
 };
 DEFINE_PCAUTOMATION_TABLE_PROP(topology_automation, topology_properties);
 
