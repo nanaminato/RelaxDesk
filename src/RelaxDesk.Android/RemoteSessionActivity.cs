@@ -126,8 +126,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             touchpadSensitivity = float.IsFinite(saved) ? Math.Clamp(saved, 0.5f, 3f) : 1.35f;
             showTrafficInBytes = prefs.GetBoolean("traffic_rate_bytes", false);
         }
-        Window?.SetFlags(WindowManagerFlags.Secure | WindowManagerFlags.KeepScreenOn,
-                        WindowManagerFlags.Secure | WindowManagerFlags.KeepScreenOn);
+        Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
 
         SetContentView(Resource.Layout.activity_remote_session);
         uiHandler = new Handler(Looper.MainLooper!);

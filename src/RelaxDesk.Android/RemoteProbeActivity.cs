@@ -40,7 +40,6 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
         AndroidStrings.Init(this);
         AndroidTheme.Init(this);
         Title = AndroidStrings.Get("probe_title");
-        Window?.SetFlags(WindowManagerFlags.Secure, WindowManagerFlags.Secure);
 
         root = new LinearLayout(this) { Orientation = Orientation.Vertical };
         status = new TextView(this)
