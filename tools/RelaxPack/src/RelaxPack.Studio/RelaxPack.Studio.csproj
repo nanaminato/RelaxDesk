@@ -13,4 +13,8 @@
     <ProjectReference Include="../RelaxPack.DotNet/RelaxPack.DotNet.csproj" />
     <ProjectReference Include="../RelaxPack.Localization/RelaxPack.Localization.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Locales/*.json" LogicalName="Locales.%(Filename).json" WithCulture="false" />
+  </ItemGroup>
+
 </Project>

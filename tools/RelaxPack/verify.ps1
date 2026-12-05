@@ -21,6 +21,7 @@ $certificate = $null
 $originalConsoleEncoding = [Console]::OutputEncoding
 try {
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    & (Join-Path $PSScriptRoot 'verify-locales.ps1')
     dotnet build RelaxPack.slnx -c Release
     if ($LASTEXITCODE) { throw "Release build failed ($LASTEXITCODE)." }
 

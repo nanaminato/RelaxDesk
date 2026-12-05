@@ -102,9 +102,8 @@ public partial class MainWindow : Window
             return;
         string? selection = item.Tag as string;
         interfaceLanguage = new Catalog(selection).DefaultLanguage;
-        int languageIndex = Array.IndexOf(Catalog.Languages.ToArray(), interfaceLanguage);
-        foreach (var (key, messages) in StudioStrings.Messages)
-            Resources[key] = messages[languageIndex];
+        foreach (var (key, message) in StudioStrings.GetMessages(interfaceLanguage))
+            Resources[key] = message;
         foreach (var (column, key) in columnLabels)
             column.Header = Resources[key];
         DriverMode.ItemsSource = new[] { "store", "pnp", "root" }.Select(mode =>

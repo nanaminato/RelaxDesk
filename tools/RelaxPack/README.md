@@ -17,6 +17,8 @@ In Studio, **Import folder** uses existing built files. **Import runtime require
 
 Use the language selector to choose a Studio language or **System language**. Studio remembers the selection across restarts. The `RELAXPACK_LANGUAGE` environment variable overrides the startup selection for that process.
 
+The built-in language catalogs live in `src/RelaxPack.Localization/Locales` and `src/RelaxPack.Studio/Locales`. Each language has its own JSON file. The build embeds the catalogs, and Setup.exe carries its built-in languages without sidecar files. Run `./verify-locales.ps1` to check keys and format placeholders before publishing.
+
 The first CI bundle was downloaded and extracted to a Windows Home directory with spaces. Its CLI built the included example, and the generated setup passed silent install and uninstall. CI artifacts are retained for 14 days. [Windows tools workflow](https://github.com/nanaminato/RelaxDesk/actions/workflows/relaxpack-windows.yml)
 
 On Windows Home x64, Studio from a standalone bundle in a path with spaces opened the bundled example, detected the adjacent engine, and produced Setup.exe, a portable ZIP and a checksum manifest. The bundled CLI produced identical SHA-256 values for all three artifacts. The Studio-built installer passed silent installation and uninstall.
