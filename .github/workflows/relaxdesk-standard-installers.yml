@@ -2,12 +2,11 @@ name: RelaxDesk standard Windows installers
 
 on:
   push:
-    branches: [main, 'codex/relaxpack']
+    branches: [main]
     paths:
       - '.github/workflows/relaxdesk-standard-installers.yml'
       - 'scripts/**'
       - 'packaging/relaxpack/**'
-      - 'tools/RelaxPack/**'
       - 'src/**'
       - 'native/**'
       - 'Directory.Build.*'
@@ -29,9 +28,22 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Read the RelaxPack source pin
+        id: relaxpack
+        shell: pwsh
+        run: |
+          $revision = (Get-Content -LiteralPath packaging/relaxpack/SOURCE-REVISION.txt -Raw).Trim()
+          if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected an exact RelaxPack commit SHA.' }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: nanaminato/RelaxPack
+          ref: ${{ steps.relaxpack.outputs.revision }}
+          path: build/RelaxPack
+          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
-          global-json-file: tools/RelaxPack/global.json
+          global-json-file: global.json
       - name: Verify microphone authorization without a driver
         if: matrix.deployment == 'framework-dependent'
         shell: pwsh
@@ -43,12 +55,12 @@ jobs:
         run: |
           $selfContained = $env:ROLE_DEPLOYMENT -eq 'self-contained'
           ./scripts/package-roles.ps1 -OutputDirectory build/standard-roles -SelfContained:$selfContained
-          ./scripts/package-installers.ps1 -RoleDirectory build/standard-roles -OutputDirectory build/standard-installers
+          ./scripts/package-installers.ps1 -RoleDirectory build/standard-roles -OutputDirectory build/standard-installers -RelaxPackSourceDirectory build/RelaxPack
       - name: Verify the two standard installers
         shell: pwsh
         run: |
           $output = 'build/standard-installers'
-          $cli = 'tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+          $cli = 'build/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
           $records = @(Get-Content "$output/candidates.json" -Raw | ConvertFrom-Json)
           $checksums = @(Get-Content "$output/SHA256SUMS.txt")
           if ($records.Count -ne 2 -or $checksums.Count -ne 2) { throw 'Expected two installer records and checksums.' }

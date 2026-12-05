@@ -6,7 +6,9 @@ Input directory containing the Host and Viewer role ZIPs and their checksum file
 .PARAMETER OutputDirectory
 Fresh path under the repository build directory.
 .PARAMETER ToolsDirectory
-Published RelaxPack bundle. Use this or -Cli, or omit both to build from source.
+Published RelaxPack bundle. Supply one of -ToolsDirectory, -Cli or -RelaxPackSourceDirectory.
+.PARAMETER RelaxPackSourceDirectory
+Separate RelaxPack source checkout. Builds the CLI and native x64 bootstrapper.
 .PARAMETER Cli
 RelaxPack executable, DLL or tool directory. Use -Engine if the CLI cannot discover the matching engine.
 .PARAMETER Engine
@@ -33,6 +35,7 @@ param(
     [Parameter(ParameterSetName = 'RelaxPack')][string] $Cli,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $Engine,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $ToolsDirectory,
+    [Parameter(ParameterSetName = 'RelaxPack')][string] $RelaxPackSourceDirectory,
     [Parameter(ParameterSetName = 'RelaxPack')]
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $SignTool,
@@ -59,24 +62,32 @@ if (Test-Path -LiteralPath $OutputDirectory) {
     throw "Installer output already exists: $OutputDirectory. Choose a fresh -OutputDirectory under build/."
 }
 
+$toolInputs = @($ToolsDirectory, $Cli, $RelaxPackSourceDirectory | Where-Object { $_ })
+if ($toolInputs.Count -ne 1) {
+    throw 'Supply exactly one of -ToolsDirectory, -Cli or -RelaxPackSourceDirectory. See docs/EXE-INSTALLERS.md.'
+}
+if ($Engine -and !$Cli) { throw '-Engine requires -Cli.' }
 if ($ToolsDirectory) {
-    if ($Cli -or $Engine) { throw 'Use -ToolsDirectory on its own, or supply -Cli with an optional -Engine.' }
     Write-Host "== Use published RelaxPack tools from $ToolsDirectory =="
     $bundle = (Resolve-Path -LiteralPath $ToolsDirectory).Path
     $Cli = Join-Path $bundle 'cli/RelaxPack.Cli.exe'
     if (!(Test-Path -LiteralPath $Cli -PathType Leaf)) { throw "RelaxPack CLI is missing from bundle: $Cli" }
 }
-if ($Engine -and !$Cli) { throw '-Engine requires -Cli.' }
 if (($SignTool -or $CertificateThumbprint -or $TimestampUrl) -and (!$SignTool -or !$CertificateThumbprint)) {
     throw 'Signing requires both -SignTool and -CertificateThumbprint.'
 }
-if (!$Cli) {
-    Write-Host "== Build RelaxPack tools from source =="
-    $tool = Join-Path $PSScriptRoot '../tools/RelaxPack'
+if ($RelaxPackSourceDirectory) {
+    $tool = (Resolve-Path -LiteralPath $RelaxPackSourceDirectory).ProviderPath
+    $solution = Join-Path $tool 'RelaxPack.slnx'
+    $publisher = Join-Path $tool 'publish-engine.ps1'
+    if (!(Test-Path -LiteralPath $solution -PathType Leaf) -or !(Test-Path -LiteralPath $publisher -PathType Leaf)) {
+        throw "Invalid RelaxPack source directory: $tool"
+    }
+    Write-Host "== Build RelaxPack tools from $tool =="
     Push-Location $tool
     try {
         dotnet build RelaxPack.slnx -c Release
-        if ($LASTEXITCODE) { throw "RelaxPack solution build failed (exit $LASTEXITCODE). Check the MSBuild output above for tools/RelaxPack/RelaxPack.slnx." }
+        if ($LASTEXITCODE) { throw "RelaxPack solution build failed (exit $LASTEXITCODE). Check the MSBuild output for $solution." }
         & ./publish-engine.ps1
         $Cli = Join-Path $PWD.Path 'src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
         $Engine = Join-Path $PWD.Path 'out/engine/RelaxPack.Bootstrapper.exe'

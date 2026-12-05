@@ -29,7 +29,7 @@ Start with Phase 0 then produce a minimal authenticated LAN vertical slice: a ho
 
 ## Packaging and publishing
 
-Use [the RelaxDesk installer runbook](docs/EXE-INSTALLERS.md#从源码构建标准-relaxpack-安装包) for `scripts/package-roles.ps1` and `scripts/package-installers.ps1`. It maps role ZIP validation, installer compilation and final checksums to their scripts and diagnostic files. Use [the RelaxPack tools publishing runbook](tools/RelaxPack/README.md#publish-and-verify-a-tools-bundle) when publishing the reusable CLI, Studio and bootstrapper bundle.
+Use [the RelaxDesk installer runbook](docs/EXE-INSTALLERS.md#从源码构建标准-relaxpack-安装包) for `scripts/package-roles.ps1` and `scripts/package-installers.ps1`. It maps role ZIP validation, installer compilation and final checksums to their scripts and diagnostic files. Use [the RelaxPack tools publishing runbook](https://github.com/nanaminato/RelaxPack#publish-and-verify-a-tools-bundle) when publishing the reusable CLI, Studio and bootstrapper bundle.
 
 ## Licensing
 

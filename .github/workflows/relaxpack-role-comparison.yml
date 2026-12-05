@@ -11,7 +11,6 @@ on:
       - 'scripts/stage-virtual-microphone-driver.ps1'
       - 'packaging/installer/**'
       - 'packaging/relaxpack/**'
-      - 'tools/RelaxPack/**'
   workflow_dispatch:
 
 permissions:
@@ -29,9 +28,22 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Read the RelaxPack source pin
+        id: relaxpack
+        shell: pwsh
+        run: |
+          $revision = (Get-Content -LiteralPath packaging/relaxpack/SOURCE-REVISION.txt -Raw).Trim()
+          if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected an exact RelaxPack commit SHA.' }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: nanaminato/RelaxPack
+          ref: ${{ steps.relaxpack.outputs.revision }}
+          path: build/RelaxPack
+          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
-          global-json-file: tools/RelaxPack/global.json
+          global-json-file: global.json
       - name: Obtain the reviewed Inno compiler
         shell: pwsh
         run: |
@@ -59,11 +71,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Could not list installed .NET runtimes' }
           ./scripts/package-roles.ps1 -OutputDirectory build/comparison-roles -SelfContained:$selfContained
           ./scripts/package-exe-installers.ps1 -RoleDirectory build/comparison-roles -CompilerDirectory $env:RELAXPACK_INNO -OutputDirectory build/comparison-inno
-          dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
+          dotnet build build/RelaxPack/RelaxPack.slnx -c Release
           if ($LASTEXITCODE) { throw 'RelaxPack build failed' }
-          ./tools/RelaxPack/publish-engine.ps1
-          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0 -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall
-          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack-migration -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall -RegisterViewerRunAlias -ViewerRunAlias rdesk.exe -StandardLayout
+          ./build/RelaxPack/publish-engine.ps1
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli build/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0 -Engine build/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack-migration -Cli build/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine build/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall -RegisterViewerRunAlias -ViewerRunAlias rdesk.exe -StandardLayout
           ./packaging/relaxpack/Compare-RoleInstallers.ps1 build/comparison-relaxpack/candidates.json build/comparison-inno/installers.json |
             Set-Content -LiteralPath build/comparison.json -Encoding utf8
       - name: Exercise RelaxPack application install and uninstall

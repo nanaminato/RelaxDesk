@@ -1,6 +1,6 @@
 # RelaxPack 验证记录
 
-审查基线为 2026-12-02 的 main，完整 SHA 为 95217af236394b99aaac9ac7f449b8b38498ce62。GitHub API、本地 HEAD 和本地 origin/main 跟踪引用一致。RelaxPack 配置放在本目录，工具在 tools/RelaxPack。
+审查基线为 2026-12-02 的 main，完整 SHA 为 95217af236394b99aaac9ac7f449b8b38498ce62。GitHub API、本地 HEAD 和本地 origin/main 跟踪引用一致。RelaxDesk 的打包配置与验收脚本放在本目录。工具源码位于 [RelaxPack 仓库](https://github.com/nanaminato/RelaxPack)，CI 使用本目录 `SOURCE-REVISION.txt` 固定的提交。
 
 ## Inno Setup 基线
 
@@ -17,11 +17,11 @@
 
 ## 常规安装包构建
 
-从仓库根目录运行。常规打包入口默认使用 RelaxPack，生成两个 Setup.exe、`SHA256SUMS.txt` 和 `candidates.json`。标准出包 CI 使用同一入口，校验两种部署模式的安装包并上传产物。Inno 对照 CI 继续生成迁移套件和测试报告。
+按[标准安装包构建说明](../../docs/EXE-INSTALLERS.md#从源码构建标准-relaxpack-安装包)检出工具，再从 RelaxDesk 根目录运行。常规打包入口使用 RelaxPack，生成两个 Setup.exe、`SHA256SUMS.txt` 和 `candidates.json`。标准出包 CI 使用同一入口，校验两种部署模式的安装包并上传产物。Inno 对照 CI 继续生成迁移套件和测试报告。
 
 ```powershell
 ./scripts/package-roles.ps1 -OutputDirectory build/release-roles
-./scripts/package-installers.ps1 -RoleDirectory build/release-roles -OutputDirectory build/release-installers
+./scripts/package-installers.ps1 -RoleDirectory build/release-roles -OutputDirectory build/release-installers -RelaxPackSourceDirectory build/RelaxPack
 ```
 
 签名时传入 `-SignTool` 和 `-CertificateThumbprint`，需要时间戳时再传入 `-TimestampUrl`。输出清单记录签名完成后的文件哈希。重打历史角色 ZIP 时，可用 `-SourceRevision` 指定载荷清单中的完整提交 SHA。
