@@ -1329,7 +1329,6 @@ internal static class VideoHostSession
                     if (desktopPause.IsPaused) continue;
                     var frame = queued.Frame;
                     if (elevated?.Desktop is not null && frame.DisplayGeneration != displays!.Switch.Generation) continue;
-                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token); deadline.CancelAfter(TimeSpan.FromSeconds(2));
                     bool independentlyDecodable = frame.Codec != MediaCodec.H264 || frame.KeyFrame;
                     var candidate = Volatile.Read(ref recoveryVideo);
                     if (candidate is not null && Volatile.Read(ref recoveryAborted) != 0)
@@ -1351,12 +1350,28 @@ internal static class VideoHostSession
                         usingStandby = true;
                         RetireInitialVideoPath();
                     }
+                    var output = usingRecoveredUdp ? candidate!.Video : usingStandby ? standbyVideo! : videoChannel;
+                    bool losslessTcp = frame.Codec == MediaCodec.DeflateBgra && output is TcpTlsVideoChannel;
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                    if (!losslessTcp) deadline.CancelAfter(TimeSpan.FromSeconds(2));
                     var timer = Stopwatch.StartNew();
                     try
                     {
-                        await (usingRecoveredUdp ? candidate!.Video : usingStandby ? standbyVideo! : videoChannel).Write(frame, deadline.Token);
+                        if (losslessTcp)
+                        {
+                            await ((TcpTlsVideoChannel)output).WriteLossless(frame, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(20), session.Token);
+                            if (timer.ElapsedMilliseconds >= 250)
+                                HostSessionLog.WriteSample($"rgb_video_send sequence={frame.Sequence} bytes={frame.Data.Length} elapsed_ms={timer.ElapsedMilliseconds}");
+                        }
+                        else
+                            await output.Write(frame, deadline.Token);
                         if (usingRecoveredUdp && Volatile.Read(ref recoveryAborted) == 0)
                             Volatile.Write(ref activeRecovered, candidate);
+                    }
+                    catch (TimeoutException error) when (losslessTcp && !session.IsCancellationRequested)
+                    {
+                        HostSessionLog.Write($"rgb_video_send_timeout sequence={frame.Sequence} bytes={frame.Data.Length} elapsed_ms={timer.ElapsedMilliseconds} reason={error.Message}");
+                        throw;
                     }
                     catch (Exception error) when (usingRecoveredUdp && !session.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
                     {
@@ -1740,9 +1755,10 @@ internal static class VideoHostSession
                         var delay = pacer.Delay(effectiveFps);
                         if (delay > TimeSpan.Zero && ct.WaitHandle.WaitOne(delay)) break;
                     }
-                    // Wait before encoding when the sender cannot accept another H.264 frame.
-                    // Dropping an encoded reference here can force an IDR on every subsequent frame.
-                    if (!serviceSecure && codec == MediaCodec.H264 && queue.Depth >= QuicSendStatistics.HostVideoQueueCapacity)
+                    // Avoid encoding frames that the sender cannot admit. One queued RGB frame
+                    // keeps capture ahead of the send without accumulating stale full images.
+                    if (!serviceSecure && ((codec == MediaCodec.H264 && queue.Depth >= QuicSendStatistics.HostVideoQueueCapacity) ||
+                        (codec == MediaCodec.DeflateBgra && queue.Depth > 0)))
                     {
                         if (ct.WaitHandle.WaitOne(5)) break;
                         continue;

@@ -306,3 +306,11 @@ Host 保持同一会话和 2 Mbps 编码目标，观测窗口内未记录视频�
 | 原画 | 可连续计量的 9.999 秒 8 帧，0.80 FPS | 同窗口 21.24 Mbps | 40 秒 10.00 Mbps，最高连续 10 秒 22.46 Mbps | 完整动态窗口约 47 秒内多次自动重连，部分重连未收到首帧。无法给出整段稳态帧率 |
 
 网卡字节计数包含 Host 发往平板的传输开销和部分未完整到达应用的帧，原画 40 秒内有 15 秒低于 1 Mbps，整段平均受断流影响。应用侧视频负载只统计收到的完整视频帧。证据位于 `build/real-cross-nat-acceptance/` 的 `tablet-lan-picture-comparison-summary.json`、`host-lan-picture-link-summary.jsonl` 和两端模式日志。
+
+### RGB 无损 TCP 写入进展与局域网复测
+
+旧版原画局域网日志里，多轮 `media-send` 在 DXGI 开始采集约 2.0–2.2 秒后以 `OperationCanceledException` 结束，有的 `video_tx=0`。平板完成接收的窗口里，收帧数与呈现数相等，解压加 Surface 提交的采样均值约 54–62 ms。旧路径为整帧统一两秒写入期限。修复为 RDM2 同一帧内分块写入，两秒无进展和 20 秒总上限。普通桌面 RGB 生产者在已有一个帧排队时暂缓压缩。
+
+以同一 Samsung SM-X510、局域网仅直连、原 2560×1440 循环画面验证。会话维持 DirectTcp，66–67 秒稳定采集期无发送超时、回退或重连，日志中有 6 帧超过旧两秒期限仍完整写出，最慢完成时间 2,742 ms。平板在 60.010 秒新增绘制 28 个源帧，约 0.47 FPS，共 97,526,312 字节，应用视频负载 13.00 Mbps。平板解压和 Surface 提交的窗口均值为 56.8–138.1 ms。匹配区间本机至平板网卡平均 13.84 Mbps。完整无损帧仍约 3.3 MB，传输仍限制实际帧率。本次证明慢帧可以继续送达，未验证流畅的 1440p 无损动态画面。Android 契约新增分块保持 RDM2 字节、持续进展、无进展超时与单帧总期限检查，均通过。
+
+证据位于 `build/real-cross-nat-acceptance/` 内的 `host-lan-rgb-progress-summary.json`、`host-lan-rgb-progress.log` 和 `tablet-lan-rgb-progress-original.log`。

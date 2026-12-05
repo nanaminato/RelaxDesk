@@ -22,6 +22,8 @@ Windows 使用 Desktop Duplication / Windows Graphics Capture 与硬件 H.264；
 
 Android 可在连接前通过电脑列表的「设置 → 画面模式」选择「原画（RGB 像素无损）」。原画与 Windows RGB 无损共用原始尺寸的 Deflate BGRA 帧格式，使用可靠的 TCP/TLS 视频通道。连接端逐帧解压并绘制到 Surface，保留源像素；适应窗口或缩放只影响本地显示。高分辨率和频繁变化的画面会增加带宽。Android 登录页会随软键盘可用高度滚动，密码键盘的完成键可提交登录。
 
+Host 以 64 KiB 写入原画 TCP 帧，沿用 RDM2 帧格式。每次写入推进后重置两秒无进展期限，单帧仍受 20 秒上限约束。原画采集至多保留一个排队的完整帧，以降低慢链路上的重复压缩和陈旧帧累积。
+
 Windows Viewer 支持 GPU 解码与 D3D11 显示；Android 用 MediaCodec 向 Surface 提交。API 提交时间不等于屏幕扫描完成。输入只对当前已授权且显示状态匹配的会话有效，断开时清理按键和鼠标状态。Windows 的权限和桌面边界仍适用。
 
 双方协商动态光标同步（`PointerSync`）后，Host 复用 DXGI Desktop Duplication 的 `PointerShapeBufferSize` 与 `GetFramePointerShape` 提取光标位图、类型、热点及可见性，仅在光标样式或可见性状态变化时通过控制 TLS 通道发送 `pointer-state-v1`，不在每帧视频元数据重复携带光标位图，也不因纯坐标移动触发多余的视频编码。Windows Viewer 在 GPU（`NativeVideoHost`）和兼容位图（`CpuBitmapRenderer`）两种模式下均通过本机系统 `HCURSOR`（`RemoteSystemCursor`）即时跟随本地鼠标位置，不等待远端回包且不使用远端历史坐标覆盖本地位置；同时按本地与受控显示器的 DPI 比例缩放光标与热点，处理单色（AND/XOR）、掩码彩色与 ARGB 透明光标。遇到 UAC、桌面切换、显示器切换、GDI/WGC 兼容采集、旧版对端或光标异常时自动切换受控态或回退为默认箭头，避免黑框、乱码和双鼠标。实机验证步骤见[远程光标样式同步说明](CURSOR-SYNC-VALIDATION.md)。
