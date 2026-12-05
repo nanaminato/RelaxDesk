@@ -197,6 +197,10 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 继续用同一本机 Host、手机热点与公网 Relay 对照组帧窗口。150 ms 基线第一轮的 12 条有界淘汰样本中，11 条为到期，1 条为后续帧完成（帧 29，128 ms）。首次观察到 `PeerQuic` 后约 33 秒回到 Relay。仅在恢复所得 QUIC 通道上试验 300 ms：第一轮仍未及时组出可切换的关键帧；第二轮成功切到 `PeerQuic`，约 30 秒后 Host 再报持续丢包并回到 Relay。第二轮中编码目标由 2 Mbps 变为 8 Mbps，且多次动态降码率由编码器报告 `applied=False`，两轮时长不能当作单变量性能比较。300 ms 未纳入代码，保留淘汰原因、帧龄及触发帧号。见 `build/real-cross-nat-acceptance/tablet-retirement-baseline.log`、`tablet-retirement-300ms.log` 和 `host-retirement-300ms.log`。
 
+动态降码率对照使用同一本机 Host、热点、Relay、150 ms 组帧 Viewer 和相同的初始 H.264 设置（2560×1440、30 fps、8 Mbps）。旧 Host 约 4.03 秒后从 QUIC 回到 Relay，期间拒绝 6 Mbps 动态目标。`8d4dc6c` 增加 Media Foundation 返回码、运行时拒绝后的限频编码器重建、首个新关键帧边界及两秒编码字节采样。两次修复版现场连接均完成出画，观测到 QUIC 准备，但未切到 `PeerQuic`，没有触发降码率重建。单独的本机软件 H.264 探针在 8、6 和 2 Mbps 配置下对同一低复杂度素材均约为 0.97 Mbps，运行时调用返回成功。高复杂度合成素材也未验证重建后输出变低。当前证据不足以确定实际拒绝返回码、证实修复后的编码输出下降或宣称热点路径稳定。
+
+高频 Host 诊断移出标准输出后，`3f5ddbb` 通过 `--relay-background-ice-delay`，双向各注入 180 ms 仍接收 88 帧，切断 UDP 后在同一会话回到 Relay。热点对照见 `build/real-cross-nat-acceptance/host-bitrate-baseline.log`、`host-bitrate-async.log` 和 `tablet-bitrate-async.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
