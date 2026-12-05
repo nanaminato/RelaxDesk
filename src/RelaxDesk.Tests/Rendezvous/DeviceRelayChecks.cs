@@ -953,7 +953,7 @@ internal static class DeviceRelayChecks
             bool directControlUnavailable = false;
             var directAttachments = new HashSet<string>(StringComparer.Ordinal);
             var iceDiagnostics = new List<string>();
-            if (ice is { InterruptHostProbe: true } or { FailQuicAfterNomination: true })
+            if (ice is { BackgroundRecovery: true } or { InterruptHostProbe: true } or { FailQuicAfterNomination: true })
                 viewer.IceRecoveryDiagnostic += iceDiagnostics.Add;
             viewer.ConnectionStepChanged += step =>
             {
