@@ -181,6 +181,8 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 第二次连接先由 Relay 建立控制，随后观察到视频和控制均走 `PeerTcp`。直连视频中断后，同一会话经 Relay 收到首帧，控制仍走 `PeerTcp`。两轮后台 ICE 均完成提名和 QUIC 准备，观测期间没有记录 `PeerQuic` 出画。此项覆盖单次成功的跨网出画和视频 Relay 回退，未识别具体 NAT 类型或 TCP 候选来源。见 `build/real-cross-nat-acceptance/tablet-hotspot.log` 和 `tablet-hotspot-summary.json`。
 
+随后核对 `994e351` Host 日志。首次出画的会话中，Host 四次均接受了 QUIC 恢复探测，数据报预算为 1,187 字节。第四次探测通过约 3.06 秒后，Host 记录 `udp-recovered-persistent-loss` 并回到可靠视频路径。此日志可由 Host 的丢包策略或收到了 Viewer 的回退请求且当时已观察到丢包触发。前三次没有明确的回退原因，也没有接收端成功切换的视频记录。之后两次自动重连均从 Relay 出画，三次 QUIC 恢复探测预算均为零。双方收集日志没有 STUN 反射候选。现有日志无法确定持续丢包的网络成因，或量化 Host 版本差异。追加证据为 `build/real-cross-nat-acceptance/host-quic-filtered.log` 和 `tablet-hotspot-followup.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
