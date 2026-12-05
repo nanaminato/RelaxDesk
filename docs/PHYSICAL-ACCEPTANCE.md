@@ -191,6 +191,10 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 用本机 `4abe905` Host 替代另一台被控端，平板继续使用同一手机热点和公网 Relay。本机完成设备证明、TOTP 和人工批准。按恢复轮次和帧序号对齐双端日志，第一轮帧 70 及第二轮帧 665 均由 Host 向 QUIC 提交全部 18 片，平板在组帧淘汰时均只收到 17 片，两轮最终等待关键帧超时并保留 Relay 出画。日志还不能区分提交后未实际发包、链路丢失、接收侧丢弃和错过组帧窗口。两台设备的 Host 实验独立，不将本机帧号与远端 Windows 11 Home 的帧号混用。见 `build/real-cross-nat-acceptance/host-localhost-4abe905.log` 和 `tablet-localhost-4abe905.log`。
 
+本机 `2fefbf5` Host 与原热点平板执行同一会话的三点采样。Windows Npcap 在 Intel 以太网接口采集发往平板 IPv6 的 UDP 指纹；平板未 root，在 libjuice 接收回调记录指纹并在视频组帧入口记录已淘汰帧的后到分片。记录只保留长度、指纹和诊断元数据。第一轮的 253 个 Host 成功交给 libjuice 的不同 UDP 指纹全部在 Host 网卡捕获点看到，其中 170 个与平板 ICE 接收日志匹配，另 83 个无匹配。两端指纹采样各有上限，不能据此估计整条路径丢包率，也不能区分网络丢失或平板 ICE 回调前丢弃。
+
+同一轮先完整收到 QUIC 关键帧 87，并出画走 `PeerQuic`。帧 120 淘汰时平板已收 5/18 片，随后 114 ms 内记录了该帧 12 个不同后到分片（索引 5 和 7–17），证明有分片到达但错过组帧时机。没有单独确认帧 120 的淘汰触发条件或其余分片去向。随后 Host 记录持续丢包回退，Viewer 留在原会话并恢复 Relay 视频。证据为 `build/real-cross-nat-acceptance/host-packet-trace.log`、`tablet-packet-trace.log` 和 `nic-quic-packet-hashes.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
