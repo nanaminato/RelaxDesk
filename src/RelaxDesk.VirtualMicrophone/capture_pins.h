@@ -227,7 +227,12 @@ inline PCPROPERTY_ITEM wave_properties[]{
 #ifdef RELAXDESK_LAB_TONE
     {&lab_stream_property, 0, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, ReadLabStreamCounts},
 #endif
-    {&pin_property_set, KSPROPERTY_PIN_MODEDATAFORMATS, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, RELAXDESK_KS_HANDLER(false, CaptureModeFormats)},
+    // PortCls synthesizes KSPROPERTY_PIN_MODEDATAFORMATS from the pin's data
+    // ranges and GetModes(). A miniport-owned handler returned a format list
+    // that the Windows 11 audio service parsed as empty, so
+    // FindFirstMatchingPreferredFormat had no candidates and GetMixFormat
+    // failed with AUDCLNT_E_UNSUPPORTED_FORMAT. Keep this property out of the
+    // miniport automation table.
     {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, RELAXDESK_KS_HANDLER(false, ProposeCaptureFormat)},
     {&pin_property_set, KSPROPERTY_PIN_PROPOSEDATAFORMAT2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, RELAXDESK_KS_HANDLER(false, PreferredCaptureFormat)}
 };

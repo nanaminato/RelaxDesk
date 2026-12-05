@@ -217,10 +217,17 @@ Windows 11 家庭版上，端点可枚举并显示为活动状态，但共享模
 本次修改：
 
 - `ProposeCaptureFormat` 的裸头探测只校验 `ValueSize`、`FormatSize` 和三个格式 GUID，不再要求调用方未初始化的字段为 0。该放宽只用于格式提议，实际建流仍走完整格式校验。
-- `GetModes`/`CaptureModeFormats` 对桥接 pin 保持返回 `STATUS_NOT_SUPPORTED`；采集 pin 报告默认和 RAW 两种模式。
+- `GetModes` 对桥接 pin 保持返回 `STATUS_NOT_SUPPORTED`；采集 pin 报告默认和 RAW 两种模式。`CaptureModeFormats` 处理器已从 automation table 移除，`KSPROPERTY_PIN_MODEDATAFORMATS` 改由 PortCls 根据 pin 数据范围和 `GetModes` 生成。
 - `DataRangeIntersection` 继续返回固定的 104 字节 `KSDATAFORMAT_WAVEFORMATEXTENSIBLE`。此前 VM 上 KS 探针已用该格式成功打开采集 pin。
 
-待验证假设（未合入）：音频服务可能在默认格式复核阶段拒绝驱动返回的 EXTENSIBLE 求交结果；改为返回 `STATUS_NOT_IMPLEMENTED` 交由 PortCls 构造格式也许能解决。WDK 契约未保证 PortCls 生成何种格式，现有证据只能把失败定位在求交之后。需在实验分支单独 A/B：对比求交返回的格式字节、`PKEY_AudioEngine_DeviceFormat` 及共享模式 600 Hz 采音结果。
+### 2026-12-05 本机验证结果
+
+在本机 Windows 11 家庭版测试模式下安装 lab 驱动并实测：
+
+- 移除 miniport 的 `KSPROPERTY_PIN_MODEDATAFORMATS` 处理器、改由 PortCls 生成后，`--virtual-microphone-wasapi format` 连续三次 PASS（48 kHz、mono、32-bit float、tag 0xFFFE）。
+- 共享模式 `tone 600 3` 能打开并采集 600 Hz，`tone_frames=145`、`max_tone_gap_frames=0`；但仍有 8 次 `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`，tone 判定仍为 FAIL。该问题与格式协商无关，疑似 20 ms 引擎缓冲/唤醒调度导致；继续处理中。
+- 以下尝试均未解决 `0x88890008`：`SampleSize=0`、全零 Association、预置 `PKEY_AudioEngine_DeviceFormat`、删除 effect-pack、`Disable_SysFx=1`、拓扑增加 `KSNODETYPE_MICROPHONE` 节点、保留自定义 `MODEDATAFORMATS`。
+
 构建结果：普通包 `RelaxDeskVirtualMicrophone.sys` 为 23,040 字节，实验音包为 29,696 字节；两个输出目录的 INF 均通过 `InfVerif`，`capture_buffer_checks.exe` 的 90 项 PCM 缓冲检查通过，`test-virtual-microphone-format.ps1` 的格式契约检查通过（裸 64 字节探测接受未初始化的 `Flags`/`SampleSize`/`Reserved`，并拒绝错误大小和非 PCM 子类型）。上述修改尚未在装有虚拟麦克风的 Windows 11 家庭版或专用 VM 上复测。验收时应依次确认：
 
 ```powershell
