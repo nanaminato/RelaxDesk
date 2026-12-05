@@ -11,9 +11,41 @@ internal sealed class LosslessSurfacePresenter : IDisposable
     Bitmap? bitmap;
     int[] pixels = [];
 
+    byte[] current = [], previous = [];
+    MediaFrame? reference;
+
+    public bool Decode(MediaFrame frame)
+    {
+        int length = checked(frame.Width * frame.Height * 4);
+        if (current.Length != length)
+        {
+            current = new byte[length];
+            previous = new byte[length];
+            reference = null;
+        }
+
+        if (frame.Codec == MediaCodec.DeflateBgraDelta)
+        {
+            if (reference is null || reference.Width != frame.Width || reference.Height != frame.Height ||
+                reference.DisplayGeneration != frame.DisplayGeneration || reference.VideoGeneration != frame.VideoGeneration ||
+                !LosslessRgbDelta.Decode(frame, previous, reference.Sequence, current))
+            {
+                reference = null;
+                return false;
+            }
+        }
+        else if (frame.Codec == MediaCodec.DeflateBgraTiles)
+            LosslessRgbTiles.Decode(frame, current);
+        else
+            DeflateBgra.Decode(frame, current);
+
+        (current, previous) = (previous, current);
+        reference = frame;
+        return true;
+    }
+
     public bool Present(Surface surface, MediaFrame frame)
     {
-        if (!frame.KeyFrame) throw new InvalidDataException("RGB lossless frame must be independent");
         if (!surface.IsValid) return false;
         if (bitmap is null || bitmap.Width != frame.Width || bitmap.Height != frame.Height)
         {
@@ -22,11 +54,7 @@ internal sealed class LosslessSurfacePresenter : IDisposable
             pixels = new int[checked(frame.Width * frame.Height)];
         }
 
-        var bytes = MemoryMarshal.AsBytes(pixels.AsSpan());
-        if (frame.Codec == MediaCodec.DeflateBgraTiles)
-            LosslessRgbTiles.Decode(frame, bytes);
-        else
-            DeflateBgra.Decode(frame, bytes);
+        previous.CopyTo(MemoryMarshal.AsBytes(pixels.AsSpan()));
         // Android expects packed ARGB integers. The Host's BGRA bytes on Android's
         // little-endian ABIs have the same channel order in an int; desktop alpha is unused.
         for (int i = 0; i < pixels.Length; i++)

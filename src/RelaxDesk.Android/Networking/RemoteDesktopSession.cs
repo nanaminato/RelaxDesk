@@ -638,6 +638,15 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (rxCount <= 3 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Info("RelaxDesk", $"Rx frame #{rxCount}: seq={frame.Sequence} codec={frame.Codec} {frame.Width}x{frame.Height} key={frame.KeyFrame} bytes={frame.Data.Length} dGen={frame.DisplayGeneration} vGen={frame.VideoGeneration}");
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
+            long losslessStarted = 0;
+            if (lossless is not null)
+            {
+                losslessStarted = Stopwatch.GetTimestamp();
+                if ((frame.Codec == MediaCodec.DeflateBgraTiles && !client.SupportsLosslessRgbTiles) ||
+                    (frame.Codec == MediaCodec.DeflateBgraDelta && !client.SupportsLosslessRgbDelta))
+                    throw new InvalidDataException("Unnegotiated RGB frame");
+                if (!lossless.Decode(frame)) continue;
+            }
             if (!videoSettings!.Accept(frame, out int? maximumHeight) || !displaySession.AcceptFrame(frame, maximumHeight))
             {
                 if (rxCount <= 5 && DiagnosticLogPreference.Enabled)
@@ -657,18 +666,15 @@ internal sealed class RemoteDesktopSession : IDisposable
 
             if (lossless is not null)
             {
-                if (frame.Codec == MediaCodec.DeflateBgraTiles && !client.SupportsLosslessRgbTiles)
-                    throw new InvalidDataException("Unnegotiated RGB tile frame");
                 Surface? surface;
                 lock (surfaceLock) surface = currentSurface;
                 telemetry.RecordReceived(frame.Width, frame.Height, 0);
                 diagnostics.Received(frame, 0);
                 if (surface is not null)
                 {
-                    long started = Stopwatch.GetTimestamp();
                     if (lossless.Present(surface, frame))
                     {
-                        double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        double elapsed = Stopwatch.GetElapsedTime(losslessStarted).TotalMilliseconds;
                         diagnostics.Submitted();
                         diagnostics.Output(elapsed);
                         telemetry.RecordDecodedAndPresented(elapsed, "RGB lossless");

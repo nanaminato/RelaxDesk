@@ -1,0 +1,136 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+
+namespace RelaxDesk.Core;
+
+/// <summary>Lossless tile copies from the last frame sent on the same ordered stream.</summary>
+public static class LosslessRgbDelta
+{
+    public const string Capability = "rgb-delta-v1";
+    const int Side = 64;
+
+    public static byte[]? TryEncode(ReadOnlySpan<byte> current, ReadOnlySpan<byte> previous, int width, int height, long sequence)
+    {
+        Validate(current.Length, previous.Length, width, height);
+        var offsets = FindOffsets(MemoryMarshal.Cast<byte, uint>(current), MemoryMarshal.Cast<byte, uint>(previous), width, height);
+        int[] sources = new int[((width + Side - 1) / Side) * ((height + Side - 1) / Side)];
+        int index = 0, reused = 0;
+        for (int y = 0; y < height; y += Side)
+        for (int x = 0; x < width; x += Side)
+        {
+            int tileWidth = Math.Min(Side, width - x), tileHeight = Math.Min(Side, height - y);
+            int source = -1;
+            foreach (var (dx, dy) in offsets)
+            {
+                int sx = x + dx, sy = y + dy;
+                if (sx < 0 || sy < 0 || sx > width - tileWidth || sy > height - tileHeight)
+                    continue;
+                int row = 0;
+                while (row < tileHeight && Row(current, width, x, y + row, tileWidth).SequenceEqual(
+                    Row(previous, width, sx, sy + row, tileWidth))) row++;
+                if (row != tileHeight) continue;
+                source = sy * width + sx;
+                reused += tileWidth * tileHeight;
+                break;
+            }
+            sources[index++] = source;
+        }
+        if (reused < width * height / 4) return null;
+
+        using var output = new MemoryStream();
+        using (var zip = new DeflateStream(output, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            Span<byte> entry = stackalloc byte[8];
+            BinaryPrimitives.WriteInt64LittleEndian(entry, sequence);
+            zip.Write(entry);
+            index = 0;
+            for (int y = 0; y < height; y += Side)
+            for (int x = 0; x < width; x += Side)
+            {
+                int source = sources[index++];
+                BinaryPrimitives.WriteInt32LittleEndian(entry, source);
+                zip.Write(entry[..4]);
+                if (source >= 0) continue;
+                int tileWidth = Math.Min(Side, width - x), tileHeight = Math.Min(Side, height - y);
+                for (int row = 0; row < tileHeight; row++)
+                    zip.Write(Row(current, width, x, y + row, tileWidth));
+            }
+        }
+        return output.Length <= MediaProtocol.PayloadLimit ? output.ToArray() : null;
+    }
+
+    // Sample textured rows and use exact short matches to discover integer scroll
+    // offsets. Tile-wide verification is required before any copy is emitted.
+    static List<(int X, int Y)> FindOffsets(ReadOnlySpan<uint> current, ReadOnlySpan<uint> previous, int width, int height)
+    {
+        var offsets = new List<(int, int)> { (0, 0) };
+        if (width < 32 || height < 16) return offsets;
+        var votes = new Dictionary<(int X, int Y), int>();
+        for (int anchor = 1; anchor <= 5; anchor++)
+        {
+            int x = width * anchor / 7, y = height * anchor / 7;
+            var sample = current.Slice(y * width + x, 8);
+            if (sample[1..].IndexOfAnyExcept(sample[0]) < 0) continue;
+            int start = 0;
+            int matches = 0;
+            while (start < previous.Length && matches < 128)
+            {
+                int relative = previous[start..].IndexOf(sample[0]);
+                if (relative < 0) break;
+                int candidate = start + relative;
+                start = candidate + 1;
+                matches++;
+                if (candidate > previous.Length - sample.Length || candidate % width > width - sample.Length || !previous.Slice(candidate, sample.Length).SequenceEqual(sample))
+                    continue;
+                var offset = (candidate % width - x, candidate / width - y);
+                votes[offset] = votes.GetValueOrDefault(offset) + 1;
+            }
+        }
+        offsets.AddRange(votes.Where(item => item.Key != (0, 0))
+            .OrderByDescending(item => item.Value).ThenBy(item => Math.Abs(item.Key.X) + Math.Abs(item.Key.Y))
+            .Take(4).Select(item => item.Key));
+        return offsets;
+    }
+
+    public static bool Decode(MediaFrame frame, ReadOnlySpan<byte> previous, long sequence, Span<byte> current)
+    {
+        int width = frame.Width, height = frame.Height;
+        Validate(current.Length, previous.Length, width, height);
+        using var input = new MemoryStream(frame.Data, writable: false);
+        using var zip = new DeflateStream(input, CompressionMode.Decompress);
+        Span<byte> entry = stackalloc byte[8];
+        zip.ReadExactly(entry);
+        if (BinaryPrimitives.ReadInt64LittleEndian(entry) != sequence) return false;
+        for (int y = 0; y < height; y += Side)
+        for (int x = 0; x < width; x += Side)
+        {
+            int tileWidth = Math.Min(Side, width - x), tileHeight = Math.Min(Side, height - y);
+            zip.ReadExactly(entry[..4]);
+            int source = BinaryPrimitives.ReadInt32LittleEndian(entry);
+            if (source == -1)
+            {
+                for (int row = 0; row < tileHeight; row++)
+                    zip.ReadExactly(current.Slice(((y + row) * width + x) * 4, tileWidth * 4));
+                continue;
+            }
+            if (source < 0 || source % width > width - tileWidth || source / width > height - tileHeight)
+                throw new InvalidDataException("Invalid previous RGB tile source");
+            for (int row = 0; row < tileHeight; row++)
+                Row(previous, width, source % width, source / width + row, tileWidth)
+                    .CopyTo(current.Slice(((y + row) * width + x) * 4, tileWidth * 4));
+        }
+        if (zip.ReadByte() != -1) throw new InvalidDataException("Oversized RGB delta frame");
+        return true;
+    }
+
+    static ReadOnlySpan<byte> Row(ReadOnlySpan<byte> pixels, int width, int x, int y, int count) =>
+        pixels.Slice((y * width + x) * 4, count * 4);
+
+    static void Validate(int current, int previous, int width, int height)
+    {
+        if (width <= 0 || height <= 0 || (long)width * height > 8_294_400 ||
+            current != (long)width * height * 4 || previous != current)
+            throw new InvalidDataException("Invalid RGB delta dimensions");
+    }
+}

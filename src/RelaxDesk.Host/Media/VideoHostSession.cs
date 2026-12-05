@@ -17,7 +17,7 @@ namespace RelaxDesk.Host;
 internal static class VideoHostSession
 {
     sealed record DesktopBinding(long Epoch, long DisplayGeneration);
-    sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt);
+    sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt, byte[]? Rgb = null);
     sealed class IceAttemptNetworkWatch : IDisposable
     {
         readonly object sync = new();
@@ -83,7 +83,11 @@ internal static class VideoHostSession
         bool lockedConsole = elevated?.LockedConsole == true;
         if (!lockedConsole && capabilities is ["deflate"] && hello.Network is null &&
             hello.Capabilities?.Contains(LosslessRgbTiles.Capability) == true)
+            {
             capabilities = [.. capabilities, LosslessRgbTiles.Capability];
+            if (hello.Capabilities.Contains(LosslessRgbDelta.Capability))
+                capabilities = [.. capabilities, LosslessRgbDelta.Capability];
+        }
         void CheckServiceDesktop(WindowsSessionSnapshot snapshot)
         {
             if (lockedConsole && snapshot.IsActiveLockedConsole)
@@ -1300,6 +1304,8 @@ internal static class VideoHostSession
             bool usingRecoveredUdp = false;
             bool oversized = backend == "test-oversized-udp";
             Task<QueuedFrame>? pending = null;
+            QueuedFrame? rgbReference = null;
+            int rgbDeltaCount = 0;
             var metrics = new PipelineMetrics(); var pacing = Stopwatch.StartNew(); double last = 0; long stale = 0;
             try
             {
@@ -1355,6 +1361,21 @@ internal static class VideoHostSession
                     }
                     var output = usingRecoveredUdp ? candidate!.Video : usingStandby ? standbyVideo! : videoChannel;
                     bool losslessTcp = (frame.Codec is MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles) && output is TcpTlsVideoChannel;
+                    bool delta = false;
+                    if (losslessTcp && ReferenceEquals(output, videoChannel) &&
+                        queued.Rgb is { } current && rgbDeltaCount < 30 &&
+                        rgbReference is { Rgb: { } previous } reference &&
+                        reference.Frame.Width == frame.Width && reference.Frame.Height == frame.Height &&
+                        reference.Frame.DisplayGeneration == frame.DisplayGeneration &&
+                        reference.Frame.VideoGeneration == frame.VideoGeneration)
+                    {
+                        byte[]? candidateBytes = LosslessRgbDelta.TryEncode(current, previous, frame.Width, frame.Height, reference.Frame.Sequence);
+                        if (candidateBytes is not null && candidateBytes.Length < frame.Data.Length)
+                        {
+                            delta = true;
+                            frame = frame with { Data = candidateBytes, Codec = MediaCodec.DeflateBgraDelta, KeyFrame = false };
+                        }
+                    }
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
                     if (!losslessTcp) deadline.CancelAfter(TimeSpan.FromSeconds(2));
                     var timer = Stopwatch.StartNew();
@@ -1363,7 +1384,9 @@ internal static class VideoHostSession
                         if (losslessTcp)
                         {
                             await ((TcpTlsVideoChannel)output).WriteLossless(frame, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(20), session.Token);
-                            if (timer.ElapsedMilliseconds >= 250)
+                            rgbReference = queued.Rgb is not null && ReferenceEquals(output, videoChannel) ? queued : null;
+                            rgbDeltaCount = delta ? rgbDeltaCount + 1 : 0;
+                            if (delta || timer.ElapsedMilliseconds >= 250)
                                 HostSessionLog.WriteSample($"rgb_video_send sequence={frame.Sequence} bytes={frame.Data.Length} elapsed_ms={timer.ElapsedMilliseconds} codec={frame.Codec}");
                         }
                         else
@@ -1627,6 +1650,7 @@ internal static class VideoHostSession
         MediaCodec codec = backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") && capabilities.Contains("h264") ? MediaCodec.H264 : MediaCodec.DeflateBgra;
         MediaCodec preferredCodec = codec;
         bool losslessTiles = capabilities.Contains(LosslessRgbTiles.Capability);
+        bool losslessDelta = capabilities.Contains(LosslessRgbDelta.Capability);
         var encodeMetrics = new PipelineMetrics(); long uploaded = 0; uint accepted = 0; int gpuSamples = 0;
         long dxgiFrames = 0, dxgiEmpty = 0, dxgiFull = 0, dxgiMove = 0, dxgiRepeatedTime = 0;
         long dxgiDesktopChanges = 0, dxgiPointerOnly = 0, dxgiUnknownChanges = 0, dxgiIdlePolls = 0;
@@ -1937,6 +1961,7 @@ internal static class VideoHostSession
                     }
                     EncodedVideo? encoded;
                     bool tiledRgb = false;
+                    byte[]? deltaSource = null;
                     stage = "encode-submit";
                     if(video?.Pending==activeVideo&&++videoKeyAttempts>60)throw new InvalidDataException("Video settings keyframe boundary unavailable");
                     if (backend == "test-producer-failure" && sequence >= 4) throw new InvalidDataException("Injected producer failure after four frames");
@@ -1972,6 +1997,8 @@ internal static class VideoHostSession
                             using var output = new MemoryStream();
                             using (var zip = new DeflateStream(output, CompressionLevel.Fastest, true)) zip.Write(encodePixels);
                             tiledRgb = tiles is not null && tiles.Length < output.Length;
+                            if (losslessDelta && !serviceSecure)
+                                deltaSource = encodePixels.ToArray();
                             encoded = new(tiledRgb ? tiles! : output.ToArray(), true, timestamp);
                         }
                     }
@@ -2032,7 +2059,7 @@ internal static class VideoHostSession
                         dxgiWirePointerBytes += BinaryPrimitives.ReadInt32LittleEndian(wireMetadata.AsSpan(12));
                     var packet = new MediaFrame(tiledRgb ? MediaCodec.DeflateBgraTiles : codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight, encoded.KeyFrame, codec == MediaCodec.H264 && encoder?.Hardware == true,
                         (long)(captureMs * 1000), (long)(encodeMs * 1000), wireMetadata, encoded.Data,displays?.Switch.Generation??0,video is null?0:activeVideo.Generation);
-                    stage = "queue-publish"; queue.Write(new(packet, Stopwatch.GetTimestamp()));
+                    stage = "queue-publish"; queue.Write(new(packet, Stopwatch.GetTimestamp(), deltaSource));
                     if (recovery.FramePublished())
                         HostSessionLog.Write($"pipeline_recovery state=Recovered attempt={recovery.Attempts} completed_frames={sequence} keyframe={encoded.KeyFrame}");
                 }
