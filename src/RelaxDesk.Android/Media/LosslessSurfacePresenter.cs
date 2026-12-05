@@ -22,7 +22,11 @@ internal sealed class LosslessSurfacePresenter : IDisposable
             pixels = new int[checked(frame.Width * frame.Height)];
         }
 
-        DeflateBgra.Decode(frame, MemoryMarshal.AsBytes(pixels.AsSpan()));
+        var bytes = MemoryMarshal.AsBytes(pixels.AsSpan());
+        if (frame.Codec == MediaCodec.DeflateBgraTiles)
+            LosslessRgbTiles.Decode(frame, bytes);
+        else
+            DeflateBgra.Decode(frame, bytes);
         // Android expects packed ARGB integers. The Host's BGRA bytes on Android's
         // little-endian ABIs have the same channel order in an int; desktop alpha is unused.
         for (int i = 0; i < pixels.Length; i++)

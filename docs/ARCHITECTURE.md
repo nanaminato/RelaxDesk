@@ -61,3 +61,9 @@ Windows Viewer 的设备库复用 `ViewerPreferences`、直连地址及 Relay �
 性能结论必须附带设备和测量方法，见[当前实测](../benchmarks/README.md)。
 
 Windows Server 管理员账户（包括本机内置 Administrator、域 Administrator 及其他高权限交互式管理员令牌）可以直接安装并从当前交互会话发起共享。界面为网络 Host 创建同一登录会话的中等完整性受限令牌，将令牌所有者与默认 DACL 调整为当前用户并保留登录 SID，管理员组在子进程中为仅拒绝，Host 启动时仍执行自己的权限检查。现有系统服务继续负责经授权的高权限输入，详见[系统服务设置](SERVICE-SETUP-UI.md)。
+
+### Android 原画无损分块
+
+Android 原画与 Host 在密码认证的 TCP 会话中协商 `rgb-tiles-v1`。Host 将普通桌面 BGRA 划为 64×64 块。每个重复块只有在大小和全部字节一致时才引用同一帧的前序块。块复用覆盖至少四分之一像素字节时比较两种压缩结果并发送较小的负载。其余帧沿用逐行 Deflate。Viewer 可独立解码任意完整帧，因此仍可使用最新帧队列，无需在丢帧或切换显示器后恢复跨帧参考。旧版本继续使用逐行 Deflate。
+
+分块大小及像素块复用思路参考 [RFB 的 ZRLE 与 CopyRect](https://www.rfc-editor.org/rfc/rfc6143.html)，线上格式由 RelaxDesk 自行定义。

@@ -419,6 +419,8 @@ public sealed class SessionClient : IDisposable
     // Leave the existing Windows mixed-codec offer unchanged by default.
     public bool H264Only { get; init; }
     public bool DeflateOnly { get; init; }
+    public bool OfferLosslessRgbTiles { get; init; }
+    public bool SupportsLosslessRgbTiles { get; private set; }
     public bool OfferH264444 { get; init; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
@@ -689,6 +691,8 @@ public sealed class SessionClient : IDisposable
         byte[]? secret = userName is null ? null : PasswordVerifier.EncodePassword(password!);
         string[] offeredCodecs = DeflateOnly ? ["deflate"] : H264Only ? ["h264"] :
             OfferH264444 ? ["h264", "deflate", "h264-444"] : ["h264", "deflate"];
+        bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly && Network == NetworkMode.Tcp;
+        if (requestRgbTiles) offeredCodecs = [.. offeredCodecs, LosslessRgbTiles.Capability];
         if (requestIceRefresh) offeredCodecs = [.. offeredCodecs, IceVideoProtocol.RefreshCapability];
         // The consent-only handshake is compatible with Hosts that accept only video codecs in this list.
         bool requestVideoStandbyKeepAlive = userName is not null && (requestDirectTcp || requestedNetwork == NetworkMode.Auto ||
@@ -865,12 +869,16 @@ public sealed class SessionClient : IDisposable
             tcpFallbackMarkers != 1 && !supportsIceRecovery && approval.QuicRecovery != true &&
             (requestedNetwork != NetworkMode.Auto || approval.QuicPort == 0)))
             throw new AuthenticationException("Invalid TCP video standby keepalive negotiation");
+        int rgbTileMarkers = approval.Capabilities.Count(value => value == LosslessRgbTiles.Capability);
+        if (rgbTileMarkers > 1 || rgbTileMarkers == 1 && !requestRgbTiles)
+            throw new AuthenticationException("Invalid RGB tile negotiation");
+        SupportsLosslessRgbTiles = rgbTileMarkers == 1;
         string[] acceptedCodecs = approval.Capabilities.Where(value =>
             value != IceVideoProtocol.RefreshCapability && value != QuicRecoveryProtocol.IceCapability &&
             value != AudioRecoveryProtocol.Capability && value != TcpVideoFallbackProtocol.Capability &&
             value != TcpVideoFallbackProtocol.KeepAliveCapability && value != FileRecoveryProtocol.Capability &&
             value != ControlFallbackChannel.Capability && value != ControlFallbackChannel.KeepAliveCapability &&
-            value != DirectControlMigration.Capability).ToArray();
+            value != DirectControlMigration.Capability && value != LosslessRgbTiles.Capability).ToArray();
         if (acceptedCodecs.Length == 0) throw new InvalidDataException("Host video codecs are missing");
         if (DeflateOnly && (acceptedCodecs is not ["deflate"] || approval.VideoScaling is not null ||
             approval.VideoSettings?.MaximumHeight is not null))

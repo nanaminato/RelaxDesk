@@ -23,7 +23,7 @@ public sealed class TcpTlsVideoChannel(Stream stream, bool displayGeneration, bo
     // intact while letting forward progress reset the short write timeout.
     public async Task WriteLossless(MediaFrame frame, TimeSpan idleTimeout, TimeSpan frameTimeout, CancellationToken cancellation)
     {
-        if (frame.Codec != MediaCodec.DeflateBgra)
+        if (frame.Codec is not (MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles))
             throw new ArgumentException("Expected an RGB lossless frame", nameof(frame));
         if (idleTimeout <= TimeSpan.Zero || frameTimeout < idleTimeout)
             throw new ArgumentOutOfRangeException(nameof(frameTimeout));

@@ -314,3 +314,11 @@ Host 保持同一会话和 2 Mbps 编码目标，观测窗口内未记录视频�
 以同一 Samsung SM-X510、局域网仅直连、原 2560×1440 循环画面验证。会话维持 DirectTcp，66–67 秒稳定采集期无发送超时、回退或重连，日志中有 6 帧超过旧两秒期限仍完整写出，最慢完成时间 2,742 ms。平板在 60.010 秒新增绘制 28 个源帧，约 0.47 FPS，共 97,526,312 字节，应用视频负载 13.00 Mbps。平板解压和 Surface 提交的窗口均值为 56.8–138.1 ms。匹配区间本机至平板网卡平均 13.84 Mbps。完整无损帧仍约 3.3 MB，传输仍限制实际帧率。本次证明慢帧可以继续送达，未验证流畅的 1440p 无损动态画面。Android 契约新增分块保持 RDM2 字节、持续进展、无进展超时与单帧总期限检查，均通过。
 
 证据位于 `build/real-cross-nat-acceptance/` 内的 `host-lan-rgb-progress-summary.json`、`host-lan-rgb-progress.log` 和 `tablet-lan-rgb-progress-original.log`。
+
+### Android 原画分块复用局域网复测
+
+同一 Samsung SM-X510 和原 2560×1440 循环，DirectTcp。预热后观测 66.94 秒，平板在 60.023 秒新增提交 44 个源帧，实际 0.73 FPS。完整视频负载 83,809,484 字节，平均 1.82 MiB/帧、11.17 Mbps。基线 0.47 FPS、3.32 MiB/帧、13.00 Mbps。网卡至平板 66 秒平均 11.62 Mbps，基线 13.84 Mbps。
+
+复测无回退、重连或发送超时，Host 完整发送超过两秒的帧从 6 个降为 2 个，最长一次 3.50 秒。平板采样到的最长 Surface 出画间隔为 3.57 秒，动态画面仍可见停顿。解压加 Surface 提交的窗口均值为 43.2–78.6 ms。初版分块试跑曾出现 9.86 MB 的负载和 6.54 秒的发送，最终版本在候选分块可用时选择两种编码中较小的结果。
+
+平板报告 `DeflateBgraTiles 2560x1440`，四个测试色块的截图 RGB 值均匹配源值。Android 契约另检查含边缘块的完整 BGRA 往返、唯一块退回旧路径以及无效引用。复测证据在 `build/real-cross-nat-acceptance/` 的 `host-lan-rgb-tiles-best-summary.json`、两端 `rgb-tiles-best` 日志和 `tablet-lan-rgb-tiles-best-pixels.json`。

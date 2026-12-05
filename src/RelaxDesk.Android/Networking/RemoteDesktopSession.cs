@@ -218,6 +218,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,
             H264Only = !OriginalPicture,
             DeflateOnly = OriginalPicture,
+            OfferLosslessRgbTiles = OriginalPicture,
             RequestPointerSync = true,
             RequestVideoScaling = !OriginalPicture,
             RequestPointerCompression = true,
@@ -656,6 +657,8 @@ internal sealed class RemoteDesktopSession : IDisposable
 
             if (lossless is not null)
             {
+                if (frame.Codec == MediaCodec.DeflateBgraTiles && !client.SupportsLosslessRgbTiles)
+                    throw new InvalidDataException("Unnegotiated RGB tile frame");
                 Surface? surface;
                 lock (surfaceLock) surface = currentSurface;
                 telemetry.RecordReceived(frame.Width, frame.Height, 0);

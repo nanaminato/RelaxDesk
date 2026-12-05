@@ -31,6 +31,7 @@ ConnectionQrChecks.Run();
 SavedHostDocumentChecks.Run();
 NetworkChangeProbeChecks.Run();
 await LosslessTcpWriteChecks.Run();
+await LosslessRgbTileChecks.Run();
 
 int checks = 0;
 void Check(bool pass, string message)
