@@ -30,6 +30,15 @@ HRESULT codec_property(IMFTransform* transform,const GUID& property,ULONG value,
     // Vendor optional properties may be unsupported. Actual hardware status comes from MFT enumeration, not these flags.
     return api->SetValue(&property,&v);
 }
+UINT32 codec_read_uint(IMFTransform* transform, const GUID& property) {
+    ComPtr<ICodecAPI> api;
+    if (FAILED(transform->QueryInterface(IID_PPV_ARGS(&api)))) return UINT32_MAX;
+    VARIANT value; VariantInit(&value);
+    const auto status = api->GetValue(&property, &value);
+    const UINT32 result = SUCCEEDED(status) && value.vt == VT_UI4 ? value.ulVal : UINT32_MAX;
+    VariantClear(&value);
+    return result;
+}
 void start(IMFTransform* transform){check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0),"begin streaming");check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0),"start stream");}
 void shutdown(IMFTransform* transform){if(!transform)return;transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH,0);ComPtr<IMFShutdown> shutdown;if(SUCCEEDED(transform->QueryInterface(IID_PPV_ARGS(&shutdown))))shutdown->Shutdown();}
 uint8_t clamp(int v){return static_cast<uint8_t>(std::clamp(v,0,255));}
@@ -244,6 +253,7 @@ struct encoder_context {
     ComPtr<IMFTransform> transform;ComPtr<IMFMediaEventGenerator> events;ComPtr<mft_events> event_pump;
     bool manager_bound=false,streaming=false;
     rd_encode_timing timing{};UINT settings=0;int64_t total_start=0;
+    HRESULT rate_mode_status=E_UNEXPECTED, rate_mean_status=E_UNEXPECTED;
     ComPtr<ID3D11Query> disjoint,upload_start,upload_end,color_start,color_end;
     ComPtr<IMFDXGIDeviceManager> manager;ComPtr<ID3D11VideoDevice> video;ComPtr<ID3D11VideoContext> video_commands;
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator;ComPtr<ID3D11VideoProcessor> processor;
@@ -369,7 +379,9 @@ struct encoder_context {
             for(auto target : {std::addressof(upload_start),std::addressof(upload_end),std::addressof(color_start),std::addressof(color_end)})check(capture->graphics.device->CreateQuery(&query,target->ReleaseAndGetAddressOf()),"encode timestamp query");
         }
         if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVLowLatencyMode,1,true)))settings|=1; if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVEncMPVDefaultBPictureCount,0)))settings|=2;
-        if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVEncCommonRateControlMode,eAVEncCommonRateControlMode_CBR)))settings|=4;codec_property(transform.Get(),CODECAPI_AVEncCommonMeanBitRate,bitrate);
+        rate_mode_status=codec_property(transform.Get(),CODECAPI_AVEncCommonRateControlMode,eAVEncCommonRateControlMode_CBR);
+        if(SUCCEEDED(rate_mode_status))settings|=4;
+        rate_mean_status=codec_property(transform.Get(),CODECAPI_AVEncCommonMeanBitRate,bitrate);
         // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
         UINT gop=std::clamp(fps*3u,std::max(fps,1u),300u);
         if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVEncMPVGOPSize,gop)))settings|=8;
@@ -671,7 +683,21 @@ std::string json_escape(const std::string& s){
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
     if (!encoder || bitrate < 100000 || bitrate > 100000000) return E_INVALIDARG;
     auto* context = static_cast<encoder_context*>(encoder);
-    return codec_property(context->transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
+    return context->rate_mean_status = codec_property(context->transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
+}
+RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean_bitrate,
+    uint32_t* media_bitrate, int32_t* mode_status, int32_t* bitrate_status) {
+    if (!encoder || !mode || !mean_bitrate || !media_bitrate || !mode_status || !bitrate_status) return E_INVALIDARG;
+    auto* context = static_cast<encoder_context*>(encoder);
+    auto* transform = context->transform.Get();
+    *mode = codec_read_uint(transform, CODECAPI_AVEncCommonRateControlMode);
+    *mean_bitrate = codec_read_uint(transform, CODECAPI_AVEncCommonMeanBitRate);
+    *media_bitrate = UINT32_MAX;
+    ComPtr<IMFMediaType> output;
+    if (SUCCEEDED(transform->GetOutputCurrentType(0, &output))) output->GetUINT32(MF_MT_AVG_BITRATE, media_bitrate);
+    *mode_status = context->rate_mode_status;
+    *bitrate_status = context->rate_mean_status;
+    return S_OK;
 }
 RD int32_t rd_encoder_create(void* capture,uint32_t width,uint32_t height,uint32_t fps,uint32_t bitrate,int hardware,void** encoder){if(!encoder||!width||!height||(width&1)||(height&1)||width>7680||height>4320||fps<1||fps>144||bitrate<100000||bitrate>100000000)return E_INVALIDARG;*encoder=nullptr;return guarded([&]{auto e=std::make_unique<encoder_context>(width,height,fps);e->initialize(static_cast<capture_context*>(capture),hardware!=0,bitrate);*encoder=e.release();});}
 RD int32_t rd_encoder_frame(void* encoder,int64_t time,int force,const uint8_t** data,uint32_t* bytes,int* key,int64_t* output_time){if(!encoder||!data||!bytes||!key||!output_time)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{auto& e=*static_cast<encoder_context*>(encoder);e.lifetime.verify();if(!e.hardware||!e.capture)check(E_INVALIDARG,"GPU encode requires hardware capture context");e.begin_timing();if(e.profile_open)e.capture->graphics.commands->End(e.upload_end.Get());auto sample=e.gpu_sample();result=e.encode(sample.Get(),time,force!=0,data,bytes,key,output_time);e.finish_timing();});return FAILED(hr)?hr:result;}

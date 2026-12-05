@@ -28,6 +28,8 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_pixels(nint context, [Out] byte[] data, uint bytes);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rd_capture_destroy(nint context);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_set_bitrate(nint encoder, uint bitrate);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_rate_control(nint encoder,
+        out uint mode, out uint meanBitrate, out uint mediaBitrate, out int modeStatus, out int bitrateStatus);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_create(nint capture, uint width, uint height, uint fps, uint bitrate, int hardware, out nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_frame(nint encoder, long timestamp, int forceKeyframe, out nint data, out uint bytes, out int keyframe, out long outputTime);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_bgra(nint encoder, byte[] bgra, uint bytes, long timestamp, int forceKeyFrame, out nint output, out uint length, out int keyframe, out long outputTime);

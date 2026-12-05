@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 namespace RelaxDesk.Windows;
 
 public sealed record EncodedVideo(byte[] Data, bool KeyFrame, long Timestamp);
+public readonly record struct EncoderRateControl(uint Mode, uint MeanBitrate, uint MediaBitrate, int ModeStatus, int BitrateStatus);
 [StructLayout(LayoutKind.Sequential)]
 public struct EncodeTiming
 {
@@ -33,6 +34,18 @@ public sealed class H264Encoder : IDisposable
     {
         try { return NativeMethods.rd_encoder_set_bitrate(context.Value, checked((uint)bitrate)); }
         catch (EntryPointNotFoundException error) { return error.HResult; }
+    }
+
+    public EncoderRateControl? ReadRateControl()
+    {
+        try
+        {
+            if (NativeMethods.rd_encoder_rate_control(context.Value, out uint mode, out uint mean, out uint media,
+                out int modeStatus, out int bitrateStatus) == 0)
+                return new(mode, mean, media, modeStatus, bitrateStatus);
+        }
+        catch (EntryPointNotFoundException) { }
+        return null;
     }
 
     public EncodedVideo? EncodeGpu(long timestamp, bool forceKeyFrame)
