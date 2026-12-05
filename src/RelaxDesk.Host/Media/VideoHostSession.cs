@@ -1586,6 +1586,7 @@ internal static class VideoHostSession
         long lastBitrateRebuild = 0, bitrateSampleStarted = 0, bitrateSampleBytes = 0;
         int bitrateSampleFrames = 0, bitrateSampleKeyFrames = 0, sampledBitrate = 0;
         long bitrateSampleKeyBytes = 0;
+        int bitrateSampleViewerRequests = 0, bitrateSampleQueueForces = 0;
         bool awaitBitrateKeyFrame = false;
         bool measureEncodedBitrate = RelaxDesk.Windows.DiagnosticLogSetting.Host.Enabled;
         void ReportRateControl(H264Encoder? current, int target)
@@ -1739,6 +1740,14 @@ internal static class VideoHostSession
                         var delay = pacer.Delay(effectiveFps);
                         if (delay > TimeSpan.Zero && ct.WaitHandle.WaitOne(delay)) break;
                     }
+                    // Wait before encoding when the sender cannot accept another H.264 frame.
+                    // Dropping an encoded reference here can force an IDR on every subsequent frame.
+                    if (!serviceSecure && codec == MediaCodec.H264 && queue.Depth >= QuicSendStatistics.HostVideoQueueCapacity)
+                    {
+                        if (ct.WaitHandle.WaitOne(5)) break;
+                        continue;
+                    }
+
                     stage="capture-init";
                     if(backend=="test-topology-init-race"&&sequence>=4&&!injectedTopologyRace&&displays?.Switch.Ready==true){injectedTopologyRace=true;throw new ExternalException("Injected output disappeared during initialization",unchecked((int)0x887A0002));}
                     stage = "capture-init"; capture ??= synthetic || serviceSecure ? null : CreateCapture(backend,displaySelection);
@@ -1841,8 +1850,10 @@ internal static class VideoHostSession
                         }
                     }
                     long timestamp = commonClock?(long)(Stopwatch.GetTimestamp()*(10_000_000d/Stopwatch.Frequency)):(long)(clock.Elapsed.TotalSeconds * 10_000_000);
-                    bool force = forceRequested || queue.Dropped != previousDrops || sequence == 0 || forceNextKeyFrame || awaitBitrateKeyFrame;
-                    previousDrops = queue.Dropped; long encodeStarted = Stopwatch.GetTimestamp();
+                    long currentDrops = queue.Dropped;
+                    bool forceForQueueDrop = currentDrops != previousDrops;
+                    bool force = forceRequested || forceForQueueDrop || sequence == 0 || forceNextKeyFrame || awaitBitrateKeyFrame;
+                    previousDrops = currentDrops; long encodeStarted = Stopwatch.GetTimestamp();
                     var (encodedWidth, encodedHeight) = VideoSettingsProtocol.EncodedSize(frame.Width, frame.Height, activeVideo.MaximumHeight);
                     bool scaled = encodedWidth != frame.Width || encodedHeight != frame.Height;
                     if (encoder is not null && (encoderSourceWidth != frame.Width || encoderSourceHeight != frame.Height)) { encoder.Dispose(); encoder = null; force = true; }
@@ -1953,15 +1964,19 @@ internal static class VideoHostSession
                         {
                             sampledBitrate = configuredBitrate; bitrateSampleStarted = now;
                             bitrateSampleBytes = bitrateSampleKeyBytes = 0; bitrateSampleFrames = bitrateSampleKeyFrames = 0;
+                            bitrateSampleViewerRequests = bitrateSampleQueueForces = 0;
                         }
                         bitrateSampleBytes += encoded.Data.Length;
                         ++bitrateSampleFrames;
+                        if (forceRequested) ++bitrateSampleViewerRequests;
+                        if (forceForQueueDrop) ++bitrateSampleQueueForces;
                         if (encoded.KeyFrame) { ++bitrateSampleKeyFrames; bitrateSampleKeyBytes += encoded.Data.Length; }
                         double elapsed = Stopwatch.GetElapsedTime(bitrateSampleStarted, now).TotalSeconds;
                         if (elapsed >= 2)
                         {
-                            HostSessionLog.WriteSample($"adaptive_bitrate_output configured={sampledBitrate} encoded_bps={(long)(8 * bitrateSampleBytes / elapsed)} frames={bitrateSampleFrames} window_ms={(long)(elapsed * 1000)} bytes={bitrateSampleBytes} key_frames={bitrateSampleKeyFrames} key_bytes={bitrateSampleKeyBytes}");
+                            HostSessionLog.WriteSample($"adaptive_bitrate_output configured={sampledBitrate} encoded_bps={(long)(8 * bitrateSampleBytes / elapsed)} frames={bitrateSampleFrames} window_ms={(long)(elapsed * 1000)} bytes={bitrateSampleBytes} key_frames={bitrateSampleKeyFrames} key_bytes={bitrateSampleKeyBytes} viewer_key_requests={bitrateSampleViewerRequests} queue_drop_forces={bitrateSampleQueueForces}");
                             bitrateSampleStarted = now; bitrateSampleBytes = bitrateSampleKeyBytes = 0; bitrateSampleFrames = bitrateSampleKeyFrames = 0;
+                            bitrateSampleViewerRequests = bitrateSampleQueueForces = 0;
                         }
                     }
                     double encodeMs=Stopwatch.GetElapsedTime(encodeStarted).TotalMilliseconds; // Exclude settings ACK IO/diagnostics from source encode timing.

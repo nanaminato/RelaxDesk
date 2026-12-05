@@ -214,3 +214,11 @@ Android `a4a4049` 在 ARM64 平板上通过 APK 原生 ICE 载荷检查和原位
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
 
 旧版 `--video-desktop` 自动入口尝试以命令行直接启动真实桌面共享，被 Host 拒绝，未建立会话。真实桌面的端到端验收应从 Host 窗口启动密码共享，由本机操作者批准，再在 Viewer 核对画面和输入。上述控制台诊断未测 Windows Home、物理扫描输出或双机 LAN。
+
+#### 本机 Intel Quick Sync 实机 QP 与发送队列
+
+同一台 Host 通过实际远控会话采集原循环画面，显示器为 DISPLAY2，输出为 2560×1440，设置为 30 FPS、6 Mbps。Intel Quick Sync H.264 MFT 读回 CBR、平均码率和输出媒体码率均为 6 Mbps。对 15,240,567 字节 H.264 码流解析得到 52 个 IDR slice 和 259 个非 IDR slice。均为 8-bit，PPS 的 `pic_init_qp_minus26` 和 slice header 的 `slice_qp_delta` 均为 0，因此 311 个 slice 的初始亮度 QP 均为 26。这个指标不包含宏块级 QP。
+
+随后复测记录到 6 Mbps 目标下的两个尖峰。一个约 2 秒的窗口有 42 次由发送队列丢帧触发的强制关键帧、0 次 Viewer 请求，关键帧 4,826,256 字节，总计 5,564,519 字节（22.24 Mbps）。另一个窗口分别为 50 次和 0 次，关键帧 6,023,972 字节，总计 6,344,960 字节（25.33 Mbps）。在这两段，网络发送积压导致队列丢编码参考帧，Host 连续强制生成更大的 IDR。
+
+Host 在普通桌面 H.264 发送队列已满时等到有空位再采集和编码。修复版实际会话日志没有再出现队列丢帧触发的强制关键帧，但 Relay 积压时实际编码帧率会下降。用 8 Mbps 开始同画面的长对照时，Relay 连接中断，未取得 6 Mbps 配对窗口。该轮不用于判定 8→6 Mbps 及原热点 QUIC 稳定性。聚合诊断见 `build/real-cross-nat-acceptance/host-live-6mbps-qp.log`、`host-live-keyframe-causes.log` 和 `host-live-queue-backpressure.log`，原始码流已删除。
