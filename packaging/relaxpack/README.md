@@ -235,10 +235,10 @@ RelaxPack 两个角色均通过了从历史提交 `761cfe2` 构建的安装包�
 
 ## 复现 Viewer 实验
 
-如果已有同一提交的 Host 和 Viewer 角色 ZIP 及其 `.sha256` 文件，可从同一载荷直接构建两个 RelaxPack 候选包。
+按常规安装包构建步骤检出并构建 RelaxPack。如果已有同一提交的 Host 和 Viewer 角色 ZIP 及其 `.sha256` 文件，可从同一载荷直接构建两个 RelaxPack 候选包。
 
 ```powershell
-.\packaging\relaxpack\Build-RoleCandidates.ps1 -RoleDirectory build/roles-current -OutputDirectory build/relaxpack-role-candidates -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe
+.\packaging\relaxpack\Build-RoleCandidates.ps1 -RoleDirectory build/roles-current -OutputDirectory build/relaxpack-role-candidates -Cli build/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine build/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe
 ```
 
 脚本默认要求角色包源提交匹配当前 HEAD。复测历史发布时可用 `-SourceRevision` 指定完整 SHA。脚本检查 ZIP 校验和、内部文件收据、角色与版本一致性，并生成 `candidates.json`，其中记录源 ZIP 哈希、源码提交、编译耗时、生成的 EXE 大小和哈希。原始发布版本保留在清单与角色载荷中。安装引擎使用角色包的数值文件版本判断升级顺序。候选包用于隔离目录测试，内容包含角色文件，但尚未部署快捷方式、运行别名和 SCM 变更。
@@ -295,10 +295,10 @@ Windows 2025 托管对照在 Inno 卸载后安装带正式别名的 RelaxPack �
 ```powershell
 $native = (Resolve-Path build/native-roles/Release/RelaxDesk.Native.dll).Path
 dotnet publish src/RelaxDesk.Viewer -c Release -r win-x64 --no-self-contained "-p:RelaxDeskNativePath=$native" -o build/relaxpack-case/viewer
-dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
-.\tools\RelaxPack\publish-engine.ps1
-$cli = 'tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
-dotnet $cli compile packaging/relaxpack/viewer-experiment.json tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe build/relaxpack-viewer-check
+dotnet build build/RelaxPack/RelaxPack.slnx -c Release
+./build/RelaxPack/publish-engine.ps1
+$cli = 'build/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
+dotnet $cli compile packaging/relaxpack/viewer-experiment.json build/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe build/relaxpack-viewer-check
 $setup = '.\build\relaxpack-viewer-check\RelaxDesk.Viewer-0.4.2-Setup.exe'
 & $setup --silent --directory "$PWD/build/relaxpack-viewer-check/install"
 & $setup --silent --directory "$PWD/build/relaxpack-viewer-check/install" --uninstall
