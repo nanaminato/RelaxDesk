@@ -14,7 +14,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     const int HeaderSize = 20;
     const int MaxFrameBytes = 8 * 1024 * 1024;
     const int MaxPending = 4;
-    static readonly TimeSpan Lifetime = TimeSpan.FromMilliseconds(150);
+    static readonly TimeSpan AssemblyLifetime = TimeSpan.FromMilliseconds(150);
+    enum RetirementReason { Expired, Capacity, NewerFrameCompleted }
 
     sealed class Assembly(int bytes, int fragments, long started, MediaFrame? frame)
     {
@@ -192,8 +193,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             try { message = await receive(silence?.Token ?? cancellation); }
             catch (OperationCanceledException) when (silence?.IsCancellationRequested == true && !cancellation.IsCancellationRequested)
             { throw new DatagramSilenceException(); }
-            while (pending.Count != 0 && clock.GetElapsedTime(pending.GetValueAtIndex(0).Started) >= Lifetime)
-                RetireThrough(pending.GetKeyAtIndex(0));
+            while (pending.Count != 0 && clock.GetElapsedTime(pending.GetValueAtIndex(0).Started) >= AssemblyLifetime)
+                RetireThrough(pending.GetKeyAtIndex(0), RetirementReason.Expired);
             if (IsHeartbeat(message.Span, out long latestSent))
             {
                 silence?.CancelAfter(SilenceLimit);
@@ -274,14 +275,14 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             if (fragments == 1)
             {
                 if (pending.Count == MaxPending && sequence <= pending.GetKeyAtIndex(0)) return default;
-                RetireThrough(sequence);
+                RetireThrough(sequence, RetirementReason.NewerFrameCompleted);
                 return MediaProtocol.ReadDatagramFrame(message[HeaderSize..], sequence, displayGeneration, videoGeneration);
             }
             if (pending.Count == MaxPending)
             {
                 long oldest = pending.GetKeyAtIndex(0);
                 if (sequence <= oldest) return default;
-                RetireThrough(oldest);
+                RetireThrough(oldest, RetirementReason.Capacity);
             }
             var frame = index == 0 ? ReadHeader(message[HeaderSize..], sequence, bytes) : null;
             pending.Add(sequence, assembly = new Assembly(bytes, fragments, clock.GetTimestamp(), frame));
@@ -290,14 +291,14 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         if (assembly.Length != bytes) return default;
         // A newer sequence can arrive first and expire before a lower one.
         // Keep its slot until the prefix expires or a frame advances the watermark.
-        if (clock.GetElapsedTime(assembly.Started) >= Lifetime) return default;
+        if (clock.GetElapsedTime(assembly.Started) >= AssemblyLifetime) return default;
         if (assembly.Received[index]) return default;
         if (index == 0 && assembly.Frame is null)
             assembly.SetHeader(ReadHeader(message[HeaderSize..], sequence, bytes), fragmentBytes);
         assembly.Copy(message[HeaderSize..], index, fragmentBytes);
         assembly.Received[index] = true;
         if (++assembly.Count != fragments) return default;
-        RetireThrough(sequence);
+        RetireThrough(sequence, RetirementReason.NewerFrameCompleted);
         return assembly.Frame;
     }
 
@@ -308,7 +309,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         return header with { Metadata = new byte[metadata], Data = new byte[payload] };
     }
 
-    void RetireThrough(long sequence)
+    void RetireThrough(long sequence, RetirementReason reason)
     {
         retiredSequence = sequence;
         while (pending.Count != 0 && pending.GetKeyAtIndex(0) <= sequence)
@@ -320,7 +321,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 if (recoveryDiagnostic is not null && incompleteSamples < 12)
                 {
                     ++incompleteSamples;
-                    recoveryDiagnostic($"quic_video_incomplete frame={pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null}");
+                    long ageMs = (long)clock.GetElapsedTime(assembly.Started).TotalMilliseconds;
+                    recoveryDiagnostic($"quic_video_incomplete frame={pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null} reason={reason} age_ms={ageMs} retired_through={sequence}");
                 }
             }
             pending.RemoveAt(0);

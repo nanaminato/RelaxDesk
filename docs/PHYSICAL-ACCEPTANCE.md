@@ -195,6 +195,8 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 同一轮先完整收到 QUIC 关键帧 87，并出画走 `PeerQuic`。帧 120 淘汰时平板已收 5/18 片，随后 114 ms 内记录了该帧 12 个不同后到分片（索引 5 和 7–17），证明有分片到达但错过组帧时机。没有单独确认帧 120 的淘汰触发条件或其余分片去向。随后 Host 记录持续丢包回退，Viewer 留在原会话并恢复 Relay 视频。证据为 `build/real-cross-nat-acceptance/host-packet-trace.log`、`tablet-packet-trace.log` 和 `nic-quic-packet-hashes.log`。
 
+继续用同一本机 Host、手机热点与公网 Relay 对照组帧窗口。150 ms 基线第一轮的 12 条有界淘汰样本中，11 条为到期，1 条为后续帧完成（帧 29，128 ms）。首次观察到 `PeerQuic` 后约 33 秒回到 Relay。仅在恢复所得 QUIC 通道上试验 300 ms：第一轮仍未及时组出可切换的关键帧；第二轮成功切到 `PeerQuic`，约 30 秒后 Host 再报持续丢包并回到 Relay。第二轮中编码目标由 2 Mbps 变为 8 Mbps，且多次动态降码率由编码器报告 `applied=False`，两轮时长不能当作单变量性能比较。300 ms 未纳入代码，保留淘汰原因、帧龄及触发帧号。见 `build/real-cross-nat-acceptance/tablet-retirement-baseline.log`、`tablet-retirement-300ms.log` 和 `host-retirement-300ms.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。

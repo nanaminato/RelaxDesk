@@ -72,14 +72,16 @@ internal static class DatagramVideoChecks
         await channel.Write(frame with { Sequence = 3 }, CancellationToken.None);
         foreach (var packet in expired.Concat(packets)) incoming.Enqueue(packet);
         int reads = 0;
+        var retirement = new List<string>();
         var expiring = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask, _ =>
         {
             if (++reads == 2) clock.Now += 151;
             return ValueTask.FromResult(incoming.Dequeue());
-        }, videoGeneration: true, clock: clock);
+        }, videoGeneration: true, clock: clock, recoveryDiagnostic: retirement.Add);
         var recovered = await expiring.Read(CancellationToken.None);
         Check(recovered.Sequence == 3 && recovered.Data.SequenceEqual(frame.Data));
         Check(expiring.ReadStatistics() == new DatagramVideoStatistics(1, 0, 0, DiscardedAssemblies: 1));
+        Check(retirement.Any(line => line.Contains("reason=Expired age_ms=151 retired_through=2", StringComparison.Ordinal)));
         packets.Clear();
         await channel.Write(frame with { Sequence = 5 }, CancellationToken.None);
         foreach (var packet in packets) incoming.Enqueue(packet);
@@ -133,9 +135,11 @@ internal static class DatagramVideoChecks
         // An incomplete old frame may not delay the completion of a newer one.
         incoming.Enqueue(expired[0]);
         foreach (var packet in packets) incoming.Enqueue(packet);
+        retirement.Clear();
         var lossy = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
-            _ => ValueTask.FromResult(incoming.Dequeue()), videoGeneration: true);
+            _ => ValueTask.FromResult(incoming.Dequeue()), videoGeneration: true, clock: clock, recoveryDiagnostic: retirement.Add);
         Check((await lossy.Read(CancellationToken.None)).Sequence == 3 && incoming.Count == 0);
+        Check(retirement.Any(line => line.Contains("reason=NewerFrameCompleted age_ms=0 retired_through=3", StringComparison.Ordinal)));
 
         // A newer assembly can expire first when the first fragments arrive out of order.
         var newer = packets.ToArray();
