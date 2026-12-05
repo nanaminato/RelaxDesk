@@ -224,3 +224,15 @@ Android `a4a4049` 在 ARM64 平板上通过 APK 原生 ICE 载荷检查和原位
 Host 在普通桌面 H.264 发送队列已满时等到有空位再采集和编码。修复版实际会话日志没有再出现队列丢帧触发的强制关键帧，但 Relay 积压时实际编码帧率会下降。用 8 Mbps 开始同画面的长对照时，Relay 连接中断，未取得 6 Mbps 配对窗口。该轮不用于判定 8→6 Mbps 及原热点 QUIC 稳定性。聚合诊断见 `build/real-cross-nat-acceptance/host-live-6mbps-qp.log`、`host-live-keyframe-causes.log` 和 `host-live-queue-backpressure.log`，原始码流已删除。
 
 长对照重试中，修复版在同一会话收到 8→6 Mbps 请求。Intel MFT 原位更新返回 `S_FALSE`，读回仍为 8 Mbps；Host 重建后成功读回 6 Mbps，设置确认仍为 30 FPS。重连后的 8 Mbps 窗口实际编码 57 帧/2.005 秒、2,216,843 字节。切换后的完整 6 Mbps 窗口只有 35 帧/2.004 秒、1,855,171 字节，随后 Relay 视频发送再次停止。帧数差异使两个窗口无法用于码率结论。日志为 `build/real-cross-nat-acceptance/host-live-8to6-retry.log`。核心测试通过 19,188 项。
+
+#### 4→2→1 Mbps 实机 USB 直连对照
+
+2026-12-05，在同一台本机 Host 和同一台 Android 平板上，将现有已信任的卡片临时指定为 USB ADB 反向转发端点。Windows 上该 Host 的 48200 端口已建立的对照 TCP 连接两端均为 127.0.0.1。该对照绕过 Relay，平板保持连接原热点。使用同一 4 秒循环画面的 DISPLAY2，输出 2560×1440，30 FPS 上限。排除画面启动或每次切换后的前 8 秒，按 Host 两秒统计窗连续取至少 30 秒。
+
+| 目标码率 | 秒 | 编码帧数 | 实际 FPS | 编码字节 | 实际 Mbps | 字节/帧 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 Mbps | 30.300 | 848 | 27.987 | 37,803,037 | 9.9810 | 44,579.1 |
+| 2 Mbps | 30.266 | 842 | 27.820 | 37,542,832 | 9.9234 | 44,587.7 |
+| 1 Mbps | 30.191 | 855 | 28.320 | 38,662,251 | 10.2447 | 45,219.0 |
+
+三档采样窗中，Viewer 关键帧请求和 Host 队列丢帧触发均为 0。Intel Quick Sync MFT 原位改码率返回 `S_FALSE`，重建后 CBR 的平均码率读回对应目标。4→2 Mbps 的实际平均码率仅差 0.58%，每帧字节基本相同；进一步降低至 1 Mbps 也没有减少输出。当前样本在稳定直连仍约 10 Mbps，超过现场报告的 3 Mbps Relay 带宽。本轮不满足开始原热点 QUIC 测试的条件。原始 Host 计数见 `build/real-cross-nat-acceptance/host-usb-direct-4to2.log`。
