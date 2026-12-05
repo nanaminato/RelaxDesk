@@ -27,6 +27,10 @@ At the start of a work session, inspect the repository and choose the next unmet
 
 Start with Phase 0 then produce a minimal authenticated LAN vertical slice: a host and viewer exchanging a real desktop image and input on Windows Home using supported capture APIs, with simple secure pairing/approval, timing instrumentation, and clean disconnect. Prefer a functioning bounded baseline over an ambitious all-at-once feature list.
 
+## Packaging and publishing
+
+Use [the RelaxDesk installer runbook](docs/EXE-INSTALLERS.md#从源码构建标准-relaxpack-安装包) for `scripts/package-roles.ps1` and `scripts/package-installers.ps1`. It maps role ZIP validation, installer compilation and final checksums to their scripts and diagnostic files. Use [the RelaxPack tools publishing runbook](tools/RelaxPack/README.md#publish-and-verify-a-tools-bundle) when publishing the reusable CLI, Studio and bootstrapper bundle.
+
 ## Licensing
 
 Do not choose or commit a software license without owner approval. Preserve third-party notices/licenses and avoid copying third-party GPL code into the repository without explicit direction.

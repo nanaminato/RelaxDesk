@@ -31,16 +31,24 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 ```powershell
 $roles = 'build/release-roles'
 ./scripts/package-roles.ps1 -OutputDirectory $roles -SelfContained
-dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
-./tools/RelaxPack/publish-engine.ps1
-$cli = 'tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
-$engine = 'tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe'
-./scripts/package-relaxpack-installers.ps1 -RoleDirectory $roles -Cli $cli -Engine $engine -OutputDirectory build/release-installers
+./scripts/package-installers.ps1 -RoleDirectory $roles -OutputDirectory build/release-installers
 ```
+
+已有工具包时，可用 `-ToolsDirectory` 指向解压后的 RelaxPack bundle。也可传 `-Cli` 指定 EXE、DLL 或工具目录，按需加 `-Engine` 指向原生 x64 bootstrapper。省略工具参数会从源码构建。角色 ZIP 默认要与当前提交匹配；复用历史产物时，用 `-SourceRevision` 提供 ZIP 元数据记录的完整提交。角色包和安装器的输出都应使用 `build/` 下的新目录。
+
+| 失败阶段 | 优先检查 |
+| --- | --- |
+| 角色依赖或应用发布 | `scripts/package-roles.ps1` 的阶段标题和构建输出。检查工作区状态、原生 DLL、FFmpeg 归档，以及日志中列出的 Host 或 Viewer 项目。 |
+| 找不到工具或引擎 | `scripts/package-installers.ps1` 的工具选择参数，以及 RelaxPack 的[发布步骤](../tools/RelaxPack/README.md#publish-and-verify-a-tools-bundle)。 |
+| ZIP 哈希、版本、提交或部署模式不匹配 | `packaging/relaxpack/Build-RoleCandidates.ps1` 的输入验证。检查角色 ZIP、同名 `.sha256`、角色元数据和 `-SourceRevision`。 |
+| 编译或签名失败 | 查看 CLI 的 stderr（`code`、`message`、`diagnostic.path`），对照输出目录里的 `work/Host.json` 或 `work/Viewer.json`。先用同一个 CLI 运行 `validate PROJECT` 或 `plan --deployment PROJECT`。 |
+| 交付文件校验失败 | `scripts/package-relaxpack-installers.ps1` 将 `work/candidates.json` 里的哈希和大小与根目录 EXE 比较。检查两处产物，再用新目录重跑。 |
+
+用 `Get-Help ./scripts/package-installers.ps1 -Full` 查看工具选择和签名参数，使用 `Get-Help ./scripts/package-roles.ps1 -Full` 查看角色依赖参数。
 
 交付目录根下有两份固定名称的 EXE、`SHA256SUMS.txt` 和 `candidates.json`。`work` 下是构建中间文件。标准包启用已安装应用登记、开始菜单、可选桌面快捷方式、完成页打开应用和 Viewer 的 `rdesk.exe` 别名。应用发布文件和设备配置继续分开存放。
 
-默认生成未签名产物。需要 Authenticode 时，将 `-SignTool` 和 `-CertificateThumbprint` 传给 `package-relaxpack-installers.ps1`，可另外提供 RFC 3161 时间戳服务 `-TimestampUrl`。脚本在签名完成后生成校验文件，清单以 `AUTHENTICODE_SIGNED` 标出签名包。分发前应按 Windows Authenticode 策略验证签名链。
+默认生成未签名产物。需要 Authenticode 时，将 `-SignTool` 和 `-CertificateThumbprint` 传给 `package-installers.ps1`，可另外提供 RFC 3161 时间戳服务 `-TimestampUrl`。脚本在签名完成后生成校验文件，清单以 `AUTHENTICODE_SIGNED` 标出签名包。分发前应按 Windows Authenticode 策略验证签名链。
 
 两个 Setup.exe 和安装对话框使用对应角色的图标。构建脚本从角色载荷标注的提交读取图标，避免混用当前工作区的品牌资源。
 

@@ -1,3 +1,27 @@
+<#
+.SYNOPSIS
+Verifies RelaxDesk role ZIPs, generates RelaxPack projects and compiles and inspects candidate installers.
+.DESCRIPTION
+Use scripts/package-installers.ps1 for the standard delivery layout. Call this script directly to vary
+candidate settings. Each role gets a generated project JSON and package directory under the output.
+.PARAMETER RoleDirectory
+Input directory containing both win-x64 role ZIPs and their checksum files.
+.PARAMETER Cli
+RelaxPack CLI executable, DLL or directory containing one of those.
+.PARAMETER Engine
+Optional native x64 bootstrapper. Otherwise the CLI discovers its bundled engine.
+.PARAMETER OutputDirectory
+Fresh directory below the repository build directory.
+.PARAMETER SourceRevision
+Full Git commit matching both roles' metadata. Defaults to the repository HEAD.
+.PARAMETER Compression
+RelaxPack payload compression mode. Defaults to optimal.
+.PARAMETER DriverLifecycleVmCandidate
+Builds an isolated VM candidate for the verified driver-bearing Host role.
+.PARAMETER SignTool
+SignTool executable. Requires -CertificateThumbprint. -TimestampUrl is optional.
+#>
+
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
@@ -168,6 +192,7 @@ function Get-RoleApplications($inputRole) {
     }
 }
 
+Write-Host "== Verify role ZIP hashes, revision $SourceRevision and payload receipts =="
 $verified = foreach ($role in 'Host', 'Viewer') {
     $name = "RelaxDesk-$role-win-x64"
     $archive = Join-Path $RoleDirectory "$name.zip"
@@ -236,6 +261,7 @@ if ($verified[0].Metadata.version -cne $verified[1].Metadata.version -or
     throw 'Host and Viewer must have matching package versions and runtime deployment modes.'
 }
 $applicationsByRole = @{}
+Write-Host "== Inspect Host and Viewer deployment modes with $Cli =="
 foreach ($inputRole in $verified) { $applicationsByRole[$inputRole.Role] = @(Get-RoleApplications $inputRole) }
 
 if ($StandardLayout) {
@@ -325,9 +351,10 @@ $results = foreach ($inputRole in $verified) {
     if ($Engine) { $compileArguments += $Engine }
     $compileArguments += @($packageDirectory) + $signingArguments
     if ($inputRole.Driver) { $compileArguments += '--driver-device-deployment' }
+    Write-Host "== Compile $role installer from $projectPath =="
     $report = Invoke-RelaxPack @compileArguments
     $clock.Stop()
-    if ($LASTEXITCODE) { throw "RelaxPack compilation failed: $role" }
+    if ($LASTEXITCODE) { throw "RelaxPack compile failed for $role (exit $LASTEXITCODE). Read the CLI diagnostic above and check $projectPath." }
     $compiled = $report | ConvertFrom-Json
     $exe = Join-Path $packageDirectory "$($project.product.id)-$($project.product.version)-Setup.exe"
     $detail = @($compiled.artifactDetails | Where-Object path -CEQ $exe)
@@ -335,6 +362,7 @@ $results = foreach ($inputRole in $verified) {
         $detail[0].sha256 -cnotmatch '^[0-9a-f]{64}$' -or $detail[0].bytes -ne (Get-Item -LiteralPath $exe).Length) {
         throw "Invalid RelaxPack artifact report: $role"
     }
+    Write-Host "== Inspect compiled $role installer at $exe =="
     $inspection = Invoke-RelaxPack inspect --package $exe | ConvertFrom-Json
     if ($LASTEXITCODE -or $inspection.sha256 -cne $detail[0].sha256 -or $inspection.bytes -ne $detail[0].bytes -or
         $inspection.hasCertificateTable -ne $signed -or $inspection.engineArchitecture -cne 'x64' -or

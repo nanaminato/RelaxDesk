@@ -1,3 +1,27 @@
+<#
+.SYNOPSIS
+Builds the standard RelaxDesk installers with an already built RelaxPack CLI.
+.DESCRIPTION
+This entry point is called by package-installers.ps1. Outputs the two Setup executables, SHA256SUMS.txt,
+candidates.json, and work/ with the generated RelaxPack projects and intermediate packages.
+.PARAMETER RoleDirectory
+Directory containing the Host and Viewer role ZIPs and their checksum files.
+.PARAMETER Cli
+RelaxPack executable, DLL or tool directory.
+.PARAMETER Engine
+Optional explicit native x64 bootstrapper. Otherwise the CLI discovers its bundled engine.
+.PARAMETER OutputDirectory
+Fresh path under the repository build directory.
+.PARAMETER SourceRevision
+Full commit recorded in the role metadata. Defaults to the repository HEAD.
+.PARAMETER SignTool
+SignTool executable. Requires -CertificateThumbprint. -TimestampUrl is optional.
+.PARAMETER CertificateThumbprint
+SHA-1 thumbprint of the signing certificate, as 40 hexadecimal characters.
+.PARAMETER TimestampUrl
+Optional RFC 3161 timestamp server for signed output.
+#>
+
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
@@ -13,7 +37,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
-if (Test-Path -LiteralPath $output) { throw 'Choose a fresh installer output directory.' }
+if (Test-Path -LiteralPath $output) { throw "Installer output already exists: $output. Choose a fresh -OutputDirectory under build/." }
 $builder = Join-Path $PSScriptRoot '../packaging/relaxpack/Build-RoleCandidates.ps1'
 $parameters = @{
     RoleDirectory = $RoleDirectory
@@ -32,11 +56,13 @@ if ($SourceRevision) { $parameters.SourceRevision = $SourceRevision }
 if ($SignTool) { $parameters.SignTool = $SignTool }
 if ($CertificateThumbprint) { $parameters.CertificateThumbprint = $CertificateThumbprint }
 if ($TimestampUrl) { $parameters.TimestampUrl = $TimestampUrl }
+Write-Host "== Compile and inspect RelaxDesk role installers in $($parameters.OutputDirectory) =="
 $packages = @(& $builder @parameters)
 if ($packages.Count -ne 2 -or @($packages | Where-Object engineArchitecture -CEQ x64).Count -ne 2) {
-    throw 'Expected two standard Windows x64 installers.'
+    throw "Expected two standard Windows x64 installers. Check $($parameters.OutputDirectory)/candidates.json."
 }
 
+Write-Host "== Stage standard RelaxDesk installers and checksums in $output =="
 $checksums = foreach ($package in $packages) {
     $role = if ($package.role -ceq 'host') { 'Host' } elseif ($package.role -ceq 'viewer') { 'Viewer' }
         else { throw "Unexpected installer role: $($package.role)" }
