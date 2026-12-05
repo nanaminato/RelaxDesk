@@ -864,7 +864,7 @@ internal static class VideoHostSession
                     using var recoveryIce = iceRecovery
                         ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1,
                             outboundProbe: RelaxDesk.Windows.DiagnosticLogSetting.Host.Enabled
-                                ? message => HostSessionLog.Write($"{message} attempt={attempt}") : null)
+                                ? message => HostSessionLog.WriteSample($"{message} attempt={attempt}") : null)
                         : null;
                     try
                     {
@@ -1936,7 +1936,7 @@ internal static class VideoHostSession
                         double elapsed = Stopwatch.GetElapsedTime(bitrateSampleStarted, now).TotalSeconds;
                         if (elapsed >= 2)
                         {
-                            HostSessionLog.Write($"adaptive_bitrate_output configured={sampledBitrate} encoded_bps={(long)(8 * bitrateSampleBytes / elapsed)} frames={bitrateSampleFrames} window_ms={(long)(elapsed * 1000)}");
+                            HostSessionLog.WriteSample($"adaptive_bitrate_output configured={sampledBitrate} encoded_bps={(long)(8 * bitrateSampleBytes / elapsed)} frames={bitrateSampleFrames} window_ms={(long)(elapsed * 1000)}");
                             bitrateSampleStarted = now; bitrateSampleBytes = 0; bitrateSampleFrames = 0;
                         }
                     }
