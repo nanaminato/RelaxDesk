@@ -189,6 +189,8 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 诊断版 `4abe905` 在原热点和 Relay 上取得一次分片证据。平板从 Relay 出画后，在第一次 QUIC 恢复中收到 150 个非保活数据报。接收端丢弃了 7 个未完成的组帧，完成的 5 帧均为 H.264 非关键帧。在等待完整关键帧期间超时，视频继续走 Relay。其中帧 14 收到 24/31 个分片，帧 15 收到 12/65 个分片。Host 同帧提交记录待收集。另一次独立连接协商使用 `DirectQuic`，采样时没有记录首帧。见 `build/real-cross-nat-acceptance/tablet-hotspot-4abe905.log`。
 
+用本机 `4abe905` Host 替代另一台被控端，平板继续使用同一手机热点和公网 Relay。本机完成设备证明、TOTP 和人工批准。按恢复轮次和帧序号对齐双端日志，第一轮帧 70 及第二轮帧 665 均由 Host 向 QUIC 提交全部 18 片，平板在组帧淘汰时均只收到 17 片，两轮最终等待关键帧超时并保留 Relay 出画。日志还不能区分提交后未实际发包、链路丢失、接收侧丢弃和错过组帧窗口。两台设备的 Host 实验独立，不将本机帧号与远端 Windows 11 Home 的帧号混用。见 `build/real-cross-nat-acceptance/host-localhost-4abe905.log` 和 `tablet-localhost-4abe905.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
