@@ -83,6 +83,7 @@
                 <Separator />
                 <MenuItem x:Name="secureAttention" Header="{ui:Loc Viewer.SecureAttentionShortcut}" Visibility="Collapsed" />
                 <MenuItem x:Name="textInput" Header="{ui:Loc Ui.SessionToolbar.Text334}" IsEnabled="False" />
+                <MenuItem x:Name="protectedFolderCopy" Header="{ui:Loc Viewer.PrepareProtectedFolderCopy}" Visibility="Collapsed" />
                 <MenuItem x:Name="displays" Header="{ui:Loc Ui.SessionToolbar.Text299}" IsEnabled="False" />
                 <MenuItem x:Name="zoom" Header="{ui:Loc Ui.SessionToolbar.Text387}">
                     <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text490}" Tag="0" IsCheckable="True" />

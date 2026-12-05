@@ -52,7 +52,7 @@ internal sealed class ComputerLibrary(string directory)
         && legacyCredentials.Read(endpoint.ToString()) is { } value &&
         (device.UserName.Length == 0 || device.UserName == value.UserName) ? value : null;
 
-    public Task<SavedComputers> Save(SavedComputer device, string password, bool remember) => Task.Run(() =>
+    public Task<SavedComputers> Save(SavedComputer device, string password, bool remember, SavedComputer? expected = null) => Task.Run(() =>
     {
         Guid? previous = null;
         ConnectionEndpoint? previousLegacy = null;
@@ -64,6 +64,13 @@ internal sealed class ComputerLibrary(string directory)
             {
                 var collection = current ?? throw new InvalidDataException("Device collection unavailable");
                 var old = collection.Entries.FirstOrDefault(entry => entry.Id == device.Id);
+                if (expected is not null)
+                {
+                    if (old is null || old.TrustKey != expected.TrustKey ||
+                        old.UserName != expected.UserName || old.CredentialId != expected.CredentialId)
+                        return collection;
+                    device = old with { UserName = device.UserName };
+                }
                 previous = old?.CredentialId;
                 if (old?.Imported == true) previousLegacy = old.Endpoint;
                 if (next is { } id) credentials.Save(id.ToString("N"), device.UserName, password);

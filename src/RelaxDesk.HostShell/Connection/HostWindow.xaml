@@ -168,7 +168,10 @@
                                 </StackPanel>
                             </Grid>
 
-                            <WrapPanel x:Name="addressChoices" Margin="0,0,0,8" />
+                            <WrapPanel x:Name="addressChoices" Margin="0,0,0,4" />
+                            <Expander x:Name="moreListenAddresses" Header="{ui:Loc Host.MoreListenAddresses}" Margin="4,0,0,8">
+                                <WrapPanel x:Name="additionalAddressChoices" Margin="0,6,0,0" />
+                            </Expander>
 
                             <DockPanel Margin="0,4,0,0">
                                 <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">

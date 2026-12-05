@@ -24,6 +24,14 @@ internal static class MetricsChecks
         for(int i=0;i<5000;i++)metrics.Add("decode",i);var bounded=metrics.Snapshot(0,0);Check(bounded.Stages[0].Samples==4096&&bounded.Stages[0].P50Milliseconds==2951&&bounded.Stages[0].P95Milliseconds==4795);
         for(int i=1;i<32;i++)metrics.Add("stage"+i,i);metrics.Add("overflow",1);bounded=metrics.Snapshot(0,0);Check(bounded.Stages.Length==32&&bounded.InvalidSamples==7);
         Check(metrics.Report(0,0).Contains("wire_mbps=")&&metrics.Report(0,0).Contains("working_set_mib=")&&metrics.Report(0,0).Contains("invalid_samples=7"));
+        var recent = new PipelineMetrics(clock);
+        recent.Add("video_submit_latency", 500);
+        clock.Advance(10_001);
+        recent.Add("video_submit_latency", 10);
+        recent.Add("video_submit_latency", 30);
+        Check(recent.Snapshot(0, 0).Stages is [{ Samples: 3, RecentMeanMilliseconds: 20 }]);
+        clock.Advance(10_001);
+        Check(recent.Snapshot(0, 0).Stages is [{ Samples: 3, RecentMeanMilliseconds: null }]);
         var parallel=new PipelineMetrics();await Task.WhenAll(Enumerable.Range(0,8).Select(_=>Task.Run(()=>{for(int i=0;i<10000;i++){parallel.Frame(1);parallel.Add("parallel",i);}})));
         var complete=parallel.Snapshot(0,0);Check(complete.Frames==80000&&complete.ApplicationBytes==80000&&complete.Stages[0].Samples==4096);Check(complete.Stages[0].P50Milliseconds<=complete.Stages[0].P95Milliseconds&&complete.Stages[0].P95Milliseconds<=9999);
         var time=new Clock();var rtt=new ControlRoundTrip(time);rtt.Sent(1);time.Advance(10);rtt.Sent(2);time.Advance(20);Check(rtt.Reply(1)==30);Check(rtt.Reply(1) is null);Check(rtt.Reply(99) is null);

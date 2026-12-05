@@ -97,6 +97,15 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     },ct);
     public bool UsesVirtualFiles => remoteFilePull is not null;
 
+    public Task<(ClipboardFiles Files, long Version)?> ReadVirtualFileSelection(CancellationToken ct)
+        => ScheduleFileCommand<(ClipboardFiles, long)?>(formats =>
+        {
+            var snapshot = ReadFileBaseline(formats);
+            return virtualFiles is { Current: true } selection && GetClipboardSequenceNumber() == snapshot.Version
+                ? (selection.CopySelection(), fileClipboardVersion)
+                : null;
+        }, ct);
+
     public Task<bool> PrepareVirtualFiles(ClipboardFiles files, long expectedVersion, CancellationToken ct)
         => ScheduleFileCommand(formats =>
         {

@@ -160,3 +160,7 @@ See the [current benchmark index](../benchmarks/README.md) for retained measurem
 Use [collector commands and evidence rules](BENCHMARK-COLLECTION.md), the [weak-network test guide](WEAK-NETWORK-TESTING.md) and [physical acceptance checklist](PHYSICAL-ACCEPTANCE.md) to reproduce and extend measurements. Record failures and limitations alongside successful samples. Synthetic tests and API submission timings do not replace physical input-to-photon measurements.
 
 Old development logs, package hashes and intermediate acceptance reports have been removed from the current documentation tree. Their original versions remain in Git history.
+
+### Windows Viewer connection information
+
+The dialog shows averages from the most recent 10 seconds of available samples. Video measures local frame receipt to render submission. Control measures the full control-channel round trip, including queueing. Audio estimates how long new samples wait behind the existing WASAPI output buffer, using its padding at the time of a successful write. These timings do not measure physical display or speaker output and do not share a clock with the Host. Full diagnostic counters and percentiles remain available in the copyable reports.

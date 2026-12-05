@@ -46,7 +46,7 @@ internal sealed class ComputerSessions
     }
 
     public Task Open(SavedComputer device, Func<CancellationToken, Task<ViewerCredential?>> getCredential,
-        Action retry, Action edit, Action<string> notice, Action<DecodedMedia>? thumbnail)
+        Action retry, Action edit, Action<string> notice, Action<DecodedMedia>? thumbnail, Action? credentialAccepted = null)
     {
         var existing = sessions.Values.FirstOrDefault(entry => entry.Device.Id == device.Id ||
             string.Equals(entry.Device.TrustKey, device.TrustKey, StringComparison.OrdinalIgnoreCase) &&
@@ -82,6 +82,7 @@ internal sealed class ComputerSessions
                 {
                     entry.Connected = true;
                     Connected?.Invoke(device, fingerprint);
+                    credentialAccepted?.Invoke();
                     Changed?.Invoke();
                 };
                 window.ManagedPhaseChanged = _ => Changed?.Invoke();

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
+if (args is ["--pipeline-metrics"]) { Console.WriteLine($"PASS {await MetricsChecks.Run()} pipeline metrics checks"); return; }
 if (args is ["--microphone-contracts"]) { await MicrophoneChecks.Run(); return; }
 if (args is ["--totp-admission"]) { TotpAdmissionChecks.Run(); return; }
 if (args is ["--clipboard-content"]) { await ClipboardContentChecks.Run(); return; }

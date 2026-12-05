@@ -31,6 +31,26 @@ public sealed partial class ViewerWindow
         return folder;
     }
 
+    bool CanStageProtectedFolderCopy() => FileClipboardAllowed &&
+        fileClipboardLifetime is { IsCancellationRequested: false } &&
+        localFileClipboard?.Task is { IsCompletedSuccessfully: true, Result: WindowsTextClipboard { UsesVirtualFiles: true } } &&
+        automaticClipboardCopy is not { IsCompleted: false };
+
+    void StageProtectedFolderCopy()
+    {
+        if (!CanStageProtectedFolderCopy() || sessionPermissions is not { } gate ||
+            fileClipboardLifetime is not { } lifetime) return;
+
+        EnqueueClipboardCopy(gate, lifetime.Token, async (flow, ct) =>
+        {
+            if (await LocalFileClipboard(ct) is not WindowsTextClipboard clipboard ||
+                await clipboard.ReadVirtualFileSelection(ct) is not { } selection)
+                throw new IOException("No current remote file selection on the Viewer clipboard");
+
+            await flow.Download(selection.Files, ClipboardStagingDirectory(), ct, selection.Version);
+        }, offerId: null);
+    }
+
     void QueueClipboardCopy(AccessGate gate,CancellationToken sessionToken,Func<FileClipboardTransfer,CancellationToken,Task> copy,string? offerId=null)
         => Dispatcher.BeginInvoke(()=>EnqueueClipboardCopy(gate,sessionToken,copy,offerId));
 

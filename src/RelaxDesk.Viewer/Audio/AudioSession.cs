@@ -12,15 +12,15 @@ public sealed partial class ViewerWindow
     bool sessionSupportsMicrophone;
     internal Func<IAudioEndpoint>? AudioSinkForVerification{get;set;}
     double audioVolume=1;bool audioMuted;
-    void StartAudio(SessionClient connection,Stream? traffic,AccessGate gate,CancellationToken ct)
+    void StartAudio(SessionClient connection,Stream? traffic,AccessGate gate,PipelineMetrics metrics,CancellationToken ct)
     {
         if(!gate.Allows(SessionCapabilities.SystemAudio))return;
         if(connection.AudioData is null){gate.RevokeFeature(SessionCapabilities.SystemAudio);if(connection.AudioFailure is{} reason)ViewerSessionLog.Record("audio-attach-disabled",new IOException(reason));return;}
-        StartAudioStream(traffic!, connection.SupportsAudioRecovery, ct);
+        StartAudioStream(traffic!, connection.SupportsAudioRecovery, metrics, ct);
     }
-    void StartAudioStream(Stream traffic, bool recoverable, CancellationToken ct)
+    void StartAudioStream(Stream traffic, bool recoverable, PipelineMetrics metrics, CancellationToken ct)
     {
-        var sound=new AudioStreamSession(traffic,false,AudioSinkForVerification??(()=>new WindowsAudio(false)),ct,message=>ViewerSessionLog.Record("audio-disabled",new IOException(message)),synchronizeVideo:true);
+        var sound=new AudioStreamSession(traffic,false,AudioSinkForVerification??(()=>new WindowsAudio(false) { PlaybackQueueMeasured = ms => metrics.Add("audio_output_queue", ms) }),ct,message=>ViewerSessionLog.Record("audio-disabled",new IOException(message)),synchronizeVideo:true);
         audioSession=sound;sound.SetVolume(audioVolume,audioMuted);
         _=sound.Completion.ContinueWith(_=>Dispatcher.BeginInvoke(()=>
         {
@@ -29,7 +29,7 @@ public sealed partial class ViewerWindow
             else { DisableAudio();LocalizedText.Bind(status,"Text","Ui.AudioSession.Text164"); }
         }),TaskScheduler.Default);
     }
-    async Task RecoverAudio(SessionClient connection, Packet offer, AccessGate gate, TrafficAccountingCounters counters, CancellationToken ct)
+    async Task RecoverAudio(SessionClient connection, Packet offer, AccessGate gate, TrafficAccountingCounters counters, PipelineMetrics metrics, CancellationToken ct)
     {
         Stream? replacement = null;
         try
@@ -40,7 +40,7 @@ public sealed partial class ViewerWindow
                 if (!ReferenceEquals(sessionPermissions, gate) || ct.IsCancellationRequested || !gate.Allows(SessionCapabilities.SystemAudio)) return;
                 await EndAudio();
                 if (ct.IsCancellationRequested || !gate.Allows(SessionCapabilities.SystemAudio)) return;
-                StartAudioStream(new TrafficAccountingStream(replacement!, sharedCounters: counters), recoverable: true, ct);
+                StartAudioStream(new TrafficAccountingStream(replacement!, sharedCounters: counters), recoverable: true, metrics, ct);
                 replacement = null;
                 RefreshAudioToolbar();
             }).Task.Unwrap();

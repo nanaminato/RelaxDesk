@@ -295,6 +295,12 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     internal MenuItem TextInputAction=>textInput;
     Action? openTextInput;
     public void SetTextInput(Action? open){openTextInput=open;textInput.IsEnabled=open is not null;}
+
+    internal void SetProtectedFolderCopy(Func<bool> available, Action prepare)
+    {
+        ShortcutMenu.Opened += (_, _) => protectedFolderCopy.Visibility = available() ? Visibility.Visible : Visibility.Collapsed;
+        protectedFolderCopy.Click += (_, _) => { ShortcutMenu.IsOpen = false; prepare(); };
+    }
     Action? sendSecureAttention;
     internal void SetSecureAttention(Action? send)
     {

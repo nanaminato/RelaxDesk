@@ -287,7 +287,7 @@ public sealed partial class ViewerWindow : Window
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: diagnosticId);
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
-        var decoded = new LatestQueue<(DecodedMedia Frame, string? Transport)>(1); var cpu = new CpuBitmapRenderer(image);
+        var decoded = new LatestQueue<(DecodedMedia Frame, string? Transport, long ReceivedAt)>(1); var cpu = new CpuBitmapRenderer(image);
         cpu.SetPointerVisible(remotePointerVisible);
         var metrics = new PipelineMetrics(); long readbackBytes = 0, gpuFrames = 0, cpuFrames = 0, skipped = 0; int resizeCount = 0, simulatedLosses = 0, keyframeRequests = 0, rendererGenerations = 0, idleRepaints = 0;
         var roundTrip=new ControlRoundTrip();
@@ -404,6 +404,7 @@ public sealed partial class ViewerWindow : Window
             InjectPipelineFault("cpu-submit");
             metrics.Add("render_submit", cpu.Submit(frame));if(!viewportInputReady)ApplyViewport(); metrics.Add("decode", frame.DecodeMilliseconds);
             metrics.Add("readback", frame.Timing.ReadbackMs); metrics.Add("decode_to_render_submit", Stopwatch.GetElapsedTime(frame.DecodedAt).TotalMilliseconds);
+            metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(submission.ReceivedAt).TotalMilliseconds);
             Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport);
             if (!lockedConsoleInput && ThumbnailFrame is { } thumbnail)
             {
@@ -487,7 +488,7 @@ public sealed partial class ViewerWindow : Window
             }
             var clipboardOffers = clipboardTraffic is null ? null :
                 StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token,localRelayFixture);
-            StartAudio(connection,audioTraffic,permissionGate,cancellation.Token);
+            StartAudio(connection,audioTraffic,permissionGate,metrics,cancellation.Token);
             sessionSupportsMicrophone = connection.SupportsMicrophone;
             microphoneStatus = sessionSupportsMicrophone ? "Microphone.Off" : StatusResource(connection.MicrophoneUnavailable);
             microphoneConnection = connection;
@@ -668,7 +669,7 @@ public sealed partial class ViewerWindow : Window
                         if (!connection.SupportsAudioRecovery || !audioRecovery.IsCompleted)
                             throw new InvalidDataException("Unexpected audio recovery offer");
                         if (permissionGate.Allows(SessionCapabilities.SystemAudio))
-                            audioRecovery = RecoverAudio(connection, packet, permissionGate, audioCounters, cancellation.Token);
+                            audioRecovery = RecoverAudio(connection, packet, permissionGate, audioCounters, metrics, cancellation.Token);
                         continue;
                     }
                     if (packet.Kind == FileRecoveryProtocol.OfferKind)
@@ -858,6 +859,7 @@ public sealed partial class ViewerWindow : Window
                         var frame = pendingRead.GetAwaiter().GetResult(); ioNotification?.GetAwaiter().GetResult(); pendingRead = null; ioNotification = null;
                         string? transport = autoRecoveryTest ? connection.Video.TransportName : null;
                         stage = "media-validate";
+                        long receivedAt = Stopwatch.GetTimestamp();
                         pointerFrameForVerification?.Invoke(frame);
                         Interlocked.Increment(ref receivedFrames);
                         int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
@@ -893,6 +895,7 @@ public sealed partial class ViewerWindow : Window
                                 {
                                     if (!connection.SupportsPointerSync)
                                         nativeView.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), surface.Metadata);
+                                    metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
                                     Presented(true, frame, surface.DecodeMilliseconds,drawnViewport,transport);
                                 }
                                 else Interlocked.Increment(ref skipped);
@@ -905,7 +908,7 @@ public sealed partial class ViewerWindow : Window
                             }
                         }
                         stage = "cpu-decode"; InjectPipelineFault(stage);
-                        var pixels = decoder.Decode(frame); if (pixels is not null) { Interlocked.Add(ref readbackBytes, checked((long)pixels.Timing.ReadbackBytes)); decoded.Write((pixels, transport)); }
+                        var pixels = decoder.Decode(frame); if (pixels is not null) { Interlocked.Add(ref readbackBytes, checked((long)pixels.Timing.ReadbackBytes)); decoded.Write((pixels, transport, receivedAt)); }
                         BudgetReached();
                     }
                 }

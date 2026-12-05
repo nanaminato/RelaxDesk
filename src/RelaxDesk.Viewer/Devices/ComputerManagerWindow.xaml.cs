@@ -261,13 +261,23 @@ public sealed partial class ComputerManagerWindow : Window
     async Task Connect(Guid id, string? providedPassword = null)
     {
         if (collection?.Entries.FirstOrDefault(entry => entry.Id == id) is not { } device) return;
+        ViewerCredential? remember = null;
         await sessions.Open(device, async cancellation =>
         {
             if (providedPassword?.Length > 0) return new ViewerCredential(device.UserName, providedPassword);
             var saved = await ReadCredential(device);
-            return saved ?? (cancellation.IsCancellationRequested || shutdown ? null : await RequestCredential(device, cancellation));
+            if (saved is not null || cancellation.IsCancellationRequested || shutdown) return saved;
+            var prompt = await RequestCredential(device, cancellation);
+            if (prompt is { Remember: true }) remember = prompt.Value.Credential;
+            return prompt?.Credential;
         }, () => _ = Perform(() => Connect(id)), () => _ = Perform(() => Edit(collection?.Entries.FirstOrDefault(entry => entry.Id == id))),
-            message => notice.Text = message, frame => _ = SaveThumbnail(device, frame));
+            message => notice.Text = message, frame => _ = SaveThumbnail(device, frame), () =>
+            {
+                if (remember is not { } credential) return;
+                remember = null;
+                _ = Perform(() => Write(() => library.Save(device with { UserName = credential.UserName },
+                    credential.Password, remember: true, expected: device)));
+            });
     }
 
     async Task SaveThumbnail(SavedComputer device, DecodedMedia frame)
@@ -282,9 +292,9 @@ public sealed partial class ComputerManagerWindow : Window
         catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-thumbnail-save", error); }
     }
 
-    async Task<ViewerCredential?> RequestCredential(SavedComputer device, CancellationToken cancellation)
+    async Task<(ViewerCredential Credential, bool Remember)?> RequestCredential(SavedComputer device, CancellationToken cancellation)
     {
-        var completion = new TaskCompletionSource<ViewerCredential?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<(ViewerCredential Credential, bool Remember)?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var dialog = CreateDialog("Devices.Password");
         var panel = (StackPanel)dialog.Content;
         var user = new TextBox { Text = device.UserName, MaxLength = PasswordVerifier.MaximumUserNameLength };
@@ -293,10 +303,14 @@ public sealed partial class ComputerManagerWindow : Window
         panel.Children.Add(user);
         panel.Children.Add(LocalizedText.Bind(new Label { Target = password }, "Content", "Devices.Password"));
         panel.Children.Add(password);
+        var remember = LocalizedText.Bind(new CheckBox { Margin = new Thickness(0, 8, 0, 0) },
+            "Content", "Devices.RememberPromptCredential");
+        LocalizedText.Bind(remember, "ToolTip", "Viewer.RememberCredentialsTip");
+        panel.Children.Add(remember);
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(status);
         var buttons = DialogButtons(panel);
-        ViewerCredential? result = null;
+        (ViewerCredential Credential, bool Remember)? result = null;
         AddAction(buttons, "Viewer.Connect", () =>
         {
             string name = user.Text.Trim();
@@ -305,7 +319,7 @@ public sealed partial class ComputerManagerWindow : Window
                 LocalizedText.Bind(status, "Text", "Ui.ConnectionLifecycle.Text462", PasswordVerifier.MinimumPasswordLength, PasswordVerifier.MaximumPasswordLength);
                 return;
             }
-            result = new(name, password.Password);
+            result = (new(name, password.Password), remember.IsChecked == true);
             dialog.Close();
         }, isDefault: true);
         AddAction(buttons, "Common.Cancel", dialog.Close);

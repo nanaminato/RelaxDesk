@@ -164,6 +164,8 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         previousFallback = fallback;
         return deviceDiscontinuity || changed;
     }
+    public Action<double>? PlaybackQueueMeasured { get; init; }
+
     public int Write(ReadOnlySpan<byte> samples)
     {
         Guard();if(capture||samples.Length%AudioProtocol.FrameBytes!=0||samples.Length>AudioProtocol.MaximumFrames*AudioProtocol.FrameBytes)throw new ArgumentException("Invalid render data");
@@ -174,6 +176,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         bool copied=false;
         try{byte[] copy=samples[..checked((int)frames*AudioProtocol.FrameBytes)].ToArray();Marshal.Copy(copy,0,target,copy.Length);copied=true;}
         finally{Check(sink.ReleaseBuffer(frames,copied?0u:2u));}
+        PlaybackQueueMeasured?.Invoke(padding * 1000d / AudioProtocol.Rate);
         return checked((int)frames*AudioProtocol.FrameBytes);
     }
     public void Flush(){Guard();if(capture)throw new InvalidOperationException("Only playback can flush");Check(client!.Stop());Check(client.Reset());Check(client.Start());}

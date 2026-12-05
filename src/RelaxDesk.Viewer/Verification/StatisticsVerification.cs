@@ -101,7 +101,12 @@ public sealed partial class ViewerWindow
                     throw new IOException("Active route missing from the connection bar or window title");
                 bar.StatisticsAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 var panel=window.statisticsWindow??throw new IOException("Panel absent after clicking the toolbar readings");
-                await Until(()=>panel.Updates>=2&&!panel.DisplayText.Contains("控制往返（含排队）：未采集"));
+                await Until(() => panel.Updates >= 2 &&
+                    panel.LatencySummary.Text.Contains("视频（收帧到提交渲染）：") &&
+                    !panel.LatencySummary.Text.Contains("控制（往返）：未采集"));
+                if (!panel.LatencySummary.Text.Contains("声音（输出缓冲等待）：") ||
+                    panel.DisplayText.Contains("Viewer 控制队列") || panel.DisplayText.Contains("阶段 P50"))
+                    throw new IOException("Connection information did not show the compact latency summary");
                 if (panel.Owner != window || !panel.IsVisible ||
                     IsWindowEnabled(new System.Windows.Interop.WindowInteropHelper(window).Handle))
                     throw new IOException("Connection information did not open as an owned modal dialog");
@@ -123,18 +128,18 @@ public sealed partial class ViewerWindow
                 panel.DetailsExpanded = false;
                 if (!panel.IsVisible) throw new IOException("Collapsing details closed the connection dialog");
                 panel.DetailsExpanded = true;
-                if (!panel.DisplayText.Contains("Viewer 控制队列") || !panel.DisplayText.Contains("已合并鼠标移动") || !panel.DisplayText.Contains("队列满时丢弃移动：0 条"))
+                if (!panel.DiagnosticReport.Contains("Viewer 控制队列") || !panel.DiagnosticReport.Contains("已合并鼠标移动") || !panel.DiagnosticReport.Contains("队列满时丢弃移动：0 条"))
                     throw new IOException("Control queue depth and coalesced mouse moves were not displayed");
-                if(!panel.DisplayText.Contains("Present 调用不代表屏幕已显示")||!panel.DisplayText.Contains("不含 TLS")||!panel.DisplayText.Contains("P95 不相加")||!panel.DisplayText.Contains("控制往返"))throw new IOException("Statistics units/provenance missing");
+                if(!panel.DiagnosticReport.Contains("Present 调用不代表屏幕已显示")||!panel.DiagnosticReport.Contains("不含 TLS")||!panel.DiagnosticReport.Contains("P95 不相加")||!panel.DiagnosticReport.Contains("控制往返"))throw new IOException("Statistics units/provenance missing");
                 var snapshot=actual();if(snapshot.Pipeline.Frames<=0||snapshot.Pipeline.ApplicationBytes<=0||snapshot.Pipeline.Stages.All(stage=>stage.Name!="capture"))throw new IOException("Live frame/timing samples absent");
                 if (snapshot.Transport != (udp ? "UDP" : "TCP/TLS") || (
-                    (snapshot.HostQueue is not { IsValid: true } || !panel.DisplayText.Contains("Host 已编码队列") || !panel.DisplayText.Contains("队列丢弃"))))
+                    (snapshot.HostQueue is not { IsValid: true } || !panel.DiagnosticReport.Contains("Host 已编码队列") || !panel.DiagnosticReport.Contains("队列丢弃"))))
                     throw new IOException("Host queue statistics missing or wrong negotiated transport");
                 if (udp && (snapshot.Network is not { Quic: not null, Frames.FrameArrivalJitterMs: not null } ||
-                    !panel.DisplayText.Contains("QUIC RTT") || !panel.DisplayText.Contains("含发送端跳帧") ||
-                    !panel.DisplayText.Contains("视频帧到达抖动") || !panel.DisplayText.Contains("UDP 接收队列丢弃")))
+                    !panel.DiagnosticReport.Contains("QUIC RTT") || !panel.DiagnosticReport.Contains("含发送端跳帧") ||
+                    !panel.DiagnosticReport.Contains("视频帧到达抖动") || !panel.DiagnosticReport.Contains("UDP 接收队列丢弃")))
                     throw new IOException("UDP statistics or measurement scope missing");
-                if (!udp && (snapshot.Network is not null || panel.DisplayText.Contains("QUIC RTT")))
+                if (!udp && (snapshot.Network is not null || panel.DiagnosticReport.Contains("QUIC RTT")))
                     throw new IOException("TCP session displayed UDP-only measurements");
                 if (oversized)
                 {

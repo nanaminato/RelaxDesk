@@ -1,7 +1,10 @@
 using System.Diagnostics;
 namespace RelaxDesk.Core;
 
-public sealed record StageTiming(string Name,int Samples,double P50Milliseconds,double P95Milliseconds);
+public sealed record StageTiming(string Name,int Samples,double P50Milliseconds,double P95Milliseconds)
+{
+    public double? RecentMeanMilliseconds { get; init; }
+}
 public sealed record PipelineSnapshot(long Frames,long ApplicationBytes,double ElapsedSeconds,long Dropped,int QueueDepth,double? CpuPercent,long? WorkingSetBytes,long InvalidSamples,StageTiming[] Stages);
 public readonly record struct PipelineCounters(long Frames, long ApplicationBytes, double ElapsedSeconds);
 public sealed record PipelineRate(double FramesPerSecond,double ApplicationMegabitsPerSecond)
@@ -21,7 +24,7 @@ public sealed record PipelineRate(double FramesPerSecond,double ApplicationMegab
 public sealed class PipelineMetrics
 {
     public const int StageLimit=32,SampleLimit=4096;
-    readonly Dictionary<string, Queue<double>> stages = [];
+    readonly Dictionary<string, Queue<(long At, double Milliseconds)>> stages = [];
     readonly TimeProvider clock;readonly long started;
     readonly TimeSpan? cpuStart;
     long bytes, frames,invalid;
@@ -40,7 +43,7 @@ public sealed class PipelineMetrics
             {if(stages.Count==StageLimit){Interlocked.Increment(ref invalid);return;}stages[stage] = values = new();}
             // Bounded diagnostics; report whole-session totals plus at most the latest 4096 timings.
             if (values.Count == SampleLimit) values.Dequeue();
-            values.Enqueue(milliseconds);
+            values.Enqueue((clock.GetTimestamp(), milliseconds));
         }
     }
     public void Traffic(long length){if(length<0){Interlocked.Increment(ref invalid);return;}Interlocked.Add(ref bytes,length);}
@@ -50,13 +53,18 @@ public sealed class PipelineMetrics
     public PipelineSnapshot Snapshot(long dropped,int depth)
     {
         double elapsed = Math.Max(clock.GetElapsedTime(started).TotalSeconds, .001);
-        KeyValuePair<string,double[]>[] samples;
-        lock(sync)samples=stages.Select(pair=>new KeyValuePair<string,double[]>(pair.Key,pair.Value.ToArray())).ToArray();
+        KeyValuePair<string,(long At, double Milliseconds)[]>[] samples;
+        lock(sync)samples=stages.Select(pair=>new KeyValuePair<string,(long At, double Milliseconds)[]>(pair.Key,pair.Value.ToArray())).ToArray();
+        long now = clock.GetTimestamp();
         var timings = samples.Select(pair =>
         {
-            double[] sorted = pair.Value.Order().ToArray();
+            double[] sorted = pair.Value.Select(sample => sample.Milliseconds).Order().ToArray();
             double P(double q) => sorted[Math.Clamp((int)Math.Ceiling(sorted.Length * q) - 1, 0, sorted.Length - 1)];
-            return new StageTiming(pair.Key,sorted.Length,P(.5),P(.95));
+            return new StageTiming(pair.Key,sorted.Length,P(.5),P(.95))
+            {
+                RecentMeanMilliseconds = pair.Value.Where(sample => clock.GetElapsedTime(sample.At, now).TotalSeconds <= 10)
+                    .Average(sample => (double?)sample.Milliseconds)
+            };
         }).ToArray();
         double? cpu=null;long? memory=null;
         try{using var process=Process.GetCurrentProcess();if(cpuStart is{} start)cpu=(process.TotalProcessorTime-start).TotalSeconds/elapsed/Environment.ProcessorCount*100;memory=process.WorkingSet64;}

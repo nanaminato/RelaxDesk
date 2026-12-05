@@ -20,6 +20,19 @@ internal sealed partial class HostWindow
             try
             {
                 Directory.CreateDirectory(output);
+                if (window.moreListenAddresses.IsExpanded || window.addressChoices.Children.Count is < 1 or > 2 ||
+                    window.additionalAddressChoices.IsVisible)
+                    throw new IOException("Only the automatic and preferred IPv4 choices should be visible by default");
+                window.moreListenAddresses.IsExpanded = true;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var allIpv4 = window.additionalAddressChoices.Children.OfType<System.Windows.Controls.Button>()
+                    .Single(button => Equals(button.Content, Strings.Get("Host.ListenAllIPv4")));
+                if (!allIpv4.IsVisible) throw new IOException("Additional address choices were not revealed");
+                allIpv4.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                if (window.ip.Text != RelaxDesk.Core.HostListenAddress.AllIPv4)
+                    throw new IOException("An expanded address choice did not update the listen address");
+                window.ip.Text = RelaxDesk.Core.HostListenAddress.Automatic;
+                window.moreListenAddresses.IsExpanded = false;
                 foreach (int width in new[] { 940, 760 })
                 foreach (bool settings in new[] { false, true })
                 {

@@ -22,7 +22,8 @@ internal sealed partial class SessionStatisticsWindow:Window
     readonly Func<string> mediaFormat;
     readonly string localOs = LocalOsDescription();
     public Task Completion{get;private set;}=Task.CompletedTask;
-    internal string DisplayText=>ReportText.Text;
+    internal string DisplayText => ReportText.Text;
+    internal string DiagnosticReport { get; private set; } = "";
     string? shareReportText;
     internal Action<string> WriteToClipboard { get; set; } = Clipboard.SetText;
     internal bool DetailsExpanded { get => Details.IsExpanded; set => Details.IsExpanded = value; }
@@ -60,7 +61,7 @@ internal sealed partial class SessionStatisticsWindow:Window
     }
     void CloseDetails(object sender, RoutedEventArgs e) => Close();
 
-    void CopyReport() => CopyReportText(DisplayText, "Ui.SessionStatistics.Text216");
+    void CopyReport() => CopyReportText(DiagnosticReport.Length == 0 ? DisplayText : DiagnosticReport, "Ui.SessionStatistics.Text216");
 
     void CopyReportText(string report, string successKey)
     {
@@ -147,7 +148,12 @@ internal sealed partial class SessionStatisticsWindow:Window
                     Strings.Format("Ui.SessionStatistics.Text477",connection.Endpoint,connection.Login) +
                     videoDetails;
                 string FormatMetrics()=>Strings.Format("Ui.SessionStatistics.Text177",network,sample.Received,pipeline.Frames,sample.GpuFrames,sample.CpuFrames,sample.ControlDepth,sample.CoalescedMoves,sample.DroppedPointerMoves,pipeline.Dropped,pipeline.QueueDepth,(pipeline.Frames+(double)pipeline.Dropped>0?(pipeline.Dropped*100d/(pipeline.Frames+(double)pipeline.Dropped)).ToString("F1")+"%":Strings.Get("Ui.SessionStatistics.Text406")),sample.ReadbackBytes/1048576d,sample.RendererGenerations,(pipeline.CpuPercent is{} cpu?cpu.ToString("F1")+"%":Strings.Get("Ui.SessionStatistics.Text328")),(pipeline.WorkingSetBytes is{} memory?(memory/1048576d).ToString("F1")+" MiB":Strings.Get("Ui.SessionStatistics.Text328")),Format("control_rtt"),Format("input_queue"),Format("control_queue"),Format("capture"),Format("encode"),Format("decode"),Format("render_submit"),Format("gpu_draw_submit"),Format("present_call"),Format("decode_to_render_submit"),Format("frame_interval"),PipelineMetrics.SampleLimit,pipeline.InvalidSamples);
-                LocalizedText.Bind(ReportText,"Text",()=>header+FormatMetrics());
+                string Mean(string stage) => pipeline.Stages.FirstOrDefault(value => value.Name == stage)
+                    ?.RecentMeanMilliseconds is double ms ? $"{ms:F1} ms" : Strings.Get("Ui.SessionStatistics.Text328");
+                LocalizedText.Bind(LatencySummary, "Text", () => Strings.Format("Viewer.ConnectionAverageLatencies",
+                    Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue")));
+                LocalizedText.Bind(ReportText, "Text", () => header);
+                DiagnosticReport = header + FormatMetrics();
                 // Build from the metrics, not by removing localized lines from the full report.
                 // No endpoint, login, activity ID, local system description or timestamps.
                 shareReportText = mediaSummary + videoDetails + FormatMetrics();
@@ -156,7 +162,7 @@ internal sealed partial class SessionStatisticsWindow:Window
             }
         }
         catch(OperationCanceledException){}
-        catch(Exception e){shareReportText=null;ShareReportButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
+        catch(Exception e){DiagnosticReport="";LatencySummary.Text="";shareReportText=null;ShareReportButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
     }
 }
 

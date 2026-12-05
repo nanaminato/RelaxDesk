@@ -199,8 +199,12 @@ public sealed partial class ViewerWindow
         connectionFooter.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
         if (connected)
         {
-            sessionToolbar ??= new SessionToolbar(this, ToggleFullScreen, () => disconnect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
-                session is null ? null : SendShortcut,ReleaseHeldInputs, connectionBarPreferences);
+            if (sessionToolbar is null)
+            {
+                sessionToolbar = new SessionToolbar(this, ToggleFullScreen, () => disconnect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
+                    session is null ? null : SendShortcut, ReleaseHeldInputs, connectionBarPreferences);
+                sessionToolbar.SetProtectedFolderCopy(CanStageProtectedFolderCopy, StageProtectedFolderCopy);
+            }
             sessionToolbar.SetSession(SessionEndpoint, fullScreen);
             sessionToolbar.SetRemoteShortcuts(inputAuthorized);
             sessionToolbar.SetTextInput(inputAuthorized&&inputVersion==2?OpenTextInput:null);

@@ -55,6 +55,7 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
     internal static void Initialize() => Marshal.ThrowExceptionForHR(OleInitialize(0));
     internal void Publish() => Marshal.ThrowExceptionForHR(OleSetClipboard(this));
     internal bool Current => OleIsCurrentClipboard(this) == 0;
+    internal ClipboardFiles CopySelection() => selection.Own();
     internal void Invalidate()
     {
         Volatile.Write(ref valid, 0);

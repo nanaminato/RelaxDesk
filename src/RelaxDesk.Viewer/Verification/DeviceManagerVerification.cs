@@ -240,6 +240,30 @@ public sealed partial class ComputerManagerWindow
                 await pendingConnection;
                 Check(!window.prompts.ContainsKey(pendingDevice.Id) && window.sessions.Phase(pendingDevice.Id) == ConnectionPhase.Idle,
                     "cancel during credential prompt clears the pending session");
+                var failedPromptConnection = window.Connect(pendingDevice.Id);
+                await Until(() => window.prompts.ContainsKey(pendingDevice.Id));
+                var prompt = (StackPanel)window.prompts[pendingDevice.Id].Content;
+                var rememberPrompt = prompt.Children.OfType<CheckBox>().Single();
+                Check(rememberPrompt.IsChecked != true, "connection prompt requires explicit consent to remember");
+                rememberPrompt.IsChecked = true;
+                prompt.Children.OfType<PasswordBox>().Single().Password = password;
+                prompt.Children.OfType<StackPanel>().Single().Children.OfType<Button>().Single(button => button.IsDefault)
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await failedPromptConnection;
+                Check(window.sessions.Phase(pendingDevice.Id) == ConnectionPhase.Failed &&
+                    fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id).CredentialId is null,
+                    "failed connection leaves the prompted credential unsaved");
+                window.sessions.Close(pendingDevice.Id);
+                var original = fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id);
+                await window.Write(() => window.library.Save(original with { UserName = "updated-user" },
+                    password, remember: true, expected: original));
+                var remembered = fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id);
+                credentialIds.Add(remembered.CredentialId!.Value);
+                Check(window.library.ReadCredential(remembered) == new ViewerCredential("updated-user", password),
+                    "remembering a prompted credential persists the submitted username and protected password");
+                await window.Write(() => window.library.Save(original, password, remember: true, expected: original));
+                Check(fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id).CredentialId == remembered.CredentialId,
+                    "stale prompt cannot replace a newer credential");
                 await window.Write(() => window.library.Delete(pendingDevice.Id));
                 await window.Connect(second.Id);
                 Check(window.sessions.Phase(second.Id) == ConnectionPhase.Failed && window.IsVisible, "failed direct connection leaves manager open");

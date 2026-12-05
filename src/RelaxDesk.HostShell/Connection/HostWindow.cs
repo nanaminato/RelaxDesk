@@ -46,6 +46,10 @@ internal sealed partial class HostWindow:Window
         logs = (TextBox)Resources["HostLogPanel"];
         BuildVersion.Text = BuildIdentity.Display;
         var addresses = Addresses();
+        // Addresses() already prefers interfaces with a gateway.
+        string? primaryAddress = addresses.FirstOrDefault(address =>
+            IPAddress.Parse(address).AddressFamily == AddressFamily.InterNetwork &&
+            !address.StartsWith("169.254.", StringComparison.Ordinal));
         ip.Text = HostListenAddress.Automatic;
         foreach (string address in new[] { HostListenAddress.Automatic }.Concat(addresses).Concat(Socket.OSSupportsIPv6
             ? [HostListenAddress.AllIPv4,HostListenAddress.AllIPv6]
@@ -59,7 +63,9 @@ internal sealed partial class HostWindow:Window
             else if (address == HostListenAddress.AllIPv6)
                 LocalizedText.Bind(choice,"Content","Host.ListenAllIPv6");
             choice.Click += (_, _) => { if (ip.IsEnabled && !Host.Running && !RestartPending) ip.Text = address; };
-            addressChoices.Children.Add(choice);
+            var choices = address == HostListenAddress.Automatic || address == primaryAddress
+                ? addressChoices : additionalAddressChoices;
+            choices.Children.Add(choice);
         }
 
         ConfigureDisplaySettings();
