@@ -1,0 +1,137 @@
+name: RelaxPack and Inno role comparison
+
+on:
+  push:
+    paths:
+      - '.github/workflows/relaxpack-role-comparison.yml'
+      - 'scripts/test-exe-installers.ps1'
+      - 'scripts/package-roles.ps1'
+      - 'scripts/package-exe-installers.ps1'
+      - 'scripts/confirm-role-microphone-driver.ps1'
+      - 'scripts/stage-virtual-microphone-driver.ps1'
+      - 'packaging/installer/**'
+      - 'packaging/relaxpack/**'
+      - 'tools/RelaxPack/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        deployment: [framework-dependent, self-contained]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          global-json-file: tools/RelaxPack/global.json
+      - name: Obtain the reviewed Inno compiler
+        shell: pwsh
+        run: |
+          $tool = Join-Path $env:RUNNER_TEMP 'inno-7.1.1.exe'
+          $inno = Join-Path $env:RUNNER_TEMP 'inno-7.1.1'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $tool
+          if ((Get-FileHash -Algorithm SHA256 $tool).Hash -cne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') {
+            throw 'Inno download SHA-256 mismatch'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $tool
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Pyrsys B.V.') {
+            throw 'Inno download signature mismatch'
+          }
+          $process = Start-Process -FilePath $tool -ArgumentList @('/PORTABLE=1','/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$inno+'"')) -PassThru -Wait -WindowStyle Hidden
+          if ($process.ExitCode) { throw 'Inno compiler setup failed' }
+          "RELAXPACK_INNO=$inno" >> $env:GITHUB_ENV
+      - name: Compile both installers from identical role ZIPs
+        id: build_installers
+        shell: pwsh
+        env:
+          ROLE_DEPLOYMENT: ${{ matrix.deployment }}
+        run: |
+          $selfContained = $env:ROLE_DEPLOYMENT -eq 'self-contained'
+          dotnet --list-runtimes
+          if ($LASTEXITCODE) { throw 'Could not list installed .NET runtimes' }
+          ./scripts/package-roles.ps1 -OutputDirectory build/comparison-roles -SelfContained:$selfContained
+          ./scripts/package-exe-installers.ps1 -RoleDirectory build/comparison-roles -CompilerDirectory $env:RELAXPACK_INNO -OutputDirectory build/comparison-inno
+          dotnet build tools/RelaxPack/RelaxPack.slnx -c Release
+          if ($LASTEXITCODE) { throw 'RelaxPack build failed' }
+          ./tools/RelaxPack/publish-engine.ps1
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0 -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall
+          ./packaging/relaxpack/Build-RoleCandidates.ps1 -RoleDirectory build/comparison-roles -OutputDirectory build/comparison-relaxpack-migration -Cli tools/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll -Engine tools/RelaxPack/out/engine/RelaxPack.Bootstrapper.exe -CreateShortcuts -OfferLaunchAfterInstall -RegisterViewerRunAlias -ViewerRunAlias rdesk.exe -StandardLayout
+          ./packaging/relaxpack/Compare-RoleInstallers.ps1 build/comparison-relaxpack/candidates.json build/comparison-inno/installers.json |
+            Set-Content -LiteralPath build/comparison.json -Encoding utf8
+      - name: Exercise RelaxPack application install and uninstall
+        shell: pwsh
+        run: |
+          # Hosted runners have an elevated token. RelaxPack user-scope Apps registration requires a standard user.
+          ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -NextCandidates build/comparison-relaxpack -OutputDirectory build/comparison-relaxpack-test -VerifyShortcuts -VerifyRoleIsolation
+          $candidates = Get-Content build/comparison-relaxpack/candidates.json -Raw | ConvertFrom-Json
+          $installed = Get-Content build/comparison-relaxpack-test/fresh-results.json -Raw | ConvertFrom-Json
+          foreach ($candidate in $candidates) {
+            $footprint = $installed | Where-Object role -CEQ $candidate.role
+            if ($footprint.installedFileCount -lt $candidate.payloadFileCount -or
+                $footprint.installedLogicalBytes -lt $candidate.installedPayloadBytes -or
+                $footprint.installedAllocatedBytes -le 0 -or !$footprint.roleIsolationVerified) {
+              throw "Missing or inconsistent installed footprint for $($candidate.role)."
+            }
+          }
+      - name: Exercise Inno lifecycle and switch to RelaxPack
+        if: ${{ !cancelled() && steps.build_installers.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $inno = 'build/comparison-inno'
+          $portable = 'build/migration-kit/inno'
+          New-Item -ItemType Directory -Path $portable | Out-Null
+          $records = Get-Content -LiteralPath "$inno/installers.json" -Raw | ConvertFrom-Json
+          foreach ($record in $records) {
+            $file = $record.file
+            $record.file = [IO.Path]::GetFileName($file)
+            Copy-Item -LiteralPath $file -Destination (Join-Path $portable $record.file)
+          }
+          ConvertTo-Json -InputObject @($records) -Depth 5 | Set-Content -LiteralPath "$portable/installers.json" -Encoding utf8
+          ./scripts/test-exe-installers.ps1 -InstallerDirectory $portable -OutputDirectory build/comparison-inno-test -RunUserIntegration -SkipMachineServicePreview -AllowHostedRunAliasLookupFailure -RelaxPackCandidates build/comparison-relaxpack-migration -VerifyViewerPreferencesMigration
+          $result = Get-Content -LiteralPath build/comparison-inno-test/result.json -Raw | ConvertFrom-Json
+          if ($result.viewer_preferences_migration -cne 'VERIFIED') { throw 'Viewer preference migration was not verified.' }
+          if ($result.viewer_alias_migration -cne 'VERIFIED_WITH_INNO_FALLBACK') { throw 'Viewer alias migration and Inno fallback were not verified.' }
+          if ($result.relaxpack_run_alias_lookup -cnotin @('PASS_SHELL_EXECUTE','FAILED_HOSTED_SHELL_FILE_NOT_FOUND')) {
+            throw 'The RelaxPack Viewer Shell alias check did not run.'
+          }
+      - name: Upload verified Windows Home migration inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-migration-kit-${{ matrix.deployment }}
+          path: |
+            build/migration-kit/inno
+            build/comparison-relaxpack-migration/candidates.json
+            build/comparison-relaxpack-migration/Host-package
+            build/comparison-relaxpack-migration/Viewer-package
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Upload verified RelaxPack candidate installers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-role-installers-${{ matrix.deployment }}
+          path: |
+            build/comparison-relaxpack/candidates.json
+            build/comparison-relaxpack/Host-package
+            build/comparison-relaxpack/Viewer-package
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload comparison evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-role-comparison-${{ matrix.deployment }}
+          path: |
+            build/comparison.json
+            build/comparison-inno-test/result.json
+            build/comparison-relaxpack-test/fresh-results.json
+          if-no-files-found: ignore

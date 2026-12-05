@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using RelaxDesk.Core;
@@ -12,6 +13,9 @@ using RelaxDesk.Windows;
 
 internal static class MicrophoneSmoke
 {
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern uint GetCurrentThreadId();
+
     public static void MeasureDesktopCheck()
     {
         const int samples = 2000;
@@ -120,7 +124,7 @@ internal static class MicrophoneSmoke
                 if (formatOnly)
                 {
                     stage = "mix-format";
-                    var format = WindowsAudio.ReadMicrophoneMixFormat(deviceId!);
+                    var format = WindowsAudio.ReadMicrophoneMixFormat(deviceId!, Console.WriteLine);
                     passed = format.Rate == MicrophoneProtocol.SampleRate && format.Channels == 1;
                     Console.WriteLine($"{label} WASAPI mix rate={format.Rate} channels={format.Channels} bits={format.Bits} tag=0x{format.Tag:X4} result={(passed ? "PASS" : "FAIL")}");
                     return;
@@ -134,14 +138,26 @@ internal static class MicrophoneSmoke
                 stage = "capture";
                 int samples = 0, nonzero = 0, notifications = 0, discontinuities = 0;
                 var tone = toneHz is int frequency ? new ToneProbe(frequency) : null;
+                string? timingPath = virtualEndpoint ? Environment.GetEnvironmentVariable("RELAXDESK_WASAPI_PACKET_LOG") : null;
+                List<MicrophonePacketTiming>? timings = string.IsNullOrEmpty(timingPath) ? null : new(512);
+                Action<MicrophonePacketTiming>? observe = timings is null ? null : timings.Add;
+                List<(long Start, long End, bool Signaled)>? waits = timings is null ? null : new(512);
+                uint nativeThread = waits is null ? 0 : GetCurrentThreadId();
+                long anchorQpc = waits is null ? 0 : Stopwatch.GetTimestamp();
+                var anchorUtc = waits is null ? default : DateTimeOffset.UtcNow;
+                if (timings is not null)
+                    Console.WriteLine($"{label} WASAPI buffer_frames={capture.CaptureBufferFrames} mmcss={capture.HasAudioScheduling}");
                 Console.WriteLine($"{label} WASAPI ready utc={DateTimeOffset.UtcNow:O} duration_seconds={seconds} mode={mode}" +
                     (toneHz is int expectedFrequency ? $" tone_hz={expectedFrequency}" : ""));
                 var elapsed = Stopwatch.StartNew();
                 while (elapsed.Elapsed < duration)
                 {
-                    if (!ready.WaitOne(100)) continue;
+                    long waitStart = waits is null ? 0 : Stopwatch.GetTimestamp();
+                    bool signaled = ready.WaitOne(100);
+                    waits?.Add((waitStart, Stopwatch.GetTimestamp(), signaled));
+                    if (!signaled) continue;
                     notifications++;
-                    while (elapsed.Elapsed < duration && capture.ReadMicrophone() is { } packet)
+                    while (elapsed.Elapsed < duration && capture.ReadMicrophone(observe) is { } packet)
                     {
                         // The first packet can describe the stream's initial boundary.
                         if (samples > 0 && packet.Discontinuity) discontinuities++;
@@ -156,13 +172,30 @@ internal static class MicrophoneSmoke
                     (expectSignal ? nonzero > 0 : nonzero == 0 && discontinuities == 0);
                 if (tone is not null) passed &= tone.Matches >= 25 * (seconds - 1) && tone.MaximumGap <= 25 && discontinuities == 0;
                 Console.WriteLine($"{label} WASAPI utc={DateTimeOffset.UtcNow:O} notifications={notifications} samples={samples} nonzero={nonzero} discontinuities={discontinuities} tone_frames={tone?.Matches ?? 0} max_tone_gap_frames={tone?.MaximumGap ?? 0} result={(passed ? "PASS" : "FAIL")}");
+                if (timings is not null)
+                {
+                    using var writer = new StreamWriter(timingPath!);
+                    writer.WriteLine($"qpc_frequency,{Stopwatch.Frequency}");
+                    writer.WriteLine("read_started_qpc,buffer_returned_qpc,released_qpc,device_position,clock_100ns,frames,flags");
+                    foreach (var packet in timings)
+                        writer.WriteLine($"{packet.ReadStarted},{packet.BufferReturned},{packet.Released},{packet.DevicePosition},{packet.Clock100ns},{packet.Frames},{packet.Flags}");
+                    using var waitWriter = new StreamWriter(timingPath + ".waits.csv");
+                    waitWriter.WriteLine($"thread_id,{nativeThread},anchor_qpc,{anchorQpc},anchor_utc,{anchorUtc:O},qpc_frequency,{Stopwatch.Frequency}");
+                    waitWriter.WriteLine("start_qpc,end_qpc,signaled");
+                    foreach (var wait in waits!)
+                        waitWriter.WriteLine($"{wait.Start},{wait.End},{wait.Signaled}");
+                }
             }
             catch (WindowsSessionUnavailableException error)
             {
+                if (error.Data["WasapiOperation"] is string operation)
+                    Console.Error.WriteLine($"{label} failed call={operation}");
                 Console.Error.WriteLine($"{label} WASAPI stage={stage} reason=interactive-desktop-unavailable detail={error.Reason}");
             }
             catch (Exception error)
             {
+                if (error.Data["WasapiOperation"] is string operation)
+                    Console.Error.WriteLine($"{label} failed call={operation}");
                 Console.Error.WriteLine($"{label} WASAPI stage={stage} utc={DateTimeOffset.UtcNow:O} mode={mode} type={error.GetType().Name} HRESULT=0x{error.HResult:X8}");
             }
         }) { IsBackground = true, Name = "RelaxDesk virtual microphone verification" };

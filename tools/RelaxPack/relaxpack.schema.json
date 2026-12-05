@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RelaxPack project v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "product", "sources"],
+  "if": { "required": ["installedAppIcon"], "properties": { "installedAppIcon": { "type": "string" } } },
+  "then": { "required": ["registerInstalledApp"], "properties": { "registerInstalledApp": { "const": true } } },
+  "allOf": [
+    {
+      "if": { "required": ["scope"], "properties": { "scope": { "const": "machine" } } },
+      "then": {
+        "properties": {
+          "installDirectory": { "enum": [null, "{programFiles}/RelaxPack.{productId}/App"] },
+          "launchAfterInstall": { "type": "null" },
+          "shortcuts": { "maxItems": 0 },
+          "registry": { "maxItems": 0 },
+          "environmentVariables": { "maxItems": 0 },
+          "actions": { "maxItems": 0 }
+        }
+      },
+      "else": {
+        "properties": {
+          "installDirectory": { "pattern": "^\\{localAppData\\}/.+$", "default": "{localAppData}/Programs/{productId}" },
+          "services": { "maxItems": 0 },
+          "drivers": { "maxItems": 0 }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "version", "publisher"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$", "description": "Stable product identifier. Keep it unchanged across releases so Setup can recognize an installation for upgrade, repair, or uninstall." },
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+){1,3}$" },
+        "publisher": { "type": "string", "minLength": 1 }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["directory"],
+        "properties": {
+          "directory": { "type": "string", "minLength": 1, "description": "Path relative to the project JSON." },
+          "destination": { "type": "string", "default": "", "description": "Forward-slash subdirectory in the installation root." },
+          "include": { "$ref": "#/$defs/globs", "description": "Select files relative to this source. Omit or use an empty list to select all files." },
+          "exclude": { "$ref": "#/$defs/globs", "description": "Exclude matching files even if they also match include." },
+          "component": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$", "description": "ID of an optional component. Omit to assign these files to the base installation." }
+        }
+      }
+    },
+    "portableZip": { "type": "boolean", "default": false },
+    "compression": { "enum": ["optimal", "fastest", "smallestSize", "solidBrotli", "solidBrotliDedup", "none", null], "default": "optimal" },
+    "scope": { "enum": ["user", "machine", null], "default": "user", "description": "User scope installs without elevation. Machine scope requires administrator approval and uses a fixed Program Files location." },
+    "registerInstalledApp": { "type": "boolean", "default": false, "description": "Register the installation in Windows Installed Apps for the selected scope." },
+    "installedAppIcon": { "type": ["string", "null"], "pattern": "\\.(?:[Ee][Xx][Ee]|[Ii][Cc][Oo])$", "description": "Required payload file destination for the Installed Apps icon. Requires registerInstalledApp to be true." },
+    "launchAfterInstall": { "type": ["string", "null"], "pattern": "\\.[Ee][Xx][Ee]$", "description": "Required executable destination offered after a successful interactive user installation." },
+    "drivers": {
+      "type": ["array", "null"],
+      "maxItems": 16,
+      "description": "Machine-scope driver declarations for validation and planning. Compilation is blocked until driver deployment is available.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "inf", "catalog", "architecture", "mode", "members"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" },
+          "inf": { "type": "string", "pattern": "\\.[Ii][Nn][Ff]$" },
+          "catalog": { "type": "string", "pattern": "\\.[Cc][Aa][Tt]$" },
+          "architecture": { "enum": ["x64", "arm64"] },
+          "mode": { "enum": ["store", "pnp", "root"] },
+          "members": {
+            "type": "array", "minItems": 1, "maxItems": 512, "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 },
+            "contains": { "pattern": "\\.[Ss][Yy][Ss]$" }
+          },
+          "hardwareId": { "type": ["string", "null"], "minLength": 1, "maxLength": 200 },
+          "component": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" }
+        },
+        "if": { "properties": { "mode": { "const": "store" } } },
+        "then": { "properties": { "hardwareId": { "type": "null" } } },
+        "else": { "required": ["hardwareId"], "properties": { "hardwareId": { "type": "string" } } }
+      }
+    },
+    "services": {
+      "type": ["array", "null"],
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "displayName", "executable"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$", "description": "Unique Windows service name starting with the product ID followed by a dot." },
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "executable": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$" },
+          "automaticStart": { "type": "boolean", "default": false, "description": "Start with Windows. Setup leaves the service stopped after registering it." }
+        }
+      }
+    },
+    "actions": {
+      "type": ["array", "null"],
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["phase", "executable"],
+        "properties": {
+          "phase": { "enum": ["preInstall", "postInstall", "preUninstall", "postUninstall"], "description": "Run before or after the file transaction commits. Pre-action failure stops commit. Post-action failure is reported after commit." },
+          "executable": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$", "description": "Required payload .exe destination, relative to the installation root. Setup requests consent or requires --allow-actions in silent mode." },
+          "arguments": { "type": ["array", "null"], "maxItems": 64, "items": { "type": "string", "maxLength": 1024 }, "description": "Literal process arguments, passed as separate values." },
+          "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 60 }
+        }
+      }
+    },
+    "environmentVariables": {
+      "type": ["array", "null"],
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "value"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$" },
+          "value": { "type": "string", "maxLength": 16384, "description": "Complete current-user environment value. Setup expands the case-sensitive {installDir} variable to the resolved installation directory." }
+        }
+      }
+    },
+    "registry": {
+      "type": ["array", "null"],
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "name", "value"],
+        "properties": {
+          "key": { "type": "string", "maxLength": 240, "pattern": "^[Ss][Oo][Ff][Tt][Ww][Aa][Rr][Ee]/.+" },
+          "name": { "type": "string", "maxLength": 128, "description": "Current-user registry value name. Use an empty string for the key's default value." },
+          "value": { "type": "string", "maxLength": 16384, "description": "REG_SZ data or an unsigned decimal integer string. In string values, Setup expands the case-sensitive {installDir} variable to the resolved installation directory." },
+          "dword": { "type": "boolean", "default": false, "description": "Write REG_DWORD using a decimal string from 0 to 4294967295." },
+          "qword": { "type": "boolean", "default": false, "description": "Write REG_QWORD using a decimal string from 0 to 18446744073709551615." },
+          "expandString": { "type": "boolean", "default": false, "description": "Write REG_EXPAND_SZ and preserve Windows percent-delimited environment references for expansion when read." }
+        },
+        "not": { "required": ["dword", "qword"], "properties": { "dword": { "const": true }, "qword": { "const": true } } },
+        "allOf": [
+          {
+            "if": { "required": ["dword"], "properties": { "dword": { "const": true } } },
+            "then": { "properties": { "value": { "$ref": "#/$defs/uint32Decimal" } } }
+          },
+          {
+            "if": { "required": ["qword"], "properties": { "qword": { "const": true } } },
+            "then": { "properties": { "value": { "$ref": "#/$defs/uint64Decimal" } } }
+          },
+          {
+            "if": { "required": ["expandString"], "properties": { "expandString": { "const": true } } },
+            "then": { "properties": { "dword": { "const": false }, "qword": { "const": false } } }
+          }
+        ]
+      }
+    },
+    "shortcuts": {
+      "type": ["array", "null"],
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "location", "target"],
+        "if": { "properties": { "location": { "const": "desktop" } } },
+        "then": { "properties": { "group": { "type": "null" } } },
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "location": { "enum": ["desktop", "startMenu"] },
+          "group": { "type": ["string", "null"], "minLength": 1, "maxLength": 100, "description": "Optional Start menu folder name." },
+          "component": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$", "description": "Optional component ID that enables this shortcut independently of its target file." },
+          "target": { "type": "string", "pattern": "\\.[Ee][Xx][Ee]$" }
+        }
+      }
+    },
+    "installDirectory": { "type": ["string", "null"], "description": "Optional directory template. User scope starts with {localAppData}/ and supports {productId} as a whole segment. Machine scope uses {programFiles}/RelaxPack.{productId}/App." },
+    "components": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" },
+          "name": { "type": "string", "minLength": 1 },
+          "default": { "type": "boolean", "default": false }
+        }
+      }
+    },
+    "componentTranslations": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["component", "language", "name", "description"],
+        "properties": {
+          "component": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,79}$" },
+          "language": { "type": "string", "maxLength": 35, "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 500 }
+        }
+      }
+    },
+    "icon": { "type": ["string", "null"], "pattern": "\\.[Ii][Cc][Oo]$" },
+    "installerCatalogs": {
+      "type": ["array", "null"],
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["language", "messages"],
+        "properties": {
+          "language": { "type": "string", "maxLength": 35, "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$" },
+          "messages": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 128,
+            "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}$" },
+            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "\\S" }
+          }
+        }
+      }
+    },
+    "branding": {
+      "type": ["array", "null"],
+      "contains": { "properties": { "language": { "pattern": "^[eE][nN]-[uU][sS]$" } }, "required": ["language"] },
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["language", "title", "description"],
+        "properties": {
+          "language": { "type": "string", "maxLength": 35, "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 500 }
+        }
+      }
+    },
+    "licenses": {
+      "type": ["array", "null"],
+      "contains": { "properties": { "language": { "pattern": "^[eE][nN]-[uU][sS]$" } }, "required": ["language"] },
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["language", "text"],
+        "properties": {
+          "language": { "type": "string", "maxLength": 35, "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$" },
+          "text": { "type": "string", "minLength": 1, "maxLength": 65536 }
+        }
+      }
+    },
+    "runtimeRequirements": {
+      "type": ["array", "null"],
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["framework", "minimumVersion", "architecture"],
+        "properties": {
+          "framework": { "enum": ["Microsoft.NETCore.App", "Microsoft.WindowsDesktop.App", "Microsoft.AspNetCore.App"] },
+          "minimumVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+          "architecture": { "enum": ["x64", "x86", "arm64"] },
+          "component": { "type": "string", "minLength": 1 },
+          "exactVersion": { "type": "boolean", "default": false, "description": "Require the specified patch version exactly." },
+          "rollForward": { "enum": ["Minor", "LatestMinor", "Major", "LatestMajor", null], "description": "Allow an installed runtime above the specified major/minor branch according to this .NET policy. Omit to allow patches only." }
+        },
+        "if": { "required": ["exactVersion"], "properties": { "exactVersion": { "const": true } } },
+        "then": { "properties": { "rollForward": { "type": "null" } } }
+      }
+    }
+  },
+  "$defs": {
+    "uint32Decimal": {
+      "$comment": "Accept leading zeros. The alternatives match shorter numbers, the upper bound, or a number whose first differing digit is below the upper bound.",
+      "pattern": "^0*(?:[0-9]{1,9}|4294967295|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]|429496729[0-4])(?![\\s\\S])"
+    },
+    "uint64Decimal": {
+      "$comment": "The same decimal-string rule as uint32Decimal, with the unsigned 64-bit upper bound.",
+      "pattern": "^0*(?:[0-9]{1,19}|18446744073709551615|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-4])(?![\\s\\S])"
+    },
+    "globs": {
+      "type": ["array", "null"],
+      "items": { "type": "string", "minLength": 1, "description": "Use forward slashes. * matches within one segment, ? matches one character, and ** crosses directories." }
+    }
+  }
+}

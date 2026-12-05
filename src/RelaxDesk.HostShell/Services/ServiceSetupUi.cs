@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using RelaxDesk.Windows;
 using RelaxDesk.Session;
+using RelaxDesk.Core;
 
 namespace RelaxDesk.HostShell;
 

@@ -2,7 +2,7 @@
 
 Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。日常包需要目标机安装 .NET 11 Desktop Runtime（x64）。正式发布用自包含包，目标机无需另装 .NET。两个包都随附 FFmpeg，应用从自身目录自动识别。源码构建要求见[项目 README](../README.md)。
 
-安装向导和错误提示内建英语、简体中文、日语、法语和西班牙语；系统语言匹配时自动选择，否则显示语言选择页。桌面与开始菜单快捷方式使用全球通用的英文名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`，不随安装语言改变，避免同一应用因切换语言产生多个入口。
+RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌面与开始菜单快捷方式使用固定名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`。
 
 ## 安装
 
@@ -18,11 +18,51 @@ Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe`
 
 关闭对应程序后安装新版本或重新安装。文件被占用、被修改或收据不匹配时先检查提示，不要强制覆盖未知文件。配置、设备信任、日志等数据与程序目录分开，卸载应用不意味着清空全部个人数据。
 
+从 Inno 版本切换至 RelaxPack 时，先按角色卸载原安装，再运行新安装包。安装程序复用默认目录。回退时先卸载 RelaxPack，再按角色安装 Inno 版本。两种部署模式已在 Windows Home 的干净标准账户中完成静默切换、Viewer 数据保留和回退验收。[迁移验收](../packaging/relaxpack/README.md)
+
 从旧的中文快捷方式版本升级时，安装器会在确认旧快捷方式指向本次安装目录后将其移除，避免旧版本文件清理后留下失效入口；不指向本安装目录的快捷方式不会被改动。
 
 在 Windows“应用和功能”中按角色卸载。不再使用系统服务时，先在 Host 中明确卸载服务，再卸载 Host 应用；卸载普通应用不会代替机器级服务维护。
 
-## 从源码构建 EXE 安装包
+## 从源码构建标准 RelaxPack 安装包
+
+在 Windows x64 上从仓库根目录执行以下命令。发布时先用 `-SelfContained` 生成两个角色 ZIP，再交给独立的 RelaxPack CLI 和安装引擎。
+
+```powershell
+$roles = 'build/release-roles'
+./scripts/package-roles.ps1 -OutputDirectory $roles -SelfContained
+./scripts/package-installers.ps1 -RoleDirectory $roles -OutputDirectory build/release-installers
+```
+
+已有工具包时，可用 `-ToolsDirectory` 指向解压后的 RelaxPack bundle。也可传 `-Cli` 指定 EXE、DLL 或工具目录，按需加 `-Engine` 指向原生 x64 bootstrapper。省略工具参数会从源码构建。角色 ZIP 默认要与当前提交匹配；复用历史产物时，用 `-SourceRevision` 提供 ZIP 元数据记录的完整提交。角色包和安装器的输出都应使用 `build/` 下的新目录。
+
+| 失败阶段 | 优先检查 |
+| --- | --- |
+| 角色依赖或应用发布 | `scripts/package-roles.ps1` 的阶段标题和构建输出。检查工作区状态、原生 DLL、FFmpeg 归档，以及日志中列出的 Host 或 Viewer 项目。 |
+| 找不到工具或引擎 | `scripts/package-installers.ps1` 的工具选择参数，以及 RelaxPack 的[发布步骤](../tools/RelaxPack/README.md#publish-and-verify-a-tools-bundle)。 |
+| ZIP 哈希、版本、提交或部署模式不匹配 | `packaging/relaxpack/Build-RoleCandidates.ps1` 的输入验证。检查角色 ZIP、同名 `.sha256`、角色元数据和 `-SourceRevision`。 |
+| 编译或签名失败 | 查看 CLI 的 stderr（`code`、`message`、`diagnostic.path`），对照输出目录里的 `work/Host.json` 或 `work/Viewer.json`。先用同一个 CLI 运行 `validate PROJECT` 或 `plan --deployment PROJECT`。 |
+| 交付文件校验失败 | `scripts/package-relaxpack-installers.ps1` 将 `work/candidates.json` 里的哈希和大小与根目录 EXE 比较。检查两处产物，再用新目录重跑。 |
+
+用 `Get-Help ./scripts/package-installers.ps1 -Full` 查看工具选择和签名参数，使用 `Get-Help ./scripts/package-roles.ps1 -Full` 查看角色依赖参数。
+
+交付目录根下有两份固定名称的 EXE、`SHA256SUMS.txt` 和 `candidates.json`。`work` 下是构建中间文件。标准包启用已安装应用登记、开始菜单、可选桌面快捷方式、完成页打开应用和 Viewer 的 `rdesk.exe` 别名。应用发布文件和设备配置继续分开存放。
+
+默认生成未签名产物。需要 Authenticode 时，将 `-SignTool` 和 `-CertificateThumbprint` 传给 `package-installers.ps1`，可另外提供 RFC 3161 时间戳服务 `-TimestampUrl`。脚本在签名完成后生成校验文件，清单以 `AUTHENTICODE_SIGNED` 标出签名包。分发前应按 Windows Authenticode 策略验证签名链。
+
+两个 Setup.exe 和安装对话框使用对应角色的图标。构建脚本从角色载荷标注的提交读取图标，避免混用当前工作区的品牌资源。
+
+标准名称的框架依赖 Host 和 Viewer 已在 Windows Home 的干净标准账户中通过验收。静默安装未指定目录，确认了默认位置、显式选择桌面组件后的两类快捷方式、已安装应用登记、Viewer 的 `rdesk.exe` Shell 启动，以及缓存卸载后的清理。该次验收验证的是本地构建产物。
+
+随后下载并校验了 `7a69831` 的四个标准 CI 安装包，两种部署模式各在独立的 Windows Home 标准账户中通过同一套验收。两轮还核对了应用版本、登记图标和安装大小，以及安装目录外数据的保留。CI 对照的两种迁移模式各通过 81 项检查，包含标准快捷方式和 Inno 回退。[标准交付与迁移报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47117131627#artifacts)
+
+使用干净的 Windows 标准账户复测交付目录。脚本会操作该账户的默认 RelaxDesk 目录、快捷方式、应用登记和 Viewer 别名。存在同名安装或登记时会停止。
+
+```powershell
+./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -VerifyStandardDelivery -NextCandidates build/release-installers -OutputDirectory build/standard-delivery-test
+```
+
+## 使用 Inno Setup 构建回退包
 
 在 Windows x64 构建机的 PowerShell 中，从仓库根目录执行。准备 README 所列的 .NET SDK 和 C++20 工具链。两个打包脚本都要求当前提交已提交且工作区干净（`git status --short` 无输出）。便携包和安装器必须基于同一个提交。
 
@@ -51,7 +91,7 @@ Host 和 Viewer 角色包默认构建并包含 libjuice 1.7.6。两份包的清�
 
 .NET 依赖模式为默认设置。正式发布时给第一条命令加 `-SelfContained`，让 Host 和 Viewer 携带 .NET 运行时。Host 的特权服务和输入辅助进程按现有部署契约始终携带自己的运行时。第一步生成两个便携 ZIP 和对应的 `.sha256` 文件。已有同一提交的两个 ZIP 和校验文件时，可以把 `$roles` 指向该目录并直接做第二步。两个输出路径都必须是 `build/` 下尚不存在的目录。打包失败后重试时使用新的输出路径。
 
-第一个脚本会缓存并校验 FFmpeg 9.1 Essentials ZIP。离线构建可用 `-FfmpegArchive` 指定同一归档。FFmpeg 的许可证和构建说明随包附带。公开分发时还需安排可获得与该二进制对应的完整源码，参考 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。
+第一个脚本会缓存并校验 FFmpeg 9.1 Essentials ZIP。发布者网站下载失败时会尝试同一发布者的 GitHub Release，两处下载都必须通过同一个固定的 SHA-256 校验。离线构建可用 `-FfmpegArchive` 指定同一归档。FFmpeg 的许可证和构建说明随包附带。公开分发时还需安排可获得与该二进制对应的完整源码，参考 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。
 
 第二步生成 `RelaxDesk-Host-Setup-x64.exe`、`RelaxDesk-Viewer-Setup-x64.exe`、各自的 `.sha256` 文件和 `installers.json`。交付时用 `installers.json` 核对版本、源码提交和 SHA-256。编译器的签名与产物的签名是两回事，当前脚本生成的 EXE 标记为 `UNSIGNED_EXPERIMENTAL`。
 
@@ -60,16 +100,6 @@ Host 和 Viewer 角色包默认构建并包含 libjuice 1.7.6。两份包的清�
 ```powershell
 .\scripts\test-exe-installers.ps1 -InstallerDirectory $installers -OutputDirectory "build/installer-test-$rev-$stamp" -RunUserIntegration -SkipMachineServicePreview
 ```
-
-## C# 专用安装器预研
-
-状态为待排期。现阶段发布继续使用上面的 Inno Setup 流程。
-
-第一轮拟新增一个 C# 安装器项目，复用 `package-roles.ps1` 生成的 Host 和 Viewer ZIP，分别嵌入对应的 ZIP、SHA-256、角色、版本和 Git 提交号，发布为两个自包含的 Windows x64 EXE。安装器先校验内嵌 ZIP，再解压到当前用户安装目录下的临时目录，检查路径越界、重复条目和包内文件哈希。校验完成后放入版本目录，创建桌面和开始菜单快捷方式。检测到已有 Inno 安装时，提示用户并退出。
-
-第一轮验收是在干净的 Windows 测试账号中，用同一提交的 ZIP 生成两个 EXE，分别完成首次安装并通过快捷方式启动 Host 和 Viewer。记录构建命令、产物 SHA-256 和实测结果。
-
-正式接替前再实现并验证同角色并发安装保护、文件占用处理、升级中断恢复、卸载和旧 Inno 版本迁移。卸载按安装收据清理并保留配置、设备信任和日志。还需补齐“已安装的应用”条目、Viewer 的 Win+R `rdesk` 命令及多语言支持，并在 Windows 10/11 Home 验证安装、升级和卸载。系统服务仍由 Host 管理。
 
 ## 发行限制
 

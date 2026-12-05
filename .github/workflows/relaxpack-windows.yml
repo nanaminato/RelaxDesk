@@ -1,0 +1,119 @@
+name: RelaxPack Windows acceptance
+
+on:
+  push:
+    paths:
+      - 'tools/RelaxPack/**'
+      - '.github/workflows/relaxpack-windows.yml'
+  pull_request:
+    paths:
+      - 'tools/RelaxPack/**'
+      - '.github/workflows/relaxpack-windows.yml'
+  workflow_dispatch:
+    inputs:
+      publish_self_contained:
+        description: Also publish and verify self-contained tools
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relaxpack-windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            architecture: x64
+          - runner: windows-11-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          global-json-file: tools/RelaxPack/global.json
+      - name: Export tracked RelaxPack sources outside the checkout
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'relaxpack-source.zip'
+          $source = Join-Path $env:RUNNER_TEMP 'relaxpack-standalone'
+          git archive --format=zip --output=$archive HEAD:tools/RelaxPack
+          if ($LASTEXITCODE) { throw 'RelaxPack source export failed' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $source
+          git -C $source rev-parse --show-toplevel 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'The exported sources are inside a Git worktree' }
+          exit 0
+      - name: Build exported sources and run installer acceptance
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/relaxpack-standalone
+        run: |
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+          $native = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+          if ($native -cne '${{ matrix.architecture }}') { throw "Unexpected runner architecture: $native" }
+          ./verify.ps1 -Authenticode *>&1 | Tee-Object -FilePath out/acceptance.log
+      - name: Exercise Windows Service Control Manager
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/relaxpack-standalone
+        run: |
+          ./examples/windows-service/Test-ServicePackage.ps1 -RunElevated `
+            -Cli src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll `
+            -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe `
+            -OutputDirectory out/service-acceptance
+      - name: Upload clean Windows VM runtime kit
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-no-dotnet-vm-kit-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/relaxpack-standalone/out/acceptance/no-dotnet-vm-kit
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload acceptance log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-windows-acceptance-log-${{ matrix.architecture }}
+          path: |
+            ${{ runner.temp }}/relaxpack-standalone/out/acceptance.log
+            ${{ runner.temp }}/relaxpack-standalone/out/service-acceptance/service-result.json
+          if-no-files-found: ignore
+      - name: Publish framework-dependent Windows tools
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/relaxpack-standalone
+        run: |
+          $architecture = '${{ matrix.architecture }}'
+          $runtime = "win-$architecture"
+          ./publish-tools.ps1 -Runtime $runtime -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe
+          ./verify-tools.ps1 -Bundle "out/tools-$runtime" -Architecture $architecture -OutputDirectory out/tools-smoke
+      - name: Upload framework-dependent Windows tools
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-tools-win-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/relaxpack-standalone/out/tools-win-${{ matrix.architecture }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish self-contained Windows tools
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_self_contained
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/relaxpack-standalone
+        run: |
+          $architecture = '${{ matrix.architecture }}'
+          $runtime = "win-$architecture"
+          ./publish-tools.ps1 -Runtime $runtime -SelfContained -Engine out/acceptance/engine/RelaxPack.Bootstrapper.exe
+          ./verify-tools.ps1 -Bundle "out/tools-$runtime-self-contained" -Architecture $architecture -OutputDirectory out/tools-smoke-self-contained -SelfContained
+      - name: Upload self-contained Windows tools
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_self_contained
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relaxpack-tools-win-${{ matrix.architecture }}-self-contained
+          path: ${{ runner.temp }}/relaxpack-standalone/out/tools-win-${{ matrix.architecture }}-self-contained/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,6 +1,7 @@
 using System.IO;
 using RelaxDesk.Windows;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;

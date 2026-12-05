@@ -2,9 +2,9 @@
 
 ## 当前可运行范围
 
-Host 驱动写入链路已接到本机 Broker 协议和内核 I/O 分发。设计在控制会话本机批准、附件绑定和 Windows 登录复核后，由 LocalSystem Broker 消费该登录的单次批准，再将私有设备写入句柄复制给已认证进程。内核检查写入进程、登录、代次和设备电源状态。Broker 管道结束或租约撤销时，Broker 撤销该文件上下文。驱动在后续写入检测到 Broker 进程已退出时也会撤销。停止或移除设备时清除对应的 miniport 授权。
+机器服务模式下，Host 只向建立会话前已记住的 Viewer 设备提供驱动转发资格。Viewer 显式开启麦克风时，LocalSystem Broker 核对当前 Windows 登录，以该用户身份检查现有设备信任列表，并通过附件要求 Viewer 对一次性挑战签名。签名绑定当前 TLS 证书。Broker 验证设备密钥并复查信任后，才可为该登录签发写入句柄。Host 端无需逐次确认。Broker 管道结束或 Windows 会话租约撤销时，Broker 撤销对应句柄授权。
 
-生产隔离门槛在 Broker 和驱动中均固定关闭。默认组件不会签发句柄或注册私有控制设备。当前服务组合尚未提供本机单次批准签发器，默认 WaveRT 输出继续使用静音。TLS 回环使用模拟驱动。真实句柄签发、已安装驱动的 I/O 及跨登录会话读取隔离均待实测。
+生产隔离门槛在 Host、Broker 和驱动中继续保持禁用。默认组件不会签发句柄或注册私有控制设备，默认 WaveRT 输出继续使用静音。运行 `dotnet run --project src/RelaxDesk.Smoke -- --virtual-microphone-authorization` 可在没有驱动和 Opus 的环境验证设备信任、挑战签名、重放拒绝和撤销。真实句柄签发、已安装驱动的 I/O 及跨登录会话读取隔离均待实测。
 
 安装器运行时检查使用隔离的非提权测试配方和占位载荷。通过 `/DIR` 指定其他目录时，安装器在写入前返回 7，并输出要求使用默认 Host 目录的提示。编译检查也确认 Viewer 拒绝启用机器级 Host 配方。此测试未执行管理员安装或 PnP 操作。
 
@@ -16,7 +16,7 @@ Host 驱动写入链路已接到本机 Broker 协议和内核 I/O 分发。设�
 
 当前 Windows 验证环境中，PnP 探针未发现 RelaxDesk 虚拟麦克风实例，当前用户和本机个人证书存储也未枚举到代码签名证书。Release 合成音源通过 Opus 和证书固定 TLS 回环。2,000 帧测得编解码耗时 p95 为 0.051 ms，进程 CPU 时间增量 109.4 ms，Opus 负载 32.4 kbit/s，进程工作集 30.0 MiB，TLS 首次发送至测试接收端 29.3 ms。该测量范围截止于测试接收端，完整录音链路的延迟和兼容性仍待实测。
 
-当前交付是 Windows 音频基础和可执行回环验证。Windows WASAPI 可以枚举输入设备、选择默认通信麦克风或指定端点，并请求共享模式 48 kHz 单声道 PCM16。采集工作器按需创建，在设备失效时有限重试，并支持切换设备、调整码率、静音、增益和峰值。源端按 20 ms 编帧，默认 Opus 32 kbit/s。发送队列容量为两帧，已经排队超过 100 ms 的样本丢弃。接收缓冲最多六帧，播放前等待两帧。延迟过久或重复到达的帧丢弃，最多连续补偿三帧，之后送静音。回环使用证书固定的 TLS 与合成接收器。Host 侧授权模型要求双方分别确认，并将一次性附件票据绑定到已认证控制会话、Windows Session ID、用户 SID 与登录 LUID。票据八秒内有效。撤销后停止接收器输出，接收器清理结束后才可将端点租给下一连接。当前测试验证了应用层生命周期，Windows 音频设备读端隔离仍需验证。
+当前交付是 Windows 音频基础和可执行回环验证。Windows WASAPI 可以枚举输入设备、选择默认通信麦克风或指定端点，并请求共享模式 48 kHz 单声道 PCM16。采集工作器按需创建，在设备失效时有限重试，并支持切换设备、调整码率、静音、增益和峰值。源端按 20 ms 编帧，默认 Opus 32 kbit/s。发送队列容量为两帧，已经排队超过 100 ms 的样本丢弃。接收缓冲最多六帧，播放前等待两帧。延迟过久或重复到达的帧丢弃，最多连续补偿三帧，之后送静音。回环使用证书固定的 TLS 与合成接收器。Host 侧要求目标设备在会话建立前已获信任，由 Viewer 本次显式开启，并将一次性附件票据绑定到已认证控制会话、Windows Session ID、用户 SID 与登录 LUID。票据八秒内有效。撤销后停止接收器输出，接收器清理结束后才可将端点租给下一连接。当前测试验证了应用层生命周期，Windows 音频设备读端隔离仍需验证。
 
 Windows Viewer 在 Opus 随包提供时提议麦克风格式。正式 Host 目前返回不可用或驱动诊断状态。仅本机回环的合成 Host 测试模式会确认格式、处理启停、解码合成音频并保持视频连接。该模式把 PCM 送到用于验收的接收器，Windows 端点仍保持静音。现有系统音频继续使用独立通道和 PCM 流。Android 采集按 Windows 端验收通过后再实施。
 
@@ -42,7 +42,7 @@ ACX 也已纳入评估。其捕获回调按 ACX 流对象交付捕获包，公�
 
 每流音频效果 SFX 在捕获音频分流后运行，但 Windows 10 的 RAW 流可以绕过 SFX。依赖 SFX 拦截驱动中的私有 PCM 会留下绕过路径，只在 SFX 中注入 PCM 又会遗漏 RAW 客户端。验收时需分别检查共享模式、可用时的 RAW 与独占模式，以及直接打开 KS 采集接口的路径。任何未经授权的读取路径都必须拒绝访问或只得到静音。 [Microsoft APO 架构](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/audio-processing-object-architecture)
 
-独立的 Viewer → Host 麦克风流复用现有会话票据、证书校验和 TLS 附件机制。Host 的本机授权与 Viewer 的本次显式开启共同允许采集。停止、重连和更换目标登录会使旧代次失效。设备状态走控制消息，Opus 载荷走独立附件。Viewer 用控制往返时间和本地发送队列丢帧次数判断拥塞，连续三次高延迟或队列丢帧后降至 20 kbit/s，连续八次低延迟且无队列丢帧后恢复至 32 kbit/s。
+独立的 Viewer → Host 麦克风流复用现有会话票据、证书校验和 TLS 附件机制。Host 上已有的设备信任、Broker 的本次设备证明与 Viewer 的显式开启共同授权采集。停止、重连和更换目标登录会使旧代次失效。设备状态走控制消息，Opus 载荷走独立附件。Viewer 用控制往返时间和本地发送队列丢帧次数判断拥塞，连续三次高延迟或队列丢帧后降至 20 kbit/s，连续八次低延迟且无队列丢帧后恢复至 32 kbit/s。
 
 驱动侧 PCM 缓冲只保留最近 60 ms，绑定登录会话和单调递增的采集代次。生产者失联 150 ms、授权撤销或设备离开工作电源状态时，读端收到静音，旧数据清空。休眠期间拒绝绑定和写入，唤醒需要取得当前电源周期的新授权。用户态原生测试和跨语言回放覆盖缓冲行为。生产 IOCTL 路由及可验证读端身份的 WaveRT PCM 接入仍待实现。
 
@@ -88,6 +88,7 @@ Host 本机设置中的「安装或升级虚拟麦克风」和「卸载虚拟麦
 git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/source
 ./scripts/build-microphone-opus.ps1
 ./scripts/test-virtual-microphone-buffer.ps1
+./scripts/test-virtual-microphone-format.ps1
 ./scripts/build-virtual-microphone-driver.ps1
 dotnet build RelaxDesk.sln -c Release --artifacts-path build/microphone -p:RelaxDeskOpusDirectory="$PWD/build/opus/codec"
 ./build/microphone/bin/RelaxDesk.Tests/release/RelaxDesk.Tests.exe --microphone-contracts
@@ -182,6 +183,8 @@ WASAPI 共享模式由 Windows 音频引擎在应用捕获缓冲区与设备之�
 
 当前工作区没有 Microsoft 签名的设备驱动包。正式 Windows Server 驱动需要通过 HLK 并由 Microsoft 硬件签名流程签名。客户端与 Server 可统一沿用 HLK 线路。 [WDK](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk) · [驱动签名选项](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings)
 
+2026-12-05 从提交 `7f46cbd` 重新构建了 x64 `0.1.0.1` 的送签输入。WDK NuGet 的 Microsoft 作者与仓库签名均通过验证，InfVerif 和 Inf2Cat 通过，Inf2Cat 报告零错误、零警告。三件套归档 `RelaxDeskVirtualMicrophone-0.1.0.1-x64-UNSIGNED.zip` 的 SHA-256 为 `FEC66588487CCFAEE73A491FB97E81210C7C0BCE37E83D8578CC85EC73F83442`。本地的 `signing-input.json` 记录了源提交、WDK 哈希和每个文件的字节数及 SHA-256。RelaxPack 的部署预检拒绝了此未签名输入。收到正式签名包后，应使用返回的三件套重新计算摘要，再分别生成 Mixed 和 Self-contained Host 候选。
+
 带测试音的实验室构建会在内核调试输出中记录 `RelaxDesk lab WaveRT attempt`。用记录中的 UTC FILETIME（从 1601 年起的 100 ns 计数）、进程 ID、Session ID 和登录 LUID，与 WASAPI 探针的打开窗口及登录标识对照。记录取自主令牌，只反映 PortCls 回调所在的进程。共享模式下，同一内核流还可能服务多个应用，因此需同时保留两个应用的实际采集日志。
 
 日志核验脚本可接收 `-WaveRtLog <内核调试日志>`，统计每个应用从开始打开到打开完成或被拒绝期间的内核打开事件，并分别统计主令牌及线程模拟令牌的匹配数。实验室正向探测可用 `-ExpectLabToneInObserver` 记录两个应用均读取到 600 Hz 测试音。令牌统计仅用于诊断，隔离判定仍以应用采集结果为准。
@@ -193,3 +196,118 @@ WASAPI 共享模式由 Windows 音频引擎在应用捕获缓冲区与设备之�
 `RelaxDesk.Smoke.exe --virtual-microphone-lab-preflight` 可只读检查测试机实际生效的内核代码完整性策略。实验室安装及升级入口在读取安装包前要求测试签名和内核代码完整性同时启用，并要求管理员令牌。本机已实测入口拒绝安装，未执行 PnP 操作。
 
 用 Visual Studio `dumpbin /imports` 实测当前 SYS 的外部模块只有 `portcls.sys`、`ntoskrnl.exe` 和 `HAL.dll`。其中包含 `ExAllocatePool2`，与 INF 申明的最低 Windows build 19041 一致。此检查验证二进制依赖范围，系统版本兼容性仍以真实驱动加载和 WASAPI 端点测试为准。
+
+## 2026-12-05 WASAPI 打开失败定位
+
+### 格式求交复测
+
+Windows 11 家庭版 VM 对照了 A（`1ee262e`，miniport 返回 104 字节的 WAVEFORMATEXTENSIBLE）和 B（`d28b025`，委托 PortCls，独立 KS 探针收到 82 字节的普通 PCM）。两版均通过独立 KS 开流检查，`DeviceFormat` 均为 VT_EMPTY，共享 WASAPI 初始化均返回 `0x88890008`。保留 A。
+
+A 的后续诊断在同一份 ETL 中捕获了 Audio 服务和独立 KS 探针对 Wave pin 1 的求交。两边的 88 字节输入及 104 字节输出逐字节一致。共享模式下，Audio 服务在同线程收到成功的求交结果后 6.8 微秒记录 `DefaultDeviceFormatComputationError`。随后独立探针四次成功打开 pin。本次复测未进入 600 Hz 采样。继续定位时，应检查 Audio 服务如何选择和验证候选格式，以及其后续 KS 调用和返回状态。
+
+Windows 11 家庭版上，端点可枚举并显示为活动状态，但共享模式 `IAudioClient::Initialize` 和 `GetMixFormat` 返回 `0x88890008`，独占模式在 `GetDevicePeriod` 同样失败，600 Hz 录音探针无法进入采集。KS 用户态探针可以打开采集 pin，说明设备接口和引脚本身可用。
+
+从 `build/ks-da7` 的 ETL 可看到音频服务先记录 `RefreshDeviceFormat`，随后在 `DefaultDeviceFormatComputationError` 中失败。失败调用链为 `EffectPack::GetMixFormat` → `EffectPack::RefreshDeviceFormat` → `CEndpointCharacteristics::GetDeviceFormatInternal` → `CEndpointCharacteristics::GetDefaultFormat` → `CEndpointCharacteristics::GetComputedDefaultFormat`，WIL 记录位于 `endpointcharacteristics.cpp:6468`。最终，`GetMixFormat` 的格式校验返回 `AUDCLNT_E_UNSUPPORTED_FORMAT`，因此缺少 `PKEY_AudioEngine_DeviceFormat`（探针读到 `vt=0`），共享模式也就无法建立混音格式。
+
+端点创建阶段的 KS 记录暴露了两个契约问题：
+
+1. 音频服务在 13:37:19 用 64 字节的裸 `KSDATAFORMAT` 探测 `KSPROPERTY_PIN_PROPOSEDATAFORMAT`。该探测只初始化 `FormatSize` 和 `MajorFormat`/`SubFormat`/`Specifier`，`Flags`、`SampleSize` 和 `Reserved` 是未初始化值（ETL 中为 `0x760065` 等）。驱动的裸头分支却要求这些字段为 0，于是返回 `STATUS_NO_MATCH`。音频服务随后虽然读到了 `KSPROPERTY_PIN_MODEDATAFORMATS`，但默认格式计算仍沿用不完整的端点格式能力。
+2. 桥接 pin 的 `KSPROPERTY_AUDIOSIGNALPROCESSING_MODES` 返回 `STATUS_NOT_SUPPORTED`。这与 WDK `GetModes` 文档一致（文档以桥接 pin 为应返回 `STATUS_NOT_SUPPORTED` 的例子）；追踪只证明 Windows 查询过该 pin，未证明此返回值导致格式计算失败，因此保持不变。
+
+本次修改：
+
+- `ProposeCaptureFormat` 的裸头探测只校验 `ValueSize`、`FormatSize` 和三个格式 GUID，不再要求调用方未初始化的字段为 0。该放宽只用于格式提议，实际建流仍走完整格式校验。
+- `GetModes` 对桥接 pin 保持返回 `STATUS_NOT_SUPPORTED`；采集 pin 报告默认和 RAW 两种模式。`CaptureModeFormats` 处理器已从 automation table 移除，`KSPROPERTY_PIN_MODEDATAFORMATS` 改由 PortCls 根据 pin 数据范围和 `GetModes` 生成。
+- `DataRangeIntersection` 继续返回固定的 104 字节 `KSDATAFORMAT_WAVEFORMATEXTENSIBLE`。此前 VM 上 KS 探针已用该格式成功打开采集 pin。
+
+### 2026-12-05 本机验证结果
+
+在本机 Windows 11 家庭版测试模式下安装 lab 驱动并实测：
+
+- 移除 miniport 的 `KSPROPERTY_PIN_MODEDATAFORMATS` 处理器、改由 PortCls 生成后，`--virtual-microphone-wasapi format` 连续三次 PASS（48 kHz、mono、32-bit float、tag 0xFFFE）。
+- 共享模式 `tone 600 3` 能打开并采集 600 Hz，`tone_frames=145`、`max_tone_gap_frames=0`；但仍有 8 次 `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`，tone 判定仍为 FAIL。该问题与格式协商无关，疑似 20 ms 引擎缓冲/唤醒调度导致；继续处理中。
+- 以下尝试均未解决 `0x88890008`：`SampleSize=0`、全零 Association、预置 `PKEY_AudioEngine_DeviceFormat`、删除 effect-pack、`Disable_SysFx=1`、拓扑增加 `KSNODETYPE_MICROPHONE` 节点、保留自定义 `MODEDATAFORMATS`。
+
+构建结果：普通包 `RelaxDeskVirtualMicrophone.sys` 为 23,040 字节，实验音包为 29,696 字节；两个输出目录的 INF 均通过 `InfVerif`，`capture_buffer_checks.exe` 的 90 项 PCM 缓冲检查通过，`test-virtual-microphone-format.ps1` 的格式契约检查通过（裸 64 字节探测接受未初始化的 `Flags`/`SampleSize`/`Reserved`，并拒绝错误大小和非 PCM 子类型）。上述修改尚未在装有虚拟麦克风的 Windows 11 家庭版或专用 VM 上复测。验收时应依次确认：
+
+```powershell
+./build/microphone/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe --virtual-microphone-wasapi format
+./build/microphone/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe --virtual-microphone-wasapi tone 600 20
+./build/microphone/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe --virtual-microphone-wasapi raw-tone 600 20
+./build/microphone/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe --virtual-microphone-wasapi exclusive-tone 600 3
+```
+
+复测时同时确认 `PKEY_AudioEngine_DeviceFormat` 为 `VT_BLOB`，Windows 音频日志不再出现 `DefaultDeviceFormatComputationError`，并保留 `build/ks-da7` 同类 KS 追踪以比较 `KSPROPERTY_PIN_PROPOSEDATAFORMAT` 与 `DATAINTERSECTION` 的状态。
+
+### 共享模式不连续的复测
+
+本机保留的 `build/capture-buffer.log` 与 ETW 记录了 1920 字节、两个 480 帧 packet（每包 10 ms）。该次共享录音收到 139680 个样本，匹配 145 个检测帧，最长失配为 0 帧，因 8 次不连续而失败。另一次报告为 7 次。移除 packet 约束、将最小周期改为 20 ms、提高探针优先级均未消除故障。向引擎报告双倍缓冲大小曾造成双倍取样。
+
+新的合成测试音构建复用 `scripts/virtual-microphone-lab/KsRequests.wprp` 中的 `EndpointStacks` profile。先在有快照和恢复路径的 Windows 11 家庭版 VM 验证设备启动。随后单独录制每个模式的 ETL，并保留不启用 ETW 的对照，因为追踪开销可能改变调度。
+
+- `CaptureBuffer` 记录引擎请求和实际分配的字节数、packet 数和每包帧数。
+- `CaptureNotify` 记录发出通知前采样的 QPC 和累计帧数。用相邻记录检查通知间隔，并查看是否已经跨过一个以上的 packet 边界。
+- `CaptureReadPacket` 记录预期和返回的 packet 编号、读包时的累计帧数和 QPC、首样本 QPC 以及 `MoreData`。同一次连续采集内，返回编号大于预期表示驱动跳过了旧 packet。用 QPC 对照通知与读包延迟。若编号连续而 WASAPI 仍报告不连续，再检查 QPC 递增和引擎到客户端的读取路径。
+
+启动完成后，用 `pnputil /enum-interfaces /enabled /class "{6994AD04-93EF-11D0-A3CC-00A0C9223196}" /instanceid "ROOT\RELAXDESKVIRTUALMICROPHONE\0000" /properties` 检查 `Wave` 接口的 `{9404F781-7191-409B-8B0B-80BF6EC229AE},2`。INF 中的键和二进制类型与 WDK 一致，实际启用接口上的属性仍需验证。0.0.0.20 在 `StartDevice` 内枚举并写入 PnP 接口属性后曾挂在设备启动阶段。复测使用外部只读查询，保留可恢复快照。
+
+在目标硬件上，连续运行三次 `RelaxDesk.Smoke.exe --virtual-microphone-wasapi format`，再分别运行 `tone 600 3` 和 `raw-tone 600 3`（沿用相同的可执行文件和选项前缀）。共享录音验收仍要求 `discontinuities=0`、至少 50 个匹配帧、最长失配不超过 25 帧且输出 `result=PASS`。新增追踪尚未经过设备启动和录音实测。
+
+VMware Windows 11 家庭版 Build 26300 的基线复测使用已安装的 `0.0.0.1`（`oem9.inf`）。PnP 状态为 OK、错误码为 0，驱动服务为 Running。在已登录的交互式会话执行三次 `format`，均在 `IAudioClient.GetMixFormat` 返回 `0x88890008`，退出码为 1。`tone 600 3` 和 `raw-tone 600 3` 均在 `IAudioClient.Initialize` 返回同一错误，尚未进入采样。原驱动已导出到客体用户目录的 `RelaxDesk-Driver-Rollback-001`。
+
+经授权在客体内信任实验签名，验证目录签名为 Valid 后安装 `nomode-lab` 的 `0.0.0.14`（`oem11.inf`）。设备即时启动，无需重启。测后 PnP 状态仍为 OK、错误码为 0，驱动服务为 Running。交互式会话中的 `format` 连续三次 PASS（48 kHz、单声道、32 位、`0xFFFE`）。两个音调探针均成功初始化并采到 600 Hz，仍因不连续判为 FAIL。
+
+| 客体探针 | 通知 | 样本 | 不连续 | 匹配帧 | 最长失配 | 结果 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `tone 600 3` | 279 | 135840 | 16 | 141 | 0 | FAIL |
+| `raw-tone 600 3` | 283 | 135360 | 18 | 141 | 0 | FAIL |
+
+客体日志位于用户目录的 `RelaxDesk-Wasapi-Validation\wasapi-014.log`。
+
+### VMware packet 追踪与定时器修复
+
+带追踪的 `0.0.0.15`（`oem12.inf`）在同一 VM 启动成功。完整 ETW 下，`format` 三次 PASS，共享和 RAW 分别报告 16 和 14 次 WASAPI 不连续。WaveRT 在两条路径各跳过 14 个 packet。跳号时，引擎在最近一次通知后约 1–3 帧即读包，但两槽缓冲已开始覆盖最旧的 packet。平均通知间隔分别为 504.09 和 503.43 帧，高于协商的 480 帧，延迟逐次累积。共享录音的 WASAPI 不连续计数高于驱动跳号数，追踪没有解释每一次客户端不连续。
+
+`0.0.0.16`（`oem13.inf`）改用单次高分辨率定时器。每次回调按采集时钟的帧数和分数余量计算下一个 packet 边界，并在有完整未读 packet 时通知。缓冲仍为两个 480 帧 packet。两条路径的平均通知间隔降到 480.02 和 480.09 帧，各有 302 个连续读包，零跳号。两个版本都在有快照的 VM 中即时启动，未重启。
+
+| `0.0.0.16` 探针 | 关闭 ETW | 完整 ETW |
+| --- | --- | --- |
+| `format` | 两组各连续 3 次 PASS | 连续 3 次 PASS |
+| `tone 600 3` | 4 次 PASS，每次零不连续、150 个匹配帧、最长失配 0 | PASS，零不连续、150 个匹配帧 |
+| `raw-tone 600 3` | 4 次 PASS，每次零不连续、150 个匹配帧、最长失配 0 | 首次 1 次不连续、114 个匹配帧而 FAIL，驱动编号连续。复测 PASS，零不连续、151 个匹配帧 |
+
+同样的严格判据用于所有运行。完整 ETW 下首次 RAW 的单次客户端不连续尚未定位。原始 ETL、XML 和探针日志保存在本地 `build/vm-ssh/trace015` 与 `build/vm-ssh/trace016`。普通包和实验音包均通过 WDK 构建及 INF 验证，92 项缓冲检查和格式契约检查通过。物理机未安装或运行本次构建。
+
+### RAW 客户端不连续复查
+
+在同一台 VMware Windows 11 家庭版 Build 26300 上保留 `0.0.0.16`，交替执行三组完整 `EndpointStacks` ETW 与无 ETW 的 `raw-tone 600 3`。诊断探针通过 `RELAXDESK_WASAPI_PACKET_LOG` 指定 CSV，采集期间只在内存中记录读取起止 QPC、设备位置、WASAPI QPC 时间、帧数和原生标志，在采集结束后保存，不保存音频内容。相同的严格判据用于两组。
+
+| 对照 | 三轮 WASAPI 不连续 | 样本数 |
+| --- | --- | --- |
+| 完整 ETW | 0、0、1 | 144960、107040、143040 |
+| 无 ETW | 0、0、1 | 144960、144480、143520 |
+
+完整 ETW 的复现轮记录了 301 个连续 WaveRT 读包，客户端约 118.6 ms 未开始下一次读取，随后取出积压数据。客户端读完以设备位置 102240 开始的 960 帧后，下一个缓冲从 104160 开始，留下 960 帧空洞，并带原生 `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`。`CaptureReadPacket` 显示音频引擎在这段空洞对应的 WaveRT packet 214、215 上均已成功读包。无 ETW 的复现轮在一次约 83.5 ms 的读取间隔和约 27.8 ms 的下一次读取之后也出现积压，随后原生 WASAPI 缓冲报告 480 帧空洞及同一标志。
+
+这两次复现将丢失定位到音频引擎向 WASAPI 客户端交付的缓冲段。客户端读取停顿先于丢帧，完整 ETW 不是必要条件。现有数据无法区分读取停顿源于等待事件还是客户端线程调度，也无法对缺少客户端包元数据的历史首跑作逐包归因。两次出现不连续的运行均为 FAIL。复查原始日志保存在本地 `build/vm-ssh/raw-diagnostics`。
+
+### RAW 读取线程调度复查
+
+诊断探针新增同名 `.waits.csv`，记录 Windows 线程 ID、QPC 与 UTC 锚点及每次事件等待的开始、结束和返回结果。使用 `EndpointStacks` 并采集 `ReadyThread` 和 `CSwitch`，用同一时钟对齐应用等待与内核调度。在未修改应用缓冲和调度的对照批次里，线程 8472 一次等待持续 47.48 ms。线程约在 9.88 ms 时进入就绪队列，在 47.44 ms 时切回 CPU，约 37.56 ms 消耗在就绪后等待调度。该轮录音通过，另两轮也观测到约 28–32 ms 的就绪后延迟。八轮普通对照和八轮限时 CPU 负载对照均未再出现丢帧，因此历史失败的线程状态无法逐次确认。
+
+事件驱动的共享麦克风客户端现在加入 MMCSS 的 `Audio` 任务，在拥有该音频端点的 STA 上注册并在释放端点时撤销。应用侧 WASAPI 缓冲请求从 100 ms 增加至 250 ms，以承接短时调度停顿。读包仍由现有捕获事件触发，WaveRT 缓冲与设备周期沿用原值。单次读包的上限受实际分配的客户端缓冲约束，音频包的原生不连续标志仍参与严格判定。
+
+修复后在 VM 交替跑完六组完整 `EndpointStacks` ETW 与无 ETW 的 `raw-tone 600 3`。12 轮均确认 MMCSS 注册成功，实际客户端缓冲为 12000 帧。两组均为 6/6 PASS，所有运行的 `discontinuities=0`，采到 143520–144000 个样本、149–150 个匹配帧，最长失配均为 0。驱动仍为 `0.0.0.16`。
+
+同一修复版探针补跑三次 `format`，均为 PASS（48 kHz、单声道、32 位、`0xFFFE`）。共享模式 `tone 600 3` 为 PASS，通知 299 次，采到 144000 个样本，`discontinuities=0`，匹配 150 帧，最长失配 0 帧。已取回并校验 12 份 RAW 探针日志、24 份包和等待时间 CSV、6 份完整 ETL 以及共享回归日志，保存在本地 `build/vm-ssh/raw-scheduler-fixed-artifacts`。该构建仅在 VM 验收。
+
+### 20 秒录音回归
+
+2026-12-05，在有快照的 VMware Windows 11 家庭版虚拟机（Build 26300）中，使用驱动 `0.0.0.16` 和同一修复版探针，顺序运行共享和 RAW 各一次。两项都以 `discontinuities=0` 通过，退出码均为 0。
+
+| 模式与命令 | 通知数 | 样本数 | 不连续次数 | 匹配帧 | 最长失配（帧） | 结果 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 共享 `tone 600 20` | 1999 | 959520 | 0 | 999 | 0 | PASS |
+| RAW `raw-tone 600 20` | 1999 | 959520 | 0 | 999 | 0 | PASS |
+
+已取回并核验完整日志 `build/vm-ssh/raw-scheduler-fixed-artifacts/20second-regression.log`。

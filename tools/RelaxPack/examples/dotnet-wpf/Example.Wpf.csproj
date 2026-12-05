@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Example.Wpf</AssemblyName>
+    <Product>Example WPF</Product>
+    <Version>1.0.0</Version>
+    <Company>Example</Company>
+  </PropertyGroup>
+</Project>

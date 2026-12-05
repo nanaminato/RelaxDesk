@@ -54,7 +54,21 @@ public:
 
     STDMETHODIMP_(NTSTATUS) GetModes(ULONG pin, GUID* modes, ULONG* count) override
     {
+#ifdef RELAXDESK_LAB_TONE
+        const ULONG capacity = modes && count ? *count : 0;
+        const auto status = ReadModes(pin, modes, count);
+        lab_trace::Record(false, KSPROPSETID_AudioSignalProcessing, KSPROPERTY_AUDIOSIGNALPROCESSING_MODES,
+            KSPROPERTY_TYPE_GET, pin, MAXULONG, capacity * sizeof(GUID),
+            NT_SUCCESS(status) ? *count * sizeof(GUID) : 0, status);
+        return status;
+    }
+
+    static NTSTATUS ReadModes(ULONG pin, GUID* modes, ULONG* count)
+    {
+#endif
         if (!count || pin >= RTL_NUMBER_OF(wave_pins)) return STATUS_INVALID_PARAMETER;
+        // The WDK GetModes contract names bridge pins as pins that return
+        // STATUS_NOT_SUPPORTED.
         if (pin != wave_capture_pin) return STATUS_NOT_SUPPORTED;
         constexpr ULONG required = RTL_NUMBER_OF(capture_modes);
         if (modes && *count < required) return STATUS_BUFFER_TOO_SMALL;
@@ -66,10 +80,31 @@ public:
     STDMETHODIMP_(NTSTATUS) DataRangeIntersection(ULONG pin, PKSDATARANGE client, PKSDATARANGE matching,
         ULONG length, PVOID output, PULONG required) override
     {
+#ifdef RELAXDESK_LAB_TONE
+        const auto status = Intersect(pin, client, matching, length, output, required);
+        lab_trace::Record(false, KSPROPSETID_Pin, KSPROPERTY_PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET,
+            pin, MAXULONG, length, required ? *required : 0, status);
+        if (NT_SUCCESS(status) && client && output && required && *required == sizeof(capture_format))
+        {
+            const ULONG client_bytes = client->FormatSize >= sizeof(KSDATARANGE_AUDIO)
+                ? sizeof(KSDATARANGE_AUDIO) : sizeof(KSDATARANGE);
+            TraceLoggingWrite(lab_trace::provider, "CaptureIntersection",
+                TraceLoggingUInt32(pin, "Pin"),
+                TraceLoggingUInt32(client->FormatSize, "ClientDeclaredSize"),
+                TraceLoggingBinary(client, client_bytes, "ClientRange"),
+                TraceLoggingBinary(output, *required, "ResultFormat"));
+        }
+        return status;
+    }
+
+    static NTSTATUS Intersect(ULONG pin, PKSDATARANGE client, PKSDATARANGE matching,
+        ULONG length, PVOID output, PULONG required)
+    {
+#endif
         if (!required) return STATUS_INVALID_PARAMETER;
         *required = 0;
         if (pin != wave_capture_pin || !client || client->FormatSize < sizeof(KSDATARANGE) ||
-            !matching || matching->FormatSize < sizeof(KSDATARANGE_AUDIO))
+            !matching || matching->FormatSize < sizeof(KSDATARANGE))
             return STATUS_NO_MATCH;
         constexpr GUID wildcard{};
         const auto matches = [&](const GUID& requested, const GUID& offered) noexcept {
@@ -94,6 +129,8 @@ public:
             !(IsEqualGUID(client->MajorFormat, wildcard) || IsEqualGUID(client->SubFormat, wildcard) ||
                 IsEqualGUID(client->Specifier, wildcard)))
             return STATUS_NO_MATCH;
+        // Keep the fixed format. PortCls delegation changed the format returned
+        // by the KS probe but did not resolve shared capture in the VM.
         *required = sizeof(capture_format);
         if (length == 0) return STATUS_BUFFER_OVERFLOW;
         if (!output || length < *required) return STATUS_BUFFER_TOO_SMALL;
@@ -107,9 +144,24 @@ public:
         ULONG pin, BOOLEAN capture, PKSDATAFORMAT format) override
     {
         *stream = nullptr;
-        if (!capture || pin != wave_capture_pin || !port) return STATUS_INVALID_PARAMETER;
+#ifdef RELAXDESK_LAB_TONE
+        TrackLabStream(lab_stream_event::entered);
+#endif
+        if (!capture || pin != wave_capture_pin || !port)
+        {
+#ifdef RELAXDESK_LAB_TONE
+            TrackLabStream(lab_stream_event::bad_arguments);
+#endif
+            return STATUS_INVALID_PARAMETER;
+        }
         const auto status = ValidateCaptureFormat(format, format ? format->FormatSize : 0);
-        if (!NT_SUCCESS(status)) return status;
+        if (!NT_SUCCESS(status))
+        {
+#ifdef RELAXDESK_LAB_TONE
+            TrackLabStream(lab_stream_event::bad_format);
+#endif
+            return status;
+        }
 #ifdef RELAXDESK_LAB_TONE
         if (KeGetCurrentIrql() == PASSIVE_LEVEL)
         {
@@ -153,14 +205,26 @@ public:
             }
         }
 #endif
-        if (InterlockedCompareExchange(&capture_stream_open_, 1, 0) != 0) return STATUS_DEVICE_BUSY;
+        if (InterlockedCompareExchange(&capture_stream_open_, 1, 0) != 0)
+        {
+#ifdef RELAXDESK_LAB_TONE
+            TrackLabStream(lab_stream_event::busy);
+#endif
+            return STATUS_DEVICE_BUSY;
+        }
         auto instance = wave_stream::Create(port, static_cast<IMiniportWaveRT*>(this), &capture_stream_open_);
         if (!instance)
         {
+#ifdef RELAXDESK_LAB_TONE
+            TrackLabStream(lab_stream_event::allocation_failed);
+#endif
             InterlockedExchange(&capture_stream_open_, 0);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         *stream = instance;
+#ifdef RELAXDESK_LAB_TONE
+        TrackLabStream(lab_stream_event::opened);
+#endif
         return STATUS_SUCCESS;
     }
 

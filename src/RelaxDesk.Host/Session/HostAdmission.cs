@@ -459,9 +459,13 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     await Status(tls, "denied-v2", lifetime.Token);
                     return;
                 }
+                var microphoneDriver = knownBeforeDecision && serviceInputEnabled && hello.DeviceKey is { } publicKey
+                    ? new HostMicrophoneDriver(publicKey,
+                        identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256), () => Known(device))
+                    : null;
                 await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, fileRoot,
                     scope, lifetime.Token, resumes, display, attachments, lease, sessions, commitAdmission: CommitAdmission,
-                    splitStack: splitStack, deviceFingerprint: device);
+                    splitStack: splitStack, deviceFingerprint: device, microphoneDriver: microphoneDriver);
             }
             finally { ShellBridge.Emit("session-ended", sessionId: scope.Id); }
         }

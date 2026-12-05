@@ -4,7 +4,7 @@ using RelaxDesk.Windows;
 
 namespace RelaxDesk.Host;
 
-internal sealed record HostMicrophoneDriver(Func<MicrophoneScope, CancellationToken, ValueTask<bool>> Approve)
+internal sealed record HostMicrophoneDriver(string PublicKey, string TlsFingerprint, Func<Task<bool>> IsTrusted)
 {
     // Change only after real cross-logon capture isolation has been verified.
     internal static bool ReaderIsolationVerified => BrokerMicrophoneGrant.ReaderIsolationVerified;
@@ -13,17 +13,33 @@ internal sealed record HostMicrophoneDriver(Func<MicrophoneScope, CancellationTo
 
 internal static partial class HostMicrophoneAttachment
 {
-    internal static Task RunToDriver(AttachmentRouter router, MicrophoneAdmission admission, MicrophoneOffer offer,
+    internal static async Task RunToDriver(AttachmentRouter router, MicrophoneAdmission admission, MicrophoneOffer offer,
         Func<MicrophoneScope?> currentTarget, Func<string, CancellationToken, Task> publishTicket,
-        CancellationToken lifetime) =>
-        Run(router, admission, offer, currentTarget, publishTicket, async (stream, authorized, stop) =>
+        HostMicrophoneDriver device, CancellationToken lifetime)
+    {
+        BrokerMicrophoneConnection? grant = null;
+        try
         {
-            using var grant = await BrokerMicrophoneConnection.Open(offer.Epoch, stop);
-            stop.ThrowIfCancellationRequested();
-            if (!authorized()) throw new UnauthorizedAccessException("Microphone driver grant is no longer authorized");
-            await MicrophoneReceiveWorker.Run(stream, new VirtualMicrophoneProducer(grant.Handle, grant.Generation),
-                authorized, stop);
-        }, lifetime);
+            await Run(router, admission, offer, currentTarget, publishTicket, async (stream, authorized, stop) =>
+            {
+                var connection = grant ?? throw new UnauthorizedAccessException("Microphone broker grant unavailable");
+                if (!authorized()) throw new UnauthorizedAccessException("Microphone driver grant is no longer authorized");
+                await MicrophoneReceiveWorker.Run(stream, new VirtualMicrophoneProducer(connection.Handle, connection.Generation),
+                    authorized, stop);
+            }, lifetime, async (stream, stop) =>
+            {
+                grant = await BrokerMicrophoneConnection.Open(offer.Epoch, stop, device.PublicKey, device.TlsFingerprint,
+                    async (challenge, token) =>
+                    {
+                        await Wire.Write(stream, challenge, token);
+                        return await Wire.Read(stream, token, 2048);
+                    });
+                if (currentTarget() != offer.Scope || !await device.IsTrusted())
+                    throw new UnauthorizedAccessException("Microphone authorization changed before audio started");
+            });
+        }
+        finally { grant?.Dispose(); }
+    }
 
     internal static Task RunWithProducer(AttachmentRouter router, MicrophoneAdmission admission, MicrophoneOffer offer,
         Func<MicrophoneScope?> currentTarget, Func<string, CancellationToken, Task> publishTicket,

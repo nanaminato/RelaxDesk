@@ -1,7 +1,43 @@
-param([string]$OutputDirectory='', [string]$NativeBuildDirectory='build/native-roles', [switch]$SkipNativeBuild,
-    [string]$MsQuicOpenSslPackage='', [string]$MsQuicSchannelPackage='', [switch]$SelfContained,
-    [string]$FfmpegArchive='', [string]$MicrophoneDriverDirectory='', [string]$MicrophoneDriverCatalogSha256='',
-    [string]$OpusDirectory='', [switch]$SkipIce)
+<#
+.SYNOPSIS
+Builds the Windows x64 Host and Viewer role ZIPs and checksum files from a clean committed checkout.
+.PARAMETER OutputDirectory
+Fresh directory under build/. Defaults to a timestamped directory under build/.
+.PARAMETER NativeBuildDirectory
+Native C++ build directory relative to the repository, default build/native-roles.
+.PARAMETER SkipNativeBuild
+Reuses RelaxDesk.Native.dll from the native build directory.
+.PARAMETER SelfContained
+Includes the .NET runtime with the published Host and Viewer.
+.PARAMETER FfmpegArchive
+Local copy of the reviewed FFmpeg ZIP. Otherwise uses the build/dependencies cache or downloads it.
+.PARAMETER MsQuicOpenSslPackage
+Optional reviewed OpenSSL MsQuic package. Mutually exclusive with -MsQuicSchannelPackage.
+.PARAMETER MsQuicSchannelPackage
+Optional reviewed Schannel MsQuic package. Mutually exclusive with -MsQuicOpenSslPackage.
+.PARAMETER OpusDirectory
+Optional Opus output containing opus.dll and OPUS-COPYING.txt. Required for the microphone driver input.
+.PARAMETER MicrophoneDriverDirectory
+Optional signed microphone driver input for the Host role. Requires -MicrophoneDriverCatalogSha256 and -OpusDirectory.
+.PARAMETER MicrophoneDriverCatalogSha256
+Reviewed catalog SHA-256 for -MicrophoneDriverDirectory.
+.PARAMETER SkipIce
+Omits the libjuice ICE runtime from the role ZIPs.
+#>
+param(
+    [string] $OutputDirectory = '',
+    [string] $NativeBuildDirectory = 'build/native-roles',
+    [switch] $SkipNativeBuild,
+    [string] $MsQuicOpenSslPackage = '',
+    [string] $MsQuicSchannelPackage = '',
+    [switch] $SelfContained,
+    [string] $FfmpegArchive = '',
+    [string] $MicrophoneDriverDirectory = '',
+    [string] $MicrophoneDriverCatalogSha256 = '',
+    [string] $OpusDirectory = '',
+    [switch] $SkipIce
+)
+
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Push-Location $root
@@ -33,6 +69,7 @@ try {
     if(!$output.StartsWith((Join-Path $root 'build')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Role output must be a fresh directory inside repository/build'}
     if(Test-Path -LiteralPath $output){throw 'Output exists; packages and evidence are never overwritten'}
     [void][IO.Directory]::CreateDirectory($output)
+    Write-Host "== Resolve RelaxDesk role dependencies for $output =="
     $quicProvider='schannel'
     $quicRuntimeSource='dotnet-runtime'
     $quicAssets=$null
@@ -67,7 +104,7 @@ try {
     }
     if(!$SkipNativeBuild){& "$PSScriptRoot/build-native.ps1" -BuildDirectory $NativeBuildDirectory}
     $native=Join-Path $root "$NativeBuildDirectory/Release/RelaxDesk.Native.dll"
-    if(!(Test-Path -LiteralPath $native -PathType Leaf)){throw 'Native DLL missing'}
+    if(!(Test-Path -LiteralPath $native -PathType Leaf)){throw "Native DLL missing: $native. Check build-native.ps1 output or the directory passed to -NativeBuildDirectory."}
     $iceDirectory=$null
     $iceVersion=$null
     $iceHash=$null
@@ -88,13 +125,32 @@ try {
         $FfmpegArchive = Join-Path $root "build/dependencies/ffmpeg-$ffmpegVersion-essentials_build.zip"
         if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
             [void][IO.Directory]::CreateDirectory((Split-Path -Parent $FfmpegArchive))
-            $download = "$FfmpegArchive.$([Guid]::NewGuid().ToString('N')).download"
-            try {
-                Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$ffmpegVersion-essentials_build.zip" -OutFile $download
-                if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'FFmpeg archive SHA-256 mismatch' }
-                Move-Item -LiteralPath $download -Destination $FfmpegArchive
-            } finally {
-                if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
+            $archiveName = "ffmpeg-$ffmpegVersion-essentials_build.zip"
+            $sources = @(
+                "https://www.gyan.dev/ffmpeg/builds/packages/$archiveName"
+                "https://github.com/GyanD/codexffmpeg/releases/download/$ffmpegVersion/$archiveName"
+            )
+            $downloadErrors = [Collections.Generic.List[Exception]]::new()
+            foreach ($source in $sources) {
+                $download = "$FfmpegArchive.$([Guid]::NewGuid().ToString('N')).download"
+                try {
+                    Invoke-WebRequest -Uri $source -OutFile $download
+                    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'FFmpeg archive SHA-256 mismatch' }
+                    try { Move-Item -LiteralPath $download -Destination $FfmpegArchive }
+                    catch {
+                        if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf) -or
+                            (Get-FileHash -LiteralPath $FfmpegArchive -Algorithm SHA256).Hash -cne $ffmpegHash) { throw }
+                    }
+                    break
+                } catch {
+                    $downloadErrors.Add($_.Exception)
+                    Write-Warning "Could not obtain the reviewed FFmpeg archive from $(([uri]$source).Host)."
+                } finally {
+                    if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
+                }
+            }
+            if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
+                throw [AggregateException]::new('Could not download the reviewed FFmpeg archive. Supply it with -FfmpegArchive.', $downloadErrors)
             }
         }
     }
@@ -107,8 +163,9 @@ try {
         foreach($project in $definition.Projects.Keys){
             Assert-PackageRevision
             $bundleRuntime = $SelfContained.IsPresent -or $project -in @("RelaxDesk.Service", "RelaxDesk.ElevatedInput")
+            Write-Host "== Publish $role project $project (win-x64) =="
             dotnet publish "src/$project/$project.csproj" --artifacts-path $artifacts -c Release -r win-x64 --self-contained ($bundleRuntime.ToString().ToLowerInvariant()) -p:PublishSingleFile=false -p:PublishTrimmed=false "-p:InformationalVersion=$version" "-p:FileVersion=$fileVersion" -p:IncludeSourceRevisionInInformationalVersion=false "-p:RelaxDeskNativePath=$native" -o (Join-Path $package $definition.Projects[$project])
-            if($LASTEXITCODE){throw "Publish failed: $project"}
+            if($LASTEXITCODE){throw "Publish failed for $role project $project (exit $LASTEXITCODE). Check the dotnet publish output above and build artifacts at $artifacts."}
             if ($project -in @('RelaxDesk.Host', 'RelaxDesk.Viewer')) {
                 $runtime = Join-Path (Join-Path $package $definition.Projects[$project]) 'msquic.dll'
                 if($quicAssets){Copy-Item -LiteralPath (Join-Path $quicAssets 'msquic.dll') -Destination $runtime -Force}

@@ -1269,7 +1269,11 @@ public sealed class SessionClient : IDisposable
             try
             {
                 stream = await open(opening.Token);
-                await MicrophoneAttachment.Connect(stream, ticket, opening.Token);
+                await MicrophoneAttachment.Connect(stream, ticket, opening.Token, nonce =>
+                {
+                    using var key = OpenDeviceKey?.Invoke() ?? throw new AuthenticationException("Microphone device key unavailable");
+                    return DeviceIdentity.SignMicrophone(key, nonce, VerifiedFingerprint);
+                });
             }
             catch (OperationCanceledException error) when (!linked.IsCancellationRequested && opening.IsCancellationRequested)
             {

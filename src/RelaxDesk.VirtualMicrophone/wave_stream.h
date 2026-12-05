@@ -2,6 +2,7 @@
 
 #include "capture_format.h"
 #include "capture_position.h"
+#include "lab_ks_trace.h"
 
 namespace relaxdesk::microphone {
 
@@ -158,13 +159,18 @@ private:
         mapping_ = address;
         buffer_size_ = requested;
         packet_frames_ = count ? requested / count / capture_alignment : 0;
-        notification_period_ = 10'000'000LL * packet_frames_ / capture_rate;
         position_.reset(UpdatePosition());
         reported_packets_ = 0;
         UpdateTimer();
         KeReleaseSpinLock(&lock_, irql);
         *actual = requested;
         *mdl = pages;
+#ifdef RELAXDESK_LAB_TONE
+        TraceLoggingWrite(lab_trace::provider, "CaptureBuffer",
+            TraceLoggingUInt32(requested, "RequestedBytes"), TraceLoggingUInt32(count, "Count"),
+            TraceLoggingUInt32(count ? requested / count / capture_alignment : 0, "PacketFrames"),
+            TraceLoggingUInt32(*actual, "BufferBytes"));
+#endif
         return STATUS_SUCCESS;
     }
 
@@ -182,7 +188,6 @@ public:
         buffer_ = nullptr;
         mapping_ = nullptr;
         buffer_size_ = 0;
-        notification_period_ = 0;
         packet_frames_ = 0;
         reported_packets_ = 0;
         UpdateTimer();
@@ -217,6 +222,7 @@ public:
         if (NT_SUCCESS(status) && !notification_event_)
         {
             notification_event_ = event;
+            UpdatePosition();
             UpdateTimer();
         }
         KeReleaseSpinLock(&lock_, irql);
@@ -240,6 +246,9 @@ public:
 
     STDMETHODIMP_(NTSTATUS) GetReadPacket(ULONG* number, DWORD* flags, ULONG64* counter, BOOL* more) override
     {
+#ifdef RELAXDESK_LAB_TONE
+        ULONGLONG expected_packet = 0, captured_frames = 0, read_qpc = 0, returned_packet = 0;
+#endif
         KIRQL irql;
         KeAcquireSpinLock(&lock_, &irql);
         NTSTATUS status = STATUS_NOT_SUPPORTED;
@@ -270,12 +279,27 @@ public:
                     *counter = position_qpc_ > age_counter ? position_qpc_ - age_counter : 0;
                     *flags = 0;
                     *more = packet + 1 < completed;
+#ifdef RELAXDESK_LAB_TONE
+                    expected_packet = reported_packets_;
+                    captured_frames = position_.frames();
+                    read_qpc = position_qpc_;
+                    returned_packet = packet;
+#endif
                     reported_packets_ = packet + 1;
                     status = STATUS_SUCCESS;
                 }
             }
         }
         KeReleaseSpinLock(&lock_, irql);
+#ifdef RELAXDESK_LAB_TONE
+        if (NT_SUCCESS(status))
+            TraceLoggingWrite(lab_trace::provider, "CaptureReadPacket",
+                TraceLoggingUInt64(expected_packet, "ExpectedPacket"),
+                TraceLoggingUInt64(returned_packet, "ReturnedPacket"),
+                TraceLoggingUInt64(captured_frames, "CapturedFrames"),
+                TraceLoggingUInt64(read_qpc, "ReadQpc"), TraceLoggingUInt64(*counter, "PacketQpc"),
+                TraceLoggingBool(*more, "MoreData"));
+#endif
         return status;
     }
 
@@ -310,20 +334,40 @@ private:
     static void Notify(PEX_TIMER, PVOID context) noexcept
     {
         const auto stream = static_cast<wave_stream*>(context);
+#ifdef RELAXDESK_LAB_TONE
+        ULONGLONG notify_qpc = 0, captured_frames = 0;
+#endif
         KIRQL irql;
         KeAcquireSpinLock(&stream->lock_, &irql);
-        if (stream->powered_ && stream->state_ == KSSTATE_RUN && stream->notification_period_ && stream->notification_event_)
+        if (stream->powered_ && stream->state_ == KSSTATE_RUN && stream->packet_frames_ && stream->notification_event_)
         {
             stream->UpdatePosition();
-            KeSetEvent(stream->notification_event_, IO_NO_INCREMENT, FALSE);
+            stream->UpdateTimer();
+            if (stream->position_.frames() / stream->packet_frames_ > stream->reported_packets_)
+            {
+#ifdef RELAXDESK_LAB_TONE
+                notify_qpc = stream->position_qpc_;
+                captured_frames = stream->position_.frames();
+#endif
+                KeSetEvent(stream->notification_event_, IO_NO_INCREMENT, FALSE);
+            }
         }
         KeReleaseSpinLock(&stream->lock_, irql);
+#ifdef RELAXDESK_LAB_TONE
+        if (notify_qpc)
+            TraceLoggingWrite(lab_trace::provider, "CaptureNotify",
+                TraceLoggingUInt64(notify_qpc, "NotifyQpc"),
+                TraceLoggingUInt64(captured_frames, "CapturedFrames"));
+#endif
     }
 
     void UpdateTimer() noexcept
     {
-        if (powered_ && state_ == KSSTATE_RUN && notification_period_ && notification_event_)
-            ExSetTimer(timer_, -notification_period_, notification_period_, nullptr);
+        // Recompute the next boundary from the sample clock. Scheduling a
+        // full period after each expiration accumulates timer delivery delay.
+        if (powered_ && state_ == KSSTATE_RUN && packet_frames_ && notification_event_)
+            ExSetTimer(timer_, -static_cast<LONGLONG>(position_.ticks_until_next_packet(packet_frames_, capture_rate)),
+                0, nullptr);
         else
             ExCancelTimer(timer_, nullptr);
     }
@@ -353,7 +397,6 @@ private:
     ULONG buffer_size_ = 0;
     PEX_TIMER timer_ = nullptr;
     PKEVENT notification_event_ = nullptr;
-    LONGLONG notification_period_ = 0;
     ULONG packet_frames_ = 0;
     ULONGLONG reported_packets_ = 0, qpc_frequency_ = 0, position_qpc_ = 0;
     capture_position position_;

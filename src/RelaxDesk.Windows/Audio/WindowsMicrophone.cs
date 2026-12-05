@@ -5,6 +5,8 @@ namespace RelaxDesk.Windows;
 
 public sealed record MicrophoneDevice(string Id, string Name);
 public sealed record MicrophoneCapture(long Timestamp100ns, bool Discontinuity, short[] Samples);
+internal readonly record struct MicrophonePacketTiming(long ReadStarted, long BufferReturned, long Released,
+    ulong DevicePosition, ulong Clock100ns, uint Frames, uint Flags);
 
 public sealed partial class WindowsAudio
 {
@@ -23,7 +25,7 @@ public sealed partial class WindowsAudio
     internal static WindowsAudio OpenExclusiveMicrophone(string deviceId, EventWaitHandle captureReady) =>
         new(capture: true, microphone: true, deviceId, captureReady, exclusive: true);
 
-    internal static (uint Rate, ushort Channels, ushort Bits, ushort Tag) ReadMicrophoneMixFormat(string deviceId)
+    internal static (uint Rate, ushort Channels, ushort Bits, ushort Tag) ReadMicrophoneMixFormat(string deviceId, Action<string>? report = null)
     {
         if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
             throw new InvalidOperationException("Audio requires an STA thread");
@@ -34,11 +36,12 @@ public sealed partial class WindowsAudio
             Check(((IMMDeviceEnumerator)owner).GetDevice(deviceId, out var endpoint));
             try
             {
+                if (report is not null) ReportStoredFormats(endpoint, report);
                 var iid = typeof(IAudioClient).GUID;
-                Check(endpoint.Activate(ref iid, 23, 0, out var audioClient));
+                Check(endpoint.Activate(ref iid, 23, 0, out var audioClient), "IMMDevice.Activate(IAudioClient)");
                 try
                 {
-                    Check(((IAudioClient)audioClient).GetMixFormat(out nint format));
+                    Check(((IAudioClient)audioClient).GetMixFormat(out nint format), "IAudioClient.GetMixFormat");
                     try
                     {
                         if (format == 0) throw new IOException("WASAPI did not return an endpoint mix format");
@@ -54,10 +57,12 @@ public sealed partial class WindowsAudio
         finally { Marshal.ReleaseComObject(owner); }
     }
 
-    public MicrophoneCapture? ReadMicrophone()
+    public MicrophoneCapture? ReadMicrophone() => ReadMicrophone(null);
+
+    internal MicrophoneCapture? ReadMicrophone(Action<MicrophonePacketTiming>? observe)
     {
         if (!microphone) throw new InvalidOperationException("Not a microphone capture stream");
-        return ReadCapture<short>(1) is { } value
+        return ReadCapture<short>(1, observe) is { } value
             ? new(value.Timestamp100ns, value.Discontinuity, value.Samples)
             : null;
     }
@@ -128,6 +133,41 @@ public sealed partial class WindowsAudio
         return result.Task;
     }
 
+    // Read the public property-store values before GetMixFormat, which can
+    // itself fail when the audio engine has not selected a device format.
+    static void ReportStoredFormats(IMMDevice endpoint, Action<string> report)
+    {
+        int opened = endpoint.OpenPropertyStore(0, out var store);
+        if (opened < 0) { report($"OpenPropertyStore HRESULT=0x{opened:X8}"); return; }
+        try
+        {
+            Read("DeviceFormat", new("F19F064D-082C-4E27-BC73-6882A1BB8E4C"), 0);
+            Read("OEMFormat", new("E4870E26-3CC5-4CD2-BA46-CA0A9A70ED04"), 3);
+        }
+        finally { Marshal.ReleaseComObject(store); }
+
+        void Read(string name, Guid category, uint id)
+        {
+            var key = new PropertyKey { Category = category, Property = id };
+            int hr = store.GetValue(ref key, out var value);
+            try
+            {
+                report($"{name} HRESULT=0x{hr:X8} vt={value.Type}");
+                if (hr < 0 || value.Type != 65) return; // VT_BLOB
+                var blob = value.Blob;
+                report($"{name} bytes={blob.Length}");
+                if (blob.Data == 0 || blob.Length is < 18 or > 4096) return;
+                byte[] bytes = new byte[blob.Length];
+                Marshal.Copy(blob.Data, bytes, 0, bytes.Length);
+                report($"{name} WAVEFORMATEX={Convert.ToHexString(bytes)}");
+            }
+            finally { PropVariantClear(ref value); }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropertyBlob { public uint Length; public nint Data; }
+
     static string? FriendlyName(IMMDevice endpoint)
     {
         if (endpoint.OpenPropertyStore(0, out var store) < 0) return null;
@@ -149,6 +189,7 @@ public sealed partial class WindowsAudio
     {
         [FieldOffset(0)] public ushort Type;
         [FieldOffset(8)] public nint Value;
+        [FieldOffset(8)] public PropertyBlob Blob;
     }
 
     [DllImport("ole32.dll")]

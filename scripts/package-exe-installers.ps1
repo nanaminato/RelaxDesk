@@ -32,30 +32,6 @@ try {
         $sharedVersion=$metadata.version;$sharedFileVersion=$metadata.file_version
         $manifestPath=Join-Path $payload 'SHA256SUMS.json';$manifest=(Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json)
         if(@(Get-ChildItem -LiteralPath $payload -File -Recurse).Count -ne $manifest.Count+1){throw 'Unexpected role payload files'}
-        $driverEntries = @($manifest | Where-Object { $_.path -like 'VirtualMicrophoneDriver/*' })
-        $declaresDriver = $metadata.microphone_driver_version -or $metadata.microphone_driver_catalog_sha256 -or
-            $metadata.microphone_driver_member_sha256
-        if ($role -eq 'Viewer' -and ($driverEntries.Count -or $declaresDriver)) {
-            throw 'Viewer installer input contains Host virtual microphone assets'
-        }
-        if ($role -eq 'Host' -and ($driverEntries.Count -or $declaresDriver)) {
-            if ($driverEntries.Count -ne 3 -or !$metadata.microphone_driver_version) {
-                throw 'Host virtual microphone package is incomplete'
-            }
-            $driverHashes = @{
-                cat = $metadata.microphone_driver_catalog_sha256
-                inf = $metadata.microphone_driver_member_sha256.inf
-                sys = $metadata.microphone_driver_member_sha256.sys
-            }
-            foreach ($extension in $driverHashes.Keys) {
-                $relative = "VirtualMicrophoneDriver/RelaxDeskVirtualMicrophone.$extension"
-                $entry = @($driverEntries | Where-Object { $_.path -ceq $relative })
-                if ($entry.Count -ne 1 -or $driverHashes[$extension] -notmatch '^[0-9a-f]{64}$' -or
-                    $entry[0].sha256 -ine $driverHashes[$extension]) {
-                    throw "Host virtual microphone member differs from the verified driver payload: $relative"
-                }
-            }
-        }
         $release='app-'+(Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.Substring(0,32).ToLowerInvariant()
         $lines=[Collections.Generic.List[string]]::new()
         foreach($entry in $manifest){
@@ -65,14 +41,7 @@ try {
             if((Get-Item -LiteralPath $file).Length -ne $entry.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine $entry.sha256){throw 'Role payload integrity failure'}
             $lines.Add($entry.sha256.ToLowerInvariant()+"`t"+$release+'\'+$relative.Replace('/','\'))
         }
-        if ($role -eq 'Host' -and $driverEntries.Count) {
-            $driverVersion = & "$PSScriptRoot/stage-virtual-microphone-driver.ps1" -VerifyOnly `
-                -DriverDirectory (Join-Path $payload 'VirtualMicrophoneDriver') `
-                -CatalogSha256 $metadata.microphone_driver_catalog_sha256 -HostPackageDirectory $payload
-            if ($driverVersion -cne $metadata.microphone_driver_version) {
-                throw 'Host virtual microphone INF version differs from the installer payload metadata.'
-            }
-        }
+        $driver = & "$PSScriptRoot/confirm-role-microphone-driver.ps1" -Role $role -Payload $payload -Metadata $metadata -Manifest $manifest
         $lines.Add((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()+"`t"+$release+'\SHA256SUMS.json')
         $lines.Add((Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash.ToLowerInvariant()+"`t"+'receipts\'+$release+'\InnoSetup-LICENSE.txt')
         $receipt=Join-Path $work ($release+'.hashes');[IO.File]::WriteAllLines($receipt,$lines,[Text.UTF8Encoding]::new($true))
@@ -82,13 +51,17 @@ try {
         $query=$query.Replace("'","''")
         $compilerOptions = @('--quiet')
         if($CheckOnly){$compilerOptions += '--output=no'}
-        if ($role -eq 'Host' -and $driverEntries.Count) {
+        if ($driver) {
+            $driverHashes = $driver.Hashes
             $compilerOptions += @('--define=MachineHost=1',
                 "--define=MicrophoneCatalogHash=$($driverHashes.cat)",
                 "--define=MicrophoneInfHash=$($driverHashes.inf)",
                 "--define=MicrophoneSysHash=$($driverHashes.sys)")
         }
-        & $iscc @compilerOptions ("--define=Role=$role") ("--define=Title=$title") ("--define=AppVersion="+$metadata.version) ("--define=FileVersion="+$metadata.file_version) ("--define=Release=$release") ("--define=Entry=$entryExe") ("--define=Payload=$payload") ("--define=Receipt=$receipt") ("--define=ReceiptHash="+(Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash.ToLowerInvariant()) ("--define=CompilerLicense=$license") ("--define=OutputDirectory=$output") ("--define=ProcessQuery=$query") (Join-Path $root 'packaging/installer/RelaxDesk.iss')
+        $receiptHash = (Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash.ToLowerInvariant()
+        $compileTimer = [Diagnostics.Stopwatch]::StartNew()
+        & $iscc @compilerOptions ("--define=Role=$role") ("--define=Title=$title") ("--define=AppVersion="+$metadata.version) ("--define=FileVersion="+$metadata.file_version) ("--define=Release=$release") ("--define=Entry=$entryExe") ("--define=Payload=$payload") ("--define=Receipt=$receipt") ("--define=ReceiptHash="+$receiptHash) ("--define=CompilerLicense=$license") ("--define=OutputDirectory=$output") ("--define=ProcessQuery=$query") (Join-Path $root 'packaging/installer/RelaxDesk.iss')
+        $compileTimer.Stop()
         if($LASTEXITCODE){throw "Installer compile failed: $role"}
         if($CheckOnly){
             $results += [pscustomobject]@{role=$role.ToLowerInvariant();status='COMPILE_CHECK_ONLY';package_version=$metadata.version;revision=$revision;source_archive_sha256=$archiveHash;compiler=$compilerVersion}
@@ -96,7 +69,7 @@ try {
         }
         $exe=Join-Path $output ("RelaxDesk-$role-Setup-x64.exe");$hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
         ($hash+' *'+[IO.Path]::GetFileName($exe)) | Set-Content -LiteralPath ($exe+'.sha256') -Encoding ascii
-        $results+= [pscustomobject]@{role=$role.ToLowerInvariant();file=$exe;sha256=$hash;bytes=(Get-Item -LiteralPath $exe).Length;package_version=$metadata.version;application_revision=$metadata.revision;release=$release;source_archive_sha256=$archiveHash;recipe_revision=$revision;compiler=$compilerVersion;compiler_pe_product_version=(Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion;compiler_sha256=(Get-FileHash -LiteralPath $iscc -Algorithm SHA256).Hash;signature='UNSIGNED_EXPERIMENTAL'}
+        $results+= [pscustomobject]@{role=$role.ToLowerInvariant();file=$exe;sha256=$hash;bytes=(Get-Item -LiteralPath $exe).Length;package_version=$metadata.version;application_revision=$metadata.revision;release=$release;source_archive_sha256=$archiveHash;recipe_revision=$revision;compiler=$compilerVersion;compiler_pe_product_version=(Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion;compiler_sha256=(Get-FileHash -LiteralPath $iscc -Algorithm SHA256).Hash;signature='UNSIGNED_EXPERIMENTAL';compile_milliseconds=[Math]::Round($compileTimer.Elapsed.TotalMilliseconds, 1)}
     }
     $currentRevision = & git rev-parse HEAD
     if ($LASTEXITCODE -or $currentRevision -cne $revision) { throw 'Installer recipe revision changed during compilation' }

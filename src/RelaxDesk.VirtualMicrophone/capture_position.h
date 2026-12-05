@@ -17,6 +17,13 @@ public:
     uint64_t offset() const noexcept { return offset_; }
     uint64_t frames() const noexcept { return frames_; }
 
+    uint64_t ticks_until_next_packet(uint32_t packet_frames, uint32_t rate) const noexcept
+    {
+        const auto remaining_frames = packet_frames - frames_ % packet_frames;
+        const auto ticks_scaled = remaining_frames * ticks_per_second - remainder_;
+        return (ticks_scaled + rate - 1) / rate;
+    }
+
     static uint64_t packet_at_or_after(uint64_t frame, uint32_t packet_frames) noexcept
     {
         return packet_frames ? frame / packet_frames + (frame % packet_frames != 0) : 0;
@@ -31,7 +38,6 @@ public:
     void advance(uint64_t now, uint32_t frames, uint32_t rate, uint32_t alignment) noexcept
     {
         if (frames == 0 || now < previous_) return;
-        constexpr uint64_t ticks_per_second = 10'000'000;
         const auto ticks = now - previous_;
         const auto fraction = ticks % ticks_per_second * rate + remainder_;
         const auto samples = ticks / ticks_per_second * rate + fraction / ticks_per_second;
@@ -42,6 +48,7 @@ public:
     }
 
 private:
+    static constexpr uint64_t ticks_per_second = 10'000'000;
     uint64_t offset_{}, previous_{}, remainder_{}, frames_{};
 };
 

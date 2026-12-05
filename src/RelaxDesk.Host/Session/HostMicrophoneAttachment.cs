@@ -8,7 +8,8 @@ internal static partial class HostMicrophoneAttachment
     // the sink from an endpoint that enforces reader isolation.
     public static async Task Run(AttachmentRouter router, MicrophoneAdmission admission, MicrophoneOffer offer,
         Func<MicrophoneScope?> currentTarget, Func<string, CancellationToken, Task> publishTicket,
-        Func<Stream, Func<bool>, CancellationToken, Task> receive, CancellationToken lifetime)
+        Func<Stream, Func<bool>, CancellationToken, Task> receive, CancellationToken lifetime,
+        Func<Stream, CancellationToken, Task>? authorize = null)
     {
         AttachmentRouter.Slot? slot = null;
         try
@@ -56,7 +57,7 @@ internal static partial class HostMicrophoneAttachment
                 var authenticatedScope = currentTarget();
                 if (authenticatedScope != offer.Scope) throw new UnauthorizedAccessException("Microphone target changed");
                 await MicrophoneAttachment.Confirm(connection.Stream, connection.First, admission, offer,
-                    authenticatedScope, opening.Token);
+                    authenticatedScope, opening.Token, authorize is null ? null : ct => authorize(connection.Stream, ct));
                 return connection;
             }
             catch (OperationCanceledException error) when (!lifetime.IsCancellationRequested && opening.IsCancellationRequested)

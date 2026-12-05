@@ -11,7 +11,7 @@ public sealed class SessionBrokerServer
     readonly SessionAgentRegistry registry;
     readonly SessionAgentRegistry inputRegistry;
     readonly SessionAgentRegistry microphoneRegistry;
-    readonly Func<AuthenticatedAgent, Guid, bool>? consumeMicrophoneApproval;
+    readonly Func<NamedPipeServerStream, string, bool>? isTrustedMicrophoneDevice;
     readonly Action<string> diagnostic;
     readonly Channel<(uint Session, uint EventType, bool Revoke)> sessionChanges =
         Channel.CreateBounded<(uint, uint, bool)>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
@@ -24,14 +24,14 @@ public sealed class SessionBrokerServer
     public SessionBrokerServer(string approvedUser,string name=LocalAgentPipe.Name,Action<string>? diagnostic=null)
         : this(approvedUser, name, diagnostic, null) { }
 
-    internal SessionBrokerServer(string approvedUser, string name, Action<string>? diagnostic,
-        Func<AuthenticatedAgent, Guid, bool>? consumeMicrophoneApproval)
+    public SessionBrokerServer(string approvedUser, string name, Action<string>? diagnostic,
+        Func<NamedPipeServerStream, string, bool>? isTrustedMicrophoneDevice)
     {
         this.approvedUser=LocalAgentPipe.CanonicalUser(approvedUser);LocalAgentPipe.ValidateName(name);this.name=name;
         using var own=WindowsIdentity.GetCurrent();serverUser=own.User?.Value??throw new IOException("Broker user missing");
         registry=new(this.approvedUser);inputRegistry=new(this.approvedUser);this.diagnostic=diagnostic??(_=>{});
         microphoneRegistry = new(this.approvedUser);
-        this.consumeMicrophoneApproval = consumeMicrophoneApproval;
+        this.isTrustedMicrophoneDevice = isTrustedMicrophoneDevice;
     }
     // SCM callbacks enqueue only; a full event queue ends all leases rather than dropping a security transition.
     public void InvalidateSession(uint session){if(!sessionChanges.Writer.TryWrite((session, 0, true)))RequestStop();}
@@ -329,7 +329,7 @@ public sealed class SessionBrokerServer
 
     async Task ServeMicrophoneGrant(NamedPipeServerStream pipe, SessionAgentPacket request, CancellationToken cancellation)
     {
-        if (!BrokerMicrophoneGrant.ReaderIsolationVerified || consumeMicrophoneApproval is null ||
+        if (!BrokerMicrophoneGrant.ReaderIsolationVerified || isTrustedMicrophoneDevice is null ||
             name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
             request != new SessionAgentPacket(SessionAgentProtocol.MicrophoneGrantRequest, request.Nonce) ||
             !Guid.TryParseExact(request.Nonce, "N", out var epoch) || epoch == Guid.Empty)
@@ -339,7 +339,12 @@ public sealed class SessionBrokerServer
         var lease = microphoneRegistry.Acquire(peer.Identity, new("register", request.Nonce));
         try
         {
-            if (!consumeMicrophoneApproval(peer, epoch) || lease.Revoked.IsCompleted)
+            using var authorization = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            authorization.CancelAfter(SessionAgentProtocol.MessageTimeout);
+            await BrokerMicrophoneAuthorization.Verify(pipe, fingerprint => isTrustedMicrophoneDevice(pipe, fingerprint),
+                authorization.Token);
+            peer.EnsureActive();
+            if (lease.Revoked.IsCompleted)
                 throw new UnauthorizedAccessException("Microphone grant was not approved for this logon");
             cancellation.ThrowIfCancellationRequested();
             using var grant = BrokerMicrophoneGrant.Issue(peer);

@@ -236,7 +236,8 @@ internal static class VideoHostSession
             HostMicrophoneTarget.Resolve(microphoneControlScope, originalDesktop);
         bool microphoneDriverAvailable = HostMicrophoneDriver.ReaderIsolationVerified &&
             microphoneDriver is not null && attachments is not null && !lockedConsole &&
-            microphoneControlScope != Guid.Empty && CurrentMicrophoneTarget() is not null;
+            microphoneControlScope != Guid.Empty && CurrentMicrophoneTarget() is not null &&
+            VirtualMicrophoneDevice.ReadState().State == VirtualMicrophoneDeviceState.Started;
         bool microphoneAvailable = microphoneFixture || microphoneDriverAvailable;
         string GetMicrophoneUnavailable() =>
             synthetic ? "unavailable" : !VirtualMicrophoneDevice.PlatformSupported ? "host-platform-unsupported" :
@@ -757,13 +758,13 @@ internal static class VideoHostSession
                 if (microphoneDriverAvailable)
                 {
                     var scope = CurrentMicrophoneTarget();
-                    if (scope is null || !await microphoneDriver!.Approve(scope, lifetime) ||
+                    if (scope is null || !await microphoneDriver!.IsTrusted() ||
                         scope != CurrentMicrophoneTarget())
                         status = "denied";
                     else if (microphoneAdmission.Offer(scope, hostApproved: true, viewerStarted: true) is { } grant)
                         await HostMicrophoneAttachment.RunToDriver(attachments!, microphoneAdmission, grant,
                             CurrentMicrophoneTarget, (ticket, _) => WriteControl(new(MicrophoneControl.Offer, request, Text: ticket)),
-                            lifetime);
+                            microphoneDriver, lifetime);
                     else status = "busy";
                 }
                 else

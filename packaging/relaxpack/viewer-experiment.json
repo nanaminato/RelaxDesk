@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "RelaxDesk.Viewer",
+    "name": "RelaxDesk Viewer",
+    "version": "0.4.2",
+    "publisher": "RelaxDesk"
+  },
+  "sources": [{ "directory": "../../build/relaxpack-case/viewer" }],
+  "icon": "../../src/RelaxDesk.Viewer/Assets/viewer.ico",
+  "runtimeRequirements": [
+    { "framework": "Microsoft.NETCore.App", "minimumVersion": "11.0.0", "architecture": "x64" },
+    { "framework": "Microsoft.WindowsDesktop.App", "minimumVersion": "11.0.0", "architecture": "x64" }
+  ]
+}

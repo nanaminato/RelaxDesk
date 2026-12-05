@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 using RelaxDesk.Core;
 
@@ -86,10 +87,13 @@ internal sealed class BrokerMicrophoneConnection(NamedPipeClientStream pipe, Saf
     internal SafeFileHandle Handle { get; } = handle;
     internal ulong Generation { get; } = generation;
 
-    internal static async ValueTask<BrokerMicrophoneConnection> Open(Guid epoch, CancellationToken cancellation)
+    internal static async ValueTask<BrokerMicrophoneConnection> Open(Guid epoch, CancellationToken cancellation,
+        string? publicKey = null, string? tlsFingerprint = null, Func<Packet, CancellationToken, Task<Packet>>? prove = null)
     {
         if (!BrokerMicrophoneGrant.ReaderIsolationVerified)
             throw new UnauthorizedAccessException("Microphone driver grants are disabled");
+        if (publicKey is null || tlsFingerprint is null || prove is null)
+            throw new UnauthorizedAccessException("Microphone device proof is required");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
         var pipe = await LocalAgentPipe.Connect(LocalAgentPipe.Name, deadline.Token);
@@ -98,6 +102,13 @@ internal sealed class BrokerMicrophoneConnection(NamedPipeClientStream pipe, Saf
             LocalAgentPipe.AuthenticateServer(pipe);
             var nonce = epoch.ToString("N");
             await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.MicrophoneGrantRequest, nonce), deadline.Token);
+            await Wire.Write(pipe, new(BrokerMicrophoneAuthorization.Profile, Text: tlsFingerprint, DeviceKey: publicKey),
+                deadline.Token);
+            var challenge = await Wire.Read(pipe, deadline.Token, 2048);
+            if (challenge.Data is not { Length: 32 } challengeBytes ||
+                challenge != new Packet(MicrophoneAttachment.Challenge, Data: challengeBytes))
+                throw new UnauthorizedAccessException("Invalid microphone broker challenge");
+            await Wire.Write(pipe, await prove(challenge, deadline.Token), deadline.Token);
             var reply = await SessionAgentProtocol.Read(pipe, deadline.Token);
             if (reply.Kind != SessionAgentProtocol.MicrophoneGrantIssued || reply.Nonce != nonce || reply.Sequence <= 0 ||
                 !ulong.TryParse(reply.Lease, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong generation) ||
@@ -116,5 +127,28 @@ internal sealed class BrokerMicrophoneConnection(NamedPipeClientStream pipe, Saf
     {
         try { Handle.Dispose(); }
         finally { pipe.Dispose(); }
+    }
+}
+
+internal static class BrokerMicrophoneAuthorization
+{
+    internal const string Profile = "microphone-device-profile-v1";
+
+    internal static async Task Verify(Stream stream, Func<string, bool> trusted, CancellationToken cancellation)
+    {
+        var profile = await Wire.Read(stream, cancellation, 2048);
+        if (profile.DeviceKey is not { } publicKey || profile.Text is not { Length: 64 } tlsFingerprint ||
+            !tlsFingerprint.All(char.IsAsciiHexDigit) || profile != new Packet(Profile, Text: tlsFingerprint, DeviceKey: publicKey))
+            throw new UnauthorizedAccessException("Invalid microphone device profile");
+        using var key = DeviceIdentity.Import(publicKey);
+        string fingerprint = DeviceIdentity.Fingerprint(key);
+        if (!trusted(fingerprint)) throw new UnauthorizedAccessException("Microphone device is not trusted");
+        byte[] nonce = RandomNumberGenerator.GetBytes(32);
+        await Wire.Write(stream, new(MicrophoneAttachment.Challenge, Data: nonce), cancellation);
+        var proof = await Wire.Read(stream, cancellation, 2048);
+        if (proof.Data is not { Length: 64 } signature ||
+            proof != new Packet(MicrophoneAttachment.Proof, Data: signature) ||
+            !DeviceIdentity.VerifyMicrophone(key, nonce, tlsFingerprint, signature) || !trusted(fingerprint))
+            throw new UnauthorizedAccessException("Microphone device proof rejected");
     }
 }
