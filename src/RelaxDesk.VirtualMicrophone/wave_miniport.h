@@ -84,6 +84,16 @@ public:
         const auto status = Intersect(pin, client, matching, length, output, required);
         lab_trace::Record(false, KSPROPSETID_Pin, KSPROPERTY_PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET,
             pin, MAXULONG, length, required ? *required : 0, status);
+        if (NT_SUCCESS(status) && client && output && required && *required == sizeof(capture_format))
+        {
+            const ULONG client_bytes = client->FormatSize >= sizeof(KSDATARANGE_AUDIO)
+                ? sizeof(KSDATARANGE_AUDIO) : sizeof(KSDATARANGE);
+            TraceLoggingWrite(lab_trace::provider, "CaptureIntersection",
+                TraceLoggingUInt32(pin, "Pin"),
+                TraceLoggingUInt32(client->FormatSize, "ClientDeclaredSize"),
+                TraceLoggingBinary(client, client_bytes, "ClientRange"),
+                TraceLoggingBinary(output, *required, "ResultFormat"));
+        }
         return status;
     }
 
@@ -119,9 +129,8 @@ public:
             !(IsEqualGUID(client->MajorFormat, wildcard) || IsEqualGUID(client->SubFormat, wildcard) ||
                 IsEqualGUID(client->Specifier, wildcard)))
             return STATUS_NO_MATCH;
-        // Return the fixed format that a VM KS probe has opened successfully.
-        // Delegating to PortCls (STATUS_NOT_IMPLEMENTED) is an unverified
-        // hypothesis and must be A/B tested separately.
+        // Keep the fixed format. PortCls delegation changed the format returned
+        // by the KS probe but did not resolve shared capture in the VM.
         *required = sizeof(capture_format);
         if (length == 0) return STATUS_BUFFER_OVERFLOW;
         if (!output || length < *required) return STATUS_BUFFER_TOO_SMALL;

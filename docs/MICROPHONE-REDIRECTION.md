@@ -199,6 +199,12 @@ WASAPI 共享模式由 Windows 音频引擎在应用捕获缓冲区与设备之�
 
 ## 2026-12-05 WASAPI 打开失败定位
 
+### 格式求交复测
+
+Windows 11 家庭版 VM 对照了 A（`1ee262e`，miniport 返回 104 字节的 WAVEFORMATEXTENSIBLE）和 B（`d28b025`，委托 PortCls，独立 KS 探针收到 82 字节的普通 PCM）。两版均通过独立 KS 开流检查，`DeviceFormat` 均为 VT_EMPTY，共享 WASAPI 初始化均返回 `0x88890008`。保留 A。
+
+A 的后续诊断在同一份 ETL 中捕获了 Audio 服务和独立 KS 探针对 Wave pin 1 的求交。两边的 88 字节输入及 104 字节输出逐字节一致。共享模式下，Audio 服务在同线程收到成功的求交结果后 6.8 微秒记录 `DefaultDeviceFormatComputationError`。随后独立探针四次成功打开 pin。本次复测未进入 600 Hz 采样。继续定位时，应检查 Audio 服务如何选择和验证候选格式，以及其后续 KS 调用和返回状态。
+
 Windows 11 家庭版上，端点可枚举并显示为活动状态，但共享模式 `IAudioClient::Initialize` 和 `GetMixFormat` 返回 `0x88890008`，独占模式在 `GetDevicePeriod` 同样失败，600 Hz 录音探针无法进入采集。KS 用户态探针可以打开采集 pin，说明设备接口和引脚本身可用。
 
 从 `build/ks-da7` 的 ETL 可看到音频服务先记录 `RefreshDeviceFormat`，随后在 `DefaultDeviceFormatComputationError` 中失败。失败调用链为 `EffectPack::GetMixFormat` → `EffectPack::RefreshDeviceFormat` → `CEndpointCharacteristics::GetDeviceFormatInternal` → `CEndpointCharacteristics::GetDefaultFormat` → `CEndpointCharacteristics::GetComputedDefaultFormat`，WIL 记录位于 `endpointcharacteristics.cpp:6468`。最终，`GetMixFormat` 的格式校验返回 `AUDCLNT_E_UNSUPPORTED_FORMAT`，因此缺少 `PKEY_AudioEngine_DeviceFormat`（探针读到 `vt=0`），共享模式也就无法建立混音格式。
