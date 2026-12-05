@@ -1613,6 +1613,7 @@ internal static class VideoHostSession
         Exception? producerFailure = null;
         bool forceSoftware = false, forceNextKeyFrame = false, inServiceSecure = false;
         var activeVideo=VideoSettingsProtocol.Default;var pacer=new VideoFramePacer();int videoKeyAttempts=0;
+        bool bitrateOnlySettingsChange = false;
         int pendingStaticSettleFrames = 0;
         CapturedFrame? staticFrame=null;
         string? lastColor = null; long colorPoll = 0;
@@ -1717,7 +1718,13 @@ internal static class VideoHostSession
                     if(displays?.Switch.Unavailable==true){EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));ct.WaitHandle.WaitOne(250);continue;}
                     if(displays is not null&&!displays.Switch.Configured){ct.WaitHandle.WaitOne(50);continue;}
                     if(video?.Pending is{} desired&&desired!=activeVideo)
-                    {stage="video-settings-apply";encoder?.Dispose();encoder=null;activeVideo=desired;forceNextKeyFrame=true;videoKeyAttempts=0;}
+                    {
+                        stage = "video-settings-apply";
+                        bitrateOnlySettingsChange = encoder is not null && desired.Bitrate != activeVideo.Bitrate &&
+                            desired.FramesPerSecond == activeVideo.FramesPerSecond && desired.MaximumHeight == activeVideo.MaximumHeight;
+                        if (!bitrateOnlySettingsChange) { encoder?.Dispose(); encoder = null; }
+                        activeVideo = desired; forceNextKeyFrame = true; videoKeyAttempts = 0;
+                    }
                     int desiredBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
                     int effectiveFps = QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, desiredBitrate);
                     if (serviceSecure) effectiveFps = Math.Min(effectiveFps, 30);
@@ -1861,10 +1868,12 @@ internal static class VideoHostSession
                         HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied={applied} method=in-place hresult=0x{bitrateStatus:X8}");
                     }
                     if (encoder is not null && rejectedBitrate == desiredBitrate && desiredBitrate != configuredBitrate &&
-                        (lastBitrateRebuild == 0 || Stopwatch.GetElapsedTime(lastBitrateRebuild) >=
+                        (bitrateOnlySettingsChange || lastBitrateRebuild == 0 || Stopwatch.GetElapsedTime(lastBitrateRebuild) >=
                             TimeSpan.FromSeconds(desiredBitrate < configuredBitrate ? 5 : 12)))
                     {
                         lastBitrateRebuild = Stopwatch.GetTimestamp();
+                        bool explicitBitrateChange = bitrateOnlySettingsChange;
+                        bitrateOnlySettingsChange = false;
                         try
                         {
                             var replacement = new H264Encoder(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
@@ -1879,6 +1888,11 @@ internal static class VideoHostSession
                         catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
                         {
                             HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied=False method=recreate hresult=0x{error.HResult:X8}");
+                            if (explicitBitrateChange)
+                            {
+                                encoder?.Dispose(); encoder = null;
+                                continue;
+                            }
                         }
                     }
                     EncodedVideo? encoded;
@@ -1944,7 +1958,7 @@ internal static class VideoHostSession
                     if(video?.Pending==activeVideo)
                     {
                         if(!encoded.KeyFrame){forceNextKeyFrame=true;continue;}
-                        video.Commit(activeVideo);videoChanged!(activeVideo);HostSessionLog.Write($"video_settings generation={activeVideo.Generation} fps_limit={activeVideo.FramesPerSecond} target_bitrate={activeVideo.Bitrate} codec={codec} accepted_setting_mask={encoder?.Timing.AcceptedSettings??0}");
+                        video.Commit(activeVideo); bitrateOnlySettingsChange = false; videoChanged!(activeVideo);HostSessionLog.Write($"video_settings generation={activeVideo.Generation} fps_limit={activeVideo.FramesPerSecond} target_bitrate={activeVideo.Bitrate} codec={codec} accepted_setting_mask={encoder?.Timing.AcceptedSettings??0}");
                     }
                     forceNextKeyFrame = false;
                     if (!isStaticSettle)
