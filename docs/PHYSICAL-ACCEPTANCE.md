@@ -264,3 +264,14 @@ Host 在普通桌面 H.264 发送队列已满时等到有空位再采集和编�
 四个短样本的输入 PTS 全部严格递增，输出帧 PTS 与对应输入一致。两种编码器四个档位的 CBR 平均值与输出媒体类型均读回目标。硬件目标降低后宏块 QP 从中位数 49 升至 51，说明码率目标确实改变了其量化。软件两档均在 QP 51。该结论适用于这段高复杂度画面与本轮测得的帧率。长窗口中硬件和软件输出分别只下降 4.17% 和 7.05%，均无 Viewer 关键帧请求或 Host 队列丢帧触发，2 Mbps 档仍输出约 3.8–3.9 Mbps。根据验收门槛未启动热点 QUIC。
 
 证据位于 `build/real-cross-nat-acceptance/` 内的 `host-usb-mbqp-*.log`、`host-usb-mbqp-*-summary.json`、`host-usb-mbqp-histograms.jsonl` 和四份 `qp-*.csv`。保留统计和时间戳，完成分析后清理桌面原始码流。
+
+#### 2 Mbps 下 1440p 与 1080p 实机对照
+
+本机 Intel Quick Sync、同一原始四秒画面、同一平板 USB TCP/TLS 直连。固定 H.264、2 Mbps 目标与 10 FPS 上限，仅切换编码分辨率。平板 MediaCodec 确认输出分别为 2560×1440 和 1920×1080。排除启动或切换后前 8 秒，各统计 15 个完整约 2 秒窗口。
+
+| 输出 | 秒 | 帧数 | 实际 FPS | 编码字节 | 实际平均 Mbps | 两秒最高 Mbps | 达到或超过 3 Mbps 的窗口 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2560×1440 | 30.667 | 300 | 9.783 | 14,251,868 | 3.7178 | 4.1803 | 15/15 |
+| 1920×1080 | 30.714 | 300 | 9.768 | 7,446,345 | 1.9395 | 2.1832 | 0/15 |
+
+1080p 编码字节下降 47.75%。拆除 USB 转发并切换自动连接后，平板的 Wi-Fi 实际位于与 Host 相同的局域网，本次记录仅用于局域网验收。该会话中 Viewer 记录 `DirectQuic` 首帧，约 60 秒稳态窗口输出 576 帧（约 9.6 FPS），没有观察到 Relay 回退。原手机热点跨网验收需要平板接回该热点。证据为 `build/real-cross-nat-acceptance/host-usb-resolution-ab-summary.json`、`host-usb-resolution-ab.log`、`tablet-lan-quic-1080p.log` 和 `host-lan-quic-1080p.log`。
