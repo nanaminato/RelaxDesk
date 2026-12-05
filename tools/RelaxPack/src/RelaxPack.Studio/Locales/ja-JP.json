@@ -226,5 +226,6 @@
   "StudioInstallerMessagesHint": "complete など、言語とメッセージキーの組み合わせごとに 1 行追加します。未指定のキーには組み込みのテキストが使われます。",
   "StudioMessageKey": "メッセージキー",
   "StudioMessageText": "メッセージ本文",
-  "StudioDuplicateMessage": "{0} のメッセージキー {1} が重複しています。"
+  "StudioDuplicateMessage": "{0} のメッセージキー {1} が重複しています。",
+  "StudioProjectReadFailure": "以下のプロジェクトの詳細を確認してください。"
 }

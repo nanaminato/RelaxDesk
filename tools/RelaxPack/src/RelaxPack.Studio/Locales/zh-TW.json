@@ -226,5 +226,6 @@
   "StudioInstallerMessagesHint": "每列填寫一種語言和一個訊息鍵，例如 complete。缺少的鍵使用內建文字。",
   "StudioMessageKey": "訊息鍵",
   "StudioMessageText": "訊息文字",
-  "StudioDuplicateMessage": "{0} 的訊息鍵 {1} 重複。"
+  "StudioDuplicateMessage": "{0} 的訊息鍵 {1} 重複。",
+  "StudioProjectReadFailure": "請檢查下方標示的專案內容。"
 }

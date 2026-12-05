@@ -226,5 +226,6 @@
   "StudioInstallerMessagesHint": "Add one row per language and message key, such as complete. Missing keys use built-in text.",
   "StudioMessageKey": "Message key",
   "StudioMessageText": "Message text",
-  "StudioDuplicateMessage": "Message key {1} is listed more than once for {0}."
+  "StudioDuplicateMessage": "Message key {1} is listed more than once for {0}.",
+  "StudioProjectReadFailure": "Check the project details below."
 }

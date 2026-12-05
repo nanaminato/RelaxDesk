@@ -32,7 +32,8 @@ foreach ($project in 'Localization', 'Studio') {
                 throw "Placeholder mismatch for '$key' in $path."
             }
             if ($project -eq 'Studio' -and $expected.Count) {
-                [void][Text.CompositeFormat]::Parse($messages[$key])
+                $maxIndex = ($expected | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum
+                [void][string]::Format($messages[$key], [object[]]::new($maxIndex + 1))
             }
         }
     }

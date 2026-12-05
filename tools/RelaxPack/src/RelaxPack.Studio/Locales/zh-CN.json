@@ -226,5 +226,6 @@
   "StudioInstallerMessagesHint": "每行填写一种语言和一个消息键，例如 complete。缺少的键使用内置文案。",
   "StudioMessageKey": "消息键",
   "StudioMessageText": "消息文本",
-  "StudioDuplicateMessage": "{0} 的消息键 {1} 重复。"
+  "StudioDuplicateMessage": "{0} 的消息键 {1} 重复。",
+  "StudioProjectReadFailure": "请检查下方标出的项目内容。"
 }

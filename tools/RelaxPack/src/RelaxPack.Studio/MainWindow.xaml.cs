@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -472,10 +471,8 @@ public partial class MainWindow : Window
 
     private void LoadProjectFile(string path)
     {
-        using var input = File.OpenRead(path);
-        var project = PackageCompiler.Load(input);
-        input.Position = 0;
-        SetProjectPath(path, Convert.ToHexString(SHA256.HashData(input)));
+        var (project, hash) = StudioProjectFile.Load(path);
+        SetProjectPath(path, hash);
         LoadCleanProject(project);
         Remember(path);
     }
@@ -525,60 +522,13 @@ public partial class MainWindow : Window
             destination = file.FileName;
         }
         destination = Path.GetFullPath(destination);
-        string destinationDirectory = Path.GetDirectoryName(destination)!;
-        var rebased = project.Sources.Select(source =>
-        {
-            string original = Path.GetFullPath(source.Directory, Path.GetDirectoryName(projectPath)!);
-            var mapping = Source.FromDirectory(original, destination);
-            if (Path.IsPathRooted(mapping.Directory))
-                throw new InvalidDataException(Text("StudioSaveSameVolume", original));
-            var exclusions = source.Exclude;
-            if (mapping.Exclude is [var projectFile]
-                && !(exclusions ?? []).Contains(projectFile, StringComparer.OrdinalIgnoreCase))
-                exclusions = [.. exclusions ?? [], projectFile];
-            return source with { Directory = mapping.Directory, Exclude = exclusions };
-        }).ToArray();
-        string? icon = project.Icon is null ? null : RebaseProjectPath(destinationDirectory,
-            Path.GetFullPath(project.Icon, Path.GetDirectoryName(projectPath)!));
-        project = project with { Sources = rebased, Icon = icon };
-        project.Validate();
-        Paths.NoLinks(destination);
-        string temporary = Path.Combine(destinationDirectory, $".relaxpack-save-{Guid.NewGuid():N}.tmp");
-        bool temporaryCreated = false;
-        string savedHash;
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite))
-            {
-                temporaryCreated = true;
-                JsonSerializer.Serialize(stream, project, PackJson.Default.Project);
-                stream.Flush(flushToDisk: true);
-                stream.Position = 0;
-                savedHash = Convert.ToHexString(SHA256.HashData(stream));
-            }
-            if (projectFileHash is { } originalHash && destination.Equals(projectPath, StringComparison.OrdinalIgnoreCase))
-            {
-                using var current = File.OpenRead(destination);
-                if (Convert.ToHexString(SHA256.HashData(current)) != originalHash)
-                    throw new IOException(Text("StudioProjectChanged", destination));
-            }
-            File.Move(temporary, destination, overwrite: true);
-            temporaryCreated = false;
-        }
-        finally { if (temporaryCreated) File.Delete(temporary); }
+        var (savedProject, savedHash) = StudioProjectFile.Save(project, projectPath, destination, projectFileHash,
+            (key, value) => Text(key, value));
         SetProjectPath(destination, savedHash);
-        LoadCleanProject(project);
+        LoadCleanProject(savedProject);
         Log.Text = Text("StudioSaved", destination);
         Remember(destination);
         return true;
-    }
-
-    private string RebaseProjectPath(string destinationDirectory, string original)
-    {
-        string relative = Path.GetRelativePath(destinationDirectory, original);
-        if (Path.IsPathRooted(relative))
-            throw new InvalidDataException(Text("StudioSaveSameVolume", original));
-        return relative;
     }
 
     private void SetProjectPath(string path, string hash)
@@ -712,7 +662,8 @@ public partial class MainWindow : Window
             InitialDirectory = directory
         };
         if (file.ShowDialog(this) == true)
-            InstallerIcon.Text = RebaseProjectPath(directory, file.FileName);
+            InstallerIcon.Text = StudioProjectFile.RebaseProjectPath(directory, file.FileName,
+                (key, value) => Text(key, value));
     });
 
     private void BrowseOutput(object sender, RoutedEventArgs args) => Attempt(() =>
@@ -889,7 +840,8 @@ public partial class MainWindow : Window
         string? location = error is JsonException { LineNumber: long line, BytePositionInLine: long column }
             ? Text("StudioJsonErrorLocation", path ?? "$", line + 1, column + 1)
             : path;
-        Log.Text = location is null ? error.Message : $"{location}{Environment.NewLine}{error.Message}";
+        Log.Text = location is null ? error.Message
+            : $"{Text("StudioProjectReadFailure")}{Environment.NewLine}{location}{Environment.NewLine}{error.Message}";
     }
 
     public sealed class DriverRow
