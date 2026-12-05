@@ -1,6 +1,6 @@
 # RelaxDesk 架构
 
-RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Android 连接端使用原生 Activity 和 MediaCodec。Host 核心不依赖 UI 或 RelaxKonOS，不创建独立 RDP 会话，不修改 Windows RDP 组件。
+RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Android 连接端使用原生 Activity、MediaCodec 和 Surface。Host 核心不依赖 UI 或 RelaxKonOS，不创建独立 RDP 会话，不修改 Windows RDP 组件。
 
 ## 组件边界
 
@@ -11,7 +11,7 @@ RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Andr
 | Host / HostShell | Host 协调网络和会话；HostShell 提供本机设置、明确批准和服务维护入口 |
 | Windows 平台层与 native 模块 | 交互会话检查、采集、输入、剪贴板、音频及图形/编解码互操作 |
 | Windows Viewer | 本地设备库、连接配置编辑、后台在线探测、独立会话窗口、解码与显示、本地输入及桌面资源集成 |
-| Android Viewer / Android.Media | Android UI、MediaCodec/Surface 和可独立测试的队列、视口、生命周期逻辑 |
+| Android Viewer / Android.Media | Android UI、MediaCodec 与 RGB 无损 Surface 渲染，以及可独立测试的队列、视口、生命周期逻辑 |
 | Service | 小型本地会话协调 broker；不在 Session 0 采集桌面或处理媒体 |
 
 平台无关状态与授权逻辑和 Windows 图形、UI、服务保持分离。C++20 模块用于 DXGI、D3D11 和 Media Foundation 互操作。
@@ -19,6 +19,8 @@ RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Andr
 ## 画面与输入
 
 Windows 使用 Desktop Duplication / Windows Graphics Capture 与硬件 H.264；另有明确的兼容回退。视频使用有界队列，并携带帧、显示与视频设置代次。硬件支持、HDR、驱动和桌面状态影响实际可用路径。
+
+Android 可在连接前通过电脑列表的「设置 → 画面模式」选择「原画（RGB 像素无损）」。原画与 Windows RGB 无损共用原始尺寸的 Deflate BGRA 帧格式，使用可靠的 TCP/TLS 视频通道。连接端逐帧解压并绘制到 Surface，保留源像素；适应窗口或缩放只影响本地显示。高分辨率和频繁变化的画面会增加带宽。Android 登录页会随软键盘可用高度滚动，密码键盘的完成键可提交登录。
 
 Windows Viewer 支持 GPU 解码与 D3D11 显示；Android 用 MediaCodec 向 Surface 提交。API 提交时间不等于屏幕扫描完成。输入只对当前已授权且显示状态匹配的会话有效，断开时清理按键和鼠标状态。Windows 的权限和桌面边界仍适用。
 

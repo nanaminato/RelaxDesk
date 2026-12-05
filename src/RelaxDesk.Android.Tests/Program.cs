@@ -1,5 +1,6 @@
 using RelaxDesk.Mobile.Media;
 using RelaxDesk.Core;
+using System.IO.Compression;
 
 if (args is ["--mobile-quic-loopback", var peer, var certificate, var privateKey, var avcFixture, .. var options] &&
     (options.Length == 0 || options is ["--legacy-statistics"]))
@@ -42,6 +43,26 @@ void Reject(Action work, string message)
     catch (InvalidDataException) { checks++; return; }
     throw new InvalidOperationException(message);
 }
+
+byte[] originalPixels = [0, 0, 255, 0, 255, 0, 0, 255];
+byte[] decodedPixels = new byte[originalPixels.Length];
+MediaFrame LosslessFrame(byte[] pixels)
+{
+    using var compressed = new MemoryStream();
+    using (var zip = new DeflateStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+        zip.Write(pixels);
+    return new(MediaCodec.DeflateBgra, 1, 0, 2, 1, true, false, 0, 0, [], compressed.ToArray());
+}
+DeflateBgra.Decode(LosslessFrame(originalPixels), decodedPixels);
+Check(originalPixels.SequenceEqual(decodedPixels), "RGB lossless preserves exact BGRA bytes");
+Reject(() => DeflateBgra.Decode(LosslessFrame([..originalPixels, 1]), decodedPixels), "Oversized RGB lossless image accepted");
+Reject(() => DeflateBgra.Decode(LosslessFrame(originalPixels), new byte[4]), "Wrong RGB target length accepted");
+try
+{
+    DeflateBgra.Decode(LosslessFrame([0, 1, 2, 3]), decodedPixels);
+    throw new InvalidOperationException("Short RGB lossless image accepted");
+}
+catch (EndOfStreamException) { checks++; }
 
 byte[] bootstrap = [0,0,0,1,0x67,0x42,0,0,1,0x68,0xce,0,0,0,1,0x65,0x88];
 byte[] delta = [0,0,1,0x41,0x9a];

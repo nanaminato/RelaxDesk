@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Runtime.InteropServices;
 using RelaxDesk.Core;
 namespace RelaxDesk.Windows;
@@ -66,9 +65,7 @@ public sealed class MediaDecoder : IDisposable
         else if (frame.Codec == MediaCodec.DeflateBgra)
         {
             pixels = new byte[checked(frame.Width * frame.Height * 4)];
-            using var zip = new DeflateStream(new MemoryStream(frame.Data), CompressionMode.Decompress);
-            zip.ReadExactly(pixels);
-            if (zip.ReadByte() != -1) throw new InvalidDataException("Oversized Deflate image");
+            DeflateBgra.Decode(frame, pixels);
         }
         else
         {

@@ -6,6 +6,7 @@ using Android.Graphics.Drawables;
 using Android.Net;
 using Android.OS;
 using Android.Views;
+using Android.Views.InputMethods;
 using Android.Widget;
 using RelaxDesk.Core;
 using RelaxDesk.Mobile.Media;
@@ -39,6 +40,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     internal const string ExtraStunHost = "rd_stun_host";
     DeviceRelayTarget? relayTarget;
     bool declinedRelayLan;
+    bool originalPicture;
+    int keyboardInset;
     string? relayStunHost;
     bool invalidRelay;
 
@@ -110,6 +113,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         AndroidStrings.Init(this);
         DiagnosticLogPreference.Load(this);
         AndroidTheme.Init(this);
+        originalPicture = OriginalPicturePreference.Read(this);
         using (var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private))
         {
             try
@@ -127,6 +131,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             showTrafficInBytes = prefs.GetBoolean("traffic_rate_bytes", false);
         }
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+        Window?.SetSoftInputMode(SoftInput.AdjustResize);
+        if (OperatingSystem.IsAndroidVersionAtLeast(30) && !OperatingSystem.IsAndroidVersionAtLeast(35))
+            Window?.SetDecorFitsSystemWindows(false);
 
         SetContentView(Resource.Layout.activity_remote_session);
         uiHandler = new Handler(Looper.MainLooper!);
@@ -134,6 +141,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         sessionRoot = FindViewById<View>(Resource.Id.session_root)!;
         stage = FindViewById<FrameLayout>(Resource.Id.session_stage)!;
         videoSurface = FindViewById<SurfaceView>(Resource.Id.session_video_surface)!;
+        if (originalPicture) videoSurface.Holder!.SetFormat(Format.Rgba8888);
         videoSurface.Holder!.AddCallback(this);
 
         cursorView = new RemoteCursorView(this);
@@ -177,12 +185,13 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         backListBtn = FindViewById<Button>(Resource.Id.btn_back_list)!;
         connectBtn = FindViewById<Button>(Resource.Id.btn_connect)!;
 
-        sessionRoot.SetOnApplyWindowInsetsListener(new InsetsListener((top, bottom, left, right) =>
+        sessionRoot.SetOnApplyWindowInsetsListener(new InsetsListener((top, bottom, left, right, imeBottom) =>
         {
             insetTop = top;
             insetBottom = bottom;
             insetLeft = left;
             insetRight = right;
+            keyboardInset = imeBottom;
             ApplyResponsiveLayout();
         }));
 
@@ -261,6 +270,12 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         disconnectBtn.Click += (_, _) => ReturnToList();
         backListBtn.Click += (_, _) => ReturnToList();
         connectBtn.Click += (_, _) => StartConnect();
+        passInput.EditorAction += (_, e) =>
+        {
+            if (e.ActionId != ImeAction.Done) return;
+            e.Handled = true;
+            StartConnect();
+        };
 
         PopulateExtraKeysBar();
         ApplyLocalization();
@@ -354,11 +369,12 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         var dm = Resources!.DisplayMetrics!;
         float density = Math.Max(1f, dm.Density);
         int safeWidth = Math.Max(1, dm.WidthPixels - insetLeft - insetRight);
-        int safeHeight = Math.Max(1, dm.HeightPixels - insetTop - insetBottom);
+        int loginBottom = Math.Max(insetBottom, keyboardInset);
+        int safeHeight = Math.Max(1, dm.HeightPixels - insetTop - loginBottom);
         float heightDp = safeHeight / density;
 
         int overlayPad = Dp(heightDp < 420f ? 10 : 16);
-        connectOverlay.SetPadding(overlayPad + insetLeft, overlayPad + insetTop, overlayPad + insetRight, overlayPad + insetBottom);
+        connectOverlay.SetPadding(overlayPad + insetLeft, overlayPad + insetTop, overlayPad + insetRight, overlayPad + loginBottom);
 
         int cardPad = Dp(heightDp < 420f ? 14 : 20);
         connectCard.SetPadding(cardPad, cardPad, cardPad, cardPad);
@@ -488,7 +504,11 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             var controller = Window.InsetsController;
             if (controller is not null)
             {
-                controller.Hide(WindowInsets.Type.StatusBars() | WindowInsets.Type.NavigationBars());
+                int bars = WindowInsets.Type.StatusBars() | WindowInsets.Type.NavigationBars();
+                if (connectOverlay.Visibility == ViewStates.Visible)
+                    controller.Show(bars);
+                else
+                    controller.Hide(bars);
                 controller.SystemBarsBehavior = (int)WindowInsetsControllerBehavior.ShowTransientBarsBySwipe;
             }
         }
@@ -638,6 +658,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     void BeginSessionConnect(string ip, int port, string username, string password)
     {
         if (session is not null || IsFinishing) return;
+        (GetSystemService(InputMethodService) as InputMethodManager)?.HideSoftInputFromWindow(passInput.WindowToken, HideSoftInputFlags.None);
         string displayName = string.IsNullOrWhiteSpace(pcName) ? ip : pcName;
         // An Intent/list row may predate a completed certificate confirmation.
         // Resolve trust for the actual endpoint on every attempt.
@@ -673,7 +694,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
         RemoteDesktopSession PrepareSession()
         {
-            var prepared = new RemoteDesktopSession();
+            var prepared = new RemoteDesktopSession { OriginalPicture = originalPicture };
             prepared.ConfigureVideo(videoPreferences);
             session = prepared;
             viewport.ResetPointer();
@@ -688,6 +709,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             {
                 if (!ReferenceEquals(session, prepared) || IsFinishing) return;
                 connectOverlay.Visibility = ViewStates.Gone;
+                EnterImmersiveMode();
                 sessionPill.Visibility = ViewStates.Visible;
                 secureAttentionBtn.Visibility = prepared.SupportsSecureAttention ? ViewStates.Visible : ViewStates.Gone;
             });
@@ -715,6 +737,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             });
 
             connectOverlay.Visibility = ViewStates.Visible;
+            EnterImmersiveMode();
             ShowConnectionProgress(true);
             sessionPill.Visibility = ViewStates.Gone;
             secureAttentionBtn.Visibility = ViewStates.Gone;
@@ -898,6 +921,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 extraKeysBar.Visibility = ViewStates.Gone;
                 hudText.Visibility = ViewStates.Gone;
                 connectOverlay.Visibility = ViewStates.Visible;
+                EnterImmersiveMode();
                 ShowConnectionProgress(false);
                 if (credentialsRejected)
                 {
@@ -1066,6 +1090,15 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
     void ShowVideoSettings()
     {
+        if (originalPicture)
+        {
+            AndroidTheme.CreateDialogBuilder(this)
+                .SetTitle(AndroidStrings.Get("video_original_picture"))!
+                .SetMessage(AndroidStrings.Get("video_original_picture_hint"))!
+                .SetPositiveButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+                .Show();
+            return;
+        }
         var builder = AndroidTheme.CreateDialogBuilder(this);
         var dialogCtx = builder.Context!;
         var p = AndroidTheme.GetPalette(this);
@@ -1428,14 +1461,14 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
     int Dp(int dp) => (int)Math.Round(dp * Resources!.DisplayMetrics!.Density);
 
-    sealed class InsetsListener(Action<int, int, int, int> onInsets) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
+    sealed class InsetsListener(Action<int, int, int, int, int> onInsets) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
     {
         public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
         {
             if (OperatingSystem.IsAndroidVersionAtLeast(30))
             {
                 var bars = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
-                onInsets(bars.Top, bars.Bottom, bars.Left, bars.Right);
+                onInsets(bars.Top, bars.Bottom, bars.Left, bars.Right, insets.GetInsets(WindowInsets.Type.Ime()).Bottom);
             }
             return insets;
         }
@@ -1493,6 +1526,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     }
 
     public void SurfaceCreated(ISurfaceHolder holder) { activeSurface = holder.Surface; session?.AttachSurface(activeSurface); }
-    public void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height) { }
+    public void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height)
+    {
+        if (originalPicture) session?.RequestKeyFrame();
+    }
     public void SurfaceDestroyed(ISurfaceHolder holder) { activeSurface = null; session?.AttachSurface(null); }
 }

@@ -78,9 +78,10 @@ internal sealed class RemoteDesktopSession : IDisposable
     AndroidVideoSettings? videoSettings;
     AndroidVideoPreferences videoPreferences = new();
     public bool SupportsVideoScaling { get; private set; }
+    public bool OriginalPicture { get; init; }
     long mediaBytes;
     readonly Stopwatch qualityClock = Stopwatch.StartNew();
-    public string VideoSettingsStatus => videoSettings is { } settings
+    public string VideoSettingsStatus => OriginalPicture ? AndroidStrings.Get("video_original_picture") : videoSettings is { } settings
         ? $"{settings.Current.FramesPerSecond} FPS · {settings.Current.Bitrate / 1_000_000d:0.##} Mbps" +
           (settings.Pending ? " …" : "") : "…";
     public void ConfigureVideo(AndroidVideoPreferences preferences)
@@ -99,6 +100,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             currentSurface = surface;
             decoder?.SetSurface(surface);
         }
+        if (OriginalPicture && surface is not null && sessionCts is not null)
+            RequestKeyFrame();
     }
 
     public bool SendInput(CoreRemoteInput input)
@@ -189,7 +192,7 @@ internal sealed class RemoteDesktopSession : IDisposable
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
         bool recoverDirectQuic = reconnectOnly && preferTcp && relay is null;
-        bool datagrams = allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp || recoverDirectQuic ||
+        bool datagrams = !OriginalPicture && allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp || recoverDirectQuic ||
             reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic && LibjuiceIceVideoPath.Available);
         using var client = new SessionClient
         {
@@ -200,7 +203,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             AdditionalDirectEndpoints = additionalDirectEndpoints,
             DirectPathCache = directPathCache,
             DeviceProfileId = deviceProfileId,
-            Network = preferTcp ? NetworkMode.Tcp : NetworkMode.Auto,
+            Network = preferTcp || OriginalPicture ? NetworkMode.Tcp : NetworkMode.Auto,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
             RequestQuicRecovery = datagrams,
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
@@ -213,9 +216,10 @@ internal sealed class RemoteDesktopSession : IDisposable
                 inboundProbe: DiagnosticLogPreference.Enabled ? message => global::Android.Util.Log.Info("RelaxDesk", $"{message} attempt={attempt + 1} correlation_id={diagnosticId}") : null) : null,
             RecoverIceAfterTcpReconnect = preferTcp && datagrams,
             RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,
-            H264Only = true,
+            H264Only = !OriginalPicture,
+            DeflateOnly = OriginalPicture,
             RequestPointerSync = true,
-            RequestVideoScaling = true,
+            RequestVideoScaling = !OriginalPicture,
             RequestPointerCompression = true,
             RequestFileResume = false,
             RequestAudioRecovery = true,
@@ -297,36 +301,39 @@ internal sealed class RemoteDesktopSession : IDisposable
             ? new AndroidVideoSettings(initialVideo, videoPreferences,
                 packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); }, allowScaling: client.SupportsVideoScaling)
             : throw new InvalidDataException("Host does not support video settings");
-        videoQueue = new BoundedAvcQueue(
-            // 6 compressed frames absorb measured Wi-Fi/TCP arrival bursts; the
-            // queue's 50 ms residence cap still discards stalled dependency chains.
-            capacity: 6,
-            onKeyFrameNeeded: RequestKeyFrame,
-            onFrameDropped: telemetry.RecordDrop);
-        lock (surfaceLock)
+        void Presented(MediaFrame frame)
         {
-            decoder = new LiveAvcDecoder(telemetry, diagnostics, () =>
+            videoSettings.Presented(frame);
+            displaySession.Presented(frame.DisplayGeneration);
+            Volatile.Write(ref activeDisplayGeneration, displaySession.InputGeneration);
+            if (Interlocked.Exchange(ref presented, 1) == 0)
             {
-                videoQueue?.RequestRecovery();
-                RequestKeyFrame();
-            }, frame =>
-            {
-                videoSettings.Presented(frame);
-                displaySession.Presented(frame.DisplayGeneration);
-                Volatile.Write(ref activeDisplayGeneration, displaySession.InputGeneration);
-                if (Interlocked.Exchange(ref presented, 1) == 0)
+                if (DiagnosticLogPreference.Enabled)
                 {
-                    if (DiagnosticLogPreference.Enabled)
-                    {
-                        uint quicRtt = client.ReadVideoNetworkStatistics()?.Quic?.RttMicroseconds ?? 0;
-                        var paths = client.ReadSessionPaths();
-                        global::Android.Util.Log.Info("RelaxDesk", FormattableString.Invariant(
-                            $"first_frame_presented transport={client.Video.TransportName} quic_rtt_us={quicRtt} correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds:F0} reconnect={reconnectOnly} video_path={paths.Video} control_path={paths.Control}"));
-                    }
-                    FirstFramePresented?.Invoke();
+                    uint quicRtt = client.ReadVideoNetworkStatistics()?.Quic?.RttMicroseconds ?? 0;
+                    var paths = client.ReadSessionPaths();
+                    global::Android.Util.Log.Info("RelaxDesk", FormattableString.Invariant(
+                        $"first_frame_presented transport={client.Video.TransportName} quic_rtt_us={quicRtt} correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds:F0} reconnect={reconnectOnly} video_path={paths.Video} control_path={paths.Control}"));
                 }
-            });
-            decoder.SetSurface(currentSurface);
+                FirstFramePresented?.Invoke();
+            }
+        }
+        using var lossless = OriginalPicture ? new LosslessSurfacePresenter() : null;
+        if (!OriginalPicture)
+        {
+            // Six compressed frames absorb measured arrival bursts. The queue's
+            // 50 ms residence cap still discards stalled dependency chains.
+            videoQueue = new BoundedAvcQueue(capacity: 6, onKeyFrameNeeded: RequestKeyFrame,
+                onFrameDropped: telemetry.RecordDrop);
+            lock (surfaceLock)
+            {
+                decoder = new LiveAvcDecoder(telemetry, diagnostics, () =>
+                {
+                    videoQueue?.RequestRecovery();
+                    RequestKeyFrame();
+                }, Presented);
+                decoder.SetSurface(currentSurface);
+            }
         }
 
         StatusChanged?.Invoke(AndroidStrings.Get("status_connected_receiving"));
@@ -343,8 +350,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         using var audioLifetime = CancellationTokenSource.CreateLinkedTokenSource(activeCts.Token);
         var controlReadTask = RunControlReaderAsync(client, displaySession, client.SupportsPointerSync,
             audioOffers.Writer, audioLifetime.Cancel, activeCts.Token);
-        var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, activeCts.Token);
-        var decodeTask = Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
+        var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, lossless, Presented, activeCts.Token);
+        var decodeTask = OriginalPicture ? Task.CompletedTask : Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
         var audioTask = RunAudioAsync(client, audioOffers.Reader, diagnosticId, audioLifetime.Token);
         var telemetryTask = Task.Run(async () =>
         {
@@ -360,7 +367,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                         $"adaptive_path correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} video_path={paths.Video} control_path={paths.Control}"));
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1), activeCts.Token).ConfigureAwait(false);
-                videoSettings.Pump();
+                if (!OriginalPicture) videoSettings.Pump();
                 if (++ticks % 5 == 0)
                 {
                     var sample = telemetry.Sample();
@@ -375,8 +382,10 @@ internal sealed class RemoteDesktopSession : IDisposable
 
         try
         {
+            List<Task> workers = [controlWriteTask, heartbeatTask, networkProbeTask, videoReadTask, telemetryTask];
+            if (!OriginalPicture) workers.Add(decodeTask);
             await SessionTermination.Wait(controlReadTask,
-                [controlWriteTask, heartbeatTask, networkProbeTask, videoReadTask, decodeTask, telemetryTask], activeCts.Token,
+                workers, activeCts.Token,
                 endGrace: TimeSpan.FromMilliseconds(1800)).ConfigureAwait(false);
         }
         catch (Exception error) when (!ct.IsCancellationRequested && !HasPresentedFrame)
@@ -389,7 +398,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             RequiresTcpRecovery = client.RequiresTcpRecovery;
             ReleaseAllInputs();
             activeCts.Cancel();
-            videoQueue.Complete();
+            videoQueue?.Complete();
             client.Dispose();
             await Observe(controlWriteTask).ConfigureAwait(false);
             await Observe(heartbeatTask).ConfigureAwait(false);
@@ -399,7 +408,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             await Observe(decodeTask).ConfigureAwait(false);
             await Observe(audioTask).ConfigureAwait(false);
             await Observe(telemetryTask).ConfigureAwait(false);
-            decoder.Dispose();
+            decoder?.Dispose();
             decoder = null;
             videoQueue = null;
             videoSettings = null;
@@ -566,7 +575,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                         double rtt = Stopwatch.GetElapsedTime(sentTs).TotalMilliseconds;
                         telemetry.RecordRtt(rtt);
                         var sample = telemetry.Sample();
-                        videoSettings?.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
+                        if (!OriginalPicture) videoSettings?.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
                             sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped,
                             client.VideoTransportRevision, client.HostVideoQueue, client.ReadVideoNetworkStatistics()?.HostSend));
                     }
@@ -604,7 +613,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
     }
 
-    async Task RunVideoReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync, CancellationToken ct)
+    async Task RunVideoReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync,
+        LosslessSurfacePresenter? lossless, Action<MediaFrame> presented, CancellationToken ct)
     {
         int lastW = 0, lastH = 0;
         UpdateSessionPaths(client);
@@ -644,6 +654,26 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (!pointerSync && frame.Metadata.Length > 0 && pointerParser.TryParse(frame.Metadata, out var pointer) && pointer is not null)
                 PointerUpdated?.Invoke(pointer);
 
+            if (lossless is not null)
+            {
+                Surface? surface;
+                lock (surfaceLock) surface = currentSurface;
+                telemetry.RecordReceived(frame.Width, frame.Height, 0);
+                diagnostics.Received(frame, 0);
+                if (surface is not null)
+                {
+                    long started = Stopwatch.GetTimestamp();
+                    if (lossless.Present(surface, frame))
+                    {
+                        double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        diagnostics.Submitted();
+                        diagnostics.Output(elapsed);
+                        telemetry.RecordDecodedAndPresented(elapsed, "RGB lossless");
+                        presented(frame);
+                    }
+                }
+                continue;
+            }
             bool ok = videoQueue!.TryEnqueue(frame, out var dropReason);
             if (!ok && rxCount <= 5 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Warn("RelaxDesk", $"Queue dropped frame #{rxCount}: reason={dropReason}");

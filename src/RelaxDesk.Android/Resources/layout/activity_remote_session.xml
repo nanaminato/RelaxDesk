@@ -203,17 +203,18 @@
       android:layout_height="match_parent"
       android:background="#F5101318"
       android:clickable="true"
+      android:focusableInTouchMode="true"
       android:padding="16dp">
 
     <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center">
+        android:layout_height="match_parent"
+        android:fillViewport="true">
 
       <LinearLayout
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
-          android:gravity="center_horizontal"
+          android:gravity="center"
           android:orientation="vertical">
 
         <LinearLayout
@@ -269,6 +270,7 @@
                 android:layout_height="wrap_content"
                 android:singleLine="true"
                 android:inputType="textPassword"
+                android:imeOptions="actionDone"
                 android:saveEnabled="false"
                 android:textColor="#FFFFFFFF"
                 android:textColorHint="#A0BEC8D7" />

@@ -289,3 +289,9 @@ Host 在普通桌面 H.264 发送队列已满时等到有空位再采集和编�
 | 30 | 30.322 | 838 | 27.637 | 9,290,656 | 2.4512 | 2.8490 | 0/15 |
 
 Host 保持同一会话和 2 Mbps 编码目标，观测窗口内未记录视频回退，平板持续出画且未记录解码器恢复。本轮最高通过的上限为 30 FPS，实测约 27.6 FPS。测试后关闭循环画面，保留 1080p、2 Mbps 和 30 FPS 上限。详细数值、Host 与平板日志位于 `build/real-cross-nat-acceptance/` 的 `host-lan-quic-fps-sweep-summary.json`、`host-lan-quic-fps-sweep.log`、`tablet-lan-quic-fps-sweep.log`。
+
+### Android 原画和软键盘验收
+
+2026-12-05，在 Samsung SM-X510（Android 16，API 36）覆盖安装 ARM64 测试包，保留已保存的设备和凭据。原画连接在同一局域网通过 Direct TCP/TLS 收到 2560×1440 的 DeflateBgra 帧并呈现。对 Android 截屏中的四个纯色测试区域采样，像素 RGB 值分别精确匹配源值 (225,35,75)、(37,209,73)、(31,89,231) 和 (203,161,41)。退出后确认原画选项已保存，切回标准模式重连，通过 DirectQuic 收到并呈现 H.264 首帧。
+
+横屏 2304×1440 下在手动连接页聚焦密码输入，实际软键盘从屏幕 y=711 开始。密码框底边 y=459，「连接桌面」按钮底边 y=657，均在键盘顶部之上。验证未提交测试密码。Android 运行时契约测试通过，Android ARM64 与 Windows 媒体项目构建成功。

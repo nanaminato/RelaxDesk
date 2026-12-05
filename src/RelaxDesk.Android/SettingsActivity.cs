@@ -61,6 +61,7 @@ public sealed class SettingsActivity : Activity
 
         AddOption("select_language", ShowLanguageDialog);
         AddOption("select_theme", ShowThemeDialog);
+        AddOption("video_picture_mode", ShowPictureModeDialog);
         AddOption("diag_title", ShowDiagnosticsMenu);
         SetContentView(page);
         AndroidTheme.ApplyWindowChrome(this);
@@ -77,6 +78,20 @@ public sealed class SettingsActivity : Activity
             button.Click += (_, _) => action();
             options.AddView(button, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) });
         }
+    }
+
+    void ShowPictureModeDialog()
+    {
+        string[] modes = [AndroidStrings.Get("video_standard_picture"), AndroidStrings.Get("video_original_picture")];
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_picture_mode"))!
+            .SetSingleChoiceItems(modes, OriginalPicturePreference.Read(this) ? 1 : 0, (sender, e) =>
+            {
+                OriginalPicturePreference.Write(this, e.Which == 1);
+                (sender as Dialog)?.Dismiss();
+            })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
     }
 
     void ShowLanguageDialog()
