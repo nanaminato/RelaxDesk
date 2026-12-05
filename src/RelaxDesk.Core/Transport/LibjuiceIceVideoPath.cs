@@ -70,6 +70,9 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     readonly GatheredNative gathered;
     readonly TaskCompletionSource gatheringComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Task uploader;
+    readonly Action<string>? inboundProbe;
+    readonly Action<string>? outboundProbe;
+    int inboundSamples, outboundSamples;
     IPEndPoint? localPeer;
     int disposed;
 
@@ -85,7 +88,8 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     }
 
     public static LibjuiceIceVideoPath? TryOpen(IPEndPoint? localPeer = null, string? stunOverride = null,
-        Action<string>? diagnostic = null, long stunAttempt = 0)
+        Action<string>? diagnostic = null, long stunAttempt = 0, Action<string>? inboundProbe = null,
+        Action<string>? outboundProbe = null)
     {
         if (!Available)
         {
@@ -98,7 +102,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
             ? configured : (ushort)3478;
         try
         {
-            var path = new LibjuiceIceVideoPath(localPeer, stun, port);
+            var path = new LibjuiceIceVideoPath(localPeer, stun, port, inboundProbe: inboundProbe, outboundProbe: outboundProbe);
             diagnostic?.Invoke($"ice_agent result=ready stun_configured={!string.IsNullOrWhiteSpace(stun)}");
             return path;
         }
@@ -122,9 +126,12 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         return hosts.Length == 0 ? null : hosts[Math.Max(0, attempt) % hosts.Length];
     }
 
-    public LibjuiceIceVideoPath(IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null)
+    public LibjuiceIceVideoPath(IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null,
+        Action<string>? inboundProbe = null, Action<string>? outboundProbe = null)
     {
         this.localPeer = localPeer;
+        this.inboundProbe = inboundProbe;
+        this.outboundProbe = outboundProbe;
         receive = ReceiveFromIce;
         gathered = (_, _) => gatheringComplete.TrySetResult();
         nint stun = Marshal.StringToCoTaskMemUTF8(stunHost);
@@ -212,7 +219,14 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
                 if (result.RemoteEndPoint is not IPEndPoint source || !IPAddress.IsLoopback(source.Address)) continue;
                 var expected = Interlocked.CompareExchange(ref localPeer, source, null) ?? source;
                 if (expected.Equals(source) && result.ReceivedBytes > 0)
-                    _ = Send(agent, data, (nuint)result.ReceivedBytes);
+                {
+                    int sent = Send(agent, data, (nuint)result.ReceivedBytes);
+                    if (outboundProbe is { } report && outboundSamples < 256)
+                    {
+                        ++outboundSamples;
+                        report($"quic_ice_tx status={sent} {PacketFingerprint(data.AsSpan(0, result.ReceivedBytes))}");
+                    }
+                }
             }
         }
         catch (Exception error) when (error is ObjectDisposedException or SocketException) { }
@@ -226,10 +240,22 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         try
         {
             Marshal.Copy(data, buffer, 0, (int)size);
+            if (inboundProbe is { } report && inboundSamples < 256)
+            {
+                ++inboundSamples;
+                report($"quic_ice_rx {PacketFingerprint(buffer.AsSpan(0, (int)size))}");
+            }
             proxy.SendTo(buffer, 0, (int)size, SocketFlags.None, peer);
         }
         catch (Exception error) when (error is ObjectDisposedException or SocketException) { }
         finally { ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
+    static string PacketFingerprint(ReadOnlySpan<byte> payload)
+    {
+        Span<byte> hash = stackalloc byte[32];
+        System.Security.Cryptography.SHA256.HashData(payload, hash);
+        return $"bytes={payload.Length} hash={Convert.ToHexString(hash[..12])}";
     }
 
     public void Dispose()

@@ -862,7 +862,9 @@ internal static class VideoHostSession
                     using var candidate = OpenDatagrams();
                     if (candidate is null) continue;
                     using var recoveryIce = iceRecovery
-                        ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1)
+                        ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1,
+                            outboundProbe: RelaxDesk.Windows.DiagnosticLogSetting.Host.Enabled
+                                ? message => HostSessionLog.Write($"{message} attempt={attempt}") : null)
                         : null;
                     try
                     {

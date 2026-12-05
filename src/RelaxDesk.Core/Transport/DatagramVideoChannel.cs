@@ -73,7 +73,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     readonly bool detectSilence;
     readonly Action? missingTailDetected;
     readonly Action<string>? recoveryDiagnostic;
-    int sendSamples, incompleteSamples, completeSamples;
+    int sendSamples, incompleteSamples, completeSamples, lateSamples;
     long receivedFragments;
     readonly SortedList<long, Assembly> pending = new(MaxPending);
     long retiredSequence, lastSentSequence;
@@ -253,11 +253,21 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(message[4..]);
         int bytes = BinaryPrimitives.ReadInt32LittleEndian(message[12..]);
         int index = BinaryPrimitives.ReadInt32LittleEndian(message[16..]);
-        if (sequence <= retiredSequence || bytes is <= MediaProtocol.HeaderSize or > MaxFrameBytes) return default;
+        if (sequence <= 0 || bytes is <= MediaProtocol.HeaderSize or > MaxFrameBytes) return default;
         int fragments = (bytes + fragmentBytes - 1) / fragmentBytes;
         if (index < 0 || index >= fragments) return default;
         int offset = index * fragmentBytes;
         if (message.Length != HeaderSize + Math.Min(fragmentBytes, bytes - offset)) return default;
+
+        if (sequence <= retiredSequence)
+        {
+            if (recoveryDiagnostic is not null && lateSamples < 32)
+            {
+                ++lateSamples;
+                recoveryDiagnostic($"quic_video_retired_fragment frame={sequence} index={index} expected={fragments}");
+            }
+            return default;
+        }
 
         if (!pending.TryGetValue(sequence, out var assembly))
         {
