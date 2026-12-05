@@ -23,6 +23,26 @@ The first CI bundle was downloaded and extracted to a Windows Home directory wit
 
 On Windows Home x64, Studio from a standalone bundle in a path with spaces opened the bundled example, detected the adjacent engine, and produced Setup.exe, a portable ZIP and a checksum manifest. The bundled CLI produced identical SHA-256 values for all three artifacts. The Studio-built installer passed silent installation and uninstall.
 
+## Publish and verify a tools bundle
+
+Run these commands from the RelaxPack source directory in PowerShell 7. Build and publish require the pinned .NET SDK and Windows C++ build tools for Native AOT.
+
+```powershell
+./publish-engine.ps1 -Runtime win-x64 -Output out/engine
+./publish-tools.ps1 -Runtime win-x64 -Engine out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory out/tools-win-x64
+./verify-tools.ps1 -Bundle out/tools-win-x64 -Architecture x64 -OutputDirectory out/tools-smoke
+```
+
+For ARM64, use `win-arm64` for both publish commands and `arm64` for verification. For a self-contained tools bundle, pass `-SelfContained` to both `publish-tools.ps1` and `verify-tools.ps1`. Give bundle and smoke-test runs fresh output directories. The engine script resolves relative `-Output` paths from the RelaxPack source directory. The bundle script resolves explicit paths from the caller's directory.
+
+| Stage or error | Where to look |
+| --- | --- |
+| Native AOT bootstrapper publish | `publish-engine.ps1` and the preceding `dotnet publish` output. For toolchain errors, check the pinned SDK, MSVC toolset and Windows SDK for the target architecture. |
+| Bootstrapper missing or PE machine mismatch | Check the file from the first command and match `-Engine` and `-Runtime` in the second. |
+| CLI or Studio publish | The stage heading names the project and destination. Read the first restore or build error for that project. |
+| Bundle assembly | Check `engine/RelaxPack.Bootstrapper.exe`, `example/` and `SKILL.md` in the bundle. The CLI discovers the engine relative to its folder. |
+| Tools smoke test | Run `verify-tools.ps1` with the same architecture and runtime bundling mode. Check the named failing assertion and the project or Setup under the smoke-test output directory. |
+
 ## Build and run
 
 From this directory on Windows, use stable .NET SDK 11.0.100 and Visual Studio Build Tools with the C++ desktop workload and Windows SDK for Native AOT.
