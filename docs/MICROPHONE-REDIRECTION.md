@@ -300,3 +300,14 @@ VMware Windows 11 家庭版 Build 26300 的基线复测使用已安装的 `0.0.0
 修复后在 VM 交替跑完六组完整 `EndpointStacks` ETW 与无 ETW 的 `raw-tone 600 3`。12 轮均确认 MMCSS 注册成功，实际客户端缓冲为 12000 帧。两组均为 6/6 PASS，所有运行的 `discontinuities=0`，采到 143520–144000 个样本、149–150 个匹配帧，最长失配均为 0。驱动仍为 `0.0.0.16`。
 
 同一修复版探针补跑三次 `format`，均为 PASS（48 kHz、单声道、32 位、`0xFFFE`）。共享模式 `tone 600 3` 为 PASS，通知 299 次，采到 144000 个样本，`discontinuities=0`，匹配 150 帧，最长失配 0 帧。已取回并校验 12 份 RAW 探针日志、24 份包和等待时间 CSV、6 份完整 ETL 以及共享回归日志，保存在本地 `build/vm-ssh/raw-scheduler-fixed-artifacts`。该构建仅在 VM 验收。
+
+### 20 秒录音回归
+
+2026-12-05，在有快照的 VMware Windows 11 家庭版虚拟机（Build 26300）中，使用驱动 `0.0.0.16` 和同一修复版探针，顺序运行共享和 RAW 各一次。两项都以 `discontinuities=0` 通过，退出码均为 0。
+
+| 模式与命令 | 通知数 | 样本数 | 不连续次数 | 匹配帧 | 最长失配（帧） | 结果 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 共享 `tone 600 20` | 1999 | 959520 | 0 | 999 | 0 | PASS |
+| RAW `raw-tone 600 20` | 1999 | 959520 | 0 | 999 | 0 | PASS |
+
+已取回并核验完整日志 `build/vm-ssh/raw-scheduler-fixed-artifacts/20second-regression.log`。
