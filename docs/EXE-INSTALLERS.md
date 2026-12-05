@@ -65,6 +65,17 @@ $roles = 'build/release-roles'
 ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -VerifyStandardDelivery -NextCandidates build/release-installers -OutputDirectory build/standard-delivery-test
 ```
 
+### RelaxPack 独立仓库迁移后的 Windows Home 实机验收
+
+2026-12-05 在 Windows 11 Home x64（26H2，构建 26300.9974）的本机控制台验收了 RelaxDesk 提交 `fe54a057` 的四个标准安装包。安装前核对了 Host、Viewer 两种部署模式的 SHA-256，并用旧版登记的卸载程序移除了原有 Host 和 Viewer。[标准安装包 CI 产物](https://github.com/nanaminato/RelaxDesk/actions/runs/47526106655#artifacts)
+
+| 部署模式 | 实机验收结果 |
+| --- | --- |
+| 框架依赖 | Host 和 Viewer 均在默认目录完成安装和卸载。核对了应用版本、开始菜单与桌面快捷方式、已安装应用登记和安装大小，并验证 Viewer 可通过 `rdesk.exe` 启动。卸载保留了安装目录外的测试数据。 |
+| 自包含 | Host 和 Viewer 均成功安装并启动。操作者在 Host 批准连接，在 Viewer 看到远程画面，并确认对被控端记事本的鼠标点击和键盘输入均正常。Viewer 日志中的最后一条首帧记录走 Direct TCP，会话建立到首帧为 1,167 毫秒，为单次测量。 |
+
+自包含版的两个缓存卸载器均返回成功。安装目录、开始菜单与桌面快捷方式、已安装应用登记和 Viewer 的 `rdesk.exe` 别名均已清除。两个卸载注册表子键仍存在，均无值或子键。本次实机连接与键鼠验收使用自包含版。
+
 ## 使用 Inno Setup 构建回退包
 
 在 Windows x64 构建机的 PowerShell 中，从仓库根目录执行。准备 README 所列的 .NET SDK 和 C++20 工具链。两个打包脚本都要求当前提交已提交且工作区干净（`git status --short` 无输出）。便携包和安装器必须基于同一个提交。
