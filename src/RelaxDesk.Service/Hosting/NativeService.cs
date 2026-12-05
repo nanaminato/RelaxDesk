@@ -61,7 +61,8 @@ internal static class NativeService
                     identity.User?.IsWellKnown(WellKnownSidType.LocalServiceSid) == true;
                 if(process.SessionId!=0||!allowedAccount)throw new SecurityException("Broker requires LocalSystem or LocalService in Session 0");
                 ServiceDeploymentTrust.RequireRuntime(AppContext.BaseDirectory,approvedUser);
-                broker=new(approvedUser,diagnostic:text=>Log(text));
+                broker = new(approvedUser, LocalAgentPipe.Name, text => Log(text),
+                    (pipe, fingerprint) => MicrophoneDeviceTrust.IsTrusted(pipe, approvedUser, fingerprint));
                 if(Volatile.Read(ref stopRequested)!=0)broker.RequestStop();
                 broker.Run(CancellationToken.None,()=>State(4)).GetAwaiter().GetResult();
             }

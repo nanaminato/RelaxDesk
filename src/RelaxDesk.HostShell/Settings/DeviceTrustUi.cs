@@ -2,6 +2,7 @@ using System.Net;
 using RelaxDesk.Windows;
 using RelaxDesk.SharedUI;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core;
 using System.IO;
 using System.Text.Json;
 using System.Windows;

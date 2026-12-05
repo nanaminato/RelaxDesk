@@ -55,6 +55,7 @@ if (args is ["--clipboard-pull", var pullFixtures])
 }
 if(args is["--file-clipboard-contracts",var fileClipboardFixtures]){try{await RelaxDesk.Windows.FileClipboardContracts.Run(fileClipboardFixtures);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if (args is ["--virtual-microphone-producer"]) { VirtualMicrophoneProducerChecks.Run(); return; }
+if (args is ["--virtual-microphone-authorization"]) { await VirtualMicrophoneProducerChecks.VerifyBrokerDeviceProof(); return; }
 if (args is ["--virtual-microphone-lab-preflight"])
 {
     Environment.ExitCode = VirtualMicrophoneLabPolicy.Check(installing: false) ? 0 : 1;

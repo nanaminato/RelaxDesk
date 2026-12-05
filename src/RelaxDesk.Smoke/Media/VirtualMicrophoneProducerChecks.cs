@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.IO.Pipes;
+using System.Security.Cryptography;
 using RelaxDesk.Core;
 using RelaxDesk.Session;
 using RelaxDesk.Windows;
@@ -160,9 +162,107 @@ internal static class VirtualMicrophoneProducerChecks
         }
         Console.WriteLine("PASS microphone producer bind, PCM ABI, revoke and handle cleanup");
 
-        static void Check(bool result)
+    }
+
+    static void Check(bool result, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(result))] string? expression = null)
+    {
+        if (!result) throw new InvalidOperationException($"Virtual microphone producer contract failed: {expression}");
+    }
+
+    internal static async Task VerifyBrokerDeviceProof()
+    {
+        if (!BrokerMicrophoneGrant.ReaderIsolationVerified)
         {
-            if (!result) throw new InvalidOperationException("Virtual microphone producer contract failed");
+            try
+            {
+                using var grant = await BrokerMicrophoneConnection.Open(Guid.NewGuid(), CancellationToken.None);
+                throw new InvalidOperationException("The production microphone grant was enabled before reader isolation verification");
+            }
+            catch (UnauthorizedAccessException error) when (error.Message == "Microphone driver grants are disabled") { }
+        }
+        using var viewer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string trustedDevice = DeviceIdentity.Fingerprint(viewer);
+        string tlsFingerprint = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var directory = Directory.CreateTempSubdirectory("relaxdesk-microphone-trust-");
+        try
+        {
+            var trust = DeviceTrustStore.ForLocalAppData(directory.FullName);
+            await trust.Save(trustedDevice);
+            Check(await Authorize(viewer, trust.IsTrusted, nonce => DeviceIdentity.SignMicrophone(viewer, nonce, tlsFingerprint)));
+            Check(!await Authorize(stranger, trust.IsTrusted, null));
+            Check(!await Authorize(viewer, trust.IsTrusted, nonce =>
+            {
+                trust.Remove(trustedDevice).GetAwaiter().GetResult();
+                return DeviceIdentity.SignMicrophone(viewer, nonce, tlsFingerprint);
+            }));
+        }
+        finally { directory.Delete(recursive: true); }
+        byte[]? previousProof = null;
+        Check(await Authorize(viewer, fingerprint => fingerprint == trustedDevice, nonce =>
+            previousProof = DeviceIdentity.SignMicrophone(viewer, nonce, tlsFingerprint)));
+        Check(!await Authorize(stranger, fingerprint => fingerprint == trustedDevice, null));
+        Check(!await Authorize(viewer, _ => true, _ => previousProof!));
+        Check(!await Authorize(viewer, _ => true, nonce => DeviceIdentity.Sign(viewer, nonce, tlsFingerprint)));
+        Check(!await Authorize(viewer, _ => true, nonce => DeviceIdentity.SignMicrophone(viewer, nonce, new string('0', 64))));
+        int trustReads = 0;
+        Check(!await Authorize(viewer, _ => ++trustReads == 1, nonce => DeviceIdentity.SignMicrophone(viewer, nonce, tlsFingerprint)));
+        Check(trustReads == 2);
+        await VerifyAttachmentProof();
+        Console.WriteLine("PASS microphone broker trust, fresh proof, TLS binding and revocation");
+
+        async Task VerifyAttachmentProof()
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var token = deadline.Token;
+            string name = "relaxdesk-mic-attachment-" + Guid.NewGuid().ToString("N");
+            using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+            var accept = server.WaitForConnectionAsync(token);
+            await client.ConnectAsync(token);
+            await accept;
+            var admission = new MicrophoneAdmission();
+            var scope = new MicrophoneScope(Guid.NewGuid(), 1, "S-1-5-21-1-2-3-1001", 1);
+            var offer = admission.Offer(scope, hostApproved: true, viewerStarted: true)!;
+            var connecting = MicrophoneAttachment.Connect(client, offer.Ticket, token,
+                nonce => DeviceIdentity.SignMicrophone(viewer, nonce, tlsFingerprint));
+            var binding = await Wire.Read(server, token, 2048);
+            await MicrophoneAttachment.Confirm(server, binding, admission, offer, scope, token, async ct =>
+            {
+                byte[] nonce = RandomNumberGenerator.GetBytes(32);
+                await Wire.Write(server, new(MicrophoneAttachment.Challenge, Data: nonce), ct);
+                var proof = await Wire.Read(server, ct, 2048);
+                Check(proof.Kind == MicrophoneAttachment.Proof && proof.Data is { } signature &&
+                    DeviceIdentity.VerifyMicrophone(viewer, nonce, tlsFingerprint, signature));
+                Check(!connecting.IsCompleted);
+            });
+            await connecting;
+            Check(admission.CanWrite(offer, scope));
+        }
+
+        async Task<bool> Authorize(ECDsa key, Func<string, bool> trusted, Func<byte[], byte[]>? sign)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var token = deadline.Token;
+            string name = "relaxdesk-mic-proof-" + Guid.NewGuid().ToString("N");
+            using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+            var accept = server.WaitForConnectionAsync(token);
+            await client.ConnectAsync(token);
+            await accept;
+            var authorization = BrokerMicrophoneAuthorization.Verify(server, trusted, token);
+            await Wire.Write(client, new(BrokerMicrophoneAuthorization.Profile, Text: tlsFingerprint,
+                DeviceKey: DeviceIdentity.Export(key)), token);
+            if (sign is not null)
+            {
+                var challenge = await Wire.Read(client, token, 2048);
+                Check(challenge.Kind == MicrophoneAttachment.Challenge && challenge.Data is { Length: 32 });
+                await Wire.Write(client, new(MicrophoneAttachment.Proof, Data: sign(challenge.Data!)), token);
+            }
+            try { await authorization; return true; }
+            catch (UnauthorizedAccessException) { return false; }
         }
     }
 

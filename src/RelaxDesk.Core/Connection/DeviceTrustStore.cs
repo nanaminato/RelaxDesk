@@ -2,7 +2,7 @@ using System.IO;
 using System.Net;
 using System.Text.Json;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Core;
 
 public sealed record TrustedDevice(string Fingerprint, string? Address = null, string? Platform = null);
 
@@ -13,13 +13,18 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
     readonly string path = Path.GetFullPath(file);
     readonly SemaphoreSlim operations = operationGate ?? new(1);
 
-    public static DeviceTrustStore CurrentUser() => new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "device-trust-v6.json"));
+    public static DeviceTrustStore CurrentUser() => ForLocalAppData(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    public static DeviceTrustStore ForLocalAppData(string directory) =>
+        new(Path.Combine(directory, "RelaxDesk", "device-trust-v6.json"));
 
     public static bool IsFingerprint(string? value) =>
         value is { Length: 64 } && value.All(c => char.IsAsciiDigit(c) || c is >= 'A' and <= 'F');
 
     public Task<string[]> Load() => Run(() => Fingerprints(Read()));
+    public bool IsTrusted(string fingerprint) =>
+        IsFingerprint(fingerprint) && Array.Exists(Read(), device => device.Fingerprint == fingerprint);
     public Task<TrustedDevice[]> LoadDevices() => Run(Read);
     public Task<string[]> Clear() => Run(() => Fingerprints(Write([])));
     public Task<string[]> Save(string fingerprint, string? address = null, string? platform = null) => Run(() =>

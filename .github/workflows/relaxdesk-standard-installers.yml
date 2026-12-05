@@ -32,6 +32,10 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           global-json-file: tools/RelaxPack/global.json
+      - name: Verify microphone authorization without a driver
+        if: matrix.deployment == 'framework-dependent'
+        shell: pwsh
+        run: dotnet run --project src/RelaxDesk.Smoke -c Release -- --virtual-microphone-authorization
       - name: Publish role ZIPs and compile standard installers
         shell: pwsh
         env:

@@ -60,6 +60,8 @@ $identity = @{
     productId = $product; version = $package.manifest.product.version; sourceRevision = $candidate.sourceRevision
     deployment = $candidate.deploymentMode; packageSha256 = $package.sha256; setupBytes = $package.bytes
     driverVersion = $sourceDriver.inf.version
+    validationScope = if ($Phase -eq 'Inspect') { 'package-integrity' } else { 'driver-lifecycle' }
+    microphoneForwarding = 'not-tested'
 }
 if ($Phase -eq 'Inspect') { [pscustomobject]$identity; return }
 if (!$DedicatedVm -or !$EvidenceDirectory -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {

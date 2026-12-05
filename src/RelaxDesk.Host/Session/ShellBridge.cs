@@ -76,7 +76,7 @@ internal sealed class ShellBridge : IDisposable
                 if (parts.Length != 2) continue;
                 lock (sync)
                 {
-                    if (parts[0] == "REVOKE" && RelaxDesk.Windows.DeviceTrustStore.IsFingerprint(parts[1]))
+                    if (parts[0] == "REVOKE" && DeviceTrustStore.IsFingerprint(parts[1]))
                     {
                         if (revoked.Count >= 128) revocationOverflow = true;
                         else revoked.Add(parts[1]);
