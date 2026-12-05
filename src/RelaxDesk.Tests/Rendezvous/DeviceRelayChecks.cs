@@ -1240,6 +1240,10 @@ internal static class DeviceRelayChecks
                     if (!firstUdp.KeyFrame || !viewer.UsesIceVideo ||
                         viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerQuic, SessionPath.Relay))
                         throw new IOException("Background ICE video did not begin with a keyframe");
+                    if (!iceDiagnostics.Any(line => line.StartsWith($"quic_video_complete frame={firstUdp.Sequence} key=True ", StringComparison.Ordinal)) ||
+                        !iceDiagnostics.Any(line => line.StartsWith("quic_video_receive result=selected ", StringComparison.Ordinal)))
+                        throw new IOException("Viewer did not diagnose the reassembled QUIC keyframe and its path selection");
+                    Console.WriteLine("PASS Viewer diagnoses the completed QUIC keyframe and its path selection");
                     upgradeMs = Stopwatch.GetElapsedTime(firstFrameAt).TotalMilliseconds;
                     if (firstRelayFrameAt is { } relayAt)
                         relayToUpgradeMs = Stopwatch.GetElapsedTime(relayAt).TotalMilliseconds;

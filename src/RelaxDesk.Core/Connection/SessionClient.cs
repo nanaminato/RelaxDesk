@@ -383,7 +383,8 @@ public sealed class SessionClient : IDisposable
             stage = "quic";
             var (candidate, budget) = await ProbeQuicMedia(offer.QuicPort, offer.QuicTicket!, cancellation, recoveryIce?.LocalProxy);
             var channel = new DatagramVideoChannel(budget, candidate.SendAsync, candidate.ReceiveAsync,
-                DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke());
+                DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke(),
+                recoveryDiagnostic: diagnostic is null ? null : Report);
             var recovered = new RecoveredVideoPath(candidate, recoveryIce);
             if (Video is not AutoFallbackVideoChannel automatic ||
                 Interlocked.CompareExchange(ref recoveredVideoPath, recovered, null) is not null)

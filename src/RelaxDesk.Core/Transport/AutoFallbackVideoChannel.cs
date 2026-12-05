@@ -124,6 +124,8 @@ internal sealed class AutoFallbackVideoChannel(
             try { recovered = await pendingRecovery; }
             catch (Exception error) when (!cancellation.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
             {
+                (candidate as DatagramVideoChannel)?.ReportRecoveryRead(error is DatagramSilenceException ? "silent" :
+                    error is OperationCanceledException ? "timeout" : "interrupted");
                 ResetRecovery();
                 closeUdp();
                 await RequestFallback(cancellation);
@@ -131,6 +133,7 @@ internal sealed class AutoFallbackVideoChannel(
             }
             pendingRecovery = null;
             if (recovered.Sequence <= lastTcpSequence || (recovered.Codec == MediaCodec.H264 && !recovered.KeyFrame)) continue;
+            (candidate as DatagramVideoChannel)?.ReportRecoveryRead("selected");
             ResetRecovery();
             lastUdpSequence = recovered.Sequence;
             Volatile.Write(ref udp, candidate);

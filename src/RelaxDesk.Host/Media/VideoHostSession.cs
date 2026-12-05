@@ -927,7 +927,8 @@ internal static class VideoHostSession
                                 Volatile.Write(ref recoveryAborted, 0);
                                 Volatile.Write(ref hostFallbackReason, null);
                                 Volatile.Write(ref recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
-                                    candidate.SendRecoveredVideoAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null)));
+                                    candidate.SendRecoveredVideoAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null,
+                                    recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}"))));
                                 Interlocked.Exchange(ref forceKeyFrame, 1);
                                 while (Volatile.Read(ref recoveryVideo) is not null)
                                     await Task.Delay(TimeSpan.FromMilliseconds(200), session.Token);

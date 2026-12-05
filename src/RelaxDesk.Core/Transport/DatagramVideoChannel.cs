@@ -72,6 +72,9 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     readonly int fragmentBytes;
     readonly bool detectSilence;
     readonly Action? missingTailDetected;
+    readonly Action<string>? recoveryDiagnostic;
+    int sendSamples, incompleteSamples, completeSamples;
+    long receivedFragments;
     readonly SortedList<long, Assembly> pending = new(MaxPending);
     long retiredSequence, lastSentSequence;
     long lastDelivered, delivered, missing, discardedAssemblies, probedTailSequence;
@@ -90,7 +93,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> send,
         Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>> receive,
         bool displayGeneration = false, bool videoGeneration = false, TimeProvider? clock = null, bool detectSilence = false,
-        Action? missingTailDetected = null)
+        Action? missingTailDetected = null, Action<string>? recoveryDiagnostic = null)
     {
         if (datagramBytes is < QuicMediaAttachment.MinDatagramBytes or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(datagramBytes));
         fragmentBytes = datagramBytes - HeaderSize;
@@ -101,6 +104,15 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         this.clock = clock ?? TimeProvider.System;
         this.detectSilence = detectSilence;
         this.missingTailDetected = missingTailDetected;
+        this.recoveryDiagnostic = recoveryDiagnostic;
+    }
+
+    internal void ReportRecoveryRead(string result)
+    {
+        if (recoveryDiagnostic is not { } report) return;
+        report($"quic_video_receive result={result} received_datagrams={receivedFragments} complete_frames={delivered} discarded_assemblies={discardedAssemblies} pending_assemblies={pending.Count}");
+        foreach (var (sequence, assembly) in pending)
+            report($"quic_video_pending frame={sequence} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null}");
     }
 
     public string TransportName => "UDP";
@@ -116,17 +128,31 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         BinaryPrimitives.WriteInt64LittleEndian(datagram.AsSpan(4), frame.Sequence);
         BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(12), (int)length);
 
-        for (int offset = 0; offset < length; offset += fragmentBytes)
+        bool trace = recoveryDiagnostic is not null && sendSamples < 8 && (frame.KeyFrame || frame.Codec != MediaCodec.H264);
+        int submitted = 0;
+        try
         {
-            cancellation.ThrowIfCancellationRequested();
-            int count = (int)Math.Min(fragmentBytes, length - offset);
-            BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(16), offset / fragmentBytes);
-            int skip = offset;
-            var remaining = datagram.AsSpan(HeaderSize, count);
-            remaining = CopyPart(frameHeader, remaining, ref skip);
-            remaining = CopyPart(frame.Metadata, remaining, ref skip);
-            if (!remaining.IsEmpty) frame.Data.AsSpan(skip, remaining.Length).CopyTo(remaining);
-            await send(datagram.AsMemory(0, HeaderSize + count), cancellation);
+            for (int offset = 0; offset < length; offset += fragmentBytes)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                int count = (int)Math.Min(fragmentBytes, length - offset);
+                BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(16), offset / fragmentBytes);
+                int skip = offset;
+                var remaining = datagram.AsSpan(HeaderSize, count);
+                remaining = CopyPart(frameHeader, remaining, ref skip);
+                remaining = CopyPart(frame.Metadata, remaining, ref skip);
+                if (!remaining.IsEmpty) frame.Data.AsSpan(skip, remaining.Length).CopyTo(remaining);
+                await send(datagram.AsMemory(0, HeaderSize + count), cancellation);
+                ++submitted;
+            }
+        }
+        finally
+        {
+            if (trace)
+            {
+                ++sendSamples;
+                recoveryDiagnostic!($"quic_video_send frame={frame.Sequence} bytes={length} submitted={submitted} expected={(length + fragmentBytes - 1) / fragmentBytes}");
+            }
         }
         Interlocked.Exchange(ref lastSentSequence, frame.Sequence);
     }
@@ -180,6 +206,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 continue;
             }
             cancellation.ThrowIfCancellationRequested();
+            if (recoveryDiagnostic is not null) ++receivedFragments;
             var frame = Add(message.Span);
             if (frame is null) continue;
             if (lastDelivered != 0) Interlocked.Add(ref missing, frame.Sequence - lastDelivered - 1);
@@ -196,6 +223,11 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             lastDelivered = frame.Sequence;
             probedTailSequence = 0;
             Interlocked.Increment(ref delivered);
+            if (recoveryDiagnostic is not null && completeSamples < 8)
+            {
+                ++completeSamples;
+                recoveryDiagnostic($"quic_video_complete frame={frame.Sequence} key={frame.KeyFrame}");
+            }
             return frame;
         }
     }
@@ -272,7 +304,15 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         while (pending.Count != 0 && pending.GetKeyAtIndex(0) <= sequence)
         {
             var assembly = pending.GetValueAtIndex(0);
-            if (assembly.Count < assembly.Received.Length) Interlocked.Increment(ref discardedAssemblies);
+            if (assembly.Count < assembly.Received.Length)
+            {
+                Interlocked.Increment(ref discardedAssemblies);
+                if (recoveryDiagnostic is not null && incompleteSamples < 12)
+                {
+                    ++incompleteSamples;
+                    recoveryDiagnostic($"quic_video_incomplete frame={pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null}");
+                }
+            }
             pending.RemoveAt(0);
         }
         Volatile.Write(ref depth, pending.Count);
