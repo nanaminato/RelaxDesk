@@ -183,6 +183,8 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 随后核对 `994e351` Host 日志。首次出画的会话中，Host 四次均接受了 QUIC 恢复探测，数据报预算为 1,187 字节。第四次探测通过约 3.06 秒后，Host 记录 `udp-recovered-persistent-loss` 并回到可靠视频路径。此日志可由 Host 的丢包策略或收到了 Viewer 的回退请求且当时已观察到丢包触发。前三次没有明确的回退原因，也没有接收端成功切换的视频记录。之后两次自动重连均从 Relay 出画，三次 QUIC 恢复探测预算均为零。双方收集日志没有 STUN 反射候选。现有日志无法确定持续丢包的网络成因，或量化 Host 版本差异。追加证据为 `build/real-cross-nat-acceptance/host-quic-filtered.log` 和 `tablet-hotspot-followup.log`。
 
+随后将 Host 更新为 `056d8e4`，操作者确认沿用原热点、Relay 和画质设置。获准会话从尝试开始至首帧为 7,659 ms（含审批），从协商完成至首帧为 2,610 ms。初始直连 TCP 视频在首帧显示前中断，首帧的视频和控制均走 Relay。协商完成后约 68 秒内四次 ICE 提名及 QUIC 准备成功，Viewer 仍未观察到 QUIC 视频接管。新版复现了旧版的主要症状。每版一次现场成功连接，不能据此比较速度或成功率。新版 Host 发送侧日志待收集。见 `build/real-cross-nat-acceptance/tablet-hotspot-056d8e4.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
