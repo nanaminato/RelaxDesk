@@ -171,6 +171,8 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 重新部署 Windows 11 Home Host 后，在同一 Samsung 平板上再次验证真实桌面断网恢复。操作者在 Host 本机批准连接，视频和控制均以 `DirectQuic` 开始。USB ADB 关闭 Wi-Fi 后 5,349 ms 观察到重连，重新打开 Wi-Fi 后 10,034 ms 收到 `DirectTcp` 首帧。首帧后 5,575 ms，同一重连会话把视频升级至 `DirectQuic`，控制继续走 `DirectTcp`。外部计时含日志轮询。Wi-Fi 已恢复，保留平板会话供现场查看。此次未核对 Host 构建号。日志为 `build/adaptive-tablet-ice/tablet-real-home-redeployed-wifi.log`。
 
+2026-12-05 在同一 LAN 使用独立的 Windows WPF Viewer `994e351` 连接 Windows 11 Home 的物理桌面。操作者完成连接并确认出画。本机有 6 条由该 Viewer 进程持有并连接目标 Host 的 TCP 流。首帧为 2560×1440，视频和控制均为 `DirectTcp`。从尝试开始至首帧为 4,871 ms，协商完成至首帧为 1,676 ms。以上为单次样本。Host 构建号未核对。见 `build/real-home-wpf-acceptance/direct-tcp-first-frame.log` 和 `direct-tcp-summary.json`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
