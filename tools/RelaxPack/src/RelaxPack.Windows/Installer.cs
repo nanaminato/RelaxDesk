@@ -255,6 +255,7 @@ public static class Installer
         verifyRuntime?.Invoke(RuntimeRequirement.ForSelection(manifest.RuntimeRequirements, enabled));
         var deployed = manifest with
         {
+            Format = 1,
             Files = manifest.Files.Where(file => file.Component is null || enabled.Contains(file.Component)).ToArray(),
             Shortcuts = manifest.Shortcuts?.Where(item => item.Component is null || enabled.Contains(item.Component)).ToArray(),
             SelectedComponents = available.Length == 0 ? null : selected,
@@ -293,13 +294,18 @@ public static class Installer
         try
         {
             int completed = 0;
-            foreach (var file in deployed.Files)
+            Bundle.ReadFiles(zip!, manifest.Format, deployed.Files, StageFile, (file, owner) =>
+            {
+                using var input = File.OpenRead(Paths.Under(staging, owner.Path));
+                StageFile(file, input);
+            });
+
+            void StageFile(PayloadFile file, Stream input)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 checkCancellation?.Invoke();
                 string target = Paths.Under(staging, file.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                using (var input = zip!.GetEntry("files/" + file.Path)!.Open())
                 using (var output = new FileStream(target, FileMode.CreateNew))
                     CopyPayload(input, output, file, cancellationToken, checkCancellation, reportBytes, totalBytes, ref copiedBytes);
                 Verify(target, file);
@@ -642,7 +648,7 @@ public static class Installer
         {
             cancellationToken.ThrowIfCancellationRequested();
             checkCancellation?.Invoke();
-            int read = input.Read(buffer[..(int)Math.Min(remaining, buffer.Length)]);
+            int read = Bundle.ReadPayload(input, buffer[..(int)Math.Min(remaining, buffer.Length)]);
             if (read == 0)
                 throw new InvalidDataException("Package entry was shorter than its manifest.");
             output.Write(buffer[..read]);
@@ -653,8 +659,6 @@ public static class Installer
                 reportBytes(copiedBytes, totalBytes, file.Path);
             }
         }
-        if (input.ReadByte() != -1)
-            throw new InvalidDataException("Package entry was longer than its manifest.");
     }
 
     internal static void Verify(string path, PayloadFile file)

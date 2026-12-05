@@ -48,23 +48,22 @@ public static class PackageCompiler
         using var archive = Bundle.Open(input);
         var manifest = Bundle.ReadManifest(archive);
         var buffer = new byte[128 * 1024];
-        foreach (var file in manifest.Files)
+        Bundle.ReadFiles(archive, manifest.Format, manifest.Files, (file, contents) =>
         {
-            using var contents = archive.GetEntry("files/" + file.Path)!.Open();
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long remaining = file.Bytes;
             while (remaining > 0)
             {
-                int count = contents.Read(buffer, 0, (int)Math.Min(remaining, buffer.Length));
+                int count = Bundle.ReadPayload(contents, buffer.AsSpan(0, (int)Math.Min(remaining, buffer.Length)));
                 if (count == 0)
                     break;
                 hash.AppendData(buffer, 0, count);
                 remaining -= count;
             }
-            if (remaining != 0 || contents.ReadByte() != -1
+            if (remaining != 0
                 || !Convert.ToHexStringLower(hash.GetHashAndReset()).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Payload verification failed: {file.Path}");
-        }
+        }, (_, _) => { }); // Each reused file has the length and digest of its verified owner.
         input.Position = 0;
         return new InspectedPackage(path, input.Length, digest ?? Convert.ToHexStringLower(SHA256.HashData(input)),
             hasCertificateTable, manifest, architecture);
@@ -246,6 +245,12 @@ public static class PackageCompiler
             if (project.Drivers!.Any(driver => driver.Architecture != architecture))
                 throw ProjectValidation.Error("$.drivers", "Each driver must match the bootstrapper architecture.");
         }
+        int format = project.Compression switch
+        {
+            "solidBrotliDedup" => Bundle.DeduplicatedSolidFormat,
+            "solidBrotli" => Bundle.SolidFormat,
+            _ => 1
+        };
         var compression = project.Compression switch
         {
             "fastest" => CompressionLevel.Fastest,
@@ -287,18 +292,26 @@ public static class PackageCompiler
             var requiredEngine = registry.Any(entry => entry.ExpandString) ? (Type: "REG_EXPAND_SZ", Version: new Version(0, 1, 2))
                 : registry.Any(entry => entry.Qword) ? (Type: "REG_QWORD", Version: new Version(0, 1, 1))
                 : default;
+            if (format == Bundle.DeduplicatedSolidFormat)
+                requiredEngine = (Type: "Deduplicated solid Brotli", Version: new Version(0, 1, 10));
+            else if (format == Bundle.SolidFormat)
+                requiredEngine = (Type: "Solid Brotli", Version: new Version(0, 1, 9));
             if (requiredEngine.Version is { } minimumVersion)
             {
                 FileVersionInfo info = FileVersionInfo.GetVersionInfo(setupPath);
                 var version = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart);
                 if (info.ProductName != "RelaxPack.Bootstrapper" || version < minimumVersion)
-                    throw ProjectValidation.Error("$.registry", $"{requiredEngine.Type} requires RelaxPack Bootstrapper {minimumVersion} or later. Publish a current engine and retry the build.");
+                    throw ProjectValidation.Error(format == 1 ? "$.registry" : "$.compression", $"{requiredEngine.Type} requires RelaxPack Bootstrapper {minimumVersion} or later. Publish a current engine and retry the build.");
             }
             string payload = Path.Combine(staging, "payload.tmp");
             Manifest manifest;
             using (var zip = ZipFile.Open(payload, ZipArchiveMode.Create))
             {
-                manifest = new Manifest(1, project.Product, WriteFiles(zip, plan, "files/", compression), project.RuntimeRequirements,
+                using var dedupPortable = project.PortableZip && format == Bundle.DeduplicatedSolidFormat
+                    ? ZipFile.Open(Path.Combine(staging, portable), ZipArchiveMode.Create)
+                    : null;
+                manifest = new Manifest(format, project.Product,
+                    WriteFiles(zip, plan, compression, format, dedupPortable), project.RuntimeRequirements,
                     project.Licenses, project.Branding, project.Components, ComponentTranslations: project.ComponentTranslations,
                     InstallDirectory: project.InstallDirectory, Shortcuts: project.Shortcuts, Registry: project.Registry,
                     EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope,
@@ -330,18 +343,27 @@ public static class PackageCompiler
                 signedChecksum = signed.Sha256;
             }
             var artifacts = new List<string> { installer };
-            if (project.PortableZip)
+            if (project.PortableZip && format != Bundle.DeduplicatedSolidFormat)
             {
                 using var inputZip = ZipFile.OpenRead(payload);
                 using var portableZip = ZipFile.Open(Path.Combine(staging, portable), ZipArchiveMode.Create);
-                foreach (var file in inputZip.Entries.Where(entry => entry.FullName.StartsWith("files/", StringComparison.Ordinal)))
+                var buffer = new byte[128 * 1024];
+                Bundle.ReadFiles(inputZip, manifest.Format, manifest.Files, (file, input) =>
                 {
-                    using var input = file.Open();
-                    using var output = CreateEntry(portableZip, file.FullName[6..], compression).Open();
-                    input.CopyTo(output);
-                }
-                artifacts.Add(portable);
+                    using var output = CreateEntry(portableZip, file.Path, compression).Open();
+                    long remaining = file.Bytes;
+                    while (remaining > 0)
+                    {
+                        int count = Bundle.ReadPayload(input, buffer.AsSpan(0, (int)Math.Min(remaining, buffer.Length)));
+                        if (count == 0)
+                            throw new InvalidDataException("Package entry was shorter than its manifest.");
+                        output.Write(buffer, 0, count);
+                        remaining -= count;
+                    }
+                }, (_, _) => throw new InvalidDataException("Unexpected deduplicated portable payload."));
             }
+            if (project.PortableZip)
+                artifacts.Add(portable);
             File.Delete(payload);
             string checksums = "SHA256SUMS.txt";
             BuildArtifact Describe(string name)
@@ -364,15 +386,38 @@ public static class PackageCompiler
         }
     }
 
-    private static PayloadFile[] WriteFiles(ZipArchive zip, PlannedFile[] plan, string prefix, CompressionLevel compression)
+    private static PayloadFile[] WriteFiles(ZipArchive zip, PlannedFile[] plan, CompressionLevel compression,
+        int format, ZipArchive? dedupPortable)
     {
         var result = new List<PayloadFile>(plan.Length);
         var buffer = new byte[128 * 1024];
-        foreach (var file in plan)
+        if (format is Bundle.SolidFormat or Bundle.DeduplicatedSolidFormat)
+        {
+            foreach (var group in plan.GroupBy(file => Bundle.SolidEntryName(file.Component), StringComparer.Ordinal))
+            {
+                using var entry = CreateEntry(zip, group.Key, CompressionLevel.NoCompression).Open();
+                using var encoder = new BrotliStream(entry, new BrotliCompressionOptions { Quality = 5 });
+                if (format == Bundle.DeduplicatedSolidFormat)
+                    WriteDeduplicatedGroup(group, encoder, dedupPortable, result, buffer);
+                else
+                    foreach (var file in group)
+                        WriteFile(file, encoder);
+            }
+        }
+        else
+        {
+            foreach (var file in plan)
+            {
+                using var entry = CreateEntry(zip, "files/" + file.Destination, compression).Open();
+                WriteFile(file, entry);
+            }
+        }
+        return result.ToArray();
+
+        void WriteFile(PlannedFile file, Stream entry)
         {
             Paths.NoLinks(file.Source);
             using var input = File.OpenRead(file.Source);
-            using var entry = CreateEntry(zip, prefix + file.Destination, compression).Open();
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             int count;
             long length = 0;
@@ -384,7 +429,60 @@ public static class PackageCompiler
             }
             result.Add(new PayloadFile(file.Destination, length, Convert.ToHexStringLower(hash.GetHashAndReset()), file.Component));
         }
-        return result.ToArray();
+    }
+
+    private static void WriteDeduplicatedGroup(IEnumerable<PlannedFile> group, Stream encoder, ZipArchive? portable,
+        List<PayloadFile> result, byte[] buffer)
+    {
+        var owners = new Dictionary<(long, string), string>();
+        byte[] comparison = new byte[buffer.Length];
+        foreach (var file in group)
+        {
+            Paths.NoLinks(file.Source);
+            using var input = File.OpenRead(file.Source);
+            var item = new PayloadFile(file.Destination, input.Length,
+                Convert.ToHexStringLower(SHA256.HashData(input)), file.Component);
+            input.Position = 0;
+            var key = Bundle.ContentKey(item);
+            bool unique = owners.TryAdd(key, file.Source);
+            using var portableEntry = portable is not null ? CreateEntry(portable, item.Path).Open() : null;
+            if (!unique)
+            {
+                string ownerPath = owners[key];
+                Paths.NoLinks(ownerPath);
+                using var owner = File.OpenRead(ownerPath);
+                long remaining = item.Bytes;
+                while (remaining > 0)
+                {
+                    int count = (int)Math.Min(remaining, buffer.Length);
+                    input.ReadExactly(buffer.AsSpan(0, count));
+                    owner.ReadExactly(comparison.AsSpan(0, count));
+                    if (!buffer.AsSpan(0, count).SequenceEqual(comparison.AsSpan(0, count)))
+                        throw new InvalidDataException($"Duplicate payload content changed: {item.Path}");
+                    portableEntry?.Write(buffer, 0, count);
+                    remaining -= count;
+                }
+                if (owner.ReadByte() != -1 || input.ReadByte() != -1)
+                    throw new InvalidDataException($"Duplicate payload length changed: {item.Path}");
+            }
+            else
+            {
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                long remaining = item.Bytes;
+                while (remaining > 0)
+                {
+                    int count = (int)Math.Min(remaining, buffer.Length);
+                    input.ReadExactly(buffer.AsSpan(0, count));
+                    encoder.Write(buffer, 0, count);
+                    portableEntry?.Write(buffer, 0, count);
+                    hash.AppendData(buffer, 0, count);
+                    remaining -= count;
+                }
+                if (input.ReadByte() != -1 || Convert.ToHexStringLower(hash.GetHashAndReset()) != item.Sha256)
+                    throw new InvalidDataException($"Payload changed during compression: {item.Path}");
+            }
+            result.Add(item);
+        }
     }
 
     private static ZipArchiveEntry CreateEntry(ZipArchive zip, string name, CompressionLevel compression = CompressionLevel.Optimal)

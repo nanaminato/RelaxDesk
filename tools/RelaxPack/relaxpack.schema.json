@@ -58,7 +58,7 @@
       }
     },
     "portableZip": { "type": "boolean", "default": false },
-    "compression": { "enum": ["optimal", "fastest", "smallestSize", "none", null], "default": "optimal" },
+    "compression": { "enum": ["optimal", "fastest", "smallestSize", "solidBrotli", "solidBrotliDedup", "none", null], "default": "optimal" },
     "scope": { "enum": ["user", "machine", null], "default": "user", "description": "User scope installs without elevation. Machine scope requires administrator approval and uses a fixed Program Files location." },
     "registerInstalledApp": { "type": "boolean", "default": false, "description": "Register the installation in Windows Installed Apps for the selected scope." },
     "installedAppIcon": { "type": ["string", "null"], "pattern": "\\.(?:[Ee][Xx][Ee]|[Ii][Cc][Oo])$", "description": "Required payload file destination for the Installed Apps icon. Requires registerInstalledApp to be true." },

@@ -10,6 +10,8 @@ public static class Bundle
 {
     private static ReadOnlySpan<byte> Magic => "RelaxPack-v1!!!!"u8;
     private const int FooterSize = 56;
+    public const int SolidFormat = 2;
+    public const int DeduplicatedSolidFormat = 3;
     public const string ManifestName = "manifest.json";
     public const ushort InstallerIconResourceId = 1;
 
@@ -109,9 +111,9 @@ public static class Bundle
         using var stream = entry.Open();
         var manifest = JsonSerializer.Deserialize(stream, PackJson.Default.Manifest)
             ?? throw new InvalidDataException("Package manifest is empty.");
-        if (manifest.Format != 1 || manifest.Product is null || !Paths.IsProductId(manifest.Product.Id)
+        if (manifest.Format is not (1 or SolidFormat or DeduplicatedSolidFormat) || manifest.Product is null || !Paths.IsProductId(manifest.Product.Id)
             || !Paths.IsVersion(manifest.Product.Version) || manifest.Files is null || manifest.Files.Length == 0
-            || zip.Entries.Count != manifest.Files.Length + 1)
+            || (manifest.Format == 1 && zip.Entries.Count != manifest.Files.Length + 1))
             throw new InvalidDataException("Invalid package manifest.");
         LicenseText.Validate(manifest.Licenses);
         InstallerBranding.Validate(manifest.Branding);
@@ -143,8 +145,15 @@ public static class Bundle
             Paths.ValidatePayloadPath(file.Path);
             if ((file.Component is not null && !components.Contains(file.Component))
                 || !paths.Add(file.Path) || file.Bytes < 0 || file.Sha256 is not { Length: 64 }
-                || !file.Sha256.All(Uri.IsHexDigit) || zip.GetEntry("files/" + file.Path)?.Length != file.Bytes)
+                || !file.Sha256.All(Uri.IsHexDigit)
+                || (manifest.Format == 1 && zip.GetEntry("files/" + file.Path)?.Length != file.Bytes))
                 throw new InvalidDataException($"Invalid file record: {file.Path}");
+        }
+        if (manifest.Format is SolidFormat or DeduplicatedSolidFormat)
+        {
+            var groups = manifest.Files.Select(file => SolidEntryName(file.Component)).Distinct(StringComparer.Ordinal).ToArray();
+            if (zip.Entries.Count != groups.Length + 1 || groups.Any(name => zip.GetEntry(name) is not { Length: > 0 }))
+                throw new InvalidDataException("Invalid solid payload groups.");
         }
         if (!manifest.Files.Any(file => file.Component is null))
             throw new InvalidDataException("Package has no base installation files.");
@@ -175,6 +184,65 @@ public static class Bundle
                 if (paths.Contains(path[..index]))
                     throw new InvalidDataException($"A package path is both a file and directory: {path[..index]}");
         return manifest;
+    }
+
+    public static string SolidEntryName(string? component) =>
+        component is null ? "solid/base.br" : "solid/components/" + component.ToLowerInvariant() + ".br";
+
+    public static (long Bytes, string Sha256) ContentKey(PayloadFile file) =>
+        (file.Bytes, file.Sha256.ToLowerInvariant());
+
+    // Supply complete groups in manifest order. The callback consumes exactly file.Bytes bytes.
+    public static void ReadFiles(ZipArchive zip, int format, PayloadFile[] files, Action<PayloadFile, Stream> read,
+        Action<PayloadFile, PayloadFile> reuse)
+    {
+        if (format is SolidFormat or DeduplicatedSolidFormat)
+        {
+            foreach (var group in files.GroupBy(file => SolidEntryName(file.Component), StringComparer.Ordinal))
+            {
+                using var input = new BrotliStream(zip.GetEntry(group.Key)!.Open(), CompressionMode.Decompress);
+                var owners = format == DeduplicatedSolidFormat ? new Dictionary<(long, string), PayloadFile>() : null;
+                foreach (var file in group)
+                {
+                    if (owners is not null)
+                    {
+                        var key = ContentKey(file);
+                        if (owners.TryGetValue(key, out var owner))
+                        {
+                            reuse(file, owner);
+                            continue;
+                        }
+                        owners.Add(key, file);
+                    }
+                    read(file, input);
+                }
+                VerifyEnd(input);
+            }
+            return;
+        }
+
+        foreach (var file in files)
+        {
+            using var input = zip.GetEntry("files/" + file.Path)!.Open();
+            read(file, input);
+            VerifyEnd(input);
+        }
+    }
+
+    private static void VerifyEnd(Stream input)
+    {
+        Span<byte> extra = stackalloc byte[1];
+        if (ReadPayload(input, extra) != 0)
+            throw new InvalidDataException("Package entry was longer than its manifest.");
+    }
+
+    public static int ReadPayload(Stream input, Span<byte> buffer)
+    {
+        try { return input.Read(buffer); }
+        catch (InvalidOperationException error) when (input is BrotliStream)
+        {
+            throw new InvalidDataException("Invalid Brotli payload.", error);
+        }
     }
 
     private sealed class PayloadStream(FileStream file, long offset, long length) : Stream

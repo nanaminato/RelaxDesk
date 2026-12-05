@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string] $RoleDirectory,
     [Parameter(Mandatory)][string] $Cli,
     [string] $Engine,
+    [ValidateSet('optimal', 'fastest', 'smallestSize', 'solidBrotli', 'solidBrotliDedup', 'none')][string] $Compression = 'optimal',
     [Parameter(Mandatory)][string] $OutputDirectory,
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
     [switch] $RegisterInstalledApp,
@@ -265,6 +266,7 @@ $results = foreach ($inputRole in $verified) {
     $metadata = $inputRole.Metadata
     $project = [ordered]@{
         schemaVersion = 1
+        compression = $Compression
         product = @{ id = "RelaxDesk.$role"; name = "RelaxDesk $role"; version = $metadata.file_version; publisher = 'RelaxDesk' }
         sources = @(@{ directory = $inputRole.Name })
     }
@@ -350,6 +352,7 @@ $results = foreach ($inputRole in $verified) {
         sha256 = $detail[0].sha256.ToUpperInvariant()
         bytes = $detail[0].bytes
         compileMilliseconds = [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
+        compression = $Compression
         sourceArchiveSha256 = $inputRole.ArchiveSha256
         sourceRevision = $metadata.revision
         engineArchitecture = $inspection.engineArchitecture

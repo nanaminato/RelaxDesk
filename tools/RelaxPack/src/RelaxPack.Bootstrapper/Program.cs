@@ -13,7 +13,7 @@ try
 {
     if (args is ["--version"])
     {
-        Console.WriteLine("RelaxPack Bootstrapper 0.1.8");
+        Console.WriteLine("RelaxPack Bootstrapper 0.1.10");
         return 0;
     }
 

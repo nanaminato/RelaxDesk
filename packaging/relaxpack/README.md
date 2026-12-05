@@ -162,6 +162,10 @@ Inno 工作集只采样由测试脚本直接启动的进程，未统计其子进
 
 `Build-RoleCandidates.ps1` 会逐个检查角色入口的发布方式和架构，并在 `candidates.json` 中记录各应用及其运行时要求。Host Service 和 ElevatedInput 必须是 x64 自包含发布。非单文件的自包含应用还要包含 x64 的本地 hostfxr、hostpolicy、CoreCLR 和托管核心库。生成的安装先决条件取自实际 Framework-dependent 载荷。所有 win-x64 角色候选包都使用 x64 Bootstrapper，包括从工具目录自动发现引擎的构建。
 
+使用 Bootstrapper 0.1.9 或更新版本时，可加 `-Compression solidBrotli` 生成发行压缩候选包。默认仍为 `optimal`，所选档位会写入 `candidates.json`。[同源压缩对照](COMPRESSION-BENCHMARK.md)记录了实际 Setup 的体积和安装开销。
+
+使用 Bootstrapper 0.1.10 或更新版本时，可选 `-Compression solidBrotliDedup`，对同一固实组内完全相同的文件去重。基础组和每个组件独立去重，保留原有的组件选择行为和所有安装路径。
+
 使用 `f934495` 自包含候选 Setup 中经哈希核对的原始载荷重新组装输入 ZIP 后，Host 的 .NET Runtime Pack 为 404,070,408 字节，其他原生 PE 为 112,540,672 字节。Viewer 分别为 143,484,024 和 111,435,264 字节。重新生成的两份 Setup 均通过安装、程序启动、卸载和角色隔离测试。
 
 两套报告现同时记录每个操作的采样峰值工作集与采样峰值私有字节。私有字节包含进程独占的已提交虚拟内存，工作集反映采样时驻留物理内存的页面。Windows Home 上一次 `7754e5b` 框架依赖候选首次静默安装的 Host 工作集／私有字节峰值为 22,118,400／9,236,480 B，Viewer 为 18,255,872／5,337,088 B。此次采样仅运行了 RelaxPack 候选，同机 Inno 私有字节数据仍待对照工作流输出。

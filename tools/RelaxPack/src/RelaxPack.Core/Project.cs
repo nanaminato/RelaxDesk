@@ -108,8 +108,8 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     {
         if (SchemaVersion != 1)
             throw ProjectValidation.Error("$.schemaVersion", "$.schemaVersion must be 1.");
-        if (Compression is not (null or "optimal" or "fastest" or "smallestSize" or "none"))
-            throw ProjectValidation.Error("$.compression", "$.compression must be optimal, fastest, smallestSize, or none.");
+        if (Compression is not (null or "optimal" or "fastest" or "smallestSize" or "solidBrotli" or "solidBrotliDedup" or "none"))
+            throw ProjectValidation.Error("$.compression", "$.compression must be optimal, fastest, smallestSize, solidBrotli, solidBrotliDedup, or none.");
         if (Product is null)
             throw ProjectValidation.Error("$.product", "$.product must contain id, name, version and publisher.");
         if (!Paths.IsProductId(Product.Id))

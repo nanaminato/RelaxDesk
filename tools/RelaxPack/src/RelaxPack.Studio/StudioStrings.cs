@@ -59,6 +59,8 @@ internal static class StudioStrings
         ["StudioCompression"] = ["Payload compression", "载荷压缩", "承載檔案壓縮", "ファイルの圧縮"],
         ["StudioBalanced"] = ["Balanced", "均衡", "平衡", "バランス"],
         ["StudioFastest"] = ["Fastest build", "最快构建", "最快建置", "ビルド速度優先"],
+        ["StudioSolidBrotliDedup"] = ["Release (solid Brotli with deduplication)", "发行（固实 Brotli，组内去重）", "發行（固實 Brotli，群組內去重）", "リリース（ソリッド Brotli、重複排除）"],
+        ["StudioSolidBrotli"] = ["Release (solid Brotli)", "发行（固实 Brotli）", "發行（固實 Brotli）", "リリース（ソリッド Brotli）"],
         ["StudioSmallest"] = ["Smallest output", "最小体积", "最小輸出", "ファイルサイズ優先"],
         ["StudioNoCompression"] = ["No compression", "无压缩", "不壓縮", "圧縮なし"],
         ["StudioInstallDir"] = ["Default installation directory", "默认安装目录", "預設安裝資料夾", "既定のインストール先"],

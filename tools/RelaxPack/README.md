@@ -42,7 +42,11 @@ Run from a fresh output directory each time. The installer matches an installed 
 
 Before staging an install, upgrade, or repair, Setup compares the selected uncompressed payload size with free space on the destination volume. The check is a lower bound. File-system allocation, receipts, and concurrent writes can still affect available space.
 
-Set `compression` in project JSON or use **Payload compression** in Studio. The default `optimal` uses balanced Deflate. Choose `fastest` to favor build time, `smallestSize` to favor output size, or `none` to store application files without compression. The setting applies to Setup payload files and the optional portable ZIP.
+Set `compression` in project JSON or use **Payload compression** in Studio. The default `optimal` uses balanced per-file Deflate. Choose `fastest` to favor build time, `smallestSize` for tighter per-file Deflate, or `none` to store files without compression.
+
+For release builds, opt into `"compression": "solidBrotli"` with Bootstrapper 0.1.9 or later. Setup stores one streaming Brotli payload for the base installation and one per component. It verifies the bundled payload checksum as usual, then decompresses only the selected groups and checks each file's SHA-256 before committing the installation. Current tools and Setup can still read format 1 packages. Solid packages use format 2 and require current tools for inspection. Installed receipts keep format 1. The optional portable ZIP uses standard per-file Deflate at the default level when Setup uses solid Brotli.
+
+`"compression": "solidBrotliDedup"` requires Bootstrapper 0.1.10 or later and uses package format 3. Within each group the compiler stores the first file for each length and SHA-256 pair and confirms later matches byte for byte. Setup recreates every path as an independent file, verifies it in the staging area, and retains the same receipt and transaction behavior. Each component carries its own contents, so Setup opens only the base and selected component streams. The optional portable ZIP contains each full file in standard Deflate form. Format 1 and 2 packages remain readable.
 
 If the original Setup.exe is unavailable, a standard Windows user can uninstall a user-scoped copy with the standalone published engine. Supply the product ID and absolute installation path. The engine uses the receipt in that directory to determine ownership and to resume interrupted removal.
 

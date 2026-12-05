@@ -696,8 +696,18 @@ Require(File.Exists(manual), "Cancelling component selection altered the existin
 File.Delete(manual);
 Run(componentV1[0], 0, "--repair");
 Require(File.Exists(manual), "Repair lost the installed component selection");
-var componentV2 = PackageCompiler.Compile(componentProject with { Product = componentProject.Product with { Version = "2.0" } },
+var componentV2 = PackageCompiler.Compile(componentProject with
+    { Compression = "solidBrotli", Product = componentProject.Product with { Version = "2.0" } },
     projectPath, engine, Path.Combine(work, "component-v2"));
+var solidPackage = PackageCompiler.Inspect(componentV2[0]).Manifest;
+Require(solidPackage.Format == Bundle.SolidFormat
+    && solidPackage.Files.OrderBy(file => file.Path, StringComparer.Ordinal)
+        .SequenceEqual(componentFiles.OrderBy(file => file.Path, StringComparer.Ordinal)),
+    "Solid package did not preserve the file inventory and hashes");
+using (var portable = ZipFile.OpenRead(componentV2[1]))
+    Require(portable.Entries.Count == componentFiles.Length
+        && componentFiles.All(file => portable.GetEntry(file.Path)?.Length == file.Bytes),
+        "Solid package did not generate a standard portable ZIP");
 var mappedStart = new ProcessStartInfo(Path.Combine(root, "extras", "mapped.exe"))
 {
     UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true
@@ -728,6 +738,7 @@ Run(componentV2[0], 0);
 Require(File.Exists(manual), "Upgrade lost the installed component selection");
 Run(componentV2[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "Component uninstall left files");
+TestDeduplicatedPackage(engine, Path.Combine(work, "deduplicated-components"));
 string launchSource = Directory.CreateDirectory(Path.Combine(work, "launch-app")).FullName;
 string originalLaunchFile = Path.Combine(launchSource, "app.exe");
 File.Copy(Path.Combine(Environment.SystemDirectory, "findstr.exe"), originalLaunchFile);
@@ -1197,6 +1208,81 @@ static T Expect<T>(Action action) where T : Exception
     try { action(); }
     catch (T error) { return error; }
     throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+}
+
+static void TestDeduplicatedPackage(string engine, string work)
+{
+    string installed = Path.Combine(work, "installed");
+    string projectPath = Path.Combine(work, "project.json");
+    const string content = "identical bytes in every component";
+    foreach (string group in new[] { "base", "alpha", "beta" })
+    {
+        string source = Directory.CreateDirectory(Path.Combine(work, group)).FullName;
+        File.WriteAllText(Path.Combine(source, "first.txt"), content);
+        File.WriteAllText(Path.Combine(source, "second.txt"), content);
+    }
+    var project = new Project(1, new Product("Example.Deduplicated", "Deduplicated", "1.0", "Example"),
+        [new("base", "base"), new("alpha", "alpha", Component: "alpha"), new("beta", "beta", Component: "beta")],
+        PortableZip: true, Components: [new("alpha", "Alpha"), new("beta", "Beta")], Compression: "solidBrotliDedup");
+    var baseline = PackageCompiler.Compile(project with { Compression = "solidBrotli", PortableZip = false },
+        projectPath, engine, Path.Combine(work, "baseline"))[0];
+    var artifacts = PackageCompiler.Compile(project with { Product = project.Product with { Version = "2.0" } },
+        projectPath, engine, Path.Combine(work, "package"));
+    var manifest = PackageCompiler.Inspect(artifacts[0]).Manifest;
+    Require(manifest.Format == Bundle.DeduplicatedSolidFormat && manifest.Files.Length == 6,
+        "Deduplicated manifest must retain every path");
+    using (var portable = ZipFile.OpenRead(artifacts[1]))
+        foreach (var file in manifest.Files)
+        {
+            using var entry = new StreamReader(portable.GetEntry(file.Path)!.Open());
+            Require(entry.ReadToEnd() == content, "Portable ZIP lost a deduplicated path");
+        }
+
+    string damaged = Path.Combine(work, "invalid-alpha.exe");
+    using (var input = File.OpenRead(artifacts[0]))
+    using (var original = Bundle.Open(input))
+    using (var payload = new MemoryStream())
+    {
+        Require(original.GetEntry(Bundle.SolidEntryName("alpha"))!.Length
+            == original.GetEntry(Bundle.SolidEntryName(null))!.Length,
+            "An identical optional group must carry its own copy");
+        using (var zip = new ZipArchive(payload, ZipArchiveMode.Create, leaveOpen: true))
+            foreach (var entry in original.Entries)
+            {
+                using var output = zip.CreateEntry(entry.FullName, CompressionLevel.NoCompression).Open();
+                if (entry.FullName == Bundle.SolidEntryName("alpha"))
+                    output.WriteByte(255);
+                else
+                {
+                    using var data = entry.Open();
+                    data.CopyTo(output);
+                }
+            }
+        File.Copy(engine, damaged);
+        using var setup = new FileStream(damaged, FileMode.Append);
+        payload.Position = 0;
+        Bundle.Append(setup, payload);
+    }
+
+    RunProcess(baseline, 0, ["--silent", "--directory", installed, "--components", "beta"]);
+    RunProcess(damaged, 0, ["--silent", "--directory", installed]);
+    Require(!Directory.Exists(Path.Combine(installed, "alpha")), "Unselected component was installed");
+    foreach (string group in new[] { "base", "beta" })
+        foreach (string name in new[] { "first.txt", "second.txt" })
+            Require(File.ReadAllText(Path.Combine(installed, group, name)) == content, "A colocated or reused file was lost");
+    string alias = Path.Combine(installed, "beta", "second.txt");
+    Require(RunProcess(damaged, 4, ["--silent", "--directory", installed, "--components", "alpha"])
+        .Contains("Invalid Brotli payload.", StringComparison.Ordinal), "Selected component did not reach the Brotli decoder");
+    Require(File.ReadAllText(alias) == content && !Directory.Exists(Path.Combine(installed, "alpha")),
+        "Selecting an invalid component changed the existing installation");
+    File.WriteAllText(alias, "edited");
+    Require(File.ReadAllText(Path.Combine(installed, "beta", "first.txt")) == content, "Installed copies share a hard link");
+    File.Delete(alias);
+    RunProcess(damaged, 0, ["--silent", "--directory", installed, "--repair"]);
+    Require(File.ReadAllText(alias) == content, "Repair did not restore the reused file");
+    RunProcess(damaged, 0, ["--silent", "--directory", installed, "--uninstall"]);
+    Require(!Directory.Exists(installed), "Deduplicated package left installed files");
+    Console.WriteLine("PASS: deduplicated portable ZIP, independent files, repair and corrupt unselected Brotli group.");
 }
 
 static void TestRuntimeRoots(string work, string nativeArchitecture)
