@@ -27,10 +27,12 @@ public sealed class H264Encoder : IDisposable
     {
         context = new(capture, width, height, hardware, fps, bitrate); Hardware = hardware;
     }
-    public bool TrySetBitrate(int bitrate)
+    public bool TrySetBitrate(int bitrate) => SetBitrateStatus(bitrate) == 0;
+
+    public int SetBitrateStatus(int bitrate)
     {
-        try { return NativeMethods.rd_encoder_set_bitrate(context.Value, checked((uint)bitrate)) == 0; }
-        catch (EntryPointNotFoundException) { return false; }
+        try { return NativeMethods.rd_encoder_set_bitrate(context.Value, checked((uint)bitrate)); }
+        catch (EntryPointNotFoundException error) { return error.HResult; }
     }
 
     public EncodedVideo? EncodeGpu(long timestamp, bool forceKeyFrame)

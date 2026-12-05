@@ -1582,7 +1582,11 @@ internal static class VideoHostSession
     static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<VideoSettings>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
-        int attemptedBitrate = 0;
+        int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
+        long lastBitrateRebuild = 0, bitrateSampleStarted = 0, bitrateSampleBytes = 0;
+        int bitrateSampleFrames = 0, sampledBitrate = 0;
+        bool awaitBitrateKeyFrame = false;
+        bool measureEncodedBitrate = RelaxDesk.Windows.DiagnosticLogSetting.Host.Enabled;
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         bool pointerSync = pointerUpdated is not null;
         int syntheticPointerStep = 0;
@@ -1824,7 +1828,7 @@ internal static class VideoHostSession
                         }
                     }
                     long timestamp = commonClock?(long)(Stopwatch.GetTimestamp()*(10_000_000d/Stopwatch.Frequency)):(long)(clock.Elapsed.TotalSeconds * 10_000_000);
-                    bool force = forceRequested || queue.Dropped != previousDrops || sequence == 0 || forceNextKeyFrame;
+                    bool force = forceRequested || queue.Dropped != previousDrops || sequence == 0 || forceNextKeyFrame || awaitBitrateKeyFrame;
                     previousDrops = queue.Dropped; long encodeStarted = Stopwatch.GetTimestamp();
                     var (encodedWidth, encodedHeight) = VideoSettingsProtocol.EncodedSize(frame.Width, frame.Height, activeVideo.MaximumHeight);
                     bool scaled = encodedWidth != frame.Width || encodedHeight != frame.Height;
@@ -1844,14 +1848,38 @@ internal static class VideoHostSession
                                 Console.WriteLine($"software_encoder_unavailable={software.Message}; codec=deflate"); codec = MediaCodec.DeflateBgra;
                             }
                         }
-                        encoderSourceWidth = frame.Width; encoderSourceHeight = frame.Height; attemptedBitrate = desiredBitrate;
+                        encoderSourceWidth = frame.Width; encoderSourceHeight = frame.Height;
+                        configuredBitrate = desiredBitrate; rejectedBitrate = 0; awaitBitrateKeyFrame = false;
                         Console.WriteLine($"backend={capture?.Name ?? "synthetic-test"} codec={codec} hardware_encode={encoder?.Hardware == true} encoder={encoder?.Name ?? "Deflate"}");
                     }
-                    if (encoder is not null && desiredBitrate != attemptedBitrate)
+                    if (encoder is not null && desiredBitrate != configuredBitrate && desiredBitrate != rejectedBitrate)
                     {
-                        attemptedBitrate = desiredBitrate;
-                        bool acceptedBitrate = encoder.TrySetBitrate(desiredBitrate);
-                        HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied={acceptedBitrate}");
+                        bitrateStatus = encoder.SetBitrateStatus(desiredBitrate);
+                        bool applied = bitrateStatus == 0;
+                        if (applied) { configuredBitrate = desiredBitrate; rejectedBitrate = 0; }
+                        else rejectedBitrate = desiredBitrate;
+                        HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied={applied} method=in-place hresult=0x{bitrateStatus:X8}");
+                    }
+                    if (encoder is not null && rejectedBitrate == desiredBitrate && desiredBitrate != configuredBitrate &&
+                        (lastBitrateRebuild == 0 || Stopwatch.GetElapsedTime(lastBitrateRebuild) >=
+                            TimeSpan.FromSeconds(desiredBitrate < configuredBitrate ? 5 : 12)))
+                    {
+                        lastBitrateRebuild = Stopwatch.GetTimestamp();
+                        try
+                        {
+                            var replacement = new H264Encoder(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
+                                encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate);
+                            var previousEncoder = encoder;
+                            encoder = replacement;
+                            previousEncoder.Dispose();
+                            configuredBitrate = desiredBitrate; rejectedBitrate = 0;
+                            awaitBitrateKeyFrame = true; force = true;
+                            HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied=True method=recreate previous_hresult=0x{bitrateStatus:X8}");
+                        }
+                        catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
+                        {
+                            HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied=False method=recreate hresult=0x{error.HResult:X8}");
+                        }
                     }
                     EncodedVideo? encoded;
                     stage = "encode-submit";
@@ -1890,6 +1918,28 @@ internal static class VideoHostSession
                         }
                     }
                     if (encoded is null) continue;
+                    if (awaitBitrateKeyFrame)
+                    {
+                        if (!encoded.KeyFrame) { forceNextKeyFrame = true; continue; }
+                        awaitBitrateKeyFrame = false;
+                    }
+                    if (measureEncodedBitrate && encoder is not null)
+                    {
+                        long now = Stopwatch.GetTimestamp();
+                        if (sampledBitrate != configuredBitrate || bitrateSampleStarted == 0)
+                        {
+                            sampledBitrate = configuredBitrate; bitrateSampleStarted = now;
+                            bitrateSampleBytes = 0; bitrateSampleFrames = 0;
+                        }
+                        bitrateSampleBytes += encoded.Data.Length;
+                        ++bitrateSampleFrames;
+                        double elapsed = Stopwatch.GetElapsedTime(bitrateSampleStarted, now).TotalSeconds;
+                        if (elapsed >= 2)
+                        {
+                            HostSessionLog.Write($"adaptive_bitrate_output configured={sampledBitrate} encoded_bps={(long)(8 * bitrateSampleBytes / elapsed)} frames={bitrateSampleFrames} window_ms={(long)(elapsed * 1000)}");
+                            bitrateSampleStarted = now; bitrateSampleBytes = 0; bitrateSampleFrames = 0;
+                        }
+                    }
                     double encodeMs=Stopwatch.GetElapsedTime(encodeStarted).TotalMilliseconds; // Exclude settings ACK IO/diagnostics from source encode timing.
                     if(video?.Pending==activeVideo)
                     {
