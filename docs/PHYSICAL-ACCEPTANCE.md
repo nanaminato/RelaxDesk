@@ -175,6 +175,12 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 操作者随后通过 Windows Viewer 向 Windows 11 Home 被控端的记事本输入 `relaxdesk wpf test`，确认整行文字完整显示。至此，同一 LAN 上的 Windows Viewer 双机验收已覆盖真实桌面出画和键盘输入。
 
+## 手机热点与固定网络跨网验收
+
+2026-12-05，Windows 11 Home 物理桌面保留在原网络，Samsung SM-X510 平板改接手机热点。通过已核对证书的公网 `d800f09` Relay 查询设备并建立端到端 TLS。两次尝试中，首次在 `password-request` 阶段出现 `IOException`，未出画。第二次完成 Host 本机审批，从尝试开始至首帧为 11,960 ms（含审批），从协商完成至首帧为 4,030 ms。
+
+第二次连接先由 Relay 建立控制，随后观察到视频和控制均走 `PeerTcp`。直连视频中断后，同一会话经 Relay 收到首帧，控制仍走 `PeerTcp`。两轮后台 ICE 均完成提名和 QUIC 准备，观测期间没有记录 `PeerQuic` 出画。此项覆盖单次成功的跨网出画和视频 Relay 回退，未识别具体 NAT 类型或 TCP 候选来源。见 `build/real-cross-nat-acceptance/tablet-hotspot.log` 和 `tablet-hotspot-summary.json`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
