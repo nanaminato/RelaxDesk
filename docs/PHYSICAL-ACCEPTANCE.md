@@ -173,6 +173,8 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 2026-12-05 在同一 LAN 使用独立的 Windows WPF Viewer `994e351` 连接 Windows 11 Home 的物理桌面。操作者完成连接并确认出画。本机有 6 条由该 Viewer 进程持有并连接目标 Host 的 TCP 流。首帧为 2560×1440，视频和控制均为 `DirectTcp`。从尝试开始至首帧为 4,871 ms，协商完成至首帧为 1,676 ms。以上为单次样本。Host 构建号未核对。见 `build/real-home-wpf-acceptance/direct-tcp-first-frame.log` 和 `direct-tcp-summary.json`。
 
+操作者随后通过 Windows Viewer 向 Windows 11 Home 被控端的记事本输入 `relaxdesk wpf test`，确认整行文字完整显示。至此，同一 LAN 上的 Windows Viewer 双机验收已覆盖真实桌面出画和键盘输入。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
