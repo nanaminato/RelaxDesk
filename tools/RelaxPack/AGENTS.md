@@ -4,6 +4,22 @@ RelaxPack is a standalone Windows packaging tool. Build from this directory with
 
 Treat package manifests and local receipts as input. Validate before creating, replacing or deleting files. Record Windows compatibility and deployment results separately from the solution build. Do not choose a software license.
 
+## Find and rerun an acceptance check
+
+Run `./verify.ps1` from the RelaxPack root for full Windows acceptance. For a focused rerun, use `-Suite Installer`, `-Suite Cli`, or `-Suite DotNet` with a fresh `-OutputDirectory`. The runner builds Release and publishes a fresh Native AOT bootstrapper before the selected checks.
+
+| Check | Where to fix it |
+| --- | --- |
+| Installer packaging, repair, uninstall, and recovery assertions | `src/RelaxPack.Tests/`, via `-Suite Installer` |
+| CLI help, schema, stdout/stderr contracts, digest, and plain-files setup | `acceptance/Test-CliContract.ps1`, via `-Suite Cli` |
+| Driver inspection contracts and optional outer Setup signing | `acceptance/Test-DriverInspection.ps1`, via `-Suite Cli` |
+| .NET example publishing and the no-.NET VM kit | `acceptance/Test-DotNetExamples.ps1`, via `-Suite DotNet` |
+| Component prerequisites, timeouts, interrupted upgrades, and runtime selection | `acceptance/Test-DotNetLifecycle.ps1`, via `-Suite DotNet` |
+| Built-in locale keys and placeholders | `verify-locales.ps1` |
+| Published bundle layout and bundled CLI discovery | `verify-tools.ps1` |
+
+Start with the failed stage heading and assertion. For expected CLI failures, preserve the separate stdout, stderr, and exit-code checks. Keep each scenario's paths local to its script and pass shared inputs as parameters. The .NET lifecycle checks consume fixture files produced by the .NET examples stage. Both Windows workflows consume the default `out/acceptance/engine` and `out/acceptance/no-dotnet-vm-kit` paths.
+
 ## Package an unfamiliar application
 
 1. Locate a complete build or publish directory. Run `relaxpack init PROJECT DIRECTORY`. For a published .NET EXE, add `--entry RELATIVE_EXE` to infer supported prerequisites. Run application builds upstream.

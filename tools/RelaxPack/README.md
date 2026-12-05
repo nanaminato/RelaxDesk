@@ -288,6 +288,16 @@ The export also includes `.github/workflows/windows.yml`. Once the directory bec
 
 From a standard user PowerShell 7 session on Windows x64, run `./verify.ps1` in the copied directory. It builds the solution, publishes the x64 Native AOT engine, and runs the executable installer acceptance suite. Pass `-OutputDirectory` with a fresh path for repeat runs. The harness writes test artifacts beneath that directory. With `-Authenticode`, it also uses Windows SDK SignTool and a temporary current-user signing certificate to test signed Setup inspection and silent deployment. This test does not establish a trusted publisher or use a timestamp server. Elevated SCM checks are documented separately with the Windows service example. Select licensing terms before publishing the source.
 
+For a focused local rerun, select one check group and use a fresh output directory.
+
+```powershell
+./verify.ps1 -Suite Installer -OutputDirectory out/retry-installer
+./verify.ps1 -Suite Cli -OutputDirectory out/retry-cli
+./verify.ps1 -Suite DotNet -OutputDirectory out/retry-dotnet
+```
+
+`Installer` runs the executable installer tests. `Cli` checks the command contract, driver inspection and the plain-files example. `DotNet` covers the .NET examples, produces the no-.NET VM kit and tests deployment and recovery scenarios. `-Authenticode` adds signing checks to `Installer`, `Cli` and the full run. See [the acceptance script map](AGENTS.md#find-and-rerun-an-acceptance-check) to locate a failing check.
+
 See [architecture and status](docs/ARCHITECTURE.md) for the supported operation contract and release gates.
 
 The acceptance script also deploys the console and WPF examples, and builds `examples/native-library` as an x64 Native AOT DLL. It packages that DLL under `native/`, checks its installed SHA-256, and runs the console example with `--native-smoke` to load and invoke the exported function from the installation directory.
