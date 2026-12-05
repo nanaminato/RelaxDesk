@@ -187,6 +187,8 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 补收新版 Host 日志后按尝试顺序与平板对齐。四轮探测均获 Host 接受，数据报预算均为 1,187 字节。第 1、3、4 轮在探测成功后分别约 5.01、3.00、3.01 秒记录 `udp-recovered-persistent-loss`。第 2 轮未记录明确的回退原因。平板首帧及后续采样仍为 Relay 视频。两版均观察到探测成功后因视频路径丢包回退，日志未定位丢包发生在哪一段网络。新版 Host 摘录为 `build/real-cross-nat-acceptance/host-quic-056d8e4-filtered.log`。
 
+诊断版 `4abe905` 在原热点和 Relay 上取得一次分片证据。平板从 Relay 出画后，在第一次 QUIC 恢复中收到 150 个非保活数据报。接收端丢弃了 7 个未完成的组帧，完成的 5 帧均为 H.264 非关键帧。在等待完整关键帧期间超时，视频继续走 Relay。其中帧 14 收到 24/31 个分片，帧 15 收到 12/65 个分片。Host 同帧提交记录待收集。另一次独立连接协商使用 `DirectQuic`，采样时没有记录首帧。见 `build/real-cross-nat-acceptance/tablet-hotspot-4abe905.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
