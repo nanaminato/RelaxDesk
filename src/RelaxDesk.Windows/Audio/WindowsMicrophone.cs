@@ -5,6 +5,8 @@ namespace RelaxDesk.Windows;
 
 public sealed record MicrophoneDevice(string Id, string Name);
 public sealed record MicrophoneCapture(long Timestamp100ns, bool Discontinuity, short[] Samples);
+internal readonly record struct MicrophonePacketTiming(long ReadStarted, long BufferReturned, long Released,
+    ulong DevicePosition, ulong Clock100ns, uint Frames, uint Flags);
 
 public sealed partial class WindowsAudio
 {
@@ -55,10 +57,12 @@ public sealed partial class WindowsAudio
         finally { Marshal.ReleaseComObject(owner); }
     }
 
-    public MicrophoneCapture? ReadMicrophone()
+    public MicrophoneCapture? ReadMicrophone() => ReadMicrophone(null);
+
+    internal MicrophoneCapture? ReadMicrophone(Action<MicrophonePacketTiming>? observe)
     {
         if (!microphone) throw new InvalidOperationException("Not a microphone capture stream");
-        return ReadCapture<short>(1) is { } value
+        return ReadCapture<short>(1, observe) is { } value
             ? new(value.Timestamp100ns, value.Discontinuity, value.Samples)
             : null;
     }
