@@ -205,6 +205,10 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 Android `a4a4049` 在 ARM64 平板上通过 APK 原生 ICE 载荷检查和原位安装。已通过真实远控画面的截屏验证解除会话窗口的截屏限制。
 
+在本机 Microsoft software H264 MFT 上以 2560×1440、30 FPS 输入同一个四秒合成画面循环。8 Mbps 和 6 Mbps 各预热 8 秒后各采 900 帧（30 秒）。读回模式均为 CBR。动态写入 6 Mbps 返回 `S_OK`，CodecAPI 平均码率读回 6 Mbps，输出媒体类型的初始平均码率字段仍为 8 Mbps。两段实际编码分别为 126,832,931 和 126,832,992 字节（约 33.82 Mbps）。差值 61 字节全部来自关键帧，非关键帧字节完全相同。
+
+同一画面的短码流用 FFmpeg `trace_headers` 核对实际 H.264 切片初始 QP。PPS `pic_init_qp_minus26` 均为零，8 Mbps 的 3,600 个切片中有 3,495 个 `slice_qp_delta=25`，6 Mbps 的 3,600 个切片全部为 `25`，对应 H.264 8 位亮度初始 QP 51。该压力样本中码率属性已更新，但切片起始量化已到上限，拉长窗口后实际产出仍未下降。此证据只归因于本机软件编码器的指定合成场景，未证明此前的实机 14 Mbps 样本也处于相同 QP 状态。按顺序未开始新一轮热点 QUIC 复测。见 `build/real-cross-nat-acceptance/native-rate-control-30s.log` 和 `native-qp-histogram.log`。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
