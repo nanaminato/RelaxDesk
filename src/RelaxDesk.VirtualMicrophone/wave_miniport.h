@@ -67,14 +67,9 @@ public:
     {
 #endif
         if (!count || pin >= RTL_NUMBER_OF(wave_pins)) return STATUS_INVALID_PARAMETER;
-        // KSPROPERTY_AUDIOSIGNALPROCESSING_MODES is defined for every pin
-        // factory. A bridge pin has no stream formats of its own, so it must
-        // report an empty mode list instead of failing the query.
-        if (pin != wave_capture_pin)
-        {
-            *count = 0;
-            return STATUS_SUCCESS;
-        }
+        // The WDK GetModes contract names bridge pins as pins that return
+        // STATUS_NOT_SUPPORTED.
+        if (pin != wave_capture_pin) return STATUS_NOT_SUPPORTED;
         constexpr ULONG required = RTL_NUMBER_OF(capture_modes);
         if (modes && *count < required) return STATUS_BUFFER_TOO_SMALL;
         if (modes) RtlCopyMemory(modes, capture_modes, sizeof(capture_modes));
@@ -124,15 +119,14 @@ public:
             !(IsEqualGUID(client->MajorFormat, wildcard) || IsEqualGUID(client->SubFormat, wildcard) ||
                 IsEqualGUID(client->Specifier, wildcard)))
             return STATUS_NO_MATCH;
-        // Let PortCls build the intersection from the client's range. The
-        // class handler returns the plain KSDATAFORMAT_WAVEFORMATEX that the
-        // audio service's default-format computation expects; a fixed
-        // KSDATAFORMAT_WAVEFORMATEXTENSIBLE returned from here is rejected by
-        // the service's format validation and produces
-        // AUDCLNT_E_UNSUPPORTED_FORMAT / DefaultDeviceFormatComputationError.
-        UNREFERENCED_PARAMETER(length);
-        UNREFERENCED_PARAMETER(output);
-        return STATUS_NOT_IMPLEMENTED;
+        // Return the fixed format that a VM KS probe has opened successfully.
+        // Delegating to PortCls (STATUS_NOT_IMPLEMENTED) is an unverified
+        // hypothesis and must be A/B tested separately.
+        *required = sizeof(capture_format);
+        if (length == 0) return STATUS_BUFFER_OVERFLOW;
+        if (!output || length < *required) return STATUS_BUFFER_TOO_SMALL;
+        RtlCopyMemory(output, &capture_format, *required);
+        return STATUS_SUCCESS;
     }
 
     STDMETHODIMP_(NTSTATUS) Init(PUNKNOWN, PRESOURCELIST, PPORTWAVERT) override { return STATUS_SUCCESS; }

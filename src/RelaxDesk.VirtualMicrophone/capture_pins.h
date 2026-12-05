@@ -133,15 +133,9 @@ inline NTSTATUS CaptureModeFormats(PPCPROPERTY_REQUEST request)
     if (pin >= RTL_NUMBER_OF(wave_pins)) return STATUS_INVALID_PARAMETER;
     if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT) return FormatPropertySupport(request, KSPROPERTY_TYPE_GET);
     if (!(request->Verb & KSPROPERTY_TYPE_GET)) return STATUS_INVALID_DEVICE_REQUEST;
-    // Only the capture pin streams a mode-specific format. The bridge pin is
-    // still a valid pin factory target, so answer it with an empty list rather
-    // than STATUS_NOT_SUPPORTED. The audio service treats a failed mode query
-    // as a broken endpoint and cannot then compute the default device format.
-    if (pin != wave_capture_pin)
-    {
-        constexpr KSMULTIPLE_ITEM empty{sizeof(KSMULTIPLE_ITEM), 0};
-        return WritePropertyValue(request, empty);
-    }
+    // Only the capture pin supports modes; keep bridge pins consistent with
+    // GetModes, which returns STATUS_NOT_SUPPORTED per the WDK contract.
+    if (pin != wave_capture_pin) return STATUS_NOT_SUPPORTED;
     if (request->InstanceSize < pin_instance_bytes + sizeof(GUID)) return STATUS_INVALID_PARAMETER;
     GUID mode;
     RtlCopyMemory(&mode, instance + pin_instance_bytes, sizeof(mode));

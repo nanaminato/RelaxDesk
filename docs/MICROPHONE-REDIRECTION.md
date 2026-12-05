@@ -206,14 +206,15 @@ Windows 11 家庭版上，端点可枚举并显示为活动状态，但共享模
 端点创建阶段的 KS 记录暴露了两个契约问题：
 
 1. 音频服务在 13:37:19 用 64 字节的裸 `KSDATAFORMAT` 探测 `KSPROPERTY_PIN_PROPOSEDATAFORMAT`。该探测只初始化 `FormatSize` 和 `MajorFormat`/`SubFormat`/`Specifier`，`Flags`、`SampleSize` 和 `Reserved` 是未初始化值（ETL 中为 `0x760065` 等）。驱动的裸头分支却要求这些字段为 0，于是返回 `STATUS_NO_MATCH`。音频服务随后虽然读到了 `KSPROPERTY_PIN_MODEDATAFORMATS`，但默认格式计算仍沿用不完整的端点格式能力。
-2. 桥接 pin 的 `KSPROPERTY_AUDIOSIGNALPROCESSING_MODES` 返回 `STATUS_NOT_SUPPORTED`。该属性对所有 pin factory 都有效，桥接/环回 pin 应返回 `KSMULTIPLE_ITEM.Count=0` 的成功结果，而不是失败。
+2. 桥接 pin 的 `KSPROPERTY_AUDIOSIGNALPROCESSING_MODES` 返回 `STATUS_NOT_SUPPORTED`。这与 WDK `GetModes` 文档一致（文档以桥接 pin 为应返回 `STATUS_NOT_SUPPORTED` 的例子）；追踪只证明 Windows 查询过该 pin，未证明此返回值导致格式计算失败，因此保持不变。
 
-修复内容：
+本次修改：
 
-- `ProposeCaptureFormat` 的裸头探测只校验 `ValueSize`、`FormatSize` 和三个格式 GUID，不再要求调用方未初始化的字段为 0。
-- `GetModes`/`CaptureModeFormats` 对桥接 pin 返回空的成功结果；采集 pin 继续报告默认和 RAW 两种模式。
-- `DataRangeIntersection` 在验证客户端范围包含 48 kHz、单声道、16 位 PCM 后返回 `STATUS_NOT_IMPLEMENTED`，由 PortCls 按客户端范围构造结果格式（与 SysVAD 示例一致）。此前驱动直接返回固定的 `KSDATAFORMAT_WAVEFORMATEXTENSIBLE`，音频服务在默认格式复核阶段拒绝了该结果。
+- `ProposeCaptureFormat` 的裸头探测只校验 `ValueSize`、`FormatSize` 和三个格式 GUID，不再要求调用方未初始化的字段为 0。该放宽只用于格式提议，实际建流仍走完整格式校验。
+- `GetModes`/`CaptureModeFormats` 对桥接 pin 保持返回 `STATUS_NOT_SUPPORTED`；采集 pin 报告默认和 RAW 两种模式。
+- `DataRangeIntersection` 继续返回固定的 104 字节 `KSDATAFORMAT_WAVEFORMATEXTENSIBLE`。此前 VM 上 KS 探针已用该格式成功打开采集 pin。
 
+待验证假设（未合入）：音频服务可能在默认格式复核阶段拒绝驱动返回的 EXTENSIBLE 求交结果；改为返回 `STATUS_NOT_IMPLEMENTED` 交由 PortCls 构造格式也许能解决。WDK 契约未保证 PortCls 生成何种格式，现有证据只能把失败定位在求交之后。需在实验分支单独 A/B：对比求交返回的格式字节、`PKEY_AudioEngine_DeviceFormat` 及共享模式 600 Hz 采音结果。
 构建结果：普通包 `RelaxDeskVirtualMicrophone.sys` 为 23,040 字节，实验音包为 29,696 字节；两个输出目录的 INF 均通过 `InfVerif`，`capture_buffer_checks.exe` 的 90 项 PCM 缓冲检查通过，`test-virtual-microphone-format.ps1` 的格式契约检查通过（裸 64 字节探测接受未初始化的 `Flags`/`SampleSize`/`Reserved`，并拒绝错误大小和非 PCM 子类型）。上述修改尚未在装有虚拟麦克风的 Windows 11 家庭版或专用 VM 上复测。验收时应依次确认：
 
 ```powershell
