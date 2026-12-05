@@ -201,6 +201,10 @@ Host 将 RTT 纳入初始及恢复 QUIC 路径的定时质量采样后，核心�
 
 高频 Host 诊断移出标准输出后，`3f5ddbb` 通过 `--relay-background-ice-delay`，双向各注入 180 ms 仍接收 88 帧，切断 UDP 后在同一会话回到 Relay。热点对照见 `build/real-cross-nat-acceptance/host-bitrate-baseline.log`、`host-bitrate-async.log` 和 `tablet-bitrate-async.log`。
 
+在 `9b83338` 本机 Host 的已出画 Relay 会话中，使用同一循环合成画面、2560×1440、30 FPS 上限和 H.264，只把目标从 8 Mbps 改为 6 Mbps。原位变更返回 `0x00000001`（`S_FALSE`），随后 Host 重建编码器，并以新关键帧确认 6 Mbps 设置。排除启动窗口后，变更前 6.018 秒编码约 10.89 MB（169 帧，14.47 Mbps），变更后 6.044 秒约 10.76 MB（171 帧，14.25 Mbps）。相邻两秒窗口波动远大于这一次差值，且会话随后重连，因此没有证实实际码率随目标稳定下降。依照分阶段验收，此次未开始降码率后的热点 QUIC 稳定性验证。Host 日志为 `build/real-cross-nat-acceptance/host-bitrate-manual-8to6.log`。
+
+Android `a4a4049` 在 ARM64 平板上通过 APK 原生 ICE 载荷检查和原位安装。已通过真实远控画面的截屏验证解除会话窗口的截屏限制。
+
 ## 本地控制台诊断记录
 
 2026-12-04 在 Windows Server 2022 build 20348 的活动本地控制台运行 `e4d2eb4` x64 Host 包。`--capture-test` 完成 30 次 1920×1080 捕获，p50 为 30.89 ms，p95 为 39.93 ms。匹配原生库的 `--present-diagnose` 对顶层和子窗口各提交 40 次成功的 Present。捕获结果仅输出统计。日志位于 `build/adaptive-console-diagnostics/`。
