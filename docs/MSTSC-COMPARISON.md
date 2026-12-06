@@ -238,6 +238,20 @@ Viewer 为每条独立位图流复用一块 BGRA 解码输出缓冲。运行 `Re
 
 可在同一命令后将 `sustained` 换成 `sustained-software`、`sustained-hardware` 或 `sustained-hardware-fallback` 复跑。后者在左屏第四帧注入硬解故障，验证左屏在原窗口软件解码至末帧、另一屏持续硬解，以及下一配置代次保留各自的路径。自动及三种测试模式均通过，日志位于 `build/mstsc-independent-decode-mode`。物理双屏及实测持续帧率待测。
 
+Windows x64 的软件 NV12 转 BGRA 复用了亮度块和双边插值权重，并用 SSE2 一次舍入 RGB 三个通道。采样位置、BT.709 参数和舍入规则与此前一致。详细日志增加 `decode_color_conversion`，可单独观察色彩转换。
+
+单路对照在三个分辨率分别复用同一组 20 张 H.264 帧，每轮预热 4 帧，基线和各优化版交替测三轮。三种尺寸的解码后 BGRA SHA-256 均一致。
+
+| 分辨率 | 基线整帧解码 P95 | 复用权重后 P95 | 并行舍入后 P95 |
+| --- | ---: | ---: | ---: |
+| 642×358 | 5.31–5.39 ms | 4.40–4.60 ms | 3.02–3.03 ms |
+| 1280×720 | 18.13–18.33 ms | 14.52–15.05 ms | 8.43–8.56 ms |
+| 3840×2160 | 145.78–148.68 ms | 112.94–114.30 ms | 60.30–60.64 ms |
+
+用 `--dual-4k-display-window-contracts <Host.exe> sustained-software` 复跑时，每轮两个窗口各提交 12 帧并核对末帧。每流解码 P95 从 157.27–168.32 ms 降至 75.22–77.26 ms。日志位于 `build/mstsc-sw-color-viewer` 和 `build/mstsc-sw-color-simd-comparison`。
+
+并行舍入版有一轮位图提交 P95 约 285 ms。Viewer 随后单独记录后备缓冲等待 `bitmap_buffer_wait`、像素复制 `bitmap_buffer_copy` 和发布调度等待 `bitmap_publish_wait`。四轮补测中，8 条流的位图提交 P95 为 10.11–12.62 ms，复制 P95 为 9.62–10.12 ms。补测未复现此前的长尾，物理双屏持续负载仍待验证。日志位于 `build/mstsc-sw-color-submit-diagnostics`。
+
 Viewer 的逐屏详细日志按流绑定记录成功解码帧数、分辨率，以及解码和呈现各自的 GPU 读回字节数。本机双 4K 回环中，纯 GPU 窗口两项读回均为 0。位图路径每屏硬解 12 帧累计读回 398,131,200 字节，即每帧 33,177,600 字节。软解读回为 0。注入硬解故障后，左屏软件流读回为 0，右屏仍报告 12 帧硬解读回。日志位于 `build/mstsc-display-readback-diagnostics`。[现场采集方式](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 
 逐屏软编按最近八次缩放和编码耗时独立调整该流的帧率上限，初始化耗时不计入样本。Host 的详细日志按显示器记录限帧变化。本机 GDI 采集从 2560×1440 缩放到 1280×720，八个连续关键帧均通过 TLS 解码，计算上限由请求的 144 FPS 降至 41 FPS。该上限来自编码耗时，实测呈现帧率和多路总 CPU 占用需另行测量。
