@@ -159,6 +159,8 @@ try {
         $shell = Join-Path $root 'src/RelaxDesk.HostShell/bin/Release/net11.0-windows/RelaxDesk.HostShell.dll'
         if ($ArtifactsDirectory -and !$PackageRoot) { $shell = Join-Path $artifacts 'bin/RelaxDesk.HostShell/release/RelaxDesk.HostShell.dll' }
         if ($PackageRoot) { $shell = Join-Path $root 'HostUi/RelaxDesk.HostShell.exe' }
+        Run-App $shell --video-policy-ui-contracts
+        if ($LASTEXITCODE) { throw 'Host video policy defaults, persistence, or validation failed' }
         Run-App $shell --password-login-contracts $hostDll (Join-Path $root 'build/first-approval-verification')
         if($LASTEXITCODE){throw 'First approval/recognized device full capability contracts failed'}
         Run-App $shell --service-contracts $hostDll $serviceDll
@@ -179,7 +181,14 @@ try {
             Run-App $viewer --statistics-contracts $hostDll (Join-Path $root 'build/statistics-wpf-verification') oversized
             if ($LASTEXITCODE) { throw 'Viewer UDP fallback statistics checks failed' }
         }
-        foreach($settingsMode in @('h264','deflate','audio','static','remember','automatic')){
+        $videoSettingsModes = @('h264','deflate','audio','static','remember','automatic',
+            'video-policy','host-encoder-policy','host-rgb-policy')
+        if ($env:RELAXDESK_FFMPEG_444 -or (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $viewer) 'ffmpeg/ffmpeg.exe'))) {
+            $videoSettingsModes += 'host-444-policy'
+        } else {
+            Write-Output 'SKIP H.264 4:4:4 policy fallback contract (FFmpeg unavailable)'
+        }
+        foreach($settingsMode in $videoSettingsModes){
             Run-App $viewer --video-settings-contracts $hostDll $settingsMode
             if($LASTEXITCODE){throw "Viewer video settings failed: $settingsMode"}
         }
