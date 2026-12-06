@@ -495,6 +495,7 @@ public sealed class SessionClient : IDisposable
     public int VideoVersion{get;private set;}
     public VideoSettings? VideoSettings{get;private set;}
     public VideoPolicyLimits VideoLimits { get; private set; }
+    public VideoProfile? RequestedVideoProfile { get; init; }
     public DisplaySessionInfo? DisplayState {get;private set;}
     public bool RequestFileResume {get;init;}=true;
     public bool SupportsFileResume {get;private set;}
@@ -776,13 +777,15 @@ public sealed class SessionClient : IDisposable
         if (requestFileRecovery) offeredCodecs = [.. offeredCodecs, FileRecoveryProtocol.Capability];
         try
         {
+            if (RequestedVideoProfile is { IsValid: false } || DeflateOnly && RequestedVideoProfile is not null)
+                throw new InvalidDataException("Invalid video profile request");
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,
                 Data: secret, Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token), ReconnectOnly: reconnectOnly,
                 Capabilities: offeredCodecs,
                 PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
-                DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoScaling:RequestVideoScaling ? true : null,
+                DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoScaling:RequestVideoScaling ? true : null, VideoProfile: RequestedVideoProfile,
                 Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
@@ -997,7 +1000,7 @@ public sealed class SessionClient : IDisposable
         SupportsVideoScaling = approval.VideoScaling == true;
         VideoVersion=approval.VideoVersion;VideoSettings=approval.VideoSettings is{} settings?VideoSettingsProtocol.Validate(settings):null;
         if (VideoSettings is not null && VideoSettings.Generation != 1 ||
-            !VideoPolicy.ValidLimits(approval.VideoLimits, VideoSettings))
+            !VideoPolicy.ValidLimits(approval.VideoLimits, VideoSettings) || approval.VideoProfile is not null)
             throw new AuthenticationException("Invalid initial video settings");
         VideoLimits = approval.VideoLimits;
         if(approval.FileResume&&(!requestResume||!Features.Contains(SessionCapabilities.FileTransfer)||approval.FileScope is not {Length:32}||!Guid.TryParseExact(approval.FileScope,"N",out _))||!approval.FileResume&&approval.FileScope is not null)throw new AuthenticationException("Unrequested/invalid file resume scope");

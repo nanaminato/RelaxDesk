@@ -28,11 +28,11 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     readonly Window owner;
     readonly Action? releaseInput;
     string mediaPath = "";
-    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback)? lastMediaPath;
+    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, string? EncoderFallback)? lastMediaPath;
     internal string MediaPathText => mediaPath;
-    public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null)
+    public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null, string? encoderFallback = null)
     {
-        var current = (frame.Codec, frame.HardwareEncoded, gpu, fallback);
+        var current = (frame.Codec, frame.HardwareEncoded, gpu, fallback, encoderFallback);
         if (lastMediaPath == current) return;
         lastMediaPath = current;
         string encoding = frame.Codec == MediaCodec.DeflateBgra
@@ -40,6 +40,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             : (frame.Codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.HardwareEncoded ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
         mediaPath = encoding + " · " + (gpu ? Strings.Get("Viewer.DisplayModeGpu") : Strings.Get("Ui.SessionToolbar.Text022"));
         if (fallback is not null) mediaPath += Environment.NewLine + Strings.Get(fallback);
+        if (encoderFallback is not null) mediaPath += Environment.NewLine + Strings.Get(encoderFallback);
         this.ToolTip = mediaPath;
     }
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };

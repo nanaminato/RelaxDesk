@@ -113,6 +113,8 @@
     "Viewer.TabLocalResources": "Recursos locales",
     "Viewer.TabAdvanced": "Avanzado",
     "Viewer.StartFullScreen": "Iniciar en pantalla completa",
+    "Viewer.EncoderPreference": "Codificador H.264 4:2:0",
+    "Viewer.HardwareEncoderUnavailable": "La codificación H.264 por hardware no está disponible. Se usa el codificador por software.",
     "Viewer.DecodeMode": "Decodificación de vídeo",
     "Viewer.DecodeAuto": "Automática",
     "Viewer.DecodeHardware": "Preferir hardware",

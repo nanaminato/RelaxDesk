@@ -113,6 +113,8 @@
     "Viewer.TabLocalResources": "Local Resources",
     "Viewer.TabAdvanced": "Advanced",
     "Viewer.StartFullScreen": "Start in full screen",
+    "Viewer.EncoderPreference": "H.264 4:2:0 encoder",
+    "Viewer.HardwareEncoderUnavailable": "Hardware H.264 encoding is unavailable. Using the software encoder.",
     "Viewer.DecodeMode": "Video decoding",
     "Viewer.DecodeAuto": "Automatic",
     "Viewer.DecodeHardware": "Prefer hardware",

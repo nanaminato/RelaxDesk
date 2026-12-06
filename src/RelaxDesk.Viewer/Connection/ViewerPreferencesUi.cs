@@ -30,6 +30,7 @@ public sealed partial class ViewerWindow
             check.Checked += (_, _) => SavePreferences();
             check.Unchecked += (_, _) => SavePreferences();
         }
+        videoEncoderPreference.SelectionChanged += (_, _) => SavePreferences();
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
         audioQuality.SelectionChanged += (_, _) => SavePreferences();
         pictureMode.SelectionChanged += (_, _) => SavePreferences();
@@ -49,6 +50,7 @@ public sealed partial class ViewerWindow
             var controls = PreferenceChecks();
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
             networkMode.SelectedIndex = preferences.Network; fileRateLimit.SelectedIndex = preferences.FileRate;
+            videoEncoderPreference.SelectedIndex = (int)preferences.EncoderPreference;
             videoDecodeMode.SelectedIndex = (int)preferences.DecodeMode;
             audioQuality.SelectedIndex = (int)preferences.AudioQuality;
             pictureMode.SelectedIndex = preferences.H264444 ? 2 : preferences.RgbLossless ? 1 : 0;
@@ -95,6 +97,7 @@ public sealed partial class ViewerWindow
             FileRate = Math.Max(0, fileRateLimit.SelectedIndex), Zoom = CurrentViewport.Zoom,
             FramesPerSecond = videoFrameRate.SelectedValue is int fps ? fps : preferences.FramesPerSecond,
             Bitrate = videoBitrate.SelectedValue is int bitrate ? bitrate : preferences.Bitrate,
+            EncoderPreference = videoEncoderPreference.SelectedIndex >= 0 ? (VideoEncoderPreference)videoEncoderPreference.SelectedIndex : preferences.EncoderPreference,
             DecodeMode = videoDecodeMode.SelectedIndex >= 0 ? (VideoDecodeMode)videoDecodeMode.SelectedIndex : preferences.DecodeMode,
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : preferences.AudioQuality,
             RgbLossless = pictureMode.SelectedIndex == 1,

@@ -113,6 +113,8 @@
     "Viewer.TabLocalResources": "本地资源",
     "Viewer.TabAdvanced": "高级",
     "Viewer.StartFullScreen": "全屏启动",
+    "Viewer.EncoderPreference": "H.264 4:2:0 编码器",
+    "Viewer.HardwareEncoderUnavailable": "硬件 H.264 编码不可用，正在使用软件编码器。",
     "Viewer.DecodeMode": "视频解码",
     "Viewer.DecodeAuto": "自动",
     "Viewer.DecodeHardware": "优先硬件",

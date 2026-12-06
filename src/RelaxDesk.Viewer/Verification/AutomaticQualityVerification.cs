@@ -25,14 +25,21 @@ public sealed partial class ViewerWindow
             using var lifetime = new CancellationTokenSource();
             try
             {
-                var store = new ViewerPreferencesStore(Path.Combine(Path.GetFullPath(fixtures), Guid.NewGuid().ToString("N"), "viewer.json"));
+                string fixtureDirectory = Path.Combine(Path.GetFullPath(fixtures), Guid.NewGuid().ToString("N"));
+                var store = new ViewerPreferencesStore(Path.Combine(fixtureDirectory, "viewer.json"));
                 window.preferencesStore = store;
                 window.SetOptionsExpanded(true); window.connectionOptions.SelectedIndex = 2;
                 window.videoFrameRate.SelectedValue = 144; window.videoBitrate.SelectedValue = 100_000_000;
+                window.videoEncoderPreference.SelectedIndex = (int)VideoEncoderPreference.SoftwareOnly;
                 window.autoConnectionQuality.IsChecked = true;
                 await window.preferencesOperation;
                 Check(window.videoFrameRate.IsVisible && window.autoConnectionQuality.IsVisible);
                 Check(store.Load() is { FramesPerSecond:144, Bitrate:100_000_000, AutomaticVideoQuality:true });
+                var devices = new SavedComputerStore(Path.Combine(fixtureDirectory, "devices.json"));
+                devices.Update(_ => new(SavedComputerStore.CurrentFormat, [
+                    new(Guid.NewGuid(), "Software encoder", new("127.0.0.1", 45830), null, "", window.preferences, null, false, DateTimeOffset.UtcNow)
+                ]));
+                Check(devices.Load()?.Entries.Single().Preferences.EncoderPreference == VideoEncoderPreference.SoftwareOnly);
                 var clock = new QualityClock(); var host = new HostVideoSettings(clock);
                 window.session = lifetime; window.settingsCodec = MediaCodec.H264;
                 window.videoSettingsSession = new(VideoSettingsProtocol.Default, clock);

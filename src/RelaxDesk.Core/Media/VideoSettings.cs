@@ -12,7 +12,7 @@ public static class VideoSettingsProtocol
     public const int MinimumBitrate=100_000,MaximumBitrate=100_000_000;
     public static readonly VideoSettings Default=new(30,8_000_000,1);
     public static bool Supported(int version)=>version is 0 or Version;
-    public static bool Empty(Packet p)=>p.VideoVersion==0&&p.VideoSettings is null&&p.VideoLimits==VideoPolicyLimits.None;
+    public static bool Empty(Packet p)=>p.VideoVersion==0&&p.VideoSettings is null&&p.VideoLimits==VideoPolicyLimits.None&&p.VideoProfile is null;
     public static VideoSettings Validate(VideoSettings settings)
     {
         if(settings is null||settings.FramesPerSecond is <5 or >144||settings.Bitrate is <MinimumBitrate or >MaximumBitrate||

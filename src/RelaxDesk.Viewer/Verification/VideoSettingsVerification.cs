@@ -13,10 +13,10 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-policy" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "software-encode" or "hardware-encode-fallback" or "video-policy" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":mode=="video-policy"?"test-video-policy":"test-hardware"})info.ArgumentList.Add(value);
+        if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":mode=="video-policy"?"test-video-policy":mode=="hardware-encode-fallback"?"test-software":"test-hardware"})info.ArgumentList.Add(value);
         if (mode == "h264-444-host-fallback") info.Environment.Remove(RelaxDesk.Windows.H264444Codec.PathVariable);
         using var host=Process.Start(info)??throw new IOException("Settings Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host closed");string pin=Read().Split(": ")[1],token=Read().Split(": ")[1];_=Read();
@@ -45,6 +45,9 @@ public sealed partial class ViewerWindow
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
         window.allowVideoScalingForVerification = mode == "video-policy";
+        if (mode is "software-encode" or "hardware-encode-fallback")
+            window.videoEncoderPreference.SelectedIndex = (int)(mode == "software-encode"
+                ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
         if (mode == "software-decode")
         {
             window.gpuRendering.IsChecked = true;
@@ -65,6 +68,18 @@ public sealed partial class ViewerWindow
             try
             {
                 running=window.ConnectVideo();await Until(()=>window.videoSettingsSession?.Ready==true);
+                if (mode is "software-encode" or "hardware-encode-fallback")
+                {
+                    bool fallbackExpected = mode == "hardware-encode-fallback";
+                    string media = window.sessionToolbar?.MediaPathText ?? "";
+                    if (window.settingsCodec != MediaCodec.H264 ||
+                        !media.Contains(RelaxDesk.Core.Localization.Strings.Get("Ui.SessionToolbar.Text469"), StringComparison.Ordinal) ||
+                        media.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderUnavailable"), StringComparison.Ordinal) != fallbackExpected)
+                        throw new IOException("Wrong H.264 encoder path or fallback feedback: " + media);
+                    window.StopConnection(); await running;
+                    Console.WriteLine($"PASS {mode}: negotiated and presented H.264 software encoding");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode == "video-policy")
                 {
                     const VideoPolicyLimits limits = VideoPolicyLimits.FrameRate | VideoPolicyLimits.Bitrate | VideoPolicyLimits.Resolution;
@@ -193,7 +208,20 @@ public sealed partial class ViewerWindow
             }
             catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;window.StopConnection();if(running is not null)try{await running;}catch{}window.Close();app.Shutdown(1);}
         };
-        try{app.Run(window);host.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();string output=logs.GetAwaiter().GetResult();if(host.ExitCode!=0||!output.Contains("native_live_resources=0"))throw new IOException("Settings Host cleanup missing");}
+        try
+        {
+            app.Run(window);
+            host.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
+            string output = logs.GetAwaiter().GetResult();
+            if (host.ExitCode != 0 || !output.Contains("native_live_resources=0", StringComparison.Ordinal))
+                throw new IOException("Settings Host cleanup missing");
+            if (mode is "software-encode" or "hardware-encode-fallback")
+            {
+                var requested = mode == "software-encode" ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred;
+                if (!output.Contains($"requested_encoder={requested}", StringComparison.Ordinal))
+                    throw new IOException("Host did not receive the requested encoder preference");
+            }
+        }
         finally{if(!host.HasExited)host.Kill(true);}
     }
 }

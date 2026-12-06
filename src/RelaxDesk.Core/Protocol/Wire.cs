@@ -35,7 +35,8 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? ClipboardImagePull=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? MicrophoneFormat=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? MicrophoneUnavailable=null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] VideoPolicyLimits VideoLimits = VideoPolicyLimits.None)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] VideoPolicyLimits VideoLimits = VideoPolicyLimits.None,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VideoProfile? VideoProfile = null)
 {
     public override string ToString() => $"Packet kind={Kind} sequence={Sequence} (payload redacted)";
 }

@@ -1429,7 +1429,8 @@ internal static class VideoHostSession
                     if (DiagnosticLogSetting.Host.Enabled)
                         HostSessionLog.Write($"cursor_stage=capture session_id={diagnosticSessionId} source={source} {CursorDiagnostics.Describe(update)}");
                     pointerQueue.Write(PointerProtocol.Encode(update, displayVersion != 0));
-                }, highChroma, requireBitrateTarget: videoPolicy.MaximumBitrate is not null),
+                }, highChroma, requireBitrateTarget: videoPolicy.MaximumBitrate is not null,
+                encoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
@@ -1753,7 +1754,7 @@ internal static class VideoHostSession
         catch (Exception error) { if (!ct.IsCancellationRequested) failures.Record(worker, worker, 0, error); throw; }
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -2053,21 +2054,33 @@ internal static class VideoHostSession
                     stage = "encoder-init";
                     if (encoder is null && codec == MediaCodec.H264 && (highChroma is null || serviceSecure))
                     {
-                        try { encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: !forceSoftware && backend != "test-software" && (synthetic || capture is DxgiCaptureBackend),fps:activeVideo.FramesPerSecond,bitrate:desiredBitrate); }
-                        catch (Exception e) when (!forceSoftware && e is (ExternalException or DllNotFoundException or BadImageFormatException))
+                        bool tryHardware = !forceSoftware && backend != "test-software" &&
+                            encoderPreference != VideoEncoderPreference.SoftwareOnly &&
+                            (synthetic || capture is DxgiCaptureBackend || encoderPreference == VideoEncoderPreference.HardwarePreferred);
+                        if (tryHardware)
                         {
-                            Console.WriteLine($"hardware_encoder_unavailable={e.Message}; trying explicit software H264 fallback");
-                            try { encoder = new(null, encodedWidth, encodedHeight, hardware: false,fps:activeVideo.FramesPerSecond,bitrate:desiredBitrate); }
-                            catch (Exception software) when (software is ExternalException or DllNotFoundException or BadImageFormatException)
+                            try { encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
+                                fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate); }
+                            catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
+                            {
+                                Console.WriteLine($"hardware_encoder_unavailable={error.Message}; trying explicit software H264 fallback");
+                            }
+                        }
+                        if (encoder is null)
+                        {
+                            try { encoder = new(null, encodedWidth, encodedHeight, hardware: false,
+                                fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate); }
+                            catch (Exception error) when (!forceSoftware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
                             {
                                 if (requireBitrateTarget || !capabilities.Contains("deflate")) throw;
-                                Console.WriteLine($"software_encoder_unavailable={software.Message}; codec=deflate"); codec = MediaCodec.DeflateBgra;
+                                Console.WriteLine($"software_encoder_unavailable={error.Message}; codec=deflate");
+                                codec = MediaCodec.DeflateBgra;
                             }
                         }
                         encoderSourceWidth = frame.Width; encoderSourceHeight = frame.Height;
                         configuredBitrate = desiredBitrate; rejectedBitrate = 0; awaitBitrateKeyFrame = false;
                         ReportRateControl(encoder, desiredBitrate);
-                        Console.WriteLine($"backend={capture?.Name ?? "synthetic-test"} codec={codec} hardware_encode={encoder?.Hardware == true} encoder={encoder?.Name ?? "Deflate"}");
+                        Console.WriteLine($"backend={capture?.Name ?? "synthetic-test"} codec={codec} hardware_encode={encoder?.Hardware == true} encoder={encoder?.Name ?? "Deflate"} requested_encoder={encoderPreference}");
                     }
                     if (encoder is not null && desiredBitrate != configuredBitrate && desiredBitrate != rejectedBitrate)
                     {

@@ -7,6 +7,13 @@ internal static class VideoSettingsChecks
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}
         void Reject(Action action){bool failed=false;try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or ArgumentOutOfRangeException){failed=true;}Check(failed);}
         var initial=VideoSettingsProtocol.Default;
+        Check(new VideoProfile(VideoEncoderPreference.SoftwareOnly).IsValid);
+        Check(!new VideoProfile((VideoEncoderPreference)(-1)).IsValid);
+        var profileOffer = new Packet(FullControlProtocol.Request, VideoProfile: new(VideoEncoderPreference.HardwarePreferred));
+        using var profileBytes = new MemoryStream();
+        await Wire.Write(profileBytes, profileOffer);
+        profileBytes.Position = 0;
+        Check(await Wire.Read(profileBytes) == profileOffer && !VideoSettingsProtocol.Empty(profileOffer));
         var policy = new VideoPolicy(20, 3_000_000, 1080).Validate();
         const VideoPolicyLimits allLimits = VideoPolicyLimits.FrameRate | VideoPolicyLimits.Bitrate | VideoPolicyLimits.Resolution;
         Check(policy.Apply(initial) == (new VideoSettings(20, 3_000_000, 1, 1080), allLimits));

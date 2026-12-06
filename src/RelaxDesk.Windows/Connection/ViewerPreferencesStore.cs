@@ -14,6 +14,7 @@ public sealed record ViewerPreferences
     public bool FullScreen { get; init; } = true;
     public bool Gpu { get; init; } = true;
     public VideoDecodeMode DecodeMode { get; init; }
+    public VideoEncoderPreference EncoderPreference { get; init; }
     public bool RememberConnections { get; init; } = true;
     public int Network { get; init; }
     public int FileRate { get; init; }
@@ -32,7 +33,7 @@ public sealed record ViewerPreferences
 
     public void Validate()
     {
-        if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) || !Enum.IsDefined(DecodeMode) || !new ViewportOptions(Zoom).Valid)
+        if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) || !Enum.IsDefined(DecodeMode) || !Enum.IsDefined(EncoderPreference) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));
         if (!double.IsFinite(MicrophoneGain) || MicrophoneGain is < 0 or > 1 ||

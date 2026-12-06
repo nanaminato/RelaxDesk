@@ -113,6 +113,8 @@
     "Viewer.TabLocalResources": "ローカル リソース",
     "Viewer.TabAdvanced": "詳細",
     "Viewer.StartFullScreen": "全画面で開始",
+    "Viewer.EncoderPreference": "H.264 4:2:0 エンコーダー",
+    "Viewer.HardwareEncoderUnavailable": "H.264 ハードウェアエンコードを利用できないため、ソフトウェアでエンコードしています。",
     "Viewer.DecodeMode": "映像のデコード",
     "Viewer.DecodeAuto": "自動",
     "Viewer.DecodeHardware": "ハードウェア優先",
