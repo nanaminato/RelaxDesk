@@ -70,6 +70,7 @@ public sealed partial class ViewerWindow
     {
         if (window.RebindingIndependentGeneration == generation) return;
         window.RebindingIndependentGeneration = generation;
+        long started = Stopwatch.GetTimestamp();
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -79,7 +80,18 @@ public sealed partial class ViewerWindow
                 await Task.Delay(150, deadline.Token);
                 if (!CanRebind()) return;
                 if (window.IndependentStop is null && window.IndependentRequest is null)
+                {
                     RequestIndependentDisplay(window, generation);
+                    if (window.IndependentRequest is { } request &&
+                        (independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed))
+                    {
+                        long queued = Stopwatch.GetTimestamp();
+                        string sample = FormattableString.Invariant(
+                            $"display_rebind_request display={window.Region.DisplayId} display_generation={window.Region.Generation} video_generation={generation} request_sequence={request.Sequence} rebind_start_session_ms={Stopwatch.GetElapsedTime(independentDisplayClock, started).TotalMilliseconds:F3} request_session_ms={Stopwatch.GetElapsedTime(independentDisplayClock, queued).TotalMilliseconds:F3} ready_to_request_ms={Stopwatch.GetElapsedTime(Math.Max(started, window.IndependentRetiredAt), queued).TotalMilliseconds:F3}");
+                        independentMetricsForVerification?.Invoke(sample);
+                        if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(sample);
+                    }
+                }
             }
         }
         catch (OperationCanceledException) { }
@@ -226,7 +238,7 @@ public sealed partial class ViewerWindow
                     report += FormattableString.Invariant($" bitmap_decoder={(hardware ? "hardware" : "software")} bitmap_decode_managed_bytes={metrics.BitmapDecodeManagedBytes}");
                 if (metrics.RendererTiming is { } renderer)
                     report += FormattableString.Invariant($" gpu_presents={renderer.Presents} render_readback_bytes={renderer.FullFrameReadbackBytes}");
-                report += " " + timing;
+                report += FormattableString.Invariant($" request_sequence={pending.Sequence} ") + timing;
                 independentMetricsForVerification?.Invoke(report);
                 if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(report);
             }
@@ -234,6 +246,7 @@ public sealed partial class ViewerWindow
                 ReleaseDisplayWindowInputs(window);
             if (bitmapHardwareFailed) window.IndependentBitmapHardwareFailed = true;
             window.IndependentStop = null;
+            window.IndependentRetiredAt = Stopwatch.GetTimestamp();
             window.IndependentFrame = false;
             if (window.Closing) window.FinishClose?.Invoke();
             if (!window.IndependentOnly && displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)

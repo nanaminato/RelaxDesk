@@ -238,16 +238,30 @@ public sealed partial class ViewerWindow
                     window.StopConnection();
                     await running;
                     await UntilWindowsClosed();
-                    if (bitmapDecodeMode is not null)
+                    string[] testDisplays = ["test-primary", "test-left"];
+                    bool SubmittedRebind(string report, string id) =>
+                        report.StartsWith($"display_media_receive display={id} ", StringComparison.Ordinal) &&
+                        report.Contains($" video_generation={updatedVideoGeneration} ") &&
+                        report.Contains(" first_submit_session_ms=");
+                    using (var metricsDeadline = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token))
                     {
-                        using var metricsDeadline = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
                         metricsDeadline.CancelAfter(TimeSpan.FromSeconds(5));
-                        while (independentMetrics.Count(report => report.Contains($"video_generation={updatedVideoGeneration} ") &&
-                            report.Contains("bitmap_submit_samples=")) < 2)
+                        while (testDisplays.Any(id => !independentMetrics.Any(report => SubmittedRebind(report, id))))
                             await Task.Delay(20, metricsDeadline.Token);
                     }
+                    foreach (string id in testDisplays)
+                    {
+                        var submit = independentMetrics.First(report => SubmittedRebind(report, id));
+                        var sequence = ReadCounter(submit, "request_sequence");
+                        var request = independentMetrics.SingleOrDefault(report => report.StartsWith($"display_rebind_request display={id} ", StringComparison.Ordinal) &&
+                            ReadCounter(report, "request_sequence") == sequence);
+                        if (request is null) throw new IOException($"No measured rebind request matches the new submission for {id}");
+                        Console.WriteLine(submit);
+                    }
+                    foreach (var sample in independentMetrics.Where(report => report.StartsWith("display_rebind_request ", StringComparison.Ordinal)))
+                        Console.WriteLine(sample);
                     var firstSubmissions = new List<double>();
-                    foreach (string id in new[] { "test-primary", "test-left" })
+                    foreach (string id in testDisplays)
                     {
                         string stage = gpu && (!gpuFallback || id != "test-left") ? "gpu_present" : "bitmap_submit";
                         const string timestamp = "first_submit_session_ms=";

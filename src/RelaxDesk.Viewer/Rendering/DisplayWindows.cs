@@ -30,6 +30,7 @@ public sealed partial class ViewerWindow
         public int IndependentVideoGeneration { get; set; }
         public int DesiredIndependentGeneration { get; set; }
         public int RebindingIndependentGeneration { get; set; }
+        public long IndependentRetiredAt { get; set; }
         public int IndependentRecoveryGeneration { get; set; }
         public bool IndependentBitmapHardwareFailed { get; set; }
         public SemaphoreSlim IndependentRepaint { get; } = new(0, 1);
