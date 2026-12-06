@@ -2481,10 +2481,10 @@ internal static class VideoHostSession
                     if (highChroma is not null && !serviceSecure)
                     {
                         byte[] chromaPixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);
+                        if (backend == "test-h264-444-runtime-fallback" && sequence == 15)
+                            highChromaEncoder!.TerminateWorkerForVerification();
                         try
                         {
-                            if (backend == "test-h264-444-runtime-fallback" && sequence >= 15)
-                                throw new IOException("Injected 4:4:4 encoder runtime failure");
                             byte[] data = highChromaEncoder!.Encode(chromaPixels, frame.Width, frame.Height, ct);
                             encoded = new(data, true, timestamp);
                             codec = MediaCodec.H264444;
@@ -2492,6 +2492,7 @@ internal static class VideoHostSession
                         catch (Exception error) when (error is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
                         {
                             HostSessionLog.Write($"h264_444_fallback type={error.GetType().Name}");
+                            highChromaEncoder!.Dispose();
                             highChroma = null;
                             encoderFallback = EncoderFallbackReason.HighChromaFailed;
                             unreportedRuntimeFallback = encoderFallback;

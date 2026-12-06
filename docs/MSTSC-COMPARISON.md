@@ -233,7 +233,7 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 
 Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置都显示最近一次已呈现的运行期回退原因。Windows 工具栏用例验证编码器诊断迟到时仍能显示该原因。Android 契约覆盖收到状态、收到旧帧、呈现新代次三个阶段，提示在新代次呈现后出现。
 
-`--video-settings-contracts <Host.dll> h264-444-runtime-fallback` 使用实际 FFmpeg 编解码呈现初始 4:4:4 帧，在第 15 个编码帧之后注入 Host 故障，验证 Viewer 呈现代次 2 的 4:2:0 并显示运行期回退原因。此用例也纳入角色 ZIP 的 `-VerifyMstscVideo` 验收。
+`--video-settings-contracts <Host.dll> h264-444-runtime-fallback` 使用实际 FFmpeg 编解码呈现初始 4:4:4 帧。第 15 个编码帧之后终止测试 Host 启动的 FFmpeg 编码子进程，验证下一帧的管道故障会触发回退。Viewer 呈现代次 2 的 4:2:0，显示回退原因并正常断开。此用例也纳入角色 ZIP 的 `-VerifyMstscVideo` 验收。
 
 ### 5.4 夹取与回退矩阵
 

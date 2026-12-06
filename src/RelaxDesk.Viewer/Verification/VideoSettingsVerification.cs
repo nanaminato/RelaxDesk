@@ -654,6 +654,9 @@ public sealed partial class ViewerWindow
             string output = logs.GetAwaiter().GetResult();
             if (host.ExitCode != 0 || (mode != "host-rgb-policy" && !output.Contains("native_live_resources=0", StringComparison.Ordinal)))
                 throw new IOException("Settings Host cleanup missing");
+            if (mode == "h264-444-runtime-fallback" &&
+                !output.Contains("h264_444_fallback type=", StringComparison.Ordinal))
+                throw new IOException("Host did not report the interrupted FFmpeg encoder");
             if (mode == "h264-444-backpressure")
             {
                 foreach (string line in output.Split('\n').Where(line => line.StartsWith("media frames=", StringComparison.Ordinal) ||

@@ -151,6 +151,14 @@ public sealed partial class H264444Codec
             catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
         }
 
+        internal void TerminateWorkerForVerification()
+        {
+            var worker = process ?? throw new InvalidOperationException("No running FFmpeg encoder to terminate");
+            worker.Kill(entireProcessTree: true);
+            if (!worker.WaitForExit(2000))
+                throw new TimeoutException("FFmpeg verification worker did not exit");
+        }
+
         public void Dispose()
         {
             if (process is null) return;
