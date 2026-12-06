@@ -143,6 +143,11 @@ internal static class ToolbarVerification
                     if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · CPU 显示") throw new Exception("Viewer CPU fallback not visible");
                     testBar.SetMediaPath(media with { Codec = RelaxDesk.Core.MediaCodec.DeflateBgra }, false);
                     if (testBar.MediaPathText != "RGB 像素无损 · CPU 显示") throw new Exception("Image codec mislabeled hardware");
+                    testBar.SetMediaPath(media with { Codec = RelaxDesk.Core.MediaCodec.DeflateBgra, VideoGeneration = 2 }, false,
+                        runtimeFallback: RelaxDesk.Core.EncoderFallbackReason.QualityBudgetExceeded);
+                    if (!testBar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncoderUnavailable"), StringComparison.Ordinal) ||
+                        testBar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded"), StringComparison.Ordinal))
+                        throw new Exception("RGB fallback was mislabeled as CBR");
                     testBar.SetSession("new session", true);
                     if (testBar.MediaPathText != "等待首帧") throw new Exception("Reconnect retained a stale media path");
                     if(releaseRequests!=1||testBar.TextInputAction.IsEnabled)throw new Exception("Toolbar reveal must release input; text commit requires negotiation");

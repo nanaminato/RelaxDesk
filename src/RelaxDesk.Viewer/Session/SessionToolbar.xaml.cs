@@ -121,8 +121,13 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             encoderFallback = "Viewer.HardwareEncoderFailed";
         if (frame.RuntimeFallback == EncoderFallbackReason.HighChromaFailed)
             formatFallback = "Viewer.Picture444RuntimeFallback";
-        if (frame.RuntimeFallback == EncoderFallbackReason.QualityBudgetExceeded && details?.QualityBudgetExceeded != true)
-            mediaPath += Environment.NewLine + Strings.Get("Viewer.QualityBudgetExceeded");
+        if (frame.RuntimeFallback == EncoderFallbackReason.QualityBudgetExceeded)
+        {
+            if (frame.Codec != MediaCodec.H264)
+                encoderFallback = "Viewer.SoftwareEncoderUnavailable";
+            else if (details?.QualityBudgetExceeded != true)
+                mediaPath += Environment.NewLine + Strings.Get("Viewer.QualityBudgetExceeded");
+        }
         if (formatFallback is not null) mediaPath += Environment.NewLine + Strings.Get(formatFallback);
         if (encoderFallback is not null) mediaPath += Environment.NewLine + Strings.Get(encoderFallback);
         this.ToolTip = mediaPath;

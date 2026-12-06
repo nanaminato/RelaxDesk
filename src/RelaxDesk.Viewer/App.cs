@@ -422,7 +422,8 @@ public sealed partial class ViewerWindow : Window
                 string? warning = runtimeFallback switch
                 {
                     EncoderFallbackReason.HardwareFailed => "Viewer.HardwareEncoderFailed",
-                    EncoderFallbackReason.QualityBudgetExceeded => "Viewer.QualityBudgetExceeded",
+                    EncoderFallbackReason.QualityBudgetExceeded => frame.Codec == MediaCodec.H264
+                        ? "Viewer.QualityBudgetExceeded" : "Viewer.SoftwareEncoderUnavailable",
                     _ => fallback
                 };
                 if (warning is not null && warning != displayedMediaWarning)
