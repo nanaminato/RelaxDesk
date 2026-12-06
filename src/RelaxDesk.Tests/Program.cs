@@ -4,6 +4,7 @@ using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
 if (args is ["--pipeline-metrics"]) { Console.WriteLine($"PASS {await MetricsChecks.Run()} pipeline metrics checks"); return; }
 if (args is ["--display-window-layout"]) { DisplayWindowLayoutChecks.Run(); return; }
+if (args is ["--automatic-quality-network-model"]) { AutomaticQualityNetworkChecks.Run(report: true); return; }
 if (args is ["--microphone-contracts"]) { await MicrophoneChecks.Run(); return; }
 if (args is ["--totp-admission"]) { TotpAdmissionChecks.Run(); return; }
 if (args is ["--clipboard-content"]) { await ClipboardContentChecks.Run(); return; }
@@ -439,6 +440,7 @@ count += ConnectionErrorDetailsChecks.Run();
 count += await MetricsChecks.Run();
 count += await VideoSettingsChecks.Run();
 count += AutomaticVideoQualityChecks.Run();
+count += AutomaticQualityNetworkChecks.Run();
 count += LocalizationChecks.Run();
 count += DisplayChecks.Run();
 count += DisplayTopologyChecks.Run();
