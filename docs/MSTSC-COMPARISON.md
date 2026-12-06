@@ -301,6 +301,8 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 
 `RelaxDesk.Smoke <Host.dll> --quic-bitrate-pacing` 在真实 QUIC 回环数据报上注入丢包。协商为 48 FPS、800 kbit/s 时，编码器目标降至 600 kbit/s，TLS 诊断报第 1 代的生效上限为 37 FPS。停止丢包后，目标恢复至 680 kbit/s，上限升至 42 FPS。媒体未离开 UDP，这些值是编码上限，双机链路的呈现帧率仍待测量。
 
+`--quic-delayed-bitrate-pacing` 在同一真实 QUIC 回环中给 Host → Viewer 的 UDP 数据报额外加 60 ms，连接建立后每四个下行包丢弃一个。该轮测得 QUIC RTT 为 68.40 ms，无额外队列溢出。编码器从协商的 800 kbit/s、48 FPS 降到 600 kbit/s、37 FPS。保留延时并停止丢包后，恢复到 680 kbit/s、42 FPS，媒体持续走 UDP，TLS 控制仍可往返。无延时对照得到同样的限帧变化，RTT 为 4.45 ms。该回环只处理 UDP 媒体方向，双机 A/B/C 仍按正式矩阵验收。
+
 ### 5.5 参数到 Media Foundation 的映射
 
 | 配置 | MF 属性/接口 | 现状/备注 |

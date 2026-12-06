@@ -61,6 +61,8 @@ try {
     if ($Quic) {
         Run-App $smokeDll $hostDll --quic-production
         if ($LASTEXITCODE) { throw "Production QUIC transport checks failed" }
+        Run-App $smokeDll $hostDll --quic-delayed-bitrate-pacing
+        if ($LASTEXITCODE) { throw 'QUIC bitrate recovery under fixed downstream delay failed' }
         Run-App $smokeDll $hostDll --wpf $viewer auto-recovery-cpu
         if ($LASTEXITCODE) { throw 'WPF Auto media recovery checks failed' }
         Run-App $smokeDll $hostDll --file-transfer-udp (Join-Path $root 'build/file-transfer-validation')

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Threading.Channels;
 
 // Forwards opaque encrypted UDP between a loopback viewer and host.
 internal sealed class UdpLossRelay : IAsyncDisposable
@@ -7,21 +9,38 @@ internal sealed class UdpLossRelay : IAsyncDisposable
     readonly UdpClient socket = new(new IPEndPoint(IPAddress.Loopback, 0));
     readonly CancellationTokenSource lifetime = new();
     readonly Task forward;
+    readonly Task? delayedForward;
+    readonly Channel<DelayedDatagram>? delayed;
+    readonly record struct DelayedDatagram(byte[] Bytes, IPEndPoint Viewer, long ReceivedAt);
     volatile int dropEvery;
     volatile bool shaping;
     NetworkImpairmentRelay.SharedBudget? sharedDownstream;
     long downstreamBytes;
     int sent;
     int dropped;
+    int delayQueueDrops;
     int shaped;
     int reorderedPairs;
 
     public const int ShapedBytesPerSecond = 512 * 1024;
 
-    public UdpLossRelay(IPEndPoint host) => forward = Forward(host);
+    public UdpLossRelay(IPEndPoint host, TimeSpan downstreamDelay = default)
+    {
+        if (downstreamDelay > TimeSpan.Zero)
+        {
+            delayed = Channel.CreateBounded<DelayedDatagram>(new BoundedChannelOptions(128)
+            {
+                SingleReader = true,
+                SingleWriter = true
+            });
+            delayedForward = SendDelayed(downstreamDelay);
+        }
+        forward = Forward(host);
+    }
 
     public IPEndPoint Endpoint => (IPEndPoint)socket.Client.LocalEndPoint!;
     public int Dropped => Volatile.Read(ref dropped);
+    public int DelayQueueDrops => Volatile.Read(ref delayQueueDrops);
     public int Shaped => Volatile.Read(ref shaped);
     public int ReorderedPairs => Volatile.Read(ref reorderedPairs);
     public long DownstreamBytes => Interlocked.Read(ref downstreamBytes);
@@ -64,6 +83,12 @@ internal sealed class UdpLossRelay : IAsyncDisposable
                         Interlocked.Increment(ref dropped);
                         continue;
                     }
+                    if (delayed is not null)
+                    {
+                        if (!delayed.Writer.TryWrite(new(packet.Buffer, viewer, Stopwatch.GetTimestamp())))
+                            Interlocked.Increment(ref delayQueueDrops);
+                        continue;
+                    }
                     if (shaping)
                     {
                         int ordinal = Interlocked.Increment(ref shaped);
@@ -95,10 +120,26 @@ internal sealed class UdpLossRelay : IAsyncDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
+    async Task SendDelayed(TimeSpan delay)
+    {
+        var ct = lifetime.Token;
+        try
+        {
+            await foreach (var packet in delayed!.Reader.ReadAllAsync(ct))
+            {
+                var remaining = delay - Stopwatch.GetElapsedTime(packet.ReceivedAt);
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, ct);
+                await socket.SendAsync(packet.Bytes, packet.Viewer, ct);
+                Interlocked.Add(ref downstreamBytes, packet.Bytes.Length);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
         lifetime.Cancel();
-        try { await forward; }
+        try { await Task.WhenAll(forward, delayedForward ?? Task.CompletedTask); }
         finally { socket.Dispose(); lifetime.Dispose(); }
     }
 }

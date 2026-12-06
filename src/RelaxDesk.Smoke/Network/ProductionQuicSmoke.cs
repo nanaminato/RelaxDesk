@@ -29,8 +29,8 @@ internal static class ProductionQuicSmoke
     public static Task VerifyRetainedQuicRecovery(string host) =>
         Verify(host, NetworkMode.Auto, false, "UDP", null, oversized: true);
 
-    public static Task VerifyBitratePacing(string host) =>
-        Verify(host, NetworkMode.Udp, false, "UDP", null, simulateLoss: true, verifyBitratePacing: true);
+    public static Task VerifyBitratePacing(string host, bool delayed = false) =>
+        Verify(host, NetworkMode.Udp, false, "UDP", null, simulateLoss: true, verifyBitratePacing: true, delayUdp: delayed);
 
     public static async Task VerifyUnavailableHost(string host)
     {
@@ -38,7 +38,7 @@ internal static class ProductionQuicSmoke
         await Verify(host, NetworkMode.Udp, false, null, null, noHostUdp: true);
     }
 
-    static async Task Verify(string host, NetworkMode mode, bool hideUdp, string? transport, string? fallback, bool interrupt = false, bool silent = false, bool simulateLoss = false, bool shapeUdp = false, bool persistentLoss = false, bool noLocalUdp = false, bool incompleteFrames = false, bool oversized = false, bool noHostUdp = false, bool verifyBitratePacing = false)
+    static async Task Verify(string host, NetworkMode mode, bool hideUdp, string? transport, string? fallback, bool interrupt = false, bool silent = false, bool simulateLoss = false, bool shapeUdp = false, bool persistentLoss = false, bool noLocalUdp = false, bool incompleteFrames = false, bool oversized = false, bool noHostUdp = false, bool verifyBitratePacing = false, bool delayUdp = false)
     {
         var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
@@ -48,7 +48,8 @@ internal static class ProductionQuicSmoke
         bool exerciseAudio = oversized || hideUdp && mode == NetworkMode.Auto;
         using var process = Process.Start(ChildProcess.Create(host, "127.0.0.1", port.ToString(), noHostUdp ? "test-udp-unavailable" : oversized ? "test-oversized-udp" : exerciseAudio ? "test-audio" : silent ? "test-video-settings-static" : h264 ? "test-software" : "test-deflate"))
             ?? throw new IOException("Host launch failed");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(hideUdp && mode == NetworkMode.Auto ? 70 : simulateLoss || oversized ? 30 : persistentLoss ? 25 : 18));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(hideUdp && mode == NetworkMode.Auto ? 70 :
+            delayUdp ? 40 : simulateLoss || oversized ? 30 : persistentLoss ? 25 : 18));
         InterruptibleDatagrams? liveDatagrams = null;
         UdpLossRelay? relay = null;
         long refusedUdpAt = 0;
@@ -96,7 +97,7 @@ internal static class ProductionQuicSmoke
                 {
                     if (simulateLoss || shapeUdp || persistentLoss)
                     {
-                        relay = new UdpLossRelay(endpoint);
+                        relay = new UdpLossRelay(endpoint, delayUdp ? TimeSpan.FromMilliseconds(60) : default);
                         endpoint = relay.Endpoint;
                     }
                     var native = WindowsQuicDatagrams.Connect(endpoint, certificate);
@@ -437,6 +438,13 @@ internal static class ProductionQuicSmoke
                     Console.WriteLine($"PASS healthy QUIC restored pacing to {observedEncoder.Value.FrameRateLimit} FPS at {observedEncoder.Value.TargetBitrate} bit/s");
                 }
                 else Console.WriteLine("PASS healthy QUIC path raised the running H.264 target from 6 to 6.8 Mbit/s");
+                if (delayUdp)
+                {
+                    var path = viewer.ReadVideoNetworkStatistics()?.Quic;
+                    if (path is not { RttMicroseconds: >= 40_000 } || relay.DelayQueueDrops != 0)
+                        throw new IOException($"Delayed UDP did not preserve the configured lag and queue budget: RTT={path?.RttMicroseconds} us, overflow={relay.DelayQueueDrops}");
+                    Console.WriteLine($"PASS QUIC bitrate recovered with 60 ms of retained Host-to-Viewer delay: RTT={path.Value.RttMicroseconds} us, queue_overflow={relay.DelayQueueDrops}");
+                }
             }
             if (interrupt)
             {
