@@ -48,14 +48,41 @@ internal static class WindowsNativeQuicStreams
             await filePeer.ReadExactlyAsync(received, ct);
             await upload;
             if (!payload.AsSpan().SequenceEqual(received)) throw new IOException("Native reliable stream changed the file payload");
-            viewer.Dispose();
+            using (var cancelRead = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                var waiting = controlPeer.ReadAsync(marker, cancelRead.Token).AsTask();
+                if (waiting.IsCompleted) throw new IOException("Idle QUIC stream read completed unexpectedly");
+                cancelRead.Cancel();
+                try
+                {
+                    await waiting.WaitAsync(ct);
+                    throw new IOException("Canceled QUIC stream read completed successfully");
+                }
+                catch (OperationCanceledException) when (cancelRead.IsCancellationRequested && !ct.IsCancellationRequested) { }
+            }
+
+            var rearmed = controlPeer.ReadAsync(marker, ct).AsTask();
+            await control.WriteAsync(new byte[] { 77 }, ct);
+            if (await rearmed != 1 || marker[0] != 77) throw new IOException("Canceled QUIC wait left a stale registration");
+
+            var locallyClosed = filePeer.ReadAsync(new byte[1], ct).AsTask();
+            filePeer.Dispose();
+            try
+            {
+                await locallyClosed;
+                throw new IOException("Disposing a QUIC stream did not interrupt its pending read");
+            }
+            catch (ObjectDisposedException) { }
+
             using var stopped = CancellationTokenSource.CreateLinkedTokenSource(ct);
             stopped.CancelAfter(TimeSpan.FromSeconds(2));
             int afterTeardown = 0;
-            try { afterTeardown = await controlPeer.ReadAsync(marker, stopped.Token); }
+            var blockedDuringShutdown = controlPeer.ReadAsync(marker, stopped.Token).AsTask();
+            viewer.Dispose();
+            try { afterTeardown = await blockedDuringShutdown; }
             catch (IOException) { }
             if (afterTeardown != 0) throw new IOException("Stream delivered data after teardown");
-            Console.WriteLine("PASS pinned Windows MsQuic DATAGRAM and two reliable streams share one connection; pong and DATAGRAM arrive while file flow is blocked");
+            Console.WriteLine("PASS pinned Windows MsQuic DATAGRAM and two reliable streams share one connection; pong and DATAGRAM arrive while file flow is blocked; pending reads wake on cancellation, rearm, disposal and connection shutdown");
         }
         finally
         {

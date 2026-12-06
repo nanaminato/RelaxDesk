@@ -24,7 +24,39 @@ struct ReliableStream {
     uint32_t count{}, index{}, offset{};
     uint64_t remaining{}, indicated{};
     bool eof{}, failed{};
-    std::atomic<bool> sending{};
+    bool sending{};
+
+    using ReadyCallback = void (*)(void*);
+    struct Waiter {
+        ReadyCallback callback{};
+        void* context{};
+        void Signal() {
+            if (!callback) return;
+            auto notify = callback;
+            callback = nullptr;
+            notify(context);
+        }
+    };
+    Waiter readWaiter, writeWaiter;
+
+    // Test readiness and arm the one-shot callback under the same mutex as
+    // the events that change it. Removing a waiter also joins its callback.
+    int Wait(bool writable, ReadyCallback callback, void* context) {
+        std::lock_guard lock(gate);
+        auto& waiter = writable ? writeWaiter : readWaiter;
+        if (!callback) { waiter = {}; return 0; }
+        if (failed || (ownerStopped && *ownerStopped) ||
+            (writable ? !sending : remaining != 0 || eof)) return 1;
+        if (waiter.callback) return -1;
+        waiter = {callback, context};
+        return 0;
+    }
+
+    void SendCompleted() {
+        std::lock_guard lock(gate);
+        sending = false;
+        writeWaiter.Signal();
+    }
 
     explicit ReliableStream(const QUIC_API_TABLE* api, const std::atomic<bool>* ownerStopped = nullptr)
         : api(api), ownerStopped(ownerStopped) {}
@@ -34,7 +66,7 @@ struct ReliableStream {
         auto& stream = *static_cast<ReliableStream*>(context);
         if (event->Type == QUIC_STREAM_EVENT_SEND_COMPLETE) {
             delete static_cast<StreamSendBuffer*>(event->SEND_COMPLETE.ClientContext);
-            stream.sending = false;
+            stream.SendCompleted();
             return QUIC_STATUS_SUCCESS;
         }
         std::lock_guard lock(stream.gate);
@@ -45,10 +77,16 @@ struct ReliableStream {
             // Single receive indication: MsQuic owns these buffers until the
             // consumer has drained them and calls StreamReceiveComplete.
             try { stream.buffers.assign(event->RECEIVE.Buffers, event->RECEIVE.Buffers + event->RECEIVE.BufferCount); }
-            catch (const std::bad_alloc&) { stream.failed = true; return QUIC_STATUS_OUT_OF_MEMORY; }
+            catch (const std::bad_alloc&) {
+                stream.failed = true;
+                stream.readWaiter.Signal();
+                stream.writeWaiter.Signal();
+                return QUIC_STATUS_OUT_OF_MEMORY;
+            }
             stream.count = event->RECEIVE.BufferCount;
             stream.index = stream.offset = 0;
             stream.remaining = stream.indicated = event->RECEIVE.TotalBufferLength;
+            stream.readWaiter.Signal();
             return QUIC_STATUS_PENDING;
         case QUIC_STREAM_EVENT_PEER_SEND_SHUTDOWN:
             stream.eof = true;
@@ -62,6 +100,8 @@ struct ReliableStream {
             break;
         default: break;
         }
+        if (stream.failed || stream.eof) stream.readWaiter.Signal();
+        if (stream.failed) stream.writeWaiter.Signal();
         return QUIC_STATUS_SUCCESS;
     }
 
@@ -94,15 +134,16 @@ struct ReliableStream {
         {
             std::lock_guard lock(gate);
             if (failed) return -1;
+            if (sending) return 0;
+            sending = true;
         }
-        if (sending.exchange(true)) return 0;
         auto* send = new (std::nothrow) StreamSendBuffer;
-        if (!send) { sending = false; return -1; }
+        if (!send) { SendCompleted(); return -1; }
         std::memcpy(send->bytes, input, length);
         send->buffer = {length, send->bytes};
         if (QUIC_SUCCEEDED(api->StreamSend(handle, &send->buffer, 1, QUIC_SEND_FLAG_NONE, send))) return 1;
         delete send;
-        sending = false;
+        SendCompleted();
         return -1;
     }
 };

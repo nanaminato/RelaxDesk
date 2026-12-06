@@ -213,9 +213,17 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
         try
         {
-            while (true)
+            while (Volatile.Read(ref disposed) == 0)
             {
-                var result = await proxy.ReceiveFromAsync(data.AsMemory(), SocketFlags.None, any).ConfigureAwait(false);
+                SocketReceiveFromResult result;
+                try { result = await proxy.ReceiveFromAsync(data.AsMemory(), SocketFlags.None, any).ConfigureAwait(false); }
+                catch (SocketException error) when (error.SocketErrorCode is SocketError.ConnectionReset or
+                    SocketError.ConnectionRefused or SocketError.MessageSize)
+                {
+                    // A UDP peer can disappear while QUIC reconnects; the proxy still owns the socket.
+                    await Task.Delay(10).ConfigureAwait(false);
+                    continue;
+                }
                 if (result.RemoteEndPoint is not IPEndPoint source || !IPAddress.IsLoopback(source.Address)) continue;
                 var expected = Interlocked.CompareExchange(ref localPeer, source, null) ?? source;
                 if (expected.Equals(source) && result.ReceivedBytes > 0)

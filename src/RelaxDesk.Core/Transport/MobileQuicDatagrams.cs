@@ -33,8 +33,8 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         { return 0; }
     });
-    public static bool Available => Supported.Value is 1 or 2;
-    public static bool ReliableStreamsAvailable => Supported.Value == 2;
+    public static bool Available => Supported.Value is 1 or 2 or 3;
+    public static bool ReliableStreamsAvailable => Supported.Value == 3;
 
     sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid
     {
@@ -157,6 +157,8 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_write", CallingConvention = CallingConvention.Cdecl)]
     static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_wait", CallingConvention = CallingConvention.Cdecl)]
+    static extern int WaitStream(StreamHandle stream, int writable, NativeQuicReadyCallback? callback, nint context);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_set_priority", CallingConvention = CallingConvention.Cdecl)]
     static extern int SetStreamPriority(StreamHandle stream, ushort priority);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_close", CallingConvention = CallingConvention.Cdecl)]
@@ -197,7 +199,7 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
                 }
             }
             catch { child.Dispose(); throw; }
-            return ValueTask.FromResult<Stream>(new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream));
+            return ValueTask.FromResult<Stream>(new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream, WaitStream));
         }
         finally { if (retained) handle.DangerousRelease(); }
     }
@@ -209,7 +211,7 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        try { if (ReliableStreamsAvailable) Stop(handle); }
+        try { if (Supported.Value is 2 or 3) Stop(handle); }
         finally { handle.Dispose(); }
     }
 }

@@ -106,7 +106,7 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
 }
 }
 
-RD_EXPORT int rd_mobile_quic_abi() { return 2; }
+RD_EXPORT int rd_mobile_quic_abi() { return 3; }
 
 RD_EXPORT int rd_mobile_quic_failure_status(Endpoint* endpoint, uint32_t* status) {
     if (!endpoint || !status) return 0;
@@ -247,6 +247,11 @@ RD_EXPORT int rd_mobile_quic_stream_read(rd::ReliableStream* stream, uint8_t* da
 
 RD_EXPORT int rd_mobile_quic_stream_write(rd::ReliableStream* stream, const uint8_t* data, uint32_t length) {
     return stream->Write(data, length);
+}
+
+RD_EXPORT int rd_mobile_quic_stream_wait(rd::ReliableStream* stream, int writable,
+    rd::ReliableStream::ReadyCallback callback, void* context) {
+    return stream ? stream->Wait(writable != 0, callback, context) : -1;
 }
 
 RD_EXPORT int rd_mobile_quic_stream_set_priority(rd::ReliableStream* stream, uint16_t priority) {

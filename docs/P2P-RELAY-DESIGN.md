@@ -112,7 +112,7 @@ dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true "-
 
 ### 阶段 E Android 和 QUIC 多流
 
-Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时清空旧传输的排队画面，提交解码前检查恢复代次，并等待可重新初始化解码器的关键帧。 Android 原生库 ABI 2 可在同一 QUIC 连接上建立音频可靠流，沿用内层 TLS 和音频附件票据。可靠流建立失败时音频使用 TCP/TLS，设备 ID 中转时走 Relay。ABI 1 仍可承载 QUIC 视频。
+Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时清空旧传输的排队画面，提交解码前检查恢复代次，并等待可重新初始化解码器的关键帧。 Android 原生库 ABI 3 通过 MsQuic 就绪通知在同一 QUIC 连接上驱动音频可靠流，沿用内层 TLS 和音频附件票据。ABI 1 和 2 仍可承载 QUIC 视频，音频走 TCP/TLS 或设备 ID Relay。
 
 新版原生库在接收首个已验证数据报后提供 MsQuic RTT 和收发计数。统计接口为可选导出，旧版 ABI 1/2 缺少接口时继续使用原有 QUIC 优先策略。共用原生代码的 Linux 回环验证真实 RTT、证书拒绝、关闭及托管互操作，并用旧版 ABI 2 验证缺少统计接口时视频、可靠流及 TCP 回退仍可用。
 

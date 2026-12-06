@@ -18,6 +18,8 @@ public sealed partial class WindowsQuicDatagrams
     static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
     [DllImport(Library, EntryPoint = "rd_quic_stream_write", CallingConvention = CallingConvention.Cdecl)]
     static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
+    [DllImport(Library, EntryPoint = "rd_quic_stream_wait", CallingConvention = CallingConvention.Cdecl)]
+    static extern int WaitStream(StreamHandle stream, int writable, NativeQuicReadyCallback? callback, nint context);
     [DllImport(Library, EntryPoint = "rd_quic_stream_set_priority", CallingConvention = CallingConvention.Cdecl)]
     static extern int SetStreamPriority(StreamHandle stream, ushort priority);
     [DllImport(Library, EntryPoint = "rd_quic_stream_close", CallingConvention = CallingConvention.Cdecl)]
@@ -45,6 +47,8 @@ public sealed partial class WindowsQuicDatagrams
                     retained = false;
                     try
                     {
+                        if (WaitStream(child, 0, null, 0) != 0)
+                            throw new IOException("QUIC stream readiness unavailable");
                         if (priority is { } streamPriority)
                         {
                             try
@@ -55,7 +59,7 @@ public sealed partial class WindowsQuicDatagrams
                         }
                     }
                     catch { child.Dispose(); throw; }
-                    return new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream);
+                    return new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream, WaitStream);
                 }
             }
             finally { if (retained) handle.DangerousRelease(); }
