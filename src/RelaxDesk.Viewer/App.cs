@@ -362,9 +362,15 @@ public sealed partial class ViewerWindow : Window
                 chromaNotice.Visibility = Visibility.Collapsed;
         }
 
+        int lastTimedCpuVideoGeneration = -1;
         void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null)
         {
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
+            if (!gpu && frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedCpuVideoGeneration)
+            {
+                lastTimedCpuVideoGeneration = frame.VideoGeneration;
+                metrics.Add("decode_h264_generation_start", decodeMs);
+            }
             if (connectedAt != 0 && Interlocked.Exchange(ref firstFrameLogged, 1) == 0)
             {
                 var paths = connection.ReadSessionPaths();

@@ -312,6 +312,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - Host 的 `video_settings` 日志记录进入配置应用至首个可用关键帧的耗时、其中的 MFT 初始化时间和尝试次数。本机三次切换均一次生成关键帧，应用至关键帧为 270.39–271.62 ms，其中 MFT 初始化占 213.58–216.89 ms。
 - 策略夹取后帧率、分辨率和码率均与当前配置相同的请求，现在复用 MFT 并为新代次生成关键帧。720p 策略用例中，两次配置应用至关键帧的耗时从 275.97–290.76 ms 降至 77.44–78.33 ms，MFT 初始化记录为 0 ms。改变实际编码尺寸的用例仍通过，且会按新尺寸创建编码器。
 - 当分辨率上限变更但计算出的编码尺寸相同，也可复用 MFT。本机 2560×1440 合成源从原画切到 1440p 上限时，Host 到关键帧耗时 43.67 ms，MFT 初始化为 0 ms，Viewer 在 224.9 ms 后确认新代次并呈现同尺寸位图。
+- Viewer 的连接统计诊断 ZIP 在 `pipeline.stages` 中记录位图路径每个视频代次首个呈现的 H.264 帧解码耗时，指标名为 `decode_h264_generation_start`。配置代次仍触发解码器重建，计时包含该帧所需的初始化。本机五个代次的 P50/P95 为 5.37/11.42 ms，P95 为这五个样本中的最大值。该指标不含排队和位图提交，也不代表 GPU 路径。
 - 媒体版本拒绝：`dotnet run --project src/RelaxDesk.Smoke -c Release -- <Host.dll> --reject-video-version` 通过固定证书的 TLS 回环向合成 Host 发出上一版请求，要求返回无附加载荷的升级提示，并在审批前关闭。核心套件另验证 Viewer 收到上一版审批后按升级原因终止，文件、剪贴板和音频附件均未建立。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。

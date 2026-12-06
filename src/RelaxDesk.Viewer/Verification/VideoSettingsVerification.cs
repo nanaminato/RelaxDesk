@@ -277,6 +277,12 @@ public sealed partial class ViewerWindow
                     transition.Restart();
                     window.RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, 1440);
                     await ObserveTransition("limit-at-native-height", 1440, 2560, 1440);
+                    var firstDecodes = window.statisticsSource?.Invoke().Pipeline.Stages
+                        .SingleOrDefault(stage => stage.Name == "decode_h264_generation_start");
+                    if (firstDecodes is not { Samples: >= 5, P50Milliseconds: > 0 })
+                        throw new IOException("Missing first decode timings for presented video generations");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"window_resolution first_decode_samples={firstDecodes.Samples} first_decode_p50_ms={firstDecodes.P50Milliseconds:F2} first_decode_p95_ms={firstDecodes.P95Milliseconds:F2}"));
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation");
                     window.Close(); app.Shutdown(); return;
