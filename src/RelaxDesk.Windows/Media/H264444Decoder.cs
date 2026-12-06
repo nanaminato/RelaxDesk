@@ -99,7 +99,8 @@ public sealed partial class H264444Codec
         Process Start()
         {
             var info = CreateStartInfo(codec.executable, "quiet", filterThreads);
-            string[] arguments = ["-probesize", "32", "-analyzeduration", "1", "-threads", "2",
+            string[] arguments = ["-probesize", "32", "-analyzeduration", "1",
+                "-threads", CodecThreadCount(width * height).ToString(CultureInfo.InvariantCulture),
                 "-thread_type", "slice", "-flags", "+low_delay", "-max_pixels", "8294400",
                 "-drop_changed", "1", "-f", "flv", "-i", "pipe:0", "-copyts", "-map", "0:v",
                 "-c:v", "rawvideo", "-threads", "1", "-pix_fmt", packedBgr ? "bgr24" : "bgra", "-fps_mode", "passthrough",

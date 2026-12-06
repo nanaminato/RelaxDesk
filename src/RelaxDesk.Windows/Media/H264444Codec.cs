@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -105,7 +106,8 @@ public sealed partial class H264444Codec
             string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgr24", "-video_size",
                 FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", "60",
                 "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
-                "-c:v", "libx264rgb", "-threads", "2", "-pix_fmt", "bgr24", "-profile:v", "high444",
+                "-c:v", "libx264rgb", "-threads", CodecThreadCount(frameWidth * frameHeight).ToString(CultureInfo.InvariantCulture),
+                "-pix_fmt", "bgr24", "-profile:v", "high444",
                 // Keep independently decodable frames and use CAVLC for the low-latency decode path.
                 "-preset", "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", "-g", "1",
                 "-f", "tee", "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=h264:flush_packets=1:onfail=abort]pipe:1"];
@@ -227,6 +229,9 @@ public sealed partial class H264444Codec
             "-f", "h264", "-i", "pipe:0", "-frames:v", "1", "-threads", "2", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"],
             data, pixels, cancellation).GetAwaiter().GetResult();
     }
+
+    internal static int CodecThreadCount(int pixelCount) =>
+        pixelCount >= 2560 * 1440 && Environment.ProcessorCount >= 8 ? 4 : 2;
 
     static int PixelBytes(int width, int height)
     {
