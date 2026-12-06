@@ -48,6 +48,19 @@ The Viewer uses its saved login and verified fingerprint on TCP/TLS. The probe o
 
 `bitmap_probe` records the actual codec, size, submission rate, hardware-decoded frame count and application bytes associated with submitted frames. `bitmap_probe_stage` reports P50/P95 for decode, bitmap submission, decode-to-submit, receive-to-submit and frame intervals. The `PASS WPF` line includes total received frames and video traffic for the connection, including warmup. Receive-to-submit starts after the Viewer receives a complete media frame. Record Host capture and encode timing and physical display latency separately on the target setup.
 
+### Production Host motion on one Windows machine
+
+```powershell
+RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264
+RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264-444
+```
+
+Run from the unlocked console with local approval selected in the Host's admission policy. Use matching binaries and working FFmpeg for 4:4:4. The probe starts a loopback-only Host with an ephemeral certificate and a random password. The Viewer pins that certificate, proves possession of an ephemeral device key, and receives a one-time local approval over the test Host's stdio bridge. The Host uses its current video policy and captures the primary display at its physical resolution.
+
+A temporary scrolling window paints numbered markers independently of the receiver. The Viewer sits behind the source so its updates stay out of the captured image. It verifies each marker in the decoded pixels and the submitted WPF bitmap. After five warmup markers, the probe collects 60 distinct submitted markers. `bitmap_motion_source` reports the paint rate, repeated submissions and source markers absent from the Viewer sample. A missing marker can result from capture pacing or from dropping a frame before submission.
+
+`paint_request_to_submit` measures from requesting the numbered paint to submitting its decoded bitmap on the same machine. `host_capture` and `host_encode` are the timings in the submitted frame headers. `bitmap_motion_host` covers the full Host session, including warmup. The source uses software WPF composition. Physical display timing and performance across two machines have separate acceptance runs. [Recorded motion measurements](RGB-LOSSLESS-SETTINGS.md#生产-host-动态桌面)
+
 ## Remote GPU collection
 
 Start password sharing in the Host window. On the Viewer computer, save the Host credentials and verify the fingerprint in a normal connection, then disconnect. Keep the desktop active during the Auto recovery sample so that both transports receive frames. Approve the connection in the Host window if prompted.

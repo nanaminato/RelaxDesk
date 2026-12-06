@@ -138,7 +138,20 @@ RelaxDesk.Viewer.exe --physical-bitmap-motion-tls h264-444
 
 两行使用各自的产品编码配置。编码预算与图像质量都随路径变化。原始日志位于 `build/mstsc-dynamic-desktop-final/motion-*.txt`。
 
-用例串行执行绘制、采集、编解码和位图写入。采集至提交包含等候桌面更新和校验读回，计时截至 WPF 位图提交。生产 Host 的流水线吞吐、双机链路和物理屏幕显示耗时需独立测量。
+用例串行执行绘制、采集、编解码和位图写入。采集至提交包含等候桌面更新和校验读回，计时截至 WPF 位图提交。
+
+### 生产 Host 动态桌面
+
+使用 `--physical-host-bitmap-motion-tls` 将独立节拍绘制的滚动窗口接入生产 Host 准入和视频路径。每轮使用临时证书、随机密码、设备证明和本地一次性批准，采集主屏并通过 TCP/TLS 送到实际 Windows Viewer。Viewer 在画面源后更新位图，用像素标记区分新画面和重复提交。每轮预热 5 个不同标记，再测量 60 个不同的标记。[运行方法和计时口径](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
+
+本机 2560×1440 HDR 屏幕的两种模式交替测试，各三轮。滚动源实测绘制速率为 21.77–23.08 FPS。两种模式均在同一拓扑和画质代次提交 60 个测量帧，4:2:0 的测量帧均为硬件解码，4:4:4 使用软件解码。
+
+| 模式 | 不同标记提交速率 | Host 编码 P95 | Viewer 解码 P95 | 绘制请求至位图提交 P95 | 每轮 60 帧的应用层视频字节 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4:2:0 | 18.58–18.85 FPS | 5.18–5.57 ms | 5.81–5.99 ms | 120.96–130.29 ms | 1.89–1.90 MB |
+| 4:4:4 | 18.95–19.32 FPS | 17.40–18.71 ms | 24.05–27.23 ms | 146.42–159.29 ms | 65.34–65.42 MB |
+
+Host 全会话的应用层发送速率为 5.02–5.21 和 160.70–162.14 Mbit/s，包含预热。六轮均无 Host 发送队列丢帧，且 Host 与 Viewer 的原生资源计数退出时归零。绘制序号间的空缺记录在日志中，受采集和提交节奏影响。原始日志位于 `build/mstsc-production-motion-final/production-*.txt`。物理双机链路与屏幕发光时刻仍需测量。
 
 Viewer 主位图在 WPF 忙于复制缓冲时，按需创建并复用一张同尺寸备用位图。两个位图都忙时等待当前位图可写。备用位图在尺寸改变或会话结束时释放引用。三对 2560×1440 HDR 交替对照各测量 30 帧，单张位图的写锁等待 P50 为 17.48–18.17 ms，位图提交 P50/P95 为 18.45–19.12/20.40–21.41 ms。备用位图路径的提交 P50/P95 为 0.54–0.57/0.81–1.05 ms，串行采集、编解码和提交速率从 9.12–9.22 升至 10.68–10.69 FPS。正式路径复测的提交 P50/P95 为 0.52/0.85 ms，另一次合成 TLS 回环仍测得 9.71 FPS。`--physical-444-bitmap-contracts` 记录获取位图写锁的耗时，并核对尺寸与首末帧中心像素。对照及正式复测日志分别位于 `build/mstsc-bitmap-buffer-experiment` 和 `build/mstsc-bitmap-buffer`。[WPF 位图写锁说明](https://learn.microsoft.com/dotnet/api/system.windows.media.imaging.writeablebitmap.lock)
 
