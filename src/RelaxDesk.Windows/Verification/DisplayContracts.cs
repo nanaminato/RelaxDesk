@@ -49,6 +49,7 @@ public static class DisplayContracts
         var last=WindowsInputPlan.Build(new("move",X:65535,Y:65535),geometry)[0].Value.Mouse;
         Check(first is{X:10,Y:17,Flags:0xC001});Check(last.X==23582&&last.Y==65518);
         var whole=WindowsInputPlan.Build(new("move",X:65535,Y:65535),all.InputGeometry)[0].Value.Mouse;Check(whole.X==65525&&whole.Y==65518);
+        CheckUnionViewportInput(all, Check);
         var sends=new List<NativeInput[]>();bool changedTopology=false;
         using(var input=new WindowsInputSession(batch=>{sends.Add(batch);return (uint)batch.Length;},()=>{},()=>{if(changedTopology)selected.EnsureCurrent([primary]);return geometry;}))
         {
@@ -65,5 +66,35 @@ public static class DisplayContracts
         try{using var missing=new DxgiCaptureBackend("RelaxDesk-Missing-Output");throw new IOException("Missing output captured");}catch(ExternalException error){Check(error.HResult==unchecked((int)0x887A0002));}
         Check(GraphicsDiagnostics.Resources().Equals(before));
         Console.WriteLine($"PASS {count} Windows display contracts: real metadata enumeration displays={actual.Length} identities={identities.Count} identity_status={identityStatus} enum_ms={enumerationMs:F2} geometry_check_mean_ms={geometryMs:F3}; synthetic negative-origin/rotation/DPI/input guards and missing-output resource cleanup; no valid desktop capture, system input or physical monitor acceptance");
+    }
+
+    static void CheckUnionViewportInput(WindowsDisplaySelection all, Action<bool> check)
+    {
+        var bounds = all.Bounds;
+        var fit = VideoViewport.Calculate(1500, 1200, bounds.Width, bounds.Height, new(0));
+        var downscaled = VideoViewport.Calculate(1500, 1200, 1500, 960, new(0));
+        var left = VideoViewport.Calculate(1500, 1200, bounds.Width, bounds.Height, new(100, 0, 0));
+        var right = VideoViewport.Calculate(1500, 1200, bounds.Width, bounds.Height, new(100, 1, 1));
+        foreach (double localDpi in new[] { 1.0, 1.25, 1.5, 2.0 })
+        {
+            // The viewer's DPI conversion yields physical client coordinates.
+            // Host DPI and rotation are reflected in the desktop bounds already.
+            check(!fit.TryNormalize(100 * localDpi, 50 * localDpi, false, out _, out _));
+            CheckPoint(fit, 250 / localDpi, 360 / localDpi, localDpi, -580, 240, 1);
+            CheckPoint(fit, 1000 / localDpi, 400 / localDpi, localDpi, 920, 320, 1);
+            CheckPoint(downscaled, 250 / localDpi, 360 / localDpi, localDpi, -580, 240, 1);
+            CheckPoint(downscaled, 1000 / localDpi, 400 / localDpi, localDpi, 920, 320, 1);
+            CheckPoint(left, 300 / localDpi, 300 / localDpi, localDpi, -780, 60, 0);
+            CheckPoint(right, 100 / localDpi, 200 / localDpi, localDpi, 520, 680, 0);
+        }
+
+        void CheckPoint(ViewportLayout viewport, double x, double y, double dpi, int expectedX, int expectedY, int tolerance)
+        {
+            check(viewport.TryNormalize(x * dpi, y * dpi, false, out int normalizedX, out int normalizedY));
+            var move = WindowsInputPlan.Build(new("move", X: normalizedX, Y: normalizedY), all.InputGeometry)[0].Value.Mouse;
+            int desktopX = bounds.X + (int)((long)move.X * bounds.Width / 65536);
+            int desktopY = bounds.Y + (int)((long)move.Y * bounds.Height / 65536);
+            check(move.Flags == 0xC001 && Math.Abs(desktopX - expectedX) <= tolerance && Math.Abs(desktopY - expectedY) <= tolerance);
+        }
     }
 }
