@@ -477,11 +477,15 @@ public sealed partial class ViewerWindow
             string output = logs.GetAwaiter().GetResult();
             if (host.ExitCode != 0 || (mode != "host-rgb-policy" && !output.Contains("native_live_resources=0", StringComparison.Ordinal)))
                 throw new IOException("Settings Host cleanup missing");
-            if (mode == "window-resolution")
+            if (mode is "window-resolution" or "video-policy")
             {
                 var timings = output.Split('\n').Where(line => line.StartsWith("video_settings generation=", StringComparison.Ordinal) &&
                     line.Contains("apply_to_keyframe_ms=", StringComparison.Ordinal)).ToArray();
-                if (timings.Length < 3) throw new IOException("Host did not report configuration transition timings");
+                if (timings.Length < (mode == "window-resolution" ? 3 : 1))
+                    throw new IOException("Host did not report configuration transition timings");
+                if (mode == "video-policy" && timings.Any(line => !line.Contains("codec=H264 ", StringComparison.Ordinal) ||
+                    !line.Contains("mft_init_ms=0.00 ", StringComparison.Ordinal)))
+                    throw new IOException("An unchanged effective video configuration recreated the H.264 encoder");
                 foreach (string timing in timings)
                     Console.WriteLine(timing.Split(" correlation_id=", StringSplitOptions.None)[0].TrimEnd());
             }

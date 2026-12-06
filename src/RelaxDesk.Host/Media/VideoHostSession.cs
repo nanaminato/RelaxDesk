@@ -2235,9 +2235,10 @@ internal static class VideoHostSession
                         stage = "video-settings-apply";
                         videoSettingsApplyStarted = Stopwatch.GetTimestamp();
                         videoSettingsEncoderInitMs = 0;
-                        bitrateOnlySettingsChange = encoder is not null && desired.Bitrate != activeVideo.Bitrate &&
-                            desired.FramesPerSecond == activeVideo.FramesPerSecond && desired.MaximumHeight == activeVideo.MaximumHeight;
-                        if (!bitrateOnlySettingsChange) { encoder?.Dispose(); encoder = null; }
+                        bool rebuildEncoder = desired.FramesPerSecond != activeVideo.FramesPerSecond ||
+                            desired.MaximumHeight != activeVideo.MaximumHeight;
+                        bitrateOnlySettingsChange = encoder is not null && !rebuildEncoder && desired.Bitrate != activeVideo.Bitrate;
+                        if (rebuildEncoder) { encoder?.Dispose(); encoder = null; }
                         activeVideo = desired; forceNextKeyFrame = true; videoKeyAttempts = 0;
                     }
                     int desiredBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
