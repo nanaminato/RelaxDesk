@@ -220,3 +220,19 @@ This uses the same synthetic 720p30 workload and alternating order as the GOP co
 | Peak-constrained VBR | 40,494 bytes | 13.236 / 13.456 ms |
 
 The input has limited motion and both streams use far less than the configured bitrate. These measurements compare encoding cost and confirm the modes used. Physical desktop traffic, visual quality, and peak behavior under congestion require separate tests.
+
+### Software H.264 constant quality comparison
+
+```powershell
+./scripts/build-native.ps1 -BuildDirectory build/mstsc-quality-native
+python scripts/measure-encoder-gop.py build/mstsc-quality-native/Release/RelaxDesk.Native.dll --constant-quality
+```
+
+The fixture uses the same 720p30 synthetic input and alternating order as the preceding comparisons. Both configurations read back a 90-frame GOP and produced keyframes at indices 0 and 90. The fixed-QP run read back quality mode and QP 28.
+
+| Confirmed configuration | Output per 180-frame run | Encode P50 / P95 |
+| --- | --- | --- |
+| CBR, target 8 Mbit/s | 40,147 bytes | 13.138 / 13.379 ms |
+| Constant quality, QP 28 | 35,829 bytes | 13.111 / 13.444 ms |
+
+The comparison measures one local software encoder and a low-motion synthetic input. It does not measure visual quality or the session bitrate budget. The separate Viewer loopback fixture `--video-settings-contracts <Host.dll> video-quality-budget` uses a complex synthetic frame to exercise the budget and confirms a software CBR keyframe after fallback.
