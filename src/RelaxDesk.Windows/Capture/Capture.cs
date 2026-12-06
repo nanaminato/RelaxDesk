@@ -155,7 +155,11 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
 public static class CaptureFrameRefresh
 {
     public static CapturedFrame? Read(ICaptureBackend capture,bool requested)
-    {var frame=capture.Capture();return frame??(requested?capture.CachedFrame():null);}
+    {
+        if (!requested) return capture.Capture();
+        // A refresh can encode the last owned image, but give any ready frame priority.
+        return capture.Capture(0) ?? capture.CachedFrame() ?? capture.Capture();
+    }
 
     public static byte[] ReadPixels(ICaptureBackend capture, CapturedFrame frame, ref byte[]? readbackBuffer) =>
         ReadPixels(capture, frame, ref readbackBuffer, out _);

@@ -247,6 +247,8 @@ try {
         if ($LASTEXITCODE) { throw 'Capture diagnostics failed' }
         & $probe
         if ($LASTEXITCODE) { throw 'Real capture unavailable; inspect diagnostics and run on authorized local console' }
+        Run-App $smokeDll --physical-retained-refresh
+        if ($LASTEXITCODE) { throw 'Real explicit capture refresh failed' }
         foreach ($mode in @('scaled', 'hardware-fallback', 'runtime-fallback', 'scaled-runtime-fallback')) {
             Run-App $smokeDll "--independent-display-capture-$mode"
             if ($LASTEXITCODE) { throw "Real independent desktop capture failed: $mode" }

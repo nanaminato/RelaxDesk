@@ -65,6 +65,7 @@ if (args is ["--physical-h264-444"]) { PhysicalH264444Probe.Run(); return; }
 if (args is ["--physical-h264-444-tls"]) { await PhysicalH264444Probe.RunTls(); return; }
 if (args is ["--physical-h264-444-tls-dxgi"]) { await PhysicalH264444Probe.RunTls(dxgi: true); return; }
 if (args is ["--physical-retained-readback"]) { PhysicalH264444Probe.MeasureRetainedReadback(); return; }
+if (args is ["--physical-retained-refresh"]) { PhysicalH264444Probe.MeasureRetainedRefresh(); return; }
 if (args is ["--h264-444-filter-threads"]) { H264444FilterProbe.Run(); return; }
 if (args is ["--h264-444-encode-workload"]) { H264444EncodeProbe.Run(); return; }
 if (args is ["--h264-444-output-format"]) { H264444FilterProbe.Run(comparePixelFormats: true); return; }

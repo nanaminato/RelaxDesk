@@ -9,6 +9,37 @@ internal static class PhysicalH264444Probe
 {
     const int Warmup = 5, Measured = 60;
 
+    public static void MeasureRetainedRefresh()
+    {
+        WindowsSessionAccess.EnsureAllowed();
+        var selection = new WindowsDisplaySelection(null);
+        using var capture = new DxgiCaptureBackend(selection.Device);
+        var initial = capture.Capture(150) ?? throw new IOException("The physical display did not return a frame");
+        var metrics = new PipelineMetrics();
+        int retained = 0;
+        const int pairs = 12;
+        for (int pair = 0; pair < pairs; pair++)
+        {
+            if (pair % 2 == 0) Sample(poll: false);
+            Sample(poll: true);
+            if (pair % 2 != 0) Sample(poll: false);
+        }
+        Console.WriteLine($"PASS {pairs} refresh pairs {initial.Width}x{initial.Height} retained={retained}/{pairs * 2} capture_color={capture.ColorStatus}");
+        foreach (var stage in metrics.Snapshot(0, 0).Stages)
+            Console.WriteLine(FormattableString.Invariant(
+                $"refresh stage={stage.Name} samples={stage.Samples} p50_ms={stage.P50Milliseconds:F3} p95_ms={stage.P95Milliseconds:F3}"));
+
+        void Sample(bool poll)
+        {
+            long began = Stopwatch.GetTimestamp();
+            var frame = poll ? CaptureFrameRefresh.Read(capture, requested: true) : capture.Capture() ?? capture.CachedFrame();
+            metrics.Add(poll ? "poll_then_cache" : "wait_then_cache", Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+            if (frame is null || frame.Width != initial.Width || frame.Height != initial.Height)
+                throw new IOException("The explicit refresh did not return the current display geometry");
+            if (ReferenceEquals(frame.Metadata, initial.Metadata)) retained++;
+        }
+    }
+
     public static void MeasureRetainedReadback()
     {
         WindowsSessionAccess.EnsureAllowed();

@@ -122,6 +122,8 @@ Windows Viewer 的 `--physical-444-bitmap-contracts` 将本机 HDR 桌面捕获�
 
 实屏探针现分别记录 `capture_acquire` 和 `capture_readback`。一轮静止 HDR 桌面的获取 P50 为 18.89 ms，读回 P50 小于 0.01 ms，60 帧都命中缓存。自动滚动窗口未让当前 WGC 采集拿到新鲜帧，该轮无法验证动态实屏的采集耗时。
 
+请求关键帧或应用新视频配置时，Host 先立即查询可用的新帧，然后复用已保留的画面。首次采集无缓存时仍等待真实帧。用 `--physical-retained-refresh` 在同一 2560×1440 HDR 静止桌面交替执行 12 对刷新。24 次均返回初始保留画面。获取阶段 P50/P95 从 107.474/110.378 ms 降到 0.205/0.378 ms，仅测请求已到达采集路径后的取帧时间。
+
 另用 FFmpeg 9.1 临时对照原有帧标记加 BGR24 双管道与 PPM 单管道。两者使用同一 FLV 输入和两条滤镜线程。PPM 输出参数为 `-c:v ppm -threads 1 -pix_fmt rgb24 -fps_mode passthrough -f image2pipe -flush_packets 1 pipe:1`。读端校验 FFmpeg 的 P6 尺寸头和 RGB24 长度，再原地扩展为 BGRA。每种输入将同一个编码帧按 BGR24、PPM、PPM、BGR24 顺序各预热一帧、计时 24 帧。各轮输出的 BGRA 像素摘要一致。
 
 | 输入 | BGR24 双管道 P50 / P95 | PPM 单管道 P50 / P95 |
