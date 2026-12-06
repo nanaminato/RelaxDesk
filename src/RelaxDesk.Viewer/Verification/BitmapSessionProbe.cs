@@ -23,6 +23,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     long lastSubmit;
 
     public bool Complete => submitted == RequiredFrames;
+    public bool ExpectsRgbDelta => expectedCodec == MediaCodec.DeflateBgra && !rgbFullFrames;
 
     public bool SkipRgbReference(MediaFrame frame)
     {
@@ -73,6 +74,8 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             metrics.Add("decode_to_submit", Stopwatch.GetElapsedTime(decoded.DecodedAt, now).TotalMilliseconds);
             metrics.Add("receive_to_submit", Stopwatch.GetElapsedTime(receivedAt, now).TotalMilliseconds);
             metrics.Add("submit_interval", Stopwatch.GetElapsedTime(lastSubmit, now).TotalMilliseconds);
+            metrics.Add("host_capture", frame.CaptureMicroseconds / 1000d);
+            metrics.Add("host_encode", frame.EncodeMicroseconds / 1000d);
             if (paintRequested is { } started)
             {
                 metrics.Add("paint_request_to_submit", Stopwatch.GetElapsedTime(started, now).TotalMilliseconds);
@@ -86,8 +89,6 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
                     metrics.Add("compositor_to_capture_ready", Stopwatch.GetElapsedTime(sourceTime, captureReady).TotalMilliseconds);
                     metrics.Add("capture_ready_to_receive", Stopwatch.GetElapsedTime(captureReady, receivedAt).TotalMilliseconds);
                 }
-                metrics.Add("host_capture", frame.CaptureMicroseconds / 1000d);
-                metrics.Add("host_encode", frame.EncodeMicroseconds / 1000d);
             }
         }
         lastSubmit = now;
@@ -101,7 +102,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             Console.Error.WriteLine($"Bitmap probe collected {submitted} of {RequiredFrames} frames including warmup");
             return false;
         }
-        if (expectedCodec == MediaCodec.DeflateBgra && !rgbFullFrames && rgbDeltas == 0)
+        if (ExpectsRgbDelta && motion is not null && rgbDeltas == 0)
         {
             Console.Error.WriteLine("RGB bitmap probe did not present a negotiated delta frame");
             return false;

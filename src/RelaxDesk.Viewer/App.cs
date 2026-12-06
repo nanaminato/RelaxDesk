@@ -53,10 +53,10 @@ public sealed class App : Application
             if (!IPAddress.TryParse(smoke.Host, out var address) || !IPAddress.IsLoopback(address)) throw new InvalidDataException("Render smoke is loopback-only");
         }
         bool remoteGpu = args is ["--remote-gpu-probe", _, _, _, "tcp" or "udp" or "auto-recovery" or "tcp-settings"];
-        bool remoteBitmap = args is ["--remote-bitmap-probe", _, _, _, "h264" or "h264-444"];
+        bool remoteBitmap = args is ["--remote-bitmap-probe", _, _, _, "h264" or "h264-444" or "rgb" or "rgb-full"];
         if (args.FirstOrDefault() == "--remote-bitmap-probe" && !remoteBitmap)
         {
-            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-444>");
+            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-444|rgb|rgb-full>");
             Environment.ExitCode = 2;
             return;
         }
@@ -81,7 +81,16 @@ public sealed class App : Application
             bool recovery = args[^1] == "auto-recovery";
             smoke = remoteBitmap
                 ? new(endpoint.Address, port, savedPin, saved.Password, Frames: BitmapSessionProbe.RequiredFrames)
-                    { SavedUserName = saved.UserName, BitmapProbeCodec = args[^1] == "h264-444" ? MediaCodec.H264444 : MediaCodec.H264 }
+                {
+                    SavedUserName = saved.UserName,
+                    BitmapProbeCodec = args[^1] switch
+                    {
+                        "rgb" or "rgb-full" => MediaCodec.DeflateBgra,
+                        "h264-444" => MediaCodec.H264444,
+                        _ => MediaCodec.H264
+                    },
+                    BitmapProbeRgbFullFrames = args[^1] == "rgb-full"
+                }
                 : new(endpoint.Address, port, savedPin, saved.Password, Renderer: "gpu", Frames: 1, RequireGpu: true,
                     RequireUdp: udp, IdleSessionTest: udp, DesktopSample: udp, AutoRecoveryTest: recovery)
                     { SavedUserName = saved.UserName, VideoSettingsTest = args[^1] == "tcp-settings" };
@@ -721,6 +730,8 @@ public sealed partial class ViewerWindow : Window
                 catch(OperationCanceledException error)when(!cancellation.IsCancellationRequested)
                 {throw new IOException("Timed out waiting for Host connection/approval",error);}
             }
+            if (bitmapProbe?.ExpectsRgbDelta == true && !connection.SupportsLosslessRgbDelta)
+                throw new InvalidDataException("The bitmap probe requires negotiated RGB delta support");
             if (managedComputer) managedSessionFingerprint = connection.VerifiedFingerprint;
             established=true;connectedAt=Stopwatch.GetTimestamp();onConnected();
             if (videoSettingsTest) cancellation.CancelAfter(TimeSpan.FromSeconds(12));
