@@ -188,3 +188,19 @@ dotnet run --project src/RelaxDesk.Smoke -c Release -- --media-buffer-contracts
 The 1080p Deflate fixture compares the allocating and pooled decode paths after warm-up, using thread allocations and elapsed time per frame. The RGB comparison starts with an already encoded tile candidate and checks selected payload size and decoded pixels against full comparison. It measures the scanline comparison stage.
 
 For the hardware encoder comparison, run `build/native/Release/RelaxDesk.NativeProbe.exe --render-test`. To measure the baseline with the same changing-pixel workload, copy the probe beside the pre-change native DLL and run it from that directory. Compare `encoder_metrics` across runs on the same GPU and driver. The probe submits 70 synthetic 640×360 frames and averages native timings over the final 62. It also checks decoded pixels, window resizing, and resource cleanup.
+
+### Software H.264 GOP comparison
+
+```powershell
+./scripts/build-native.ps1 -BuildDirectory build/mstsc-gop-native
+python scripts/measure-encoder-gop.py build/mstsc-gop-native/Release/RelaxDesk.Native.dll
+```
+
+The fixture submits 180 synthetic 1280×720 BGRA frames to the Windows Media Foundation software encoder at a configured 30 FPS and target of 8 Mbit/s. Three runs per setting alternate their order. A small dark bar moves across a fixed text-like pattern. Timing covers the native BGRA encode call and excludes capture, frame pacing, networking, decoding, and presentation. The encoder receives no external keyframe requests.
+
+| GOP setting | MFT readback | Keyframe indices, zero-based | Output per run | Encode P50 / P95 |
+| --- | --- | --- | --- | --- |
+| Automatic | 90 frames | 0, 90 | 40,147 bytes | 13.175 / 13.411 ms |
+| 2 seconds | 60 frames | 0, 60, 120 | 45,489 bytes | 13.167 / 13.395 ms |
+
+Each timing distribution contains 540 frames. These results establish the setting change for one local software encoder and workload. Hardware MFT behavior, real desktop traffic, and physical latency remain to be measured.
