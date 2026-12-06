@@ -204,3 +204,19 @@ The fixture submits 180 synthetic 1280×720 BGRA frames to the Windows Media Fou
 | 2 seconds | 60 frames | 0, 60, 120 | 45,489 bytes | 13.167 / 13.395 ms |
 
 Each timing distribution contains 540 frames. These results establish the setting change for one local software encoder and workload. Hardware MFT behavior, real desktop traffic, and physical latency remain to be measured.
+
+### Software H.264 rate control comparison
+
+```powershell
+./scripts/build-native.ps1 -BuildDirectory build/mstsc-rate-control-native
+python scripts/measure-encoder-gop.py build/mstsc-rate-control-native/Release/RelaxDesk.Native.dll --rate-control
+```
+
+This uses the same synthetic 720p30 workload and alternating order as the GOP comparison, with a 90-frame GOP for both modes. The configured bitrate is 8 Mbit/s. With constrained VBR, this is the peak requested from the encoder. Both modes produced keyframes at indices 0 and 90 in each run.
+
+| Requested and confirmed mode | Output per 180-frame run | Encode P50 / P95 |
+| --- | --- | --- |
+| CBR | 40,147 bytes | 13.262 / 13.481 ms |
+| Peak-constrained VBR | 40,494 bytes | 13.236 / 13.456 ms |
+
+The input has limited motion and both streams use far less than the configured bitrate. These measurements compare encoding cost and confirm the modes used. Physical desktop traffic, visual quality, and peak behavior under congestion require separate tests.

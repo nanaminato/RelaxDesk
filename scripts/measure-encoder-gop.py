@@ -1,4 +1,4 @@
-"""Compare two GOP configurations on the Windows software H.264 encoder."""
+"""Compare GOP settings or rate control modes on the Windows software H.264 encoder."""
 
 import argparse
 import ctypes as c
@@ -8,13 +8,16 @@ from time import perf_counter_ns
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("native_dll", type=Path, help="Path to the freshly built RelaxDesk.Native.dll")
+parser.add_argument("--rate-control", action="store_true", help="Compare CBR and constrained VBR instead of GOP settings")
 args = parser.parse_args()
 dll = c.CDLL(str(args.native_dll.resolve(strict=True)))
 pointer, u32, i64, int32 = c.c_void_p, c.c_uint32, c.c_int64, c.c_int32
-create = dll.rd_encoder_create_with_gop
-create.argtypes = [pointer, u32, u32, u32, u32, int32, u32, c.POINTER(pointer)]
+create = dll.rd_encoder_create_profile
+create.argtypes = [pointer, u32, u32, u32, u32, int32, u32, u32, c.POINTER(pointer)]
 read_gop = dll.rd_encoder_gop_frames
 read_gop.argtypes = [pointer, c.POINTER(u32)]
+read_rate_control = dll.rd_encoder_rate_control
+read_rate_control.argtypes = [pointer, c.POINTER(u32), c.POINTER(u32), c.POINTER(u32), c.POINTER(int32), c.POINTER(int32)]
 encode = dll.rd_encoder_bgra
 encode.argtypes = [pointer, pointer, u32, i64, int32, c.POINTER(pointer), c.POINTER(u32), c.POINTER(int32), c.POINTER(i64)]
 destroy = dll.rd_encoder_destroy
@@ -27,19 +30,26 @@ blank = bytes([240, 245, 250, 255]) * 160
 for row in range(30, 490, 19):
     start = (row * width + 80) * 4
     pixels[start:start + len(bar)] = bar
-results = {0: [], 2: []}
+baseline, comparison = ("cbr", "peak-vbr") if args.rate_control else ("automatic-gop", "2s-gop")
+results = {baseline: [], comparison: []}
 
 def check(result, operation):
     if result != 0:
         raise RuntimeError(f"{operation} failed with result {result:#x}")
 
 
-for gop in (0, 2, 2, 0, 0, 2):
+for setting in (baseline, comparison, comparison, baseline, baseline, comparison):
+    gop_seconds = 2 if setting == "2s-gop" else 0
+    rate_control = {"cbr": 1, "peak-vbr": 2}.get(setting, 0)
     handle = pointer()
-    check(create(None, width, height, fps, bitrate, 0, gop, c.byref(handle)), "create encoder")
+    check(create(None, width, height, fps, bitrate, 0, gop_seconds, rate_control, c.byref(handle)), "create encoder")
     actual = u32()
     try:
         check(read_gop(handle, c.byref(actual)), "read GOP")
+        mode, mean, media = u32(), u32(), u32()
+        mode_status, bitrate_status = int32(), int32()
+        check(read_rate_control(handle, c.byref(mode), c.byref(mean), c.byref(media),
+                                c.byref(mode_status), c.byref(bitrate_status)), "read rate control")
         timings, keys, size = [], [], 0
         previous = (600 * width) * 4
         memory = (c.c_ubyte * len(pixels)).from_buffer(pixels)
@@ -57,10 +67,10 @@ for gop in (0, 2, 2, 0, 0, 2):
             size += written.value
             if key.value: keys.append(i)
         pixels[previous:previous + len(blank)] = blank
-        results[gop].extend(timings)
-        print(f"gop_pref={gop} readback_frames={actual.value} key_indices={keys} bytes={size}")
+        results[setting].extend(timings)
+        print(f"setting={setting} rate_mode={mode.value} readback_frames={actual.value} key_indices={keys} bytes={size}")
     finally:
         destroy(handle)
-for gop, times in results.items():
+for setting, times in results.items():
     times.sort()
-    print(f"gop_pref={gop} samples={len(times)} p50_ms={median(times):.3f} p95_ms={times[(len(times) * 95 + 99) // 100 - 1]:.3f}")
+    print(f"setting={setting} samples={len(times)} p50_ms={median(times):.3f} p95_ms={times[(len(times) * 95 + 99) // 100 - 1]:.3f}")
