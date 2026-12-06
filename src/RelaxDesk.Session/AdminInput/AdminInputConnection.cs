@@ -19,6 +19,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
     SessionAgentClient? serviceLease;
     Task? serviceWatch;
     long sequence;
+    string? selectedDisplay;
     int closing;
 
     AdminInputConnection(NamedPipeServerStream pipe, Guid grant)
@@ -80,10 +81,13 @@ public sealed class AdminInputConnection : IAsyncDisposable
         }
     }
 
-    public Task<bool> Send(RemoteInput input, CancellationToken cancellation, long desktopEpoch = 0)
+    public Task<bool> Send(RemoteInput input, CancellationToken cancellation, long desktopEpoch = 0,
+        string? display = null, Func<bool>? stillAuthorized = null)
     {
         if (!InputProtocol.Valid(input)) throw new InvalidDataException("Invalid administrator input command");
-        return Write("admin-input", input, cancellation, desktopEpoch: desktopEpoch);
+        if (display is not null && !AdminInputChannel.ValidDisplay(display))
+            throw new InvalidDataException("Invalid administrator input display");
+        return Write("admin-input", input, cancellation, desktopEpoch: desktopEpoch, display: display, stillAuthorized: stillAuthorized);
     }
 
     public Task SelectDisplay(string display, CancellationToken cancellation)
@@ -118,7 +122,8 @@ public sealed class AdminInputConnection : IAsyncDisposable
         finally { Close(); }
     }
 
-    async Task<bool> Write(string kind, RemoteInput? input, CancellationToken cancellation, string? text = null, long desktopEpoch = 0)
+    async Task<bool> Write(string kind, RemoteInput? input, CancellationToken cancellation, string? text = null,
+        long desktopEpoch = 0, string? display = null, Func<bool>? stillAuthorized = null)
     {
         stoppingHeartbeat.Token.ThrowIfCancellationRequested();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(closed.Token, cancellation);
@@ -128,13 +133,20 @@ public sealed class AdminInputConnection : IAsyncDisposable
         {
             stoppingHeartbeat.Token.ThrowIfCancellationRequested();
             deadline.Token.ThrowIfCancellationRequested();
-            if (input is not null && Desktop is { } desktop &&
-                (desktopEpoch <= 0 || desktop.InputEpoch != desktopEpoch || desktop.Epoch != desktopEpoch))
-                return false;
+            if (!CanSend()) return false;
             try
             {
+                // Reserve the writer once, so a topology release cannot overtake
+                // an admitted input between display selection and its write.
+                if (display is not null && selectedDisplay != display)
+                {
+                    await Wire.Write(pipe, new("admin-input-display", checked(++sequence), Text: display, Origin: binding), deadline.Token);
+                    selectedDisplay = display;
+                    if (!CanSend()) return false;
+                }
                 await Wire.Write(pipe, new(kind, checked(++sequence), Text: text, Origin: binding, Input: input,
                     Revision: input is not null && Desktop is not null ? desktopEpoch : 0), deadline.Token);
+                if (kind == "admin-input-display") selectedDisplay = text;
                 return true;
             }
             catch
@@ -145,6 +157,10 @@ public sealed class AdminInputConnection : IAsyncDisposable
             }
         }
         finally { writer.Release(); }
+
+        bool CanSend() => (stillAuthorized?.Invoke() ?? true) &&
+            (input is null || Desktop is not { } desktop ||
+             desktopEpoch > 0 && desktop.InputEpoch == desktopEpoch && desktop.Epoch == desktopEpoch);
     }
 
     async Task RunHeartbeat()

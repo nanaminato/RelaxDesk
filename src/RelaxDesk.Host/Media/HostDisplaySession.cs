@@ -52,11 +52,11 @@ internal sealed class HostDisplaySession
             Switch.SuspendTopology(release);Volatile.Write(ref needsRefresh,true);
         }
     }
-    public DisplaySessionInfo Refresh(DisplayInfo[] observed)
+    public DisplaySessionInfo? TryRefresh(DisplayInfo[] observed)
     {
         lock(sync)
         {
-            if(!refreshBudget.TryBegin(Stopwatch.GetElapsedTime(refreshStart)))throw new IOException("Display topology refresh budget exceeded (12 per 10 seconds)");
+            if(!refreshBudget.TryBegin(Stopwatch.GetElapsedTime(refreshStart)))return null;
             var update=authorization!.Reconcile(observed,Switch.Generation+1);
             var result=Switch.ApplyTopology(update,()=>{catalog=observed.ToArray();Volatile.Write(ref active,synthetic||update.Unavailable?null:new WindowsDisplaySelection(catalog,update.Selected));});
             Volatile.Write(ref needsRefresh,false);return result;

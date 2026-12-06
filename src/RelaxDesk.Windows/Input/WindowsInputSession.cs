@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using RelaxDesk.Core;
 
@@ -72,6 +73,7 @@ public sealed class WindowsInputSession : IDisposable
     readonly Func<NativeInput[],uint> send;
     readonly Action ensure;
     readonly Func<InputGeometry> geometry;
+    readonly Func<InputGeometry>? moveGeometry;
     readonly bool production;
     bool disposed;
     bool releaseBeforeNextInput;
@@ -87,7 +89,30 @@ public sealed class WindowsInputSession : IDisposable
     public WindowsInputSession():this(SendNativeInput,Desktop.EnsureInteractiveDesktop,
         ()=>new(new(0,0,GetSystemMetrics(0),GetSystemMetrics(1)),new(GetSystemMetrics(76),GetSystemMetrics(77),GetSystemMetrics(78),GetSystemMetrics(79))),true){}
     public WindowsInputSession(WindowsDisplaySelection selection):this(SendNativeInput,Desktop.EnsureInteractiveDesktop,()=>{selection.EnsureCurrent();return selection.InputGeometry;},true){}
-    public WindowsInputSession(Func<WindowsDisplaySelection> selection):this(SendNativeInput,Desktop.EnsureInteractiveDesktop,()=>{var current=selection();current.EnsureCurrent();return current.InputGeometry;},true){}
+    public WindowsInputSession(Func<WindowsDisplaySelection> selection, bool cachePointerGeometry = false)
+        : this(SendNativeInput, Desktop.EnsureInteractiveDesktop, () =>
+        {
+            var current = selection();
+            current.EnsureCurrent();
+            return current.InputGeometry;
+        }, true)
+    {
+        if (!cachePointerGeometry) return;
+        WindowsDisplaySelection? validated = null;
+        long checkedAt = 0;
+        moveGeometry = () =>
+        {
+            var current = selection();
+            if (!ReferenceEquals(current, validated) || Stopwatch.GetElapsedTime(checkedAt).TotalMilliseconds >= 100)
+            {
+                validated = null;
+                current.EnsureCurrent();
+                checkedAt = Stopwatch.GetTimestamp();
+                validated = current;
+            }
+            return current.InputGeometry;
+        };
+    }
     internal WindowsInputSession(Func<NativeInput[],uint> send,Action ensure,Func<InputGeometry> geometry,bool production=false)
     {this.send=send;this.ensure=ensure;this.geometry=geometry;this.production=production;}
     void Record(NativeInput input)
@@ -156,7 +181,8 @@ public sealed class WindowsInputSession : IDisposable
         lock (inputSync)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            var batch = WindowsInputPlan.Build(input, geometry());
+            var resolve = input.Kind == "move" ? moveGeometry ?? geometry : geometry;
+            var batch = WindowsInputPlan.Build(input, resolve());
             ensure();
             FlushDeferred();
             if (input.Kind == "release") ReleaseAll(); else Apply(batch);

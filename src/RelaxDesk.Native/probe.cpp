@@ -19,6 +19,9 @@ static int render_test(){
         std::vector<uint8_t> pixels(640*360*4);for(size_t i=0;i<pixels.size();i+=4){pixels[i]=50;pixels[i+1]=80;pixels[i+2]=160;pixels[i+3]=255;}
         std::vector<uint8_t> metadata(68);int fields[14]={1,0,0,4,10,10,1,2,1,1,4,0,0,1};memcpy(metadata.data(),fields,sizeof(fields));metadata[64]=250;metadata[65]=10;metadata[66]=20;metadata[67]=255;
         rd_render_timing stats{};uint64_t readback=0;int successful=0;
+        double setup_ms=0, encode_ms=0; int measured=0;
+        auto allocations = reinterpret_cast<uint32_t (*)(void*)>(
+            GetProcAddress(GetModuleHandleW(L"RelaxDesk.Native.dll"), "rd_encoder_surface_allocations"));
         for(int i=0;i<70;++i){MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
             if(i==20)MoveWindow(static_cast<HWND>(child),0,0,600,340,TRUE);
             if(i==30)ShowWindow(parent,SW_MINIMIZE);if(i==35)ShowWindow(parent,SW_SHOWNOACTIVATE);
@@ -33,7 +36,16 @@ static int render_test(){
             if(i==5){int32_t extreme[2]={INT32_MAX,INT32_MIN};memcpy(metadata.data()+16,extreme,sizeof(extreme));}
             if(i==6){int32_t restored[2]={10,10};memcpy(metadata.data()+16,restored,sizeof(restored));}
             const uint8_t* data=nullptr;uint32_t bytes=0;int key=0;int64_t time=0;
-            HRESULT hr=rd_encoder_bgra(encoder,pixels.data(),static_cast<uint32_t>(pixels.size()),i*333333LL,0,&data,&bytes,&key,&time);require(hr,"encode");if(hr==S_FALSE)continue;
+            if(i>=8)for(size_t p=0;p<pixels.size();p+=4)pixels[p]=(i%2==0)?50:130;
+            HRESULT hr=rd_encoder_bgra(encoder,pixels.data(),static_cast<uint32_t>(pixels.size()),i*333333LL,0,&data,&bytes,&key,&time);require(hr,"encode");
+            if(i>=8){
+                rd_encode_timing encoder_timing{};
+                require(rd_encoder_timing(encoder,&encoder_timing),"encode timing");
+                setup_ms+=encoder_timing.surface_setup_ms;
+                encode_ms+=encoder_timing.total_ms;
+                ++measured;
+            }
+            if(hr==S_FALSE)continue;
             hr=rd_decoder_gpu_frame(decoder,data,bytes,time,&frame);require(hr,"decode surface");if(hr==S_FALSE)continue;
             rd_decode_timing timing{};require(rd_decoder_timing(decoder,&timing),"decode timing");readback+=timing.readback_bytes;
             if(!renderer)require(rd_renderer_create(frame,child,&renderer),"create renderer");
@@ -48,10 +60,19 @@ static int render_test(){
                     printf("pointer_case=%d expected_bgr=%d,%d,%d actual_bgr=%u,%u,%u\n",i,expected_b,expected_g,expected_r,probe&255,(probe>>8)&255,(probe>>16)&255);
                     throw std::runtime_error("GPU monochrome/masked/alpha pointer mismatch");}}
                 if(i==0){uint32_t color=0;require(rd_renderer_probe_pixel(renderer,10,10,&color),"GPU cursor pixel");if((color&0xffffff)!=0x140afa)throw std::runtime_error("GPU cursor color mismatch");uint32_t background=0;require(rd_renderer_probe_pixel(renderer,100,100,&background),"GPU video pixel");int r=(background>>16)&255,g=(background>>8)&255,b=background&255;if(abs(r-160)>15||abs(g-80)>15||abs(b-50)>15)throw std::runtime_error("GPU video color mismatch");}
+                if(time>=8*333333LL){
+                    uint32_t color=0;require(rd_renderer_probe_pixel(renderer,100,100,&color),"reused NV12 frame pixel");
+                    int expected_b=(time/333333LL)%2==0?50:130;
+                    if(abs(static_cast<int>(color&255)-expected_b)>15)throw std::runtime_error("reused NV12 frame pixel mismatch");
+                }
                 hr=rd_renderer_present(renderer,&stats);require(hr,"present");if(hr==S_OK)++successful;}
             rd_gpu_frame_destroy(frame);frame=nullptr;Sleep(10);
         }
         if(successful<30||stats.resizes<2||!stats.skipped||readback||stats.full_frame_readback_bytes)throw std::runtime_error("render/pause/resize/readback assertions");
+        uint32_t surfaces=allocations ? allocations(encoder) : 70;
+        if(allocations && (surfaces==0 || surfaces>=70))throw std::runtime_error("NV12 surfaces were not reused");
+        printf("encoder_metrics submitted=70 nv12_allocations=%u setup_mean_ms=%.4f frame_mean_ms=%.4f measured=%d\n",
+            surfaces,setup_ms/measured,encode_ms/measured,measured);
         printf("PASS actual GPU SwapChain presents=%d skipped=%llu resizes=%llu full_frame_readback_bytes=%llu cursor_upload_bytes=%llu (explicit test-only 1-pixel probes)\n",successful,stats.skipped,stats.resizes,readback,stats.cursor_upload_bytes);
         rd_renderer_destroy(renderer);renderer=nullptr;rd_decoder_destroy(decoder);decoder=nullptr;rd_encoder_destroy(encoder);encoder=nullptr;require(rd_window_destroy(child),"destroy child");child=nullptr;DestroyWindow(parent);parent=nullptr;
         rd_live_resources live{};rd_get_live_resources(&live);if(live.captures||live.encoders||live.decoders||live.frames||live.renderers||live.windows||live.callbacks)throw std::runtime_error("native resource leak");printf("PASS native contexts/frame leases/render HWND/async callbacks released: all live counters zero\n");return 0;

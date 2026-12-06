@@ -3,6 +3,8 @@
 #include <wmcodecdsp.h>
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <array>
+#include <wrl/implements.h>
 #include <cmath>
 #include <sstream>
 #include <iomanip>
@@ -246,6 +248,25 @@ float4 ps_decode_bgra(float4 pos : SV_Position) : SV_Target {
 }
 )";
 
+// The MFT may retain input after ProcessInput and even after it produces
+// output. Each slot is released by its tracked sample, not by frame count.
+struct nv12_recycle : Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IMFAsyncCallback> {
+    std::atomic<bool> busy{false};
+    STDMETHODIMP GetParameters(DWORD*, DWORD*) override { return E_NOTIMPL; }
+    STDMETHODIMP Invoke(IMFAsyncResult*) override {
+        busy.store(false);
+        return S_OK;
+    }
+};
+
+struct nv12_input {
+    ComPtr<nv12_recycle> recycle;
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> y, uv;
+    ComPtr<ID3D11VideoProcessorOutputView> output;
+};
+
 struct encoder_context {
     resource_counter tracked{1};
     runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps;bool hardware=false,input_ready=false,hlsl_color=false;
@@ -418,12 +439,67 @@ struct encoder_context {
         *data=encoded.data();*bytes=static_cast<UINT>(encoded.size());timing.pack_ms=elapsed_ms(pack_start);return S_OK;
     }
     UINT input_width=0,input_height=0;
+    std::array<nv12_input, 4> input_surfaces;
+    uint32_t input_surfaces_created = 0;
+
+    ComPtr<IMFSample> prepare_input(nv12_input& slot) {
+        auto* device = capture->graphics.device.Get();
+        if (!slot.texture) {
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = width; desc.Height = height; desc.MipLevels = desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_NV12; desc.SampleDesc.Count = 1; desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            check(device->CreateTexture2D(&desc, nullptr, &slot.texture), "NV12 input texture");
+            ++input_surfaces_created;
+        }
+        if (hlsl_color && !slot.uv) {
+            D3D11_RENDER_TARGET_VIEW_DESC view{};
+            view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            view.Format = DXGI_FORMAT_R8_UNORM;
+            check(device->CreateRenderTargetView(slot.texture.Get(), &view, slot.y.ReleaseAndGetAddressOf()), "NV12 Y RTV");
+            view.Format = DXGI_FORMAT_R8G8_UNORM;
+            check(device->CreateRenderTargetView(slot.texture.Get(), &view, &slot.uv), "NV12 UV RTV");
+        } else if (!hlsl_color && !slot.output) {
+            D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC view{};
+            view.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+            check(video->CreateVideoProcessorOutputView(slot.texture.Get(), enumerator.Get(), &view, &slot.output), "NV12 processor output");
+        }
+
+        ComPtr<IMFMediaBuffer> buffer;
+        check(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), slot.texture.Get(), 0, FALSE, &buffer), "MFCreateDXGISurfaceBuffer");
+        ComPtr<IMFSample> sample;
+        if (!slot.recycle) {
+            check(MFCreateSample(&sample), "GPU sample");
+            check(sample->AddBuffer(buffer.Get()), "GPU sample buffer");
+            return sample;
+        }
+        ComPtr<IMFTrackedSample> tracked_sample;
+        check(MFCreateTrackedSample(&tracked_sample), "tracked GPU sample");
+        check(tracked_sample.As(&sample), "tracked sample interface");
+        check(sample->AddBuffer(buffer.Get()), "GPU sample buffer");
+        check(tracked_sample->SetAllocator(slot.recycle.Get(), nullptr), "track GPU sample");
+        return sample;
+    }
+
     ComPtr<IMFSample> gpu_sample(){
         if(!capture||!capture->texture)check(E_UNEXPECTED,"capture before GPU encode");
         auto setup_start=ticks();D3D11_TEXTURE2D_DESC source{};capture->texture->GetDesc(&source);if(source.Width!=input_width||source.Height!=input_height)check(DXGI_ERROR_ACCESS_LOST,"encoder capture dimensions changed");
-        // New input surface per submitted sample: an asynchronous encoder may retain it after ProcessInput returns.
-        D3D11_TEXTURE2D_DESC desc{};desc.Width=width;desc.Height=height;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_NV12;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_RENDER_TARGET;
-        ComPtr<ID3D11Texture2D> nv12;check(capture->graphics.device->CreateTexture2D(&desc,nullptr,&nv12),"NV12 input texture");
+        // A driver can retain more samples than the cache. Keep the cache
+        // bounded and use a transient surface if all four are still busy.
+        nv12_input transient;
+        nv12_input* slot = &transient;
+        for (auto& candidate : input_surfaces) {
+            if (!candidate.recycle) {
+                candidate.recycle = Microsoft::WRL::Make<nv12_recycle>();
+                check(candidate.recycle ? S_OK : E_OUTOFMEMORY, "NV12 recycle callback");
+            }
+            if (!candidate.recycle->busy.exchange(true)) { slot = &candidate; break; }
+        }
+        ComPtr<IMFSample> sample;
+        try { sample = prepare_input(*slot); }
+        catch (...) {
+            if (slot->recycle) slot->recycle->busy.store(false);
+            throw;
+        }
         if(hlsl_color){
             auto* dev=capture->graphics.device.Get();
             auto* ctx=capture->graphics.commands.Get();
@@ -441,12 +517,6 @@ struct encoder_context {
                 check(dev->CreateShaderResourceView(src_tex,nullptr,&cached_bgra_srv),"encoder BGRA SRV");
                 cached_bgra_tex=src_tex;
             }
-            D3D11_RENDER_TARGET_VIEW_DESC ry{},ruv{};
-            ry.Format=DXGI_FORMAT_R8_UNORM;ry.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
-            ruv.Format=DXGI_FORMAT_R8G8_UNORM;ruv.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
-            ComPtr<ID3D11RenderTargetView> y_rtv,uv_rtv;
-            check(dev->CreateRenderTargetView(nv12.Get(),&ry,&y_rtv),"NV12 Y RTV");
-            check(dev->CreateRenderTargetView(nv12.Get(),&ruv,&uv_rtv),"NV12 UV RTV");
             timing.surface_setup_ms=elapsed_ms(setup_start);
             auto color_submit_start=ticks();
             if(profile_open)ctx->End(color_start.Get());
@@ -458,14 +528,14 @@ struct encoder_context {
             ID3D11Buffer* cb=color_cb.Get();
             ctx->PSSetConstantBuffers(0,1,&cb);
             ID3D11ShaderResourceView* srv=cached_bgra_srv.Get();
-            ID3D11RenderTargetView* rtv=y_rtv.Get();
+            ID3D11RenderTargetView* rtv=slot->y.Get();
             ctx->OMSetRenderTargets(1,&rtv,nullptr);
             ctx->PSSetShaderResources(0,1,&srv);
             ctx->PSSetShader(encode_y_ps.Get(),nullptr,0);
             D3D11_VIEWPORT vpy{0.0f,0.0f,static_cast<float>(width),static_cast<float>(height),0.0f,1.0f};
             ctx->RSSetViewports(1,&vpy);
             ctx->Draw(3,0);
-            rtv=uv_rtv.Get();
+            rtv=slot->uv.Get();
             ctx->OMSetRenderTargets(1,&rtv,nullptr);
             ctx->PSSetShader(encode_uv_ps.Get(),nullptr,0);
             D3D11_VIEWPORT vpuv{0.0f,0.0f,static_cast<float>(width/2),static_cast<float>(height/2),0.0f,1.0f};
@@ -479,8 +549,6 @@ struct encoder_context {
         }else{
             D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in{};in.ViewDimension=D3D11_VPIV_DIMENSION_TEXTURE2D;
             ComPtr<ID3D11VideoProcessorInputView> input;check(video->CreateVideoProcessorInputView(capture->texture.Get(),enumerator.Get(),&in,&input),"BGRA processor input");
-            D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC out{};out.ViewDimension=D3D11_VPOV_DIMENSION_TEXTURE2D;
-            ComPtr<ID3D11VideoProcessorOutputView> output;check(video->CreateVideoProcessorOutputView(nv12.Get(),enumerator.Get(),&out,&output),"NV12 processor output");
             RECT source_area{0,0,static_cast<LONG>(input_width),static_cast<LONG>(input_height)};
             RECT output_area{0,0,static_cast<LONG>(width),static_cast<LONG>(height)};
             video_commands->VideoProcessorSetStreamSourceRect(processor.Get(),0,TRUE,&source_area);
@@ -489,9 +557,9 @@ struct encoder_context {
             D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb{};rgb.RGB_Range=0;rgb.YCbCr_Matrix=1;rgb.Nominal_Range=2;
             D3D11_VIDEO_PROCESSOR_COLOR_SPACE yuv{};yuv.YCbCr_Matrix=1;yuv.Nominal_Range=1;
             video_commands->VideoProcessorSetStreamColorSpace(processor.Get(),0,&rgb);video_commands->VideoProcessorSetOutputColorSpace(processor.Get(),&yuv);
-            D3D11_VIDEO_PROCESSOR_STREAM stream{};stream.Enable=TRUE;stream.pInputSurface=input.Get();timing.surface_setup_ms=elapsed_ms(setup_start);auto color_submit_start=ticks();if(profile_open)capture->graphics.commands->End(color_start.Get());check(video_commands->VideoProcessorBlt(processor.Get(),output.Get(),0,1,&stream),"GPU BGRA -> NV12");if(profile_open){capture->graphics.commands->End(color_end.Get());capture->graphics.commands->End(disjoint.Get());profile_open=false;profile_pending=true;}timing.color_submit_ms=elapsed_ms(color_submit_start);
+            D3D11_VIDEO_PROCESSOR_STREAM stream{};stream.Enable=TRUE;stream.pInputSurface=input.Get();timing.surface_setup_ms=elapsed_ms(setup_start);auto color_submit_start=ticks();if(profile_open)capture->graphics.commands->End(color_start.Get());check(video_commands->VideoProcessorBlt(processor.Get(),slot->output.Get(),0,1,&stream),"GPU BGRA -> NV12");if(profile_open){capture->graphics.commands->End(color_end.Get());capture->graphics.commands->End(disjoint.Get());profile_open=false;profile_pending=true;}timing.color_submit_ms=elapsed_ms(color_submit_start);
         }
-        ComPtr<IMFMediaBuffer> buffer;check(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D),nv12.Get(),0,FALSE,&buffer),"MFCreateDXGISurfaceBuffer");ComPtr<IMFSample> sample;check(MFCreateSample(&sample),"GPU sample");check(sample->AddBuffer(buffer.Get()),"GPU sample buffer");return sample;
+        return sample;
     }
 };
 struct decoder_context {
@@ -714,6 +782,9 @@ RD int32_t rd_decoder_gpu_frame(void* decoder,const uint8_t* data,uint32_t bytes
 RD int32_t rd_decoder_timing(void* decoder,rd_decode_timing* timing){if(!decoder||!timing)return E_INVALIDARG;return guarded([&]{auto& d=*static_cast<decoder_context*>(decoder);d.lifetime.verify();*timing=d.timing;});}
 RD void rd_gpu_frame_destroy(void* frame){delete static_cast<gpu_frame*>(frame);}
 
+RD uint32_t rd_encoder_surface_allocations(void* encoder) {
+    return encoder ? static_cast<encoder_context*>(encoder)->input_surfaces_created : 0;
+}
 RD int32_t rd_encoder_timing(void* encoder,rd_encode_timing* timing){if(!encoder||!timing)return E_INVALIDARG;return guarded([&]{auto& e=*static_cast<encoder_context*>(encoder);e.lifetime.verify();*timing=e.timing;});}
 
 RD int32_t rd_color_convert_nv12_roundtrip(const uint8_t* src_bgra,uint32_t width,uint32_t height,int hardware,int optimized,uint8_t* nv12_out,uint32_t nv12_capacity,uint8_t* recon_bgra_out,uint32_t bgra_capacity){

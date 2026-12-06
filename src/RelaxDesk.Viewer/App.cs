@@ -287,7 +287,7 @@ public sealed partial class ViewerWindow : Window
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: diagnosticId);
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
-        var decoded = new LatestQueue<(DecodedMedia Frame, string? Transport, long ReceivedAt)>(1); var cpu = new CpuBitmapRenderer(image);
+        var decoded = new LatestQueue<(DecodedMedia Frame, string? Transport, long ReceivedAt)>(1, item => item.Frame.Dispose()); var cpu = new CpuBitmapRenderer(image);
         cpu.SetPointerVisible(remotePointerVisible);
         var metrics = new PipelineMetrics(); long readbackBytes = 0, gpuFrames = 0, cpuFrames = 0, skipped = 0; int resizeCount = 0, simulatedLosses = 0, keyframeRequests = 0, rendererGenerations = 0, idleRepaints = 0;
         var roundTrip=new ControlRoundTrip();
@@ -400,9 +400,17 @@ public sealed partial class ViewerWindow : Window
             {
             if (!decoded.TryRead(out var submission)) return;
             var frame = submission.Frame;
-            if(!AcceptVideoFrame(frame.Frame)){Interlocked.Increment(ref skipped);return;}
-            InjectPipelineFault("cpu-submit");
-            metrics.Add("render_submit", cpu.Submit(frame));if(!viewportInputReady)ApplyViewport(); metrics.Add("decode", frame.DecodeMilliseconds);
+            try
+            {
+                if(!AcceptVideoFrame(frame.Frame)){Interlocked.Increment(ref skipped);return;}
+                InjectPipelineFault("cpu-submit");
+                metrics.Add("render_submit", cpu.Submit(frame));
+            }
+            finally
+            {
+                if (!cpu.IsRetaining(frame)) frame.Dispose();
+            }
+            if(!viewportInputReady)ApplyViewport(); metrics.Add("decode", frame.DecodeMilliseconds);
             metrics.Add("readback", frame.Timing.ReadbackMs); metrics.Add("decode_to_render_submit", Stopwatch.GetElapsedTime(frame.DecodedAt).TotalMilliseconds);
             metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(submission.ReceivedAt).TotalMilliseconds);
             Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport);
@@ -918,7 +926,12 @@ public sealed partial class ViewerWindow : Window
                             }
                         }
                         stage = "cpu-decode"; InjectPipelineFault(stage);
-                        var pixels = decoder.Decode(frame); if (pixels is not null) { Interlocked.Add(ref readbackBytes, checked((long)pixels.Timing.ReadbackBytes)); decoded.Write((pixels, transport, receivedAt)); }
+                        var pixels = decoder.DecodePooled(frame);
+                        if (pixels is not null)
+                        {
+                            Interlocked.Add(ref readbackBytes, checked((long)pixels.Timing.ReadbackBytes));
+                            if (!decoded.Write((pixels, transport, receivedAt))) pixels.Dispose();
+                        }
                         BudgetReached();
                     }
                 }
@@ -974,6 +987,8 @@ public sealed partial class ViewerWindow : Window
                 NetworkChange.NetworkAddressChanged -= NetworkChanged;
                 NetworkChange.NetworkAvailabilityChanged -= NetworkChanged;
             }
+            decoded.Complete();
+            while (decoded.TryRead(out var abandoned)) abandoned.Frame.Dispose();
             sessionToolbar?.SetScreenRefresh(null);
             heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
             try { await fileRecovery; } catch (Exception) { }

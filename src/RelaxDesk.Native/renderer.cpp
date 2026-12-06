@@ -377,8 +377,8 @@ struct renderer_context {
     }
     HRESULT present(){
         lifetime.verify();if(!drawn)return S_FALSE;auto start=ticks();HRESULT hr=swap->Present(0,DXGI_PRESENT_DO_NOT_WAIT);last_present=hr;timing.present_ms=elapsed_ms(start);drawn=false;
-        // Flip-model Present changes the backbuffer binding; do not retain a view to the previous buffer.
-        graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);output_view.Reset();render_target.Reset();backbuffer.Reset();
+        // D3D11 rotates buffer zero automatically. Each draw binds the cached RTV again.
+        graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
         if(hr==DXGI_STATUS_OCCLUDED){visibility.presented(hr,GetTickCount64());++timing.skipped;++timing.occluded;return S_FALSE;}
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING){++timing.skipped;++timing.busy;return S_FALSE;}
         check(hr,"swapchain Present");

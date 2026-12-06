@@ -176,3 +176,15 @@ Join records by `session_id` and `source_window_start_100ns`. Sum repeated recor
 Compare Host `captured` with approximately 480,000 frames in a full window of continuous audio. Compare `captured` minus `silence_suppressed` with `sent`, then compare `sent` with Viewer `received` and `received` with `wasapi_written`. The Viewer also records `late_dropped` when its A/V clock rejects samples. WASAPI writes count frames accepted by the device buffer after sample-level drift correction. A later device flush can discard frames that were already counted as written.
 
 Host `send_queue_dropped` counts frames evicted by the bounded send queue, using the discarded samples' timestamps. Host `audio_write` groups complete packet write attempts by their first source sample and reports attempts, failures, total and maximum elapsed microseconds, and counts at or above 20 and 50 ms. Divide total time by attempts for the mean. Timing covers submission of the header and payload as one stream write or one Datagram. It excludes capture and encoder queueing.
+
+### Media buffer and RGB compression comparison
+
+Run the managed buffer regression and microbenchmark after building Release.
+
+```powershell
+dotnet run --project src/RelaxDesk.Smoke -c Release -- --media-buffer-contracts
+```
+
+The 1080p Deflate fixture compares the allocating and pooled decode paths after warm-up, using thread allocations and elapsed time per frame. The RGB comparison starts with an already encoded tile candidate and checks selected payload size and decoded pixels against full comparison. It measures the scanline comparison stage.
+
+For the hardware encoder comparison, run `build/native/Release/RelaxDesk.NativeProbe.exe --render-test`. To measure the baseline with the same changing-pixel workload, copy the probe beside the pre-change native DLL and run it from that directory. Compare `encoder_metrics` across runs on the same GPU and driver. The probe submits 70 synthetic 640×360 frames and averages native timings over the final 62. It also checks decoded pixels, window resizing, and resource cleanup.

@@ -97,8 +97,12 @@ public sealed class LatestQueue<T>
 {
     readonly Channel<T> channel;
     long dropped;
-    public LatestQueue(int capacity = 2) => channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
-    { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true }, _ => Interlocked.Increment(ref dropped));
+    public LatestQueue(int capacity = 2, Action<T>? onDrop = null) => channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
+    { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true }, item =>
+    {
+        Interlocked.Increment(ref dropped);
+        onDrop?.Invoke(item);
+    });
     public long Dropped => Interlocked.Read(ref dropped);
     public int Depth => channel.Reader.Count;
     public bool Write(T value) => channel.Writer.TryWrite(value);

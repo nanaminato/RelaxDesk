@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
-using System.Security.Cryptography;
 
 namespace RelaxDesk.Core;
 
@@ -18,18 +17,19 @@ public static class LosslessRgbTiles
         int count = TileCount(height, columns);
         if (count > Literal) return null;
 
-        var earlier = new Dictionary<ulong, int>();
+        var earlier = new Dictionary<int, int>(count);
         ushort[] references = new ushort[count];
         Span<byte> tilePixels = stackalloc byte[TileSide * TileSide * 4];
-        Span<byte> digest = stackalloc byte[32];
         int reusedBytes = 0;
         for (int i = 0; i < count; i++)
         {
             var tile = GetTile(i, columns, width, height);
-            var packed = tilePixels[..tile.Bytes];
-            Pack(pixels, width, tile, packed);
-            SHA256.HashData(packed, digest);
-            ulong hash = BinaryPrimitives.ReadUInt64LittleEndian(digest);
+            var candidate = new HashCode();
+            candidate.Add(tile.Width);
+            candidate.Add(tile.Height);
+            for (int row = 0; row < tile.Height; row++)
+                candidate.AddBytes(pixels.Slice(Offset(width, tile, row), tile.RowBytes));
+            int hash = candidate.ToHashCode();
             if (earlier.TryGetValue(hash, out int previous) && Matches(pixels, width, tile, GetTile(previous, columns, width, height)))
             {
                 references[i] = (ushort)previous;

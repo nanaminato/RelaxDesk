@@ -24,6 +24,7 @@ if (args is ["--office-suite-source", _, _] or ["--office-suite-source", _, _, "
 }
 if(args is ["--diagnostic-log-contracts",var diagnosticFixtures]){try{await RelaxDesk.Windows.DiagnosticLogContracts.Run(diagnosticFixtures);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is [var networkHost,"--network-impairment",var networkMode]){try{await NetworkImpairmentSmoke.Run(networkHost,networkMode);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
+if (args is ["--media-buffer-contracts"]) { MediaBufferChecks.Run(); return; }
 if(args is ["--capture-refresh-contracts"]){try{RelaxDesk.Windows.CaptureRefreshContracts.Run();}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
 if(args is [var videoHost,"--video-settings",var videoMode]){try{if(videoMode is not ("h264" or "deflate" or "static"))throw new ArgumentException("Video test codec");await VideoSettingsSmoke.Run(videoHost,videoMode=="deflate",videoMode=="static");}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
 if(args is ["--history-store-contracts",var historyFixtures]){try{await RelaxDesk.Windows.ConnectionHistoryContracts.Run(historyFixtures);}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}

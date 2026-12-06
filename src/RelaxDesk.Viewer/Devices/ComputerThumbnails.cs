@@ -32,17 +32,18 @@ internal sealed class ComputerThumbnails(string directory)
     public Task Save(Guid id, DecodedMedia frame)
     {
         int revision = Volatile.Read(ref generation);
+        // Copy the thumbnail before returning control to the renderer that owns the frame.
+        int sourceWidth = frame.Frame.Width, sourceHeight = frame.Frame.Height;
+        double scale = Math.Min(1, Math.Min(240d / sourceWidth, 135d / sourceHeight));
+        int width = Math.Max(1, (int)(sourceWidth * scale)), height = Math.Max(1, (int)(sourceHeight * scale));
+        byte[] bytes = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                Buffer.BlockCopy(frame.Pixels, ((y * sourceHeight / height) * sourceWidth + x * sourceWidth / width) * 4,
+                    bytes, (y * width + x) * 4, 4);
+
         return Task.Run(() =>
         {
-            int sourceWidth = frame.Frame.Width, sourceHeight = frame.Frame.Height;
-            double scale = Math.Min(1, Math.Min(240d / sourceWidth, 135d / sourceHeight));
-            int width = Math.Max(1, (int)(sourceWidth * scale)), height = Math.Max(1, (int)(sourceHeight * scale));
-            byte[] bytes = new byte[width * height * 4];
-            for (int y = 0; y < height; y++)
-                for (int x = 0; x < width; x++)
-                    Buffer.BlockCopy(frame.Pixels, ((y * sourceHeight / height) * sourceWidth + x * sourceWidth / width) * 4,
-                        bytes, (y * width + x) * 4, 4);
-
             var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, bytes, width * 4);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));

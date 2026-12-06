@@ -58,13 +58,19 @@ public sealed class H264444Codec
 
     public byte[] Decode(byte[] data, int width, int height, CancellationToken cancellation)
     {
-        int size = PixelBytes(width, height);
-        if (!Has444Sps(data)) throw new InvalidDataException("Missing H.264 4:4:4 SPS");
-        var pixels = Run(["-threads", "2", "-max_pixels", "8294400",
-            "-f", "h264", "-i", "pipe:0", "-frames:v", "1", "-threads", "2", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"],
-            data, size, cancellation);
-        if (pixels.Length != size) throw new InvalidDataException("Unexpected H.264 4:4:4 frame size");
+        byte[] pixels = new byte[PixelBytes(width, height)];
+        DecodeInto(data, width, height, pixels, cancellation);
         return pixels;
+    }
+
+    internal void DecodeInto(byte[] data, int width, int height, byte[] pixels, CancellationToken cancellation)
+    {
+        int size = PixelBytes(width, height);
+        if (pixels.Length != size) throw new ArgumentException("Unexpected BGRA buffer size", nameof(pixels));
+        if (!Has444Sps(data)) throw new InvalidDataException("Missing H.264 4:4:4 SPS");
+        _ = RunAsync(["-threads", "2", "-max_pixels", "8294400",
+            "-f", "h264", "-i", "pipe:0", "-frames:v", "1", "-threads", "2", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"],
+            data, size, cancellation, pixels).GetAwaiter().GetResult();
     }
 
     static int PixelBytes(int width, int height)
@@ -103,7 +109,7 @@ public sealed class H264444Codec
     byte[] Run(string[] arguments, byte[] input, int limit, CancellationToken cancellation) =>
         RunAsync(arguments, input, limit, cancellation).GetAwaiter().GetResult();
 
-    async Task<byte[]> RunAsync(string[] arguments, byte[] input, int limit, CancellationToken cancellation)
+    async Task<byte[]> RunAsync(string[] arguments, byte[] input, int limit, CancellationToken cancellation, byte[]? destination = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -131,19 +137,35 @@ public sealed class H264444Codec
         {
             var sending = Send();
             var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
-            using var result = new MemoryStream();
-            var buffer = new byte[65536];
-            int size;
-            while ((size = await process.StandardOutput.BaseStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            var stdout = process.StandardOutput.BaseStream;
+            byte[] output;
+            bool shortFrame = false;
+            if (destination is not null)
             {
-                if (result.Length + size > limit) throw new InvalidDataException("FFmpeg output exceeds media bounds");
-                result.Write(buffer, 0, size);
+                int read = await stdout.ReadAtLeastAsync(destination, destination.Length, false, ct).ConfigureAwait(false);
+                shortFrame = read != destination.Length;
+                if (!shortFrame && await stdout.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0)
+                    throw new InvalidDataException("FFmpeg output exceeds media bounds");
+                output = destination;
+            }
+            else
+            {
+                using var result = new MemoryStream();
+                var buffer = new byte[65536];
+                int size;
+                while ((size = await stdout.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                {
+                    if (result.Length + size > limit) throw new InvalidDataException("FFmpeg output exceeds media bounds");
+                    result.Write(buffer, 0, size);
+                }
+                output = result.ToArray();
             }
             await sending.ConfigureAwait(false);
             await errors.ConfigureAwait(false);
             await process.WaitForExitAsync(ct).ConfigureAwait(false);
             if (process.ExitCode != 0) throw new IOException("FFmpeg rejected this frame");
-            return result.ToArray();
+            if (shortFrame) throw new InvalidDataException("Unexpected H.264 4:4:4 frame size");
+            return output;
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {

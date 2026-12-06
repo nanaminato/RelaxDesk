@@ -4,6 +4,33 @@ namespace RelaxDesk.Core;
 
 public static class DeflateBgra
 {
+    public static (byte[] Data, bool Tiled) Encode(ReadOnlySpan<byte> pixels, byte[]? tiles = null)
+    {
+        // RFC 1951: a length/distance pair expands to at most 258 bytes
+        // and takes at least two bits, even before block overhead.
+        const int MaximumExpansion = 258 * 4;
+        if (tiles is not null && (long)tiles.Length * MaximumExpansion < pixels.Length)
+            return (tiles, true);
+
+        using var output = new MemoryStream();
+        using (var zip = new DeflateStream(output, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            if (tiles is null) zip.Write(pixels);
+            else
+            {
+                const int ChunkBytes = 64 * 1024;
+                while (!pixels.IsEmpty && output.Length < tiles.Length)
+                {
+                    int length = Math.Min(ChunkBytes, pixels.Length);
+                    zip.Write(pixels[..length]);
+                    pixels = pixels[length..];
+                }
+            }
+        }
+        return tiles is not null && (!pixels.IsEmpty || tiles.Length < output.Length)
+            ? (tiles, true) : (output.ToArray(), false);
+    }
+
     public static void Decode(MediaFrame frame, Span<byte> pixels)
     {
         if (frame.Codec != MediaCodec.DeflateBgra ||

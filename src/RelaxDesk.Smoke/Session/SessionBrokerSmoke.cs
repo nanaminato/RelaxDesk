@@ -189,17 +189,40 @@ internal static class SessionBrokerSmoke
             await Wire.Write(peer, new(AdminInputChannel.Ready, Origin: liveGrant.ToString("N")), adminTimeout.Token);
             await using var connection = await accepting;
             await connection.Release(adminTimeout.Token);
-            await connection.SelectDisplay("all", adminTimeout.Token);
-            await connection.Send(new("move"), adminTimeout.Token);
+            var access = new AccessGate();
+            access.Approve(inputVersion: InputProtocol.Version);
+            access.RevokeInput();
+            Check(!await connection.Send(new("move"), adminTimeout.Token, display: "all", stillAuthorized: () => access.InputAuthorized));
+            access.Approve(inputVersion: InputProtocol.Version);
+            var forwarding = connection.Send(new("move"), adminTimeout.Token, display: "all", stillAuthorized: () => access.InputAuthorized);
+            var releaseAfterInput = connection.Release(adminTimeout.Token);
+            Check(await forwarding);
+            await releaseAfterInput;
             Check(await Wire.Read(peer, adminTimeout.Token) == new Packet("admin-input-release", 1, Origin: liveGrant.ToString("N")));
             Check(await Wire.Read(peer, adminTimeout.Token) == new Packet("admin-input-display", 2, Text: "all", Origin: liveGrant.ToString("N")));
             var command = await Wire.Read(peer, adminTimeout.Token);
             Check(command == new Packet("admin-input", 3, Origin: liveGrant.ToString("N"), Input: new("move")));
-            Check(await Wire.Read(peer, adminTimeout.Token) == new Packet("admin-input-heartbeat", 4, Origin: liveGrant.ToString("N")));
-            var closing = connection.End(adminTimeout.Token);
+            Check(await Wire.Read(peer, adminTimeout.Token) == new Packet("admin-input-release", 4, Origin: liveGrant.ToString("N")));
+            Check(await Wire.Read(peer, adminTimeout.Token) == new Packet("admin-input-heartbeat", 5, Origin: liveGrant.ToString("N")));
             string binding = liveGrant.ToString("N");
+            var text = new RemoteInput("text", Text: new string('中', InputProtocol.MaximumTextUnits));
+            Task<bool>? inFlight = null, queued = null;
+            Func<bool> stillAuthorized = () => access.InputAuthorized;
+            Check(access.TryExecuteInput(InputProtocol.Encode(text, 1), () =>
+                inFlight = connection.Send(text, adminTimeout.Token, stillAuthorized: stillAuthorized)));
+            Check(inFlight is { IsCompleted: false });
+            Check(access.TryExecuteInput(InputProtocol.Encode(new("move"), 2), () =>
+                queued = connection.Send(new("move"), adminTimeout.Token, stillAuthorized: stillAuthorized)));
+            access.RevokeInput();
+            Check(queued is { IsCompleted: false });
+            var finalRelease = connection.Release(adminTimeout.Token);
+            Check(await Wire.Read(peer, adminTimeout.Token) == new Packet("admin-input", 6, Origin: binding, Input: text));
+            Check(await inFlight! && !await queued!);
+            await finalRelease;
+            Check(await Wire.Read(peer, adminTimeout.Token) == new Packet("admin-input-release", 7, Origin: binding));
+            var closing = connection.End(adminTimeout.Token);
             var endRequest = await Wire.Read(peer, adminTimeout.Token);
-            Check(endRequest == new Packet("admin-input-end", endRequest.Sequence, Origin: binding) && endRequest.Sequence >= 5);
+            Check(endRequest == new Packet("admin-input-end", endRequest.Sequence, Origin: binding) && endRequest.Sequence >= 8);
             Check(!closing.IsCompleted);
             bool lateInputRejected = false;
             try { await connection.Send(new("move"), adminTimeout.Token); }

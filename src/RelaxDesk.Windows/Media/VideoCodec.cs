@@ -91,9 +91,15 @@ public sealed class H264Decoder : IDisposable
     public byte[]? Decode(byte[] data, long timestamp)
     {
         var output = new byte[size];
+        return DecodeInto(data, timestamp, output) ? output : null;
+    }
+
+    internal bool DecodeInto(byte[] data, long timestamp, byte[] output)
+    {
+        if (output.Length != size) throw new ArgumentException("Unexpected BGRA buffer size", nameof(output));
         int hr = NativeMethods.rd_decoder_frame(context.Value, data, (uint)data.Length, timestamp, output, (uint)output.Length);
         NativeMethods.Check(hr);
-        return hr == 1 ? null : output;
+        return hr != 1;
     }
     public void Dispose() => context.Dispose();
 }

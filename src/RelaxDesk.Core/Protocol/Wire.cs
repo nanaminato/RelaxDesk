@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 namespace RelaxDesk.Core;
 
 public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height = 0, byte[]? Data = null, string? Text = null, int X = 0, int Y = 0, int Code = 0, bool Up = false, double CaptureMs = 0, double EncodeMs = 0, string[]? Capabilities = null, string[]? Features = null, string? Origin = null, long Revision = 0, string? DataTicket = null, bool FileResume = false, string? FileScope = null,int InputVersion=0,RemoteInput? Input=null,string? ClipboardTicket=null,int DisplayVersion=0,DisplaySessionInfo? DisplayState=null,string? DisplayId=null,long DisplayGeneration=0,string? AudioTicket=null,int VideoVersion=0,VideoSettings? VideoSettings=null,
@@ -37,18 +38,21 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
 {
     public override string ToString() => $"Packet kind={Kind} sequence={Sequence} (payload redacted)";
 }
+[JsonSerializable(typeof(Packet))]
+internal sealed partial class PacketJsonContext : JsonSerializerContext;
+
 public static class Wire
 {
     public const int Limit = 32 * 1024 * 1024;
     const int CombinedWriteLimit = 4096;
-    static readonly JsonSerializerOptions StrictAdmission = new()
+    static readonly PacketJsonContext StrictAdmission = new(new JsonSerializerOptions
     {
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
         AllowDuplicateProperties = false
-    };
+    });
     public static async Task Write(Stream stream, Packet packet, CancellationToken ct = default)
     {
-        byte[] body = JsonSerializer.SerializeToUtf8Bytes(packet);
+        byte[] body = JsonSerializer.SerializeToUtf8Bytes(packet, PacketJsonContext.Default.Packet);
         try { await WriteBody(stream, body, ct); }
         finally
         {
@@ -83,32 +87,41 @@ public static class Wire
     public static async Task<Packet> Read(Stream stream, CancellationToken ct = default, int maximumLength = Limit)
     {
         if (maximumLength is < 2 or > Limit) throw new ArgumentOutOfRangeException(nameof(maximumLength));
-        byte[] header = new byte[4]; await stream.ReadExactlyAsync(header, ct);
-        int length = BinaryPrimitives.ReadInt32LittleEndian(header);
+        byte[] header = ArrayPool<byte>.Shared.Rent(sizeof(int));
+        int length;
+        try
+        {
+            await stream.ReadExactlyAsync(header.AsMemory(0, sizeof(int)), ct);
+            length = BinaryPrimitives.ReadInt32LittleEndian(header);
+        }
+        finally { ArrayPool<byte>.Shared.Return(header); }
         if (length < 2 || length > maximumLength) throw new InvalidDataException("Invalid packet length");
-        byte[] body = new byte[length];
+        byte[] body = ArrayPool<byte>.Shared.Rent(length);
         Packet? packet = null;
         try
         {
-            await stream.ReadExactlyAsync(body, ct);
-            packet = JsonSerializer.Deserialize<Packet>(body);
+            await stream.ReadExactlyAsync(body.AsMemory(0, length), ct);
+            packet = JsonSerializer.Deserialize(body.AsSpan(0, length), PacketJsonContext.Default.Packet);
             if (packet is null || string.IsNullOrWhiteSpace(packet.Kind)) throw new InvalidDataException("Missing packet type");
             if (packet.Kind is TotpExchange.Challenge or TotpExchange.Response or TotpExchange.Cancelled or
                 TotpExchange.Accepted or TotpExchange.Rejected)
-                packet = JsonSerializer.Deserialize<Packet>(body, StrictAdmission)!;
+                packet = JsonSerializer.Deserialize(body.AsSpan(0, length), StrictAdmission.Packet)!;
             return packet;
         }
         finally
         {
-            if (packet is null || packet.Kind is FullControlProtocol.PasswordRequest or TotpExchange.Response)
-                System.Security.Cryptography.CryptographicOperations.ZeroMemory(body);
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(body.AsSpan(0, length));
+            ArrayPool<byte>.Shared.Return(body);
         }
     }
 }
 public sealed class AccessGate
 {
     readonly object sync = new();
-    bool approved, inputAllowed, inputRevoked;
+    bool approved;
+    volatile bool inputAllowed, inputRevoked;
+    // For an already admitted asynchronous write, after it acquires the IPC writer.
+    public bool InputAuthorized => inputAllowed && !inputRevoked;
     readonly HashSet<string> features = [];
     public bool Approved { get { lock (sync) return approved; } }
     private long sequence;
@@ -165,7 +178,8 @@ public sealed class AccessGate
             sequence = p.Sequence; return true;
         }
     }
-    // Revocation waits for active injection. Valid late packets are consumed without injecting.
+    // Revocation serializes with inline injection. Asynchronous forwarding reserves
+    // its place here and rechecks authorization before writing to the worker.
     public bool TryExecuteInput(Packet packet, Action inject)
     {
         lock (sync) { if (!AcceptInput(packet, discardRevoked: true)) return false; if (!inputRevoked) inject(); return true; }

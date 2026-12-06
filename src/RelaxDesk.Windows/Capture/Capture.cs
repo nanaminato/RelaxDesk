@@ -125,9 +125,17 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     public byte[] ReadPixels(CapturedFrame frame)
     {
         byte[] pixels = new byte[checked(frame.Width * frame.Height * 4)];
-        NativeMethods.Check(NativeMethods.rd_capture_pixels(context.Value, pixels, (uint)pixels.Length));
+        ReadPixels(frame, pixels);
         return pixels;
     }
+
+    public void ReadPixels(CapturedFrame frame, byte[] destination)
+    {
+        if (destination.Length != checked(frame.Width * frame.Height * 4))
+            throw new ArgumentException("Unexpected capture buffer length", nameof(destination));
+        NativeMethods.Check(NativeMethods.rd_capture_pixels(context.Value, destination, (uint)destination.Length));
+    }
+
     public void Dispose(){cached=null;pointerShape=null;context.Dispose();}
 }
 

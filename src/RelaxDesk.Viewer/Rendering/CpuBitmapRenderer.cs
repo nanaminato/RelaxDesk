@@ -71,10 +71,19 @@ public sealed class CpuBitmapRenderer(Image image)
         }
     }
 
+    internal bool IsRetaining(DecodedMedia frame) => ReferenceEquals(retained, frame);
+
+    void Retain(DecodedMedia frame)
+    {
+        if (IsRetaining(frame)) return;
+        retained?.Dispose();
+        retained = frame;
+    }
+
     public double Submit(DecodedMedia frame)
     {
         var timer = Stopwatch.StartNew();
-        retained = frame;
+        Retain(frame);
         byte[] pixels = frame.Pixels;
         if (syncedCursorActive)
         {
@@ -107,6 +116,7 @@ public sealed class CpuBitmapRenderer(Image image)
         else image.ClearValue(FrameworkElement.CursorProperty);
         image.Source = null;
         bitmap = null;
+        retained?.Dispose();
         retained = null;
         composited = null;
     }
