@@ -23,6 +23,21 @@
 
 每项记录通过、失败或未测，附版本和复现步骤。性能采样按[比较方法](BENCHMARKS.md)和[弱网指南](WEAK-NETWORK-TESTING.md)执行；没有外部仪器时将物理 input-to-photon 标为未测。
 
+## MSTSC 对齐双机复测
+
+使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。当前验收版本 `0.4.2-roles.20261206-203847.g26e1c65` 位于 `build/mstsc-cpu-roles`。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。
+
+| 验收项 | 操作和证据 |
+| --- | --- |
+| 4:4:4 清晰度和耗时 | 在测试文档滚动场景按 [弱网指南](WEAK-NETWORK-TESTING.md) 复测 4:2:0 与 4:4:4。导出 Viewer 诊断 ZIP，记录 `decode_h264_444` 的样本数与 P50/P95，另记呈现 FPS、实际尺寸和链路速率 |
+| 混合 DPI 双屏 | 横屏和竖屏使用不同 DPI，依次测试「所有显示器」和两个独立窗口。核对两屏的边角、拖动、释放与重连后的目标屏，记录各窗口提交时延及整帧读回 |
+| 窗口跟随 | 启用「随窗口调整分辨率」，放大、缩小及最小化恢复。记录实际出画尺寸、可用输入恢复时刻及限制来源。另用 Host 的 720p 上限确认放大窗口后仍受限 |
+| 软件编码负载 | 固定输入任务和 Host 分辨率，分别使用硬件优先和仅软件。记录 CPU/GPU、实际 FPS 和帧间隔。软件限帧出现时检查提示；允许自动降分辨率的会话另记新尺寸和降档耗时 |
+| 物理连接寿命 | 在 Host 本地设置短时长或空闲超时，分别验证持续输入、仅心跳与停止输入的行为。确认到期时控制关闭，且没有卡键和旧输入重放 |
+| MSTSC 响应对照 | 在支持 RDP Host 的测试机上按同一网络与固定任务做 A/B。用同一相机拍下触发和屏幕反馈，各项记录至少 30 个样本及超时。Windows Home 上验证 RelaxDesk 物理桌面 |
+
+该角色包已通过 88 项本机解包断言。服务安装的 `--what-if` 只读预检在当前账户下返回 `UnauthorizedAccessException`，本次未取得有效预检结果。系统服务操作与上表的双机用例仍待现场验证。
+
 ## 自适应选路证据
 
 本地原生回归于 2026-12-04 使用 `e4d2eb4` x64 Host ZIP 解出的程序和 `juice.dll` 执行 `--relay-host-ice`。IPv6 ICE 数据报、迟到 STUN 候选刷新、备用 STUN 轮换、QUIC 控制与文件并发、UDP 丢失时的同会话回退、以及中断上传的 SHA-256 续传校验均通过。日志为 `build/adaptive-native-ice-role-verification/full-ice-regression.txt`。STUN 与网络故障由本地夹具模拟。
