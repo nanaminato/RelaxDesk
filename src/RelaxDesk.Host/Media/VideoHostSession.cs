@@ -134,13 +134,15 @@ internal static class VideoHostSession
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") : null;
         bool fixtureDisplays = fixtureDisplayMode is "1" or "4k" or "4k-capped";
         bool fixtureOversizedDisplays = fixtureDisplayMode is "4k" or "4k-capped";
+        bool fixtureOversizedQualityFallback = backend == "test-quality-budget" &&
+            Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") == "oversized";
         if (fixtureDisplayMode == "4k-capped") videoPolicy = videoPolicy with { MaximumBitrate = 6_000_000 };
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
         DisplayInfo[]? syntheticTopology = fixtureOversizedDisplays
             ? [new("test-primary", new(0, 0, 3840, 2160), 0, 96, 96, true, false, new string('A', 64)),
                new("test-left", new(-3840, 0, 3840, 2160), 0, 96, 96, false, false, new string('B', 64))]
-            : backend is "test-oversized-udp" or "test-video-policy" or "test-window-resolution" or "test-software-resolution-pressure"
+            : fixtureOversizedQualityFallback || backend is "test-oversized-udp" or "test-video-policy" or "test-window-resolution" or "test-software-resolution-pressure"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
         independentOnly |= fixtureOversizedDisplays;
         const int maximumIndependentDisplays = 2;
@@ -1839,7 +1841,10 @@ internal static class VideoHostSession
                             continue;
                         // The length check runs before any UDP fragment is sent.
                         usingStandby = true;
-                        await standbyVideo.Write(frame, deadline.Token);
+                        if (frame.Codec is MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles && standbyVideo is TcpTlsVideoChannel standbyTcp)
+                            await standbyTcp.WriteLossless(frame, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(20), session.Token);
+                        else
+                            await standbyVideo.Write(frame, deadline.Token);
                         RetireInitialVideoPath();
                     }
                     metrics.Add("send", timer.Elapsed.TotalMilliseconds); metrics.Add("capture", frame.CaptureMicroseconds / 1000d); metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
@@ -2081,8 +2086,9 @@ internal static class VideoHostSession
         { if (update is not null) pointerUpdated!(update, source); }
         ICaptureBackend? capture = null; H264Encoder? encoder = null;
         bool measureChromaCpu = backend == "test-h264-444-backpressure";
-        bool simulateQualityFallbackFailure = backend == "test-quality-budget" &&
-            Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") == "1";
+        string? qualityFallbackFixture = backend == "test-quality-budget"
+            ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") : null;
+        bool simulateQualityFallbackFailure = qualityFallbackFixture is "1" or "oversized";
         using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu);
         var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderSourceWidth = 0, encoderSourceHeight = 0;
         var recovery = new PipelineRecovery();
@@ -2315,7 +2321,8 @@ internal static class VideoHostSession
                         pendingStaticSettleFrames--;
                         isStaticSettle = true;
                     }
-                    if ((oversizedTest || backend == "test-quality-budget" && activeRateControl == VideoRateControlPreference.ConstantQuality &&
+                    if ((oversizedTest || qualityFallbackFixture == "oversized" && qualitySwitchPending ||
+                        backend == "test-quality-budget" && activeRateControl == VideoRateControlPreference.ConstantQuality &&
                         desiredBitrate == VideoSettingsProtocol.MinimumBitrate) &&
                         frame?.Bgra is { } pixels)
                         new Random(1).NextBytes(pixels);
