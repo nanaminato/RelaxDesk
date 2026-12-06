@@ -150,6 +150,13 @@ GPU 模式下，解码线程复用同一帧提交各窗口的交换链。WPF 在
 
 用 `RelaxDesk.Tests.exe --display-window-layout` 复核分区、输入和画布上限。Viewer 的 `--display-session-contracts` 验证三个 WPF 窗口共享帧、取样像素与原区域一致，并随单屏切换关闭。在同一混合 DPI 双屏环境中仍需对比单画布与多窗口，记录 p95 显示耗时、窗口之间的显示时间差、每帧读回字节及解码次数。区域编码或多路编码需另测 Host 编码负载、总码率与失效区域恢复。
 
+在 Viewer 开启「详细文件日志」后连接，使用 GPU 渲染并选择「所有显示器」。在同一会话中保持分辨率、视频设置和桌面负载一致，先测总览，再打开逐屏窗口各测一段，最后断开以写出最后一组数据。在 `%LOCALAPPDATA%\RelaxDesk\logs\viewer.log` 中按 `correlation_id` 和 `group` 对应三类记录。比较显示器代数、视频代数和帧尺寸相同的 `window_count=0` 与 `window_count=2` 两组。
+
+- `shared_gpu_frame_group` 每个成功解码的共享帧计一次 `decoded_frames`，同时累计 `decode_readback_bytes`。`window_skew_p95_ms` 衡量同一新帧在所有附属窗口提交完成时刻的极差，只对各窗口均完成提交的帧取样。
+- `shared_gpu_canvas` 和 `shared_gpu_window` 分别记录总览和各附属窗口的 `receive_to_submit_p95_ms`、提交尝试与成功次数、`render_readback_bytes`，以及隐藏、遮挡和 DXGI 忙的次数。计时从 Viewer 收齐媒体帧起，到 DXGI 提交调用返回为止。每组分位数保留最近 4096 个样本，解码、提交次数和读回字节累计整组，保留帧重绘不计入这些指标。
+
+`--gpu-display-session-contracts <Host.dll>` 使用同一 1640×640 合成 TLS 会话对照总览与总览加三个平铺窗口。两轮各测约 2 秒，总览单独提交的 P95 为 0.95–0.97 ms。打开附属窗口后，总览分别提交 66/67 和 69/69 帧，各附属窗口提交 10–12 帧，55–59 次 DXGI 忙，隐藏和遮挡均为零。同帧窗口提交时间差的 P95 均为 13.90 ms，解码与呈现整帧读回均为 0 字节。原始日志位于 `build/mstsc-shared-gpu-metrics/run-{1,2}--gpu-display-session-contracts.txt`。
+
 独立帧布局已通过双 4K 几何验证。每屏按自己的帧预算确定裁切和缩放。布局仅返回已获授权的显示器，输入沿用当前拓扑代数。
 
 独立媒体流在已认证的可靠通道上先绑定显示器 ID、拓扑代数与编码尺寸，再发送 RDM2 帧。不同显示器可以使用相同帧序号。接收端拒绝未授权的显示器、过期拓扑和尺寸不匹配的帧。每个拓扑作用域只允许每屏绑定一条流，关闭作用域会释放已绑定和正在绑定的流。`RelaxDesk.Tests.exe --display-video-channel` 验证绑定、去重、单流替换与关闭。

@@ -4,7 +4,12 @@ using RelaxDesk.Windows;
 namespace RelaxDesk.Viewer;
 
 internal sealed record DisplayGpuTarget(nint Hwnd, DisplayWindowRegion Region, int FrameWidth, int FrameHeight,
-    bool Closing, Action Closed);
+    bool Closing, Action Closed)
+{
+    public bool Matches(MediaFrame frame) => !Closing && Region.Generation == frame.DisplayGeneration &&
+        FrameWidth == frame.Width && FrameHeight == frame.Height &&
+        Region.VideoRegion.Right <= frame.Width && Region.VideoRegion.Bottom <= frame.Height;
+}
 
 // Owned by the decoder worker. The UI keeps a closing HWND alive until its
 // renderer has released the swapchain and acknowledged retirement.
@@ -14,7 +19,8 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
     readonly HashSet<Action> retirementPosted = [];
     public bool HasBlockedOutput => renderers.Values.Any(entry => entry.Renderer.OutputBlocked);
 
-    public void Update(DisplayGpuTarget[] targets, DecodedSurface? frame, ViewerPreferences preferences)
+    public void Update(DisplayGpuTarget[] targets, DecodedSurface? frame, ViewerPreferences preferences,
+        SharedGpuDisplayMetrics? metrics = null)
     {
         if (retirementPosted.Count > 0)
             retirementPosted.RemoveWhere(closed => !targets.Any(target => target.Closed == closed));
@@ -30,10 +36,8 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
                 }
                 continue;
             }
-            if (frame is null || frame.Frame.DisplayGeneration != target.Region.Generation ||
-                frame.Frame.Width != target.FrameWidth || frame.Frame.Height != target.FrameHeight) continue;
+            if (frame is null || !target.Matches(frame.Frame)) continue;
             var source = target.Region.VideoRegion;
-            if (source.Right > frame.Frame.Width || source.Bottom > frame.Frame.Height) continue;
             if (!renderers.TryGetValue(target.Hwnd, out var entry))
             {
                 var renderer = new D3D11Renderer(frame.Surface, target.Hwnd);
@@ -46,7 +50,10 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
                 entry.Renderer.SetSourceRegion(source);
                 renderers[target.Hwnd] = (entry.Renderer, source);
             }
-            if (entry.Renderer.Present(frame.Surface, frame.Frame.Metadata, showPointer: false))
+            var before = metrics is null ? default : entry.Renderer.Timing;
+            bool submitted = entry.Renderer.Present(frame.Surface, frame.Frame.Metadata, showPointer: false);
+            metrics?.RecordWindow(target.Hwnd, submitted, before, entry.Renderer.Timing);
+            if (submitted)
                 observe?.Invoke(target.Hwnd, entry.Renderer.Timing);
         }
     }

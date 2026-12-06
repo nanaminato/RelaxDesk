@@ -40,6 +40,7 @@ public sealed partial class ViewerWindow
     DisplayGpuTarget[] displayGpuTargets = [];
     Action? displayGpuRepaint;
     Action<nint, RenderTiming?>? displayGpuOutputForVerification;
+    Action<string>? sharedGpuMetricsForVerification;
 
     bool CanOpenDisplayWindows => CanOpenSharedDisplayWindows || IndependentOnlyRegions().Length > 1;
 

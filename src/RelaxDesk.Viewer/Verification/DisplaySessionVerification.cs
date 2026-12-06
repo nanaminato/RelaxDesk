@@ -52,6 +52,8 @@ public sealed partial class ViewerWindow
             };
         var gpuPresents = new System.Collections.Concurrent.ConcurrentDictionary<nint, RenderTiming>();
         var gpuRetired = new System.Collections.Concurrent.ConcurrentDictionary<nint, byte>();
+        var sharedGpuReports = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        if (gpu && !oversized) window.sharedGpuMetricsForVerification = sharedGpuReports.Enqueue;
         if (gpu) window.displayGpuOutputForVerification = (hwnd, timing) =>
         {
             if (timing is { } counters) gpuPresents[hwnd] = counters;
@@ -370,6 +372,13 @@ public sealed partial class ViewerWindow
                         throw new IOException("Mixed DPI and rotation hint missing on the all-display canvas");
                     if (id == "all")
                     {
+                        if (gpu)
+                        {
+                            window.MinWidth = 160;
+                            window.MinHeight = 120;
+                            TileGpuTestWindow(window, 0);
+                            await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
+                        }
                         var split = window.sessionToolbar.DisplaysAction.Items.OfType<MenuItem>().Single(item => item.Tag is null);
                         split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -378,10 +387,13 @@ public sealed partial class ViewerWindow
                             if (window.displayWindows.Count != state.Displays.Length ||
                                 window.displayWindows.Any(view => view.Native is not { Handle: not 0 }))
                                 throw new IOException("GPU display windows did not create native child surfaces");
+                            for (int index = 0; index < window.displayWindows.Count; index++)
+                                TileGpuTestWindow(window.displayWindows[index].Window, index + 1);
                             await Until(() => window.displayWindows.All(view => gpuPresents.ContainsKey(view.Native!.Handle)) &&
                                 GraphicsDiagnostics.Resources().Renderers == state.Displays.Length + 1);
                             if (gpuPresents.Values.Any(timing => timing.FullFrameReadbackBytes != 0))
                                 throw new IOException("GPU display windows did not retain independent zero-readback swapchains");
+                            await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
                             var closing = window.displayWindows[0];
                             nint closingHandle = closing.Native!.Handle;
                             closing.Window.Close();
@@ -392,6 +404,11 @@ public sealed partial class ViewerWindow
                             if (remaining.Renderers > state.Displays.Length)
                                 throw new IOException($"GPU display window retirement left {remaining.Renderers} renderers, expected at most {state.Displays.Length}");
                             await Until(() => GraphicsDiagnostics.Resources().Renderers == state.Displays.Length);
+                            await Until(() => sharedGpuReports.Count(report =>
+                                report.StartsWith("shared_gpu_window ", StringComparison.Ordinal) &&
+                                report.Contains($" display_generation={state.Generation} ") &&
+                                report.Contains($" window_count={state.Displays.Length} ")) == state.Displays.Length);
+                            VerifySharedGpuMetrics(sharedGpuReports.ToArray(), state);
                             continue;
                         }
                         bitmap = window.image.Source as BitmapSource;
@@ -483,8 +500,48 @@ public sealed partial class ViewerWindow
             string prefix = name + "=";
             string? field = report.Split(' ').SingleOrDefault(value => value.StartsWith(prefix, StringComparison.Ordinal));
             if (field is null || !ulong.TryParse(field.AsSpan(prefix.Length), System.Globalization.CultureInfo.InvariantCulture, out ulong counter))
-                throw new IOException($"Missing or invalid {name} in independent display diagnostics: {report}");
+                throw new IOException($"Missing or invalid {name} in display diagnostics: {report}");
             return counter;
+        }
+
+        static void TileGpuTestWindow(Window output, int slot)
+        {
+            var work = SystemParameters.WorkArea;
+            output.Topmost = true;
+            output.Width = work.Width / 2 - 12;
+            output.Height = work.Height / 2 - 12;
+            output.Left = work.Left + slot % 2 * work.Width / 2 + 6;
+            output.Top = work.Top + slot / 2 * work.Height / 2 + 6;
+        }
+
+        static void VerifySharedGpuMetrics(string[] reports, DisplaySessionInfo state)
+        {
+            var generation = reports.Where(report => report.Contains($" display_generation={state.Generation} ")).ToArray();
+            var baseline = generation.Where(report => report.Contains(" window_count=0 ")).ToArray();
+            var split = generation.Where(report => report.Contains($" window_count={state.Displays.Length} ")).ToArray();
+            var baselineFrames = baseline.Single(report => report.StartsWith("shared_gpu_frame_group "));
+            var splitFrames = split.Single(report => report.StartsWith("shared_gpu_frame_group "));
+            var baselineCanvas = baseline.Single(report => report.StartsWith("shared_gpu_canvas "));
+            var splitCanvas = split.Single(report => report.StartsWith("shared_gpu_canvas "));
+            var windows = split.Where(report => report.StartsWith("shared_gpu_window ")).ToArray();
+            foreach (string report in baseline.Concat(split)) Console.WriteLine(report);
+            if (ReadCounter(baselineFrames, "video_generation") != ReadCounter(splitFrames, "video_generation") ||
+                ReadCounter(baselineFrames, "frame_width") != ReadCounter(splitFrames, "frame_width") ||
+                ReadCounter(baselineFrames, "frame_height") != ReadCounter(splitFrames, "frame_height") ||
+                ReadCounter(baselineFrames, "decoded_frames") < 5 || ReadCounter(splitFrames, "decoded_frames") < 5 ||
+                ReadCounter(baselineFrames, "decode_readback_bytes") != 0 || ReadCounter(splitFrames, "decode_readback_bytes") != 0 ||
+                ReadCounter(baselineFrames, "window_skew_samples") != 0 || ReadCounter(splitFrames, "window_skew_samples") < 5 ||
+                !splitFrames.Contains(" window_skew_p95_ms=") ||
+                windows.Length != state.Displays.Length || state.Displays.Any(display =>
+                    !windows.Any(report => report.Contains($" display={Uri.EscapeDataString(display.Id)} "))) ||
+                windows.Append(baselineCanvas).Append(splitCanvas).Any(report =>
+                    ReadCounter(report, "render_readback_bytes") != 0 || ReadCounter(report, "receive_to_submit_samples") < 5 ||
+                    !report.Contains(" receive_to_submit_p95_ms=") ||
+                    ReadCounter(report, "gpu_presents") + ReadCounter(report, "hidden") + ReadCounter(report, "occluded") +
+                    ReadCounter(report, "busy") > ReadCounter(report, "render_attempts")) ||
+                windows.Append(splitCanvas).Any(report => ReadCounter(report, "render_attempts") != ReadCounter(splitFrames, "decoded_frames")))
+                throw new IOException("Shared GPU canvas and windows did not report comparable zero-readback submissions");
+            Console.WriteLine("PASS shared GPU canvas and per-window submission timing, same-frame window skew and one decode per shared frame");
         }
         try
         {

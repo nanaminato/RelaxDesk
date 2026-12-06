@@ -1050,8 +1050,15 @@ public sealed partial class ViewerWindow : Window
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
                 MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? !softwareDecode, highChroma, cancellation.Token); D3D11Renderer? renderer = null;
-                if (chromaStageTimingForVerification || DiagnosticLogSetting.Viewer.Detailed)
+                bool detailedMetrics = DiagnosticLogSetting.Viewer.Detailed;
+                if (chromaStageTimingForVerification || detailedMetrics)
                     decoder.EnableChromaStageTiming();
+                var sharedGpuMetrics = detailedMetrics || sharedGpuMetricsForVerification is not null
+                    ? new SharedGpuDisplayMetrics(report =>
+                    {
+                        sharedGpuMetricsForVerification?.Invoke(report);
+                        if (detailedMetrics) ViewerSessionLog.Record(report, correlationId: diagnosticId);
+                    }) : null;
                 using var gpuOutputs = new DisplayGpuOutput(action => Dispatcher.BeginInvoke(action), displayGpuOutputForVerification);
                 DecodedSurface? retained = null; Task<MediaFrame>? pendingRead = null; Task? ioNotification = null;
                 bool retainedSubmitted = false;
@@ -1102,6 +1109,7 @@ public sealed partial class ViewerWindow : Window
                 {
                     if (smoke is null) ViewerSessionLog.Record("gpu-recovery stage=" + stage, error);
                     gpuOutputs.Reset();
+                    sharedGpuMetrics?.Flush();
                     retained?.Dispose(); retained = null; renderer?.Dispose(); renderer = null; decoder.Dispose();
                     bool lost = error.HResult is unchecked((int)0x887A0005) or unchecked((int)0x887A0007) or unchecked((int)0x887A0026);
                     if (lost && retries++ < 2) { Diagnostic("GPU device lost; recreating decoder and swapchain"); decoder = new(KeyFrame, Diagnostic); generation = -1; KeyFrame(); return; }
@@ -1196,9 +1204,14 @@ public sealed partial class ViewerWindow : Window
                                 stage = "gpu-present"; InjectPipelineFault(stage);
                                 var drawnViewport=CurrentViewport;
                                 bool deferred = deferGpuPresentForVerification?.Invoke(frame) == true;
+                                var targets = Volatile.Read(ref displayGpuTargets);
+                                sharedGpuMetrics?.BeginFrame(surface, receivedAt, targets);
+                                var canvasBefore = sharedGpuMetrics is null ? default : renderer.Timing;
                                 bool shown = !deferred && renderer.Present(surface.Surface, frame.Metadata,drawnViewport,showPointer:remotePointerVisible,systemPointer:true);
+                                if (!deferred) sharedGpuMetrics?.RecordCanvas(shown, canvasBefore, renderer.Timing);
                                 if (deferred) repaintSignal.Set();
-                                gpuOutputs.Update(Volatile.Read(ref displayGpuTargets), surface, connectionPreferences);
+                                gpuOutputs.Update(targets, surface, connectionPreferences, sharedGpuMetrics);
+                                sharedGpuMetrics?.EndFrame();
                                 if(smoke is not null && receivedFrames==1)Console.WriteLine("render_environment="+renderer.Diagnostics());
                                 metrics.Add("decode", surface.DecodeMilliseconds); metrics.Add("gpu_draw_submit", renderer.Timing.DrawMs); metrics.Add("present_call", renderer.Timing.PresentMs);
                                 metrics.Add("readback", surface.Timing.ReadbackMs); Interlocked.Add(ref readbackBytes, checked((long)surface.Timing.ReadbackBytes));
@@ -1246,6 +1259,7 @@ public sealed partial class ViewerWindow : Window
                     if (ioNotification is not null) { try { ioNotification.GetAwaiter().GetResult(); } catch (Exception) { } }
                     gpuOutputs.Dispose();
                     retained?.Dispose(); renderer?.Dispose(); decoder.Dispose();
+                    sharedGpuMetrics?.Flush();
                 }
             }, cancellation.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var first = await Task.WhenAny(writer, control, receiver, pipelineFailed.Task);
