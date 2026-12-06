@@ -84,9 +84,9 @@ internal static class AndroidVideoSettingsTests
         settings.Observe(new(10, 150, 200, 3000, 0, 1));
         settings.Observe(new(15, 150, 300, 4000, 0, 1));
         Check(sent.Count == 0); // UDP loss does not contaminate the TCP baseline.
-        settings.Observe(new(20, 150, 400, 5000, 0, 1, HostQueue: new(1, 0)));
-        settings.Observe(new(25, 150, 500, 6000, 0, 1, HostQueue: new(1, 20)));
-        settings.Observe(new(30, 150, 600, 7000, 0, 1, HostQueue: new(1, 40)));
+        settings.Observe(new(20, 150, 400, 5000, 0, 1, HostQueue: new(0, 0, 0)));
+        settings.Observe(new(25, 150, 500, 6000, 0, 1, HostQueue: new(0, 0, 1_600)));
+        settings.Observe(new(30, 150, 600, 7000, 0, 1, HostQueue: new(0, 0, 3_200)));
         Check(sent.Count == 1 && sent[0].VideoSettings == new VideoSettings(22, 6_000_000, 1));
         sent.Clear();
         settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true), Send, clock, allowScaling: true);

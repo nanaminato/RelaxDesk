@@ -35,7 +35,7 @@ internal static class AutomaticVideoQualityChecks
             ConnectionQualitySample Pressure(int i) => Sample(i) with
             {
                 ViewerDrops = reason == "viewer" ? i * 20 : 0,
-                HostQueue = reason == "host" ? new(1, i * 20) : null,
+                HostQueue = reason == "host" ? new(1, i * 20, 0) : null,
                 HostSend = reason == "loss" ? new((ulong)(i * 100), (ulong)(i * 10)) : null
             };
             Check(policy.Observe(Pressure(0), current, 60, 20_000_000) is null);
@@ -88,13 +88,24 @@ internal static class AutomaticVideoQualityChecks
         Check(policy.Observe(Sample(10), saverLower!, 60, 16_000_000) is
             { Bitrate: 2_250_000, MaximumHeight: null });
 
+        policy = new(AutomaticQualityPreference.Bandwidth);
+        ConnectionQualitySample Backpressure(int i, long waitMs) => Sample(i) with { HostQueue = new(0, 0, waitMs) };
+        Check(policy.Observe(Backpressure(0, 0), saver, 60, 16_000_000) is null);
+        Check(policy.Observe(Backpressure(1, 1_600), saver, 60, 16_000_000) is null);
+        var lowerForBackpressure = policy.Observe(Backpressure(2, 3_200), saver, 60, 16_000_000);
+        Check(lowerForBackpressure is { FramesPerSecond: 22, Bitrate: 2_000_000 });
+        for (int i = 3; i < 10; i++)
+            Check(policy.Observe(Backpressure(i, 3_200), lowerForBackpressure!, 60, 16_000_000) is null);
+        Check(policy.Observe(Backpressure(10, 3_200), lowerForBackpressure!, 60, 16_000_000) is
+            { FramesPerSecond: 27, Bitrate: 2_250_000 });
+
         policy = new();
         ulong lost = 0;
         var stable = current;
         ConnectionQualitySample WithPath(int i, double rtt, ulong lossesPerWindow, int queueDepth = 0, long drops = 0)
         {
             lost += lossesPerWindow;
-            return Sample(i, rtt) with { HostQueue = new(queueDepth, drops), HostSend = new((ulong)i * 1000, lost) };
+            return Sample(i, rtt) with { HostQueue = new(queueDepth, drops, 0), HostSend = new((ulong)i * 1000, lost) };
         }
         _ = policy.Observe(WithPath(0, 20, 0), stable, 60, 16_000_000);
         for (int i = 1; i <= 4; i++)

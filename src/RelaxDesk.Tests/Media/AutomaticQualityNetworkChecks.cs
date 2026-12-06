@@ -57,7 +57,7 @@ internal static class AutomaticQualityNetworkChecks
                 }
                 double rtt = 20 + active.ExtraLatencyMs + (excess > 0 ? Math.Min(180, 160 * excess) : 0);
                 var sample = new ConnectionQualitySample(second, rtt, frames, bytes, 0, 0,
-                    new(excess > 0 ? 2 : 0, dropped), new(packets, lost));
+                    new(excess > 0 ? 2 : 0, dropped, 0), new(packets, lost));
                 if (policy.Observe(sample, current, 30, Ceiling, allowScaling: true) is not { } next) continue;
                 Check(second - lastChange >= 10);
                 Check(next.Bitrate is >= VideoSettingsProtocol.MinimumBitrate and <= Ceiling &&

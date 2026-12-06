@@ -151,7 +151,7 @@ internal static class QuicAdaptiveQualitySmoke
         long frames = 0, bytes = 0, udpFrames = 0, tcpFrames = 0, lastFrameSequence = 0;
         long previousFrameAt = 0, sequence = 0, ping = 0, pingAt = 0;
         var startingWire = link.Read();
-        long startingHostDrops = 0;
+        long startingHostDrops = 0, startingBackpressure = 0;
         int phase = 0, pongs = 0, decodedGeneration = 0, decodedRevision = 0;
         bool usedStandby = false;
         int keyRequested = 0;
@@ -252,12 +252,14 @@ internal static class QuicAdaptiveQualitySmoke
                 var snapshot = metrics.Snapshot(0, 0);
                 var wire = link.Read();
                 long hostDrops = client.HostVideoQueue?.Dropped ?? 0;
+                long hostBackpressure = client.HostVideoQueue?.BackpressureMilliseconds ?? 0;
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
                     phase = Phases[phase], snapshot.ElapsedSeconds, receivedFrames = snapshot.Frames, applicationBytes = snapshot.ApplicationBytes,
                     udpFrames, tcpFrames, udpPayloadBytes = wire.UdpBytes - startingWire.UdpBytes,
                     tcpMediaBytes = wire.TcpBytes - startingWire.TcpBytes, injectedDrops = wire.Drops - startingWire.Drops,
                     queueDrops = wire.Overflow - startingWire.Overflow, hostQueueDrops = hostDrops - startingHostDrops,
+                    hostBackpressureMilliseconds = hostBackpressure - startingBackpressure,
                     pongs, decodedGeneration, settings.Current,
                     encoder = encoder?.VideoGeneration == decodedGeneration ? encoder : null, snapshot.Stages
                 }));
@@ -271,6 +273,7 @@ internal static class QuicAdaptiveQualitySmoke
                 udpFrames = tcpFrames = 0;
                 startingWire = wire;
                 startingHostDrops = hostDrops;
+                startingBackpressure = hostBackpressure;
                 phaseClock.Restart();
             }
             if (ping == 0)

@@ -683,6 +683,7 @@ internal static class VideoHostSession
         var audioTraffic = audioData is null ? null : new TrafficAccountingStream(audioData, sharedCounters: audioCounters);
         long mediaSentBytes = 0, microphoneReceivedBytes = 0;
         var queue = new LatestQueue<QueuedFrame>(QuicSendStatistics.HostVideoQueueCapacity);
+        long captureBackpressureTicks = 0;
         var gate = new AccessGate(); gate.Approve(features,hello.InputVersion,displayVersion,hello.VideoVersion, videoScaling: videoScaling);
         using var controlWrite = new SemaphoreSlim(1);
         async Task WriteControl(Packet packet)
@@ -1742,7 +1743,8 @@ internal static class VideoHostSession
                             VideoQueueDrops = queue.Dropped,
                             RttMicroseconds = path is { RttMicroseconds: > 0 } measured ? measured.RttMicroseconds : null
                         };
-                    var queueSample = packet.QueryVideoQueue == true ? new VideoQueueStatistics(queue.Depth, queue.Dropped) : null;
+                    var queueSample = packet.QueryVideoQueue == true ? new VideoQueueStatistics(queue.Depth, queue.Dropped,
+                        (long)Stopwatch.GetElapsedTime(0, Interlocked.Read(ref captureBackpressureTicks)).TotalMilliseconds) : null;
                     var fallbackReason = packet.QueryVideoQueue == true && sendStats is null ? Volatile.Read(ref hostFallbackReason) : null;
                     var audioQueue = packet.QueryVideoQueue == true && opusFormat is not null
                         ? Volatile.Read(ref activeAudio)?.ReadSendQueue() : null;
@@ -1791,7 +1793,8 @@ internal static class VideoHostSession
                 rateControl: hello.VideoProfile?.RateControl ?? VideoRateControlPreference.Auto, qualityQp: hello.VideoProfile?.QualityQp ?? 0,
                 encoderPolicy: (videoPolicy.ForceSoftwareEncoder ? EncoderPolicyApplied.SoftwareOnly : EncoderPolicyApplied.None) |
                     (highChromaBlocked ? EncoderPolicyApplied.StandardChroma : EncoderPolicyApplied.None),
-                reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet)),
+                reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet),
+                reportQueueWait: ticks => Interlocked.Add(ref captureBackpressureTicks, ticks)),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
@@ -2130,7 +2133,7 @@ internal static class VideoHostSession
         return safe.Length == 0 ? "H.264 MFT" : safe;
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -2350,7 +2353,11 @@ internal static class VideoHostSession
                         ? QuicSendStatistics.HostVideoQueueCapacity : 1;
                     if (!serviceSecure && queue.Depth >= queueLimit)
                     {
-                        if (ct.WaitHandle.WaitOne(5)) break;
+                        // Capture has not started, so the full queue does not increment the drop count.
+                        long waitStarted = Stopwatch.GetTimestamp();
+                        bool canceled = ct.WaitHandle.WaitOne(5);
+                        reportQueueWait?.Invoke(Stopwatch.GetTimestamp() - waitStarted);
+                        if (canceled) break;
                         continue;
                     }
 

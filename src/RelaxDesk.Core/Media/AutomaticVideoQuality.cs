@@ -9,6 +9,8 @@ public enum AutomaticQualityPreference { Smoothness, Bandwidth }
 // Uses existing authenticated heartbeat/media counters, never a synthetic bandwidth probe.
 public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference = AutomaticQualityPreference.Smoothness)
 {
+    const double HostBackpressureWindowFraction = 0.20;
+
     ConnectionQualitySample? previous;
     double minimumRtt = double.MaxValue, lastChange = double.NegativeInfinity;
     int badWindows, healthyWindows, cpuLimitedWindows;
@@ -34,7 +36,8 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         var before = previous;
         if (before is null || sample.TransportRevision != before.TransportRevision || sample.Seconds < before.Seconds ||
             sample.Frames < before.Frames || sample.MediaBytes < before.MediaBytes || sample.ViewerDrops < before.ViewerDrops ||
-            sample.HostQueue is { } queue && before.HostQueue is { } oldQueue && queue.Dropped < oldQueue.Dropped ||
+            sample.HostQueue is { } queue && before.HostQueue is { } oldQueue &&
+                (queue.Dropped < oldQueue.Dropped || queue.BackpressureMilliseconds < oldQueue.BackpressureMilliseconds) ||
             sample.HostSend is { } send && before.HostSend is { } oldSend &&
                 (send.SentPackets < oldSend.SentPackets || send.EstimatedLostPackets < oldSend.EstimatedLostPackets))
         {
@@ -58,12 +61,14 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             lossMeasured = true;
             lossFloor = Math.Min(lossFloor, loss);
         }
-        bool hostPressure = sample.HostQueue is { } host && before.HostQueue is { } prior &&
+        bool hostBackpressure = sample.HostQueue is { } hostWait && before.HostQueue is { } priorWait &&
+            hostWait.BackpressureMilliseconds - priorWait.BackpressureMilliseconds >= seconds * 1000 * HostBackpressureWindowFraction;
+        bool hostDrops = sample.HostQueue is { } host && before.HostQueue is { } prior &&
             host.Depth > 0 && host.Dropped - prior.Dropped > Math.Max(1, frames / 10);
         bool viewerPressure = sample.ViewerDrops - before.ViewerDrops > Math.Max(1, frames / 10);
         // Relearn a stable path only after consecutive windows with an empty
         // Host queue and no new drops at either endpoint.
-        if (sample.HostQueue is { Depth: 0 } empty && before.HostQueue?.Dropped == empty.Dropped &&
+        if (!hostBackpressure && sample.HostQueue is { Depth: 0 } empty && before.HostQueue?.Dropped == empty.Dropped &&
             sample.ViewerDrops == before.ViewerDrops && sample.RttMilliseconds < 1000 && loss < .08)
         {
             if (quietWindows == 0 || Math.Abs(sample.RttMilliseconds - quietRtt) > 8 || Math.Abs(loss - quietLoss) > .01)
@@ -84,7 +89,7 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         bool delayed = sample.RttMilliseconds >= 1000 ||
             sample.RttMilliseconds > minimumRtt * 1.8 && sample.RttMilliseconds - minimumRtt > 40;
         bool congestedLoss = loss >= .05 && loss - lossFloor >= .02;
-        bool bad = delayed || congestedLoss || hostPressure || viewerPressure;
+        bool bad = delayed || congestedLoss || hostBackpressure || hostDrops || viewerPressure;
         bool cpuLimited = allowScaling && sample.CpuLimitedHeight > 0;
         cpuLimitedWindows = cpuLimited ? Math.Min(2, cpuLimitedWindows + 1) : 0;
         badWindows = bad ? badWindows + 1 : 0;

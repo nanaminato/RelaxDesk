@@ -9,7 +9,9 @@ internal static class VideoSettingsChecks
         var initial=VideoSettingsProtocol.Default;
         var sender = new QuicSendStatistics(100, 2, RttMicroseconds: 62_500);
         Check(sender.IsValid && !(sender with { RttMicroseconds = 0 }).IsValid);
-        var senderPong = new Packet("pong-v2", 1, QuicSend: sender);
+        var queue = new VideoQueueStatistics(2, 0, 3_000);
+        Check(queue.IsValid && !(queue with { BackpressureMilliseconds = -1 }).IsValid);
+        var senderPong = new Packet("pong-v2", 1, QuicSend: sender, VideoQueue: queue);
         using var senderBytes = new MemoryStream();
         await Wire.Write(senderBytes, senderPong);
         senderBytes.Position = 0;

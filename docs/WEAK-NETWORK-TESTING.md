@@ -25,11 +25,20 @@
 
 本机第一对 B 档试跑中，固定与流畅优先的弱网阶段分别接收 7.49 和 7.23 FPS，收帧间隔 P95 分别为 311.31 和 311.37 ms。流畅优先从限流开始至首次降档请求为 25.23 秒，新代次关键帧在请求后 1.38 秒解码。切回未整形路径后，目标恢复到 27 FPS、7.5 Mbit/s。固定模式只固定 Viewer 的请求，Host 仍可在协商范围内调整实际编码速度。原始日志位于 `build/mstsc-quic-live-quality/profile-B-{fixed,smoothness}.txt`。
 
-C 档的强制 UDP 省流试跑通过基线阶段，进入弱网阶段后触发 `DatagramSilenceException`，未完成恢复阶段。失败记录位于 `build/mstsc-quic-live-quality/C-video-rtt-bandwidth.txt`。Auto 从 UDP 切到 TCP 的体验需要单独验收。
+C 档的强制 UDP 省流试跑通过基线阶段，进入弱网阶段后触发 `DatagramSilenceException`，未完成恢复阶段。失败记录位于 `build/mstsc-quic-live-quality/C-video-rtt-bandwidth.txt`。
 
 运行 `RelaxDesk.Smoke <Host.dll> --quic-adaptive-quality C bandwidth --auto` 可检查同一会话的自动回退和重试。TCP 备用视频流与 QUIC 视频共用 C 档的 800 kbit/s 下行预算，额外延时与随机丢包施加于 UDP。控制流保持畅通。输出按阶段分别记录两个视频路径的收帧数，并记录回退和重试后的可解码关键帧、传输代数和时间。
 
 首轮 C 档 Auto 回环从开始限流到解码 TCP 关键帧用时 3.23 秒，从解除限流到解码恢复后的 QUIC 关键帧用时 14.02 秒。45 秒弱网阶段接收了 350 个 TCP 帧、1 个 UDP 帧和 45 个控制心跳应答。原始日志位于 `build/mstsc-quic-auto-c/C-auto-bandwidth-first.txt`。
+
+Host 在 `VideoQueue.BackpressureMilliseconds` 上报当前会话因视频发送队列满而暂停采集的累计毫秒数。等待可降低采集和编码负担，这段时间通常不会增加队列的丢帧数。Windows 和 Android Viewer 在一个采样窗口内发现等待占比达到 20% 时将其计为拥塞，连续两个拥塞窗口后按现有策略降档。探针同时输出每阶段的等待增量。
+
+| C 档 Auto 省流优先 | 弱网平均收帧 | 弱网收帧间隔 P95 | 解码恢复后的 QUIC 关键帧 | 解除限流约 42 秒时的目标 |
+| --- | ---: | ---: | --- | --- |
+| 原策略复跑 | 6.30 FPS | 233.19 ms | 解除限流后 13.84 s | 30 FPS、4.5 Mbit/s |
+| 计入采集等待 | 8.96 FPS | 142.86 ms | 解除限流前 2.16 s | 17 FPS、0.75 Mbit/s |
+
+两轮均在开始限流后约 3.3 秒解码 TCP 关键帧，弱网期均收到 45 个控制心跳。原策略运行至 4.5 Mbit/s；计入等待后，首个降档请求出现在开始限流后 12.13 秒，弱网期累计等待 13.89 秒，最终下调到 12 FPS、0.5 Mbit/s。两轮在弱网期间的 Host 队列丢帧数均为零。原始日志位于 `build/mstsc-quic-auto-c/C-auto-bandwidth-{baseline,pressure}.txt`。降档后在低带宽下更早恢复 QUIC，解除限流后的画质恢复仍较慢。数据来自本机合成画面，时间截至收帧或解码。
 
 Host 在认证心跳的 `QuicSend.RttMicroseconds` 中上报视频发送路径的 QUIC RTT。可用同一命令比较控制 RTT 与发送端 RTT。加 `--host-rtt` 后，探针优先使用发送端 RTT 运行画质策略。默认 Windows 和 Android Viewer 保持使用控制 RTT。诊断 ZIP 会保留已收到的发送端数值。
 

@@ -123,11 +123,12 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 
 ### P1-2 自适应策略参数
 
-- 当前策略写死在 [AutomaticVideoQuality.cs:20-70](../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs#L20-L70)：4 秒窗口、连续 2 个坏窗口降档、6 个好窗口升档、固定 10 秒变更间隔、固定缩放映射。
+- [自动画质策略](../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs) 以至少 4 秒为采样窗口，连续 2 个拥塞窗口降档，流畅优先和省流优先分别在 6 和 8 个健康窗口后升档，变更之间至少间隔 10 秒。
 - Windows Viewer 已提供码率和 FPS 上限、流畅优先或省流优先、允许自动降低分辨率。省流优先从较低的码率起步，拥塞时更快降低码率，恢复后逐步提高码率。
 - 关闭分辨率自动降低后，码率和 FPS 仍可自适应，编码高度按手动上限请求。Host 的分辨率上限仍生效。
 - 启用分辨率自动降低后，Viewer 会观察当前已呈现代次的 Host 软编限帧状态。连续两个有效采样窗口处于 CPU 限帧时，Viewer 请求更低一档编码分辨率，最低请求档为 720p。仅由软编压力触发时，保留目标码率和帧率，并沿用自动画质冷却时间。核心与 WPF 状态契约已验证 1080p 降到 720p，真实低端设备仍待测。
 - Host 心跳上报 QUIC 视频发送端 RTT。B 档本机回环中，使用发送端 RTT 的实验在约 5 秒时降档，控制 RTT 对照约需 25 秒。解除限流约 42 秒后，两组分别恢复到 14 和 27 FPS，默认策略继续使用控制 RTT。[真实 QUIC 对照](WEAK-NETWORK-TESTING.md#本机-quic-画质对照)
+- Host 心跳也上报发送队列满时暂停采集的累计时间。等待达到采样窗口的 20% 时，Viewer 将该窗口计为拥塞，覆盖 C 档回退到 TCP 后队列满但丢帧数为零的情况。[C 档 Auto 回环](WEAK-NETWORK-TESTING.md#本机-quic-画质对照)
 
 ### P1-3 显示器
 

@@ -22,9 +22,10 @@ public interface IQuicPathStatistics
     QuicPathStatistics? ReadPathStatistics();
 }
 
-public sealed record VideoQueueStatistics(int Depth, long Dropped)
+public sealed record VideoQueueStatistics(int Depth, long Dropped, long BackpressureMilliseconds)
 {
-    public bool IsValid => Depth is >= 0 and <= QuicSendStatistics.HostVideoQueueCapacity && Dropped >= 0;
+    public bool IsValid => Depth is >= 0 and <= QuicSendStatistics.HostVideoQueueCapacity &&
+        Dropped >= 0 && BackpressureMilliseconds >= 0;
 }
 
 public readonly record struct DatagramVideoStatistics(long DeliveredFrames, long MissingFrames, int ReassemblyDepth,
