@@ -217,7 +217,20 @@ Viewer 详细日志的 `display_rebind_request` 记录 `ready_to_request_ms` 和
 
 逐屏软编复用该流的 DXGI 读回缓冲及缩放输出缓冲。缓冲仅供编码线程使用，在重绑定时随旧编码器释放。像素契约验证了连续缩放时重复写入同一输出缓冲。本机 2560×1440 单屏已通过 GDI 软编缩放到 1280×720，以及 DXGI 全分辨率硬编的证书固定 TLS 首帧验证。
 
-Viewer 为每条独立位图流复用一块 BGRA 解码输出缓冲，冻结的 WPF 位图持有自己的像素副本。运行 `RelaxDesk.Viewer.exe --dual-4k-display-window-contracts <Host.dll> sustained`，可让两条合成 4K TLS 流各提交 12 帧并核对末帧变色。解码工作线程的每流托管分配从 398.14–398.16 MB 降至 33.18–33.26 MB，包含一次像素缓冲分配。该计数覆盖解码调用，WPF 位图内存及物理双屏表现需单独测量。对照日志位于 `build/mstsc-sustained-independent-before` 和 `build/mstsc-sustained-independent-after`。
+Viewer 为每条独立位图流复用一块 BGRA 解码输出缓冲。运行 `RelaxDesk.Viewer.exe --dual-4k-display-window-contracts <Host.dll> sustained`，可让两条合成 4K TLS 流各提交 12 帧并核对末帧变色。早期对照中，解码工作线程的每流托管分配从 398.14–398.16 MB 降至 33.18–33.26 MB，包含一次像素缓冲分配。该计数覆盖解码调用。对照日志位于 `build/mstsc-sustained-independent-before` 和 `build/mstsc-sustained-independent-after`。
+
+每条独立位图流在建立 TLS 附件期间尝试预分配两张 WPF 位图。解码线程写入未显示的后备缓冲，UI 线程负责锁定、标记更新范围、解锁和切换显示源。两张位图复用同一分辨率的表面，逐帧分配改为每条流建立时的分配。[WPF 后备缓冲线程规则](https://learn.microsoft.com/en-us/dotnet/api/system.windows.media.imaging.writeablebitmap.backbuffer?view=netframework-4.8.1)
+
+固定同一个 Host、原生 DLL 和双 4K 合成 TCP/TLS 源，硬解、软解各交替测三对，每轮两路各提交 12 帧并检查末帧变色。两种解码模式的每流位图创建数都由 12 降到 2。下表为各构建六条流的分位数中位值。
+
+| 独立流 | 位图提交 P50（改动前 → 改动后） | 位图提交 P95（改动前 → 改动后） | 会话至首帧提交（改动前 → 改动后） |
+| --- | ---: | ---: | ---: |
+| 硬解 | 8.79 → 2.13 ms | 11.38 → 11.16 ms | 696.78 → 693.28 ms |
+| 软解 | 8.59 → 2.00 ms | 9.75 → 10.46 ms | 866.98 → 876.21 ms |
+
+改动后的逐帧 UI 回调 P95 为 0.10–0.60 ms，建连阶段的位图预分配已计入会话至首帧提交。表面数量反映分配次数，常驻物理内存和双屏实机帧率需另测。原始对照日志位于 `build/mstsc-bitmap-reuse-warm/comparison`。
+
+同次 Release 回归通过共享画布裁切、共享画布上的独立流、双 4K 首帧超时恢复、GPU 到位图及硬解到软解回退。主 Viewer 通过指针与视口契约，2560×1440 HDR 单屏实屏的 30 帧 4:4:4 位图提交也通过。
 
 独立位图窗口沿用会话的解码偏好。自动及硬件优先使用 D3D11 解码并读回 BGRA，软件模式直接走软件解码。硬解初始化失败时在当前绑定上切换软件解码。运行中失败时只重新绑定该屏，Host 发送新关键帧后恢复窗口画面与输入。该窗口在后续配置代次继续使用软件解码。逐屏诊断的 `bitmap_decoder` 记录实际路径。
 
