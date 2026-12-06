@@ -14,6 +14,7 @@ internal static class ConnectionFileVerification
         var directory = new DeviceDirectorySettings(new Uri("https://directory.example/"), Guid.NewGuid(), directoryPin);
         var relay = new DeviceRelayTarget(directory, "123456789", hostPin);
         var direct = new ConnectionEndpoint("desk.example", 48200);
+        var backup = new ConnectionEndpoint("backup.example", 48200);
         var profile = new SavedComputer(Guid.NewGuid(), "测试", direct, null, "local-user",
             ViewerPreferences.OfficeDefaults with
             {
@@ -25,9 +26,9 @@ internal static class ConnectionFileVerification
             VerifiedHostFingerprint = hostPin,
             PreferredDisplay = new string('C', 64),
             AdditionalDirectoryAliases = [relay],
-            AdditionalEndpoints = [new("backup.example", 48200)],
+            AdditionalEndpoints = [backup],
             PathPreference = ConnectionPathPreference.SpecifiedDirect,
-            RequiredDirectEndpoint = direct
+            RequiredDirectEndpoint = backup
         };
         int checks = 0;
         void Check(bool result)
@@ -50,11 +51,19 @@ internal static class ConnectionFileVerification
         var file = ComputerConnectionFile.Decode(data);
         Check(file.Name == profile.Name && file.Endpoint == direct && file.HostFingerprint == hostPin &&
             file.Preferences.FramesPerSecond == 60 && file.UserName == profile.UserName);
+        string preview = ComputerManagerWindow.DescribeConnectionFileRoutes(file);
+        Check(preview.Contains(direct.ToString(), StringComparison.Ordinal) &&
+            preview.Contains($"{RelaxDesk.Core.Localization.Strings.Get("Devices.RequiredEndpoint")} · {backup}", StringComparison.Ordinal) &&
+            preview.Contains($"{RelaxDesk.Core.Localization.Strings.Get("Devices.AdditionalAddresses")}{Environment.NewLine}{backup}", StringComparison.Ordinal) &&
+            preview.Contains(directory.Origin.AbsoluteUri, StringComparison.Ordinal) &&
+            preview.Contains(relay.DeviceId, StringComparison.Ordinal) &&
+            preview.Contains(RelaxDesk.Core.Localization.Strings.Get("Devices.SpecifiedDirect"), StringComparison.Ordinal));
+        Check(!preview.Contains(hostPin, StringComparison.Ordinal) && !preview.Contains(directoryPin, StringComparison.Ordinal));
         Reject(() => file.CreateComputer("", []));
         Reject(() => file.CreateComputer(directoryPin, []));
         var restored = file.CreateComputer(hostPin, [directory]);
         Check(restored.Id != profile.Id && restored.CredentialId is null && restored.LastConnectedAt is null && !restored.Favorite);
-        Check(restored.RequiredDirectEndpoint == direct && restored.AdditionalEndpoints!.SequenceEqual(profile.AdditionalEndpoints!) &&
+        Check(restored.RequiredDirectEndpoint == backup && restored.AdditionalEndpoints!.SequenceEqual(profile.AdditionalEndpoints!) &&
             restored.AdditionalDirectoryAliases!.Single() == relay);
         Check(file.CreateComputer(hostPin, []).AdditionalDirectoryAliases!.Single().Directory.CertificateSha256 is null);
         var unrelatedDirectories = new[]
@@ -70,8 +79,10 @@ internal static class ConnectionFileVerification
 
         var relayOnly = profile with { Endpoint = null, Relay = relay, AdditionalDirectoryAliases = null,
             PathPreference = ConnectionPathPreference.RelayOnly, RequiredDirectEndpoint = null };
-        Check(ComputerConnectionFile.Decode(ComputerConnectionFile.From(relayOnly, null).Encode())
-            .CreateComputer(hostPin, [directory]).Relay == relay);
+        var relayFile = ComputerConnectionFile.Decode(ComputerConnectionFile.From(relayOnly, null).Encode());
+        Check(relayFile.CreateComputer(hostPin, [directory]).Relay == relay);
+        Check(ComputerManagerWindow.DescribeConnectionFileRoutes(relayFile).Contains(
+            RelaxDesk.Core.Localization.Strings.Get("Devices.RelayOnly"), StringComparison.Ordinal));
         var noPin = profile with { VerifiedHostFingerprint = null, AdditionalDirectoryAliases = null };
         var unpinned = ComputerConnectionFile.Decode(ComputerConnectionFile.From(noPin, null).Encode());
         Check(unpinned.HostFingerprint is null && unpinned.CreateComputer(hostPin, []).VerifiedHostFingerprint == hostPin);

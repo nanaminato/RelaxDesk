@@ -52,8 +52,14 @@ public sealed partial class ComputerManagerWindow
     {
         var dialog = CreateDialog("Devices.ImportConnection");
         var panel = (StackPanel)dialog.Content;
-        string address = file.Endpoint?.ToString() ?? $"{file.Directory!.Origin} · {file.Directory.DeviceId}";
-        panel.Children.Add(new TextBlock { Text = $"{file.Name}\n{address}", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = file.Name, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(new ScrollViewer
+        {
+            Margin = new Thickness(0, 4, 0, 0),
+            MaxHeight = 132,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new TextBlock { Text = DescribeConnectionFileRoutes(file), TextWrapping = TextWrapping.Wrap }
+        });
         if (file.HostFingerprint is { } expected)
         {
             panel.Children.Add(LocalizedText.Bind(new TextBlock { Margin = new Thickness(0, 12, 0, 4) },
@@ -84,6 +90,35 @@ public sealed partial class ComputerManagerWindow
         AddAction(buttons, "Common.Cancel", dialog.Close);
         dialog.Loaded += (_, _) => input.Focus();
         return dialog.ShowDialog() == true ? fingerprint : null;
+    }
+
+    internal static string DescribeConnectionFileRoutes(ComputerConnectionFile file)
+    {
+        string policy = Strings.Get(file.PathPreference switch
+        {
+            ConnectionPathPreference.DirectOnly => "Devices.DirectOnly",
+            ConnectionPathPreference.RelayOnly => "Devices.RelayOnly",
+            ConnectionPathPreference.SpecifiedDirect => "Devices.SpecifiedDirect",
+            _ => "Common.Automatic"
+        });
+        static string DirectoryRoute(ConnectionFileDirectory directory) =>
+            $"{directory.Origin} · {directory.DeviceId}";
+
+        var rows = new List<string> { $"{Strings.Get("Devices.PathPreference")} · {policy}" };
+        rows.Add(file.Endpoint?.ToString() ?? DirectoryRoute(file.Directory!));
+        if (file.RequiredDirectEndpoint is { } required)
+            rows.Add($"{Strings.Get("Devices.RequiredEndpoint")} · {required}");
+        if (file.AdditionalEndpoints is { Length: > 0 } addresses)
+        {
+            rows.Add(Strings.Get("Devices.AdditionalAddresses"));
+            rows.AddRange(addresses.Select(address => address.ToString()));
+        }
+        if (file.AdditionalDirectories is { Length: > 0 } directories)
+        {
+            rows.Add(Strings.Get("Devices.DirectoryAliases"));
+            rows.AddRange(directories.Select(DirectoryRoute));
+        }
+        return string.Join(Environment.NewLine, rows);
     }
 
     async Task ExportConnection(SavedComputer device)
