@@ -489,6 +489,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 同次验收启用 `-VerifyMstscVideo -VerifyPhysicalMotion -VerifyAdaptiveIce -VerifyDirectQuicReconnect`，共通过 140 项断言。包括媒体版本拒绝、FFmpeg 重启与 4:2:0 回退、独立双 4K 窗口、文件续传、QUIC 回退与原生 ICE 恢复。机器级服务预检本轮跳过。报告位于 `build/mstsc-latest-verify-86c65fd0/result.json`。
 - 待双机复测的 Windows x64 自包含角色包为 `0.4.2-roles.20261207-055158.g9ed052a`。两份 ZIP 及 SHA-256 文件位于 `build/mstsc-session-roles-9ed052a`。同机解包回环使用 2560×1440 物理桌面，4:2:0 与 4:4:4 各提交 60 帧，分别为 17.98 和 18.72 FPS。Viewer 解码 P95 分别为 6.07 和 19.21 ms，绘制请求到 WPF 位图提交 P95 分别为 123.76 和 143.75 ms。解包 Host 的输入空闲和会话时长上限分别在批准后 60.02 和 60.01 秒结束，均释放全部原生资源。解包 Viewer 分别用合成事件验证到期提示和停止重连。实际双机、混合 DPI 双屏和屏幕发光时刻仍待现场验收。[角色包复测](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 - 新版角色包同时启用 `-VerifySessionLimits -VerifyMstscVideo -VerifyPhysicalMotion -VerifyAdaptiveIce -VerifyDirectQuicReconnect`，通过 144 项断言，覆盖逐屏解码、文件续传、持续丢包后的 QUIC 回退和原生 ICE 恢复。验收跳过机器级服务预检。报告位于 `build/mstsc-session-role-verify-9ed052a-final/result.json`。
+- 含 Host RGB 压缩更新的 Windows x64 自包含角色包 `0.4.2-roles.20261207-071239.gc263a14` 位于 `build/mstsc-rgb-bounded-roles`。`-VerifyMstscVideo -VerifyPhysicalMotion` 通过 128 项解包断言，报告位于 `build/mstsc-rgb-bounded-package-verification/result.json`。同机 2560×1440 HDR 固定证书回环中，4:2:0、4:4:4 和 RGB 各测量 60 个实屏标记，提交速率为 18.71、18.26 和 18.33 FPS。RGB 用例跳过序号 11，从一次刷新后的独立帧 13 继续呈现。本轮跳过机器级服务预检，物理双机仍待验证。[双机复测](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 
 ## 10. 不建议做
 
