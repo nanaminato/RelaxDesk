@@ -127,13 +127,15 @@ int main(int argc,char** argv){
     }
     if(argc==3&&!strcmp(argv[1],"--encoder-slice-probe")&&
         (!strcmp(argv[2],"software")||!strcmp(argv[2],"hardware")))return codec_slice_probe(!strcmp(argv[2],"hardware"));
-    if (argc == 2 && !strcmp(argv[1], "--encoder-quality-fallback")) {
-        HRESULT hr = rd_codec_quality_fallback_probe();
+    if (argc == 2 && (!strcmp(argv[1], "--encoder-quality-fallback") || !strcmp(argv[1], "--encoder-gop-fallback"))) {
+        bool gop = !strcmp(argv[1], "--encoder-gop-fallback");
+        HRESULT hr = rd_codec_settings_fallback_probe(gop ? 1 : 0);
         if (FAILED(hr)) {
-            printf("FAIL quality fallback probe: hr=0x%08lx %s\n", hr, rd_last_error());
+            printf("FAIL encoder fallback probe: hr=0x%08lx %s\n", hr, rd_last_error());
             return 1;
         }
-        puts("PASS software MFT recovered CBR and encoded a keyframe after quality-mode confirmation loss");
+        puts(gop ? "PASS software MFT restored default GOP 90 after readback returned 61 and encoded a keyframe"
+            : "PASS software MFT recovered CBR and encoded a keyframe after quality-mode confirmation loss");
         return 0;
     }
     if(argc==2&&!strcmp(argv[1],"--capture-contracts")){

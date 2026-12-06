@@ -276,7 +276,8 @@ struct encoder_context {
         if(FAILED(dev->CreateRasterizerState(&rs,&color_rs)))return;
         hlsl_color=true;
     }
-    void initialize(capture_context* c,bool hw,UINT bitrate,bool verify_lost_rate_control = false) {
+    enum class settings_probe { none, lost_quality, changed_gop };
+    void initialize(capture_context* c,bool hw,UINT bitrate,settings_probe probe = settings_probe::none) {
         hardware=hw;capture=c;
         if(hw){
             if(!capture){synthetic=std::make_unique<capture_context>();synthetic->graphics.create();capture=synthetic.get();}
@@ -290,12 +291,12 @@ struct encoder_context {
                 try {
                     check(activations[i]->ActivateObject(IID_PPV_ARGS(&transform)),"activate hardware H264");
                     activation=activations[i];
-                    configure(bitrate, verify_lost_rate_control);
+                    configure(bitrate, probe);
                     WCHAR* friendly=nullptr;UINT length=0;if(SUCCEEDED(activations[i]->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute,&friendly,&length))){int bytes=WideCharToMultiByte(CP_UTF8,0,friendly,static_cast<int>(length),nullptr,0,nullptr,nullptr);name.resize(bytes);WideCharToMultiByte(CP_UTF8,0,friendly,static_cast<int>(length),name.data(),bytes,nullptr,nullptr);CoTaskMemFree(friendly);}else name="Hardware H264 MFT";return;}
                 catch(failure e){last=e.hr;stop_transform();}
             }
             check(last,"no compatible D3D11 hardware H264 encoder");
-        }else{check(CoCreateInstance(CLSID_CMSH264EncoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"software H264 encoder");configure(bitrate, verify_lost_rate_control);}
+        }else{check(CoCreateInstance(CLSID_CMSH264EncoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"software H264 encoder");configure(bitrate, probe);}
     }
     bool confirms_peak_vbr(UINT bitrate) const {
         return codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) ==
@@ -306,7 +307,7 @@ struct encoder_context {
         return codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) ==
             eAVEncCommonRateControlMode_Quality && codec_read_qp(transform.Get()) == quality_qp;
     }
-    void configure(UINT bitrate, bool verify_lost_rate_control){
+    void configure(UINT bitrate, settings_probe probe){
         settings=0;
         ComPtr<IMFAttributes> attributes;check(transform->GetAttributes(&attributes),"encoder attributes");
         UINT32 async=0;attributes->GetUINT32(MF_TRANSFORM_ASYNC,&async);
@@ -381,6 +382,11 @@ struct encoder_context {
             check(transform->SetOutputType(0,output.Get(),0),"encoder output H264");
         }
         auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");
+        if (probe == settings_probe::changed_gop) {
+            check(codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop + 1), "inject changed GOP");
+            if (codec_read_uint(transform.Get(), CODECAPI_AVEncMPVGOPSize) != requested_gop + 1)
+                check(MF_E_INVALIDMEDIATYPE, "probe requires changed GOP readback");
+        }
         auto active_gop = codec_read_uint(transform.Get(), CODECAPI_AVEncMPVGOPSize);
         if (requested_gop != default_gop && active_gop != requested_gop && active_gop != default_gop) {
             gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
@@ -388,10 +394,10 @@ struct encoder_context {
         }
         if (SUCCEEDED(gop_status) && (active_gop == requested_gop || active_gop == default_gop))
             settings |= 8;
-        if (verify_lost_rate_control && !quality_mode)
+        if (probe == settings_probe::lost_quality && !quality_mode)
             check(MF_E_INVALIDMEDIATYPE, "probe requires initially confirmed quality mode");
         if ((peak_vbr && !confirms_peak_vbr(bitrate)) ||
-            (quality_mode && (verify_lost_rate_control || !confirms_quality()))) {
+            (quality_mode && (probe == settings_probe::lost_quality || !confirms_quality()))) {
             peak_vbr = false;
             quality_mode = false;
             set_cbr();
@@ -949,11 +955,15 @@ RD int32_t rd_color_convert_nv12_roundtrip(const uint8_t* src_bgra,uint32_t widt
     });
 }
 
-RD int32_t rd_codec_quality_fallback_probe() {
+RD int32_t rd_codec_settings_fallback_probe(int gop) {
+    if (gop != 0 && gop != 1) return E_INVALIDARG;
     constexpr UINT width = 640, height = 360, bitrate = 2'000'000;
     return guarded([&] {
-        encoder_context encoder(width, height, 30, 0, 3, 28);
-        encoder.initialize(nullptr, false, bitrate, true);
+        encoder_context encoder(width, height, 30, gop ? 2 : 0, gop ? 1 : 3, gop ? 0 : 28);
+        encoder.initialize(nullptr, false, bitrate,
+            gop ? encoder_context::settings_probe::changed_gop : encoder_context::settings_probe::lost_quality);
+        if (gop && (codec_read_uint(encoder.transform.Get(), CODECAPI_AVEncMPVGOPSize) != 90 || !(encoder.settings & 8)))
+            check(MF_E_INVALIDMEDIATYPE, "default GOP fallback");
         if (codec_read_uint(encoder.transform.Get(), CODECAPI_AVEncCommonRateControlMode) !=
             eAVEncCommonRateControlMode_CBR)
             check(MF_E_INVALIDMEDIATYPE, "quality fallback mode");
