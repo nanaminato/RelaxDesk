@@ -46,10 +46,9 @@ public sealed partial class ViewerWindow
                 Check(window.outgoing.Depth == 0);
                 window.ObserveAutomaticVideoQuality(Sample(2,150));
                 Check(window.outgoing.TryRead(out var command) && command?.VideoSettings is { FramesPerSecond:22, Bitrate:6_000_000, Generation:1 });
-                host.Request(command!.VideoSettings!);
+                host.Request(command!);
                 window.ObserveAutomaticVideoQuality(Sample(3,150)); Check(window.outgoing.Depth == 0); // Pending barrier.
-                host.Commit(host.Pending!);
-                window.ReceiveVideoSettings(new("video-settings-state-v2", VideoVersion:1, VideoSettings:host.Current), lifetime.Token);
+                window.ReceiveVideoSettings(host.Commit(host.Pending!), lifetime.Token);
                 window.VideoSettingsPresented(Frame(2)); clock.Advance();
                 Check(window.videoSettingsSession.Ready && window.videoSettingsSession.Current == host.Current);
                 Check(window.preferences is { FramesPerSecond:144, Bitrate:100_000_000, AutomaticVideoQuality:true });

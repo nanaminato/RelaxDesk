@@ -895,6 +895,8 @@ public sealed class SessionClient : IDisposable
         if (approval == new Packet(FullControlProtocol.InputUnavailable))
             throw new FullControlInputUnavailableException();
         if (approval.Kind != FullControlProtocol.Approved || approval.Text is null || approval.Capabilities is not { Length: > 0 }) throw new AuthenticationException("Host approval/capabilities missing");
+        if (approval.VideoVersion != VideoSettingsProtocol.Version)
+            throw new HostAdmissionException(FullControlProtocol.UpdateRequired);
         FullControlProtocol.RequireCurrent(approval, lockedConsole);
         if (approval.LockedConsoleSas && !lockedConsole)
             throw new AuthenticationException("Unsolicited locked console secure attention");

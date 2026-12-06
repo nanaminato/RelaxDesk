@@ -458,6 +458,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         {
             var ordered = packet.Kind is QuicRecoveryProtocol.IceDescriptionKind or QuicRecoveryProtocol.ResultKind
                 ? packet : packet with { Sequence = ++writtenSequence };
+            if (ordered.Kind == VideoSettingsProtocol.RequestKind)
+                (videoSettings ?? throw new InvalidDataException("Missing video settings session")).BindRequestSequence(ordered.Sequence);
             if (ordered.Kind == "ping-v2")
             {
                 if (ordered.QueryVideoQueue is null) networkProbe.Sent(ordered.Sequence);
@@ -634,9 +636,9 @@ internal sealed class RemoteDesktopSession : IDisposable
                     continue;
                 }
 
-                if (packet.Kind == "video-settings-state-v2")
+                if (packet.Kind == VideoSettingsProtocol.StateKind)
                 {
-                    videoSettings!.Receive(packet);
+                    if (videoSettings!.Receive(packet)) RequestKeyFrame();
                     continue;
                 }
 

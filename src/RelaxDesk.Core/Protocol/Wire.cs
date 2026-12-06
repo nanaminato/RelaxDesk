@@ -168,7 +168,7 @@ public sealed class AccessGate
                 p.ClipboardPull is not null || p.ClipboardRecovery is not null || p.ClipboardImagePull is not null || p.VideoQueue is not null || p.AudioSendQueue is not null || p.QueryVideoQueue is not null &&
                 p != new Packet("ping-v2", p.Sequence, QueryVideoQueue: true)) return false;
             if(p.PointerBrotli is not null||p.Network is not null||p.QuicPort!=0||p.QuicTicket is not null||p.QuicSend is not null||p.DeviceKey is not null)return false;
-            if(p.Kind=="video-settings-v2"){if(!approved||videoVersion!=VideoSettingsProtocol.Version||p.Sequence<=sequence||!VideoSettingsProtocol.ValidCommand(p, videoScaling))return false;sequence=p.Sequence;return true;}
+            if(p.Kind==VideoSettingsProtocol.RequestKind){if(!approved||videoVersion!=VideoSettingsProtocol.Version||p.Sequence<=sequence||!VideoSettingsProtocol.ValidCommand(p, videoScaling))return false;sequence=p.Sequence;return true;}
             if(!VideoSettingsProtocol.Empty(p))return false;
             if (p.Kind is "input" or "input-v2") return Accept(p);
             if(p.Kind is "display-select-v2" or "display-ready-v2" or "display-configured-v2")

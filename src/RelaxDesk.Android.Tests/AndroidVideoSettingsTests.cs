@@ -16,15 +16,22 @@ internal static class AndroidVideoSettingsTests
         void Reject(Action action) { try { action(); } catch (InvalidDataException) { checks++; return; } throw new Exception("Invalid settings accepted"); }
         var clock = new Clock();
         List<Packet> sent = [];
-        var settings = new AndroidVideoSettings(VideoSettingsProtocol.Default, new(60,12_000_000), sent.Add, clock);
+        AndroidVideoSettings settings = null!;
+        settings = new AndroidVideoSettings(VideoSettingsProtocol.Default, new(60,12_000_000), Send, clock);
         MediaFrame Frame(int generation) => new(MediaCodec.H264,generation,0,640,360,true,false,0,0,[],[],1,generation);
-        void Ack(int fps,int bitrate,int generation) => settings.Receive(new("video-settings-state-v2",VideoVersion:1,VideoSettings:new(fps,bitrate,generation)));
+        void Ack(int fps,int bitrate,int generation) => settings.Receive(new(VideoSettingsProtocol.StateKind,sent.Count,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:new(fps,bitrate,generation)));
+        void Send(Packet packet)
+        {
+            sent.Add(packet);
+            settings!.BindRequestSequence(sent.Count);
+        }
         settings.Pump(); Check(sent.Count==0);
         settings.Presented(Frame(1));settings.Pump();
         Check(sent.Count==1 && sent[^1].VideoSettings==new VideoSettings(60,12_000_000,1));
         settings.Configure(new(15,2_000_000));settings.Configure(new(24,4_000_000));
         settings.Presented(Frame(2));settings.Pump();Check(sent.Count==1);
         Ack(60,12_000_000,2);settings.Pump();Check(sent.Count==1);
+        settings.Presented(Frame(2));
         clock.Seconds++;settings.Pump();Check(sent.Count==2 && sent[^1].VideoSettings==new VideoSettings(24,4_000_000,2));
         Check(!settings.Accept(Frame(1)));
         Ack(24,4_000_000,3);clock.Seconds++;settings.Pump();Check(settings.Pending);
@@ -32,7 +39,7 @@ internal static class AndroidVideoSettingsTests
         Reject(()=>Ack(24,4_000_000,3));Reject(()=>settings.Accept(Frame(8)));
         Reject(()=>settings.Configure(new(0,8_000_000)));Reject(()=>settings.Configure(new(30,100_000_001)));
         sent.Clear();clock.Seconds=0;
-        settings=new(VideoSettingsProtocol.Default,new(60,16_000_000,true),sent.Add,clock);
+        settings=new(VideoSettingsProtocol.Default,new(60,16_000_000,true),Send,clock);
         settings.Presented(Frame(1));settings.Pump();Check(sent.Count==0);
         void Sample(int second,double rtt)=>settings.Observe(new(second,rtt,second*30,second*1_000_000L,0,0));
         Sample(0,10);Sample(5,100);Sample(10,100);
@@ -40,9 +47,9 @@ internal static class AndroidVideoSettingsTests
         Ack(22,6_000_000,2);settings.Presented(Frame(2));clock.Seconds=11;
         for(int second=15;second<=40;second+=5) Sample(second,10);
         Check(sent.Count==2 && sent[^1].VideoSettings==new VideoSettings(27,7_500_000,2));
-        sent.Clear();settings=new(VideoSettingsProtocol.Default,new(),sent.Add,clock);
+        sent.Clear();settings=new(VideoSettingsProtocol.Default,new(),Send,clock);
         settings.Presented(Frame(1));settings.Pump();Sample(0,10);Sample(5,2000);Sample(10,2000);Check(sent.Count==0);
-        settings=new(VideoSettingsProtocol.Default,new(60,16_000_000,true),sent.Add,clock);
+        settings=new(VideoSettingsProtocol.Default,new(60,16_000_000,true),Send,clock);
         settings.Presented(Frame(1));settings.Pump();
         for(int second=0;second<=60;second+=5)settings.Observe(new(second,10,1,1000,0,0));
         Check(sent.Count==0);
@@ -54,10 +61,10 @@ internal static class AndroidVideoSettingsTests
         Check(sent.Count==1);
         Ack(15,2_000_000,2);settings.Presented(Frame(2));clock.Seconds++;
         settings.Pump();Check(sent.Count==2 && sent[^1].VideoSettings==new VideoSettings(60,12_000_000,2));
-        Reject(()=>settings.Receive(new("video-settings-state-v2",VideoVersion:1,
+        Reject(()=>settings.Receive(new(VideoSettingsProtocol.StateKind,sent.Count,VideoVersion:VideoSettingsProtocol.Version,
             VideoSettings:new(60,12_000_000,3),Text:"unexpected")));
         sent.Clear();
-        settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true), sent.Add, clock);
+        settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true), Send, clock);
         settings.Presented(Frame(1));
         settings.Pump();
         settings.Observe(new(0, 10, 1, 1000, 0, 0, HostSend: new(0, 0)));
@@ -70,23 +77,23 @@ internal static class AndroidVideoSettingsTests
         settings.Observe(new(30, 150, 600, 7000, 0, 1, HostQueue: new(1, 40)));
         Check(sent.Count == 1 && sent[0].VideoSettings == new VideoSettings(22, 6_000_000, 1));
         sent.Clear();
-        settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true), sent.Add, clock, allowScaling: true);
+        settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true), Send, clock, allowScaling: true);
         settings.Presented(Frame(1));
         settings.Pump();
         Check(sent.Single().VideoSettings == new VideoSettings(30, 8_000_000, 1, 1080));
-        settings.Receive(new("video-settings-state-v2", VideoVersion: 1, VideoSettings: new(30, 8_000_000, 2, 1080)));
+        settings.Receive(new(VideoSettingsProtocol.StateKind, sent.Count, VideoVersion: VideoSettingsProtocol.Version, VideoSettings: new(30, 8_000_000, 2, 1080)));
         settings.Presented(Frame(2));
         clock.Seconds++;
         settings.Configure(new(30, 8_000_000, false));
         Check(sent.Count == 2 && sent[^1].VideoSettings == new VideoSettings(30, 8_000_000, 2));
         sent.Clear();
         var manual = new AndroidVideoPreferences(30, 8_000_000, MaximumHeight: 720);
-        settings = new(VideoSettingsProtocol.Default, manual, sent.Add, clock, allowScaling: true);
+        settings = new(VideoSettingsProtocol.Default, manual, Send, clock, allowScaling: true);
         settings.Presented(Frame(1));
         settings.Pump();
         Check(sent.Single().VideoSettings is { MaximumHeight: 720 });
         sent.Clear();
-        settings = new(VideoSettingsProtocol.Default, manual, sent.Add, clock);
+        settings = new(VideoSettingsProtocol.Default, manual, Send, clock);
         settings.Presented(Frame(1));
         settings.Pump();
         Check(sent.Count == 0); // Older Host receives no scaling request.

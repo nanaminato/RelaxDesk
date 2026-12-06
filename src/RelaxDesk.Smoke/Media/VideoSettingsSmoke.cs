@@ -14,13 +14,13 @@ internal static class VideoSettingsSmoke
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));using var running=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host closed");string pin=Read().Split(": ")[1],token=Read().Split(": ")[1];_=Read();
         var output=Task.Run(async()=>{string? line;while((line=await host.StandardOutput.ReadLineAsync(timeout.Token)) is not null)if(line.Contains("Type APPROVE",StringComparison.Ordinal)){await host.StandardInput.WriteLineAsync("APPROVE");await host.StandardInput.FlushAsync();break;}return await host.StandardOutput.ReadToEndAsync(timeout.Token);});
-        using var client=new SessionClient{RequestedVideoVersion=1};var observed=new ConcurrentDictionary<int,(int Decoder,bool Key,MediaCodec Codec)>();using var writes=new SemaphoreSlim(1);long sequence=0,received=0;Task? receiver=null;bool passed=false;
+        using var client=new SessionClient{RequestedVideoVersion=VideoSettingsProtocol.Version};var observed=new ConcurrentDictionary<int,(int Decoder,bool Key,MediaCodec Codec)>();using var writes=new SemaphoreSlim(1);long sequence=0,received=0;Task? receiver=null;bool passed=false;
         async Task<long> Send(string kind,VideoSettings? settings=null)
-        {await writes.WaitAsync(timeout.Token);try{long id=++sequence;await Wire.Write(client.Control,new(kind,id,VideoVersion:settings is null?0:1,VideoSettings:settings),timeout.Token);return id;}finally{writes.Release();}}
+        {await writes.WaitAsync(timeout.Token);try{long id=++sequence;await Wire.Write(client.Control,new(kind,id,VideoVersion:settings is null?0:VideoSettingsProtocol.Version,VideoSettings:settings),timeout.Token);return id;}finally{writes.Release();}}
         async Task Until(Func<bool> condition){while(!condition()){if(receiver?.IsFaulted==true)await receiver;await Task.Delay(20,timeout.Token);}}
         try
         {
-            await client.Connect("127.0.0.1",port,pin,token,timeout.Token);if(client.VideoVersion!=1||client.VideoSettings!=VideoSettingsProtocol.Default)throw new IOException("Video settings negotiation failed");
+            await client.Connect("127.0.0.1",port,pin,token,timeout.Token);if(client.VideoVersion!=VideoSettingsProtocol.Version||client.VideoSettings!=VideoSettingsProtocol.Default)throw new IOException("Video settings negotiation failed");
             receiver=Task.Factory.StartNew(()=>
             {
                 int need=0;using var decoder=new MediaDecoder(()=>Interlocked.Exchange(ref need,1));var keys=new HashSet<int>();
@@ -34,8 +34,8 @@ internal static class VideoSettingsSmoke
             await Until(()=>observed.ContainsKey(1));int previous=observed[1].Decoder;var state=client.VideoSettings;
             foreach(var target in deflate?new[]{(15,8_000_000),(144,8_000_000),(30,8_000_000)}:new[]{(15,8_000_000),(15,2_000_000),(10,512_000),(5,128_000),(120,60_000_000),(144,100_000_000),(30,20_000_000)})
             {
-                await Task.Delay(1100,timeout.Token);if(staticDesktop&&state!.Generation==1&&Interlocked.Read(ref received)!=1)throw new IOException("Static fixture unexpectedly updated before settings request");await Send("video-settings-v2",new(target.Item1,target.Item2,state!.Generation));
-                var ack=await Wire.Read(client.Control,timeout.Token);if(ack.VideoSettings is null||ack!=new Packet("video-settings-state-v2",VideoVersion:1,VideoSettings:ack.VideoSettings)||ack.VideoSettings!=new VideoSettings(target.Item1,target.Item2,state.Generation+1))throw new IOException("Video settings acknowledgement mismatch");
+                await Task.Delay(1100,timeout.Token);if(staticDesktop&&state!.Generation==1&&Interlocked.Read(ref received)!=1)throw new IOException("Static fixture unexpectedly updated before settings request");long requestSequence=await Send(VideoSettingsProtocol.RequestKind,new(target.Item1,target.Item2,state!.Generation));
+                var ack=await Wire.Read(client.Control,timeout.Token);if(ack.VideoSettings is null||ack!=new Packet(VideoSettingsProtocol.StateKind,requestSequence,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:ack.VideoSettings)||ack.VideoSettings!=new VideoSettings(target.Item1,target.Item2,state.Generation+1))throw new IOException("Video settings acknowledgement mismatch");
                 state=ack.VideoSettings;await Until(()=>observed.ContainsKey(state.Generation));var epoch=observed[state.Generation];if(epoch.Decoder<=previous||epoch.Codec!=(deflate?MediaCodec.DeflateBgra:MediaCodec.H264))throw new IOException("Same-size settings change did not rebuild decoder");previous=epoch.Decoder;
                 long ping=await Send("ping-v2");if(await Wire.Read(client.Control,timeout.Token)!=new Packet("pong-v2",ping))throw new IOException("Video settings blocked control");
             }

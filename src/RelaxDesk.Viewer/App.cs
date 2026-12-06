@@ -730,7 +730,12 @@ public sealed partial class ViewerWindow : Window
                         }, "media", "quic-recovery"));
                         continue;
                     }
-                    if(packet.Kind=="video-settings-state-v2"){ReceiveVideoSettings(packet,cancellation.Token);continue;}
+                    if (packet.Kind == VideoSettingsProtocol.StateKind)
+                    {
+                        if (ReceiveVideoSettings(packet, cancellation.Token))
+                            _ = Dispatcher.BeginInvoke((Action)RequestKeyFrame);
+                        continue;
+                    }
                     if (packet.Kind == PointerProtocol.UpdateKind)
                     {
                         if (!connection.SupportsPointerSync || !PointerProtocol.ValidPacket(packet, connection.DisplayVersion != 0))

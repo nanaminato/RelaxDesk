@@ -221,6 +221,9 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         if (hello.DeviceKey is not { Length: > 0 and <= 512 } key || hello.DeviceCredential is { Length: > 800 })
         { await Status(tls, FullControlProtocol.PasswordRejected, handshake); return; }
 
+        if (hello.VideoVersion != VideoSettingsProtocol.Version)
+        { await Status(tls, FullControlProtocol.UpdateRequired, handshake); return; }
+
         var features = HostConnection.ValidateRequest(hello);
         HostSessionLog.Write("admission_step=device-challenge");
         string device = await HostConnection.VerifyDeviceIdentity(tls, identity.Certificate, key, handshake);

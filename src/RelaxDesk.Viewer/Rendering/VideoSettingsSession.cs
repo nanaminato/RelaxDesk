@@ -67,7 +67,8 @@ public sealed partial class ViewerWindow
         if(fps!=model.Current.FramesPerSecond||bitrate!=model.Current.Bitrate||maximumHeight!=model.Current.MaximumHeight)
         {
             var request=model.Request(fps,bitrate,maximumHeight);
-            if(!outgoing.TryWrite(new("video-settings-v2",++sequence,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:request)))session.Cancel();
+            model.BindRequestSequence(++sequence);
+            if(!outgoing.TryWrite(new(VideoSettingsProtocol.RequestKind,sequence,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:request)))session.Cancel();
         }
         fileClient?.SetLinkRateCeiling(preferences.AutomaticVideoQuality ? FileTransferClient.LinkRateForVideoBitrate(bitrate) : 0);
         RefreshVideoSettingsMenu();
@@ -96,12 +97,13 @@ public sealed partial class ViewerWindow
         var target=automaticQuality.Observe(sample,model.Current,preferences.FramesPerSecond,preferences.Bitrate,allowVideoScaling);
         if(target is not null)RequestVideoSettings(target.FramesPerSecond,target.Bitrate,target.MaximumHeight);
     }
-    void ReceiveVideoSettings(Packet packet,CancellationToken ct)
+    bool ReceiveVideoSettings(Packet packet,CancellationToken ct)
     {
         var model=videoSettingsSession;
-        if(model is null||packet.VideoVersion!=VideoSettingsProtocol.Version||packet.VideoSettings is null||packet!=new Packet("video-settings-state-v2",VideoVersion:VideoSettingsProtocol.Version,VideoSettings:packet.VideoSettings))throw new InvalidDataException("Invalid video settings state");
-        model.Receive(packet.VideoSettings);
+        if(model is null)throw new InvalidDataException("Invalid video settings state");
+        bool refreshKeyFrame = model.Receive(packet);
         Dispatcher.BeginInvoke(()=>{if(!ReferenceEquals(videoSettingsSession,model)||ct.IsCancellationRequested)return;RefreshVideoSettingsMenu();_=RefreshVideoSettingsAfterCooldown(model,ct);});
+        return refreshKeyFrame;
     }
     async Task RefreshVideoSettingsAfterCooldown(ViewerVideoSettings model,CancellationToken ct)
     {

@@ -56,7 +56,7 @@ internal static class FileTransferSmoke
             await Wire.Write(client.Control,new("display-ready-v2",1,DisplayGeneration:client.DisplayState!.Generation),timeout.Token);
             // Reserve room for PCM audio and files in the 4 Mbit/s fixture.
             // An 8 Mbit/s video target alone already exceeds that shared link.
-            await Wire.Write(client.Control,new("video-settings-v2",2,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:new(10,512_000,1)),timeout.Token);
+            await Wire.Write(client.Control,new(VideoSettingsProtocol.RequestKind,2,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:new(10,512_000,1)),timeout.Token);
             if (tcpRelay is not null && budget is not null)
             {
                 if (!udp) mediaLink = await tcpRelay.Connected(1, timeout.Token);
@@ -114,11 +114,11 @@ internal static class FileTransferSmoke
                         await Wire.Write(client.Control, new("keyframe-v2", ++sequence), running.Token);
                     var timer = Stopwatch.StartNew(); await Wire.Write(client.Control, new("ping-v2", ++sequence), running.Token);
                     var reply = await Wire.Read(client.Control, running.Token);
-                    while (reply.Kind == "video-settings-state-v2" || reply.Kind == QuicRecoveryProtocol.OfferKind && autoRecovery)
+                    while (reply.Kind == VideoSettingsProtocol.StateKind || reply.Kind == QuicRecoveryProtocol.OfferKind && autoRecovery)
                     {
-                        if (reply.Kind == "video-settings-state-v2")
+                        if (reply.Kind == VideoSettingsProtocol.StateKind)
                         {
-                            if (configuredControl.Task.IsCompleted || reply != new Packet("video-settings-state-v2",VideoVersion:VideoSettingsProtocol.Version,VideoSettings:new(10,512_000,2)))
+                            if (configuredControl.Task.IsCompleted || reply != new Packet(VideoSettingsProtocol.StateKind,2,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:new(10,512_000,2)))
                                 throw new IOException("Unexpected mixed-transfer video settings state");
                             configuredControl.TrySetResult();
                         }

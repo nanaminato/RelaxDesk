@@ -33,16 +33,16 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     public bool Accept(MediaFrame frame) { lock (sync) return model.Accept(frame); }
     public bool Accept(MediaFrame frame, out int? maximumHeight) { lock (sync) return model.Accept(frame, out maximumHeight); }
     public void Presented(MediaFrame frame) { lock (sync) { model.Presented(frame); } }
-    public void Receive(Packet packet)
+    public void BindRequestSequence(long sequence)
     {
-        lock (sync)
-        {
-            if (packet.VideoSettings is null || packet != new Packet("video-settings-state-v2",
-                VideoVersion: VideoSettingsProtocol.Version, VideoSettings: packet.VideoSettings))
-                throw new InvalidDataException("Invalid video settings acknowledgement");
-            model.Receive(packet.VideoSettings);
-        }
+        lock (sync) model.BindRequestSequence(sequence);
     }
+
+    public bool Receive(Packet packet)
+    {
+        lock (sync) return model.Receive(packet);
+    }
+
     public void Pump()
     {
         lock (sync)
@@ -68,7 +68,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     void Request(VideoSettings target)
     {
         if (target == model.Current) return;
-        send(new Packet("video-settings-v2", VideoVersion: VideoSettingsProtocol.Version,
+        send(new Packet(VideoSettingsProtocol.RequestKind, VideoVersion: VideoSettingsProtocol.Version,
             VideoSettings: model.Request(target.FramesPerSecond, target.Bitrate, target.MaximumHeight)));
     }
 }

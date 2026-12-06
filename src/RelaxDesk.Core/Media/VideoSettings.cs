@@ -5,7 +5,9 @@ public sealed record VideoSettings(int FramesPerSecond,int Bitrate,int Generatio
     int? MaximumHeight = null);
 public static class VideoSettingsProtocol
 {
-    public const int Version=1;
+    public const int Version = 2;
+    public const string RequestKind = "video-settings-v3";
+    public const string StateKind = "video-settings-state-v3";
     public const int MinimumBitrate=100_000,MaximumBitrate=100_000_000;
     public static readonly VideoSettings Default=new(30,8_000_000,1);
     public static bool Supported(int version)=>version is 0 or Version;
@@ -31,33 +33,49 @@ public static class VideoSettingsProtocol
     }
     public static bool ValidCommand(Packet p, bool allowScaling = false)=>p.Sequence>0&&p.VideoVersion==Version&&
         p.VideoSettings is{} settings&&(allowScaling||settings.MaximumHeight is null)&&Valid(settings)&&
-        p==new Packet("video-settings-v2",p.Sequence,VideoVersion:Version,VideoSettings:settings);
+        p==new Packet(RequestKind,p.Sequence,VideoVersion:Version,VideoSettings:settings);
     static bool Valid(VideoSettings settings){try{Validate(settings);return true;}catch(InvalidDataException){return false;}}
 }
 
 public sealed class HostVideoSettings(TimeProvider? time=null)
 {
     readonly TimeProvider clock=time??TimeProvider.System;readonly object sync=new();
-    VideoSettings current=VideoSettingsProtocol.Default;VideoSettings? pending;long? lastRequest;
+    VideoSettings current=VideoSettingsProtocol.Default;VideoSettings? pending;long? lastRequest; long pendingSequence;
     public VideoSettings Current{get{lock(sync)return current;}}
     public VideoSettings? Pending{get{lock(sync)return pending;}}
-    public void Request(VideoSettings desired)
+    public void Request(Packet command)
     {
-        VideoSettingsProtocol.Validate(desired);lock(sync)
+        if (!VideoSettingsProtocol.ValidCommand(command, allowScaling: true))
+            throw new InvalidDataException("Invalid video settings request");
+        var desired = command.VideoSettings!;
+        lock(sync)
         {
             if(pending is not null||desired.Generation!=current.Generation||desired==current||current.Generation==1_000_000||lastRequest is{} last&&clock.GetElapsedTime(last)<TimeSpan.FromSeconds(1))throw new InvalidDataException("Video settings stale, pending or rate limited");
-            pending=desired with{Generation=current.Generation+1};lastRequest=clock.GetTimestamp();
+            pending=desired with{Generation=current.Generation+1};pendingSequence=command.Sequence;lastRequest=clock.GetTimestamp();
         }
     }
-    public void Commit(VideoSettings settings)
-    {VideoSettingsProtocol.Validate(settings);lock(sync){if(settings!=pending)throw new InvalidDataException("Video settings commit without matching request");current=settings;pending=null;}}
+    public Packet Commit(VideoSettings settings)
+    {
+        VideoSettingsProtocol.Validate(settings);
+        lock (sync)
+        {
+            if (pending is null || settings.Generation != pending.Generation)
+                throw new InvalidDataException("Video settings commit without matching request");
+            var response = new Packet(VideoSettingsProtocol.StateKind, pendingSequence,
+                VideoVersion: VideoSettingsProtocol.Version, VideoSettings: settings);
+            current = settings;
+            pending = null;
+            pendingSequence = 0;
+            return response;
+        }
+    }
 }
 
 public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time=null)
 {
     readonly object sync=new();readonly TimeProvider clock=time??TimeProvider.System;
     VideoSettings current=VideoSettingsProtocol.Validate(initial);VideoSettings? pending;
-    bool acknowledged,presented,initialPresented;long? lastAck;int lastPresented;
+    bool acknowledged,initialPresented,discardedUnconfirmedKeyFrame;long? lastAck;int lastPresented;long pendingSequence;
     public VideoSettings Current{get{lock(sync)return current;}}
     public bool Pending{get{lock(sync)return pending is not null;}}
     public bool Ready{get{lock(sync)return current.Generation<1_000_000&&pending is null&&initialPresented&&(lastAck is null||clock.GetElapsedTime(lastAck.Value)>=TimeSpan.FromSeconds(1));}}
@@ -69,15 +87,34 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
             if(!Ready)throw new InvalidOperationException("Video settings not ready");
             var request=VideoSettingsProtocol.Validate(new(fps,bitrate,current.Generation,maximumHeight));
             if(request==current||current.Generation==1_000_000)throw new InvalidOperationException("Video settings unchanged or exhausted");
-            pending=request with{Generation=current.Generation+1};acknowledged=presented=false;return request;
+            pending=request with{Generation=current.Generation+1};acknowledged=discardedUnconfirmedKeyFrame=false;return request;
         }
     }
-    public void Receive(VideoSettings state)
+    public void BindRequestSequence(long sequence)
     {
-        VideoSettingsProtocol.Validate(state);lock(sync)
+        lock (sync)
         {
-            if(pending!=state||acknowledged)throw new InvalidDataException("Unexpected video settings acknowledgement");
-            current=state;acknowledged=true;lastAck=clock.GetTimestamp();Finish();
+            if (sequence <= 0 || pending is null || pendingSequence != 0)
+                throw new InvalidDataException("Unexpected video settings request sequence");
+            pendingSequence = sequence;
+        }
+    }
+
+    public bool Receive(Packet packet)
+    {
+        if (packet.VideoSettings is not { } state || packet != new Packet(VideoSettingsProtocol.StateKind,
+            packet.Sequence, VideoVersion: VideoSettingsProtocol.Version, VideoSettings: state))
+            throw new InvalidDataException("Invalid video settings acknowledgement");
+        VideoSettingsProtocol.Validate(state);
+        lock (sync)
+        {
+            if (pending?.Generation != state.Generation || pendingSequence == 0 ||
+                pendingSequence != packet.Sequence || acknowledged)
+                throw new InvalidDataException("Unexpected video settings acknowledgement");
+            current = state;
+            acknowledged = true;
+            lastAck = clock.GetTimestamp();
+            return discardedUnconfirmedKeyFrame;
         }
     }
     public bool Accept(MediaFrame frame) => Accept(frame, out _);
@@ -86,8 +123,9 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
         lock(sync)
         {
             if(frame.VideoGeneration>Math.Max(current.Generation,pending?.Generation??0))throw new InvalidDataException("Unrequested video generation");
-            var settings = pending?.Generation == frame.VideoGeneration ? pending :
-                current.Generation == frame.VideoGeneration ? current : null;
+            if (!acknowledged && pending?.Generation == frame.VideoGeneration && frame.KeyFrame)
+                discardedUnconfirmedKeyFrame = true;
+            var settings = current.Generation == frame.VideoGeneration ? current : null;
             maximumHeight = settings?.MaximumHeight;
             return frame.VideoGeneration>=lastPresented && settings is not null;
         }
@@ -97,8 +135,11 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
         lock(sync)
         {
             if(!Accept(frame))return;initialPresented=true;lastPresented=frame.VideoGeneration;
-            if(pending?.Generation==frame.VideoGeneration){presented=true;Finish();}
+            if (acknowledged && pending?.Generation == frame.VideoGeneration)
+            {
+                pending = null;
+                pendingSequence = 0;
+            }
         }
     }
-    void Finish(){if(acknowledged&&presented)pending=null;}
 }

@@ -1662,7 +1662,7 @@ internal static class DeviceRelayChecks
                 if (!viewer.SupportsVideoScaling || viewer.VideoSettings is not { } current)
                     throw new IOException("Host did not negotiate scaling for the Relay fixture");
                 var request = current with { MaximumHeight = 720 };
-                await Wire.Write(viewer.Control, new Packet("video-settings-v2", 5,
+                await Wire.Write(viewer.Control, new Packet(VideoSettingsProtocol.RequestKind, 5,
                     VideoVersion: VideoSettingsProtocol.Version, VideoSettings: request), ct);
                 MediaFrame scaledFrame;
                 do { scaledFrame = await viewer.Video.Read(ct); }
@@ -1673,8 +1673,8 @@ internal static class DeviceRelayChecks
                     throw new IOException("Resolution change did not publish a scaled keyframe on the same display");
                 Packet state;
                 do { state = await Wire.Read(viewer.Control, ct); }
-                while (state.Kind != "video-settings-state-v2");
-                if (state.VideoSettings != request with { Generation = scaledFrame.VideoGeneration })
+                while (state.Kind != VideoSettingsProtocol.StateKind);
+                if (state.Sequence != 5 || state.VideoSettings != request with { Generation = scaledFrame.VideoGeneration })
                     throw new IOException("Resolution change did not acknowledge the scaled video generation");
                 Console.WriteLine(relayOnly
                     ? "PASS Host scales the encoded frame and retains display geometry over TCP Relay video"

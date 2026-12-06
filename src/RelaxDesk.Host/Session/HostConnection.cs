@@ -26,6 +26,13 @@ internal static class HostConnection
             auth.CancelAfter(TimeSpan.FromSeconds(30));
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert, EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, auth.Token);
             hello = await Wire.Read(tls, auth.Token, 16 * 1024);
+            if (hello.VideoVersion != VideoSettingsProtocol.Version &&
+                (FullControlProtocol.IsRequest(hello.Kind) || hello.Kind == FullControlProtocol.PasswordRequest))
+            {
+                if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
+                await Wire.Write(tls, new(FullControlProtocol.UpdateRequired), auth.Token);
+                return;
+            }
             if (verifier is not null)
             {
                 bool allowed;
