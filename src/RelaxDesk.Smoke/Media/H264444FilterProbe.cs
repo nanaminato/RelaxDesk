@@ -4,6 +4,37 @@ using RelaxDesk.Windows;
 
 internal static class H264444FilterProbe
 {
+    public static void VerifySizeChanges()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
+            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+        using var encoder = codec.CreateEncoder();
+        using var decoder = codec.CreateDecoder();
+        int pattern = 0;
+        foreach (var (width, height) in new[] { (1280, 720), (1920, 1080), (1280, 720) })
+        {
+            var pixels = new byte[width * height * 4];
+            var reference = new byte[pixels.Length];
+            var timings = new double[4];
+            for (int frame = 0; frame < timings.Length; frame++)
+            {
+                byte[] source = CodecVerification.Pattern(width, height, ++pattern);
+                byte[] payload = encoder.Encode(source, width, height, deadline.Token);
+                long started = Stopwatch.GetTimestamp();
+                decoder.DecodeInto(payload, width, height, pixels, deadline.Token);
+                timings[frame] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+
+                using var fresh = codec.CreateDecoder(packedBgr: false);
+                fresh.DecodeInto(payload, width, height, reference, deadline.Token);
+                if (!pixels.AsSpan().SequenceEqual(reference))
+                    throw new IOException($"4:4:4 decoder returned different pixels after resizing to {width}x{height}, frame {frame + 1}");
+            }
+            Console.WriteLine(FormattableString.Invariant(
+                $"PASS 4:4:4 resize {width}x{height} frames={timings.Length} first_decode_ms={timings[0]:F2} warm_mean_ms={timings.Skip(1).Average():F2}"));
+        }
+    }
+
     public static void Run(bool comparePixelFormats = false)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
