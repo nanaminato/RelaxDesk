@@ -21,6 +21,7 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
     internal string? SavedUserName { get; init; }
     internal MediaCodec? BitmapProbeCodec { get; init; }
     internal bool BitmapProbeRgbFullFrames { get; init; }
+    internal bool BitmapProbeRgbRefresh { get; init; }
     internal ProductionMotionSource? BitmapProbeMotion { get; init; }
     internal ISessionTransport? BitmapProbeTransport { get; init; }
     public bool VideoSettingsTest { get; init; }
@@ -148,14 +149,14 @@ public sealed class App : Application
                 ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1]);
             else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
             {
-                if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-444" or "rgb" or "rgb-full"])
+                if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-444" or "rgb" or "rgb-full" or "rgb-refresh"])
                     ViewerWindow.VerifyBitmapProbe(app, motionHost, args[^1], physicalMotion: true);
                 else if (args is ["--physical-host-bitmap-motion-tls", var shapedHost, "h264" or "h264-444" or "rgb" or "rgb-full", "--downstream-mbps", var rate] &&
                     int.TryParse(rate, out int mbps) && mbps is > 0 and <= 1000)
                     ViewerWindow.VerifyBitmapProbe(app, shapedHost, args[2], physicalMotion: true, downstreamMbps: mbps);
                 else
                 {
-                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>]");
+                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>] or <Host.exe|Host.dll> rgb-refresh");
                     Environment.ExitCode = 2;
                 }
             }
@@ -393,7 +394,7 @@ public sealed partial class ViewerWindow : Window
         bool autoRecoveryTest = smoke?.AutoRecoveryTest == true;
         bool videoSettingsTest = smoke?.VideoSettingsTest == true;
         var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec
-            ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion, smoke.BitmapProbeRgbFullFrames) : null;
+            ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion, smoke.BitmapProbeRgbFullFrames, smoke.BitmapProbeRgbRefresh) : null;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
             (smoke is null || smoke.RequireUdp || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;
@@ -1207,6 +1208,7 @@ public sealed partial class ViewerWindow : Window
                             (frame.Codec == MediaCodec.DeflateBgraDelta && !connection.SupportsLosslessRgbDelta))
                             throw new InvalidDataException("Unnegotiated codec");
                         if (smoke?.SimulateGap == true && !simulatedGap && receivedFrames == 15) { simulatedGap = true; continue; }
+                        if (bitmapProbe?.SkipRgbReference(frame) == true) continue;
                         if (gpu)
                         {
                             byte[]? expectedPointerMetadata = pointerFrameForVerification is null ? null : CaptureMetadataCodec.Encode(CaptureMetadataCodec.Decode(frame.Metadata));
@@ -1384,7 +1386,7 @@ public sealed partial class ViewerWindow : Window
                 bool faultsVerified = (!smoke.IdleSessionTest || (heartbeatReplies >= 4 && pacing.Elapsed.TotalSeconds >= 25 && (receivedFrames == 1 || smoke.DesktopSample))) && (!smoke.IdleRepaintTest || (idleRepaints >= 2 && resizeCount >= 2 && receivedFrames == 1)) && (!smoke.SimulateDeviceLoss || (simulatedLosses == 3 && gpuFrames >= 30 && cpuFrames > 0)) && (!smoke.SimulateGap || (keyframeRequests > 0 && rendererGenerations >= 2));
                 bool visibilityVerified = !smoke.FixedMediaBudget || !smoke.RequireGpu || (gpuFrames >= smoke.Frames * .9 && hiddenPresents == 0 && occludedPresents == 0);
                 bool recoveryVerified = !autoRecoveryTest || recoveryTcpFrames >= 5 && recoveryUdpFrames >= 5 && heartbeatReplies >= 2 && recoveryFrameIntervalMs is > 0;
-                bool settingsVerified = (!videoSettingsTest || videoSettingsProbePassed) && (bitmapProbe is null || bitmapProbe.Report());
+                bool settingsVerified = (!videoSettingsTest || videoSettingsProbePassed) && (bitmapProbe is null || bitmapProbe.Report(keyframeRequests));
                 if (recoveryFrameIntervalMs is double recoveryMs)
                     Console.WriteLine(FormattableString.Invariant($"auto_recovery_first_tcp_to_first_udp_frame_ms={recoveryMs:F2}"));
                 if ((smoke.FixedMediaBudget ? receivedFrames == smoke.Frames && smokeFrames > 0 : smokeFrames >= smoke.Frames) && (!smoke.RequireGpu || (gpuFrames > 0 && readbackBytes == 0 && cpuFrames == 0)) && resources.Empty && faultsVerified && visibilityVerified && recoveryVerified && settingsVerified && (smoke.RequireUdp != true || connection.Video?.TransportName == "UDP")) Console.WriteLine("PASS WPF " + report + $" heartbeat_replies={heartbeatReplies} recovery_tcp_frames={recoveryTcpFrames} recovery_udp_frames={recoveryUdpFrames} native_live_resources=0");

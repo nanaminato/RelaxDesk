@@ -51,12 +51,13 @@ public sealed partial class ViewerWindow
             if (physicalMotion && (!IPAddress.TryParse(listening.GetProperty("address").GetString(), out var address) ||
                 !IPAddress.IsLoopback(address)))
                 throw new IOException("The physical motion Host fixture must listen on loopback");
-            var codec = mode switch { "rgb" or "rgb-full" => MediaCodec.DeflateBgra, "h264" => MediaCodec.H264, _ => MediaCodec.H264444 };
+            var codec = mode switch { "rgb" or "rgb-full" or "rgb-refresh" => MediaCodec.DeflateBgra, "h264" => MediaCodec.H264, _ => MediaCodec.H264444 };
             using var motion = physicalMotion ? new ProductionMotionSource(integerScroll: codec == MediaCodec.DeflateBgra) : null;
             using var shaped = downstreamMbps > 0 ? new BitmapProbeTransport(port, downstreamMbps) : null;
             var window = new ViewerWindow(new("127.0.0.1", port, pin, password, Frames: BitmapSessionProbe.RequiredFrames)
                 {
                     SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeRgbFullFrames = mode == "rgb-full",
+                    BitmapProbeRgbRefresh = mode == "rgb-refresh",
                     BitmapProbeMotion = motion, BitmapProbeTransport = shaped
                 });
             window.sessionDeviceKeyForVerification = () => ECDsa.Create(ECCurve.NamedCurves.nistP256);

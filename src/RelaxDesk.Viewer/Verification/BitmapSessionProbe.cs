@@ -6,7 +6,8 @@ using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
-internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null, bool rgbFullFrames = false)
+internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null,
+    bool rgbFullFrames = false, bool verifyRgbRefresh = false)
 {
     const int WarmupFrames = 5;
     const int SampleFrames = 60;
@@ -16,10 +17,29 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     int submitted;
     int hardwareDecodeFrames;
     int rgbTiles, rgbDeltas;
+    int receivedDeltas, framesUntilRefresh;
+    long skippedReference, refreshSequence;
     long sampleStart;
     long lastSubmit;
 
     public bool Complete => submitted == RequiredFrames;
+
+    public bool SkipRgbReference(MediaFrame frame)
+    {
+        if (!verifyRgbRefresh) return false;
+        if (skippedReference == 0)
+        {
+            if (frame.Codec != MediaCodec.DeflateBgraDelta || ++receivedDeltas != 10) return false;
+            skippedReference = frame.Sequence;
+            return true;
+        }
+        if (refreshSequence == 0)
+        {
+            framesUntilRefresh++;
+            if (frame.KeyFrame) refreshSequence = frame.Sequence;
+        }
+        return false;
+    }
 
     public void Record(DecodedMedia decoded, string transport, long receivedAt, double submitMilliseconds, BitmapSource? bitmap)
     {
@@ -73,7 +93,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         lastSubmit = now;
     }
 
-    public bool Report()
+    public bool Report(int keyFrameRequests)
     {
         motion?.Report();
         if (!Complete || metrics is null || format is not { } sample)
@@ -85,6 +105,12 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         {
             Console.Error.WriteLine("RGB bitmap probe did not present a negotiated delta frame");
             return false;
+        }
+        if (verifyRgbRefresh)
+        {
+            Console.WriteLine($"bitmap_probe_rgb_refresh dropped={skippedReference} independent={refreshSequence} frames_after_drop={framesUntilRefresh} requests={keyFrameRequests}");
+            if (skippedReference == 0 || refreshSequence <= skippedReference || framesUntilRefresh is < 2 or > 5 || keyFrameRequests != 1)
+                return false;
         }
         var snapshot = metrics.Snapshot(0, 0);
         double elapsed = Stopwatch.GetElapsedTime(sampleStart, lastSubmit).TotalSeconds;

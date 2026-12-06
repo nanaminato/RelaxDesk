@@ -40,6 +40,8 @@ RGB 模式只向 Host 提供 Deflate 编码族，并核对 Host 的批准结果�
 
 随后将差分帧中变化的像素从逐行读写 Deflate 改为整块读写。三对不限速的同机 1440p HDR 回环各测 60 个标记，Viewer 解码 P50 从 3.36–3.64 ms 降至 2.70–2.89 ms，P95 从 4.46–4.96 ms 降至 3.33–4.19 ms。Host 编码 P50 从 15.05–15.80 ms 降至 14.66–14.99 ms。两种实现的整体提交速率和绘制至提交 P95 范围重叠。日志位于 `build/mstsc-rgb-tile-io/{row,block}-run*.log`。
 
+`--physical-host-bitmap-motion-tls <Host.exe|Host.dll> rgb-refresh` 在实际 Viewer 的媒体读取和解码之间跳过第 10 个差分帧。两轮均跳过序号 11，Viewer 只请求一次刷新，序号 13 的独立帧恢复同一会话，之后仍完成 60 个测量标记。整块读写版另跑一次 60 Mbit/s 对照，提交速率为 18.54 FPS，绘制至提交 P95 为 156.01 ms，Viewer 解码 P95 为 4.23 ms。日志位于 `build/mstsc-rgb-tile-io/rgb-refresh-run*.log` 和 `rgb-final-cap60.log`。
+
 ## H.264 4:4:4 安装及回退
 
 1. 完整安装或解压 Windows Host 和 Viewer。两端自动从自身目录识别随包提供的 FFmpeg 9.1，无需设置环境变量。
