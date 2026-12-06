@@ -31,8 +31,8 @@
 
 | 验收项 | 操作和证据 |
 | --- | --- |
-| 4:4:4 清晰度和耗时 | 在测试文档滚动场景按 [弱网指南](WEAK-NETWORK-TESTING.md) 复测 4:2:0 与 4:4:4。用 [远程位图采样](BENCHMARK-COLLECTION.md#remote-420-and-444-bitmap-collection) 或 Viewer 诊断 ZIP 记录解码样本数、P50/P95、提交速率和实际尺寸。另记链路速率 |
-| RGB 像素无损 | 用同一篇文档分别在不限速和 60 Mbit/s 视频下行滚动，Viewer 选择 RGB 和 100% 缩放。记录实际尺寸、Host 编码与 Viewer 解码 P50/P95、位图提交速率及视频流量。在详细 Host 日志中抽查 `rgb_video_send` 的差分帧，记录手动刷新后是否继续呈现。[同机对照](RGB-LOSSLESS-SETTINGS.md#windows-rgb-差分实屏回环) |
+| 4:4:4 清晰度和耗时 | 在测试文档滚动场景按 [弱网指南](WEAK-NETWORK-TESTING.md) 复测 4:2:0 与 4:4:4。用 [远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection) 或 Viewer 诊断 ZIP 记录解码样本数、P50/P95、提交速率和实际尺寸。另记链路速率 |
+| RGB 像素无损 | 用同一篇文档分别在不限速和 60 Mbit/s 视频下行滚动。用远程位图采样 `rgb-full` 和 `rgb` 记录实际尺寸、编解码 P50/P95、位图提交速率、视频流量及三种 RGB 帧数。另在正常会话选择 100% 缩放核对文字，手动刷新后确认继续呈现。[远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection) · [同机对照](RGB-LOSSLESS-SETTINGS.md#windows-rgb-差分实屏回环) |
 | 混合 DPI 双屏 | 横屏和竖屏使用不同 DPI，依次测试「所有显示器」和两个独立窗口。核对两屏的边角、拖动、释放与重连后的目标屏，记录各窗口提交时延及整帧读回 |
 | 窗口跟随 | 启用「随窗口调整分辨率」，放大、缩小及最小化恢复。记录实际出画尺寸、可用输入恢复时刻及限制来源。另用 Host 的 720p 上限确认放大窗口后仍受限 |
 | 同尺寸画质切换 | 固定分辨率，关闭自动画质，在 GPU 模式往返切换两个目标码率。记录新画面代次和可用输入恢复时刻。导出的 Viewer 诊断记录 `decode_h264_generation_reuse` 与 `gpu_generation_first_submit`，另记录整帧读回和 GPU 渲染器创建次数 |

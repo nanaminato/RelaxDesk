@@ -35,18 +35,22 @@ python scripts/test-summarize-renderers.py
 
 The first uses its own real process for identity/CPU/memory contracts without desktop/input operations. Python uses invented fixtures to verify summary integrity; those values are not benchmark samples. Record each run's version, exit status and limitations. Current measurements are listed in the [benchmark index](../benchmarks/README.md).
 
-## Remote 4:2:0 and 4:4:4 bitmap collection
+## Remote bitmap collection
 
-Start password sharing on the Host. On the Viewer computer, connect normally, verify the Host fingerprint, save the login and disconnect. Run both modes over the same link, with the same display and a repeatable moving desktop workload on the Host. Approve the connection if prompted. Keep the Viewer window visible during each run.
+Start password sharing on the Host. On the Viewer computer, connect normally, verify the Host fingerprint, save the login and disconnect. Run the modes being compared over the same link, with the same display and a repeatable moving desktop workload on the Host. Approve the connection if prompted. Keep the Viewer window visible during each run.
 
 ```powershell
 RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264
 RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-444
+RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> rgb-full
+RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> rgb
 ```
 
 The Viewer uses its saved login and verified fingerprint on TCP/TLS. The probe observes video and leaves input, clipboard, file and audio actions inactive locally. After five warmup submissions it measures 60 frames at the same resolution and display and video generations. A codec fallback, geometry or generation change, or incomplete sample fails the run. The sample has 45 seconds from connection.
 
-`bitmap_probe` records the actual codec, size, submission rate, hardware-decoded frame count and application bytes associated with submitted frames. `bitmap_probe_stage` reports P50/P95 for decode, bitmap submission, decode-to-submit, receive-to-submit and frame intervals. The `PASS WPF` line includes total received frames and video traffic for the connection, including warmup. Receive-to-submit starts after the Viewer receives a complete media frame. Record Host capture and encode timing and physical display latency separately on the target setup.
+`rgb-full` requests independent scanline Deflate frames. `rgb` requires negotiated RGB delta support and reports the mix of scanline, independent tiled, and delta frames as `bitmap_probe_rgb`. Record all three counts since the workload determines how many captures can reuse tiles.
+
+`bitmap_probe` records the actual codec, size, submission rate, hardware-decoded frame count and application bytes associated with submitted frames. `bitmap_probe_stage` reports P50/P95 for Host capture and encode, Viewer decode and bitmap submission, decode-to-submit, receive-to-submit and frame intervals. The `PASS WPF` line includes total received frames and video traffic for the connection, including warmup. Receive-to-submit starts after the Viewer receives a complete media frame. Apply the separate physical measurement procedure to capture display latency.
 
 ### Production Host motion on one Windows machine
 
