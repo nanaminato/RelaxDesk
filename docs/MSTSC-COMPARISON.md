@@ -161,6 +161,8 @@ GPU 交换链改为各自最多排队一帧。渲染线程在绘制前查询本�
 
 最终构建通过 38 项原生 GPU 裁切、滤镜、指针与 VSync 检查，以及 Viewer 最小化恢复、同尺寸代次复用、双 4K 各自重绘与单屏位图回退。回环用例也检查至少一半的新解码帧在同一轮提交中到达全部附属窗口。日志位于 `build/mstsc-shared-gpu-swapchain/verified*.txt`。
 
+`-VerifyMstscVideo` 也会用解包后的 Host 和 Viewer 执行共享窗口用例。自包含 Windows x64 角色包 `0.4.2-roles.20261207-024426.g9511ea7` 同时启用 `-VerifyMstscVideo -VerifyAdaptiveIce -VerifyDirectQuicReconnect`，通过 139 项断言。合成共享场景中总览和三个附属窗口各提交 67 帧，整帧读回为零。角色 ZIP 位于 `build/mstsc-swapchain-roles-9511ea7`，报告为 `build/mstsc-swapchain-verify-9511ea7/result.json`。本轮跳过机器级服务预览，物理双机和混合 DPI 双屏仍待测。
+
 独立帧布局已通过双 4K 几何验证。每屏按自己的帧预算确定裁切和缩放。布局仅返回已获授权的显示器，输入沿用当前拓扑代数。
 
 独立媒体流在已认证的可靠通道上先绑定显示器 ID、拓扑代数与编码尺寸，再发送 RDM2 帧。不同显示器可以使用相同帧序号。接收端拒绝未授权的显示器、过期拓扑和尺寸不匹配的帧。每个拓扑作用域只允许每屏绑定一条流，关闭作用域会释放已绑定和正在绑定的流。`RelaxDesk.Tests.exe --display-video-channel` 验证绑定、去重、单流替换与关闭。

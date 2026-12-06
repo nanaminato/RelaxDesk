@@ -170,6 +170,9 @@ try {
         $gpuResolution = Invoke-App 'packaged-window-resolution-gpu' $viewerExe @('--video-settings-contracts', $hostExe, 'window-resolution-gpu')
         Confirm ($gpuResolution.Contains('PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation')) 'Packaged GPU resolution transition evidence missing'
         Confirm ($gpuResolution.Contains('PASS minimized GPU window retained its pending configuration until restore')) 'Packaged GPU restore evidence missing'
+        $sharedGpu = Invoke-App 'packaged-shared-gpu-windows' $viewerExe @('--gpu-display-session-contracts', $hostExe)
+        Confirm ($sharedGpu.Contains('PASS shared GPU canvas and per-window submission timing, same-frame window skew and one decode per shared frame')) 'Packaged shared GPU window submission evidence missing'
+        Confirm ($sharedGpu.Contains('PASS display-switch Host worker join and zero native resources')) 'Packaged shared GPU window cleanup evidence missing'
         foreach ($renderer in @('gpu', 'bitmap')) {
             $sameSizeDecode = Invoke-App "packaged-same-size-decoder-$renderer" $viewerExe @('--video-settings-contracts', $hostExe, "same-size-decoder-$renderer")
             Confirm ($sameSizeDecode.Contains("PASS same-size H.264 decoder reuse renderer=$renderer reused=4")) "Packaged same-size decoder reuse evidence missing for $renderer"
