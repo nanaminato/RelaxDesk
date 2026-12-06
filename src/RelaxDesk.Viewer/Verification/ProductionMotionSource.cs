@@ -44,8 +44,9 @@ internal sealed class ProductionMotionSource : IDisposable
 
     void Paint()
     {
-        fixture.ShowFrame(++painted);
-        requestedAt[painted] = Stopwatch.GetTimestamp();
+        int sequence = ++painted;
+        requestedAt[sequence] = Stopwatch.GetTimestamp();
+        fixture.ShowFrame(sequence);
     }
 
     public long? Observe(DecodedMedia decoded, BitmapSource? bitmap)

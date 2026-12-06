@@ -124,7 +124,8 @@ internal static class PhysicalChromaVerification
                 double readbackMilliseconds = 0;
                 if (markerCenters is null)
                 {
-                    fresh = capture.Capture(captureWaitMilliseconds);
+                    // The first frame has no cached image and may need more than one refresh interval.
+                    fresh = capture.Capture(index == 0 ? 100 : captureWaitMilliseconds);
                     captured = fresh ?? capture.CachedFrame() ?? throw new IOException("No captured desktop frame");
                     pixels = CaptureFrameRefresh.ReadPixels(capture, captured, ref readback);
                 }
