@@ -44,6 +44,20 @@ internal static class DisplayWindowLayoutChecks
             left with { Bounds = new(-3840, 0, 3840, 2160) }
         };
         Check(DisplayTopology.Select(dual4k, "primary").Width == 3840 && DisplayTopology.Select(dual4k, "left").Width == 3840);
+        var independent = state with { Displays = dual4k, Selected = "primary", Allowed = ["primary", "left"] };
+        var streams = DisplayWindowLayout.CalculateIndependent(independent);
+        Check(streams.Length == 2 && streams.All(region => region.Generation == 7 &&
+            region.VideoRegion == new DisplayBounds(0, 0, 3840, 2160) &&
+            region.DesktopBounds == new DisplayBounds(-3840, 0, 7680, 2160)));
+        Check(DisplayWindowLayout.CalculateIndependent(independent, 1080).All(region =>
+            region.VideoRegion == new DisplayBounds(0, 0, 1920, 1080)));
+        Check(DisplayWindowLayout.CalculateIndependent(independent with { Allowed = ["primary"] }) is [{ DisplayId: "primary" }]);
+        Check(DisplayWindowLayout.CalculateIndependent(independent with { Unavailable = true, Selected = "" }).Length == 0);
+        var primaryWindow = streams.Single(region => region.DisplayId == "primary");
+        var primaryFit = VideoViewport.Calculate(3840, 2160, 3840, 2160, new(100));
+        Check(primaryWindow.TryMapInput(7, primaryFit, 0, 0, false, out x, out y) &&
+            HostPixel(x, -3840, 7680) == 0 && y == 0);
+        Check(!primaryWindow.TryMapInput(6, primaryFit, 0, 0, false, out _, out _));
         try { _ = DisplayWindowLayout.Calculate(state with { Displays = dual4k }); }
         catch (IOException) { checks++; return Report(checks); }
         throw new InvalidOperationException("An oversized display union was accepted");

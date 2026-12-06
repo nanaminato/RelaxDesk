@@ -29,6 +29,25 @@ public sealed record DisplayWindowRegion(string DisplayId, long Generation, Disp
 
 public static class DisplayWindowLayout
 {
+    // The desktop union is a coordinate space. Each authorized display has its own frame budget.
+    public static DisplayWindowRegion[] CalculateIndependent(DisplaySessionInfo session, int? maximumVideoHeight = null)
+    {
+        var state = DisplayProtocol.Validate(session, allowUnavailable: true);
+        if (state.Unavailable) return [];
+        var desktop = DisplayTopology.Union(state.Displays);
+        var windows = new List<DisplayWindowRegion>();
+        foreach (var display in state.Displays)
+        {
+            if (!state.Allowed.Contains(display.Id, StringComparer.Ordinal)) continue;
+            var bounds = display.Bounds;
+            if (windows.Any(window => Overlaps(window.DisplayBounds, bounds))) return [];
+            var (width, height) = maximumVideoHeight is null ? (bounds.Width, bounds.Height) :
+                VideoSettingsProtocol.EncodedSize(bounds.Width, bounds.Height, maximumVideoHeight);
+            windows.Add(new(display.Id, state.Generation, desktop, bounds, new(0, 0, width, height)));
+        }
+        return windows.ToArray();
+    }
+
     // Each window projects a portion of the same authorized, presented frame.
     public static DisplayWindowRegion[] Calculate(DisplaySessionInfo session, int? maximumVideoHeight = null)
     {
