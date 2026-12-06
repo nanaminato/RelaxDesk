@@ -302,9 +302,10 @@ if (args is ["--codec-benchmark"])
     catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
     return;
 }
-if (args is ["--codec-paced-1080p", "software" or "hardware"])
+if (args is ["--codec-paced-1080p" or "--codec-paced-1440p", "software" or "hardware"])
 {
-    try { CodecVerification.MeasurePaced1080p(args[1] == "hardware"); }
+    bool fullHd = args[0] == "--codec-paced-1080p";
+    try { CodecVerification.MeasurePaced(args[1] == "hardware", fullHd ? 1920 : 2560, fullHd ? 1080 : 1440); }
     catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
     return;
 }

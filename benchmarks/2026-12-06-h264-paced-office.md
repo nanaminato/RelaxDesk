@@ -38,3 +38,16 @@ RelaxDesk.Viewer.exe --office-motion-quality hardware
 ```
 
 每条命令输出 JSON 行。原始本机记录位于 `build/mstsc-paced-h264`。仍需覆盖低端 Intel 和 AMD、长时间实际桌面滚动及真实双机显示延迟。
+
+## 1440p 定时编码补测
+
+当前 Host 的 `--codec-paced-1440p software|hardware` 沿用 8 Mbit/s 目标、五秒提交预算和统一的变化画面。每种配置执行一轮。编码调用在进程内直接测量，未计入 Host 会话的实际限帧策略。
+
+| 编码器 | 目标 FPS | 输出 FPS | 编码 P95 | 进程 CPU（单核 %） | 超过帧预算 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Microsoft 软件 | 30 | 19.56 | 51.65 ms | 117.56 | 150 / 150 |
+| Microsoft 软件 | 60 | 19.54 | 51.57 ms | 114.17 | 300 / 300 |
+| Intel Quick Sync | 30 | 30.09 | 5.81 ms | 3.76 | 0 / 150 |
+| Intel Quick Sync | 60 | 59.95 | 5.80 ms | 2.81 | 0 / 300 |
+
+用 `26e1c65` 自包含 Viewer 解包运行滚动文字对照，各码率的输出字节数和亮度 PSNR 与上表的历史滚动文字记录一致。此次 1440p 吞吐和 720p 滚动文字均为合成负载，实际桌面和双机需要分别采样。原始记录位于 `build/mstsc-paced-h264-current`。

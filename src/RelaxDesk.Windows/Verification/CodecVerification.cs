@@ -129,9 +129,9 @@ public static class CodecVerification
     }
     public static double Percentile(List<double> sorted, double quantile) => sorted.Count == 0 ? 0 : sorted[Math.Clamp((int)Math.Ceiling(sorted.Count * quantile) - 1, 0, sorted.Count - 1)];
 
-    public static void MeasurePaced1080p(bool hardware)
+    public static void MeasurePaced(bool hardware, int width, int height)
     {
-        const int width = 1920, height = 1080, bitrate = 8_000_000, seconds = 5;
+        const int bitrate = 8_000_000, seconds = 5;
         // Prepare identical changing input before starting either measurement.
         var frames = Enumerable.Range(0, 12).Select(index =>
         {
