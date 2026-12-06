@@ -328,6 +328,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。
 - 双机：按 [WEAK-NETWORK-TESTING.md](WEAK-NETWORK-TESTING.md) 的矩阵记录；不要把编码目标当成链路实测。
+- 本地构建的自包含 Windows x64 角色 ZIP 版本为 `0.4.2-roles.20261206-200316.g10c522c`，位于 `build/mstsc-current-roles`。解包后 4:4:4 回环显示 60 帧，导出 ZIP 中的解码 P50/P95 为 3.51/4.12 ms。GPU 分辨率切换、最小化恢复与 QUIC 视频恢复检查通过。完整包验收到共享限速下的 Auto 文件下载时超时，单独复测同样超时。报告在 `build/mstsc-current-role-verification-v2/result.json`，系统服务预览与物理双机未执行。
 
 ## 10. 不建议做
 

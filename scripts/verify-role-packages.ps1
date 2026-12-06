@@ -221,7 +221,7 @@ try {
         $quicSession.Contains('PASS Auto recovered UDP again after previously recovering and falling back') -and
         $quicSession.Contains('PASS recovered-path loss triggered Host TCP fallback') -and
         $quicSession.Contains('PASS session TLS audio continued through repeated TCP/UDP video switches') -and
-        $quicSession.Contains('PASS video recovered over a new QUIC connection while audio continued on the initial connection') -and
+        $quicSession.Contains('PASS video recovered over a new QUIC connection while audio continued over TCP/TLS') -and
         $quicSession.Contains('PASS healthy static UDP video stayed connected through the datagram silence interval') -and
         $quicSession.Contains('PASS requested static desktop refresh delivered a decodable key frame over the same UDP path')) 'Packaged Host QUIC, fallback, or static refresh evidence missing'
     Confirm ($quicSession -match '(?m)^PASS shaped UDP 524288 B/s cap, 8/20 ms delay pulses, shaped_packets=[1-9][0-9]*, reordered_pairs=[1-9][0-9]*, QUIC_reordered=[1-9][0-9]*, advancing H\.264 and jitter statistics') 'Packaged Host shaped UDP delay, reordering or jitter evidence missing'
