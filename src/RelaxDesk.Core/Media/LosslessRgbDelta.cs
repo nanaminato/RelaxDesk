@@ -9,6 +9,7 @@ public static class LosslessRgbDelta
 {
     public const string Capability = "rgb-delta-v1";
     const int Side = 64;
+    const int TileBytes = Side * Side * 4;
 
     public static byte[]? TryEncode(ReadOnlySpan<byte> current, ReadOnlySpan<byte> previous, int width, int height, long sequence)
     {
@@ -41,20 +42,24 @@ public static class LosslessRgbDelta
         using var output = new MemoryStream();
         using (var zip = new DeflateStream(output, CompressionLevel.Fastest, leaveOpen: true))
         {
-            Span<byte> entry = stackalloc byte[8];
-            BinaryPrimitives.WriteInt64LittleEndian(entry, sequence);
-            zip.Write(entry);
+            Span<byte> block = stackalloc byte[sizeof(int) + TileBytes];
+            BinaryPrimitives.WriteInt64LittleEndian(block, sequence);
+            zip.Write(block[..sizeof(long)]);
             index = 0;
             for (int y = 0; y < height; y += Side)
             for (int x = 0; x < width; x += Side)
             {
                 int source = sources[index++];
-                BinaryPrimitives.WriteInt32LittleEndian(entry, source);
-                zip.Write(entry[..4]);
-                if (source >= 0) continue;
-                int tileWidth = Math.Min(Side, width - x), tileHeight = Math.Min(Side, height - y);
-                for (int row = 0; row < tileHeight; row++)
-                    zip.Write(Row(current, width, x, y + row, tileWidth));
+                BinaryPrimitives.WriteInt32LittleEndian(block, source);
+                int length = sizeof(int);
+                if (source < 0)
+                {
+                    int tileWidth = Math.Min(Side, width - x), tileHeight = Math.Min(Side, height - y);
+                    int rowBytes = tileWidth * 4;
+                    for (int row = 0; row < tileHeight; row++, length += rowBytes)
+                        Row(current, width, x, y + row, tileWidth).CopyTo(block.Slice(length, rowBytes));
+                }
+                zip.Write(block[..length]);
             }
         }
         return output.Length <= MediaProtocol.PayloadLimit ? output.ToArray() : null;
@@ -148,6 +153,7 @@ public static class LosslessRgbDelta
         Span<byte> entry = stackalloc byte[8];
         zip.ReadExactly(entry);
         if (BinaryPrimitives.ReadInt64LittleEndian(entry) != sequence) return false;
+        Span<byte> tile = stackalloc byte[TileBytes];
         for (int y = 0; y < height; y += Side)
         for (int x = 0; x < width; x += Side)
         {
@@ -156,8 +162,10 @@ public static class LosslessRgbDelta
             int source = BinaryPrimitives.ReadInt32LittleEndian(entry);
             if (source == -1)
             {
+                int rowBytes = tileWidth * 4;
+                zip.ReadExactly(tile[..(tileHeight * rowBytes)]);
                 for (int row = 0; row < tileHeight; row++)
-                    zip.ReadExactly(current.Slice(((y + row) * width + x) * 4, tileWidth * 4));
+                    tile.Slice(row * rowBytes, rowBytes).CopyTo(current.Slice(((y + row) * width + x) * 4, rowBytes));
                 continue;
             }
             if (source < 0 || source % width > width - tileWidth || source / width > height - tileHeight)
