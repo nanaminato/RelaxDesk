@@ -2547,6 +2547,7 @@ internal static class VideoHostSession
                         {
                             HostSessionLog.Write($"quality_budget_exceeded target={desiredBitrate} rejected_bytes={encoded.Data.Length}");
                             qualityBudgetExceeded = qualitySwitchPending = forceNextKeyFrame = true;
+                            unreportedRuntimeFallback = EncoderFallbackReason.QualityBudgetExceeded;
                             activeRateControl = VideoRateControlPreference.ConstantBitrate;
                             encoder.Dispose();
                             encoder = null;
@@ -2602,7 +2603,7 @@ internal static class VideoHostSession
                         videoSettingsApplyStarted = 0;
                         unreportedRuntimeFallback = EncoderFallbackReason.None;
                         videoChanged!(state);
-                        HostSessionLog.Write($"video_settings_fallback generation={activeVideo.Generation} request_sequence={state.Sequence} reason={encoderFallback}");
+                        HostSessionLog.Write($"video_settings_fallback generation={activeVideo.Generation} request_sequence={state.Sequence} reason={(EncoderFallbackReason)state.Code}");
                     }
                     else if(video?.Pending==activeVideo)
                     {

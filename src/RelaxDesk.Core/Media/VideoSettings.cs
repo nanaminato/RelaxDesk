@@ -5,13 +5,13 @@ public sealed record VideoSettings(int FramesPerSecond,int Bitrate,int Generatio
     int? MaximumHeight = null);
 public static class VideoSettingsProtocol
 {
-    public const int Version = 4;
+    public const int Version = 5;
     public const string RequestKind = "video-settings-v4";
     public const string StateKind = "video-settings-state-v4";
     public const string FallbackKind = "video-settings-fallback-v4";
     public static bool IsState(string kind) => kind is StateKind or FallbackKind;
     public static bool IsRuntimeFallback(EncoderFallbackReason reason) =>
-        reason is EncoderFallbackReason.HardwareFailed or EncoderFallbackReason.HighChromaFailed;
+        reason is EncoderFallbackReason.HardwareFailed or EncoderFallbackReason.HighChromaFailed or EncoderFallbackReason.QualityBudgetExceeded;
     public const string PolicyUnavailableKind = "admission-video-policy-unavailable-v1";
     public const int MinimumBitrate=100_000,MaximumBitrate=100_000_000;
     public static readonly VideoSettings Default=new(30,8_000_000,1);

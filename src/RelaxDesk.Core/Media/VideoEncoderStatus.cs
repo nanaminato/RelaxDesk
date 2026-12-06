@@ -6,7 +6,8 @@ public enum EncoderFallbackReason
     HardwareUnavailable,
     HardwareFailed,
     SoftwareUnavailable,
-    HighChromaFailed
+    HighChromaFailed,
+    QualityBudgetExceeded
 }
 
 public enum EncoderRateMode { Unknown, ConstantBitrate, ConstantQuality, ConstrainedVariableBitrate }
