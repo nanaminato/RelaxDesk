@@ -2,6 +2,38 @@ using System.Globalization;
 
 namespace RelaxDesk.Host;
 
+internal sealed class HostSessionDeadline : IDisposable
+{
+    readonly CancellationTokenSource? idle;
+    readonly CancellationTokenSource lifetime;
+    readonly TimeSpan? maximum;
+    readonly TimeSpan? idleDuration;
+
+    public HostSessionDeadline(CancellationToken stop, CancellationToken replacement, TimeSpan? maximum, TimeSpan? idleDuration)
+    {
+        this.maximum = maximum;
+        this.idleDuration = idleDuration;
+        idle = idleDuration is null ? null : new CancellationTokenSource();
+        lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop, replacement, idle?.Token ?? CancellationToken.None);
+        RecordInput = idle is null ? null : () => HostSessionDuration.Start(idle, this.idleDuration);
+    }
+
+    public CancellationToken Token => lifetime.Token;
+    public Action? RecordInput { get; }
+
+    public void Start()
+    {
+        HostSessionDuration.Start(lifetime, maximum);
+        RecordInput?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        lifetime.Dispose();
+        idle?.Dispose();
+    }
+}
+
 internal static class HostSessionDuration
 {
     public const string Variable = "RELAXDESK_MAX_SESSION_MINUTES";

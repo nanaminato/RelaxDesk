@@ -1282,6 +1282,7 @@ internal static class VideoHostSession
                             {
                                 if (packet.Input is { } fixtureInput) inputDesktop!.Inject(fixtureInput);
                                 else inputDesktop!.InjectLegacy(packet.Code, packet.Up, packet.X, packet.Y);
+                                recordInputActivity?.Invoke();
                                 HostSessionLog.Write($"test_display_input generation={packet.DisplayGeneration}");
                                 return;
                             }

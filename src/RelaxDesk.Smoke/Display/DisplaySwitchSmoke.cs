@@ -19,13 +19,15 @@ internal static class DisplaySwitchSmoke
         public Task<bool> Decode(MediaFrame frame){var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);queue.Add((frame,done));return done.Task;}
         public void Dispose(){queue.CompleteAdding();worker.GetAwaiter().GetResult();queue.Dispose();}
     }
-    public static async Task Run(string application)
+    public static async Task Run(string application, bool idleTimeout = false)
     {
-        foreach(bool restricted in new[]{false,true})
+        foreach(bool restricted in idleTimeout ? new[]{false} : new[]{false,true})
         {
             var reservation=new TcpListener(IPAddress.Loopback,0);reservation.Start();int port=((IPEndPoint)reservation.LocalEndpoint).Port;reservation.Stop();
             var arguments=restricted?new[]{"--display","test-primary","127.0.0.1",port.ToString(),"test-displays"}:new[]{"127.0.0.1",port.ToString(),"test-displays"};
-            using var host=Process.Start(ChildProcess.Create(application,arguments))??throw new IOException("Display Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var start = ChildProcess.Create(application, arguments);
+            if (idleTimeout) start.Environment["RELAXDESK_TEST_IDLE_TIMEOUT"] = "1";
+            using var host=Process.Start(start)??throw new IOException("Display Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var client=new SessionClient();Task<string>? logs=null;
             try
             {
@@ -46,6 +48,42 @@ internal static class DisplaySwitchSmoke
                     }
                 }
                 _=await Pixels(1);await Send(new("display-ready-v2",++sequence,DisplayGeneration:1));
+                if (idleTimeout)
+                {
+                    async Task Ping(CancellationToken cancellation)
+                    {
+                        long ping = ++sequence;
+                        await Wire.Write(client.Control, new("ping-v2", ping), cancellation);
+                        while ((await SessionControl.Read(client.Control, cancellation)).Kind != "pong-v2") { }
+                    }
+
+                    for (int sample = 0; sample < 6; sample++)
+                    {
+                        await Send(InputProtocol.Encode(new("move"), ++sequence, 1));
+                        await Ping(timeout.Token);
+                        await Task.Delay(500, timeout.Token);
+                    }
+
+                    using var expiry = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                    try
+                    {
+                        while (true)
+                        {
+                            await Ping(expiry.Token);
+                            await Task.Delay(250, expiry.Token);
+                        }
+                    }
+                    catch (EndOfStreamException) { }
+                    catch (IOException error) when (error.InnerException is SocketException
+                        { SocketErrorCode: SocketError.ConnectionAborted or SocketError.ConnectionReset }) { }
+                    await host.WaitForExitAsync(timeout.Token);
+                    string idleLogs = await logs;
+                    if (host.ExitCode != 0 || !idleLogs.Contains("native_live_resources=0") ||
+                        idleLogs.Split("test_display_input generation=").Length != 7)
+                        throw new IOException("Idle session did not accept all input or release its resources");
+                    Console.WriteLine("PASS Host/TLS idle timeout: accepted input extends the session, heartbeats do not, and native resources return to zero");
+                    continue;
+                }
                 if(restricted)
                 {
                     if(client.DisplayState.Allowed is not ["test-primary"])throw new IOException("Selected Host screen scope expanded");

@@ -262,3 +262,11 @@ The completion model assumes independent loss per datagram and no deadline expir
 | 1200 | 256 | 223 | 0.45% | 10.63% | 34.34% |
 
 Keep the negotiated payload budget and defer a wire-format change for frame-wide parity. At 1% independent loss, one parity datagram still leaves most 256 KiB frames incomplete. Path MTU, burst losses, shared QUIC packets and latency under the playout deadline require network tests before choosing a smaller budget or evaluating parity across smaller groups.
+
+### Host idle disconnect over pinned TLS
+
+```powershell
+dotnet run --project src/RelaxDesk.Smoke -c Release -- src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll --session-idle
+```
+
+Build Host with the Windows native library first. The loopback fixture uses a two-second idle limit and a synthetic display. Six accepted input callbacks keep the control connection alive beyond that limit. Continuing with heartbeats alone closes the TLS control connection and leaves zero live native resources. The fixture does not inject operating-system input or capture a physical display.
