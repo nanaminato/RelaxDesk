@@ -93,6 +93,8 @@ internal static class PhysicalH264444Probe
                 metrics?.Frame(payload.Length);
             }
             Console.WriteLine($"capture_backend={capture.Name} fresh={Measured - cacheHits} cached={cacheHits} readback_allocated_bytes={readbackAllocated}");
+            if (capture is DxgiCaptureBackend nativeCapture)
+                Console.WriteLine("capture_color=" + nativeCapture.ColorStatus);
             return metrics!.Snapshot(0, 0);
         }
 
