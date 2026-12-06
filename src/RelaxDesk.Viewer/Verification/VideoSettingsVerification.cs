@@ -247,19 +247,28 @@ public sealed partial class ViewerWindow
                         item.IsChecked = !item.IsChecked;
                         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     }
+                    var transition = Stopwatch.StartNew();
                     ToggleFollow();
-                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 720 &&
+                    await Until(() => !model.Pending && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 720 &&
                         window.image.Source is BitmapSource { PixelWidth: 1280, PixelHeight: 720 });
+                    double enableMs = transition.Elapsed.TotalMilliseconds;
+                    await Until(() => model.Ready);
                     windowGeneration = model.Current.Generation;
+                    transition.Restart();
                     window.Width = 1550;
                     window.Height = 900;
                     window.UpdateLayout();
-                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 1080 &&
+                    await Until(() => !model.Pending && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 1080 &&
                         window.image.Source is BitmapSource { PixelWidth: 1920, PixelHeight: 1080 });
+                    double resizeMs = transition.Elapsed.TotalMilliseconds;
+                    await Until(() => model.Ready);
                     windowGeneration = model.Current.Generation;
+                    transition.Restart();
                     ToggleFollow();
-                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == window.preferences.VideoMaximumHeight &&
+                    await Until(() => !model.Pending && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == window.preferences.VideoMaximumHeight &&
                         window.image.Source is BitmapSource { PixelWidth: 2560, PixelHeight: 1440 });
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"window_resolution enable_to_720p_ms={enableMs:F1} resize_to_1080p_ms={resizeMs:F1} disable_to_native_ms={transition.Elapsed.TotalMilliseconds:F1}"));
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation");
                     window.Close(); app.Shutdown(); return;
