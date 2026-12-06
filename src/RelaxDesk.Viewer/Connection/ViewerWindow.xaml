@@ -192,6 +192,12 @@
                                     <TextBlock Text="{ui:Loc Viewer.PictureLosslessHint}" TextWrapping="Wrap"
                                                Foreground="#52647E" Margin="0,0,0,12" />
                                     <CheckBox x:Name="startFullScreen" Content="{ui:Loc Viewer.StartFullScreen}" IsChecked="True" />
+                                    <TextBlock Text="{ui:Loc Viewer.DecodeMode}" />
+                                    <ComboBox x:Name="videoDecodeMode" Margin="0,0,0,12">
+                                        <ComboBoxItem Content="{ui:Loc Viewer.DecodeAuto}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.DecodeHardware}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.DecodeSoftware}" />
+                                    </ComboBox>
                                     <CheckBox x:Name="gpuRendering" Content="{ui:Loc Viewer.GpuRendering}" ToolTip="{ui:Loc Viewer.GpuRenderingTip}" IsChecked="True" />
                                 </StackPanel>
                             </TabItem>

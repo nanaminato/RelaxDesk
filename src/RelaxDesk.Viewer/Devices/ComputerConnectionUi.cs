@@ -351,6 +351,7 @@ public sealed partial class ViewerWindow
         Move(autoConnectionQuality, display);
         Move(startFullScreen, display);
         Move(gpuRendering, display);
+        display.Children.Add(Field(videoDecodeMode, "Viewer.DecodeMode"));
         advanced.Children.Add(Pair(Field(networkMode, "Viewer.MediaTransport"), Field(fileRateLimit, "Viewer.FileRateLimit"), new GridLength(1, GridUnitType.Star)));
         Move(resetPin, advanced);
         displayTab.Content = display;

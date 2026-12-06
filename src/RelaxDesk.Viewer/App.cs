@@ -293,7 +293,8 @@ public sealed partial class ViewerWindow : Window
         var roundTrip=new ControlRoundTrip();
         double latestControlRtt = -1;
         ulong hiddenPresents = 0, occludedPresents = 0, busyPresents = 0, lastHidden = 0, lastOccluded = 0, lastBusy = 0;
-        bool preferGpu = gpuRendering.IsChecked == true; nint hwnd = 0;
+        bool softwareDecode = preferences.DecodeMode == VideoDecodeMode.Software;
+        bool preferGpu = gpuRendering.IsChecked == true && !softwareDecode; nint hwnd = 0;
         using var repaintSignal = new AutoResetEvent(false);
         pointerPresentationChanged = visible => { cpu.SetPointerVisible(visible); repaintSignal.Set(); };
         int receivedFrames = 0; bool budgetComplete = false;
@@ -808,7 +809,7 @@ public sealed partial class ViewerWindow : Window
                 void KeyFrame() => Dispatcher.BeginInvoke((Action)RequestKeyFrame);
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
-                MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? true, highChroma, cancellation.Token); D3D11Renderer? renderer = null;
+                MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? !softwareDecode, highChroma, cancellation.Token); D3D11Renderer? renderer = null;
                 DecodedSurface? retained = null; Task<MediaFrame>? pendingRead = null; Task? ioNotification = null;
                 using var ioReady = new AutoResetEvent(false);
                 WaitHandle[] wake = [ioReady, repaintSignal, cancellation.Token.WaitHandle];
