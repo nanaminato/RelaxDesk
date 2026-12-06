@@ -61,6 +61,8 @@ A temporary scrolling window paints numbered markers independently of the receiv
 
 `paint_request_to_submit` measures from requesting the numbered paint to submitting its decoded bitmap on the same machine. `host_capture` and `host_encode` are the timings in the submitted frame headers. `bitmap_motion_host` covers the full Host session, including warmup. The source uses software WPF composition. Physical display timing and performance across two machines have separate acceptance runs. [Recorded motion measurements](RGB-LOSSLESS-SETTINGS.md#生产-host-动态桌面)
 
+To include these two measurements in Windows role ZIP verification, pass `-VerifyPhysicalMotion` to `scripts/verify-role-packages.ps1` from the unlocked console. The verifier runs the extracted Host and Viewer, clears the FFmpeg path override, and checks that both codecs submit 60 distinct measured frames at the same physical size. It records the outputs in `packaged-physical-motion-h264.stdout.txt` and `packaged-physical-motion-h264-444.stdout.txt`. In `result.json`, `local_physical_motion` records the same-machine TCP/TLS result. `-VerifyMstscVideo` independently runs the synthetic media settings and renderer checks.
+
 ## Remote GPU collection
 
 Start password sharing in the Host window. On the Viewer computer, save the Host credentials and verify the fingerprint in a normal connection, then disconnect. Keep the desktop active during the Auto recovery sample so that both transports receive frames. Approve the connection in the Host window if prompted.

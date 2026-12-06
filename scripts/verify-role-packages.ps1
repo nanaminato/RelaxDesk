@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery,[switch]$VerifyDirectQuicReconnect,[switch]$VerifyMstscVideo)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery,[switch]$VerifyDirectQuicReconnect,[switch]$VerifyMstscVideo,[switch]$VerifyPhysicalMotion)
 $ErrorActionPreference='Stop'
 if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
 if ($VerifyFirstFrameDiagnostics -and !$TestsApplication) { throw 'First-frame verification requires -TestsApplication.' }
@@ -7,7 +7,7 @@ $output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh verification directory under repository/build'}
 [void][IO.Directory]::CreateDirectory($output)
 $steps=New-Object 'Collections.Generic.List[object]'
-$checks=0;$status='FAIL';$details=$null
+$checks=0;$status='FAIL';$details=$null;$physicalMotion='NOT_TESTED'
 function Confirm([bool]$Condition,[string]$Message){if(!$Condition){throw $Message};$script:checks++}
 function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int]$Seconds=90,[int]$ExpectedExitCode=0,[string]$IceLibrary=''){
     $applicationPath=[IO.Path]::GetFullPath($Application)
@@ -15,7 +15,9 @@ function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int
     $info.FileName=if($applicationPath.EndsWith('.dll',[StringComparison]::OrdinalIgnoreCase)){'dotnet'}else{$applicationPath}
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
     if($info.FileName -eq 'dotnet'){$info.ArgumentList.Add($applicationPath)}
-    if ($Arguments -contains "--h264-444-probe") { [void]$info.Environment.Remove("RELAXDESK_FFMPEG_444") }
+    if ($Arguments[0] -cin @('--h264-444-probe', '--physical-host-bitmap-motion-tls')) {
+        [void]$info.Environment.Remove('RELAXDESK_FFMPEG_444')
+    }
     if ($Arguments -contains "--ice-runtime-check") { [void]$info.Environment.Remove("RELAXDESK_ICE_LIBRARY") }
     if ($IceLibrary) { $info.Environment['RELAXDESK_ICE_LIBRARY'] = $IceLibrary }
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
@@ -129,6 +131,24 @@ try {
     }
     $null = Invoke-App 'host-ffmpeg' $hostExe @('--h264-444-probe')
     $null = Invoke-App 'viewer-ffmpeg' $viewerExe @('--h264-444-probe')
+    if ($VerifyPhysicalMotion) {
+        $physicalMotion='FAIL'
+        $motionSize=$null
+        foreach ($mode in @('h264', 'h264-444')) {
+            $codec=if ($mode -eq 'h264') { 'H264' } else { 'H264444' }
+            $motion=Invoke-App "packaged-physical-motion-$mode" $viewerExe @('--physical-host-bitmap-motion-tls', $hostExe, $mode)
+            $sample=[regex]::Match($motion, "(?m)^bitmap_probe codec=$codec transport=TCP/TLS size=(?<size>[1-9][0-9]*x[1-9][0-9]*) frames=60 ")
+            Confirm $sample.Success "Packaged $mode physical motion must submit 60 frames over pinned TLS"
+            $size=$sample.Groups['size'].Value
+            if (!$motionSize) { $motionSize=$size }
+            Confirm ($size -eq $motionSize -and
+                $motion -match '(?m)^bitmap_motion_source .*\bmatched=65 ' -and
+                $motion -match '(?m)^bitmap_probe_stage stage=paint_request_to_submit samples=60 ' -and
+                $motion.Contains('PASS production Host admission and physical motion capture over pinned TLS')) `
+                "Packaged $mode physical motion markers, matched size, timing or Host approval evidence missing"
+        }
+        $physicalMotion='PASS_SAME_MACHINE_TCP_TLS'
+    }
     if ($VerifyMstscVideo) {
         $legacyVideo = Invoke-App 'packaged-video-version-rejection' $SmokeApplication @($hostExe, '--reject-video-version')
         Confirm ($legacyVideo.Contains('PASS pinned TLS Host rejected the previous media version before consent and media attachment')) 'Packaged media version rejection evidence missing'
@@ -403,8 +423,9 @@ try {
     Confirm ($deviceTrust.Contains('PASS password TLS, legacy rejection, first approval, unattended return, pinned reconnect, device mismatch, and revocation')) 'Packaged first approval and recognized-device authentication evidence missing'
 
     $details=[pscustomobject]@{version=$hostPackage.metadata.version;revision=$hostPackage.metadata.revision;native_sha256=$native[0];quic_tls_provider=$provider;quic_runtime_version=$hostPackage.metadata.quic_runtime_version;packages=@($packages | ForEach-Object {[pscustomobject]@{role=$_.metadata.role;archive=$_.archive;sha256=$_.sha256;bytes=$_.bytes;manifest_files=$_.manifest_files}})}
-    $status=if($SkipMachineServicePreview){'PASS_SEPARATE_PACKAGES_SYNTHETIC_ONLY_MACHINE_PREVIEW_SKIPPED'}else{'PASS_SEPARATE_PACKAGES_SYNTHETIC_ONLY'}
+    $status=if($VerifyPhysicalMotion){'PASS_SEPARATE_PACKAGES_LOCAL_PHYSICAL_VIDEO'}else{'PASS_SEPARATE_PACKAGES_SYNTHETIC_ONLY'}
+    if($SkipMachineServicePreview){$status+='_MACHINE_PREVIEW_SKIPPED'}
 } finally {
-    [pscustomobject]@{status=$status;assertions=$checks;details=$details;steps=$steps.ToArray();home_dual_pc='NOT_TESTED';uac_and_scm_mutation='NOT_TESTED';physical_capture_input_audio='NOT_TESTED'} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
+    [pscustomobject]@{status=$status;assertions=$checks;details=$details;steps=$steps.ToArray();local_physical_motion=$physicalMotion;home_dual_pc='NOT_TESTED';uac_and_scm_mutation='NOT_TESTED';physical_capture_input_audio='NOT_TESTED'} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 }
 Write-Host "PASS separate packages: $checks assertions; result=$output/result.json"
