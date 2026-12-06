@@ -272,6 +272,11 @@ public sealed partial class ViewerWindow
                     transition.Restart();
                     ToggleFollow();
                     await ObserveTransition("disable-native", window.preferences.VideoMaximumHeight, 2560, 1440);
+                    await Until(() => model.Ready);
+                    windowGeneration = model.Current.Generation;
+                    transition.Restart();
+                    window.RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, 1440);
+                    await ObserveTransition("limit-at-native-height", 1440, 2560, 1440);
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation");
                     window.Close(); app.Shutdown(); return;
@@ -481,11 +486,13 @@ public sealed partial class ViewerWindow
             {
                 var timings = output.Split('\n').Where(line => line.StartsWith("video_settings generation=", StringComparison.Ordinal) &&
                     line.Contains("apply_to_keyframe_ms=", StringComparison.Ordinal)).ToArray();
-                if (timings.Length < (mode == "window-resolution" ? 3 : 1))
+                if (timings.Length < (mode == "window-resolution" ? 4 : 1))
                     throw new IOException("Host did not report configuration transition timings");
                 if (mode == "video-policy" && timings.Any(line => !line.Contains("codec=H264 ", StringComparison.Ordinal) ||
                     !line.Contains("mft_init_ms=0.00 ", StringComparison.Ordinal)))
                     throw new IOException("An unchanged effective video configuration recreated the H.264 encoder");
+                if (mode == "window-resolution" && !timings[^1].Contains("mft_init_ms=0.00 ", StringComparison.Ordinal))
+                    throw new IOException("An unchanged encoded size recreated the H.264 encoder");
                 foreach (string timing in timings)
                     Console.WriteLine(timing.Split(" correlation_id=", StringSplitOptions.None)[0].TrimEnd());
             }
