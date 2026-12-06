@@ -298,8 +298,8 @@ public sealed partial class ViewerWindow : Window
             ? await Task.Run(() => H264444Codec.Probe(decode: true, cancellation.Token), cancellation.Token)
             : null;
         bool negotiated444 = false;
-        string? displayedChromaWarning = null;
-        chromaNotice.Visibility = Visibility.Collapsed;
+        string? displayedMediaWarning = null;
+        mediaNotice.Visibility = Visibility.Collapsed;
         bool localRelayFixture = App.VerificationMode && relayControlMigrationForVerification && target.Relay is { Directory.Origin.IsLoopback: true, Directory.CertificateSha256: not null };
         connectionPreferences ??= preferences;
         var encoderPreference = connectionPreferences.EncoderPreference;
@@ -356,12 +356,12 @@ public sealed partial class ViewerWindow : Window
         System.Windows.Threading.DispatcherTimer? routeHeartbeat = null;
         var networkProbe = new NetworkChangeProbe();
         void NetworkChanged(object? sender, EventArgs args) => networkProbe.Notify();
-        async Task HideChromaNotice(string warning)
+        async Task HideMediaNotice(string warning)
         {
             try { await Task.Delay(TimeSpan.FromSeconds(8), cancellation.Token); }
             catch (OperationCanceledException) { return; }
-            if (ReferenceEquals(session, cancellation) && displayedChromaWarning == warning)
-                chromaNotice.Visibility = Visibility.Collapsed;
+            if (ReferenceEquals(session, cancellation) && displayedMediaWarning == warning)
+                mediaNotice.Visibility = Visibility.Collapsed;
         }
 
         int lastTimedCpuVideoGeneration = -1;
@@ -403,19 +403,21 @@ public sealed partial class ViewerWindow : Window
                     ? highChroma is null ? "Viewer.Picture444LocalFallback" : negotiated444
                         ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"
                     : null;
-                if (fallback is not null && fallback != displayedChromaWarning)
-                {
-                    displayedChromaWarning = fallback;
-                    LocalizedText.Bind(chromaNoticeText, "Text", fallback);
-                    chromaNotice.Visibility = Visibility.Visible;
-                    _ = HideChromaNotice(fallback);
-                }
-                else if (fallback is null) chromaNotice.Visibility = Visibility.Collapsed;
                 DisplayPresented(frame);ExerciseWindow(count);
                 audioSession?.VideoPresented(frame.Timestamp100ns);
                 VideoSettingsPresented(frame);
-                sessionToolbar?.SetMediaPath(frame, gpu, fallback, hardwareDecoded,
-                    videoSettingsSession?.PresentedRuntimeFallback ?? EncoderFallbackReason.None);
+                var runtimeFallback = videoSettingsSession?.PresentedRuntimeFallback ?? EncoderFallbackReason.None;
+                string? warning = runtimeFallback == EncoderFallbackReason.HardwareFailed
+                    ? "Viewer.HardwareEncoderFailed" : fallback;
+                if (warning is not null && warning != displayedMediaWarning)
+                {
+                    displayedMediaWarning = warning;
+                    LocalizedText.Bind(mediaNoticeText, "Text", warning);
+                    mediaNotice.Visibility = Visibility.Visible;
+                    _ = HideMediaNotice(warning);
+                }
+                else if (warning is null) mediaNotice.Visibility = Visibility.Collapsed;
+                sessionToolbar?.SetMediaPath(frame, gpu, fallback, hardwareDecoded, runtimeFallback);
                 UpdateDisplayWindows(frame, gpu);
                 if (autoRecoveryTest)
                 {

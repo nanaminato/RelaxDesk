@@ -103,10 +103,10 @@
                         <TextBlock TextWrapping="Wrap" Foreground="DimGray"><Run Text="{ui:Loc Viewer.DisplayUnavailableTitle}" /><LineBreak /><LineBreak /><Run Text="{ui:Loc Viewer.DisplayUnavailableBody}" /></TextBlock>
                     </Border>
                 </Grid>
-                <Border x:Name="chromaNotice" Visibility="Collapsed" Panel.ZIndex="1" IsHitTestVisible="False"
+                <Border x:Name="mediaNotice" Visibility="Collapsed" Panel.ZIndex="1" IsHitTestVisible="False"
                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16,42,16,0" MaxWidth="620"
                         Background="#E6172740" CornerRadius="8" Padding="12,8">
-                    <TextBlock x:Name="chromaNoticeText" Foreground="White" TextWrapping="Wrap"
+                    <TextBlock x:Name="mediaNoticeText" Foreground="White" TextWrapping="Wrap"
                                AutomationProperties.LiveSetting="Polite" />
                 </Border>
                 <ScrollBar x:Name="horizontalPan" Grid.Row="1" Orientation="Horizontal" Height="12" Visibility="Collapsed" />

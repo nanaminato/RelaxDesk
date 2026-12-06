@@ -275,6 +275,14 @@ public sealed partial class ViewerWindow
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal) == true);
                     if (!window.sessionToolbar!.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal))
                         throw new IOException("Runtime fallback name did not match the software encoder");
+                    if (!window.mediaNotice.IsVisible || window.mediaNoticeText.Text !=
+                        RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"))
+                        throw new IOException("Presented hardware encoder fallback did not show a session notice");
+                    await Until(() => !window.mediaNotice.IsVisible);
+                    int frameCount = Volatile.Read(ref window.smokeFrames);
+                    await Until(() => Volatile.Read(ref window.smokeFrames) > frameCount);
+                    if (window.mediaNotice.IsVisible)
+                        throw new IOException("Later software frames reopened the fallback notice");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS runtime hardware failure reported the new software MFT after a software frame was presented");
                     window.Close(); app.Shutdown(); return;
@@ -478,7 +486,7 @@ public sealed partial class ViewerWindow
                         throw new IOException("Wrong 4:4:4 fallback reason: " + media);
                     if (window.settingsCodec != (expected444 ? MediaCodec.H264444 : MediaCodec.H264) ||
                         !media.Contains(expected444 ? "4:4:4" : "4:2:0", StringComparison.Ordinal) ||
-                        window.chromaNotice.IsVisible == expected444)
+                        window.mediaNotice.IsVisible == expected444)
                         throw new IOException("4:4:4 mode, fallback notice or actual format was incorrect: " + media);
                     if (expected444)
                     {
