@@ -248,27 +248,30 @@ public sealed partial class ViewerWindow
                         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     }
                     var transition = Stopwatch.StartNew();
+                    async Task ObserveTransition(string operation, int? limit, int width, int height)
+                    {
+                        await Until(() => model.Current.Generation > windowGeneration);
+                        double acknowledgementMs = transition.Elapsed.TotalMilliseconds;
+                        await Until(() => !model.Pending && model.Current.MaximumHeight == limit &&
+                            window.image.Source is BitmapSource bitmap && bitmap.PixelWidth == width && bitmap.PixelHeight == height);
+                        double presentationMs = transition.Elapsed.TotalMilliseconds;
+                        Console.WriteLine(FormattableString.Invariant(
+                            $"window_resolution operation={operation} acknowledgement_ms={acknowledgementMs:F1} presentation_ms={presentationMs:F1} after_ack_ms={presentationMs - acknowledgementMs:F1}"));
+                    }
                     ToggleFollow();
-                    await Until(() => !model.Pending && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 720 &&
-                        window.image.Source is BitmapSource { PixelWidth: 1280, PixelHeight: 720 });
-                    double enableMs = transition.Elapsed.TotalMilliseconds;
+                    await ObserveTransition("enable-720p", 720, 1280, 720);
                     await Until(() => model.Ready);
                     windowGeneration = model.Current.Generation;
                     transition.Restart();
                     window.Width = 1550;
                     window.Height = 900;
                     window.UpdateLayout();
-                    await Until(() => !model.Pending && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 1080 &&
-                        window.image.Source is BitmapSource { PixelWidth: 1920, PixelHeight: 1080 });
-                    double resizeMs = transition.Elapsed.TotalMilliseconds;
+                    await ObserveTransition("resize-1080p", 1080, 1920, 1080);
                     await Until(() => model.Ready);
                     windowGeneration = model.Current.Generation;
                     transition.Restart();
                     ToggleFollow();
-                    await Until(() => !model.Pending && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == window.preferences.VideoMaximumHeight &&
-                        window.image.Source is BitmapSource { PixelWidth: 2560, PixelHeight: 1440 });
-                    Console.WriteLine(FormattableString.Invariant(
-                        $"window_resolution enable_to_720p_ms={enableMs:F1} resize_to_1080p_ms={resizeMs:F1} disable_to_native_ms={transition.Elapsed.TotalMilliseconds:F1}"));
+                    await ObserveTransition("disable-native", window.preferences.VideoMaximumHeight, 2560, 1440);
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation");
                     window.Close(); app.Shutdown(); return;
