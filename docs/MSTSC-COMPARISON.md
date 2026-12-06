@@ -249,36 +249,28 @@ Host 为每条独立流复用可取消的高精度帧等待，`display_media_met
 
 ### 5.1 请求值与生效值
 
-- `VideoSettings` 只有 4 个字段，且 `Validate` 有硬范围（[VideoSettings.cs:13-19](../src/RelaxDesk.Core/Media/VideoSettings.cs#L13-L19)）。
-- 当前确认要求待处理请求与返回状态逐字段相等。Host 限制码率或切换编码器时，实际生效值可能不同，因此新版按请求序号确认，并单独记录生效配置。
+- `VideoSettings` 包含帧率、码率、代次和可选的分辨率上限。Host 可按策略降低请求上限，并用 `VideoLimits` 标明改变的字段。Windows 和 Android 在采用生效配置前共同校验请求序号、代次、各字段上限和策略标志。[画质状态模型](../src/RelaxDesk.Core/Media/VideoSettings.cs)
+- 编码器、码控、GOP 和 QP 通过独立的 `VideoProfile` 在握手中请求。Viewer 根据当前帧和 Host 编码诊断显示实际路径、运行时限制和回退原因。[编码偏好](../src/RelaxDesk.Core/Media/VideoProfile.cs)
 
-### 5.2 建议的线上模型
+### 5.2 线上模型
 
-```csharp
-public enum VideoCodecPreference : byte { Auto = 0, H264 = 1, H264444 = 2, RgbLossless = 3 }
-public enum EncoderPreference : byte { Auto = 0, Hardware = 1, Software = 2 }
-public enum RateControlPreference : byte { Auto = 0, Cbr = 1, Vbr = 2, Quality = 3 }
+| 字段或消息 | 用法 |
+| --- | --- |
+| `VideoVersion` | 当前为 5。Host 和两端 Viewer 使用相同版本，握手版本不匹配时提示更新两端 |
+| `VideoSettings` | `FramesPerSecond` 为 5–144，`Bitrate` 为 100,000–100,000,000 bit/s，`Generation` 为 1–1,000,000，`MaximumHeight` 可为 720、1080、1440、2160 或省略 |
+| `VideoProfile` | 握手时独立发送。`Encoder` 可选自动、优先硬件或仅软件，`RateControl` 可选自动、CBR、受限 VBR 或 CQ。`GopSeconds` 为 0（默认）或 1–10，`QualityQp` 为 0（自动）或 CQ 下的 1–51 |
+| `Capabilities` | 握手中提交编解码能力，Host 回送已协商的格式 |
+| `video-settings-v4` | Viewer 提交控制消息序号、当前代次和请求设置 |
+| `video-settings-state-v4` | Host 回送原请求序号、下一代生效设置和 `VideoLimits` |
+| `video-settings-fallback-v4` | Host 回送生效设置和运行期编码器回退原因。若回退完成了待确认请求，沿用请求序号，否则序号为 0 |
 
-public sealed record VideoProfile(
-    VideoCodecPreference Codec = VideoCodecPreference.Auto,
-    EncoderPreference Encoder = EncoderPreference.Auto,
-    RateControlPreference RateControl = RateControlPreference.Auto,
-    int QualityLevel = 0,   // 0 = 自动；1..51 越小越好（H.264 QP 语义）
-    int GopSeconds = 0,     // 0 = 自动（3 秒）；1..10
-    int SliceCount = 1);    // 1..8，视 MFT 支持
-
-public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generation,
-    int? MaximumHeight = null, VideoProfile? Profile = null);
-```
-
-- 提升 `VideoSettingsProtocol.Version`，同步更新 Host 和各 Viewer 的握手、配置命令与状态校验。握手版本不匹配时终止连接并提示更新两端。
-- Viewer 请求带控制消息序号和当前代次。Host 返回对应请求序号、实际生效配置、新代次及原因码（例如 `cpu-budget` 或 `policy-bitrate-cap`）。Host 主动发起的状态变化使用独立消息类型。
+画质请求和状态消息均携带 `VideoVersion=5`。`VideoLimits` 表示 Host 策略对帧率、码率和分辨率字段的限制。实际限帧、码率调度、码控和 GOP 由 `video-encoder-status-v1` 报告。
 
 ### 5.3 协商与夹取流程
 
-1. Viewer 在握手中提交所需配置，默认全 Auto。Host 根据本机策略、编码器能力和链路预算确定初始配置，并在 `approved` 中返回生效值与初始代次。
-2. 会话内 Viewer 每次提交一项配置请求。Host 校验当前代次，在编码切换边界提交配置，并发送对应状态。Viewer 按请求序号确认，等该代次的首个可解码帧实际呈现后完成切换。若媒体流先到，Viewer 等待对应状态再呈现该代次。
-3. 运行期编码器失败时，Host 明确结束仍在等待的请求，并通过独立状态消息发布回退后的配置、递增代次和原因。Viewer 沿用同一呈现屏障更新会话显示。
+1. Viewer 在握手中提交第 1 代配置。Host 应用本机策略，在批准消息中返回生效设置。省略请求时采用 30 FPS、8 Mbit/s 和原分辨率，再应用策略。
+2. 会话内每次处理一项配置请求。Host 只提交编码线程采用的待确认配置，并用原序号应答。Viewer 在收到并验证应答后接收新代次，等首帧呈现和冷却结束后才允许下一次变更。关键帧提前到达时，Viewer 丢弃该帧并在确认后请求补发。
+3. 运行期编码器失败时，Host 递增代次并发布回退原因。与独立回退交错的请求由 Host 在后续代次确认。合并完成的请求仍须通过与普通应答一致的上限和策略标志校验。
 
 配置协议 v4 允许连接请求携带第 1 代帧率、码率和分辨率上限。Host 用策略夹取并在审批中回送生效值。未提供设置时采用默认值。`RelaxDesk.Smoke <Host.dll> --video-settings initial-policy` 验证 60 FPS、12 Mbit/s、2160p 的请求被限制到 15 FPS、2 Mbit/s、720p，首代画面以 1280×720 解码。Windows 与 Android Viewer 在握手中提交保存值或自动画质的起始档位，并直接采用 Host 回送的配置。WPF 的 `remember`、`video-policy` 和 `experience-preset` 覆盖第 1 代画面。Android 契约验证了夹取后无需重复提交，以及握手期间的新设置在首帧呈现后发出。Android 真机仍待验证。
 
@@ -287,6 +279,8 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 同一模拟器用 `--encoder-fallback-host` 验证 Windows Host 注入硬编故障后主动发布第 2 代软件 H.264。Android 的 MediaCodec 在原会话呈现回退画面，画质对话框显示硬件编码故障原因。真机 MediaCodec 驱动仍待复测。
 
 Viewer 校验明确提交的初始上限和对应的策略原因位。`RelaxDesk.Tests --unified-session` 通过 TLS 验证码率超出请求或降低码率却漏报原因时，Viewer 在建立媒体和附件通道前终止会话。
+
+会话内确认沿用同一套上限检查。普通确认与合并待确认请求的编码回退均校验实际帧率、码率、分辨率上限和对应的 `VideoLimits`，未经协商的缩放也会被拒绝。契约验证模型在收到错误确认后保留原代次，并继续拒绝新代次媒体。Release 构建通过 265 项画质与自动画质检查、42 项 TLS 会话契约、43 项 Android 画质契约和 33 项 WPF 自动画质检查。WPF 回环另验证 Host 策略、双 4K 三路码率分配、待确认请求的编码器回退、CQ 预算回退、GPU 最小化恢复和 FFmpeg 4:4:4 回退。日志位于 `build/mstsc-video-grant` 和 `build/mstsc-video-grant-android`。
 
 运行期回退使用 `video-settings-fallback-v4` 消息。已应用的待确认请求通过这条消息携带原请求序号，和回退后的关键帧一起完成。主动回退的序号为零。若请求在主动回退期间到达，Host 在下一代处理该请求，Viewer 继续等待其应答。媒体先到时丢弃未确认代次的帧，收到回退状态后请求关键帧。
 
@@ -310,13 +304,13 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 
 | 请求 | 能力/策略不满足时 | 结果 |
 | --- | --- | --- |
-| 硬件编码 | 无硬件 MFT / 驱动初始化失败 | 软件编码 + `hardware-encoder-unavailable` |
+| 硬件编码 | 无硬件 MFT / 驱动初始化失败 | 可用时改用软件编码，编码诊断报告 `HardwareUnavailable` |
 | 仅软件 | 策略允许 | 软件编码；若 CPU 预算不足，自动限制 FPS/分辨率 |
-| H.264 4:4:4 | 无 FFmpeg 或策略禁用 | H.264 4:2:0 + `codec-unavailable` |
-| RGB 无损 | 带宽或策略不满足 | H.264 4:2:0 + `codec-policy`（或直接拒绝连接，按产品决定） |
-| 码率 100 Mbit/s | 策略上限 20 Mbit/s | 20 Mbit/s + `policy-bitrate-cap` |
-| 144 FPS | 编码器/策略上限 60 | 60 + `policy-fps-cap` |
-| 质量模式 | MFT 不支持 CQ | CBR 等效 + `rate-control-unavailable` |
+| H.264 4:4:4 | 无可用 FFmpeg 或 Host 禁用 | 协商 H.264 4:2:0，策略禁用时编码诊断报告 `StandardChroma` |
+| RGB 无损 | Host 禁用 | 仅请求 RGB 时按画质策略拒绝连接 |
+| 码率 100 Mbit/s | 策略上限 20 Mbit/s | 生效值为 20 Mbit/s，状态标有 `VideoPolicyLimits.Bitrate` |
+| 144 FPS | Host 策略上限 60 FPS | 生效值为 60 FPS，状态标有 `VideoPolicyLimits.FrameRate` |
+| 质量模式 | MFT 不支持 CQ | 尝试 CBR，编码诊断报告 `RateControlAdjusted` 和实际模式 |
 
 完成媒体格式协商后，Host 重新读取 CQ 或峰值 VBR 设置。读取结果不再匹配时，在同一个 MFT 上尝试设定并确认 CBR。原生探针 `RelaxDesk.NativeProbe.exe --encoder-quality-fallback` 模拟格式协商后无法确认 CQ，验证微软软件 MFT 回读 CBR 和 2 Mbit/s，并编码出关键帧。真实驱动导致设置丢失的场景仍待复测。
 
@@ -345,17 +339,19 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 | 强制关键帧 | `CODECAPI_AVEncVideoForceKeyFrame` | 已有 |
 | slice 大小 | `CODECAPI_AVEncSliceControlMode/Size` | 软件和 Intel MFT 已实测，等待能受益的传输路径 |
 
-## 6. 体验档位建议
+## 6. Windows Viewer 体验档位
 
-档位是参数模板，自动质量在运行时使用这些上限。手动修改档位参数时转为「自定义」。
+档位写入帧率、码率、分辨率上限和编码、解码与渲染偏好。自动画质在运行时使用这些上限。手动修改档位参数会转为「自定义」。[档位映射](../src/RelaxDesk.Windows/Connection/VideoExperiencePresets.cs)
 
-| 档位 | 编码 | 编码器 | 码控 | 帧率 | 码率 | 分辨率 | 其他 |
+| 档位 | 编码 | 编码器 | H.264 4:2:0 码控 | 帧率 | 目标码率 | 分辨率上限 | 自动画质与呈现 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 办公（默认） | H.264 4:2:0 | 自动 | 自动 CBR + 自动质量 | 30 | 8 Mbit/s | 原分辨率 | GPU 渲染、光标同步 |
-| 文字清晰 | H.264 4:4:4（无 FFmpeg 时 H.264 4:2:0） | 自动 | 质量优先 | 30 | 12–20 Mbit/s | 原分辨率 | 1:1 或不放大；关闭垂直同步 |
-| 视频流畅 | H.264 4:2:0 | 自动（优先硬件） | VBR / 高质量 | 60 | 20–40 Mbit/s | 原分辨率 | 关闭垂直同步 |
-| 省流 / 弱网 | H.264 4:2:0 | 自动 | CBR 低码率 | 15–30 | 1–2 Mbit/s | 720p 上限 | 允许自动降分辨率 |
-| 兼容模式 | H.264 4:2:0 | 软件 | CBR | 30 | 4–8 Mbit/s | 1080p 上限 | 软件解码 + 兼容位图渲染 |
+| 办公（默认） | H.264 4:2:0 | 自动 | 自动 | 30 | 8 Mbit/s | 原分辨率 | 自动画质开启，GPU 呈现 |
+| 文字清晰 | H.264 4:4:4，缺少可用的 FFmpeg 时用 4:2:0 | 自动 | 自动 | 30 | 16 Mbit/s | 原分辨率 | 自动画质关闭，位图呈现 |
+| 视频流畅 | H.264 4:2:0 | 优先硬件 | 峰值受限 VBR | 60 | 30 Mbit/s | 原分辨率 | 自动画质关闭，GPU 呈现 |
+| 省流 / 弱网 | H.264 4:2:0 | 自动 | 自动 | 15 | 2 Mbit/s | 720p | 自动画质开启，GPU 呈现 |
+| 兼容模式 | H.264 4:2:0 | 仅软件 | CBR | 30 | 6 Mbit/s | 1080p | 自动画质关闭，软件解码与位图呈现 |
+
+文字清晰档位的码率值用于 4:2:0；4:4:4 使用 FFmpeg 的 CRF。档位保留已选的垂直同步和缩放过滤偏好。
 
 ## 7. Host 侧策略
 
