@@ -2081,6 +2081,8 @@ internal static class VideoHostSession
         { if (update is not null) pointerUpdated!(update, source); }
         ICaptureBackend? capture = null; H264Encoder? encoder = null;
         bool measureChromaCpu = backend == "test-h264-444-backpressure";
+        bool simulateQualityFallbackFailure = backend == "test-quality-budget" &&
+            Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") == "1";
         using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu);
         var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderSourceWidth = 0, encoderSourceHeight = 0;
         var recovery = new PipelineRecovery();
@@ -2313,7 +2315,8 @@ internal static class VideoHostSession
                         pendingStaticSettleFrames--;
                         isStaticSettle = true;
                     }
-                    if ((oversizedTest || backend == "test-quality-budget" && desiredBitrate == VideoSettingsProtocol.MinimumBitrate) &&
+                    if ((oversizedTest || backend == "test-quality-budget" && activeRateControl == VideoRateControlPreference.ConstantQuality &&
+                        desiredBitrate == VideoSettingsProtocol.MinimumBitrate) &&
                         frame?.Bgra is { } pixels)
                         new Random(1).NextBytes(pixels);
                     if(backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&frame is not null)staticFrame=frame;
@@ -2397,6 +2400,7 @@ internal static class VideoHostSession
                         softwareEncodeRate.Reset();
                         long encoderInitStarted = Stopwatch.GetTimestamp();
                         bool tryHardware = !policyRequiresSoftware && !forceSoftware && backend != "test-software" &&
+                            !(simulateQualityFallbackFailure && qualitySwitchPending) &&
                             encoderPreference != VideoEncoderPreference.SoftwareOnly &&
                             (synthetic || capture is DxgiCaptureBackend || encoderPreference == VideoEncoderPreference.HardwarePreferred);
                         if (tryHardware)
@@ -2416,9 +2420,14 @@ internal static class VideoHostSession
                         {
                             if (!policyRequiresSoftware && encoderPreference == VideoEncoderPreference.HardwarePreferred && backend == "test-software")
                                 encoderFallback = EncoderFallbackReason.HardwareUnavailable;
-                            try { encoder = new(null, encodedWidth, encodedHeight, hardware: false,
-                                fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                                qualityQp: activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0); }
+                            try
+                            {
+                                if (simulateQualityFallbackFailure && qualitySwitchPending)
+                                    throw new ExternalException("Injected software CBR initialization failure");
+                                encoder = new(null, encodedWidth, encodedHeight, hardware: false,
+                                    fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                                    qualityQp: activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0);
+                            }
                             catch (Exception error) when (!forceSoftware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
                             {
                                 if (requireBitrateTarget || !capabilities.Contains("deflate")) throw;

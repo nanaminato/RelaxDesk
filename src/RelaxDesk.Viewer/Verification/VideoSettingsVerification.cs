@@ -16,7 +16,7 @@ public sealed partial class ViewerWindow
 
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-quality-initial-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "deflate-low-bitrate" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "deflate-low-bitrate" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -28,7 +28,7 @@ public sealed partial class ViewerWindow
             "window-resolution" or "window-resolution-gpu" => "test-window-resolution",
             "software-encode-budget" => "test-software-pressure",
             "software-resolution-budget" => "test-software-resolution-pressure",
-            "video-quality-budget" or "video-quality-initial-budget" => "test-quality-budget",
+            "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb" => "test-quality-budget",
             "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
             "hardware-encode-fallback" => "test-software",
             "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" => "test-runtime-fallback",
@@ -40,6 +40,7 @@ public sealed partial class ViewerWindow
         if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add(path);
         foreach (string value in new[] { "127.0.0.1", number.ToString(), backend }) info.ArgumentList.Add(value);
         if (mode == "h264-444-host-fallback") info.Environment.Remove(RelaxDesk.Windows.H264444Codec.PathVariable);
+        if (mode == "video-quality-budget-rgb") info.Environment["RELAXDESK_TEST_CBR_INIT_FAILURE"] = "1";
         using var host=Process.Start(info)??throw new IOException("Settings Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         // The child Host has already inherited the configured FFmpeg path.
         if (mode == "h264-444-fallback")
@@ -97,8 +98,9 @@ public sealed partial class ViewerWindow
         if (mode is "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "host-encoder-policy")
             window.videoEncoderPreference.SelectedIndex = (int)(mode is "software-encode" or "software-encode-budget" or "software-resolution-budget"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
-        if (mode is "video-quality" or "video-quality-budget" or "video-quality-initial-budget")
+        if (mode is "video-quality" or "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb")
         {
+            if (mode == "video-quality-budget-rgb") window.networkMode.SelectedIndex = 1;
             window.videoEncoderPreference.SelectedValue = (int)VideoEncoderPreference.SoftwareOnly;
             window.videoRateControl.SelectedIndex = (int)VideoRateControlPreference.ConstantQuality;
             window.videoQualityQp.SelectedValue = mode == "video-quality" ? 28 : 1;
@@ -131,7 +133,7 @@ public sealed partial class ViewerWindow
             if (!window.preferences.RgbLossless) throw new IOException("Lossless selection was not stored");
         }
         if(mode=="audio"){window.AudioSinkForVerification=()=>audio=new(()=>0,0);}
-        async Task Until(Func<bool> condition){while(!condition()){if(running?.IsCompleted==true)throw new IOException("Viewer ended: "+window.status.Text);await Task.Delay(20,timeout.Token);}}
+        async Task Until(Func<bool> condition){while(!condition()){if(running?.IsCompleted==true || mode=="video-quality-budget-rgb" && window.lastPipelineFailure is not null)throw new IOException("Viewer ended: "+window.status.Text, window.lastPipelineFailure?.Error);await Task.Delay(20,timeout.Token);}}
         void Click(int category,string label)=>((MenuItem)window.sessionToolbar!.VideoSettingsAction.Items[category]).Items.OfType<MenuItem>().Single(item=>Equals(item.Header,label)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         window.Loaded+=async(_,_)=>
         {
@@ -228,27 +230,32 @@ public sealed partial class ViewerWindow
                     Console.WriteLine("PASS unsolicited quality budget fallback presented CBR at generation 2");
                     window.Close(); app.Shutdown(); return;
                 }
-                if (mode is "video-quality" or "video-quality-budget")
+                if (mode is "video-quality" or "video-quality-budget" or "video-quality-budget-rgb")
                 {
                     string qp = mode == "video-quality" ? "QP 28" : "QP 1";
                     string budgetLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBitrateBudget");
                     await Until(() => window.sessionToolbar?.MediaPathText.Contains(qp, StringComparison.Ordinal) == true &&
                         window.sessionToolbar.MediaPathText.Contains(budgetLabel, StringComparison.Ordinal));
-                    if (mode == "video-quality-budget")
+                    if (mode is "video-quality-budget" or "video-quality-budget-rgb")
                     {
                         int qualityGeneration = window.videoSettingsSession!.Current.Generation;
                         window.ChangeVideoSettings(30, VideoSettingsProtocol.MinimumBitrate);
-                        string exceeded = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded");
+                        bool rgb = mode == "video-quality-budget-rgb";
+                        string exceeded = RelaxDesk.Core.Localization.Strings.Get(rgb ? "Viewer.SoftwareEncoderUnavailable" : "Viewer.QualityBudgetExceeded");
                         await Until(() => window.videoSettingsSession is { Ready: true } model &&
                             model.Current.Generation > qualityGeneration && model.Current.Bitrate == VideoSettingsProtocol.MinimumBitrate &&
                             window.sessionToolbar?.MediaPathText.Contains(exceeded, StringComparison.Ordinal) == true);
-                        if (!window.sessionToolbar!.MediaPathText.Contains("CBR", StringComparison.Ordinal) ||
+                        if (window.sessionToolbar!.MediaPathText.Contains("CBR", StringComparison.Ordinal) == rgb ||
                             window.sessionToolbar.MediaPathText.Contains("QP 1", StringComparison.Ordinal) ||
                             window.videoSettingsSession?.PresentedRuntimeFallback != EncoderFallbackReason.QualityBudgetExceeded)
-                            throw new IOException("Quality budget fallback did not present verified CBR");
+                            throw new IOException("Quality budget fallback did not present the expected codec");
+                        if (rgb && (window.settingsCodec != MediaCodec.DeflateBgra ||
+                            !window.mediaNotice.IsVisible || window.mediaNoticeText.Text != exceeded))
+                            throw new IOException("Quality budget fallback did not present RGB and the matching notice");
                     }
                     window.StopConnection(); await running;
-                    Console.WriteLine($"PASS {mode}: software MFT QP and video budget feedback");
+                    Console.WriteLine(mode == "video-quality-budget-rgb" ? "PASS CQ budget and CBR initialization failure presented RGB and the matching notice"
+                        : $"PASS {mode}: software MFT QP and video budget feedback");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "video-rate-control")
@@ -739,6 +746,9 @@ public sealed partial class ViewerWindow
             string output = logs.GetAwaiter().GetResult();
             if (host.ExitCode != 0 || (mode != "host-rgb-policy" && !output.Contains("native_live_resources=0", StringComparison.Ordinal)))
                 throw new IOException("Settings Host cleanup missing");
+            if (mode == "video-quality-budget-rgb" &&
+                !output.Contains("software_encoder_unavailable=Injected software CBR initialization failure; codec=deflate", StringComparison.Ordinal))
+                throw new IOException("Host did not enter the forced RGB fallback");
             if (mode == "video-quality-initial-budget" &&
                 !output.Contains("video_settings_fallback generation=2 request_sequence=0 reason=QualityBudgetExceeded", StringComparison.Ordinal))
                 throw new IOException("Host did not publish an unsolicited quality budget state");

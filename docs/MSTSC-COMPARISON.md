@@ -237,6 +237,8 @@ Viewer 校验明确提交的初始上限和对应的策略原因位。`RelaxDesk
 
 配置协议 v5 将 CQ 超出码率预算转 CBR 纳入同一回退流程。WPF 的 `video-quality-budget` 验证实时码率请求与回退一起完成。`video-quality-initial-budget` 验证初始预算不足时，Host 主动发布第 2 代 CBR。新画面呈现后，Viewer 显示一次临时提示，收起后仍可在工具栏查看原因。
 
+`video-quality-budget-rgb` 在本机 TLS 回环中先呈现 CQ，随后降低码率并注入 CBR 初始化失败。该用例验证 Viewer 在原会话呈现第 2 代 RGB，并在工具栏及会话提示中显示实际回退路径。
+
 Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置都显示最近一次已呈现的运行期回退原因。Windows 工具栏用例验证编码器诊断迟到时仍能显示该原因。Android 契约覆盖收到状态、收到旧帧、呈现新代次三个阶段，提示在新代次呈现后出现。
 
 `--video-settings-contracts <Host.dll> h264-444-runtime-fallback` 使用实际 FFmpeg 编解码呈现初始 4:4:4 帧。第 15 个编码帧之后终止测试 Host 启动的 FFmpeg 编码子进程，验证下一帧的管道故障会触发回退。Viewer 呈现代次 2 的 4:2:0，显示回退原因并正常断开。此用例也纳入角色 ZIP 的 `-VerifyMstscVideo` 验收。
