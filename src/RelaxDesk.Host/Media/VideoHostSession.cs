@@ -332,6 +332,8 @@ internal static class VideoHostSession
                 {
                     int budget = await QuicDatagramAttachment.Accept(datagrams!, quicTicket!, probe.Token);
                     HostSessionLog.Write("udp_attach result=bound");
+                    if (DiagnosticLogSetting.Host.Detailed && datagrams!.ReadCongestionSettings() is { } congestion)
+                        HostSessionLog.WriteSample($"quic_congestion algorithm={congestion.Algorithm} initial_window_packets={congestion.InitialWindowPackets} pacing={congestion.Pacing}");
                     return budget;
                 }
                 catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))

@@ -270,3 +270,14 @@ dotnet run --project src/RelaxDesk.Smoke -c Release -- src/RelaxDesk.Host/bin/Re
 ```
 
 Build Host with the Windows native library first. The loopback fixture uses a two-second idle limit and a synthetic display. Six accepted input callbacks keep the control connection alive beyond that limit. Continuing with heartbeats alone closes the TLS control connection and leaves zero live native resources. The fixture does not inject operating-system input or capture a physical display.
+
+### MsQuic congestion settings baseline
+
+```powershell
+./scripts/build-native.ps1 -BuildDirectory build/mstsc-quic-congestion-native
+dotnet run --project src/RelaxDesk.Smoke -c Release -- --quic-datagram-probe build/mstsc-quic-congestion-native/Release/RelaxDesk.Native.dll
+```
+
+The Windows loopback probe reads connection settings after the pinned QUIC handshake. Both endpoints reported algorithm 0 (CUBIC), an initial congestion window of 10 packets, and send pacing enabled. The same connection transferred an 8,200-byte frame using a negotiated DATAGRAM budget of 1,187 bytes. The algorithm identifier and defaults match [Microsoft's MsQuic settings reference](https://github.com/microsoft/msquic/blob/main/docs/Settings.md).
+
+These readings describe the configuration at connection setup. Compare frame delivery and media latency under a bottleneck and burst loss before tuning. Physical path MTU and frame arrival deadlines remain to be measured. Windows Host detailed logging records the settings when the initial QUIC media attachment succeeds.

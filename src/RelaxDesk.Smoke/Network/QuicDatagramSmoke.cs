@@ -36,6 +36,13 @@ internal static class QuicDatagramSmoke
         using (var viewer = WindowsQuicDatagrams.Connect(new(IPAddress.Loopback, host.Port), certificate))
         {
             int budget = Math.Min(await host.WaitForBudget(deadline.Token), await viewer.WaitForBudget(deadline.Token));
+            foreach (var (name, endpoint) in new[] { ("Host", host), ("Viewer", viewer) })
+            {
+                var settings = endpoint.ReadCongestionSettings();
+                if (settings is not { InitialWindowPackets: > 0 } effective)
+                    throw new IOException($"Could not read effective MsQuic congestion settings for {name}");
+                Console.WriteLine($"PASS MsQuic congestion settings {name}: algorithm={effective.Algorithm} initial_window_packets={effective.InitialWindowPackets} pacing={effective.Pacing}");
+            }
             var tx = new DatagramVideoChannel(budget, host.SendAsync, host.ReceiveAsync);
             var rx = new DatagramVideoChannel(budget, viewer.SendAsync, viewer.ReceiveAsync);
             var pixels = Enumerable.Range(0, 8200).Select(i => (byte)i).ToArray();

@@ -44,6 +44,9 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         [MarshalAs(UnmanagedType.LPStr)] string address, ref ushort port, byte[] pfx, uint length,
         byte[] password, out Handle endpoint);
 
+    [DllImport(Library, EntryPoint = "rd_quic_congestion_settings", CallingConvention = CallingConvention.Cdecl)]
+    static extern int CongestionSettings(Handle endpoint, out ushort algorithm, out uint initialWindowPackets, out byte pacing);
+
     [DllImport(Library, EntryPoint = "rd_quic_ready", CallingConvention = CallingConvention.Cdecl)]
     static extern int Ready(Handle endpoint, out ushort budget);
 
@@ -81,6 +84,16 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     readonly Handle handle;
     readonly byte[] input = new byte[QuicMediaAttachment.MaxDatagramBytes];
     public int Port { get; }
+
+    public (ushort Algorithm, uint InitialWindowPackets, bool Pacing)? ReadCongestionSettings()
+    {
+        try
+        {
+            int status = CongestionSettings(handle, out ushort algorithm, out uint initialWindowPackets, out byte pacing);
+            return status < 0 ? null : (algorithm, initialWindowPackets, pacing != 0);
+        }
+        catch (EntryPointNotFoundException) { return null; }
+    }
 
     WindowsQuicDatagrams(IPAddress address, int port, X509Certificate2 certificate, bool server,
         byte[]? pfx = null, byte[]? password = null)

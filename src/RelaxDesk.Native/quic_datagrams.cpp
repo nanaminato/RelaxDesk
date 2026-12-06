@@ -339,6 +339,20 @@ extern "C" __declspec(dllexport) void rd_quic_stop(Endpoint* self) {
         self->api->ConnectionShutdown(connection, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 0);
 }
 
+extern "C" __declspec(dllexport) HRESULT rd_quic_congestion_settings(Endpoint* self,
+    uint16_t* algorithm, uint32_t* initialWindowPackets, uint8_t* pacing) {
+    auto connection = self->connection.load();
+    if (!connection) return E_FAIL;
+    QUIC_SETTINGS settings{};
+    uint32_t length = sizeof(settings);
+    const auto status = self->api->GetParam(connection, QUIC_PARAM_CONN_SETTINGS, &length, &settings);
+    if (QUIC_FAILED(status)) return status;
+    *algorithm = settings.CongestionControlAlgorithm;
+    *initialWindowPackets = settings.InitialWindowPackets;
+    *pacing = settings.PacingEnabled;
+    return S_OK;
+}
+
 extern "C" __declspec(dllexport) HRESULT rd_quic_enable_streams(Endpoint* self) {
     HQUIC connection;
     {
