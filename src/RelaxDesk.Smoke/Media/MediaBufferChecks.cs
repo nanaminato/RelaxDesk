@@ -102,6 +102,8 @@ internal static class MediaBufferChecks
         byte[] shifted = new byte[first.Length];
         first.AsSpan(width * 4 * 17).CopyTo(shifted);
         byte[] tiles = LosslessRgbTiles.TryEncode(first, width, height) ?? throw new IOException("Expected repeated RGB tiles");
+        Check(LosslessRgbTiles.TryEncode(first, width, height, tiles.Length - 1) is null);
+        Check(LosslessRgbTiles.TryEncode(first, width, height, tiles.Length)!.AsSpan().SequenceEqual(tiles));
         var key = new MediaFrame(MediaCodec.DeflateBgraTiles, 10, 0, width, height, true, false, 0, 0, metadata, tiles);
         int requests = 0;
         using var decoder = new MediaDecoder(() => requests++, losslessRgbDelta: true);
@@ -113,6 +115,13 @@ internal static class MediaBufferChecks
             Codec = MediaCodec.DeflateBgraDelta, Sequence = 13, KeyFrame = false,
             Data = Encode(shifted, first, key.Sequence)
         };
+        var independent = DeflateBgra.Encode(shifted, LosslessRgbTiles.TryEncode(shifted, width, height));
+        var selected = DeflateBgra.EncodeBest(shifted, width, height, delta.Data);
+        Check(selected.Codec == MediaCodec.DeflateBgraDelta && selected.Data.Length < independent.Data.Length);
+        Check(selected.Data.AsSpan().SequenceEqual(delta.Data));
+        var bestIndependent = DeflateBgra.EncodeBest(shifted, width, height, null);
+        Check(bestIndependent.Codec == (independent.Tiled ? MediaCodec.DeflateBgraTiles : MediaCodec.DeflateBgra));
+        Check(bestIndependent.Data.AsSpan().SequenceEqual(independent.Data));
         using (var output = decoder.DecodePooled(delta)) Check(output is not null && shifted.AsSpan().SequenceEqual(output.Pixels));
         Check(decoder.Generation == generation && requests == 0);
 

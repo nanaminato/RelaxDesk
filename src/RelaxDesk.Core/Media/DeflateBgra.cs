@@ -4,6 +4,14 @@ namespace RelaxDesk.Core;
 
 public static class DeflateBgra
 {
+    public static (byte[] Data, MediaCodec Codec) EncodeBest(ReadOnlySpan<byte> pixels, int width, int height, byte[]? delta)
+    {
+        byte[]? tiles = LosslessRgbTiles.TryEncode(pixels, width, height, delta?.Length ?? MediaProtocol.PayloadLimit);
+        var (data, usedCandidate) = Encode(pixels, tiles ?? delta);
+        if (!usedCandidate) return (data, MediaCodec.DeflateBgra);
+        return (data, tiles is null ? MediaCodec.DeflateBgraDelta : MediaCodec.DeflateBgraTiles);
+    }
+
     public static (byte[] Data, bool Tiled) Encode(ReadOnlySpan<byte> pixels, byte[]? tiles = null)
     {
         // RFC 1951: a length/distance pair expands to at most 258 bytes

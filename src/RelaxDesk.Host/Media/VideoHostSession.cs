@@ -1868,22 +1868,27 @@ internal static class VideoHostSession
                     var output = usingRecoveredUdp ? candidate!.Video : usingStandby ? standbyVideo! : videoChannel;
                     bool losslessTcp = (frame.Codec is MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles) && output is TcpTlsVideoChannel;
                     bool delta = false;
-                    // Consume refresh requests at the sender, where dropping an unsent capture cannot erase them.
-                    if (losslessTcp && ReferenceEquals(output, videoChannel) &&
-                        queued.Rgb is { } current && Interlocked.Exchange(ref forceIndependentRgb, 0) == 0 && rgbDeltaCount < 30 &&
-                        rgbReference is { Rgb: { } previous } reference &&
-                        reference.Frame.Width == frame.Width && reference.Frame.Height == frame.Height &&
-                        reference.Frame.DisplayGeneration == frame.DisplayGeneration &&
-                        reference.Frame.VideoGeneration == frame.VideoGeneration)
+                    if (queued.Rgb is { } current)
                     {
-                        long deltaStarted = Stopwatch.GetTimestamp();
-                        byte[]? candidateBytes = LosslessRgbDelta.TryEncode(current, previous, frame.Width, frame.Height, reference.Frame.Sequence);
-                        frame = frame with { EncodeMicroseconds = frame.EncodeMicroseconds + (long)Stopwatch.GetElapsedTime(deltaStarted).TotalMicroseconds };
-                        if (candidateBytes is not null && candidateBytes.Length < frame.Data.Length)
+                        long encodeStarted = Stopwatch.GetTimestamp();
+                        byte[]? deltaBytes = null;
+                        // Consume refresh requests at the sender, where dropping an unsent capture cannot erase them.
+                        if (losslessTcp && ReferenceEquals(output, videoChannel) &&
+                            Interlocked.Exchange(ref forceIndependentRgb, 0) == 0 && rgbDeltaCount < 30 &&
+                            rgbReference is { Rgb: { } previous } reference &&
+                            reference.Frame.Width == frame.Width && reference.Frame.Height == frame.Height &&
+                            reference.Frame.DisplayGeneration == frame.DisplayGeneration &&
+                            reference.Frame.VideoGeneration == frame.VideoGeneration)
                         {
-                            delta = true;
-                            frame = frame with { Data = candidateBytes, Codec = MediaCodec.DeflateBgraDelta, KeyFrame = false };
+                            deltaBytes = LosslessRgbDelta.TryEncode(current, previous, frame.Width, frame.Height, reference.Frame.Sequence);
                         }
+                        var encoded = DeflateBgra.EncodeBest(current, frame.Width, frame.Height, deltaBytes);
+                        delta = encoded.Codec == MediaCodec.DeflateBgraDelta;
+                        frame = frame with
+                        {
+                            Data = encoded.Data, Codec = encoded.Codec, KeyFrame = !delta,
+                            EncodeMicroseconds = frame.EncodeMicroseconds + (long)Stopwatch.GetElapsedTime(encodeStarted).TotalMicroseconds
+                        };
                     }
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
                     if (!losslessTcp) deadline.CancelAfter(TimeSpan.FromSeconds(2));
@@ -2364,8 +2369,8 @@ internal static class VideoHostSession
                         var delay = pacer.Delay(effectiveFps);
                         if (delay > TimeSpan.Zero && frameWait.WaitForCancellation(delay)) break;
                     }
-                    // RGB and 4:4:4 encode complete images. Keep one pending
-                    // frame behind the sender so a slow link cannot waste capture and encode work.
+                    // RGB and 4:4:4 can skip unsent captures. Keep at most one pending
+                    // frame behind the sender to limit capture and encode work on a slow link.
                     int queueLimit = highChroma is null && codec == MediaCodec.H264
                         ? QuicSendStatistics.HostVideoQueueCapacity : 1;
                     if (!serviceSecure && queue.Depth >= queueLimit)
@@ -2652,14 +2657,18 @@ internal static class VideoHostSession
                             encodePixels = frame.Bgra ?? capture!.ReadPixels(frame);
                         if (scaled) encodePixels = BgraDownsampling.Resize(encodePixels, frame.Width, frame.Height, encodedWidth, encodedHeight);
                         if (encoder is not null) encoded = encoder.EncodeBgra(encodePixels, timestamp, force);
+                        else if (losslessDelta && !serviceSecure)
+                        {
+                            // Only the sender knows the reference that made it onto the wire.
+                            deltaSource = encodePixels; // Capture and resize publish immutable managed pixel arrays.
+                            encoded = new([], true, timestamp);
+                        }
                         else
                         {
                             byte[]? tiles = losslessTiles && !serviceSecure
                                 ? LosslessRgbTiles.TryEncode(encodePixels, encodedWidth, encodedHeight) : null;
                             var compressed = DeflateBgra.Encode(encodePixels, tiles);
                             tiledRgb = compressed.Tiled;
-                            if (losslessDelta && !serviceSecure)
-                                deltaSource = encodePixels; // Capture and resize publish immutable managed pixel arrays.
                             encoded = new(compressed.Data, true, timestamp);
                         }
                     }

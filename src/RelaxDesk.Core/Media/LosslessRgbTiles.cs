@@ -10,9 +10,10 @@ public static class LosslessRgbTiles
     const int TileSide = 64;
     const ushort Literal = ushort.MaxValue;
 
-    public static byte[]? TryEncode(ReadOnlySpan<byte> pixels, int width, int height)
+    public static byte[]? TryEncode(ReadOnlySpan<byte> pixels, int width, int height, int maximumBytes = MediaProtocol.PayloadLimit)
     {
         ValidateImage(pixels.Length, width, height);
+        maximumBytes = Math.Min(maximumBytes, MediaProtocol.PayloadLimit);
         int columns = (width + TileSide - 1) / TileSide;
         int count = TileCount(height, columns);
         if (count > Literal) return null;
@@ -50,6 +51,8 @@ public static class LosslessRgbTiles
             Span<byte> entry = stackalloc byte[2];
             for (int i = 0; i < count; i++)
             {
+                // Compressed bytes already written cannot shrink when the stream is finalized.
+                if (output.Length > maximumBytes) return null;
                 ushort reference = references[i];
                 BinaryPrimitives.WriteUInt16LittleEndian(entry, reference);
                 zip.Write(entry);
@@ -60,7 +63,7 @@ public static class LosslessRgbTiles
                 zip.Write(packed);
             }
         }
-        return output.Length <= MediaProtocol.PayloadLimit ? output.ToArray() : null;
+        return output.Length <= maximumBytes ? output.ToArray() : null;
     }
 
     public static void Decode(MediaFrame frame, Span<byte> pixels)
