@@ -337,6 +337,17 @@ public sealed partial class ViewerWindow
                     throw new IOException("Independent displays did not honor their share of the Host bitrate cap");
                 Console.WriteLine("PASS 6 Mbit/s Host budget: 2 Mbit/s configured for each of three encoders");
             }
+            if (oversized)
+            {
+                foreach (string id in new[] { "test-primary", "test-left" })
+                {
+                    if (!text.Split('\n').Any(line => line.Contains($"display_media_metrics display={id} ") &&
+                        line.Contains(" frames=1 ") && line.Contains("encode_p95_ms=") && line.Contains("send_p95_ms=") &&
+                        !line.Contains("capture_p95_ms=")))
+                        throw new IOException($"Missing independent media diagnostics for {id}");
+                }
+                Console.WriteLine("PASS independent Host streams report separate frame bytes and encode/send timings");
+            }
             Console.WriteLine("PASS display-switch Host worker join and zero native resources; loopback synthetic source only");
         }
         catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}

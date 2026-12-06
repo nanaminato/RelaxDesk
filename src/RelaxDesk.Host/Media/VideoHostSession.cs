@@ -1323,6 +1323,7 @@ internal static class VideoHostSession
 
             async Task RunIndependentDisplay()
             {
+                PipelineMetrics? metrics = null;
                 using (slot)
                 try
                 {
@@ -1332,6 +1333,7 @@ internal static class VideoHostSession
                     if (!Current()) return;
                     using var scope = new DisplayVideoSession(layout, maximumHeight);
                     using var stream = await scope.Open(connection.Stream, id, attachLimit.Token);
+                    if (fixtureDisplays || DiagnosticLogSetting.Host.Detailed) metrics = new();
                     using var streamStop = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
                     var peer = WatchPeer(connection.Stream, streamStop);
                     try
@@ -1349,9 +1351,14 @@ internal static class VideoHostSession
                                 settings.FramesPerSecond, settings.Bitrate))
                             {
                                 HostSessionLog.Write($"test_display_encoder display={id} bitrate={settings.Bitrate}");
+                                long encodeStarted = Stopwatch.GetTimestamp();
                                 var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
-                                await stream.Channel.Write(new(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
-                                    false, 0, 0, [], key.Data, layout.Generation, settings.Generation), streamStop.Token);
+                                var frame = new MediaFrame(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
+                                    false, 0, (long)Stopwatch.GetElapsedTime(encodeStarted).TotalMicroseconds,
+                                    [], key.Data, layout.Generation, settings.Generation);
+                                long sendStarted = Stopwatch.GetTimestamp();
+                                await stream.Channel.Write(frame, streamStop.Token);
+                                RecordSent(frame, sendStarted);
                             }
                             independentInputTargets[id] = (layout.Generation, null);
                             while (Current() && !streamStop.IsCancellationRequested)
@@ -1374,7 +1381,9 @@ internal static class VideoHostSession
                             {
                                 using var writeLimit = CancellationTokenSource.CreateLinkedTokenSource(streamStop.Token);
                                 writeLimit.CancelAfter(TimeSpan.FromSeconds(2));
+                                long sendStarted = Stopwatch.GetTimestamp();
                                 stream.Channel.Write(frame, writeLimit.Token).GetAwaiter().GetResult();
+                                RecordSent(frame, sendStarted);
                                 independentInputTargets[id] = (layout.Generation, selected);
                             }
                             var wait = TimeSpan.FromSeconds(1d / fps) - Stopwatch.GetElapsedTime(began);
@@ -1395,6 +1404,26 @@ internal static class VideoHostSession
                     lock (independentInputSync)
                         if (independentInputTargets.TryRemove(id, out _) && independentOnly)
                             inputDesktop?.ReleaseAll();
+                    if (metrics is not null)
+                    {
+                        var snapshot = metrics.Snapshot(0, 0);
+                        var rate = PipelineRate.Between(null, snapshot);
+                        var timing = string.Join(' ', snapshot.Stages.Select(stage => FormattableString.Invariant(
+                            $"{stage.Name}_p50_ms={stage.P50Milliseconds:F2} {stage.Name}_p95_ms={stage.P95Milliseconds:F2}")));
+                        string report = FormattableString.Invariant(
+                            $"display_media_metrics display={id} display_generation={layout.Generation} video_generation={settings.Generation} frames={snapshot.Frames} application_bytes={snapshot.ApplicationBytes} elapsed_s={snapshot.ElapsedSeconds:F3} fps={rate.FramesPerSecond:F2} application_mbps={rate.ApplicationMegabitsPerSecond:F3}");
+                        if (fixtureDisplays) HostSessionLog.Write(report + " " + timing);
+                        else HostSessionLog.WriteSample(report + " " + timing);
+                    }
+                }
+
+                void RecordSent(MediaFrame frame, long sendStarted)
+                {
+                    if (metrics is null) return;
+                    if (!fixtureDisplays) metrics.Add("capture", frame.CaptureMicroseconds / 1000d);
+                    metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
+                    metrics.Add("send", Stopwatch.GetElapsedTime(sendStarted).TotalMilliseconds);
+                    metrics.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
                 }
             }
 
