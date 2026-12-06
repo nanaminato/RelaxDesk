@@ -895,6 +895,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 {
                     SessionEndReason.ReplacedByViewer => "err_session_replaced",
                     SessionEndReason.ExternalRdpTookOver => "err_rdp_took_over",
+                    SessionEndReason.MaximumDuration => "err_session_maximum_duration",
+                    SessionEndReason.InputIdleTimeout => "err_session_input_idle_timeout",
                     _ => "err_session_ended"
                 });
             }

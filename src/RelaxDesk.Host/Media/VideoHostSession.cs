@@ -78,8 +78,9 @@ internal static class VideoHostSession
         SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null,
         WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null,
         Func<string?>? commitAdmission=null, HostMicrophoneDriver? microphoneDriver = null, bool splitStack = false,
-        string? deviceFingerprint = null, Action? recordInputActivity = null)
+        string? deviceFingerprint = null, HostSessionDeadline? sessionDeadline = null)
     {
+        var recordInputActivity = sessionDeadline?.RecordInput;
         var certificate = identity.Certificate;
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
         if (capabilities.Length == 0) throw new InvalidDataException("No common media codec");
@@ -1989,6 +1990,7 @@ internal static class VideoHostSession
         Task simulatedTransition = Observe(SimulateLocalElevation(), "local-desktop-transition", failures, session.Token);
         if (lease is not null) admission!.MarkReady(lease);
         Task first = await Task.WhenAny(observedInput, observedSender, observedProducer, observedPointer, observedEncoderStatus, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition);
+        var deadlineEnd = sessionDeadline?.EndReason;
         if (lease is not null) admission!.MarkStopping(lease);
         string worker = failures.First?.Worker ?? (first == observedInput ? "control-read" : first == observedSender ? "media-send" : "capture-encode");
         var failure = failures.First;
@@ -2063,12 +2065,12 @@ internal static class VideoHostSession
                         "physical-console-session-changed" => SessionEndReason.WindowsSessionChanged,
                         "input-desktop-unavailable" or "input-desktop-unsupported" or "thread-desktop-unsupported" or
                             "expected-desktop-transition-expired" => SessionEndReason.WindowsDesktopUnavailable,
-                        null => inputWorkerFailed ? SessionEndReason.InputWorkerUnavailable : (SessionEndReason?)null,
+                        null => inputWorkerFailed ? SessionEndReason.InputWorkerUnavailable : deadlineEnd,
                         _ => SessionEndReason.WindowsSessionUnavailable
                     };
                     await WriteControlPacket(new("session-ended-v2", Text: "host-ended", EndReason: reason), terminal.Token);
-                    if (reason == SessionEndReason.ExternalRdpTookOver)
-                        HostSessionLog.Write("viewer_session_ended reason=ExternalRdpTookOver");
+                    if (reason is SessionEndReason.ExternalRdpTookOver or SessionEndReason.MaximumDuration or SessionEndReason.InputIdleTimeout)
+                        HostSessionLog.Write($"viewer_session_ended reason={reason}");
                 }
                 finally { controlWrite.Release(); }
             }

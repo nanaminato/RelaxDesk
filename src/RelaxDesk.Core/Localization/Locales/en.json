@@ -304,6 +304,8 @@
     "Ui.HostWindow.Text032": "The Host cannot control this non-default desktop. Return to the normal desktop, reconnect and approve.",
     "Ui.HostWindow.Text033": "The Host cannot read the input desktop. Return to the normal desktop, reconnect and approve.",
     "Ui.ConnectionLifecycle.Text034": "The Host does not offer UDP video. Select Auto or TCP and retry.",
+    "Session.MaximumDurationReached": "The Host's session time limit was reached.",
+    "Session.InputIdleTimeoutReached": "The Host ended the session because it received no remote input for the configured time.",
     "Ui.ConnectionLifecycle.Text035": "The Host Windows session is unavailable and this authorization ended.",
     "Ui.ConnectionLifecycle.Text036": "Full remote control is unavailable on the Host. Check its administrator input components and reconnect.",
     "Ui.ConnectionLifecycle.Text037": "The Host administrator input component disconnected. Check the Host and reconnect.",

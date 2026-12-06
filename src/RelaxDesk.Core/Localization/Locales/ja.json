@@ -304,6 +304,8 @@
     "Ui.HostWindow.Text032": "Hostはこの非既定デスクトップを操作できません。通常のデスクトップに戻り、再接続して承認してください。",
     "Ui.HostWindow.Text033": "Hostが入力デスクトップを読み取れません。通常のデスクトップに戻り、再接続して承認してください。",
     "Ui.ConnectionLifecycle.Text034": "HostはUDP映像に対応していません。AutoまたはTCPを選んで再試行してください。",
+    "Session.MaximumDurationReached": "ホストのセッション時間の上限に達しました。",
+    "Session.InputIdleTimeoutReached": "設定された時間内にリモート入力がなかったため、ホストがセッションを終了しました。",
     "Ui.ConnectionLifecycle.Text035": "HostのWindowsセッションが利用できず、承認が終了しました。",
     "Ui.ConnectionLifecycle.Text036": "Hostで完全遠隔操作を利用できません。管理者入力コンポーネントを確認して再接続してください。",
     "Ui.ConnectionLifecycle.Text037": "Hostの管理者入力コンポーネントが切断されました。Hostを確認して再接続してください。",

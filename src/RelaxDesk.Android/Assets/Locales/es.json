@@ -117,6 +117,8 @@
   "err_admission_rate_limited": "Demasiados intentos de conexión. Inténtalo más tarde.",
   "err_takeover_cancelled": "Toma de control cancelada.",
   "err_session_state_changed": "El estado de la sesión cambió. Vuelve a conectar.",
+  "err_session_maximum_duration": "Se alcanzó el límite de duración de la sesión establecido por el host.",
+  "err_session_input_idle_timeout": "El host cerró la sesión tras el período configurado sin recibir entradas remotas.",
   "err_session_replaced": "Otro dispositivo tomó el control de la sesión.",
   "err_session_ended": "La sesión remota finalizó.",
   "err_tls_auth_failed": "Error de autenticación TLS.",

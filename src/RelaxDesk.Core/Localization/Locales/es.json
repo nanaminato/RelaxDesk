@@ -304,6 +304,8 @@
     "Ui.HostWindow.Text032": "El host no puede controlar este escritorio no predeterminado. Vuelva al escritorio normal, conecte y autorice.",
     "Ui.HostWindow.Text033": "El host no puede leer el escritorio de entrada. Vuelva al escritorio normal, conecte y autorice.",
     "Ui.ConnectionLifecycle.Text034": "El host no ofrece vídeo UDP. Seleccione Auto o TCP y reintente.",
+    "Session.MaximumDurationReached": "Se alcanzó el límite de duración de la sesión establecido por el host.",
+    "Session.InputIdleTimeoutReached": "El host cerró la sesión tras el período configurado sin recibir entradas remotas.",
     "Ui.ConnectionLifecycle.Text035": "La sesión Windows del host no está disponible y esta autorización terminó.",
     "Ui.ConnectionLifecycle.Text036": "El control completo no está disponible en el host. Revise sus componentes de entrada de administrador y conecte de nuevo.",
     "Ui.ConnectionLifecycle.Text037": "El componente de entrada de administrador se desconectó. Revise el host y conecte de nuevo.",

@@ -117,6 +117,8 @@
   "err_admission_rate_limited": "Trop de tentatives de connexion. Réessayez plus tard.",
   "err_takeover_cancelled": "Reprise de session annulée.",
   "err_session_state_changed": "L'état de la session a changé. Veuillez vous reconnecter.",
+  "err_session_maximum_duration": "La durée maximale de session définie par l’hôte est atteinte.",
+  "err_session_input_idle_timeout": "L’hôte a mis fin à la session après le délai configuré sans entrée distante.",
   "err_session_replaced": "La session a été reprise par un autre appareil.",
   "err_session_ended": "La session distante est terminée.",
   "err_tls_auth_failed": "Échec de l'authentification TLS.",

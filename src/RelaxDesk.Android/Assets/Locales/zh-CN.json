@@ -117,6 +117,8 @@
   "err_admission_rate_limited": "连接尝试过于频繁，请稍后重试。",
   "err_takeover_cancelled": "已取消接管。",
   "err_session_state_changed": "会话状态已变化，请重新连接。",
+  "err_session_maximum_duration": "已达到 Host 设置的会话时长上限。",
+  "err_session_input_idle_timeout": "在 Host 设置的时间内未收到远程输入，会话已结束。",
   "err_session_replaced": "会话已被另一台设备接管。",
   "err_session_ended": "远程会话已结束。",
   "err_tls_auth_failed": "TLS 身份验证失败。",

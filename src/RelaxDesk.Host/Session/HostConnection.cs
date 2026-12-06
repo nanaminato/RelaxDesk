@@ -96,7 +96,7 @@ internal static class HostConnection
         using var lifetime = new HostSessionDeadline(stop, CancellationToken.None, fixtureMaximum, fixtureIdle);
         await RunApproved(listener, client, tls, identity, hello, backend, selectedFileRoot, shell, lifetime.Token, fileResumes, selectedDisplay,
             deviceFingerprint: deviceFingerprint, commitAdmission: () => { lifetime.Start(); return null; },
-            recordInputActivity: lifetime.RecordInput);
+            sessionDeadline: lifetime);
     }
 
     internal static string[] ValidateRequest(Packet hello)
@@ -155,7 +155,7 @@ internal static class HostConnection
         SingleSessionAdmission.Lease? lease = null, SingleSessionAdmission? admission = null,
         AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null,
         Func<string?>? commitAdmission = null, bool splitStack = false, string? deviceFingerprint = null,
-        HostMicrophoneDriver? microphoneDriver = null, Action? recordInputActivity = null)
+        HostMicrophoneDriver? microphoneDriver = null, HostSessionDeadline? sessionDeadline = null)
     {
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         await using var elevated = lockedWorker ?? (synthetic && hello.DeviceKey is not null && backend is ("test-admin-lifecycle" or "test-admin-worker-loss")
@@ -193,7 +193,7 @@ internal static class HostConnection
         await VideoHostSession.Run(listener, client, tls, identity, hello, backend, stop,
             availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,
             lockedDisplay: lockedDisplay, shellSession: shell, commitAdmission: commitAdmission, splitStack: splitStack,
-            deviceFingerprint: deviceFingerprint, microphoneDriver: microphoneDriver, recordInputActivity: recordInputActivity);
+            deviceFingerprint: deviceFingerprint, microphoneDriver: microphoneDriver, sessionDeadline: sessionDeadline);
     }
 
     internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey,

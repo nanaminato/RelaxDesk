@@ -304,6 +304,8 @@
     "Ui.HostWindow.Text032": "Host 无法控制当前非默认桌面。请回到普通桌面后重新连接并授权。",
     "Ui.HostWindow.Text033": "Host 无法读取当前输入桌面。请回到普通桌面后重新连接并授权。",
     "Ui.ConnectionLifecycle.Text034": "Host 未提供 UDP 媒体。请选择 Auto 或 TCP 后重试。",
+    "Session.MaximumDurationReached": "已达到 Host 设置的会话时长上限。",
+    "Session.InputIdleTimeoutReached": "在 Host 设置的时间内未收到远程输入，会话已结束。",
     "Ui.ConnectionLifecycle.Text035": "Host 的 Windows 会话已不可用，本次授权已结束。",
     "Ui.ConnectionLifecycle.Text036": "Host 的完整远程控制暂不可用。请在 Host 检查管理员输入组件后重新连接。",
     "Ui.ConnectionLifecycle.Text037": "Host 的管理员输入组件已断开。请检查 Host 状态后重新连接。",

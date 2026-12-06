@@ -117,6 +117,8 @@
   "err_admission_rate_limited": "Too many connection attempts. Please try again later.",
   "err_takeover_cancelled": "Session takeover cancelled.",
   "err_session_state_changed": "Session state changed. Please reconnect.",
+  "err_session_maximum_duration": "The Host's session time limit was reached.",
+  "err_session_input_idle_timeout": "The Host ended the session because it received no remote input for the configured time.",
   "err_session_replaced": "Session was taken over by another device.",
   "err_session_ended": "Remote session ended.",
   "err_tls_auth_failed": "TLS authentication failed.",

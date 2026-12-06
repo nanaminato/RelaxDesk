@@ -1,35 +1,39 @@
 using System.Globalization;
+using RelaxDesk.Core;
 
 namespace RelaxDesk.Host;
 
 internal sealed class HostSessionDeadline : IDisposable
 {
-    readonly CancellationTokenSource? idle;
+    readonly CancellationTokenSource? maximum, idle;
     readonly CancellationTokenSource lifetime;
-    readonly TimeSpan? maximum;
-    readonly TimeSpan? idleDuration;
+    readonly TimeSpan? maximumDuration;
 
-    public HostSessionDeadline(CancellationToken stop, CancellationToken replacement, TimeSpan? maximum, TimeSpan? idleDuration)
+    public HostSessionDeadline(CancellationToken stop, CancellationToken replacement, TimeSpan? maximumDuration, TimeSpan? idleDuration)
     {
-        this.maximum = maximum;
-        this.idleDuration = idleDuration;
+        this.maximumDuration = maximumDuration;
+        maximum = maximumDuration is null ? null : new CancellationTokenSource();
         idle = idleDuration is null ? null : new CancellationTokenSource();
-        lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop, replacement, idle?.Token ?? CancellationToken.None);
-        RecordInput = idle is null ? null : () => HostSessionDuration.Start(idle, this.idleDuration);
+        lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop, replacement,
+            maximum?.Token ?? CancellationToken.None, idle?.Token ?? CancellationToken.None);
+        RecordInput = idle is null ? null : () => HostSessionDuration.Start(idle, idleDuration);
     }
 
     public CancellationToken Token => lifetime.Token;
     public Action? RecordInput { get; }
+    public SessionEndReason? EndReason => maximum?.IsCancellationRequested == true ? SessionEndReason.MaximumDuration :
+        idle?.IsCancellationRequested == true ? SessionEndReason.InputIdleTimeout : null;
 
     public void Start()
     {
-        HostSessionDuration.Start(lifetime, maximum);
+        if (maximum is not null) HostSessionDuration.Start(maximum, maximumDuration);
         RecordInput?.Invoke();
     }
 
     public void Dispose()
     {
         lifetime.Dispose();
+        maximum?.Dispose();
         idle?.Dispose();
     }
 }

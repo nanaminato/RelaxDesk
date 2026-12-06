@@ -476,7 +476,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                         (totpAnswer is null && !await Known(device))) { await Status(tls, "denied-v2", lifetime.Token); return; }
                     await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, null,
                         scope, lifetime.Token, null, display, attachments, lease, sessions, lockedWorker: authorized.Worker,
-                        lockedDisplay: authorized.Display, commitAdmission: CommitAdmission, recordInputActivity: lifetime.RecordInput);
+                        lockedDisplay: authorized.Display, commitAdmission: CommitAdmission, sessionDeadline: lifetime);
                     return;
                 }
                 if (!await CheckDesktop(tls, decision.Token)) return;
@@ -495,7 +495,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, fileRoot,
                     scope, lifetime.Token, resumes, display, attachments, lease, sessions, commitAdmission: CommitAdmission,
                     splitStack: splitStack, deviceFingerprint: device, microphoneDriver: microphoneDriver,
-                    recordInputActivity: lifetime.RecordInput);
+                    sessionDeadline: lifetime);
             }
             finally { ShellBridge.Emit("session-ended", sessionId: scope.Id); }
         }

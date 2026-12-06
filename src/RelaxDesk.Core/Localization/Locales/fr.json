@@ -304,6 +304,8 @@
     "Ui.HostWindow.Text032": "L’hôte ne peut pas contrôler ce bureau non standard. Revenez au bureau normal, reconnectez-vous et autorisez.",
     "Ui.HostWindow.Text033": "L’hôte ne peut pas lire le bureau de saisie. Revenez au bureau normal, reconnectez-vous et autorisez.",
     "Ui.ConnectionLifecycle.Text034": "L’hôte ne propose pas de vidéo UDP. Choisissez Auto ou TCP et réessayez.",
+    "Session.MaximumDurationReached": "La durée maximale de session définie par l’hôte est atteinte.",
+    "Session.InputIdleTimeoutReached": "L’hôte a mis fin à la session après le délai configuré sans entrée distante.",
     "Ui.ConnectionLifecycle.Text035": "La session Windows de l’hôte est indisponible ; cette autorisation a expiré.",
     "Ui.ConnectionLifecycle.Text036": "Le contrôle complet est indisponible sur l’hôte. Vérifiez ses composants de saisie administrateur puis reconnectez-vous.",
     "Ui.ConnectionLifecycle.Text037": "Le composant de saisie administrateur de l’hôte s’est déconnecté. Vérifiez l’hôte et reconnectez-vous.",

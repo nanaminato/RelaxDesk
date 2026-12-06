@@ -117,6 +117,8 @@
   "err_admission_rate_limited": "接続試行が多すぎます。しばらくしてから再試行してください。",
   "err_takeover_cancelled": "セッションの引き継ぎをキャンセルしました。",
   "err_session_state_changed": "セッション状態が変化しました。再接続してください。",
+  "err_session_maximum_duration": "ホストのセッション時間の上限に達しました。",
+  "err_session_input_idle_timeout": "設定された時間内にリモート入力がなかったため、ホストがセッションを終了しました。",
   "err_session_replaced": "別のデバイスがセッションを引き継ぎました。",
   "err_session_ended": "リモートセッションが終了しました。",
   "err_tls_auth_failed": "TLS 認証に失敗しました。",
