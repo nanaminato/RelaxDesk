@@ -153,7 +153,6 @@ internal static class VideoHostSession
             fixedTopology:testDisplay is not null, independentOnly: independentOnly);
         int displayVersion=displays?.Version??0;
         var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
-        var video = hello.VideoVersion == VideoSettingsProtocol.Version ? new HostVideoSettings(policy: videoPolicy) : null;
         var fileRoot = features.Contains(SessionCapabilities.FileTransfer) && selectedFileRoot is not null ? new WindowsFileRoot(selectedFileRoot) : null;
         // A directly launched Host is already in the interactive user session;
         // clipboard file exposure must not depend on the optional shell bridge.
@@ -284,13 +283,18 @@ internal static class VideoHostSession
             features.Contains(SessionCapabilities.ClipboardImage) && !synthetic && !lockedConsole;
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
         bool pointerSync = hello.PointerSync == true;
-        bool videoScaling = highChroma is null && capabilities.Contains("h264") && hello.VideoScaling == true && video is not null && pointerSync && !lockedConsole;
+        bool configuredVideo = hello.VideoVersion == VideoSettingsProtocol.Version;
+        bool videoScaling = highChroma is null && capabilities.Contains("h264") && hello.VideoScaling == true && configuredVideo && pointerSync && !lockedConsole;
         if (videoPolicy.MaximumHeight is not null && !videoScaling ||
             videoPolicy.MaximumBitrate is not null && (highChroma is not null || !capabilities.Contains("h264")))
         {
             await Wire.Write(control, new(VideoSettingsProtocol.PolicyUnavailableKind), stop);
             return;
         }
+        var initialVideo = hello.VideoSettings;
+        if (initialVideo is { MaximumHeight: not null } && !videoScaling)
+            initialVideo = initialVideo with { MaximumHeight = null };
+        var video = configuredVideo ? new HostVideoSettings(policy: videoPolicy, initialRequest: initialVideo) : null;
         string diagnosticSessionId = CursorDiagnostics.SessionId(ticket.Value);
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");

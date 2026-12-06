@@ -115,6 +115,12 @@ internal static class VideoSettingsChecks
         policyHost.Request(Request(initial, 11));
         Reject(() => policyHost.Commit(initial with { Generation = 2 }));
         Check(policyHost.Commit(policyHost.Pending!) is { Sequence: 11, VideoLimits: allLimits });
+        var initialRequest = new VideoSettings(60, 12_000_000, 1, 2160);
+        Check(VideoSettingsProtocol.ValidInitialRequest(initialRequest, allowScaling: true));
+        Check(!VideoSettingsProtocol.ValidInitialRequest(initialRequest, allowScaling: false));
+        Check(!VideoSettingsProtocol.ValidInitialRequest(initialRequest with { Generation = 2 }, allowScaling: true));
+        var negotiatedHost = new HostVideoSettings(clock, policy, initialRequest);
+        Check(negotiatedHost.Current == new VideoSettings(20, 3_000_000, 1, 1080) && negotiatedHost.InitialLimits == allLimits);
         Reject(()=>host.Request(Request(initial, 9)));Reject(()=>viewer.Accept(Frame(1_000_001)));
         Check(!viewer.Accept(Frame(5)) && !viewer.Accept(Frame(1)));
         var fallbackHost = new HostVideoSettings(clock);

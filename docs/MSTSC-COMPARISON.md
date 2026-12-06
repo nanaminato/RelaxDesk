@@ -229,7 +229,9 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 2. 会话内 Viewer 每次提交一项配置请求。Host 校验当前代次，在编码切换边界提交配置，并发送对应状态。Viewer 按请求序号确认，等该代次的首个可解码帧实际呈现后完成切换。若媒体流先到，Viewer 等待对应状态再呈现该代次。
 3. 运行期编码器失败时，Host 明确结束仍在等待的请求，并通过独立状态消息发布回退后的配置、递增代次和原因。Viewer 沿用同一呈现屏障更新会话显示。
 
-配置协议 v3 使用 `video-settings-fallback-v4` 发布运行期回退。已应用的待确认请求通过这条消息携带原请求序号，和回退后的关键帧一起完成。主动回退的序号为零。若请求在主动回退期间到达，Host 在下一代处理该请求，Viewer 继续等待其应答。媒体先到时丢弃未确认代次的帧，收到回退状态后请求关键帧。
+配置协议 v4 允许连接请求携带第 1 代帧率、码率和分辨率上限。Host 用策略夹取并在审批中回送生效值。未提供设置时采用默认值。`RelaxDesk.Smoke <Host.dll> --video-settings initial-policy` 验证 60 FPS、12 Mbit/s、2160p 的请求被限制到 15 FPS、2 Mbit/s、720p，首代画面以 1280×720 解码。Windows 与 Android 的设备偏好接入仍待完成。
+
+运行期回退使用 `video-settings-fallback-v4` 消息。已应用的待确认请求通过这条消息携带原请求序号，和回退后的关键帧一起完成。主动回退的序号为零。若请求在主动回退期间到达，Host 在下一代处理该请求，Viewer 继续等待其应答。媒体先到时丢弃未确认代次的帧，收到回退状态后请求关键帧。
 
 Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置都显示最近一次已呈现的运行期回退原因。Windows 工具栏用例验证编码器诊断迟到时仍能显示该原因。Android 契约覆盖收到状态、收到旧帧、呈现新代次三个阶段，提示在新代次呈现后出现。
 

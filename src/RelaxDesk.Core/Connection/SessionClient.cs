@@ -526,6 +526,7 @@ public sealed class SessionClient : IDisposable
     public VideoSettings? VideoSettings{get;private set;}
     public VideoPolicyLimits VideoLimits { get; private set; }
     public VideoProfile? RequestedVideoProfile { get; init; }
+    public VideoSettings? RequestedInitialVideoSettings { get; init; }
     public bool RequestEncoderStatus { get; init; }
     public DisplaySessionInfo? DisplayState {get;private set;}
     public bool RequestFileResume {get;init;}=true;
@@ -810,13 +811,16 @@ public sealed class SessionClient : IDisposable
         {
             if (RequestedVideoProfile is { IsValid: false } || DeflateOnly && RequestedVideoProfile is not null)
                 throw new InvalidDataException("Invalid video profile request");
+            if (!VideoSettingsProtocol.ValidInitialRequest(RequestedInitialVideoSettings, RequestVideoScaling))
+                throw new InvalidDataException("Invalid initial video settings request");
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,
                 Data: secret, Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token), ReconnectOnly: reconnectOnly,
                 Capabilities: offeredCodecs,
                 PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
-                DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoScaling:RequestVideoScaling ? true : null, VideoProfile: RequestedVideoProfile,
+                DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoSettings:RequestedInitialVideoSettings,
+                VideoScaling:RequestVideoScaling ? true : null, VideoProfile: RequestedVideoProfile,
                 RequestEncoderStatus: RequestEncoderStatus,
                 Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,

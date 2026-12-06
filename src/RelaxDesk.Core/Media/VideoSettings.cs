@@ -5,7 +5,7 @@ public sealed record VideoSettings(int FramesPerSecond,int Bitrate,int Generatio
     int? MaximumHeight = null);
 public static class VideoSettingsProtocol
 {
-    public const int Version = 3;
+    public const int Version = 4;
     public const string RequestKind = "video-settings-v4";
     public const string StateKind = "video-settings-state-v4";
     public const string FallbackKind = "video-settings-fallback-v4";
@@ -16,6 +16,8 @@ public static class VideoSettingsProtocol
     public const int MinimumBitrate=100_000,MaximumBitrate=100_000_000;
     public static readonly VideoSettings Default=new(30,8_000_000,1);
     public static bool Supported(int version)=>version is 0 or Version;
+    public static bool ValidInitialRequest(VideoSettings? settings, bool allowScaling) =>
+        settings is null || settings.Generation == 1 && (allowScaling || settings.MaximumHeight is null) && Valid(settings);
     public static bool Empty(Packet p)=>p.VideoVersion==0&&p.VideoSettings is null&&p.VideoLimits==VideoPolicyLimits.None&&p.VideoProfile is null&&
         !p.RequestEncoderStatus&&p.EncoderStatus is null;
     public static VideoSettings Validate(VideoSettings settings)
@@ -56,11 +58,13 @@ public sealed class HostVideoSettings
     int generationBeforeUnsolicitedFallback;
     VideoPolicyLimits currentLimits;
     public VideoPolicyLimits InitialLimits { get; }
-    public HostVideoSettings(TimeProvider? time = null, VideoPolicy? policy = null)
+    public HostVideoSettings(TimeProvider? time = null, VideoPolicy? policy = null, VideoSettings? initialRequest = null)
     {
         clock = time ?? TimeProvider.System;
         this.policy = (policy ?? new()).Validate();
-        (current, InitialLimits) = this.policy.Apply(VideoSettingsProtocol.Default);
+        if (!VideoSettingsProtocol.ValidInitialRequest(initialRequest, allowScaling: true))
+            throw new InvalidDataException("Invalid initial video settings request");
+        (current, InitialLimits) = this.policy.Apply(initialRequest ?? VideoSettingsProtocol.Default);
         currentLimits = InitialLimits;
     }
     public VideoSettings Current{get{lock(sync)return current;}}
