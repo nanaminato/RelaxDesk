@@ -174,6 +174,8 @@ Viewer 的位图逐屏窗口会在直连会话中请求独立媒体，并用当�
 
 逐屏硬编初始化失败时，Host 记录显示器和视频代次，并在同一独立流上尝试软件 H.264。`RelaxDesk.Smoke --independent-display-capture-hardware-fallback` 注入初始化故障后，使用本机 2560×1440 DXGI 采集，在已绑定的 TLS 流上发送并解码首个软件关键帧。
 
+逐屏硬编在运行中失败时，Host 保留独立流的 TLS 绑定和媒体代次，以软件 H.264 关键帧继续发送，帧序号连续递增。`RelaxDesk.Smoke --independent-display-capture-runtime-fallback` 在本机 2560×1440 DXGI 采集路径发送首个硬编关键帧后注入故障，并用同一个软件解码器解码回退前后的两帧。
+
 ### P1-4 键盘归属
 
 - Windows Viewer 的显示设置可选择本机、远程或仅全屏时远程。默认仅全屏，远程转发要求远程画面持有焦点且已获输入授权。

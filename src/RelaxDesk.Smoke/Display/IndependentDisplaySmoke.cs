@@ -8,11 +8,12 @@ internal static class IndependentDisplaySmoke
 {
     const int Width = 3840, Height = 2160;
 
-    public static void RunPhysical(bool softwareScaled = false, bool failHardware = false)
-        => Run(physical: new WindowsDisplaySelection(null), softwareScaled: softwareScaled, failHardware: failHardware).GetAwaiter().GetResult();
+    public static void RunPhysical(bool softwareScaled = false, bool failHardware = false, bool failDuringEncode = false)
+        => Run(physical: new WindowsDisplaySelection(null), softwareScaled: softwareScaled, failHardware: failHardware,
+            failDuringEncode: failDuringEncode).GetAwaiter().GetResult();
 
-    static MediaFrame CapturePhysical(WindowsDisplaySelection selection, DisplayWindowRegion region, bool softwareScaled,
-        CancellationToken cancellation, bool failHardware)
+    static MediaFrame[] CapturePhysical(WindowsDisplaySelection selection, DisplayWindowRegion region, bool softwareScaled,
+        CancellationToken cancellation, bool failHardware, bool failDuringEncode)
     {
         WindowsSessionAccess.EnsureAllowed();
         string? fallback = null;
@@ -20,7 +21,8 @@ internal static class IndependentDisplaySmoke
             ? new GdiCaptureBackend(selection) : new DxgiCaptureBackend(selection.Device))
         using (var encoder = new DisplayCaptureEncoder(capture, region,
             hardware: capture is DxgiCaptureBackend, fps: 30, bitrate: 8_000_000, videoGeneration: 1,
-            gopSeconds: 0, diagnostic: message => fallback = message, failHardwareForVerification: failHardware))
+            gopSeconds: 0, diagnostic: message => fallback = message, failHardwareForVerification: failHardware,
+            failDuringEncodeForVerification: failDuringEncode))
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             MediaFrame? frame = null;
@@ -34,11 +36,19 @@ internal static class IndependentDisplaySmoke
             if (failHardware && (frame.HardwareEncoded || fallback?.StartsWith("display_encoder_fallback", StringComparison.Ordinal) != true))
                 throw new IOException("The display did not recover using software encoding");
             Console.WriteLine($"Physical {selection.Bounds.Width}x{selection.Bounds.Height} display via {capture.Name}, encoded={frame.Width}x{frame.Height}, hardware={frame.HardwareEncoded}, capture_us={frame.CaptureMicroseconds}, encode_us={frame.EncodeMicroseconds}");
-            return frame;
+            if (!failDuringEncode) return [frame];
+            if (!frame.HardwareEncoded)
+                throw new IOException("Runtime fallback fixture did not start with hardware encoding");
+            var recovered = encoder.Read(forceKeyFrame: true);
+            if (recovered is not { Sequence: 2, DisplayGeneration: 1, VideoGeneration: 1, HardwareEncoded: false, KeyFrame: true } ||
+                fallback?.StartsWith("display_encoder_runtime_fallback", StringComparison.Ordinal) != true)
+                throw new IOException("The independent stream did not preserve its binding during runtime fallback");
+            return [frame, recovered];
         }
     }
 
-    public static async Task Run(WindowsDisplaySelection? physical = null, bool softwareScaled = false, bool failHardware = false)
+    public static async Task Run(WindowsDisplaySelection? physical = null, bool softwareScaled = false, bool failHardware = false,
+        bool failDuringEncode = false)
     {
         var left = new DisplayInfo("left", new(-Width, 0, Width, Height), 0, 96, 96, false, false);
         var main = new DisplayInfo("main", new(0, 0, Width, Height), 0, 96, 96, true, false);
@@ -84,22 +94,30 @@ internal static class IndependentDisplaySmoke
 
             using var sender = await host.Open(server, displayId, timeout.Token);
             using var receiver = await viewer.Accept(client, timeout.Token);
-            var reading = receiver.Channel.Read(timeout.Token);
-            var encoded = physical is null ? Encode(red) :
+            MediaFrame[] frames = physical is null ? [Encode(red)] :
                 CapturePhysical(physical, DisplayWindowLayout.CalculateIndependent(layout, maximumHeight).Single(),
-                    softwareScaled, timeout.Token, failHardware);
-            await sender.Channel.Write(encoded, timeout.Token);
-            var frame = await reading;
-            if (receiver.Channel.DisplayId != displayId || frame.Sequence != 1 ||
-                (physical is null ? !DecodedColorMatches(frame, red) : !DecodePhysical(frame)))
-                throw new IOException($"Decoded frame did not match its bound display: {displayId}");
+                    softwareScaled, timeout.Token, failHardware, failDuringEncode);
+            var received = new List<MediaFrame>(frames.Length);
+            foreach (var encoded in frames)
+            {
+                var reading = receiver.Channel.Read(timeout.Token);
+                await sender.Channel.Write(encoded, timeout.Token);
+                var frame = await reading;
+                if (receiver.Channel.DisplayId != displayId || frame.Sequence != encoded.Sequence)
+                    throw new IOException($"Decoded frame did not match its bound display: {displayId}");
+                received.Add(frame);
+            }
+            using var decoder = physical is null ? null : new H264Decoder(frames[0].Width, frames[0].Height, hardware: false);
+            foreach (var frame in received)
+            {
+                byte[]? decoded = decoder?.Decode(frame.Data, frame.Timestamp100ns);
+                if (physical is null ? !DecodedColorMatches(frame, red) :
+                    !frame.KeyFrame || decoded?.Length != frame.Width * frame.Height * 4)
+                    throw new IOException($"Decoded frame did not match its bound display: {displayId}");
+            }
+            if (failDuringEncode)
+                Console.WriteLine("PASS physical independent stream decoded hardware then software keyframes on the same TLS binding");
         }
-    }
-
-    static bool DecodePhysical(MediaFrame frame)
-    {
-        using var decoder = new H264Decoder(frame.Width, frame.Height, hardware: false);
-        return frame.KeyFrame && decoder.Decode(frame.Data, frame.Timestamp100ns)?.Length == frame.Width * frame.Height * 4;
     }
 
     static MediaFrame Encode(bool red)
