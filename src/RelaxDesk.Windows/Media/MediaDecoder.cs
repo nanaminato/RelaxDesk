@@ -63,6 +63,7 @@ public sealed class MediaDecoder : IDisposable
     long displayGeneration;
     int videoGeneration;
     public int Generation { get; private set; }
+    internal bool ReusedFirstFrame { get; private set; }
     public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true, H264444Codec? highChroma = null, CancellationToken cancellation = default)
     { this.requestKeyFrame = requestKeyFrame; this.diagnostic = diagnostic ?? (_ => { }); disableHardware = !preferHardware; chroma444 = highChroma?.CreateDecoder(); this.cancellation = cancellation; }
     internal void EnableChromaStageTiming()
@@ -70,33 +71,68 @@ public sealed class MediaDecoder : IDisposable
         if (chroma444 is not null) chroma444.MeasureStages = true;
     }
     internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? ChromaStageTiming => chroma444?.LastStages;
-    bool Prepare(MediaFrame frame)
+    bool Prepare(MediaFrame frame, out bool flushDecoder)
     {
+        ReusedFirstFrame = false;
+        flushDecoder = false;
         bool reset = continuity.NeedsKeyFrame;
         if (!continuity.Accept(frame))
         {
             if (!requested) { requestKeyFrame(); requested = true; }
             return false;
         }
-        if (frame.Width != width || frame.Height != height || frame.Codec != codec ||frame.DisplayGeneration!=displayGeneration||frame.VideoGeneration!=videoGeneration|| (previousHardwareEncoder is not null && previousHardwareEncoder != frame.HardwareEncoded))
+        bool sourceChanged = frame.Width != width || frame.Height != height || frame.Codec != codec ||
+            frame.DisplayGeneration != displayGeneration ||
+            (previousHardwareEncoder is not null && previousHardwareEncoder != frame.HardwareEncoded);
+        if (sourceChanged || frame.VideoGeneration != videoGeneration)
         {
             if (!frame.KeyFrame) { continuity.RequireKeyFrame(); requestKeyFrame(); return false; }
             if (codec == MediaCodec.H264444 && frame.Codec != codec) chroma444?.Reset();
+            flushDecoder = !sourceChanged && !reset && decoder is not null && codec == MediaCodec.H264;
             reset = true; width = frame.Width; height = frame.Height; codec = frame.Codec;displayGeneration=frame.DisplayGeneration;videoGeneration=frame.VideoGeneration;
         }
         previousHardwareEncoder = frame.HardwareEncoded;
-        if (reset) { decoder?.Dispose(); decoder = null; requested = false; Generation++; }
+        if (reset)
+        {
+            if (!flushDecoder) DiscardDecoder();
+            requested = false;
+            Generation++;
+        }
         return true;
     }
+    void DiscardDecoder()
+    {
+        decoder?.Dispose();
+        decoder = null;
+    }
+
     public DecodedSurface? DecodeSurface(MediaFrame frame)
     {
-        if (!Prepare(frame)) return null;
+        if (!Prepare(frame, out bool flushDecoder)) return null;
         if (frame.Codec != MediaCodec.H264) throw new NotSupportedException("GPU rendering requires negotiated H264");
         var metadata = CaptureMetadataCodec.Decode(frame.Metadata); PointerCompositor.Validate(metadata);
         var timer = Stopwatch.StartNew();
-        decoder ??= new(width, height, true);
-        var surface = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
-        return surface is null ? null : new(frame, surface, metadata, timer.Elapsed.TotalMilliseconds, decoder.Timing);
+        GpuVideoFrame? surface = null;
+        if (flushDecoder)
+        {
+            try
+            {
+                decoder!.Flush();
+                surface = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
+            }
+            catch (ExternalException error)
+            {
+                diagnostic($"H264 surface decoder reuse failed: {error.Message}");
+            }
+            if (surface is null) DiscardDecoder();
+            else ReusedFirstFrame = true;
+        }
+        if (surface is null)
+        {
+            decoder ??= new(width, height, true);
+            surface = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
+        }
+        return surface is null ? null : new(frame, surface, metadata, timer.Elapsed.TotalMilliseconds, decoder!.Timing);
     }
     public DecodedMedia? Decode(MediaFrame frame) => Decode(frame, pooled: false);
 
@@ -108,7 +144,7 @@ public sealed class MediaDecoder : IDisposable
 
     DecodedMedia? Decode(MediaFrame frame, bool pooled)
     {
-        if (!Prepare(frame)) return null;
+        if (!Prepare(frame, out bool flushDecoder)) return null;
         long started = Stopwatch.GetTimestamp();
         var metadata = CaptureMetadataCodec.Decode(frame.Metadata);
         PointerCompositor.Validate(metadata);
@@ -124,7 +160,7 @@ public sealed class MediaDecoder : IDisposable
             }
             else if (frame.Codec == MediaCodec.DeflateBgra)
                 DeflateBgra.Decode(frame, pixels);
-            else if (!DecodeH264(frame, pixels)) return null;
+            else if (!DecodeH264(frame, pixels, flushDecoder)) return null;
 
             var decoded = new DecodedMedia(frame, pixels, metadata, Stopwatch.GetElapsedTime(started).TotalMilliseconds,
                 Stopwatch.GetTimestamp(), decoder?.Hardware == true, decoder?.Timing ?? default) { ReturnPixels = release };
@@ -137,8 +173,25 @@ public sealed class MediaDecoder : IDisposable
         }
     }
 
-    bool DecodeH264(MediaFrame frame, byte[] pixels)
+    bool DecodeH264(MediaFrame frame, byte[] pixels, bool flushDecoder)
     {
+        if (flushDecoder)
+        {
+            try
+            {
+                decoder!.Flush();
+                if (decoder.DecodeInto(frame.Data, frame.Timestamp100ns, pixels))
+                {
+                    ReusedFirstFrame = true;
+                    return true;
+                }
+            }
+            catch (ExternalException error)
+            {
+                diagnostic($"H264 bitmap decoder reuse failed: {error.Message}");
+            }
+            DiscardDecoder();
+        }
         if (decoder is null)
         {
             try { decoder = new(width, height, !disableHardware); }

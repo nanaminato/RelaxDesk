@@ -16,7 +16,8 @@ public sealed partial class ViewerWindow
 
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "deflate-low-bitrate" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        bool sameSizeDecode = mode is "same-size-decoder-gpu" or "same-size-decoder-bitmap";
+        if(!sameSizeDecode && mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "deflate-low-bitrate" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         bool autoRgb = mode == "video-quality-budget-rgb-auto";
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -26,7 +27,7 @@ public sealed partial class ViewerWindow
             "deflate" or "deflate-low-bitrate" => "test-deflate",
             "static" => "test-video-settings-static",
             "video-policy" => "test-video-policy",
-            "window-resolution" or "window-resolution-gpu" => "test-window-resolution",
+            "window-resolution" or "window-resolution-gpu" or "same-size-decoder-gpu" or "same-size-decoder-bitmap" => "test-window-resolution",
             "software-encode-budget" => "test-software-pressure",
             "software-resolution-budget" => "test-software-resolution-pressure",
             "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto" => "test-quality-budget",
@@ -93,7 +94,10 @@ public sealed partial class ViewerWindow
             window.automaticResolutionReduction.IsChecked = true;
             window.networkMode.SelectedIndex = 1;
         }
-        if (mode is "window-resolution-gpu" or "encoder-runtime-fallback-gpu") window.gpuRendering.IsChecked = true;
+        if (mode is "window-resolution-gpu" or "encoder-runtime-fallback-gpu" or "same-size-decoder-gpu") window.gpuRendering.IsChecked = true;
+        if (sameSizeDecode) window.networkMode.SelectedIndex = 1;
+        if (mode == "same-size-decoder-bitmap")
+            window.videoDecodeMode.SelectedIndex = (int)RelaxDesk.Windows.VideoDecodeMode.Software;
         if (mode == "experience-preset")
             window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
         if (mode is "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "host-encoder-policy")
@@ -151,6 +155,33 @@ public sealed partial class ViewerWindow
                     window.Close(); app.Shutdown(); return;
                 }
                 await Until(() => window.videoSettingsSession?.Ready == true);
+                if (sameSizeDecode)
+                {
+                    var model = window.videoSettingsSession!;
+                    bool gpuMode = mode == "same-size-decoder-gpu";
+                    var initial = model.Current;
+                    foreach (int bitrate in new[] { 6_000_000, 8_000_000, 6_000_000, 8_000_000 })
+                    {
+                        int nextGeneration = model.Current.Generation + 1;
+                        window.RequestVideoSettings(initial.FramesPerSecond, bitrate, initial.MaximumHeight);
+                        await Until(() => model.Ready && model.Current.Generation == nextGeneration && model.Current.Bitrate == bitrate);
+                    }
+                    var stats = window.statisticsSource?.Invoke() ?? throw new IOException("Decoder statistics unavailable");
+                    var stageName = gpuMode ? "decode_h264_gpu_generation_start" : "decode_h264_generation_start";
+                    var decode = stats.Pipeline.Stages.Single(stage => stage.Name == stageName);
+                    var reused = stats.Pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode_h264_generation_reuse");
+                    if (decode.Samples != 5 || stats.VideoWidth != 2560 || stats.VideoHeight != 1440 ||
+                        (gpuMode ? stats.GpuFrames == 0 || stats.CpuFrames != 0 || stats.ReadbackBytes != 0 : stats.CpuFrames == 0))
+                        throw new IOException("Same-size changes did not present all five video generations on the selected path");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"same_size_decode renderer={(gpuMode ? "gpu" : "bitmap")} samples={decode.Samples} p50_ms={decode.P50Milliseconds:F2} p95_ms={decode.P95Milliseconds:F2}"));
+                    if (reused is not { Samples: 4 })
+                        throw new IOException("Same-size video changes did not reuse the H.264 decoder four times");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"PASS same-size H.264 decoder reuse renderer={(gpuMode ? "gpu" : "bitmap")} reused={reused.Samples} p50_ms={reused.P50Milliseconds:F2} p95_ms={reused.P95Milliseconds:F2}"));
+                    window.StopConnection(); await running;
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode is "h264-444-low-bitrate" or "deflate-low-bitrate")
                 {
                     var expectedCodec = mode == "h264-444-low-bitrate" ? MediaCodec.H264444 : MediaCodec.DeflateBgra;

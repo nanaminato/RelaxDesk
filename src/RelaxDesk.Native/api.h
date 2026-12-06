@@ -60,6 +60,7 @@ RD void rd_encoder_destroy(void* encoder);
 RD const char* rd_encoder_name(void* encoder);
 RD int32_t rd_encoder_timing(void* encoder, rd_encode_timing* timing);
 RD int32_t rd_decoder_create(uint32_t width, uint32_t height, int hardware, void** decoder);
+RD int32_t rd_decoder_flush(void* decoder);
 RD int32_t rd_decoder_frame(void* decoder, const uint8_t* data, uint32_t bytes, int64_t time_100ns, uint8_t* bgra, uint32_t capacity);
 RD void rd_decoder_destroy(void* decoder);
 RD int32_t rd_decoder_gpu_frame(void* decoder, const uint8_t* data, uint32_t bytes, int64_t time_100ns, void** frame);

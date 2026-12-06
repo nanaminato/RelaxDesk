@@ -1064,6 +1064,7 @@ public sealed partial class ViewerWindow : Window
                                 retained?.Dispose(); retained = null;
                                 stage = "gpu-decode"; InjectPipelineFault(stage);
                                 var surface = decoder.DecodeSurface(frame); if (surface is null) continue; retained = surface;
+                                if (decoder.ReusedFirstFrame) metrics.Add("decode_h264_generation_reuse", surface.DecodeMilliseconds);
                                 retainedSubmitted = false;
                                 retainedReceivedAt = receivedAt;
                                 retainedTransport = transport;
@@ -1103,6 +1104,7 @@ public sealed partial class ViewerWindow : Window
                         var pixels = decoder.DecodePooled(frame);
                         if (pixels is not null)
                         {
+                            if (decoder.ReusedFirstFrame) metrics.Add("decode_h264_generation_reuse", pixels.DecodeMilliseconds);
                             if (frame.Codec == MediaCodec.H264444)
                             {
                                 metrics.Add("decode_h264_444", pixels.DecodeMilliseconds);

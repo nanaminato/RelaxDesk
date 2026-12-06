@@ -28,7 +28,8 @@ internal static class VideoSettingsSmoke
         {
             Packet packet;
             do { packet = await Wire.Read(client.Control, timeout.Token); }
-            while (initialPolicy && packet.Kind is PointerProtocol.UpdateKind or "component-unavailable-v5");
+            while (packet.Kind == "component-unavailable-v5" ||
+                (initialPolicy && packet.Kind == PointerProtocol.UpdateKind));
             return packet;
         }
         try
@@ -55,7 +56,7 @@ internal static class VideoSettingsSmoke
             {
                 await Task.Delay(1100,timeout.Token);if(staticDesktop&&state!.Generation==1&&Interlocked.Read(ref received)!=1)throw new IOException("Static fixture unexpectedly updated before settings request");long requestSequence=await Send(VideoSettingsProtocol.RequestKind,new(target.Item1,target.Item2,state!.Generation,state.MaximumHeight));
                 var ack=await ReadControl();if(ack.VideoSettings is null||ack!=new Packet(VideoSettingsProtocol.StateKind,requestSequence,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:ack.VideoSettings)||ack.VideoSettings!=new VideoSettings(target.Item1,target.Item2,state.Generation+1,state.MaximumHeight))throw new IOException($"Video settings acknowledgement mismatch ({ack.Kind})");
-                state=ack.VideoSettings;await Until(()=>observed.ContainsKey(state.Generation));var epoch=observed[state.Generation];if(epoch.Decoder<=previous||epoch.Codec!=(deflate?MediaCodec.DeflateBgra:MediaCodec.H264))throw new IOException("Same-size settings change did not rebuild decoder");previous=epoch.Decoder;
+                state=ack.VideoSettings;await Until(()=>observed.ContainsKey(state.Generation));var epoch=observed[state.Generation];if(epoch.Decoder<=previous||epoch.Codec!=(deflate?MediaCodec.DeflateBgra:MediaCodec.H264))throw new IOException("Same-size settings change did not advance decoder continuity");previous=epoch.Decoder;
                 long ping=await Send("ping-v2");if(await ReadControl()!=new Packet("pong-v2",ping))throw new IOException("Video settings blocked control");
             }
             running.Cancel();client.Dispose();try{await receiver;}catch(Exception e)when(e is IOException or OperationCanceledException or ObjectDisposedException){}

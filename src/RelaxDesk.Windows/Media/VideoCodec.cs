@@ -115,6 +115,7 @@ public sealed class H264Decoder : IDisposable
     {
         size = checked(width * height * 4); context = new(width, height, hardware); Hardware = hardware;
     }
+    internal void Flush() => NativeMethods.Check(NativeMethods.rd_decoder_flush(context.Value));
     public DecodeTiming Timing
     {
         get { NativeMethods.Check(NativeMethods.rd_decoder_timing(context.Value, out var timing)); return timing; }

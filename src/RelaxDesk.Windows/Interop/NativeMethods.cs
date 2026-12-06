@@ -42,6 +42,7 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rd_encoder_name(nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_timing(nint encoder, out EncodeTiming timing);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_decoder_create(uint width, uint height, int hardware, out nint decoder);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_decoder_flush(nint decoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_decoder_frame(nint decoder, byte[] data, uint bytes, long timestamp, [Out] byte[] bgra, uint capacity);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rd_decoder_destroy(nint decoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_decoder_gpu_frame(nint decoder, byte[] data, uint bytes, long timestamp, out nint frame);

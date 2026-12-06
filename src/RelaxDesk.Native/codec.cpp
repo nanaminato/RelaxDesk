@@ -675,8 +675,17 @@ struct decoder_context {
         MFVideoArea aperture{};UINT size=0;HRESULT area=type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE,reinterpret_cast<UINT8*>(&aperture),sizeof(aperture),&size);
         if(SUCCEEDED(area)&&(aperture.OffsetX.value||aperture.OffsetY.value||aperture.Area.cx!=static_cast<LONG>(width)||aperture.Area.cy!=static_cast<LONG>(height)))check(MF_E_INVALIDMEDIATYPE,"unsupported decoder display aperture");
         coded_width=w;coded_height=h;UINT32 pitch=w;type->GetUINT32(MF_MT_DEFAULT_STRIDE,&pitch);stride=static_cast<LONG>(pitch);check(transform->SetOutputType(0,type.Get(),0),"decoder output NV12");return;}}
+    bool discontinuity=false;
+    void flush() {
+        lifetime.verify();
+        check(transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH,0),"flush H264 decoder");
+        check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0),"restart H264 decoder stream");
+        discontinuity=true;
+    }
     ComPtr<IMFSample> decode_sample(const uint8_t* data,UINT bytes,int64_t time){
-        lifetime.verify();timing={};auto submit_start=ticks();auto input=sample_buffer(bytes);ComPtr<IMFMediaBuffer> buffer;check(input->GetBufferByIndex(0,&buffer),"input buffer");BYTE* p;check(buffer->Lock(&p,nullptr,nullptr),"input Lock");memcpy(p,data,bytes);buffer->Unlock();check(buffer->SetCurrentLength(bytes),"input length");check(input->SetSampleTime(time),"decode time");check(input->SetSampleDuration(333333),"decode duration");check(transform->ProcessInput(0,input.Get(),0),"decoder ProcessInput");timing.submit_ms=elapsed_ms(submit_start);auto output_start=ticks();
+        lifetime.verify();timing={};auto submit_start=ticks();auto input=sample_buffer(bytes);ComPtr<IMFMediaBuffer> buffer;check(input->GetBufferByIndex(0,&buffer),"input buffer");BYTE* p;check(buffer->Lock(&p,nullptr,nullptr),"input Lock");memcpy(p,data,bytes);buffer->Unlock();check(buffer->SetCurrentLength(bytes),"input length");check(input->SetSampleTime(time),"decode time");check(input->SetSampleDuration(333333),"decode duration");
+        if(discontinuity)check(input->SetUINT32(MFSampleExtension_Discontinuity,TRUE),"decoder sample discontinuity");
+        check(transform->ProcessInput(0,input.Get(),0),"decoder ProcessInput");discontinuity=false;timing.submit_ms=elapsed_ms(submit_start);auto output_start=ticks();
         ComPtr<IMFSample> output;for(int attempt=0;attempt<2;++attempt){try{output=transform_output(transform.Get());break;}catch(failure e){if(e.hr==MF_E_TRANSFORM_STREAM_CHANGE){select_output();continue;}if(e.hr==MF_E_TRANSFORM_NEED_MORE_INPUT)return nullptr;throw;}}
         timing.output_ms=elapsed_ms(output_start);return output;
     }
@@ -849,6 +858,10 @@ RD int32_t rd_encoder_bgra(void* encoder,const uint8_t* data,uint32_t bytes,int6
 RD void rd_encoder_destroy(void* encoder){delete static_cast<encoder_context*>(encoder);}
 RD const char* rd_encoder_name(void* encoder){return encoder?static_cast<encoder_context*>(encoder)->name.c_str():"none";}
 RD int32_t rd_decoder_create(uint32_t w,uint32_t h,int hardware,void** decoder){if(!decoder||!w||!h||(w&1)||(h&1)||static_cast<uint64_t>(w)*h>33177600)return E_INVALIDARG;*decoder=nullptr;return guarded([&]{*decoder=new decoder_context(w,h,hardware!=0);});}
+RD int32_t rd_decoder_flush(void* decoder) {
+    if(!decoder)return E_INVALIDARG;
+    return guarded([&]{static_cast<decoder_context*>(decoder)->flush();});
+}
 RD int32_t rd_decoder_frame(void* decoder,const uint8_t* data,uint32_t bytes,int64_t time,uint8_t* bgra,uint32_t capacity){if(!decoder||!data||!bgra||!bytes||bytes>32*1024*1024)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{result=static_cast<decoder_context*>(decoder)->decode(data,bytes,time,bgra,capacity);});return FAILED(hr)?hr:result;}
 RD void rd_decoder_destroy(void* decoder){delete static_cast<decoder_context*>(decoder);}
 
