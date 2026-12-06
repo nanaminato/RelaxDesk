@@ -1,6 +1,6 @@
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Core;
 
-internal static class BgraDownsampling
+public static class BgraDownsampling
 {
     public static byte[] Resize(byte[] source, int width, int height, int outputWidth, int outputHeight)
     {

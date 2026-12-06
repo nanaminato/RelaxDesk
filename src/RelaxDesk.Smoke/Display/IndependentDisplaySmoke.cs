@@ -8,15 +8,17 @@ internal static class IndependentDisplaySmoke
 {
     const int Width = 3840, Height = 2160;
 
-    public static void RunPhysical()
-        => Run(physical: new WindowsDisplaySelection(null)).GetAwaiter().GetResult();
+    public static void RunPhysical(bool softwareScaled = false)
+        => Run(physical: new WindowsDisplaySelection(null), softwareScaled: softwareScaled).GetAwaiter().GetResult();
 
-    static MediaFrame CapturePhysical(WindowsDisplaySelection selection, DisplayWindowRegion region, CancellationToken cancellation)
+    static MediaFrame CapturePhysical(WindowsDisplaySelection selection, DisplayWindowRegion region, bool softwareScaled,
+        CancellationToken cancellation)
     {
         WindowsSessionAccess.EnsureAllowed();
-        using (ICaptureBackend capture = selection.RequiresGdi
+        using (ICaptureBackend capture = softwareScaled || selection.RequiresGdi
             ? new GdiCaptureBackend(selection) : new DxgiCaptureBackend(selection.Device))
-        using (var encoder = new DisplayCaptureEncoder(capture, region, hardware: !selection.RequiresGdi, fps: 30, bitrate: 8_000_000))
+        using (var encoder = new DisplayCaptureEncoder(capture, region,
+            hardware: capture is DxgiCaptureBackend, fps: 30, bitrate: 8_000_000))
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             MediaFrame? frame = null;
@@ -27,12 +29,12 @@ internal static class IndependentDisplaySmoke
             }
             if (frame is not { KeyFrame: true, Sequence: 1, DisplayGeneration: 1 })
                 throw new IOException("Physical display did not produce a bound keyframe");
-            Console.WriteLine($"Physical {frame.Width}x{frame.Height} display via {capture.Name}, hardware={frame.HardwareEncoded}, capture_us={frame.CaptureMicroseconds}, encode_us={frame.EncodeMicroseconds}");
+            Console.WriteLine($"Physical {selection.Bounds.Width}x{selection.Bounds.Height} display via {capture.Name}, encoded={frame.Width}x{frame.Height}, hardware={frame.HardwareEncoded}, capture_us={frame.CaptureMicroseconds}, encode_us={frame.EncodeMicroseconds}");
             return frame;
         }
     }
 
-    public static async Task Run(WindowsDisplaySelection? physical = null)
+    public static async Task Run(WindowsDisplaySelection? physical = null, bool softwareScaled = false)
     {
         var left = new DisplayInfo("left", new(-Width, 0, Width, Height), 0, 96, 96, false, false);
         var main = new DisplayInfo("main", new(0, 0, Width, Height), 0, 96, 96, true, false);
@@ -44,8 +46,9 @@ internal static class IndependentDisplaySmoke
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         using var pairing = new SemaphoreSlim(1);
-        using var host = new DisplayVideoSession(layout);
-        using var viewer = new DisplayVideoSession(layout);
+        int? maximumHeight = softwareScaled ? 720 : null;
+        using var host = new DisplayVideoSession(layout, maximumHeight);
+        using var viewer = new DisplayVideoSession(layout, maximumHeight);
         if (physical is null)
             await Task.WhenAll(Exchange("left", red: false), Exchange("main", red: true));
         else
@@ -79,7 +82,8 @@ internal static class IndependentDisplaySmoke
             using var receiver = await viewer.Accept(client, timeout.Token);
             var reading = receiver.Channel.Read(timeout.Token);
             var encoded = physical is null ? Encode(red) :
-                CapturePhysical(physical, DisplayWindowLayout.CalculateIndependent(layout).Single(), timeout.Token);
+                CapturePhysical(physical, DisplayWindowLayout.CalculateIndependent(layout, maximumHeight).Single(),
+                    softwareScaled, timeout.Token);
             await sender.Channel.Write(encoded, timeout.Token);
             var frame = await reading;
             if (receiver.Channel.DisplayId != displayId || frame.Sequence != 1 ||

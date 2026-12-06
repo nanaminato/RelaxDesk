@@ -11,6 +11,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
     readonly DisplayWindowRegion region;
     readonly H264Encoder encoder;
     readonly bool gpu;
+    readonly bool scaled;
     long sequence;
     readonly long origin = Stopwatch.GetTimestamp();
 
@@ -20,9 +21,8 @@ public sealed class DisplayCaptureEncoder : IDisposable
         this.region = region;
         var dxgi = hardware ? capture as DxgiCaptureBackend : null;
         gpu = dxgi is not null;
-        if (!gpu && (region.VideoRegion.Width != region.DisplayBounds.Width ||
-            region.VideoRegion.Height != region.DisplayBounds.Height))
-            throw new ArgumentException("The BGRA capture path requires full-size display frames.", nameof(region));
+        scaled = region.VideoRegion.Width != region.DisplayBounds.Width ||
+            region.VideoRegion.Height != region.DisplayBounds.Height;
         encoder = new(dxgi, region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate);
     }
 
@@ -36,6 +36,9 @@ public sealed class DisplayCaptureEncoder : IDisposable
         byte[]? pixels = gpu ? null : capture.ReadPixels(captured);
         long captureMicroseconds = (long)Stopwatch.GetElapsedTime(began).TotalMicroseconds;
         began = Stopwatch.GetTimestamp();
+        if (pixels is not null && scaled)
+            pixels = BgraDownsampling.Resize(pixels, captured.Width, captured.Height,
+                region.VideoRegion.Width, region.VideoRegion.Height);
         long time = Stopwatch.GetElapsedTime(origin).Ticks;
         bool key = forceKeyFrame || sequence == 0;
         var packet = pixels is null ? encoder.EncodeGpu(time, key) : encoder.EncodeBgra(pixels, time, key);
