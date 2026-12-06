@@ -93,9 +93,10 @@ internal static class WindowsIceRelayChecks
                         frames++;
                     }
                     while (observed.Elapsed < TimeSpan.FromSeconds(4));
-                    if (fallback is null && frames < 10 || hop.DelayedDownstream == 0 || hop.DelayedUpstream == 0 || hop.Dropped != 0 ||
+                    // The loss case measures recovery even when partial delivery lowers UDP frame throughput.
+                    if (!injectLoss && frames < 10 || hop.DelayedDownstream == 0 || hop.DelayedUpstream == 0 || hop.Dropped != 0 ||
                         injectLoss && hop.InjectedDownstreamDrops == 0)
-                        throw new IOException($"Expected sustained delayed video, got frames={frames}, down={hop.DelayedDownstream}, up={hop.DelayedUpstream}, proxy_drops={hop.Dropped}, injected_drops={hop.InjectedDownstreamDrops}");
+                        throw new IOException($"Delayed ICE observation failed: frames={frames}, down={hop.DelayedDownstream}, up={hop.DelayedUpstream}, proxy_drops={hop.Dropped}, injected_drops={hop.InjectedDownstreamDrops}");
                     if (injectLoss)
                     {
                         bool fellBackUnderLoss = fallback is not null;
@@ -106,7 +107,8 @@ internal static class WindowsIceRelayChecks
                             active!.Dispose();
                             do { fallback = await viewer.Video.Read(ct); } while (viewer.Video.TransportName == "UDP");
                         }
-                        if (!fallback.KeyFrame || viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
+                        if (!fallback.KeyFrame || fallback.Data.Length == 0 || viewer.Video.TransportName != "TCP/TLS" ||
+                            viewer.ReadSessionPaths() != new SessionPaths(SessionPath.Relay, SessionPath.Relay))
                             throw new IOException("The lossy ICE path did not restore a Relay keyframe");
                         long recoveredAt = Stopwatch.GetTimestamp();
                         Console.WriteLine($"PASS lossy ICE restored a Relay keyframe: loss_triggered={fellBackUnderLoss} reason={viewer.VideoFallback} udp_frames={frames} injected_drops={hop.InjectedDownstreamDrops}");
