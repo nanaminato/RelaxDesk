@@ -44,7 +44,7 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
         SharedBudget? sharedDownstream;
         long stallUntil, bytes;
         public long DownstreamBytes => Interlocked.Read(ref bytes);
-        public void ShareDownstream(SharedBudget budget) => Volatile.Write(ref sharedDownstream, budget);
+        public void ShareDownstream(SharedBudget? budget) => Volatile.Write(ref sharedDownstream, budget);
         public void Configure(Profile value)
         {
             if (value.DelayMilliseconds is < 0 or > 250 || value.BytesPerSecond is < 0 or > 16 * 1024 * 1024)

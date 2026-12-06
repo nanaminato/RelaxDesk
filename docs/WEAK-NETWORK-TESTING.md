@@ -27,6 +27,10 @@
 
 C 档的强制 UDP 省流试跑通过基线阶段，进入弱网阶段后触发 `DatagramSilenceException`，未完成恢复阶段。失败记录位于 `build/mstsc-quic-live-quality/C-video-rtt-bandwidth.txt`。Auto 从 UDP 切到 TCP 的体验需要单独验收。
 
+运行 `RelaxDesk.Smoke <Host.dll> --quic-adaptive-quality C bandwidth --auto` 可检查同一会话的自动回退和重试。TCP 备用视频流与 QUIC 视频共用 C 档的 800 kbit/s 下行预算，额外延时与随机丢包施加于 UDP。控制流保持畅通。输出按阶段分别记录两个视频路径的收帧数，并记录回退和重试后的可解码关键帧、传输代数和时间。
+
+首轮 C 档 Auto 回环从开始限流到解码 TCP 关键帧用时 3.23 秒，从解除限流到解码恢复后的 QUIC 关键帧用时 14.02 秒。45 秒弱网阶段接收了 350 个 TCP 帧、1 个 UDP 帧和 45 个控制心跳应答。原始日志位于 `build/mstsc-quic-auto-c/C-auto-bandwidth-first.txt`。
+
 Host 在认证心跳的 `QuicSend.RttMicroseconds` 中上报视频发送路径的 QUIC RTT。可用同一命令比较控制 RTT 与发送端 RTT。加 `--host-rtt` 后，探针优先使用发送端 RTT 运行画质策略。默认 Windows 和 Android Viewer 保持使用控制 RTT。诊断 ZIP 会保留已收到的发送端数值。
 
 | B 档流畅优先的 RTT 来源 | 限流至首次降档请求 | 弱网收帧间隔 P95 | 解除限流约 42 秒后的请求目标 |
