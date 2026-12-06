@@ -21,12 +21,14 @@ internal static class PhysicalH264444Probe
         using var decoder = codec.CreateDecoder();
         int width = selection.Bounds.Width, height = selection.Bounds.Height;
         var output = new byte[checked(width * height * 4)];
+        byte[]? readback = null;
         PipelineMetrics? metrics = null;
         for (int i = 0; i < Warmup + Measured; i++)
         {
             deadline.Token.ThrowIfCancellationRequested();
             if (i == Warmup) metrics = new();
-            byte[] encoded = CaptureAndEncode(capture, encoder, width, height, metrics, deadline.Token);
+            byte[] encoded = CaptureAndEncode(capture, encoder, width, height, metrics, deadline.Token,
+                ref readback, out _, out _);
             long started = Stopwatch.GetTimestamp();
             decoder.DecodeInto(encoded, width, height, output, deadline.Token);
             metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -35,7 +37,7 @@ internal static class PhysicalH264444Probe
         Report("physical", width, height, metrics!.Snapshot(0, 0));
     }
 
-    public static async Task RunTls()
+    public static async Task RunTls(bool dxgi = false)
     {
         WindowsSessionAccess.EnsureAllowed();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -67,20 +69,30 @@ internal static class PhysicalH264444Probe
 
         PipelineSnapshot Produce()
         {
-            using var capture = new GdiCaptureBackend(selection);
+            using ICaptureBackend capture = dxgi ? new DxgiCaptureBackend(selection.Device) : new GdiCaptureBackend(selection);
             using var encoder = codec.CreateEncoder();
             var channel = new TcpTlsVideoChannel(sender, displayGeneration: false, videoGeneration: false);
             PipelineMetrics? metrics = null;
+            byte[]? readback = null;
+            int cacheHits = 0;
+            long readbackAllocated = 0;
             for (int i = 0; i < Warmup + Measured; i++)
             {
                 if (i == Warmup) metrics = new();
-                byte[] payload = CaptureAndEncode(capture, encoder, width, height, metrics, token);
+                byte[] payload = CaptureAndEncode(capture, encoder, width, height, metrics, token,
+                    ref readback, out bool cached, out long allocated);
+                if (i >= Warmup)
+                {
+                    if (cached) cacheHits++;
+                    readbackAllocated += allocated;
+                }
                 long started = Stopwatch.GetTimestamp();
                 channel.Write(new(MediaCodec.H264444, i + 1, i * 333_333L, width, height, true, false, 0, 0, [], payload), token)
                     .GetAwaiter().GetResult();
                 metrics?.Add("tls_write", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 metrics?.Frame(payload.Length);
             }
+            Console.WriteLine($"capture_backend={capture.Name} fresh={Measured - cacheHits} cached={cacheHits} readback_allocated_bytes={readbackAllocated}");
             return metrics!.Snapshot(0, 0);
         }
 
@@ -107,13 +119,16 @@ internal static class PhysicalH264444Probe
     }
 
     static byte[] CaptureAndEncode(ICaptureBackend capture, H264444Codec.Encoder encoder, int width, int height,
-        PipelineMetrics? metrics, CancellationToken token)
+        PipelineMetrics? metrics, CancellationToken token, ref byte[]? readback, out bool cached, out long readbackAllocated)
     {
         token.ThrowIfCancellationRequested();
         long started = Stopwatch.GetTimestamp();
-        var frame = CaptureFrameRefresh.Read(capture, requested: true) ??
-            throw new IOException("The physical display did not return a frame");
-        byte[] source = capture.ReadPixels(frame);
+        var fresh = capture.Capture(capture is DxgiCaptureBackend && readback is not null ? 5 : 100);
+        cached = fresh is null;
+        var frame = fresh ?? capture.CachedFrame() ?? throw new IOException("The physical display did not return a frame");
+        long beforeReadback = GC.GetAllocatedBytesForCurrentThread();
+        byte[] source = CaptureFrameRefresh.ReadPixels(capture, frame, ref readback);
+        readbackAllocated = GC.GetAllocatedBytesForCurrentThread() - beforeReadback;
         metrics?.Add("capture", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         started = Stopwatch.GetTimestamp();
         byte[] payload = encoder.Encode(source, width, height, token);

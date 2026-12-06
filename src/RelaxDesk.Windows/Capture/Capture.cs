@@ -143,4 +143,14 @@ public static class CaptureFrameRefresh
 {
     public static CapturedFrame? Read(ICaptureBackend capture,bool requested)
     {var frame=capture.Capture();return frame??(requested?capture.CachedFrame():null);}
+
+    public static byte[] ReadPixels(ICaptureBackend capture, CapturedFrame frame, ref byte[]? readbackBuffer)
+    {
+        if (frame.Bgra is { } pixels) return pixels;
+        if (capture is not DxgiCaptureBackend dxgi) return capture.ReadPixels(frame);
+        int length = checked(frame.Width * frame.Height * 4);
+        if (readbackBuffer?.Length != length) readbackBuffer = new byte[length];
+        dxgi.ReadPixels(frame, readbackBuffer);
+        return readbackBuffer;
+    }
 }

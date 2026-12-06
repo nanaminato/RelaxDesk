@@ -2455,7 +2455,7 @@ internal static class VideoHostSession
                     if (backend == "test-runtime-fallback" && encoder?.Hardware == true && sequence >= 4) throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
                     if (highChroma is not null && !serviceSecure)
                     {
-                        byte[] chromaPixels = frame.Bgra ?? capture!.ReadPixels(frame);
+                        byte[] chromaPixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);
                         try
                         {
                             byte[] data = highChromaEncoder!.Encode(chromaPixels, frame.Width, frame.Height, ct);
@@ -2476,13 +2476,8 @@ internal static class VideoHostSession
                     else
                     {
                         byte[] encodePixels;
-                        if (frame.Bgra is null && capture is DxgiCaptureBackend readback && !losslessDelta)
-                        {
-                            int length = checked(frame.Width * frame.Height * 4);
-                            if (readbackBuffer?.Length != length) readbackBuffer = new byte[length];
-                            readback.ReadPixels(frame, readbackBuffer);
-                            encodePixels = readbackBuffer;
-                        }
+                        if (!losslessDelta)
+                            encodePixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);
                         else
                             encodePixels = frame.Bgra ?? capture!.ReadPixels(frame);
                         if (scaled) encodePixels = BgraDownsampling.Resize(encodePixels, frame.Width, frame.Height, encodedWidth, encodedHeight);
