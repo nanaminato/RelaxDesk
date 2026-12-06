@@ -55,6 +55,8 @@ python $collector report --run $run "build/$run.log" > "build/$run.json"
 
 Windows 回环可用 `dotnet <RelaxDesk.Smoke.dll> <Host.exe> --datagram-audio-host-drop-smoke` 预检同一夹具。Smoke 和测试 Host 都需可加载打包的 Opus 和 QUIC 原生库。
 
+启动采集后可用 `python $collector drop-cycle --adb $adb --serial $device --run $run "build/$run.log" --drop-file $marker` 自动打标记并完成一次 20 秒丢包。该命令等待真实 Datagram 首写才开始，删除标记后最多等待 90 秒。采集结束后仍须用报告检查视频和控制连续性。
+
 ## 长时漂移与音画偏差
 
 Android 记录的 `estimated_submit_skew_ms` 是同一 Host 时间线上的软件提交估计，正值表示音频源时间线在本机提交时领先。它可定位趋势，不能代表扬声器与屏幕之间的偏差。校正 ppm 是重采样器当前校正比例，设备时间戳观测为零时不可宣称验证了播放设备时钟。

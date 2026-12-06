@@ -215,10 +215,61 @@ def physical_av(path):
             "duration_s": round((rows[-1][0] - rows[0][0]) / 1000, 3)}
 
 
+def drop_cycle(args):
+    check_device(args)
+    if not args.drop_file.is_absolute() or args.drop_file.exists():
+        raise ValueError("Use the acceptance Host's unused absolute drop-file path")
+
+    def first_writes_after(event):
+        with args.log.open(encoding="utf-8", errors="replace") as capture:
+            events = read_events(capture)
+        boundary = next((t for t, tag, row in events if tag == "RelaxDeskAcceptance" and
+                         row.get("run") == args.run and row.get("event") == event), None)
+        return [(t, row) for t, tag, row in events if boundary is not None and t > boundary
+                and tag == "audio_first_write"]
+
+    def wait_for_datagram_session():
+        deadline = time.monotonic() + args.connect_timeout
+        while time.monotonic() < deadline:
+            writes = first_writes_after("run-start")
+            if writes and writes[-1][1].get("transport") == "QUIC-Datagram":
+                return writes[-1][1]["correlation_id"]
+            time.sleep(1)
+        raise RuntimeError("No QUIC Datagram audio first write after run-start")
+
+    session = wait_for_datagram_session()
+    time.sleep(10)
+    marker(args, "switch-start")
+    try:
+        with args.drop_file.open("x", encoding="ascii"):
+            pass
+        try:
+            time.sleep(20)
+        finally:
+            args.drop_file.unlink()
+
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            writes = first_writes_after("switch-start")
+            if any(row.get("correlation_id") != session for _, row in writes):
+                raise RuntimeError("Audio first write moved to a different session")
+            if len(writes) >= 2:
+                routes = [row.get("transport") for _, row in writes]
+                if routes not in (["TCP-TLS", "QUIC-Datagram"], ["QUIC-Stream", "QUIC-Datagram"]):
+                    raise RuntimeError(f"Unexpected audio transitions: {routes}")
+                time.sleep(10)
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Timed out waiting for reliable audio and Datagram return")
+    finally:
+        marker(args, "switch-end")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="action", required=True)
-    for action in ("record", "mark", "report"):
+    for action in ("record", "mark", "report", "drop-cycle"):
         parser = sub.add_parser(action)
         parser.add_argument("--run", required=True)
         if action != "report":
@@ -231,6 +282,10 @@ def main():
             parser.add_argument("--stop-file", type=Path, help="Finish after this new file is created by the operator")
         elif action == "mark":
             parser.add_argument("event", choices=MARKERS[1:-1])
+        elif action == "drop-cycle":
+            parser.add_argument("log", type=Path)
+            parser.add_argument("--drop-file", type=Path, required=True)
+            parser.add_argument("--connect-timeout", type=int, default=300)
         else:
             parser.add_argument("log", type=Path)
     sub.add_parser("physical-av").add_argument("csv", type=Path)
@@ -247,6 +302,10 @@ def main():
     elif args.action == "report":
         with args.log.open(encoding="utf-8", errors="replace") as source:
             print(json.dumps(summarize(read_events(source), args.run), indent=2))
+    elif args.action == "drop-cycle":
+        if args.connect_timeout <= 0:
+            cli.error("--connect-timeout must be positive")
+        drop_cycle(args)
     else:
         print(json.dumps(physical_av(args.csv), indent=2))
 

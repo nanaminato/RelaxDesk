@@ -2,7 +2,9 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 script = Path(__file__).with_name("test-android-audio-acceptance.py")
 spec = importlib.util.spec_from_file_location("android_audio_acceptance", script)
@@ -15,6 +17,42 @@ def event(stamp, tag, payload):
 
 
 class AcceptanceTest(unittest.TestCase):
+    def test_drop_cycle_removes_marker_before_waiting_for_return(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log, drop_file = root / "run.log", root / "drop"
+            args = SimpleNamespace(log=log, drop_file=drop_file, run="case", connect_timeout=2)
+            lines = [
+                event(100, "RelaxDeskAcceptance", "run=case event=run-start"),
+                event(101, "RelaxDesk", "audio_first_write correlation_id=A transport=QUIC-Datagram"),
+            ]
+            log.write_text("\n".join(lines), encoding="utf-8")
+
+            def marker(_, name):
+                if name == "switch-start":
+                    lines.append(event(112, "RelaxDeskAcceptance", "run=case event=switch-start"))
+                log.write_text("\n".join(lines), encoding="utf-8")
+
+            naps = []
+
+            def sleep(seconds):
+                naps.append(seconds)
+                if seconds == 20:
+                    self.assertTrue(drop_file.exists())
+                    lines.extend([
+                        event(115, "RelaxDesk", "audio_first_write correlation_id=A transport=TCP-TLS"),
+                        event(150, "RelaxDesk", "audio_first_write correlation_id=A transport=QUIC-Datagram"),
+                    ])
+                    log.write_text("\n".join(lines), encoding="utf-8")
+                else:
+                    self.assertFalse(drop_file.exists())
+
+            with patch.object(acceptance, "check_device"), patch.object(acceptance, "marker", side_effect=marker) as marks, \
+                    patch.object(acceptance.time, "sleep", side_effect=sleep):
+                acceptance.drop_cycle(args)
+            self.assertEqual(naps, [10, 20, 10])
+            self.assertEqual([call.args[1] for call in marks.call_args_list], ["switch-start", "switch-end"])
+
     def test_switch_does_not_merge_sessions(self):
         lines = [
             event(100, "RelaxDeskAcceptance", "run=case event=run-start"),
