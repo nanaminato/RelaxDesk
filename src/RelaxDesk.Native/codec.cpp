@@ -7,6 +7,7 @@
 #include "codec_decode_bgra.h"
 #include <algorithm>
 #include <array>
+#include <emmintrin.h>
 #include <wrl/implements.h>
 #include <cmath>
 #include <sstream>
@@ -134,6 +135,19 @@ constexpr auto chroma_range_weights=[] {
     return weights;
 }();
 
+void store_bgra_pixel(uint8_t* dest,float blue,float green,float red) {
+    const auto channels=_mm_set_ps(255.0f,red,green,blue);
+    const auto clipped=_mm_min_ps(_mm_max_ps(channels,_mm_setzero_ps()),_mm_set1_ps(255.0f));
+    const auto whole=_mm_cvttps_epi32(clipped);
+    const auto fraction=_mm_sub_ps(clipped,_mm_cvtepi32_ps(whole));
+    // A separate fraction comparison preserves rounding at values just below a half.
+    const auto half_or_more=_mm_castps_si128(_mm_cmpge_ps(fraction,_mm_set1_ps(0.5f)));
+    const auto rounded=_mm_sub_epi32(whole,half_or_more);
+    const auto words=_mm_packs_epi32(rounded,rounded);
+    const uint32_t pixel=static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_packus_epi16(words,words)));
+    memcpy(dest,&pixel,sizeof(pixel));
+}
+
 // CPU NV12 -> BGRA with luma-guided bilateral chroma reconstruction.
 void nv12_bgra(const uint8_t* src,LONG stride,uint8_t* dst,UINT w,UINT h,UINT coded_height,std::vector<uint16_t>& luma_sums) {
     if(stride<static_cast<LONG>(w))check(MF_E_INVALIDMEDIATYPE,"unsupported NV12 stride");
@@ -175,10 +189,7 @@ void nv12_bgra(const uint8_t* src,LONG stride,uint8_t* dst,UINT w,UINT h,UINT co
             float cb=(u_sum/w_sum-128.0f)*(255.0f/224.0f);
             float cr=(v_sum/w_sum-128.0f)*(255.0f/224.0f);
             auto p=dst+(static_cast<size_t>(y)*w+x)*4;
-            p[2]=clamp_round(y_lin+1.5748f*cr);
-            p[1]=clamp_round(y_lin-0.187324f*cb-0.468124f*cr);
-            p[0]=clamp_round(y_lin+1.8556f*cb);
-            p[3]=255;
+            store_bgra_pixel(p,y_lin+1.8556f*cb,y_lin-0.187324f*cb-0.468124f*cr,y_lin+1.5748f*cr);
         }
     }
 }
