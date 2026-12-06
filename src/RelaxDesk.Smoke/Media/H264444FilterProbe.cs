@@ -4,6 +4,8 @@ using RelaxDesk.Windows;
 
 internal static class H264444FilterProbe
 {
+    public enum Comparison { FilterThreads, OutputFormat, OutputPipe }
+
     public static void VerifySizeChanges()
     {
         var random = new Random(42);
@@ -47,7 +49,7 @@ internal static class H264444FilterProbe
         }
     }
 
-    public static void Run(bool comparePixelFormats = false)
+    public static void Run(Comparison comparison = Comparison.FilterThreads)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
@@ -59,28 +61,36 @@ internal static class H264444FilterProbe
             byte[] payload = encoder.Encode(data, width, height, deadline.Token);
             byte[] result = new byte[data.Length];
             byte[]? expected = null;
-            var cases = comparePixelFormats
-                ? new[] { (2, false), (2, true), (2, true), (2, false) }
-                : new[] { (2, false), (1, false), (4, false), (4, false), (1, false), (2, false) };
-            foreach (var (threads, packedBgr) in cases)
+            (int Threads, bool PackedBgr, int PipeKiB)[] cases = comparison switch
             {
-                using var decoder = codec.CreateDecoder(threads, packedBgr);
+                Comparison.OutputPipe => [(2, true, 0), (2, true, 64), (2, true, 256),
+                    (2, true, 256), (2, true, 64), (2, true, 0)],
+                Comparison.OutputFormat => [(2, false, 0), (2, true, 0), (2, true, 0), (2, false, 0)],
+                _ => [(2, false, 0), (1, false, 0), (4, false, 0), (4, false, 0), (1, false, 0), (2, false, 0)]
+            };
+            foreach (var (threads, packedBgr, pipeKiB) in cases)
+            {
+                using var decoder = codec.CreateDecoder(threads, packedBgr, pipeKiB * 1024);
+                decoder.MeasureStages = true;
                 decoder.DecodeInto(payload, width, height, result, deadline.Token);
                 const int repeats = 24;
                 var samples = new double[repeats];
+                var pixelPipe = new double[repeats];
                 for (int i = 0; i < samples.Length; i++)
                 {
                     long started = Stopwatch.GetTimestamp();
                     decoder.DecodeInto(payload, width, height, result, deadline.Token);
                     samples[i] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    pixelPipe[i] = decoder.LastStages?.PixelPipeMs ?? throw new IOException("Missing pixel pipe timing");
                 }
                 byte[] hash = SHA256.HashData(result);
                 expected ??= hash;
                 if (!hash.AsSpan().SequenceEqual(expected))
                     throw new IOException("Decoded 4:4:4 pixels changed with decoder configuration");
                 Array.Sort(samples);
+                Array.Sort(pixelPipe);
                 Console.WriteLine(FormattableString.Invariant(
-                    $"4:4:4 {width}x{height} output={(packedBgr ? "bgr24" : "bgra")} filter_threads={threads} p50_ms={samples[11]:F2} p95_ms={samples[22]:F2}"));
+                    $"4:4:4 {width}x{height} output={(packedBgr ? "bgr24" : "bgra")} filter_threads={threads} pipe_kib={pipeKiB} p50_ms={samples[11]:F2} p95_ms={samples[22]:F2} pipe_p50_ms={pixelPipe[11]:F2} pipe_p95_ms={pixelPipe[22]:F2}"));
             }
         }
     }

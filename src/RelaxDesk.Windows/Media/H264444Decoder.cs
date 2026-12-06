@@ -2,19 +2,26 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using Microsoft.Win32.SafeHandles;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
 
 public sealed partial class H264444Codec
 {
+    const int DecoderPixelPipeBytes = 256 * 1024;
+
     public Decoder CreateDecoder(int filterThreads = 2, bool packedBgr = true)
+        => CreateDecoder(filterThreads, packedBgr, DecoderPixelPipeBytes);
+
+    internal Decoder CreateDecoder(int filterThreads, bool packedBgr, int outputPipeBytes)
     {
         if (filterThreads is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(filterThreads));
-        return new(this, filterThreads, packedBgr);
+        return new(this, filterThreads, packedBgr, outputPipeBytes);
     }
 
     public sealed class Decoder : IDisposable
@@ -23,17 +30,20 @@ public sealed partial class H264444Codec
         readonly H264444Codec codec;
         readonly int filterThreads;
         readonly bool packedBgr;
+        readonly int outputPipeBytes;
         readonly MemoryStream input = new();
         Process? process;
+        NamedPipeServerStream? pixelPipe;
         int width, height, timestamp;
         internal bool MeasureStages { get; set; }
         internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? LastStages { get; private set; }
 
-        internal Decoder(H264444Codec codec, int filterThreads, bool packedBgr)
+        internal Decoder(H264444Codec codec, int filterThreads, bool packedBgr, int outputPipeBytes)
         {
             this.codec = codec;
             this.filterThreads = filterThreads;
             this.packedBgr = packedBgr;
+            this.outputPipeBytes = outputPipeBytes;
         }
 
         public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation)
@@ -96,7 +106,31 @@ public sealed partial class H264444Codec
                 "-enc_time_base", "1:1000", "-f", "tee",
                 "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=rawvideo:flush_packets=1:onfail=abort]pipe:1"];
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
-            return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
+            if (outputPipeBytes == 0)
+                return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
+
+            // Connect both ends locally before launching FFmpeg with its stdout handle.
+            string name = $"RelaxDesk-444-{Guid.NewGuid():N}";
+            var pipe = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, outputPipeBytes, 0);
+            try
+            {
+                using var writer = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+                try { writer.Connect(1000); }
+                catch (TimeoutException error) { throw new IOException("FFmpeg pixel pipe connection timed out", error); }
+                pipe.WaitForConnection();
+                using var output = new SafeFileHandle(writer.SafePipeHandle.DangerousGetHandle(), ownsHandle: false);
+                info.RedirectStandardOutput = false;
+                info.StandardOutputHandle = output;
+                var worker = Process.Start(info) ?? throw new IOException("FFmpeg did not start");
+                pixelPipe = pipe;
+                return worker;
+            }
+            catch
+            {
+                pipe.Dispose();
+                throw;
+            }
         }
 
         bool WriteInput(ReadOnlySpan<byte> data, bool first)
@@ -207,7 +241,8 @@ public sealed partial class H264444Codec
                     !int.TryParse(fields[4], CultureInfo.InvariantCulture, out int size) || size != outputBytes)
                     throw new InvalidDataException("Unexpected FFmpeg decoded frame");
                 long headerRead = MeasureStages ? Stopwatch.GetTimestamp() : 0;
-                await worker.StandardOutput.BaseStream.ReadExactlyAsync(pixels.AsMemory(0, outputBytes), ct).ConfigureAwait(false);
+                Stream output = pixelPipe is null ? worker.StandardOutput.BaseStream : pixelPipe;
+                await output.ReadExactlyAsync(pixels.AsMemory(0, outputBytes), ct).ConfigureAwait(false);
                 long pixelsRead = MeasureStages ? Stopwatch.GetTimestamp() : 0;
                 if (packedBgr) ExpandBgr(pixels, outputBytes);
                 if (MeasureStages)
@@ -263,6 +298,8 @@ public sealed partial class H264444Codec
         internal void Reset()
         {
             timestamp = 0;
+            pixelPipe?.Dispose();
+            pixelPipe = null;
             if (process is null) return;
             Stop(process);
             process.Dispose();
