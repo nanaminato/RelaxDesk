@@ -115,7 +115,12 @@ internal static class VideoHostSession
         int displayVersion=displays?.Version??0;
         var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
         VideoPolicy videoPolicy;
-        try { videoPolicy = HostVideoPolicy.Load(backend, synthetic); }
+        try
+        {
+            videoPolicy = synthetic
+                ? backend == "test-video-policy" ? new(15, 2_000_000, 720) : new()
+                : HostVideoPolicyStore.CurrentUser().Load();
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
             HostSessionLog.Write($"video_policy_invalid type={error.GetType().Name}");

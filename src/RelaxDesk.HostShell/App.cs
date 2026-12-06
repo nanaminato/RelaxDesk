@@ -30,6 +30,7 @@ public sealed class App:Application
         else if(args is ["--password-login-contracts",var loginHost,var loginOutput])HostWindow.VerifyPasswordLogin(app,loginHost,loginOutput);
         else if(args is ["--localization-contracts",var languageOutput])HostWindow.VerifyLocalization(app,languageOutput);
         else if(args is ["--layout-contracts",var layoutOutput])HostWindow.VerifyLayout(app,layoutOutput);
+        else if(args is ["--video-policy-ui-contracts"])HostWindow.VerifyVideoPolicy(app);
         else if(args is ["--service-setup-ui-contracts",var setupHost,var setupOutput])ServiceSetupVerification.Run(app,setupHost,setupOutput);
         else if(args is ["--service-contracts",var serviceHost,var service])ServiceVerification.Run(app,serviceHost,service);
         else if(args is ["--rdp-attach-contracts",var attachHost,var attachService])RdpAttachVerification.Run(app,attachHost,attachService);

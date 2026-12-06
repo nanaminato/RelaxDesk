@@ -221,6 +221,37 @@
                             <local:HostDisplaySettings x:Name="displaySettings" />
                         </StackPanel>
                     </Border>
+                    <Border Style="{StaticResource HostCard}">
+                        <StackPanel>
+                            <TextBlock Text="{ui:Loc Host.VideoPolicyTitle}" Style="{StaticResource SectionTitle}" />
+                            <TextBlock Text="{ui:Loc Host.VideoPolicyHint}" Style="{StaticResource Overview}" Margin="0,0,0,12" />
+                            <UniformGrid Columns="3" Margin="0,0,0,12">
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="{ui:Loc Host.VideoPolicyFrameRate}" Style="{StaticResource FieldLabel}" />
+                                    <TextBox x:Name="maximumVideoFrameRate" MaxLength="3"
+                                             AutomationProperties.Name="{ui:Loc Host.VideoPolicyFrameRate}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="{ui:Loc Host.VideoPolicyBitrate}" Style="{StaticResource FieldLabel}" />
+                                    <TextBox x:Name="maximumVideoBitrate" MaxLength="9"
+                                             AutomationProperties.Name="{ui:Loc Host.VideoPolicyBitrate}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="{ui:Loc Host.VideoPolicyResolution}" Style="{StaticResource FieldLabel}" />
+                                    <ComboBox x:Name="maximumVideoHeight" SelectedValuePath="Tag"
+                                              AutomationProperties.Name="{ui:Loc Host.VideoPolicyResolution}">
+                                        <ComboBoxItem Content="{ui:Loc Host.VideoPolicyUnlimited}" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </UniformGrid>
+                            <DockPanel LastChildFill="True">
+                                <Button x:Name="saveVideoPolicy" DockPanel.Dock="Right" Content="{ui:Loc Common.Save}"
+                                        AutomationProperties.Name="{ui:Loc Host.VideoPolicySave}" Margin="12,0,0,0" />
+                                <TextBlock x:Name="videoPolicyNotice" Style="{StaticResource Overview}"
+                                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
                     <Border x:Name="loginSection" Style="{StaticResource HostCard}">
                         <DockPanel>
                             <Button x:Name="openLogin" DockPanel.Dock="Right" Content="{ui:Loc Common.OpenSettings}" VerticalAlignment="Center" MinWidth="104" AutomationProperties.Name="{ui:Loc Ui.HostWindow.xamlAutomationProperties.Text239}" />
