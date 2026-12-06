@@ -158,6 +158,8 @@ try {
         Confirm ($gpuResolution.Contains('PASS minimized GPU window retained its pending configuration until restore')) 'Packaged GPU restore evidence missing'
         $softwareResolution = Invoke-App 'packaged-software-resolution-budget' $viewerExe @('--video-settings-contracts', $hostExe, 'software-resolution-budget')
         Confirm ($softwareResolution -match '(?m)^PASS sustained software encoder pressure changed presented H\.264 from 1080p to 720p in [0-9]+\.[0-9]+s') 'Packaged software encoder pressure downgrade evidence missing'
+        $independentQuality = Invoke-App 'independent-display-quality-budget' $SmokeApplication @('--independent-display-quality-budget')
+        Confirm ($independentQuality.Contains('PASS independent CQ reached its 100 kbit/s budget and recovered with a CBR keyframe and a 6 FPS ceiling')) 'Independent display CQ fallback evidence missing'
         $independentDisplays = [ordered]@{
             'dual-4k-display-window-contracts' = 'PASS WPF dual 4K primary preview, two independent full-resolution windows, and disconnect cleanup'
             'dual-4k-gpu-window-contracts' = 'PASS WPF dual 4K independent GPU swapchains, zero frame readback, and disconnect cleanup'
@@ -169,6 +171,9 @@ try {
             Confirm ($displayResult.Contains($check.Value) -and
                 $displayResult.Contains('PASS settings generation change rebinds both independent streams in their existing windows') -and
                 $displayResult.Contains('PASS display-switch Host worker join and zero native resources')) "Packaged independent display evidence missing for $($check.Key)"
+            if ($check.Key -eq 'dual-4k-bitrate-budget-contracts') {
+                Confirm ($displayResult.Contains('PASS both independent encoders confirmed peak-constrained VBR at 2 Mbit/s across frame-rate changes')) 'Packaged independent display VBR evidence missing'
+            }
         }
     }
     Confirm ((Invoke-App 'host-ui-version' $shellExe @('--version')).Trim() -ceq $hostPackage.metadata.version) 'Host UI version mismatch'
