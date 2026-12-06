@@ -383,6 +383,11 @@ public sealed partial class ComputerManagerWindow : Window
         VideoExperiencePresets.WithMatchingPreset(saved with
         {
             ExperiencePreset = before.ExperiencePreset != after.ExperiencePreset ? after.ExperiencePreset : saved.ExperiencePreset,
+            Gpu = before.Gpu != after.Gpu ? after.Gpu : saved.Gpu,
+            EncoderPreference = before.EncoderPreference != after.EncoderPreference ? after.EncoderPreference : saved.EncoderPreference,
+            DecodeMode = before.DecodeMode != after.DecodeMode ? after.DecodeMode : saved.DecodeMode,
+            RgbLossless = before.RgbLossless != after.RgbLossless ? after.RgbLossless : saved.RgbLossless,
+            H264444 = before.H264444 != after.H264444 ? after.H264444 : saved.H264444,
             FramesPerSecond = before.FramesPerSecond != after.FramesPerSecond ? after.FramesPerSecond : saved.FramesPerSecond,
             Bitrate = before.Bitrate != after.Bitrate ? after.Bitrate : saved.Bitrate,
             VideoMaximumHeight = before.VideoMaximumHeight != after.VideoMaximumHeight ? after.VideoMaximumHeight : saved.VideoMaximumHeight,

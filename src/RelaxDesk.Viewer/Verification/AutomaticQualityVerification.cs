@@ -64,7 +64,7 @@ public sealed partial class ViewerWindow
                 window.VideoSettingsPresented(Frame(1));
                 Check(!window.restoreVideoPreferences && window.outgoing.Depth == 0); // Initial 30/8, within saved caps.
                 window.ShowConnectedView(true); window.RefreshVideoSettingsMenu();
-                Check(window.sessionToolbar!.VideoSettingsAction.Items.Count == 3);
+                Check(window.sessionToolbar!.VideoSettingsAction.Items.Count == 4);
                 ConnectionQualitySample Sample(int i, double rtt) => new(i * 5, rtt, i * 100, i * 1_000_000, 0, 0);
                 window.ObserveAutomaticVideoQuality(Sample(0,20)); window.ObserveAutomaticVideoQuality(Sample(1,150));
                 Check(window.outgoing.Depth == 0);

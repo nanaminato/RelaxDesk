@@ -114,6 +114,8 @@
     "Viewer.TabAdvanced": "詳細",
     "Viewer.StartFullScreen": "全画面で開始",
     "Viewer.ExperiencePreset": "画質プリセット",
+    "Viewer.PresetReconnectOption": "{0}（一部は次回接続時に適用）",
+    "Viewer.PresetReconnectNotice": "形式、エンコーダー、デコーダー、表示方式の変更は次に接続を開始したときに適用されます。",
     "Viewer.Preset.Custom": "カスタム",
     "Viewer.Preset.Office": "オフィス",
     "Viewer.Preset.TextClarity": "文字を鮮明に",

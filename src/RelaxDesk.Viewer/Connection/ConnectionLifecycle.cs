@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
@@ -68,6 +69,9 @@ public sealed partial class ViewerWindow
         Func<ConnectionTarget, string?, CancellationToken, Action, Task<AttemptResult>>? attemptForVerification = null)
     {
         bool remember = rememberCredentials.IsChecked == true, credentialSaved = false;
+        ViewerPreferences connectionPreferences = preferences;
+        var connectAttempt = attemptForVerification ?? ((attemptTarget, pin, token, connected) =>
+            ConnectVideoAttempt(attemptTarget, pin, token, connected, connectionPreferences));
         using var lifetime = new CancellationTokenSource(); connectionRun = lifetime;
         connectionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         connect.IsEnabled = connectionCard.IsEnabled = false; disconnect.IsEnabled = true;
@@ -79,7 +83,7 @@ public sealed partial class ViewerWindow
         {
             while (true)
             {
-                var result = await (attemptForVerification ?? ConnectVideoAttempt)(target, approvedPin,
+                var result = await connectAttempt(target, approvedPin,
                     retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
                     {
                         recoveryBudget.CancelAfter(Timeout.InfiniteTimeSpan);

@@ -114,6 +114,8 @@
     "Viewer.TabAdvanced": "高级",
     "Viewer.StartFullScreen": "全屏启动",
     "Viewer.ExperiencePreset": "体验档位",
+    "Viewer.PresetReconnectOption": "{0}（部分设置下次连接生效）",
+    "Viewer.PresetReconnectNotice": "编码格式、编解码器和显示方式的改动会在下次手动连接时生效。",
     "Viewer.Preset.Custom": "自定义",
     "Viewer.Preset.Office": "办公",
     "Viewer.Preset.TextClarity": "文字清晰",

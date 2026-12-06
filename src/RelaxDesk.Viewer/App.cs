@@ -241,7 +241,8 @@ public sealed partial class ViewerWindow : Window
         if (smoke?.CloseWhileStreaming == true && count >= smoke.Frames) Close();
     }
     SessionTrafficSnapshot? lastChannelTraffic;
-    async Task<AttemptResult> ConnectVideoAttempt(ConnectionTarget target, string? previousPin, CancellationToken lifetime, Action onConnected)
+    async Task<AttemptResult> ConnectVideoAttempt(ConnectionTarget target, string? previousPin, CancellationToken lifetime,
+        Action onConnected, ViewerPreferences? connectionPreferences = null)
     {
         using var diagnosticScope=DiagnosticCorrelation.Begin();
         string diagnosticId = DiagnosticCorrelation.Current;
@@ -283,7 +284,8 @@ public sealed partial class ViewerWindow : Window
         string? displayedChromaWarning = null;
         chromaNotice.Visibility = Visibility.Collapsed;
         bool localRelayFixture = App.VerificationMode && relayControlMigrationForVerification && target.Relay is { Directory.Origin.IsLoopback: true, Directory.CertificateSha256: not null };
-        var encoderPreference = preferences.EncoderPreference;
+        connectionPreferences ??= preferences;
+        var encoderPreference = connectionPreferences.EncoderPreference;
         VideoProfile? requestedVideoProfile = !target.RgbLossless && encoderPreference != VideoEncoderPreference.Auto
             ? new(encoderPreference) : null;
         using var connection = new SessionClient { RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=!target.RgbLossless && highChroma is null && requestPointerSyncForVerification && (!App.VerificationMode || allowVideoScalingForVerification),RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
@@ -297,8 +299,8 @@ public sealed partial class ViewerWindow : Window
         var roundTrip=new ControlRoundTrip();
         double latestControlRtt = -1;
         ulong hiddenPresents = 0, occludedPresents = 0, busyPresents = 0, lastHidden = 0, lastOccluded = 0, lastBusy = 0;
-        bool softwareDecode = preferences.DecodeMode == VideoDecodeMode.Software;
-        bool preferGpu = gpuRendering.IsChecked == true && !softwareDecode; nint hwnd = 0;
+        bool softwareDecode = connectionPreferences.DecodeMode == VideoDecodeMode.Software;
+        bool preferGpu = connectionPreferences.Gpu && !softwareDecode; nint hwnd = 0;
         using var repaintSignal = new AutoResetEvent(false);
         pointerPresentationChanged = visible => { cpu.SetPointerVisible(visible); repaintSignal.Set(); };
         int receivedFrames = 0; bool budgetComplete = false;
@@ -485,7 +487,7 @@ public sealed partial class ViewerWindow : Window
             var permissionGate = new AccessGate(); permissionGate.Approve(connection.Features); sessionPermissions = permissionGate; inputVersion=connection.InputVersion;inputAuthorized=true;
             lockedConsoleInput = connection.SupportsLockedConsoleSas;
             StartDisplaySession(connection);
-            BeginVideoSettings(connection);
+            BeginVideoSettings(connection, connectionPreferences with { RgbLossless = target.RgbLossless, H264444 = target.H264444 });
             controlTraffic = new(connection.Control, leaveOpen: true, sharedCounters: controlCounters);
             fileTraffic = connection.Data is null ? null : new(connection.Data, sharedCounters: fileCounters);
             var clipboardCounters = new TrafficAccountingCounters();

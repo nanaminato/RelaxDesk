@@ -33,9 +33,7 @@ public sealed partial class ViewerWindow
         experiencePreset.SelectionChanged += (_, _) =>
         {
             if (loadingPreferences || experiencePreset.SelectedValue is not VideoExperiencePreset preset) return;
-            preferences = VideoExperiencePresets.Apply(preferences, preset);
-            if (preset != VideoExperiencePreset.Custom) ApplyPreferences();
-            SavePreferences();
+            ApplyExperiencePreset(preset);
         };
         videoMaximumHeight.SelectionChanged += (_, _) => SavePreferences();
         videoEncoderPreference.SelectionChanged += (_, _) => SavePreferences();
@@ -48,8 +46,18 @@ public sealed partial class ViewerWindow
         videoBitrate.SelectionChanged += (_, _) => SavePreferences();
         Closing += (_, _) => { SavePreferences(); preferencesOperation.GetAwaiter().GetResult(); };
     }
+
+    void ApplyExperiencePreset(VideoExperiencePreset preset)
+    {
+        preferences = VideoExperiencePresets.Apply(preferences, preset);
+        bool connected = videoSettingsSession is not null && settingsCodec is not null;
+        if (preset != VideoExperiencePreset.Custom) ApplyPreferences(applyViewport: !connected);
+        if (connected && CurrentViewport.Zoom != preferences.Zoom) SetViewportZoom(preferences.Zoom);
+        else SavePreferences();
+    }
+
     CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality];
-    void ApplyPreferences()
+    void ApplyPreferences(bool applyViewport = true)
     {
         preferences = VideoExperiencePresets.WithMatchingPreset(preferences);
         loadingPreferences = true;
@@ -64,7 +72,7 @@ public sealed partial class ViewerWindow
             audioQuality.SelectedIndex = (int)preferences.AudioQuality;
             pictureMode.SelectedIndex = preferences.H264444 ? 2 : preferences.RgbLossless ? 1 : 0;
             ApplyVideoPreferenceValues();
-            viewport = new(preferences.Zoom, 0, 0);
+            if (applyViewport) viewport = new(preferences.Zoom, 0, 0);
             microphoneDeviceId = preferences.MicrophoneDeviceId;
             microphoneGain = preferences.MicrophoneGain;
             microphoneMuted = preferences.MicrophoneMuted;

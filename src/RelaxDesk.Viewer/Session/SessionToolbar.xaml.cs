@@ -151,11 +151,23 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         }
     }
     internal MenuItem VideoSettingsAction=>videoSettings;
+    internal sealed record VideoPresetMenu(VideoExperiencePreset Selected, bool ReconnectRequired,
+        Action<VideoExperiencePreset> Select, Func<VideoExperiencePreset, bool> RequiresReconnect);
+
     public void SetVideoSettings(VideoSettings? state,bool ready,bool pending,bool h264,Action<int,int> change,bool automatic=false,Action<bool>? setAutomatic=null,
-        Action<int?>? changeResolution=null, VideoPolicyLimits limits=VideoPolicyLimits.None)
+        Action<int?>? changeResolution=null, VideoPolicyLimits limits=VideoPolicyLimits.None, VideoPresetMenu? presets=null)
     {
         LocalizedText.Bind(videoSettings,"Header",()=>state is null?Strings.Get("Ui.SessionToolbar.Text445"):pending?Strings.Get("Ui.SessionToolbar.Text447"):state.Generation==1_000_000?Strings.Get("Ui.SessionToolbar.Text448"):ready?Strings.Format("Ui.SessionToolbar.Text443",(automatic?Strings.Get("Ui.SessionToolbar.Text430"):""),state.FramesPerSecond):Strings.Get("Ui.SessionToolbar.Text446"));
-        videoSettings.ToolTip = VideoPolicy.DescribeLimits(state, limits);
+        bool reconnectRequired = presets?.ReconnectRequired == true;
+        if (!reconnectRequired && limits == VideoPolicyLimits.None) videoSettings.ClearValue(ToolTipProperty);
+        else LocalizedText.Bind(videoSettings, "ToolTip", () =>
+        {
+            string? limitsText = VideoPolicy.DescribeLimits(state, limits);
+            string? reconnectText = reconnectRequired ? Strings.Get("Viewer.PresetReconnectNotice") : null;
+            return limitsText is null ? reconnectText ?? "" :
+                reconnectText is null ? limitsText : limitsText + Environment.NewLine + reconnectText;
+        });
+        ToolTipService.SetShowOnDisabled(videoSettings, reconnectRequired);
         videoSettings.IsEnabled=state is not null&&ready;videoSettings.Items.Clear();if(state is null)return;
         var fps=LocalizedText.Bind(new MenuItem{},"Header","Viewer.FrameRateLimit");foreach(int value in new[]{15,30,60,120,144})
         {var item=new MenuItem{Header=$"{value} FPS",IsCheckable=true,IsChecked=state.FramesPerSecond==value,IsEnabled=automatic||state.FramesPerSecond!=value};item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;change(value,state.Bitrate);};fps.Items.Add(item);}videoSettings.Items.Add(fps);
@@ -187,6 +199,20 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         {
             var auto=new MenuItem{Header=RelaxDesk.Core.Localization.Strings.Get("Viewer.AutomaticQuality"),IsCheckable=true,IsChecked=automatic};
             auto.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;setAutomatic(auto.IsChecked);};videoSettings.Items.Add(auto);
+        }
+        if (presets is not null)
+        {
+            var presetMenu = LocalizedText.Bind(new MenuItem(), "Header", "Viewer.ExperiencePreset");
+            foreach (var preset in Enum.GetValues<VideoExperiencePreset>())
+            {
+                string key = $"Viewer.Preset.{preset}";
+                bool reconnect = presets.RequiresReconnect(preset);
+                var item = LocalizedText.Bind(new MenuItem { Tag = preset, IsCheckable = true, IsChecked = presets.Selected == preset },
+                    "Header", () => reconnect ? Strings.Format("Viewer.PresetReconnectOption", Strings.Get(key)) : Strings.Get(key));
+                item.Click += (_, _) => { ShortcutMenu.IsOpen = false; presets.Select(preset); };
+                presetMenu.Items.Add(item);
+            }
+            videoSettings.Items.Add(presetMenu);
         }
     }
     internal MenuItem StatisticsAction=>statistics;

@@ -114,6 +114,8 @@
     "Viewer.TabAdvanced": "Avanzado",
     "Viewer.StartFullScreen": "Iniciar en pantalla completa",
     "Viewer.ExperiencePreset": "Perfil de vídeo",
+    "Viewer.PresetReconnectOption": "{0} (algunos ajustes en la próxima conexión)",
+    "Viewer.PresetReconnectNotice": "Los cambios de formato, codificador, decodificador y pantalla se aplican al iniciar la próxima conexión.",
     "Viewer.Preset.Custom": "Personalizado",
     "Viewer.Preset.Office": "Oficina",
     "Viewer.Preset.TextClarity": "Texto nítido",

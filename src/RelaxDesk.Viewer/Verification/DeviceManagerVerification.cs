@@ -113,6 +113,11 @@ public sealed partial class ComputerManagerWindow
                 Check(device.Endpoint?.Port == port && window.library.ReadCredential(device)?.Password == password, "save and Credential Manager round trip");
                 Check(device.Preferences is { ExperiencePreset: VideoExperiencePreset.LowBandwidth, FramesPerSecond: 15,
                     Bitrate: 2_000_000, VideoMaximumHeight: 720 }, "device experience preset persisted");
+                var pendingPreset = VideoExperiencePresets.Apply(device.Preferences, VideoExperiencePreset.Compatibility);
+                var merged = MergeSessionPreferences(device.Preferences with { Network = 1 }, device.Preferences, pendingPreset);
+                Check(merged is { ExperiencePreset: VideoExperiencePreset.Compatibility, Network: 1, Gpu: false,
+                    DecodeMode: VideoDecodeMode.Software, EncoderPreference: VideoEncoderPreference.SoftwareOnly },
+                    "session preset merge carries deferred video settings while preserving unrelated edits");
                 Check(!File.ReadAllText(Path.Combine(root, "devices.json")).Contains(password, StringComparison.Ordinal), "no plaintext password");
                 Check(Editor(device, editor =>
                 {

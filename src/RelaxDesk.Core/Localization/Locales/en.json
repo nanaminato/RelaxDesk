@@ -114,6 +114,8 @@
     "Viewer.TabAdvanced": "Advanced",
     "Viewer.StartFullScreen": "Start in full screen",
     "Viewer.ExperiencePreset": "Experience preset",
+    "Viewer.PresetReconnectOption": "{0} (some settings on next connection)",
+    "Viewer.PresetReconnectNotice": "Format, encoder, decoder and display changes apply the next time you start a connection.",
     "Viewer.Preset.Custom": "Custom",
     "Viewer.Preset.Office": "Office",
     "Viewer.Preset.TextClarity": "Clear text",

@@ -77,8 +77,27 @@ public sealed partial class ViewerWindow
                         window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
                     if (window.nativeView is not null || window.preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Compatibility)
                         throw new IOException("Compatibility preset did not preserve its bitmap and saved settings");
+                    MenuItem FindPreset(RelaxDesk.Windows.VideoExperiencePreset preset) =>
+                        ((MenuItem)window.sessionToolbar!.VideoSettingsAction.Items[^1]).Items.OfType<MenuItem>()
+                            .Single(item => Equals(item.Tag, preset));
+                    var saver = FindPreset(RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth);
+                    string saverLabel = RelaxDesk.Core.Localization.Strings.Format("Viewer.PresetReconnectOption",
+                        RelaxDesk.Core.Localization.Strings.Get("Viewer.Preset.LowBandwidth"));
+                    if (!Equals(saver.Header, saverLabel)) throw new IOException("Session preset hid deferred encoder and renderer changes");
+                    saver.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    await Until(() => window.videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 15,
+                        Bitrate: 2_000_000, MaximumHeight: 720, Generation: 3 } } &&
+                        window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
+                    if (!FindPreset(RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth).IsChecked || window.nativeView is not null ||
+                        window.preferences is not { ExperiencePreset: RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth,
+                            Gpu: true, EncoderPreference: VideoEncoderPreference.Auto })
+                        throw new IOException("Live preset did not persist reconnect-only settings without disturbing the active media path");
+                    FindPreset(RelaxDesk.Windows.VideoExperiencePreset.Custom).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    if (window.videoSettingsSession is not { Pending: false, Current.Generation: 3 } ||
+                        window.preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Custom)
+                        throw new IOException("Switching to Custom modified the live parameters");
                     window.StopConnection(); await running;
-                    Console.WriteLine("PASS compatibility preset applied software encoding, bitmap rendering and live video limits");
+                    Console.WriteLine("PASS experience presets: connection defaults, live settings, labeled deferred media changes and Custom");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "encoder-runtime-fallback")
