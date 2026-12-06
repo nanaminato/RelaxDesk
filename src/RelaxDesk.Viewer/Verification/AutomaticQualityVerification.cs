@@ -39,6 +39,11 @@ public sealed partial class ViewerWindow
                     EncoderPreference: VideoEncoderPreference.SoftwareOnly, VideoMaximumHeight: 1080 });
                 window.videoGopSeconds.SelectedValue = 4;
                 Check(window.preferences is { ExperiencePreset: VideoExperiencePreset.Custom, VideoGopSeconds: 4 });
+                window.videoRateControl.SelectedIndex = (int)VideoRateControlPreference.ConstantQuality;
+                window.videoQualityQp.SelectedValue = 28;
+                Check(window.preferences is { ExperiencePreset: VideoExperiencePreset.Custom, VideoQualityQp: 28 });
+                window.videoRateControl.SelectedIndex = (int)VideoRateControlPreference.Auto;
+                Check(window.preferences.VideoQualityQp == 0 && !window.videoQualityQp.IsEnabled);
                 window.videoMaximumHeight.SelectedValue = 1440;
                 Check(window.preferences is { ExperiencePreset: VideoExperiencePreset.Custom, VideoMaximumHeight: 1440,
                     DecodeMode: VideoDecodeMode.Software });

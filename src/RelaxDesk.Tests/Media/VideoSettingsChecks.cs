@@ -20,7 +20,20 @@ internal static class VideoSettingsChecks
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = policyStatus with { Policy = (EncoderPolicyApplied)4 } }));
         Check(!VideoSettingsProtocol.Empty(encoderPacket));
         Check(new VideoProfile(VideoEncoderPreference.SoftwareOnly, 10).IsValid);
-        Check(!new VideoProfile(RateControl: (VideoRateControlPreference)3).IsValid);
+        Check(!new VideoProfile(RateControl: (VideoRateControlPreference)4).IsValid);
+        Check(new VideoProfile(RateControl: VideoRateControlPreference.ConstantQuality, QualityQp: 28).IsValid);
+        Check(!new VideoProfile(QualityQp: 28).IsValid && !new VideoProfile(
+            RateControl: VideoRateControlPreference.ConstantQuality, QualityQp: 52).IsValid);
+        var budgetClock = new Clock();
+        var qualityBudget = new QualityVideoBudget(budgetClock);
+        Check(qualityBudget.TryAdmit(125_000, 1_000_000));
+        Check(!qualityBudget.TryAdmit(1, 1_000_000));
+        budgetClock.Advance(500);
+        Check(!qualityBudget.TryAdmit(31_251, 500_000));
+        Check(qualityBudget.TryAdmit(31_250, 500_000));
+        budgetClock.Advance(5_000);
+        Check(!qualityBudget.TryAdmit(62_501, 500_000));
+        Check(qualityBudget.TryAdmit(62_500, 500_000));
         Check(!new VideoProfile(GopSeconds: 11).IsValid && !new VideoProfile(GopSeconds: -1).IsValid);
         Check(VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { GopFrames = 1440, GopAdjusted = true } }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { GopFrames = 1441 } }));

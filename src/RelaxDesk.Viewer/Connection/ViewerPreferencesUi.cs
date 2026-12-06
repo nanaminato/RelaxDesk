@@ -36,7 +36,12 @@ public sealed partial class ViewerWindow
             ApplyExperiencePreset(preset);
         };
         videoMaximumHeight.SelectionChanged += (_, _) => SavePreferences();
-        videoRateControl.SelectionChanged += (_, _) => SavePreferences();
+        videoRateControl.SelectionChanged += (_, _) =>
+        {
+            videoQualityQp.IsEnabled = videoRateControl.SelectedIndex == (int)VideoRateControlPreference.ConstantQuality;
+            SavePreferences();
+        };
+        videoQualityQp.SelectionChanged += (_, _) => SavePreferences();
         videoGopSeconds.SelectionChanged += (_, _) => SavePreferences();
         videoEncoderPreference.SelectionChanged += (_, _) => SavePreferences();
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
@@ -91,6 +96,8 @@ public sealed partial class ViewerWindow
         videoGopSeconds.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Common.Automatic"));
         for (int seconds = 1; seconds <= VideoProfile.MaximumGopSeconds; seconds++)
             videoGopSeconds.Items.Add(new ComboBoxItem { Tag = seconds, Content = $"{seconds} s" });
+        videoQualityQp.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Common.Automatic"));
+        for (int qp = 1; qp <= 51; qp++) videoQualityQp.Items.Add(new ComboBoxItem { Tag = qp, Content = qp });
         foreach (int fps in new[] { 15, 30, 60, 120, 144 })
             videoFrameRate.Items.Add(new ComboBoxItem { Content = $"{fps} FPS",Tag = fps });
         foreach (int rate in VideoBitrateChoices.BitsPerSecond)
@@ -110,6 +117,8 @@ public sealed partial class ViewerWindow
             experiencePreset.SelectedValue = preferences.ExperiencePreset;
             videoGopSeconds.SelectedValue = preferences.VideoGopSeconds;
             videoRateControl.SelectedIndex = (int)preferences.VideoRateControl;
+            videoQualityQp.SelectedValue = preferences.VideoQualityQp;
+            videoQualityQp.IsEnabled = preferences.VideoRateControl == VideoRateControlPreference.ConstantQuality;
             videoMaximumHeight.SelectedValue = preferences.VideoMaximumHeight ?? 0;
             Select(videoFrameRate, preferences.FramesPerSecond, $"{preferences.FramesPerSecond} FPS");
             Select(videoBitrate, preferences.Bitrate, VideoBitrateChoices.Label(preferences.Bitrate));
@@ -121,6 +130,8 @@ public sealed partial class ViewerWindow
     {
         if (loadingPreferences) return;
         bool previousAutomatic = preferences.AutomaticVideoQuality;
+        var rateControl = videoRateControl.SelectedIndex >= 0
+            ? (VideoRateControlPreference)videoRateControl.SelectedIndex : preferences.VideoRateControl;
         preferences = preferences with
         {
             FullScreen = startFullScreen.IsChecked == true, Gpu = gpuRendering.IsChecked == true,
@@ -130,7 +141,8 @@ public sealed partial class ViewerWindow
             Bitrate = videoBitrate.SelectedValue is int bitrate ? bitrate : preferences.Bitrate,
             VideoMaximumHeight = videoMaximumHeight.SelectedValue is int height ? height == 0 ? null : height : preferences.VideoMaximumHeight,
             EncoderPreference = videoEncoderPreference.SelectedIndex >= 0 ? (VideoEncoderPreference)videoEncoderPreference.SelectedIndex : preferences.EncoderPreference,
-            VideoRateControl = videoRateControl.SelectedIndex >= 0 ? (VideoRateControlPreference)videoRateControl.SelectedIndex : preferences.VideoRateControl,
+            VideoRateControl = rateControl,
+            VideoQualityQp = rateControl == VideoRateControlPreference.ConstantQuality && videoQualityQp.SelectedValue is int qp ? qp : 0,
             VideoGopSeconds = videoGopSeconds.SelectedValue is int gop ? gop : preferences.VideoGopSeconds,
             DecodeMode = videoDecodeMode.SelectedIndex >= 0 ? (VideoDecodeMode)videoDecodeMode.SelectedIndex : preferences.DecodeMode,
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : preferences.AudioQuality,

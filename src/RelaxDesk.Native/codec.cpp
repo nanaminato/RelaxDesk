@@ -41,6 +41,24 @@ UINT32 codec_read_uint(IMFTransform* transform, const GUID& property) {
     VariantClear(&value);
     return result;
 }
+HRESULT codec_set_qp(IMFTransform* transform, UINT32 qp) {
+    ComPtr<ICodecAPI> api;
+    HRESULT status = transform->QueryInterface(IID_PPV_ARGS(&api));
+    if (FAILED(status)) return status;
+    VARIANT value; VariantInit(&value);
+    value.vt = VT_UI8;
+    value.ullVal = static_cast<ULONGLONG>(qp) * 0x0001000100010001ULL;
+    return api->SetValue(&CODECAPI_AVEncVideoEncodeQP, &value);
+}
+UINT32 codec_read_qp(IMFTransform* transform) {
+    ComPtr<ICodecAPI> api;
+    if (FAILED(transform->QueryInterface(IID_PPV_ARGS(&api)))) return UINT32_MAX;
+    VARIANT value; VariantInit(&value);
+    const auto status = api->GetValue(&CODECAPI_AVEncVideoEncodeQP, &value);
+    const UINT32 result = SUCCEEDED(status) && value.vt == VT_UI8 ? static_cast<UINT32>(value.ullVal & 0xffff) : UINT32_MAX;
+    VariantClear(&value);
+    return result;
+}
 void start(IMFTransform* transform){check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0),"begin streaming");check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0),"start stream");}
 void shutdown(IMFTransform* transform){if(!transform)return;transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH,0);ComPtr<IMFShutdown> shutdown;if(SUCCEEDED(transform->QueryInterface(IID_PPV_ARGS(&shutdown))))shutdown->Shutdown();}
 uint8_t clamp(int v){return static_cast<uint8_t>(std::clamp(v,0,255));}
@@ -269,8 +287,8 @@ struct nv12_input {
 
 struct encoder_context {
     resource_counter tracked{1};
-    runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps,gop_seconds,rate_control;
-    bool hardware=false,input_ready=false,hlsl_color=false,peak_vbr=false;
+    runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps,gop_seconds,rate_control,quality_qp;
+    bool hardware=false,input_ready=false,hlsl_color=false,peak_vbr=false,quality_mode=false;
     ComPtr<IMFActivate> activation;
     ComPtr<IMFTransform> transform;ComPtr<IMFMediaEventGenerator> events;ComPtr<mft_events> event_pump;
     bool manager_bound=false,streaming=false;
@@ -283,8 +301,9 @@ struct encoder_context {
     ComPtr<ID3D11Buffer> color_cb;ComPtr<ID3D11RasterizerState> color_rs;
     ComPtr<ID3D11Texture2D> readable_bgra;ComPtr<ID3D11ShaderResourceView> cached_bgra_srv;ID3D11Texture2D* cached_bgra_tex=nullptr;
     std::vector<uint8_t> encoded;std::string name="Microsoft software H264 MFT";
-    encoder_context(UINT w, UINT h, UINT rate, UINT requested_gop_seconds, UINT requested_rate_control)
-        :width(w),height(h),fps(rate),gop_seconds(requested_gop_seconds),rate_control(requested_rate_control){}
+    encoder_context(UINT w, UINT h, UINT rate, UINT requested_gop_seconds, UINT requested_rate_control, UINT requested_qp)
+        :width(w),height(h),fps(rate),gop_seconds(requested_gop_seconds),rate_control(requested_rate_control),
+        quality_qp(requested_qp == 0 ? 24u : requested_qp){}
     void stop_transform(){
         if(event_pump)event_pump->stop();
         if(transform){
@@ -377,6 +396,10 @@ struct encoder_context {
             eAVEncCommonRateControlMode_PeakConstrainedVBR &&
             codec_read_uint(transform.Get(), CODECAPI_AVEncCommonMaxBitRate) == bitrate;
     }
+    bool confirms_quality() const {
+        return codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) ==
+            eAVEncCommonRateControlMode_Quality && codec_read_qp(transform.Get()) == quality_qp;
+    }
     void configure(UINT bitrate){
         settings=0;
         ComPtr<IMFAttributes> attributes;check(transform->GetAttributes(&attributes),"encoder attributes");
@@ -418,13 +441,20 @@ struct encoder_context {
                 peak_vbr = confirms_peak_vbr(bitrate);
             }
         }
-        if (!peak_vbr) {
+        quality_mode = false;
+        if (rate_control == 3) {
+            rate_mode_status = codec_property(transform.Get(), CODECAPI_AVEncCommonRateControlMode,
+                eAVEncCommonRateControlMode_Quality);
+            quality_mode = SUCCEEDED(rate_mode_status) && SUCCEEDED(codec_set_qp(transform.Get(), quality_qp)) &&
+                confirms_quality();
+        }
+        if (!peak_vbr && !quality_mode) {
             rate_mode_status = codec_property(transform.Get(), CODECAPI_AVEncCommonRateControlMode,
                 eAVEncCommonRateControlMode_CBR);
-            if (rate_control == 2) check(rate_mode_status, "fallback CBR rate control");
+            if (rate_control >= 2) check(rate_mode_status, "fallback CBR rate control");
         }
         if(SUCCEEDED(rate_mode_status))settings|=4;
-        rate_mean_status=codec_property(transform.Get(),CODECAPI_AVEncCommonMeanBitRate,bitrate);
+        rate_mean_status=quality_mode ? E_NOTIMPL : codec_property(transform.Get(),CODECAPI_AVEncCommonMeanBitRate,bitrate);
         // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
         const UINT default_gop = std::min(fps * 3u, 300u);
         const UINT requested_gop = gop_seconds == 0 ? default_gop : fps * gop_seconds;
@@ -441,6 +471,9 @@ struct encoder_context {
         }
         auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");
         if (peak_vbr && !confirms_peak_vbr(bitrate)) check(MF_E_INVALIDMEDIATYPE,"VBR peak changed after format negotiation");
+        if (quality_mode && !confirms_quality()) check(MF_E_INVALIDMEDIATYPE, "fixed QP changed after format negotiation");
+        if (rate_control == 1 && codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) !=
+            eAVEncCommonRateControlMode_CBR) check(MF_E_INVALIDMEDIATYPE, "requested CBR mode not confirmed");
         if(event_pump)event_pump->start();
         check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0),"begin encoder streaming");
         streaming=true;
@@ -779,6 +812,8 @@ std::string json_escape(const std::string& s){
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
     if (!encoder || bitrate < 100000 || bitrate > 100000000) return E_INVALIDARG;
     auto* context = static_cast<encoder_context*>(encoder);
+    // The Host enforces the output budget for fixed QP.
+    if (context->quality_mode) return S_OK;
     // Changing only the mean would leave the previous peak in force.
     if (context->peak_vbr) return E_NOTIMPL;
     return context->rate_mean_status = codec_property(context->transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
@@ -797,16 +832,21 @@ RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean
     *bitrate_status = context->rate_mean_status;
     return S_OK;
 }
-RD int32_t rd_encoder_create_profile(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
-    int hardware, uint32_t gop_seconds, uint32_t rate_control, void** encoder) {
+RD int32_t rd_encoder_create_tuned(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
-        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 10 || rate_control > 2) return E_INVALIDARG;
+        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 10 ||
+        rate_control > 3 || quality_qp > 51 || (quality_qp != 0 && rate_control != 3)) return E_INVALIDARG;
     *encoder = nullptr;
     return guarded([&] {
-        auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds, rate_control);
+        auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds, rate_control, quality_qp);
         instance->initialize(static_cast<capture_context*>(capture), hardware != 0, bitrate);
         *encoder = instance.release();
     });
+}
+RD int32_t rd_encoder_create_profile(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop_seconds, uint32_t rate_control, void** encoder) {
+    return rd_encoder_create_tuned(capture, width, height, fps, bitrate, hardware, gop_seconds, rate_control, 0, encoder);
 }
 RD int32_t rd_encoder_create_with_gop(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, uint32_t gop_seconds, void** encoder) {
@@ -822,6 +862,14 @@ RD int32_t rd_encoder_gop_frames(void* encoder, uint32_t* frames) {
         auto& context = *static_cast<encoder_context*>(encoder);
         context.lifetime.verify();
         *frames = codec_read_uint(context.transform.Get(), CODECAPI_AVEncMPVGOPSize);
+    });
+}
+RD int32_t rd_encoder_quality_qp(void* encoder, uint32_t* qp) {
+    if (!encoder || !qp) return E_INVALIDARG;
+    return guarded([&] {
+        auto& context = *static_cast<encoder_context*>(encoder);
+        context.lifetime.verify();
+        *qp = context.quality_mode ? codec_read_qp(context.transform.Get()) : UINT32_MAX;
     });
 }
 RD int32_t rd_encoder_frame(void* encoder,int64_t time,int force,const uint8_t** data,uint32_t* bytes,int* key,int64_t* output_time){if(!encoder||!data||!bytes||!key||!output_time)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{auto& e=*static_cast<encoder_context*>(encoder);e.lifetime.verify();if(!e.hardware||!e.capture)check(E_INVALIDARG,"GPU encode requires hardware capture context");e.begin_timing();if(e.profile_open)e.capture->graphics.commands->End(e.upload_end.Get());auto sample=e.gpu_sample();result=e.encode(sample.Get(),time,force!=0,data,bytes,key,output_time);e.finish_timing();});return FAILED(hr)?hr:result;}

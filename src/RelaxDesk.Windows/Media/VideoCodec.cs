@@ -17,11 +17,14 @@ public sealed class H264Encoder : IDisposable
     sealed class Context : ThreadOwned
     {
         public Context(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps, int bitrate, int gopSeconds,
-            VideoRateControlPreference rateControl)
+            VideoRateControlPreference rateControl, int qualityQp)
         {
             nint source = capture?.NativeContext ?? 0;
             int mode = hardware ? 1 : 0;
-            int result = rateControl != VideoRateControlPreference.Auto
+            int result = qualityQp != 0
+                ? NativeMethods.rd_encoder_create_tuned(source, (uint)width, (uint)height, (uint)fps, (uint)bitrate, mode,
+                    checked((uint)gopSeconds), (uint)rateControl, checked((uint)qualityQp), out Handle)
+                : rateControl != VideoRateControlPreference.Auto
                 ? NativeMethods.rd_encoder_create_profile(source, (uint)width, (uint)height, (uint)fps, (uint)bitrate, mode,
                     checked((uint)gopSeconds), (uint)rateControl, out Handle)
                 : gopSeconds == 0
@@ -38,9 +41,9 @@ public sealed class H264Encoder : IDisposable
     public string Name => Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(context.Value)) ?? "unknown";
     public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(context.Value, out var timing)); return timing; } }
     public H264Encoder(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps = 30, int bitrate = 8_000_000,
-        int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto)
+        int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0)
     {
-        context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl); Hardware = hardware;
+        context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl, qualityQp); Hardware = hardware;
     }
     public int? ReadGopFrames()
     {
@@ -48,6 +51,16 @@ public sealed class H264Encoder : IDisposable
         {
             int result = NativeMethods.rd_encoder_gop_frames(context.Value, out uint frames);
             return result == 0 && frames is >= 1 and <= 1440 ? (int)frames : null;
+        }
+        catch (EntryPointNotFoundException) { return null; }
+    }
+
+    public int? ReadQualityQp()
+    {
+        try
+        {
+            int result = NativeMethods.rd_encoder_quality_qp(context.Value, out uint qp);
+            return result == 0 && qp is >= 1 and <= 51 ? (int)qp : null;
         }
         catch (EntryPointNotFoundException) { return null; }
     }

@@ -31,7 +31,7 @@ public sealed partial class ViewerWindow
         (desired.RgbLossless != active.RgbLossless || desired.H264444 != active.H264444 ||
          desired.EncoderPreference != active.EncoderPreference || desired.DecodeMode != active.DecodeMode ||
          desired.Gpu != active.Gpu || desired.VideoGopSeconds != active.VideoGopSeconds ||
-         desired.VideoRateControl != active.VideoRateControl);
+         desired.VideoRateControl != active.VideoRateControl || desired.VideoQualityQp != active.VideoQualityQp);
 
     void ChangeSessionPreset(VideoExperiencePreset preset)
     {

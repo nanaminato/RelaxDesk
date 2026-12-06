@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-rate-control" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -22,6 +22,7 @@ public sealed partial class ViewerWindow
             "deflate" => "test-deflate",
             "static" => "test-video-settings-static",
             "video-policy" => "test-video-policy",
+            "video-quality-budget" => "test-quality-budget",
             "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
             "hardware-encode-fallback" => "test-software",
             "encoder-runtime-fallback" => "test-runtime-fallback",
@@ -62,6 +63,12 @@ public sealed partial class ViewerWindow
         if (mode is "software-encode" or "hardware-encode-fallback" or "host-encoder-policy")
             window.videoEncoderPreference.SelectedIndex = (int)(mode == "software-encode"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
+        if (mode is "video-quality" or "video-quality-budget")
+        {
+            window.videoEncoderPreference.SelectedValue = (int)VideoEncoderPreference.SoftwareOnly;
+            window.videoRateControl.SelectedIndex = (int)VideoRateControlPreference.ConstantQuality;
+            window.videoQualityQp.SelectedValue = mode == "video-quality" ? 28 : 1;
+        }
         if (mode == "video-rate-control")
         {
             window.videoEncoderPreference.SelectedValue = (int)VideoEncoderPreference.SoftwareOnly;
@@ -113,6 +120,28 @@ public sealed partial class ViewerWindow
                         throw new IOException("Host policy override used the wrong encoding path or displayed a hardware fault");
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode}: Host policy reported for the actual software H.264 stream");
+                    window.Close(); app.Shutdown(); return;
+                }
+                if (mode is "video-quality" or "video-quality-budget")
+                {
+                    string qp = mode == "video-quality" ? "QP 28" : "QP 1";
+                    string budgetLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBitrateBudget");
+                    await Until(() => window.sessionToolbar?.MediaPathText.Contains(qp, StringComparison.Ordinal) == true &&
+                        window.sessionToolbar.MediaPathText.Contains(budgetLabel, StringComparison.Ordinal));
+                    if (mode == "video-quality-budget")
+                    {
+                        int qualityGeneration = window.videoSettingsSession!.Current.Generation;
+                        window.ChangeVideoSettings(30, VideoSettingsProtocol.MinimumBitrate);
+                        string exceeded = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded");
+                        await Until(() => window.videoSettingsSession is { Ready: true } model &&
+                            model.Current.Generation > qualityGeneration && model.Current.Bitrate == VideoSettingsProtocol.MinimumBitrate &&
+                            window.sessionToolbar?.MediaPathText.Contains(exceeded, StringComparison.Ordinal) == true);
+                        if (!window.sessionToolbar!.MediaPathText.Contains("CBR", StringComparison.Ordinal) ||
+                            window.sessionToolbar.MediaPathText.Contains("QP 1", StringComparison.Ordinal))
+                            throw new IOException("Quality budget fallback did not present verified CBR");
+                    }
+                    window.StopConnection(); await running;
+                    Console.WriteLine($"PASS {mode}: software MFT QP and video budget feedback");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "video-rate-control")

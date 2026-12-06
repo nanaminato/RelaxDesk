@@ -22,7 +22,11 @@ public readonly record struct VideoEncoderStatus(MediaCodec Codec, bool Hardware
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool GopAdjusted = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool RateControlAdjusted = false);
+    bool RateControlAdjusted = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? QualityQp = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool QualityBudgetExceeded = false);
 
 public static class VideoEncoderStatusProtocol
 {
@@ -41,7 +45,8 @@ public static class VideoEncoderStatusProtocol
         (status.TargetBitrate is null ||
             status.Codec == MediaCodec.H264 && status.TargetBitrate is >= VideoSettingsProtocol.MinimumBitrate and <= VideoSettingsProtocol.MaximumBitrate) &&
         (status.GopFrames is null || status.GopFrames is >= 1 and <= (144 * VideoProfile.MaximumGopSeconds)) &&
-        (!(status.GopAdjusted || status.RateControlAdjusted) || status.Codec == MediaCodec.H264) &&
+        (!(status.GopAdjusted || status.RateControlAdjusted || status.QualityBudgetExceeded) || status.Codec == MediaCodec.H264) &&
+        (status.QualityQp is null || status is { Codec: MediaCodec.H264, RateMode: EncoderRateMode.ConstantQuality, QualityQp: >= 1 and <= 51 }) &&
         Enum.IsDefined(status.RateMode) && Enum.IsDefined(status.Fallback) &&
         (status.Policy & ~(EncoderPolicyApplied.SoftwareOnly | EncoderPolicyApplied.StandardChroma)) == 0 &&
         (!status.Policy.HasFlag(EncoderPolicyApplied.SoftwareOnly) || status.Codec == MediaCodec.H264 && !status.Hardware) &&

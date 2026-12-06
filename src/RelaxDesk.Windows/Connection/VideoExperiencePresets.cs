@@ -29,6 +29,7 @@ public static class VideoExperiencePresets
             H264444 = chroma444,
             EncoderPreference = encoder,
             VideoGopSeconds = 0,
+            VideoQualityQp = 0,
             VideoRateControl = preset switch
             {
                 VideoExperiencePreset.Motion => VideoRateControlPreference.ConstrainedVariableBitrate,

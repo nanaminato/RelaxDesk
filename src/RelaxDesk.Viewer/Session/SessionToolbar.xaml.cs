@@ -74,15 +74,21 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         if (details is { } info)
         {
             var items = new List<string> { info.Name, $"{info.Width}×{info.Height}", $"{info.FrameRateLimit} FPS" };
-            if (info.TargetBitrate is int target) items.Add($"{Strings.Get("Viewer.VideoBitrate")}: {target / 1_000_000d:0.##} Mbps");
+            if (info.TargetBitrate is int target)
+            {
+                string bitrateLabel = info.RateMode == EncoderRateMode.ConstantQuality
+                    ? "Viewer.QualityBitrateBudget" : "Viewer.VideoBitrate";
+                items.Add($"{Strings.Get(bitrateLabel)}: {target / 1_000_000d:0.##} Mbps");
+            }
             string? rateLabel = info.RateMode switch
             {
                 EncoderRateMode.ConstantBitrate => "CBR",
                 EncoderRateMode.ConstrainedVariableBitrate => Strings.Get("Viewer.PeakVbr"),
-                EncoderRateMode.ConstantQuality => "CRF",
+                EncoderRateMode.ConstantQuality => info.Codec == MediaCodec.H264444 ? "CRF" : Strings.Get("Viewer.ConstantQuality"),
                 _ => null
             };
             if (rateLabel is not null) items.Add(rateLabel);
+            if (info.QualityQp is int qp) items.Add($"QP {qp}");
             if (info.GopFrames is int gop) items.Add($"GOP {gop}");
             mediaPath += Environment.NewLine + string.Join(" · ", items);
             encoderFallback = info.Fallback switch
@@ -93,7 +99,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
                 EncoderFallbackReason.HighChromaFailed when frame.Fallback is null => "Viewer.Picture444RuntimeFallback",
                 _ => null
             };
-            if (info.RateControlAdjusted) mediaPath += Environment.NewLine + Strings.Get("Viewer.RateControlAdjusted");
+            if (info.QualityBudgetExceeded) mediaPath += Environment.NewLine + Strings.Get("Viewer.QualityBudgetExceeded");
+            else if (info.RateControlAdjusted) mediaPath += Environment.NewLine + Strings.Get("Viewer.RateControlAdjusted");
             if (info.GopAdjusted)
                 mediaPath += Environment.NewLine + Strings.Get("Viewer.VideoGopAdjusted");
             if (info.Policy.HasFlag(EncoderPolicyApplied.SoftwareOnly))
