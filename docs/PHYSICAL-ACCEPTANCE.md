@@ -25,7 +25,7 @@
 
 ## MSTSC 对齐双机复测
 
-使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。当前验收版本 `0.4.2-roles.20261206-214806.g4bf116e` 位于 `build/mstsc-video-v4-roles`。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。
+使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。当前验收版本 `0.4.2-roles.20261206-222917.gc584650` 位于 `build/mstsc-video-v5-roles`。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。
 
 | 验收项 | 操作和证据 |
 | --- | --- |
