@@ -5,7 +5,6 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RelaxDesk.Core;
@@ -19,22 +18,9 @@ internal static class PhysicalChromaVerification
     {
         var image = new Image();
         var motion = motionCodec is not null ? new OfficeMotionCaptureFixture() : null;
-        var window = new Window { Title = motion is null ? "RelaxDesk 4:4:4 display verification" : "RelaxDesk motion capture verification", Width = 800, Height = 500,
-            Content = motion is null ? image : motion, ShowActivated = false };
-        if (motion is not null)
-        {
-            WindowsSessionAccess.EnsureAllowed();
-            // Use software composition for the synthetic desktop source.
-            System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
-            window.WindowStyle = WindowStyle.None;
-            window.ResizeMode = ResizeMode.NoResize;
-            window.Left = 0;
-            window.Top = 0;
-            window.Width = SystemParameters.PrimaryScreenWidth;
-            window.Height = SystemParameters.PrimaryScreenHeight;
-            window.ShowInTaskbar = false;
-            window.Topmost = true;
-        }
+        var window = motion?.CreateWindow() ?? new Window { Title = "RelaxDesk 4:4:4 display verification",
+            Width = 800, Height = 500, Content = image, ShowActivated = false };
+        if (motion is not null) WindowsSessionAccess.EnsureAllowed();
         var renderer = new CpuBitmapRenderer(image);
         renderer.SetPointerVisible(false);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));

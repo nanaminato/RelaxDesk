@@ -1,11 +1,11 @@
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 
 namespace RelaxDesk.Viewer;
 
-internal sealed class OfficeMotionCaptureFixture : FrameworkElement
+internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6) : FrameworkElement
 {
-    const int SequenceBits = 6;
     const double CellSize = 0.055, MarkerX = 0.08, MarkerY = 0.08, MarkerHeight = 0.10;
     readonly ImageSource officeScene = OfficeTextQuality.RenderReferenceBitmap();
     int sequence;
@@ -13,12 +13,12 @@ internal sealed class OfficeMotionCaptureFixture : FrameworkElement
     public void ShowFrame(int number)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(number);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(number, 1 << SequenceBits);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(number, 1 << sequenceBits);
         sequence = number;
         InvalidateVisual();
     }
 
-    public Point[] ReadMarkerCenters() => Enumerable.Range(0, SequenceBits + 2)
+    public Point[] ReadMarkerCenters() => Enumerable.Range(0, sequenceBits + 2)
         .Select(cell => PointToScreen(new Point(ActualWidth * (MarkerX + CellSize * (cell + 0.5)),
             ActualHeight * (MarkerY + MarkerHeight / 2)))).ToArray();
 
@@ -27,9 +27,9 @@ internal sealed class OfficeMotionCaptureFixture : FrameworkElement
         double scroll = ActualHeight * (sequence * 0.018 % 1);
         drawing.DrawImage(officeScene, new Rect(0, -scroll, ActualWidth, ActualHeight));
         drawing.DrawImage(officeScene, new Rect(0, ActualHeight - scroll, ActualWidth, ActualHeight));
-        for (int cell = 0; cell < SequenceBits + 2; cell++)
+        for (int cell = 0; cell < sequenceBits + 2; cell++)
         {
-            bool white = cell == 0 || (cell <= SequenceBits && (sequence & (1 << (cell - 1))) != 0);
+            bool white = cell == 0 || (cell <= sequenceBits && (sequence & (1 << (cell - 1))) != 0);
             drawing.DrawRectangle(white ? Brushes.White : Brushes.Black, null,
                 new Rect(ActualWidth * (MarkerX + CellSize * cell), ActualHeight * MarkerY,
                     ActualWidth * CellSize, ActualHeight * MarkerHeight));
@@ -52,4 +52,23 @@ internal sealed class OfficeMotionCaptureFixture : FrameworkElement
         return sequence;
     }
 
+    public Window CreateWindow()
+    {
+        // Software composition makes the source visible in desktop captures on this console.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        return new Window
+        {
+            Title = "RelaxDesk motion capture verification",
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize,
+            Left = 0,
+            Top = 0,
+            Width = SystemParameters.PrimaryScreenWidth,
+            Height = SystemParameters.PrimaryScreenHeight,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Topmost = true,
+            Content = this
+        };
+    }
 }

@@ -11,14 +11,11 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    internal static void VerifyBitmapProbe(Application app, string hostPath, string mode)
+    internal static void VerifyBitmapProbe(Application app, string hostPath, string mode, bool physicalMotion = false)
     {
-        using var reservation = new TcpListener(IPAddress.Loopback, 0);
-        reservation.Start();
-        int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-        reservation.Stop();
         const string user = "bitmap-probe";
         string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        string verifier = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         bool dll = hostPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
         var start = new ProcessStartInfo(dll ? "dotnet" : hostPath)
         {
@@ -26,28 +23,61 @@ public sealed partial class ViewerWindow
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         if (dll) start.ArgumentList.Add(hostPath);
-        foreach (string arg in new[] { "--shell", "127.0.0.1", port.ToString(),
-            mode == "h264-444-policy" ? "test-video-codec-policy" : "test-hardware" }) start.ArgumentList.Add(arg);
-        start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
+        if (physicalMotion) start.ArgumentList.Add("--physical-motion-host-fixture");
+        else
+        {
+            using var reservation = new TcpListener(IPAddress.Loopback, 0);
+            reservation.Start();
+            int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+            foreach (string arg in new[] { "--shell", "127.0.0.1", port.ToString(),
+                mode == "h264-444-policy" ? "test-video-codec-policy" : "test-hardware" }) start.ArgumentList.Add(arg);
+            start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = verifier;
+        }
         using var host = Process.Start(start) ?? throw new IOException("Bitmap probe fixture Host did not start");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var token = deadline.Token;
         var stderr = host.StandardError.ReadToEndAsync(token);
         try
         {
+            if (physicalMotion)
+            {
+                host.StandardInput.WriteLine(verifier);
+                host.StandardInput.Flush();
+            }
             var listening = ReadEvent("listening").GetAwaiter().GetResult();
             string pin = listening.GetProperty("serverFingerprint").GetString() ?? throw new IOException("Missing fixture Host pin");
+            int port = listening.GetProperty("port").GetInt32();
+            if (physicalMotion && (!IPAddress.TryParse(listening.GetProperty("address").GetString(), out var address) ||
+                !IPAddress.IsLoopback(address)))
+                throw new IOException("The physical motion Host fixture must listen on loopback");
             var codec = mode == "h264" ? MediaCodec.H264 : MediaCodec.H264444;
+            using var motion = physicalMotion ? new ProductionMotionSource() : null;
             var window = new ViewerWindow(new("127.0.0.1", port, pin, password, Frames: BitmapSessionProbe.RequiredFrames)
-                { SavedUserName = user, BitmapProbeCodec = codec });
+                { SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeMotion = motion });
             window.sessionDeviceKeyForVerification = () => ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var output = Task.Run(async () =>
             {
                 var request = await ReadEvent("approval-request");
-                await host.StandardInput.WriteLineAsync("APPROVE " + request.GetProperty("sessionId").GetString());
+                string? sessionId = request.GetProperty("sessionId").GetString();
+                if (physicalMotion && (!request.GetProperty("passwordLogin").GetBoolean() || string.IsNullOrEmpty(sessionId)))
+                    throw new IOException("Expected a local password-session approval for the motion probe");
+                await host.StandardInput.WriteLineAsync("APPROVE " + sessionId);
                 await host.StandardInput.FlushAsync(token);
+                if (physicalMotion)
+                {
+                    var approved = await ReadEvent("approved");
+                    if (approved.GetProperty("sessionId").GetString() != sessionId)
+                        throw new IOException("The Host approved a different session than the motion probe");
+                }
                 return await host.StandardOutput.ReadToEndAsync(token);
             }, token);
+            if (motion is not null)
+            {
+                window.Topmost = false;
+                app.MainWindow = window;
+                app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                motion.Start();
+            }
             app.Run(window);
             host.StandardInput.WriteLine("STOP");
             host.StandardInput.Flush();
@@ -55,7 +85,14 @@ public sealed partial class ViewerWindow
             string log = output.GetAwaiter().GetResult();
             if (host.ExitCode != 0 || !log.Contains("native_live_resources=0", StringComparison.Ordinal))
                 throw new IOException("Bitmap probe fixture Host cleanup failed: " + stderr.GetAwaiter().GetResult());
-            Console.WriteLine("PASS bitmap probe fixture used pinned password login and local approval over TLS");
+            if (physicalMotion)
+            {
+                var media = log.Split('\n').Single(line => line.StartsWith("media ", StringComparison.Ordinal)).TrimEnd();
+                Console.WriteLine("bitmap_motion_host " + media);
+                if (Environment.ExitCode == 0)
+                    Console.WriteLine("PASS production Host admission and physical motion capture over pinned TLS");
+            }
+            else Console.WriteLine("PASS bitmap probe fixture used pinned password login and local approval over TLS");
         }
         finally
         {

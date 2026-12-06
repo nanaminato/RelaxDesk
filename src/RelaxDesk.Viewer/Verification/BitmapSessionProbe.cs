@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.IO;
+using System.Windows.Media.Imaging;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
-internal sealed class BitmapSessionProbe(MediaCodec expectedCodec)
+internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null)
 {
     const int WarmupFrames = 5;
     const int SampleFrames = 60;
@@ -17,7 +18,9 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec)
     long sampleStart;
     long lastSubmit;
 
-    public void Record(DecodedMedia decoded, string transport, long receivedAt, double submitMilliseconds)
+    public bool Complete => submitted == RequiredFrames;
+
+    public void Record(DecodedMedia decoded, string transport, long receivedAt, double submitMilliseconds, BitmapSource? bitmap)
     {
         var frame = decoded.Frame;
         var current = (frame.Width, frame.Height, frame.DisplayGeneration, frame.VideoGeneration);
@@ -30,6 +33,8 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec)
         }
 
         long now = Stopwatch.GetTimestamp();
+        long? paintRequested = motion?.Observe(decoded, bitmap);
+        if (motion is not null && paintRequested is null) return;
         if (++submitted == WarmupFrames)
         {
             sampleStart = now;
@@ -44,13 +49,20 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec)
             metrics.Add("decode_to_submit", Stopwatch.GetElapsedTime(decoded.DecodedAt, now).TotalMilliseconds);
             metrics.Add("receive_to_submit", Stopwatch.GetElapsedTime(receivedAt, now).TotalMilliseconds);
             metrics.Add("submit_interval", Stopwatch.GetElapsedTime(lastSubmit, now).TotalMilliseconds);
+            if (paintRequested is { } started)
+            {
+                metrics.Add("paint_request_to_submit", Stopwatch.GetElapsedTime(started, now).TotalMilliseconds);
+                metrics.Add("host_capture", frame.CaptureMicroseconds / 1000d);
+                metrics.Add("host_encode", frame.EncodeMicroseconds / 1000d);
+            }
         }
         lastSubmit = now;
     }
 
     public bool Report()
     {
-        if (submitted != RequiredFrames || metrics is null || format is not { } sample)
+        motion?.Report();
+        if (!Complete || metrics is null || format is not { } sample)
         {
             Console.Error.WriteLine($"Bitmap probe collected {submitted} of {RequiredFrames} frames including warmup");
             return false;

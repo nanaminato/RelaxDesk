@@ -1,0 +1,42 @@
+using System.Net;
+using System.Text.Json;
+using RelaxDesk.Core;
+using RelaxDesk.Windows;
+
+namespace RelaxDesk.Host;
+
+internal static class PhysicalMotionHostFixture
+{
+    public static async Task Run()
+    {
+        WindowsInputPrivilege.EnsureOrdinaryProcess();
+        WindowsSessionAccess.EnsureAllowed();
+        if (new WindowsTotpPolicyStore().ReadPolicy().Policy != DeviceAdmissionPolicy.LocalApproval)
+            throw new IOException("The motion fixture requires the Host's local approval policy");
+
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        string? configuration = await Console.In.ReadLineAsync(lifetime.Token);
+        if (configuration is not { Length: > 0 and <= 1024 } ||
+            JsonSerializer.Deserialize<PasswordVerifier>(configuration) is not { IsValid: true } verifier)
+            throw new InvalidDataException("Missing motion fixture password verifier");
+
+        using var mediaRuntime = MediaFoundationLifetime.TryStart();
+        using var identity = new HostMediaIdentity();
+        using var shell = new ShellBridge(lifetime);
+        await using var diagnostics = HostSessionLog.Lifetime;
+        var folder = Directory.CreateTempSubdirectory("relaxdesk-motion-host-");
+        try
+        {
+            var trust = new DeviceTrustStore(Path.Combine(folder.FullName, "trust.json"));
+            var display = new WindowsDisplaySelection((string?)null);
+            var host = new HostAdmission(identity, shell, verifier, "dxgi", null, null, display.Device, lifetime.Token, trust);
+            await host.Run(IPAddress.Loopback, 0, automatic: false, lifetime);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally
+        {
+            // The controller uses one-time approval, so the isolated store stays empty.
+            folder.Delete();
+        }
+    }
+}

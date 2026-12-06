@@ -20,6 +20,7 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
 {
     internal string? SavedUserName { get; init; }
     internal MediaCodec? BitmapProbeCodec { get; init; }
+    internal ProductionMotionSource? BitmapProbeMotion { get; init; }
     public bool VideoSettingsTest { get; init; }
 }
 public sealed class App : Application
@@ -138,6 +139,16 @@ public sealed class App : Application
             }
             else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-policy"])
                 ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1]);
+            else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
+            {
+                if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-444"])
+                    ViewerWindow.VerifyBitmapProbe(app, motionHost, args[^1], physicalMotion: true);
+                else
+                {
+                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-444>");
+                    Environment.ExitCode = 2;
+                }
+            }
             else if (args is ["--physical-444-decoder-restart"]) PhysicalChromaVerification.Run(app, restartDecoder: true);
             else if(args is ["--unified-session-contracts",var unifiedHost,var unifiedOutput])ViewerWindow.VerifyUnifiedSession(app,unifiedHost,unifiedOutput);
             else if (args is ["--file-reattach-contracts", var fileReattachHost, var fileReattachOutput])
@@ -366,7 +377,7 @@ public sealed partial class ViewerWindow : Window
         double? recoveryFrameIntervalMs = null;
         bool autoRecoveryTest = smoke?.AutoRecoveryTest == true;
         bool videoSettingsTest = smoke?.VideoSettingsTest == true;
-        var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec ? new BitmapSessionProbe(probeCodec) : null;
+        var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion) : null;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
             (smoke is null || smoke.RequireUdp || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;
@@ -584,7 +595,8 @@ public sealed partial class ViewerWindow : Window
                     if (recoveryTcpFrames >= 5 && recoveryUdpFrames >= 5 && Interlocked.Read(ref heartbeatReplies) >= 2)
                         cancellation.Cancel();
                 }
-                else if (smoke is not null && !smoke.ReconnectTest && !smoke.IdleSessionTest && !smoke.IdleRepaintTest && !smoke.FixedMediaBudget && count >= smoke.Frames && !smoke.CloseWhileStreaming) cancellation.Cancel();
+                else if (smoke is not null && !smoke.ReconnectTest && !smoke.IdleSessionTest && !smoke.IdleRepaintTest && !smoke.FixedMediaBudget &&
+                    (bitmapProbe?.Complete ?? count >= smoke.Frames) && !smoke.CloseWhileStreaming) cancellation.Cancel();
                 }
                 catch (Exception error) { Failed("ui-state", "viewer-update", error); cancellation.Cancel(); }
             }
@@ -621,7 +633,7 @@ public sealed partial class ViewerWindow : Window
                 if(!AcceptVideoFrame(frame.Frame)){Interlocked.Increment(ref skipped);return;}
                 InjectPipelineFault("cpu-submit");
                 double submitMilliseconds = cpu.Submit(frame);
-                bitmapProbe?.Record(frame, connection.Video.TransportName, submission.ReceivedAt, submitMilliseconds);
+                bitmapProbe?.Record(frame, connection.Video.TransportName, submission.ReceivedAt, submitMilliseconds, image.Source as System.Windows.Media.Imaging.BitmapSource);
                 metrics.Add("render_submit", submitMilliseconds);
             }
             finally
