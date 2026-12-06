@@ -523,3 +523,4 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 6. Host 策略界面、包内裁决及安装载荷默认值已验证。干净账户安装后的物理桌面会话待复测。[Host 策略交付验证](../benchmarks/2026-12-06-host-video-policy-delivery.md)
 7. MSTSC 和 RelaxDesk 共用的输入响应靶面可由 `--input-latency-target` 启动。本机 Release 构建通过 92 项 WPF 输入契约，覆盖靶面黑白像素、F8、鼠标左键、重复输入和 F7 重置。相机帧汇总通过 6 项生成数据测试，涵盖等量试次、响应 P50/P95 和超时计数。实机同场拍摄仍待执行。[输入到发光采样](PHYSICAL-ACCEPTANCE.md#mstsc-输入到发光采样)
 8. Windows RGB 原画路径支持 TCP 差分分块。两轮同机 1440p HDR 整像素滚动对照在 60 Mbit/s 下把绘制至 WPF 提交 P95 从 376.58–376.65 ms 降到 158.84–159.39 ms。不限速时差分增加了编解码时间和提交延迟。[RGB 差分实屏回环](RGB-LOSSLESS-SETTINGS.md#windows-rgb-差分实屏回环)
+   - 将压缩选择移到发送线程后，不限速的 Host 编码 P50 从 14.64–15.00 ms 降到 10.47–10.77 ms，绘制至提交 P95 未改善。60 Mbit/s 下的提交 P95 两轮分别缩短 6.30 和 7.34 ms，差分帧数保持 58/60。[Host 压缩对照](RGB-LOSSLESS-SETTINGS.md#host-延后选择压缩)
