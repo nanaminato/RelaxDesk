@@ -16,7 +16,7 @@ public sealed partial class ViewerWindow
 
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -34,6 +34,7 @@ public sealed partial class ViewerWindow
             "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" => "test-runtime-fallback",
             "encoder-pending-fallback" => "test-pending-encoder-fallback",
             "h264-444-runtime-fallback" => "test-h264-444-runtime-fallback",
+            "h264-444-backpressure" => "test-h264-444-backpressure",
             _ => "test-hardware"
         };
         if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add(path);
@@ -102,7 +103,7 @@ public sealed partial class ViewerWindow
             window.gpuRendering.IsChecked = true;
             window.videoDecodeMode.SelectedIndex = (int)RelaxDesk.Windows.VideoDecodeMode.Software;
         }
-        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "host-444-policy")
+        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "host-444-policy")
             window.pictureMode.SelectedIndex = 2;
         if (mode is "lossless" or "host-rgb-policy")
         {
@@ -473,6 +474,14 @@ public sealed partial class ViewerWindow
                     window.sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareDecodingActive"), StringComparison.Ordinal) != true))
                     throw new IOException("Software decoding did not select the H.264 bitmap path");
+                if (mode == "h264-444-backpressure")
+                {
+                    await Until(() => Volatile.Read(ref window.smokeFrames) >= 30);
+                    if (window.settingsCodec != MediaCodec.H264444)
+                        throw new IOException("Backpressure fixture did not present H.264 4:4:4");
+                    window.StopConnection(); await running;
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode == "h264-444-runtime-fallback")
                 {
                     if (window.settingsCodec != MediaCodec.H264444 ||
@@ -645,6 +654,19 @@ public sealed partial class ViewerWindow
             string output = logs.GetAwaiter().GetResult();
             if (host.ExitCode != 0 || (mode != "host-rgb-policy" && !output.Contains("native_live_resources=0", StringComparison.Ordinal)))
                 throw new IOException("Settings Host cleanup missing");
+            if (mode == "h264-444-backpressure")
+            {
+                foreach (string line in output.Split('\n').Where(line => line.StartsWith("media frames=", StringComparison.Ordinal) ||
+                    line.StartsWith("encode_stages ", StringComparison.Ordinal)))
+                    Console.WriteLine(line.TrimEnd());
+                var encoded = System.Text.RegularExpressions.Regex.Match(output, @"(?m)^encode_stages .*?\bframes=(\d+)");
+                var sent = System.Text.RegularExpressions.Regex.Match(output, @"(?m)^media frames=(\d+).*?\bdropped=(\d+)");
+                if (!encoded.Success || !sent.Success || int.Parse(sent.Groups[1].Value) < 30 ||
+                    sent.Groups[2].Value != "0" ||
+                    int.Parse(encoded.Groups[1].Value) > int.Parse(sent.Groups[1].Value) + 3)
+                    throw new IOException("4:4:4 backpressure did not limit work ahead of the sender");
+                Console.WriteLine("PASS 4:4:4 backpressure bounded encoded work without dropping queued frames");
+            }
             if (mode is "window-resolution" or "window-resolution-gpu" or "video-policy")
             {
                 var timings = output.Split('\n').Where(line => line.StartsWith("video_settings generation=", StringComparison.Ordinal) &&

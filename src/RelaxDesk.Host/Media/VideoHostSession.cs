@@ -1757,6 +1757,8 @@ internal static class VideoHostSession
                     { stale++; Interlocked.Exchange(ref forceKeyFrame, 1); continue; }
                     if (desktopPause.IsPaused) continue;
                     var frame = queued.Frame;
+                    if (backend == "test-h264-444-backpressure")
+                        await Task.Delay(100, session.Token);
                     if (elevated?.Desktop is not null && frame.DisplayGeneration != displays!.Switch.Generation) continue;
                     bool independentlyDecodable = frame.Codec != MediaCodec.H264 || frame.KeyFrame;
                     var candidate = Volatile.Read(ref recoveryVideo);
@@ -2255,10 +2257,11 @@ internal static class VideoHostSession
                         var delay = pacer.Delay(effectiveFps);
                         if (delay > TimeSpan.Zero && ct.WaitHandle.WaitOne(delay)) break;
                     }
-                    // Avoid encoding frames that the sender cannot admit. One queued RGB frame
-                    // keeps capture ahead of the send without accumulating stale full images.
-                    if (!serviceSecure && ((codec == MediaCodec.H264 && queue.Depth >= QuicSendStatistics.HostVideoQueueCapacity) ||
-                        (codec == MediaCodec.DeflateBgra && queue.Depth > 0)))
+                    // RGB and 4:4:4 encode complete images. Keep one pending
+                    // frame behind the sender so a slow link cannot waste capture and encode work.
+                    int queueLimit = highChroma is null && codec == MediaCodec.H264
+                        ? QuicSendStatistics.HostVideoQueueCapacity : 1;
+                    if (!serviceSecure && queue.Depth >= queueLimit)
                     {
                         if (ct.WaitHandle.WaitOne(5)) break;
                         continue;

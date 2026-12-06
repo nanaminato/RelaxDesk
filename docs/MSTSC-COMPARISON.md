@@ -360,6 +360,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 1. 已记录 Intel Core Ultra 7 265K 的 1080p30 / 1080p60 软件与硬件编码 CPU 和帧时间。低端 Intel/AMD 覆盖待补。[定时编码结果](../benchmarks/2026-12-06-h264-paced-office.md)
 2. 已在同机测量滚动文字和暗部梯度的亮度及边缘误差。更多驱动和实际桌面负载待测。[画质对照](../benchmarks/2026-12-06-h264-paced-office.md)
 3. 4:4:4 Host 和 Viewer 都按画面尺寸复用 FFmpeg 进程。[本机编解码对照](RGB-LOSSLESS-SETTINGS.md#h264-444-安装及回退)已记录合成帧耗时，待测真实双机帧率。
+   - `--video-settings-contracts <Host.dll> h264-444-backpressure` 在 1640×640 合成回环中给发送端每帧增加 100 ms 延时。30 帧都呈现时，Host 编码次数由 72 降至 31，发送端报告的丢弃由 39 帧降至 0 帧，发送速率为 8.97 和 8.90 FPS。4:4:4 在采集和编码前只允许一帧排队。此对照度量了队列压力下的编码次数，双机网络和 FFmpeg 子进程 CPU 尚待测量。
 4. `--display-contracts` 已在合成布局中验证 `all` 并集的输入映射。Host 布局含负原点的 144 DPI 竖屏及 96 DPI 横屏，Viewer 按 100%、125%、150% 和 200% 缩放模拟坐标转换，覆盖适应窗口、降分辨率及 1:1 平移。物理混合 DPI 双屏的画面与指针仍待同场验证。
 5. A/B/C 闭环模型已对比固定时延和丢包基线修正前后的策略：B/C 提前停止降档，恢复码率提高。双机链路验收待测。[弱网模型结果](../benchmarks/2026-12-06-adaptive-network-model.md)
 6. Host 策略界面、包内裁决及安装载荷默认值已验证。干净账户安装后的物理桌面会话待复测。[Host 策略交付验证](../benchmarks/2026-12-06-host-video-policy-delivery.md)
