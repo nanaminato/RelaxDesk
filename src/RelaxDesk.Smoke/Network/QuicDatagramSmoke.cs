@@ -22,6 +22,10 @@ internal static class QuicDatagramSmoke
             {
                 foreach (int limit in new[] { 248, 32, 96, 96, 32, 248 })
                     await MeasureDelivery(certificate, 64 * 1024, dropEvery: 100, shaped: false, sendLimit: limit);
+                foreach (int limit in new[] { 248, 32 })
+                    await MeasureDelivery(certificate, 64 * 1024, dropEvery: 0, shaped: false, sendLimit: limit);
+                foreach (int limit in new[] { 32, 248 })
+                    await MeasureDelivery(certificate, 8 * 1024, dropEvery: 0, shaped: true, sendLimit: limit);
             }
             else if (impairment)
             {
@@ -71,12 +75,13 @@ internal static class QuicDatagramSmoke
         await Task.Delay(300, deadline.Token);
         await reading.CancelAsync();
         await receive;
-        if (samples.Count == 0 || dropEvery == 0 && !shaped && samples.Count != offered ||
+        if (dropEvery == 0 && !shaped && samples.Count != offered ||
             dropEvery > 0 && relay.Dropped == 0 || shaped && (relay.Shaped == 0 || relay.ReorderedPairs == 0))
             throw new IOException("QUIC delivery probe did not exercise its configured path");
         samples.Sort();
+        double? p95 = samples.Count == 0 ? null : samples[(int)Math.Ceiling(samples.Count * .95) - 1];
         Console.WriteLine(FormattableString.Invariant(
-            $"QUIC delivery payload_bytes={bytes} packet_budget={budget} send_limit={sendLimit ?? 248} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay.Dropped} reordered_pairs={relay.ReorderedPairs} frame_p95_ms={samples[(int)Math.Ceiling(samples.Count * .95) - 1]:F2}"));
+            $"QUIC delivery payload_bytes={bytes} packet_budget={budget} send_limit={sendLimit ?? 248} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay.Dropped} reordered_pairs={relay.ReorderedPairs} frame_p95_ms={p95?.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable"}"));
 
         async Task Receive()
         {

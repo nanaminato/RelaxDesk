@@ -295,7 +295,18 @@ The same relay dropped every 100th downstream UDP packet. The probe sent 50 fram
 | 96 | 5 / 50 in both cases | 109.55–139.50 ms |
 | 32 | 22 / 50 in both cases | 32.32–32.49 ms |
 
-Each case dropped 26–28 UDP packets. Frame P95 covers only completed frames. The production limit is 248. A production change needs comparisons on clean and shaped links, with burst traffic and concurrent audio.
+Each case dropped 26–28 UDP packets. Frame P95 covers only completed frames.
+
+The extended probe adds the following clean and shaped cases, with 50 frames per case.
+
+| Relay configuration | Frame payload | Pending video limit | Complete frames | Frame P95 |
+| --- | ---: | ---: | ---: | ---: |
+| Clean | 64 KiB | 248 | 50 / 50 | 16.15 ms |
+| Clean | 64 KiB | 32 | 50 / 50 | 32.21 ms |
+| Shaping and reordering | 8 KiB | 32 | 50 / 50 | 390.89 ms |
+| Shaping and reordering | 8 KiB | 248 | 40 / 50 | 886.51 ms |
+
+The 64 KiB shaped trial at limit 32 exceeded the 15-second case deadline during submission. Its offered payload rate was 640 KiB/s against a nominal relay rate of 512 KiB/s. The reported shaped cases offer 80 KiB/s. In the extended periodic-loss cases, limits 32 and 248 completed 22 / 50 and 5–6 / 50 respectively. The production limit stays at 248 given the clean-path latency cost. Burst traffic, concurrent audio and a physical link still need measurement.
 
 ### Host idle disconnect over pinned TLS
 
