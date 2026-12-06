@@ -91,6 +91,12 @@ void capture_context::acquire_hdr(uint32_t timeout,rd_frame& result){
             if(wait==WAIT_TIMEOUT)throw failure{S_FALSE};
             if(wait==WAIT_FAILED)check(HRESULT_FROM_WIN32(GetLastError()),"wait for HDR capture frame");
         }
+        // The two-buffer pool can hold an older frame when the sender pauses capture.
+        // Check the other slot once and keep the newer frame before processing pixels.
+        if(auto newer=hdr_session->pool.TryGetNextFrame()){
+            frame.Close();
+            frame=std::move(newer);
+        }
         auto size=frame.ContentSize();
         auto access=frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
         ComPtr<ID3D11Texture2D> pixels;
