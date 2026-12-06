@@ -11,6 +11,8 @@ namespace RelaxDesk.Viewer;
 public sealed class CpuBitmapRenderer(Image image)
 {
     WriteableBitmap? bitmap;
+    WriteableBitmap? spareBitmap;
+    bool spareBitmapUnavailable;
     DecodedMedia? retained;
     byte[]? composited;
     bool pointerVisible = true;
@@ -80,9 +82,11 @@ public sealed class CpuBitmapRenderer(Image image)
         retained = frame;
     }
 
-    public double Submit(DecodedMedia frame)
+    public double Submit(DecodedMedia frame) => Submit(frame, out _);
+
+    internal double Submit(DecodedMedia frame, out double bitmapLockMs)
     {
-        var timer = Stopwatch.StartNew();
+        long started = Stopwatch.GetTimestamp();
         Retain(frame);
         byte[] pixels = frame.Pixels;
         if (syncedCursorActive)
@@ -104,10 +108,37 @@ public sealed class CpuBitmapRenderer(Image image)
         }
         if (bitmap is null || bitmap.PixelWidth != frame.Frame.Width || bitmap.PixelHeight != frame.Frame.Height)
         {
-            bitmap = new(frame.Frame.Width, frame.Frame.Height, 96, 96, PixelFormats.Bgr32, null); image.Source = bitmap;
+            bitmap = new(frame.Frame.Width, frame.Frame.Height, 96, 96, PixelFormats.Bgr32, null);
+            spareBitmap = null;
+            spareBitmapUnavailable = false;
         }
-        bitmap.WritePixels(new Int32Rect(0, 0, bitmap.PixelWidth, bitmap.PixelHeight), pixels, bitmap.PixelWidth * 4, 0);
-        return timer.Elapsed.TotalMilliseconds;
+        long lockStarted = Stopwatch.GetTimestamp();
+        var target = LockForWrite(bitmap);
+        bitmapLockMs = Stopwatch.GetElapsedTime(lockStarted).TotalMilliseconds;
+        try { target.WritePixels(new Int32Rect(0, 0, target.PixelWidth, target.PixelHeight), pixels, target.PixelWidth * 4, 0); }
+        finally { target.Unlock(); }
+        if (!ReferenceEquals(target, bitmap))
+        {
+            spareBitmap = bitmap;
+            bitmap = target;
+        }
+        if (!ReferenceEquals(image.Source, target)) image.Source = target;
+        return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    }
+
+    WriteableBitmap LockForWrite(WriteableBitmap current)
+    {
+        var immediate = new Duration(TimeSpan.Zero);
+        if (current.TryLock(immediate)) return current;
+        // WPF may still be copying to the front buffer. Reuse one spare to publish the full frame without waiting.
+        if (spareBitmap is null && !spareBitmapUnavailable)
+        {
+            try { spareBitmap = new(current.PixelWidth, current.PixelHeight, 96, 96, PixelFormats.Bgr32, null); }
+            catch (OutOfMemoryException) { spareBitmapUnavailable = true; }
+        }
+        if (spareBitmap is { } spare && spare.TryLock(immediate)) return spare;
+        current.Lock();
+        return current;
     }
 
     public void Clear()
@@ -116,6 +147,8 @@ public sealed class CpuBitmapRenderer(Image image)
         else image.ClearValue(FrameworkElement.CursorProperty);
         image.Source = null;
         bitmap = null;
+        spareBitmap = null;
+        spareBitmapUnavailable = false;
         retained?.Dispose();
         retained = null;
         composited = null;

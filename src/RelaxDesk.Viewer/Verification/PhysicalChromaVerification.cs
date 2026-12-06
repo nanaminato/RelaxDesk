@@ -17,6 +17,7 @@ internal static class PhysicalChromaVerification
         var window = new Window { Title = "RelaxDesk 4:4:4 display verification", Width = 800, Height = 500,
             Content = image, ShowActivated = false };
         var renderer = new CpuBitmapRenderer(image);
+        renderer.SetPointerVisible(false);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         bool finished = false;
         window.Closing += (_, args) =>
@@ -44,6 +45,7 @@ internal static class PhysicalChromaVerification
                 highChroma: codec, cancellation: token);
             var metrics = new PipelineMetrics();
             byte[]? readback = null;
+            var pixel = new byte[4];
             const int frames = 30;
             const int restartIndex = 20;
             double? restartMilliseconds = null;
@@ -64,18 +66,26 @@ internal static class PhysicalChromaVerification
                 var decoded = decoder.DecodePooled(frame) ?? throw new IOException("4:4:4 returned no decoded image");
                 try
                 {
-                    double submitMs = window.Dispatcher.Invoke(() =>
+                    var submission = window.Dispatcher.Invoke(() =>
                     {
-                        double elapsed = renderer.Submit(decoded);
+                        double elapsed = renderer.Submit(decoded, out double lockMs);
                         if (image.Source is not BitmapSource bitmap || bitmap.PixelWidth != frame.Width || bitmap.PixelHeight != frame.Height)
                             throw new IOException("WPF bitmap dimensions differ from the captured frame");
-                        return elapsed;
+                        if (index == 0 || index == frames + 4)
+                        {
+                            int x = frame.Width / 2, y = frame.Height / 2;
+                            bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+                            if (!pixel.AsSpan(0, 3).SequenceEqual(decoded.Pixels.AsSpan((y * frame.Width + x) * 4, 3)))
+                                throw new IOException("WPF bitmap pixels differ from the decoded frame");
+                        }
+                        return (Elapsed: elapsed, LockMs: lockMs);
                     }, DispatcherPriority.Render, token);
                     if (index >= 5)
                     {
                         if (restart) restartMilliseconds = decoded.DecodeMilliseconds;
                         else metrics.Add("decode", decoded.DecodeMilliseconds);
-                        metrics.Add("bitmap_submit", submitMs);
+                        metrics.Add("bitmap_submit", submission.Elapsed);
+                        metrics.Add("bitmap_lock", submission.LockMs);
                         metrics.Frame(payload.Length);
                     }
                 }

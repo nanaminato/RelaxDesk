@@ -118,6 +118,8 @@ DXGI 预热后，60 次读回调用在采集线程上累计分配 0 字节。该
 
 Windows Viewer 的 `--physical-444-bitmap-contracts` 将本机 HDR 桌面捕获经 FFmpeg 4:4:4 编解码后提交给实际 WPF 位图，验证尺寸一致并在内存中处理全部像素。预热 5 帧后，2560×1440 的 30 帧样本为 27.01 FPS，解码 P50/P95 为 18.56/19.66 ms，位图提交为 0.69/1.19 ms。该用例串行执行且不经过网络，帧率以提交位图次数计，物理屏幕刷新仍需外部测量。
 
+Viewer 主位图在 WPF 忙于复制缓冲时，按需创建并复用一张同尺寸备用位图。两个位图都忙时等待当前位图可写。备用位图在尺寸改变或会话结束时释放引用。三对 2560×1440 HDR 交替对照各测量 30 帧，单张位图的写锁等待 P50 为 17.48–18.17 ms，位图提交 P50/P95 为 18.45–19.12/20.40–21.41 ms。备用位图路径的提交 P50/P95 为 0.54–0.57/0.81–1.05 ms，串行采集、编解码和提交速率从 9.12–9.22 升至 10.68–10.69 FPS。正式路径复测的提交 P50/P95 为 0.52/0.85 ms，另一次合成 TLS 回环仍测得 9.71 FPS。`--physical-444-bitmap-contracts` 记录获取位图写锁的耗时，并核对尺寸与首末帧中心像素。对照及正式复测日志分别位于 `build/mstsc-bitmap-buffer-experiment` 和 `build/mstsc-bitmap-buffer`。[WPF 位图写锁说明](https://learn.microsoft.com/dotnet/api/system.windows.media.imaging.writeablebitmap.lock)
+
 `--physical-h264-444-tls-dxgi` 对 2560×1440 HDR 实屏的两轮本机 TLS 回环分别测量了 60 帧。解码总时间 P50 为 20.59–21.02 ms。从写入码流到读取 FFmpeg 帧标记为 11.35–11.36 ms，包含 FFmpeg 解码和输出准备。其后的 BGR24 像素管道读取为 8.05–8.21 ms，Viewer 原地扩展为 BGRA 为 1.00–1.04 ms。各阶段独立统计百分位，管道读取耗时也包含等待子进程写出。常规会话未启用这些分段计时。
 
 实屏探针现分别记录 `capture_acquire` 和 `capture_readback`。一轮静止 HDR 桌面的获取 P50 为 18.89 ms，读回 P50 小于 0.01 ms，60 帧都命中缓存。自动滚动窗口未让当前 WGC 采集拿到新鲜帧，该轮无法验证动态实屏的采集耗时。
