@@ -11,6 +11,8 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
     ConnectionQualitySample? previous;
     double minimumRtt = double.MaxValue, lastChange = double.NegativeInfinity;
     int badWindows, healthyWindows;
+    double lossFloor, quietRtt, quietLoss;
+    int quietWindows;
 
     public static VideoSettings Initial(int fpsCeiling, int bitrateCeiling, int generation, bool allowScaling = false,
         AutomaticQualityPreference preference = AutomaticQualityPreference.Smoothness)
@@ -35,7 +37,8 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             sample.HostSend is { } send && before.HostSend is { } oldSend &&
                 (send.SentPackets < oldSend.SentPackets || send.EstimatedLostPackets < oldSend.EstimatedLostPackets))
         {
-            previous = sample; minimumRtt = sample.RttMilliseconds; badWindows = healthyWindows = 0;
+            previous = sample; minimumRtt = sample.RttMilliseconds; badWindows = healthyWindows = quietWindows = 0;
+            lossFloor = 0;
             return null;
         }
         double seconds = sample.Seconds - before.Seconds;
@@ -45,16 +48,42 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         // A long suspend or an idle desktop supplies no useful capacity evidence.
         long frames = sample.Frames - before.Frames;
         if (seconds > 15 || frames == 0 || sample.MediaBytes == before.MediaBytes)
-        { badWindows = healthyWindows = 0; return null; }
+        { badWindows = healthyWindows = quietWindows = 0; return null; }
         double loss = 0;
+        bool lossMeasured = false;
         if (sample.HostSend is { } sent && before.HostSend is { } old && sent.SentPackets - old.SentPackets >= 16)
+        {
             loss = (double)(sent.EstimatedLostPackets - old.EstimatedLostPackets) / (sent.SentPackets - old.SentPackets);
+            lossMeasured = true;
+            lossFloor = Math.Min(lossFloor, loss);
+        }
         bool hostPressure = sample.HostQueue is { } host && before.HostQueue is { } prior &&
             host.Depth > 0 && host.Dropped - prior.Dropped > Math.Max(1, frames / 10);
         bool viewerPressure = sample.ViewerDrops - before.ViewerDrops > Math.Max(1, frames / 10);
+        // Relearn a stable path only after consecutive windows with an empty
+        // Host queue and no new drops at either endpoint.
+        if (sample.HostQueue is { Depth: 0 } empty && before.HostQueue?.Dropped == empty.Dropped &&
+            sample.ViewerDrops == before.ViewerDrops && sample.RttMilliseconds < 1000 && loss < .08)
+        {
+            if (quietWindows == 0 || Math.Abs(sample.RttMilliseconds - quietRtt) > 8 || Math.Abs(loss - quietLoss) > .01)
+            {
+                quietRtt = sample.RttMilliseconds;
+                quietLoss = loss;
+                quietWindows = 0;
+            }
+            quietWindows = Math.Min(4, quietWindows + 1);
+            if (quietWindows == 4)
+            {
+                minimumRtt = Math.Max(minimumRtt, Math.Min(quietRtt, sample.RttMilliseconds));
+                if (lossMeasured && loss >= .04 && quietLoss >= .04)
+                    lossFloor = Math.Min(quietLoss, loss);
+            }
+        }
+        else quietWindows = 0;
         bool delayed = sample.RttMilliseconds >= 1000 ||
             sample.RttMilliseconds > minimumRtt * 1.8 && sample.RttMilliseconds - minimumRtt > 40;
-        bool bad = delayed || loss >= .05 || hostPressure || viewerPressure;
+        bool congestedLoss = loss >= .05 && loss - lossFloor >= .02;
+        bool bad = delayed || congestedLoss || hostPressure || viewerPressure;
         badWindows = bad ? badWindows + 1 : 0;
         healthyWindows = !bad && loss <= .01 && sample.RttMilliseconds <= minimumRtt + 30 ? healthyWindows + 1 : 0;
         if (sample.Seconds - lastChange < 10) return null;

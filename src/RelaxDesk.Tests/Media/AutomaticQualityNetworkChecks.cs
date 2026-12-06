@@ -71,6 +71,12 @@ internal static class AutomaticQualityNetworkChecks
             if (initial.Bitrate > profile.BitsPerSecond)
                 Check(underLoad.Length > 0 && underLoad[0].Bitrate < initial.Bitrate && underLoad.Any(change => change.Bitrate <= profile.BitsPerSecond));
             Check(recovery.Length > 0 && recovery.Zip(recovery.Skip(1)).All(pair => pair.First.Bitrate < pair.Second.Bitrate));
+            if (profile.Name is "B" or "C")
+            {
+                Check(underLoad[^1].Bitrate >= profile.BitsPerSecond / 4);
+                Check(underLoad[^1].Second <= RecoverAt - 30);
+                Check(current.Bitrate >= (profile.Name == "B" ? 2_000_000 : 1_250_000));
+            }
             if (report) Console.WriteLine(JsonSerializer.Serialize(new
             {
                 profile = profile.Name, preference = preference.ToString(), capacityBps = profile.BitsPerSecond,

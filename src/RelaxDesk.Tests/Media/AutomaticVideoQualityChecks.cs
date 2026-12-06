@@ -77,6 +77,25 @@ internal static class AutomaticVideoQualityChecks
             Check(policy.Observe(Sample(i), saverLower!, 60, 16_000_000) is null);
         Check(policy.Observe(Sample(10), saverLower!, 60, 16_000_000) is
             { Bitrate: 2_250_000, MaximumHeight: null });
+
+        policy = new();
+        ulong lost = 0;
+        var stable = current;
+        ConnectionQualitySample WithPath(int i, double rtt, ulong lossesPerWindow, int queueDepth = 0, long drops = 0)
+        {
+            lost += lossesPerWindow;
+            return Sample(i, rtt) with { HostQueue = new(queueDepth, drops), HostSend = new((ulong)i * 1000, lost) };
+        }
+        _ = policy.Observe(WithPath(0, 20, 0), stable, 60, 16_000_000);
+        for (int i = 1; i <= 4; i++)
+            stable = policy.Observe(WithPath(i, 120, 50), stable, 60, 16_000_000) ?? stable;
+        Check(stable.Bitrate == 6_000_000); // One protective decrease while the new baseline is unknown.
+        for (int i = 5; i <= 10; i++)
+            Check(policy.Observe(WithPath(i, 120, 50), stable, 60, 16_000_000) is null);
+        Check(policy.Observe(WithPath(11, 120, 80), stable, 60, 16_000_000) is null);
+        Check(policy.Observe(WithPath(12, 120, 80), stable, 60, 16_000_000) is { Bitrate: 4_500_000 });
+        Check(policy.Observe(WithPath(13, 120, 50, 2, 20), stable, 60, 16_000_000) is null);
+        Check(policy.Observe(WithPath(14, 120, 50, 2, 40), stable, 60, 16_000_000) is { Bitrate: 4_500_000 });
         return checks;
     }
 }

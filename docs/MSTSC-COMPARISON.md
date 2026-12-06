@@ -299,5 +299,5 @@ rd_encoder_set_bitrate`） |
 2. 已在同机测量滚动文字和暗部梯度的亮度及边缘误差。更多驱动和实际桌面负载待测。[画质对照](../benchmarks/2026-12-06-h264-paced-office.md)
 3. 4:4:4 Host 和 Viewer 都按画面尺寸复用 FFmpeg 进程。[本机编解码对照](RGB-LOSSLESS-SETTINGS.md#h264-444-安装及回退)已记录合成帧耗时，待测真实双机帧率。
 4. "all" 并集画布在混合 DPI、旋转屏下的输入坐标与缩放正确性。
-5. A/B/C 闭环模型已记录升降档过程并复现 B/C 持续降档。下一步用它验证固定时延与拥塞的区分，双机链路验收待测。[弱网模型结果](../benchmarks/2026-12-06-adaptive-network-model.md)
+5. A/B/C 闭环模型已对比固定时延和丢包基线修正前后的策略：B/C 提前停止降档，恢复码率提高。双机链路验收待测。[弱网模型结果](../benchmarks/2026-12-06-adaptive-network-model.md)
 6. Host 策略上限对现有自动化测试与安装包默认值的影响。

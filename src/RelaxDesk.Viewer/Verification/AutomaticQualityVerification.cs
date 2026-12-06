@@ -57,6 +57,8 @@ public sealed partial class ViewerWindow
                 window.videoEncoderPreference.SelectedIndex = (int)VideoEncoderPreference.SoftwareOnly;
                 window.autoConnectionQuality.IsChecked = true;
                 await window.preferencesOperation;
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
                 Check(window.videoFrameRate.IsVisible && window.autoConnectionQuality.IsVisible);
                 Check(store.Load() is { FramesPerSecond:144, Bitrate:100_000_000, AutomaticVideoQuality:true });
                 window.automaticQualityPreference.SelectedIndex = (int)AutomaticQualityPreference.Bandwidth;
