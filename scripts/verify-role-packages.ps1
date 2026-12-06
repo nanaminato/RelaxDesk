@@ -137,6 +137,20 @@ try {
         $initialViewer = Invoke-App 'packaged-viewer-video-policy' $viewerExe @('--video-settings-contracts', $hostExe, 'video-policy')
         Confirm ($initialViewer.Contains('PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason')) 'Packaged Viewer initial and live settings evidence missing'
         Confirm ($initialViewer.Contains('PASS bitrate pacing displayed an effective 6 FPS and recovered to the negotiated 15 FPS')) 'Packaged bitrate pacing notice evidence missing'
+        $viewerProfiles = [ordered]@{
+            'experience-preset' = 'PASS experience presets: connection defaults, live settings, labeled deferred media changes and Custom'
+            'host-encoder-policy' = 'PASS host-encoder-policy: Host policy reported for the actual software H.264 stream'
+            'video-rate-control' = 'PASS MFT confirmed peak VBR before and after changing the configured bitrate'
+            'video-gop' = 'PASS requested two-second H.264 GOP reached the software MFT and was read back as 60 frames'
+        }
+        foreach ($check in $viewerProfiles.GetEnumerator()) {
+            $profileResult = Invoke-App ("packaged-" + $check.Key) $viewerExe @('--video-settings-contracts', $hostExe, $check.Key)
+            Confirm ($profileResult.Contains($check.Value)) "Packaged Viewer profile evidence missing for $($check.Key)"
+        }
+        $connectionFile = Invoke-App 'packaged-viewer-connection-file' $viewerExe @('--connection-file-contracts')
+        Confirm ($connectionFile -match '(?m)^PASS \d+ connection file serialization, bounds, credential isolation and fingerprint contracts') 'Packaged connection file validation evidence missing'
+        $connectionImport = Invoke-App 'packaged-viewer-connection-import' $viewerExe @('--connection-file-ui-contracts', (Join-Path $output 'connection-import-fixtures'))
+        Confirm ($connectionImport.Contains('PASS WPF connection import: route preview, mismatch rejection, cancellation, independent fingerprint and credential-free persistence')) 'Packaged WPF connection import evidence missing'
         $qualityBudget = Invoke-App 'packaged-quality-budget' $viewerExe @('--video-settings-contracts', $hostExe, 'video-quality-initial-budget')
         Confirm ($qualityBudget.Contains('PASS unsolicited quality budget fallback presented CBR at generation 2')) 'Packaged quality-budget fallback evidence missing'
         $qualityRgb = Invoke-App 'packaged-quality-budget-rgb-auto' $viewerExe @('--video-settings-contracts', $hostExe, 'video-quality-budget-rgb-auto')
