@@ -238,7 +238,7 @@ Host 为每条独立流复用可取消的高精度帧等待，`display_media_met
 | 项 | 说明 |
 | --- | --- |
 | HDR 色调映射模式 | 已跑通本机 HDR 捕获，合成对照量化了白色亮度与高光级差的取舍。保留当前曲线，真实内容双机对照待测。[曲线评估](../benchmarks/2026-12-06-hdr-tone-mapping.md) |
-| HEVC / AV1 | 已对照本机 MFT 激活和 FFmpeg 的同质量码率。AV1 QSV 有码率收益，低延迟配置、更多设备与发布授权仍待验证。[实测](../benchmarks/2026-12-06-hevc-av1-office.md) |
+| HEVC / AV1 | 本机已对照 MFT 激活、同质量码率、逐帧编码时序及 D3D11VA 解码。在目标 0.8 和 1.2 Mbit/s 下，零 B 帧的 AV1 QSV 稳态编码包 P95 约 3 ms，默认帧结构约 243 ms。零 B 帧配置的亮度 PSNR 低 2.90–3.89 dB。双机链路、更多设备与发布授权待验证。[实测](../benchmarks/2026-12-06-hevc-av1-office.md#逐帧送入常驻编码器) |
 | 网络面 | Windows Host 和 Viewer 可为目录 HTTPS 与 Relay WSS 选择是否使用系统代理，默认使用。Viewer 按目录服务地址和 UUID 保存，更新后同步应用于关联设备的 Relay 别名。Host QUIC 媒体监听支持固定 UDP 端口和最多 32 个端口的连续范围。已用实际发送端分片数评估 900 与 1200 字节预算，保留协商预算，暂缓整帧 FEC。已实测 QUIC 拥塞配置基线，保留 MsQuic 默认，弱网对照和 DSCP/QoS 待评估。[分片与 FEC 模型](BENCHMARKS.md#quic-video-fragmentation-and-single-parity-fec-model) · [拥塞基线](BENCHMARKS.md#msquic-congestion-settings-baseline) |
 | 诊断 | Viewer 的连接信息可导出会话统计、系统版本、编解码器能力及当前会话的白名单事件。全屏工具栏菜单可开启「显示实时连接统计」，持续显示 FPS、应用层码率、传输方式和控制 RTT。默认关闭，按会话启用。Windows Host 与 Viewer 可选择关闭、标准或详细文件日志。详细级别增加指针与媒体采样，部分采样在下次连接时启用。Host 默认标准，Viewer 默认关闭 |
 | Host 隐私 | 黑屏共享、阻止本地输入、空闲/会话时长超时（注意与"不提供隐蔽远控"原则一致，必须显式同意） |
