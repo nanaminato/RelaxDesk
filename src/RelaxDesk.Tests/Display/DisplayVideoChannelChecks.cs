@@ -9,6 +9,17 @@ internal static class DisplayVideoChannelChecks
         var session = new DisplaySessionInfo([left, main], ["left", "main"], "main", 7);
         var frame = new MediaFrame(MediaCodec.H264, 1, 0, 3840, 2160, true, true,
             0, 0, [], [1], DisplayGeneration: 7, VideoGeneration: 1);
+        var region = DisplayWindowLayout.CalculateIndependent(session).Single(item => item.DisplayId == "left");
+        var request = new Packet(DisplayVideoChannel.RequestKind, 9, DisplayId: "left", DisplayGeneration: 7);
+        var offer = new Packet(DisplayVideoChannel.OfferKind, 9, Width: 3840, Height: 2160, Text: new string('A', 64),
+            DisplayId: "left", DisplayGeneration: 7);
+        if (!DisplayVideoChannel.MatchesOffer(offer, request, region) ||
+            DisplayVideoChannel.MatchesOffer(offer with { Sequence = 8 }, request, region) ||
+            DisplayVideoChannel.MatchesOffer(offer with { DisplayId = "main" }, request, region) ||
+            DisplayVideoChannel.MatchesOffer(offer with { Width = 1920 }, request, region) ||
+            DisplayVideoChannel.MatchesOffer(offer with { Text = "invalid" }, request, region) ||
+            DisplayVideoChannel.MatchesOffer(offer with { DisplayGeneration = 6 }, request, region))
+            throw new IOException("Display media offer validation did not enforce the pending request");
         using var first = new MemoryStream();
         using var second = new MemoryStream();
         var leftWriter = await DisplayVideoChannel.Open(first, session, "left", null, default);
@@ -66,8 +77,8 @@ internal static class DisplayVideoChannelChecks
         using var next = new DisplayVideoSession(session with { Generation = 8 });
         first.Position = 0;
         await Reject(() => next.Accept(first, default));
-        Console.WriteLine("PASS 12 independent display channel contracts: stream identity, generation, grant, dimensions, duplicates, and stream cleanup");
-        return 12;
+        Console.WriteLine("PASS 18 independent display channel contracts: offer validation, stream identity, generation, grant, dimensions, duplicates, and stream cleanup");
+        return 18;
     }
 
     static async Task Reject(Func<Task> operation)

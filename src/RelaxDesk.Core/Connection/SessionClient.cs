@@ -292,6 +292,36 @@ public sealed class SessionClient : IDisposable
     int clipboardRecovered;
     ConnectionEndpoint? verifiedAttachmentEndpoint;
 
+    public async Task<DisplayVideoSession.Attachment> AttachDisplayVideo(Packet request, Packet offer,
+        DisplayWindowRegion region, DisplayVideoSession scope, CancellationToken cancellation)
+    {
+        if (!DisplayVideoChannel.MatchesOffer(offer, request, region))
+            throw new AuthenticationException("Display video offer does not match the pending request");
+        if (DirectControlEndpoint is not { } endpoint || !DeviceDirectoryProtocol.IsHash(VerifiedFingerprint))
+            throw new IOException("Display video requires a verified direct Host endpoint");
+        using var deadline = LinkLifetime(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var path = await PinnedControlCandidates.Probe([endpoint], VerifiedFingerprint, deadline.Token)
+            ?? throw new IOException("Direct display video attachment did not connect");
+        try
+        {
+            await Wire.Write(path.Stream, DisplayVideoChannel.AttachmentBinding(offer.Text!, region.DisplayId, region.Generation),
+                deadline.Token).ConfigureAwait(false);
+            var attachment = await scope.Accept(path.Stream, deadline.Token).ConfigureAwait(false);
+            if (attachment.Channel.DisplayId != region.DisplayId)
+            {
+                attachment.Dispose();
+                throw new AuthenticationException("Display video stream bound to a different display");
+            }
+            return attachment;
+        }
+        catch
+        {
+            path.Dispose();
+            throw;
+        }
+    }
+
     async Task<SslStream?> OpenVerifiedDirectAttachment(CancellationToken cancellation)
     {
         if (Volatile.Read(ref verifiedAttachmentEndpoint) is not { } endpoint) return null;

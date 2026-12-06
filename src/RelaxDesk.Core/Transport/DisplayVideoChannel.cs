@@ -21,6 +21,14 @@ public sealed class DisplayVideoChannel : IVideoFrameChannel
     public string DisplayId => region.DisplayId;
     public string TransportName => video.TransportName;
 
+    public static bool MatchesOffer(Packet offer, Packet request, DisplayWindowRegion region) =>
+        request.Sequence > 0 && request == new Packet(RequestKind, request.Sequence,
+            DisplayId: region.DisplayId, DisplayGeneration: region.Generation) &&
+        DeviceDirectoryProtocol.IsHash(offer.Text) &&
+        offer == new Packet(OfferKind, request.Sequence, Width: region.VideoRegion.Width,
+            Height: region.VideoRegion.Height, Text: offer.Text, DisplayId: region.DisplayId,
+            DisplayGeneration: region.Generation);
+
     public static Packet AttachmentBinding(string ticket, string displayId, long generation)
     {
         if (!DeviceDirectoryProtocol.IsHash(ticket) || displayId.Length is < 1 or > 32 ||
