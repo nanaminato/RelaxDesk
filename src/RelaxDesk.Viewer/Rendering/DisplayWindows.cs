@@ -64,7 +64,8 @@ public sealed partial class ViewerWindow
         if (independent.Length > 1)
         {
             var blank = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
-            foreach (var region in independent) OpenDisplayWindow(region, blank, independentOnly: true);
+            foreach (var region in independent)
+                OpenDisplayWindow(region, gpuViewportActive ? null : blank, independentOnly: true);
         }
         else
         {
@@ -130,7 +131,7 @@ public sealed partial class ViewerWindow
                 RichInput = input =>
                 {
                     if (!DisplayWindowInputReady(view)) return;
-                    if (input.Kind == "move")
+                    if (input.Kind == "move" && !view.IndependentOnly)
                     {
                         var mapped = view.Region.MapNormalizedInput(input.X, input.Y);
                         input = input with { X = mapped.X, Y = mapped.Y };
@@ -140,7 +141,7 @@ public sealed partial class ViewerWindow
                 PointerMove = (x, y) =>
                 {
                     if (!DisplayWindowInputReady(view)) return;
-                    var mapped = view.Region.MapNormalizedInput(x, y);
+                    var mapped = view.IndependentOnly ? (X: x, Y: y) : view.Region.MapNormalizedInput(x, y);
                     SendPointerMove(mapped.X, mapped.Y);
                 },
                 PreparePointerAction = PreparePointerModifiers,
@@ -156,6 +157,15 @@ public sealed partial class ViewerWindow
             view.FinishClose = FinishClose;
             window.Closing += (_, args) =>
             {
+                if (view.IndependentOnly)
+                {
+                    if (view.IndependentStop is not { } stop || view.FinishClose is null) return;
+                    args.Cancel = true;
+                    ReleaseDisplayWindowInputs(view);
+                    view.Closing = true;
+                    stop.Cancel();
+                    return;
+                }
                 if (displayGpuRepaint is null || view.FinishClose is null) return;
                 args.Cancel = true;
                 if (view.Closing) return;
@@ -210,7 +220,7 @@ public sealed partial class ViewerWindow
         window.Show();
         view.Handle = new WindowInteropHelper(window).Handle;
         PublishDisplayGpuTargets();
-        if (bitmap is not null && independentDisplayClient?.DirectControlEndpoint is not null)
+        if ((bitmap is not null || independentOnly) && independentDisplayClient?.DirectControlEndpoint is not null)
         {
             var request = new Packet(DisplayVideoChannel.RequestKind, ++sequence,
                 DisplayId: region.DisplayId, DisplayGeneration: region.Generation);
@@ -295,7 +305,7 @@ public sealed partial class ViewerWindow
     void PublishDisplayGpuTargets()
     {
         var frame = displayWindowFrame;
-        var targets = displayWindows.Where(view => view.Native is { Handle: not 0 } && view.FinishClose is not null)
+        var targets = displayWindows.Where(view => !view.IndependentOnly && view.Native is { Handle: not 0 } && view.FinishClose is not null)
             .Select(view => new DisplayGpuTarget(view.Native!.Handle, view.Region, frame?.Width ?? 0, frame?.Height ?? 0,
                 view.Closing, view.FinishClose!)).ToArray();
         Volatile.Write(ref displayGpuTargets, targets);

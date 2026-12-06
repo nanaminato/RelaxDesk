@@ -31,12 +31,19 @@ public sealed partial class ViewerWindow
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
         window.IndependentStop = stop;
+        nint nativeHandle = window.Native?.Handle ?? 0;
+        var renderPreferences = sessionVideoPreferences ?? preferences;
         try
         {
             using var scope = new DisplayVideoSession(layout, maximumHeight);
             using var attachment = await connection.AttachDisplayVideo(pending, offer, region, scope, stop.Token);
             await Task.Run(() =>
             {
+                if (nativeHandle != 0)
+                {
+                    PresentIndependentGpu(window, nativeHandle, region.VideoRegion, attachment.Channel, renderPreferences, stop.Token);
+                    return;
+                }
                 using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: false);
                 while (true)
                 {
@@ -57,7 +64,7 @@ public sealed partial class ViewerWindow
             }, stop.Token);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or AuthenticationException or
-            OperationCanceledException or ObjectDisposedException or System.Runtime.InteropServices.ExternalException)
+            OperationCanceledException or ObjectDisposedException or NotSupportedException or System.Runtime.InteropServices.ExternalException)
         {
             if (!stop.IsCancellationRequested) ViewerSessionLog.Record("independent-display-ended", error);
         }
@@ -67,8 +74,46 @@ public sealed partial class ViewerWindow
                 ReleaseDisplayWindowInputs(window);
             window.IndependentStop = null;
             window.IndependentFrame = false;
+            if (window.Closing) window.FinishClose?.Invoke();
             if (!window.IndependentOnly && displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)
                 SetDisplayWindowBrush(window, fallback);
+        }
+    }
+
+    void PresentIndependentGpu(DisplayWindow window, nint hwnd, DisplayBounds size, IVideoFrameChannel channel,
+        ViewerPreferences renderPreferences, CancellationToken cancellation)
+    {
+        using var decoder = new H264Decoder(size.Width, size.Height, hardware: true);
+        D3D11Renderer? renderer = null;
+        bool presented = false;
+        try
+        {
+            while (true)
+            {
+                var frame = channel.Read(cancellation).GetAwaiter().GetResult();
+                if (frame.Codec != MediaCodec.H264) throw new InvalidDataException("Independent GPU display requires H.264");
+                using var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
+                if (decoded is null) continue;
+                if (renderer is null)
+                {
+                    renderer = new(decoded, hwnd);
+                    renderer.SetOptions(renderPreferences.VerticalSync, renderPreferences.ScalingFilter);
+                }
+                if (!renderer.Present(decoded, frame.Metadata, showPointer: false)) continue;
+                displayGpuOutputForVerification?.Invoke(hwnd, renderer.Timing);
+                if (presented) continue;
+                Dispatcher.InvokeAsync(() => window.IndependentFrame = true,
+                    System.Windows.Threading.DispatcherPriority.Render, cancellation).Task.GetAwaiter().GetResult();
+                presented = true;
+            }
+        }
+        finally
+        {
+            if (renderer is not null)
+            {
+                renderer.Dispose();
+                displayGpuOutputForVerification?.Invoke(hwnd, null);
+            }
         }
     }
 }

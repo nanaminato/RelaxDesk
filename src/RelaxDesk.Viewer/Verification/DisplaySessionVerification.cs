@@ -53,8 +53,9 @@ public sealed partial class ViewerWindow
                 if (oversized)
                 {
                     var layout = window.displaySession!.Snapshot;
-                    if (layout.Selected != "test-primary" || layout.Allowed is not ["test-primary", "test-left"] ||
-                        window.image.Source is not BitmapSource { PixelWidth: 3840, PixelHeight: 2160 })
+                    bool primaryReady = gpu ? window.gpuViewportActive && window.viewportVideoWidth == 3840 &&
+                        window.viewportVideoHeight == 2160 : window.image.Source is BitmapSource { PixelWidth: 3840, PixelHeight: 2160 };
+                    if (layout.Selected != "test-primary" || layout.Allowed is not ["test-primary", "test-left"] || !primaryReady)
                         throw new IOException("Oversized layout did not share both displays with a primary preview");
                     window.sessionToolbar!.DisplaysAction.Items.OfType<MenuItem>()
                         .Single(item => Equals(item.Header, Strings.Get("Viewer.SeparateDisplayWindows")))
@@ -63,6 +64,14 @@ public sealed partial class ViewerWindow
                         .WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
                     foreach (var view in window.displayWindows)
                     {
+                        if (gpu)
+                        {
+                            if (!view.IndependentOnly || view.Native is not { Handle: not 0 } target ||
+                                !gpuPresents.TryGetValue(target.Handle, out var timing) ||
+                                timing.Presents == 0 || timing.FullFrameReadbackBytes != 0)
+                                throw new IOException("Independent GPU display did not present without frame readback");
+                            continue;
+                        }
                         if (!view.IndependentOnly || view.Brush.ImageSource is not BitmapSource { PixelWidth: 3840, PixelHeight: 2160 } bitmap)
                             throw new IOException("Oversized layout did not show full-resolution independent media");
                         byte[] pixel = new byte[4];
@@ -84,7 +93,9 @@ public sealed partial class ViewerWindow
                     await running;
                     await UntilWindowsClosed();
                     window.Close();
-                    Console.WriteLine("PASS WPF dual 4K primary preview, two independent full-resolution windows, and disconnect cleanup");
+                    Console.WriteLine(gpu
+                        ? "PASS WPF dual 4K independent GPU swapchains, zero frame readback, and disconnect cleanup"
+                        : "PASS WPF dual 4K primary preview, two independent full-resolution windows, and disconnect cleanup");
                     app.Shutdown();
                     return;
                 }
