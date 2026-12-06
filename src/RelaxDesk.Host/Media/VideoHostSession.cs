@@ -1831,7 +1831,8 @@ internal static class VideoHostSession
                     }
                     var queued = await pending;
                     pending = null;
-                    if (!oversized && Stopwatch.GetElapsedTime(queued.EnqueuedAt).TotalMilliseconds > 250)
+                    double queueWait = Stopwatch.GetElapsedTime(queued.EnqueuedAt).TotalMilliseconds;
+                    if (!oversized && queueWait > 250)
                     { stale++; Interlocked.Exchange(ref forceKeyFrame, 1); continue; }
                     if (desktopPause.IsPaused) continue;
                     var frame = queued.Frame;
@@ -1919,6 +1920,7 @@ internal static class VideoHostSession
                             await standbyVideo.Write(frame, deadline.Token);
                         RetireInitialVideoPath();
                     }
+                    metrics.Add("queue_wait", queueWait);
                     metrics.Add("send", timer.Elapsed.TotalMilliseconds); metrics.Add("capture", frame.CaptureMicroseconds / 1000d); metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
                     double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;
                     int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;

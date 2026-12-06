@@ -10,6 +10,16 @@ using namespace winrt::Windows::Graphics::Capture;
 using namespace winrt::Windows::Graphics::DirectX;
 using winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 
+static int64_t frame_qpc(Direct3D11CaptureFrame const& frame){
+    static const double qpc_per_100ns=[](){
+        LARGE_INTEGER frequency{};
+        QueryPerformanceFrequency(&frequency);
+        return frequency.QuadPart/10'000'000.0;
+    }();
+    auto time=frame.SystemRelativeTime().count();
+    return time>0?static_cast<int64_t>(time*qpc_per_100ns):ticks();
+}
+
 struct hdr_notifications {
     winrt::handle available{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
     std::atomic_bool closed=false;
@@ -91,7 +101,7 @@ void capture_context::acquire_hdr(uint32_t timeout,rd_frame& result){
         if(size.Width!=static_cast<int>(desc.Width)||size.Height!=static_cast<int>(desc.Height))
             check(DXGI_ERROR_ACCESS_LOST,"HDR capture resolution changed; recreate capture and encoder");
         ComPtr<IDXGIResource> resource;check(pixels.As(&resource),"HDR capture surface resource");
-        DXGI_OUTDUPL_FRAME_INFO info{};info.LastPresentTime.QuadPart=ticks();info.AccumulatedFrames=1;
+        DXGI_OUTDUPL_FRAME_INFO info{};info.LastPresentTime.QuadPart=frame_qpc(frame);info.AccumulatedFrames=1;
         // No separate DXGI pointer or dirty metadata is available.
         accept_surface(info,resource.Get());
         result={};result.width=desc.Width;result.height=desc.Height;

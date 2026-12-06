@@ -52,6 +52,15 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             if (paintRequested is { } started)
             {
                 metrics.Add("paint_request_to_submit", Stopwatch.GetElapsedTime(started, now).TotalMilliseconds);
+                // The motion source and Host share a Windows QPC clock in this probe.
+                long sourceTime = decoded.Metadata.Timestamp;
+                long captureReady = (long)(frame.Timestamp100ns * (Stopwatch.Frequency / 10_000_000d));
+                if (started <= sourceTime && sourceTime <= captureReady && captureReady <= receivedAt)
+                {
+                    metrics.Add("paint_request_to_compositor", Stopwatch.GetElapsedTime(started, sourceTime).TotalMilliseconds);
+                    metrics.Add("compositor_to_capture_ready", Stopwatch.GetElapsedTime(sourceTime, captureReady).TotalMilliseconds);
+                    metrics.Add("capture_ready_to_receive", Stopwatch.GetElapsedTime(captureReady, receivedAt).TotalMilliseconds);
+                }
                 metrics.Add("host_capture", frame.CaptureMicroseconds / 1000d);
                 metrics.Add("host_encode", frame.EncodeMicroseconds / 1000d);
             }
