@@ -87,7 +87,7 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 - **实现前**：由采集后端决定硬件偏好，初始化或运行失败时回退软件。
 - **需求**：Viewer 逐设备选择"自动 / 优先硬件 / 仅软件"；选择进入协议；Host 按策略执行并把**实际生效值**（含编码器名称，如 `NVIDIA H.264 Encoder MFT`）回显；发生降级时给出原因。
 - **价值**：部分核显/驱动在滚动文字上有块状伪影，可强制软件编码；低端 CPU、虚拟机、远程桌面里的虚拟机可强制硬件；排障时能复现"到底是哪条路径"。
-- **风险**：软件编码 1080p60 可能跑不动。Host 需要测量编码耗时，在仅软件模式下自动限制帧率/分辨率上限，而不是让用户自己猜。
+- **负载保护**：普通桌面的 H.264 软件编码按最近八次编码提交耗时调整发送帧率，目标为编码工作占用约 85% 的帧时间，恢复时逐步升档。当前生效帧率由 Viewer 的实际路径信息显示。该保护只调整帧节奏，独立分辨率策略见 P1-2。
 - **验收**：`test-software` 采集后端已存在，可做端到端契约；双机 A/B 用现有 `--office-text-quality software|hardware` 与 `--text-quality-suite` 对比文字清晰度，用 `scripts/measure-resources.ps1` 对比 CPU/GPU。
 
 ### P0-2 体验档位（预设）替代裸参数
@@ -305,6 +305,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 单元/契约：`dotnet run --project src/RelaxDesk.Tests -c Release`，以及 Viewer 的 `--video-settings-contracts`、`--automatic-quality-contracts`、`--render-smoke`。
 - Host 编码策略：`--video-settings-contracts <Host.dll> host-encoder-policy`、`host-444-policy`、`host-rgb-policy`。运行 `host-444-policy` 时让 Viewer 提供可用的 FFmpeg，确保它实际请求 4:4:4，再验证 Host 策略裁决。
 - 档位和编码器验收：`--video-settings-contracts <Host.dll> experience-preset`、`software-encode`、`software-decode`、`video-rate-control`、`video-gop` 均在本机通过。峰值 VBR 在调整码率前后均获 MFT 确认，30 FPS 下 2 秒 GOP 回读为 60 帧。
+- `--video-settings-contracts <Host.dll> software-encode-budget` 在合成软件编码路径为每帧增加 60 ms 工作延时。回环中协商目标保持 30 FPS，Viewer 显示当前有效上限降为 10 FPS。真实低端设备的 CPU 占用和分辨率调度仍待验证。
 - 分辨率上限：`--video-settings-contracts <Host.dll> video-policy` 验证 Host 始终将该用例的输出限制在 720p。WPF 窗口从 600×500 调整到 860×640 后实际视口改变，输入中心仍映射到画面中心，媒体配置代次未变。随后提交 2160p 请求，Viewer 等新代次画面呈现并显示 720p 限制。
 - 在 Windows Viewer 的会话画质菜单选择「分辨率 → 随窗口调整分辨率」。支持缩放的会话按物理像素计算可见区域，窗口停止变化约 400 ms 后再请求 720p、1080p、1440p、2160p 或原画上限。手动上限、自动画质和 Host 策略继续约束生效值。该选项仅在当前会话启用，关闭后恢复原配置。`--video-settings-contracts <Host.dll> window-resolution` 验证缩放请求和对应代次的呈现确认。
 - 上述回环用例的合成源为 2560×1440。已核对 WPF 呈现的位图依次为 2560×1440、1280×720、1920×1080 和 2560×1440。物理双机的尺寸切换与延迟仍需验收。

@@ -2098,6 +2098,7 @@ internal static class VideoHostSession
         bool forceSoftware = false, forceNextKeyFrame = false, inServiceSecure = false;
         var activeVideo=video?.Current ?? VideoSettingsProtocol.Default;var pacer=new VideoFramePacer();int videoKeyAttempts=0;
         bool bitrateOnlySettingsChange = false;
+        var softwareEncodeRate = new SoftwareEncodeRate();
         long videoSettingsApplyStarted = 0;
         double videoSettingsEncoderInitMs = 0;
         int pendingStaticSettleFrames = 0;
@@ -2240,11 +2241,13 @@ internal static class VideoHostSession
                              VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, desired.MaximumHeight) !=
                              VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, activeVideo.MaximumHeight));
                         bitrateOnlySettingsChange = encoder is not null && !rebuildEncoder && desired.Bitrate != activeVideo.Bitrate;
-                        if (rebuildEncoder) { encoder?.Dispose(); encoder = null; }
+                        if (rebuildEncoder) { encoder?.Dispose(); encoder = null; softwareEncodeRate.Reset(); }
                         activeVideo = desired; forceNextKeyFrame = true; videoKeyAttempts = 0;
                     }
                     int desiredBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
                     int effectiveFps = QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, desiredBitrate);
+                    if (encoder is { Hardware: false } && !serviceSecure)
+                        effectiveFps = Math.Min(effectiveFps, softwareEncodeRate.Limit);
                     if (serviceSecure) effectiveFps = Math.Min(effectiveFps, 30);
                     if (!pacedServiceSecure)
                     {
@@ -2373,11 +2376,12 @@ internal static class VideoHostSession
                     long encodeStarted = Stopwatch.GetTimestamp();
                     var (encodedWidth, encodedHeight) = VideoSettingsProtocol.EncodedSize(frame.Width, frame.Height, activeVideo.MaximumHeight);
                     bool scaled = encodedWidth != frame.Width || encodedHeight != frame.Height;
-                    if (encoder is not null && (encoderSourceWidth != frame.Width || encoderSourceHeight != frame.Height)) { encoder.Dispose(); encoder = null; force = true; }
+                    if (encoder is not null && (encoderSourceWidth != frame.Width || encoderSourceHeight != frame.Height)) { encoder.Dispose(); encoder = null; softwareEncodeRate.Reset(); force = true; }
                     if (serviceSecure && codec == MediaCodec.H264444) codec = MediaCodec.H264;
                     stage = "encoder-init";
                     if (encoder is null && codec == MediaCodec.H264 && (highChroma is null || serviceSecure))
                     {
+                        softwareEncodeRate.Reset();
                         long encoderInitStarted = Stopwatch.GetTimestamp();
                         bool tryHardware = !policyRequiresSoftware && !forceSoftware && backend != "test-software" &&
                             encoderPreference != VideoEncoderPreference.SoftwareOnly &&
@@ -2460,6 +2464,8 @@ internal static class VideoHostSession
                     bool tiledRgb = false;
                     byte[]? deltaSource = null;
                     stage = "encode-submit";
+                    long encodeSubmitStarted = Stopwatch.GetTimestamp();
+                    if (backend == "test-software-pressure" && ct.WaitHandle.WaitOne(60)) break;
                     if(video?.Pending==activeVideo&&++videoKeyAttempts>60)throw new InvalidDataException("Video settings keyframe boundary unavailable");
                     if (backend == "test-producer-failure" && sequence >= 4) throw new InvalidDataException("Injected producer failure after four frames");
                     if (backend == "test-runtime-fallback" && encoder?.Hardware == true && sequence >= 4) throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
@@ -2504,6 +2510,9 @@ internal static class VideoHostSession
                         }
                     }
                     if (forceForQueueDrop) nextQueueKeyFrame = clock.ElapsedMilliseconds + 500;
+                    if (encoder is { Hardware: false } && !serviceSecure &&
+                        softwareEncodeRate.Observe(Stopwatch.GetElapsedTime(encodeSubmitStarted).TotalMilliseconds))
+                        HostSessionLog.WriteSample($"software_encode_pacing fps_limit={softwareEncodeRate.Limit}");
                     if (encoded is null) continue;
                     if (qualityBudget is not null && codec == MediaCodec.H264 && encoder is not null &&
                         activeRateControl == VideoRateControlPreference.ConstantQuality)

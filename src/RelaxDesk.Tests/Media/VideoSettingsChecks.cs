@@ -7,6 +7,16 @@ internal static class VideoSettingsChecks
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}
         void Reject(Action action){bool failed=false;try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or ArgumentOutOfRangeException){failed=true;}Check(failed);}
         var initial=VideoSettingsProtocol.Default;
+        var softwareRate = new SoftwareEncodeRate();
+        for (int i = 0; i < 7; i++) Check(!softwareRate.Observe(60));
+        Check(!softwareRate.Observe(double.NaN) && softwareRate.Limit == 144);
+        Check(softwareRate.Observe(60) && softwareRate.Limit == 14);
+        for (int i = 0; i < 8; i++) softwareRate.Observe(10);
+        Check(softwareRate.Limit == 17);
+        for (int i = 0; i < 8; i++) softwareRate.Observe(1000);
+        Check(softwareRate.Limit == 5);
+        softwareRate.Reset();
+        Check(softwareRate.Limit == 144);
         var encoder = new VideoEncoderStatus(MediaCodec.H264, false, "Software MFT", 1280, 720, 1,
             30, 8_000_000, EncoderRateMode.ConstantBitrate, 90, EncoderFallbackReason.HardwareFailed);
         var encoderPacket = new Packet(VideoEncoderStatusProtocol.Kind, 8, EncoderStatus: encoder);

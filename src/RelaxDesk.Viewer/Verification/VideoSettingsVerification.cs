@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -23,6 +23,7 @@ public sealed partial class ViewerWindow
             "static" => "test-video-settings-static",
             "video-policy" => "test-video-policy",
             "window-resolution" or "window-resolution-gpu" => "test-window-resolution",
+            "software-encode-budget" => "test-software-pressure",
             "video-quality-budget" => "test-quality-budget",
             "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
             "hardware-encode-fallback" => "test-software",
@@ -65,8 +66,8 @@ public sealed partial class ViewerWindow
         if (mode == "window-resolution-gpu") window.gpuRendering.IsChecked = true;
         if (mode == "experience-preset")
             window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
-        if (mode is "software-encode" or "hardware-encode-fallback" or "host-encoder-policy")
-            window.videoEncoderPreference.SelectedIndex = (int)(mode == "software-encode"
+        if (mode is "software-encode" or "software-encode-budget" or "hardware-encode-fallback" or "host-encoder-policy")
+            window.videoEncoderPreference.SelectedIndex = (int)(mode is "software-encode" or "software-encode-budget"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
         if (mode is "video-quality" or "video-quality-budget")
         {
@@ -114,6 +115,16 @@ public sealed partial class ViewerWindow
                     window.Close(); app.Shutdown(); return;
                 }
                 await Until(() => window.videoSettingsSession?.Ready == true);
+                if (mode == "software-encode-budget")
+                {
+                    await Until(() => window.sessionToolbar is { } toolbar &&
+                        System.Text.RegularExpressions.Regex.IsMatch(toolbar.MediaPathText, @" · (?:[5-9]|1[0-4]) FPS"));
+                    if (window.videoSettingsSession!.Current.FramesPerSecond != 30)
+                        throw new IOException("CPU pacing changed the negotiated frame-rate setting");
+                    Console.WriteLine("PASS CPU pressure reduced the effective software encode rate: " + window.sessionToolbar!.MediaPathText);
+                    window.StopConnection(); await running;
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode is "host-encoder-policy" or "host-444-policy")
                 {
                     string policyText = RelaxDesk.Core.Localization.Strings.Get(mode == "host-444-policy"
