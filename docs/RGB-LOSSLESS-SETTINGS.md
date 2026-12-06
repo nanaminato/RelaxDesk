@@ -124,6 +124,8 @@ Viewer 主位图在 WPF 忙于复制缓冲时，按需创建并复用一张同�
 
 正式版本的 `--video-settings-contracts <Host.dll> h264-444` 同时验证最小化时继续接收帧、暂停位图提交，以及恢复窗口后继续提交 4:4:4。最终复测为 22.17 FPS，解码完成至提交的 P95 为 1.09 ms。日志位于 `build/mstsc-chroma-submit-final/h264-444.txt`。
 
+Host 主视频采集线程现在使用可取消的高精度单次定时器等待帧间隔，定时器不可用时用普通有界等待。本机直接请求普通等待 33 ms，32 个样本的 P50/P95 为 46.54/47.96 ms。保持 Viewer、FFmpeg 和 1640×640 合成源一致，交替运行新旧 Host。请求 30 FPS 时，Host 实际发送从 21.51–21.59 FPS 提升到 27.80–27.93 FPS，发送帧间隔 P95 从 47.90–48.01 ms 降到 36.55–36.66 ms。Viewer 的 60 帧 WPF 提交样本为 29.07–29.60 FPS。发送和提交使用不同的采样窗口。日志位于 `build/mstsc-host-frame-timer/chroma-timer-ab-*.txt`。物理桌面和链路仍需复测。[Windows 定时器文档](https://learn.microsoft.com/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)
+
 `--physical-h264-444-tls-dxgi` 对 2560×1440 HDR 实屏的两轮本机 TLS 回环分别测量了 60 帧。解码总时间 P50 为 20.59–21.02 ms。从写入码流到读取 FFmpeg 帧标记为 11.35–11.36 ms，包含 FFmpeg 解码和输出准备。其后的 BGR24 像素管道读取为 8.05–8.21 ms，Viewer 原地扩展为 BGRA 为 1.00–1.04 ms。各阶段独立统计百分位，管道读取耗时也包含等待子进程写出。常规会话未启用这些分段计时。
 
 实屏探针现分别记录 `capture_acquire` 和 `capture_readback`。一轮静止 HDR 桌面的获取 P50 为 18.89 ms，读回 P50 小于 0.01 ms，60 帧都命中缓存。自动滚动窗口未让当前 WGC 采集拿到新鲜帧，该轮无法验证动态实屏的采集耗时。

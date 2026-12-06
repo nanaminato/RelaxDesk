@@ -2164,6 +2164,7 @@ internal static class VideoHostSession
         Exception? producerFailure = null;
         bool forceSoftware = false, forceNextKeyFrame = false, inServiceSecure = false;
         var activeVideo=video?.Current ?? VideoSettingsProtocol.Default;var pacer=new VideoFramePacer();int videoKeyAttempts=0;
+        using var frameWait = new VideoFrameWait(ct);
         bool bitrateOnlySettingsChange = false;
         var softwareEncodeRate = new SoftwareEncodeRate();
         long videoSettingsApplyStarted = 0;
@@ -2231,7 +2232,7 @@ internal static class VideoHostSession
                         {
                             int preBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
                             int preFps = Math.Min(QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, preBitrate), 30);
-                            if (ct.WaitHandle.WaitOne(pacer.Delay(preFps))) break;
+                            if (frameWait.WaitForCancellation(pacer.Delay(preFps))) break;
                             pacer.Started();
                             pacedServiceSecure = true;
                         }
@@ -2324,7 +2325,7 @@ internal static class VideoHostSession
                     if (!pacedServiceSecure)
                     {
                         var delay = pacer.Delay(effectiveFps);
-                        if (delay > TimeSpan.Zero && ct.WaitHandle.WaitOne(delay)) break;
+                        if (delay > TimeSpan.Zero && frameWait.WaitForCancellation(delay)) break;
                     }
                     // RGB and 4:4:4 encode complete images. Keep one pending
                     // frame behind the sender so a slow link cannot waste capture and encode work.

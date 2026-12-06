@@ -188,7 +188,22 @@ internal static class VideoSettingsChecks
         scaledViewer.Presented(Frame(2));
         Check(!scaledViewer.Accept(Frame(1), out _));
         Check(scaledViewer.Accept(Frame(2), out var acceptedCap) && acceptedCap == 720);
-        var pacer=new VideoFramePacer(clock);Check(pacer.Delay(30)==TimeSpan.Zero);pacer.Started();Check(pacer.Delay(30)==TimeSpan.FromMilliseconds(34));clock.Advance(10);Check(pacer.Delay(30)==TimeSpan.FromMilliseconds(24));clock.Advance(24);Check(pacer.Delay(30)==TimeSpan.Zero);pacer.Started();Check(pacer.Delay(60)==TimeSpan.FromMilliseconds(17));clock.Advance(100);Check(pacer.Delay(60)==TimeSpan.Zero&&pacer.Delay(5)==TimeSpan.FromMilliseconds(100));Reject(()=>pacer.Delay(4));Reject(()=>pacer.Delay(145));pacer.Started();Check(pacer.Delay(120)==TimeSpan.FromMilliseconds(9)&&pacer.Delay(144)==TimeSpan.FromMilliseconds(7));
+        var pacer = new VideoFramePacer(clock);
+        Check(pacer.Delay(30) == TimeSpan.Zero);
+        pacer.Started();
+        Check(pacer.Delay(30) == TimeSpan.FromTicks(333_334));
+        clock.Advance(10);
+        Check(pacer.Delay(30) == TimeSpan.FromTicks(233_334));
+        clock.Advance(24);
+        Check(pacer.Delay(30) == TimeSpan.Zero);
+        pacer.Started();
+        Check(pacer.Delay(60) == TimeSpan.FromTicks(166_667));
+        clock.Advance(100);
+        Check(pacer.Delay(60) == TimeSpan.Zero && pacer.Delay(5) == TimeSpan.FromMilliseconds(100));
+        Reject(() => pacer.Delay(4));
+        Reject(() => pacer.Delay(145));
+        pacer.Started();
+        Check(pacer.Delay(120) == TimeSpan.FromTicks(83_334) && pacer.Delay(144) == TimeSpan.FromTicks(69_445));
         using var bytes=new MemoryStream();await MediaProtocol.Write(bytes,Frame(3) with{DisplayGeneration=2});bytes.Position=0;var read=await MediaProtocol.Read(bytes,displayGeneration:true,videoGeneration:true);Check(read.VideoGeneration==3&&read.DisplayGeneration==2);
         foreach((bool display,bool video) in new[]{(false,true),(true,false),(false,false)}){bytes.Position=0;bool rejected=false;try{await MediaProtocol.Read(bytes,displayGeneration:display,videoGeneration:video);}catch(InvalidDataException){rejected=true;}Check(rejected);}
         using var old=new MemoryStream();await MediaProtocol.Write(old,Frame(0));old.Position=0;Check((await MediaProtocol.Read(old)).VideoGeneration==0);old.Position=0;bool refused=false;try{await MediaProtocol.Read(old,videoGeneration:true);}catch(InvalidDataException){refused=true;}Check(refused);

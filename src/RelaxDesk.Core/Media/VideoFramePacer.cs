@@ -7,8 +7,8 @@ public sealed class VideoFramePacer(TimeProvider? time=null)
     {
         if(framesPerSecond is <5 or >144)throw new ArgumentOutOfRangeException(nameof(framesPerSecond));
         if(last is null)return TimeSpan.Zero;
-        double remaining=1000d/framesPerSecond-clock.GetElapsedTime(last.Value).TotalMilliseconds;
-        return TimeSpan.FromMilliseconds(Math.Max(0,Math.Ceiling(remaining)));
+        long intervalTicks = (TimeSpan.TicksPerSecond + framesPerSecond - 1) / framesPerSecond;
+        return TimeSpan.FromTicks(Math.Max(0, intervalTicks - clock.GetElapsedTime(last.Value).Ticks));
     }
     public void Started()=>last=clock.GetTimestamp();
 }

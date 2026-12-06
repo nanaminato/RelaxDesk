@@ -11,6 +11,15 @@ public static class WindowsContracts
     {
         int count = 0;
         void Check(bool result) { if (!result) throw new InvalidDataException($"Windows contract {count + 1} failed"); count++; }
+        using (var stop = new CancellationTokenSource())
+        using (var frameWait = new VideoFrameWait(stop.Token))
+        {
+            Check(!frameWait.WaitForCancellation(TimeSpan.Zero));
+            Check(!frameWait.WaitForCancellation(TimeSpan.FromMilliseconds(12)));
+            stop.CancelAfter(TimeSpan.FromMilliseconds(30));
+            Check(frameWait.WaitForCancellation(TimeSpan.FromSeconds(2)));
+            Check(frameWait.WaitForCancellation(TimeSpan.Zero));
+        }
         Check(KeyboardInjectionFlags.ForVirtualKey(0x41, false) == 0);
         Check(KeyboardInjectionFlags.ForVirtualKey(0x08, true) == 2);
         Check(KeyboardInjectionFlags.ForVirtualKey(0xA2, false) == 0);
@@ -125,6 +134,6 @@ public static class WindowsContracts
         Check(wgcTracker.ObserveWgc(null, 4) is { Mode: RemoteCursorMode.Default });
         Check(wgcTracker.ObserveWgc(text with { PointerVisible = false }, 4) is { Mode: RemoteCursorMode.Hidden });
         Check(wgcTracker.ObserveWgc(embedded, 4) is { Mode: RemoteCursorMode.HostManaged });
-        Console.WriteLine($"PASS {count} native ABI/metadata/pointer contracts; no capture or input");
+        Console.WriteLine($"PASS {count} Windows ABI, metadata, pointer and frame wait contracts");
     }
 }
