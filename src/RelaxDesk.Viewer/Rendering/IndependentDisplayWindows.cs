@@ -108,6 +108,7 @@ public sealed partial class ViewerWindow
         bool transportLost = false;
         long firstDecodedAt = 0;
         PipelineMetrics? metrics = null;
+        long bitmapDecodeManagedBytes = 0;
         long timeline = independentDisplayClock;
         double? firstSubmitMilliseconds = null;
         try
@@ -126,6 +127,7 @@ public sealed partial class ViewerWindow
                     return;
                 }
                 using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: false);
+                byte[]? pixels = null;
                 while (true)
                 {
                     var frame = attachment.Channel.Read(frameToken).GetAwaiter().GetResult();
@@ -133,11 +135,15 @@ public sealed partial class ViewerWindow
                         throw new InvalidDataException("Independent frame has an unexpected video generation");
                     metrics?.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
                     long started = Stopwatch.GetTimestamp();
-                    var pixels = decoder.Decode(frame.Data, frame.Timestamp100ns);
+                    long allocationStart = metrics is null ? 0 : GC.GetAllocatedBytesForCurrentThread();
+                    pixels ??= new byte[checked(region.VideoRegion.Width * region.VideoRegion.Height * 4)];
+                    bool decoded = decoder.DecodeInto(frame.Data, frame.Timestamp100ns, pixels);
+                    if (metrics is not null) bitmapDecodeManagedBytes += GC.GetAllocatedBytesForCurrentThread() - allocationStart;
                     metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-                    if (pixels is null) continue;
+                    if (!decoded) continue;
                     MarkFirstDecoded();
                     started = Stopwatch.GetTimestamp();
+                    // The frozen bitmap has its own pixels, so the worker can reuse the decoder buffer.
                     var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32,
                         null, pixels, frame.Width * 4);
                     bitmap.Freeze();
@@ -181,6 +187,7 @@ public sealed partial class ViewerWindow
                     $"display_media_receive display={region.DisplayId} display_generation={region.Generation} video_generation={settings.Generation} frames={snapshot.Frames} application_bytes={snapshot.ApplicationBytes} elapsed_s={snapshot.ElapsedSeconds:F3}");
                 if (firstSubmitMilliseconds is { } first)
                     report += FormattableString.Invariant($" first_submit_session_ms={first:F3}");
+                if (nativeHandle == 0) report += FormattableString.Invariant($" bitmap_decode_managed_bytes={bitmapDecodeManagedBytes}");
                 report += " " + timing;
                 independentMetricsForVerification?.Invoke(report);
                 if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(report);

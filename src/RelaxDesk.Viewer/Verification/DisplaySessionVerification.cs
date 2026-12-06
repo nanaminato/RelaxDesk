@@ -15,12 +15,12 @@ public sealed partial class ViewerWindow
 {
     internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false,
         bool independent=false, bool oversized=false, bool gpuFallback=false, bool capped=false, bool recoverStream=false,
-        bool stallFirstFrame=false)
+        bool stallFirstFrame=false, bool sustainedBitmap=false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] =
-            stallFirstFrame ? "4k-first-frame-stall" : recoverStream ? "4k-recovery" : capped ? "4k-capped" : oversized ? "4k" : "1";
+            sustainedBitmap ? "4k-bitmap-sustained" : stallFirstFrame ? "4k-first-frame-stall" : recoverStream ? "4k-recovery" : capped ? "4k-capped" : oversized ? "4k" : "1";
         if(!hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))start.ArgumentList.Add(hostPath);foreach(string arg in new[]{"127.0.0.1",port.ToString(),initializationRace?"test-topology-init-race":topology?"test-topology":"test-displays"})start.ArgumentList.Add(arg);
         using var host=Process.Start(start)??throw new IOException("Display test Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host bootstrap missing");
@@ -99,6 +99,17 @@ public sealed partial class ViewerWindow
                     }
                     await Until(() => window.displayWindows.Count(view => view.IndependentFrame) == 2)
                         .WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
+                    if (sustainedBitmap)
+                    {
+                        byte[] marker = new byte[4];
+                        await Until(() => window.displayWindows.All(view =>
+                        {
+                            if (view.Brush.ImageSource is not BitmapSource source) return false;
+                            source.CopyPixels(new Int32Rect(1920, 1080, 1, 1), marker, 4, 0);
+                            return marker[1] > 100;
+                        })).WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
+                        Console.WriteLine("PASS both independent bitmap windows present the final changed frame");
+                    }
                     foreach (var view in window.displayWindows)
                     {
                         if (gpu && (!gpuFallback || view.Region.DisplayId != "test-left"))
@@ -219,6 +230,20 @@ public sealed partial class ViewerWindow
                         if (samples.Length == 0 || samples.Any(sample => !double.IsFinite(sample) || sample < 0))
                             throw new IOException($"Missing independent Viewer diagnostics for {id}");
                         firstSubmissions.Add(samples.Min());
+                        if (sustainedBitmap)
+                        {
+                            const string allocation = "bitmap_decode_managed_bytes=";
+                            var measurement = independentMetrics.FirstOrDefault(report =>
+                                report.StartsWith($"display_media_receive display={id} ", StringComparison.Ordinal) &&
+                                report.Contains($" video_generation={initialVideoGeneration} frames=12 ", StringComparison.Ordinal) &&
+                                report.Contains("bitmap_submit_samples=12 ", StringComparison.Ordinal));
+                            string? allocated = measurement?.Split(' ').SingleOrDefault(field => field.StartsWith(allocation, StringComparison.Ordinal));
+                            if (allocated is null || !long.TryParse(allocated.AsSpan(allocation.Length),
+                                    System.Globalization.CultureInfo.InvariantCulture, out long bytes) || bytes < 0 ||
+                                bytes >= 2L * 3840 * 2160 * 4)
+                                throw new IOException($"Expected one reused 4K decode buffer across 12 frames for {id}: {measurement}");
+                            Console.WriteLine(measurement);
+                        }
                     }
                     Console.WriteLine("PASS independent Viewer streams report separate decode and presentation timings");
                     Console.WriteLine(FormattableString.Invariant(
@@ -439,7 +464,7 @@ public sealed partial class ViewerWindow
                 foreach (string id in new[] { "test-primary", "test-left" })
                 {
                     if (!text.Split('\n').Any(line => line.Contains($"display_media_metrics display={id} ") &&
-                        line.Contains(" frames=1 ") && line.Contains("encode_p95_ms=") && line.Contains("send_p95_ms=") &&
+                        line.Contains(sustainedBitmap ? " frames=12 " : " frames=1 ") && line.Contains("encode_p95_ms=") && line.Contains("send_p95_ms=") &&
                         !line.Contains("capture_p95_ms=")))
                         throw new IOException($"Missing independent media diagnostics for {id}");
                 }

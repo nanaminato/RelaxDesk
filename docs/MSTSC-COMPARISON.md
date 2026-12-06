@@ -180,6 +180,8 @@ Viewer 的位图逐屏窗口会在直连会话中请求独立媒体，并用当�
 
 逐屏软编复用该流的 DXGI 读回缓冲及缩放输出缓冲。缓冲仅供编码线程使用，在重绑定时随旧编码器释放。像素契约验证了连续缩放时重复写入同一输出缓冲。本机 2560×1440 单屏已通过 GDI 软编缩放到 1280×720，以及 DXGI 全分辨率硬编的证书固定 TLS 首帧验证。
 
+Viewer 为每条独立位图流复用一块 BGRA 解码输出缓冲，冻结的 WPF 位图持有自己的像素副本。运行 `RelaxDesk.Viewer.exe --dual-4k-display-window-contracts <Host.dll> sustained`，可让两条合成 4K TLS 流各提交 12 帧并核对末帧变色。解码工作线程的每流托管分配从 398.14–398.16 MB 降至 33.18–33.26 MB，包含一次像素缓冲分配。该计数覆盖解码调用，WPF 位图内存及物理双屏表现需单独测量。对照日志位于 `build/mstsc-sustained-independent-before` 和 `build/mstsc-sustained-independent-after`。
+
 逐屏软编按最近八次缩放和编码耗时独立调整该流的帧率上限，初始化耗时不计入样本。Host 的详细日志按显示器记录限帧变化。本机 GDI 采集从 2560×1440 缩放到 1280×720，八个连续关键帧均通过 TLS 解码，计算上限由请求的 144 FPS 降至 41 FPS。该上限来自编码耗时，实测呈现帧率和多路总 CPU 占用需另行测量。
 
 逐屏硬编初始化失败时，Host 记录显示器和视频代次，并在同一独立流上尝试软件 H.264。`RelaxDesk.Smoke --independent-display-capture-hardware-fallback` 注入初始化故障后，使用本机 2560×1440 DXGI 采集，在已绑定的 TLS 流上发送并解码首个软件关键帧。

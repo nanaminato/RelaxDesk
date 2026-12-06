@@ -143,7 +143,8 @@ internal static class VideoHostSession
         var displaySelection=synthetic?testDisplay:lockedDisplay??WindowsDisplaySelection.ForSharing(selectedDisplay, out independentOnly);
         string? fixtureDisplayMode = synthetic && backend == "test-displays"
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") : null;
-        bool fixtureOversizedDisplays = fixtureDisplayMode is "4k" or "4k-capped" or "4k-recovery" or "4k-first-frame-stall";
+        bool fixtureSustainedDisplay = fixtureDisplayMode == "4k-bitmap-sustained";
+        bool fixtureOversizedDisplays = fixtureSustainedDisplay || fixtureDisplayMode is "4k" or "4k-capped" or "4k-recovery" or "4k-first-frame-stall";
         bool fixtureDisplays = fixtureDisplayMode == "1" || fixtureOversizedDisplays;
         int fixtureDisplayDrops = 0;
         bool fixtureOversizedQualityFallback = backend == "test-quality-budget" &&
@@ -1375,21 +1376,34 @@ internal static class VideoHostSession
                                 pixels[i + (region.DisplayId == "test-primary" ? 2 : 0)] = 220;
                                 pixels[i + 3] = 255;
                             }
+                            var keys = new (EncodedVideo Frame, long EncodeMicroseconds)[fixtureSustainedDisplay ? 2 : 1];
                             using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false,
                                 settings.FramesPerSecond, settings.Bitrate, gopSeconds, rateControl, qualityQp))
                             {
                                 var control = fixtureCodec.ReadRateControl();
                                 HostSessionLog.Write($"test_display_encoder display={id} bitrate={settings.Bitrate} generation={settings.Generation} fps={settings.FramesPerSecond} gop={fixtureCodec.ReadGopFrames()} rate_mode={control?.Mode} mean_bitrate={control?.MeanBitrate}");
-                                long encodeStarted = Stopwatch.GetTimestamp();
-                                var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
-                                var frame = new MediaFrame(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
-                                    false, 0, (long)Stopwatch.GetElapsedTime(encodeStarted).TotalMicroseconds,
-                                    [], key.Data, layout.Generation, settings.Generation);
+                                for (int index = 0; index < keys.Length; index++)
+                                {
+                                    if (index != 0)
+                                        for (int pixel = 1; pixel < pixels.Length; pixel += 4) pixels[pixel] = 180;
+                                    long encodeStarted = Stopwatch.GetTimestamp();
+                                    var key = fixtureCodec.EncodeBgra(pixels, index * 333_333L, true);
+                                    if (key is not { KeyFrame: true }) throw new IOException("Fixture keyframe missing");
+                                    keys[index] = (key, (long)Stopwatch.GetElapsedTime(encodeStarted).TotalMicroseconds);
+                                }
+                            }
+                            int frameCount = fixtureSustainedDisplay ? 12 : 1;
+                            for (int index = 0; index < frameCount && Current() && !streamStop.IsCancellationRequested; index++)
+                            {
+                                var key = keys[index == frameCount - 1 ? keys.Length - 1 : 0];
+                                var frame = new MediaFrame(MediaCodec.H264, index + 1, index * 333_333L, width, height, true,
+                                    false, 0, key.EncodeMicroseconds, [], key.Frame.Data, layout.Generation, settings.Generation);
                                 long sendStarted = Stopwatch.GetTimestamp();
                                 await stream.Channel.Write(frame, streamStop.Token);
                                 RecordSent(frame, sendStarted);
+                                independentInputTargets[id] = (layout.Generation, null);
+                                if (index + 1 < frameCount) await Task.Delay(33, streamStop.Token);
                             }
-                            independentInputTargets[id] = (layout.Generation, null);
                             if (fixtureDisplayMode == "4k-recovery" && id == "test-left" &&
                                 Interlocked.Exchange(ref fixtureDisplayDrops, 1) == 0)
                             {
