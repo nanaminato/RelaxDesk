@@ -25,6 +25,10 @@ public static class InteractiveSessionLauncher
     static extern bool AdjustTokenPrivileges(SafeAccessTokenHandle token, bool disableAll,
         ref TokenPrivileges state, uint length, out TokenPrivileges previous, out uint required);
 
+    [DllImport("advapi32.dll", EntryPoint = "AdjustTokenPrivileges", SetLastError = true)]
+    static extern bool RestoreTokenPrivileges(SafeAccessTokenHandle token, bool disableAll,
+        ref TokenPrivileges state, uint length, nint previous, nint required);
+
     sealed class SessionPrivilege : IDisposable
     {
         readonly SafeAccessTokenHandle token;
@@ -44,7 +48,12 @@ public static class InteractiveSessionLauncher
         }
         public void Dispose()
         {
-            try { _ = AdjustTokenPrivileges(token, false, ref previous, 0, out _, out _); }
+            try
+            {
+                if (previous.Count != 0 &&
+                    (!RestoreTokenPrivileges(token, false, ref previous, 0, 0, 0) || Marshal.GetLastWin32Error() != 0))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
             finally { token.Dispose(); }
         }
     }

@@ -73,14 +73,17 @@ public static class ClipboardContentWire
     {
         var budget=IdleBudget(transferTimeout);
         using var idle=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        if(heartbeat)idle.CancelAfter(TimeSpan.FromSeconds(20));
+        // Legacy sessions can remain idle indefinitely, but callers supplying
+        // a read deadline also bound the wait for the first byte.
+        if(heartbeat)idle.CancelAfter(transferTimeout ?? TimeSpan.FromSeconds(20));
+        else if(transferTimeout is not null)idle.CancelAfter(budget);
         byte[] length=new byte[4];
         try
         {
             int first=await stream.ReadAsync(length.AsMemory(0,1),idle.Token);
             if(first==0)throw new EndOfStreamException();
         }
-        catch(OperationCanceledException)when(!ct.IsCancellationRequested){throw new IOException("Clipboard heartbeat expired");}
+        catch(OperationCanceledException)when(!ct.IsCancellationRequested){throw new IOException(heartbeat ? "Clipboard heartbeat expired" : "Clipboard content read stalled");}
         async Task ReadPart(Memory<byte> remaining)
         {
             while(!remaining.IsEmpty)

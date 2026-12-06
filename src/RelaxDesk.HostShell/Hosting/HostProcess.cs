@@ -123,10 +123,29 @@ internal sealed class HostProcess
                 if(line.StartsWith("capture_color "))Emit(new("color",line[14..],SessionId));
             }
         }
-        try { await Task.WhenAll(Read(output), Read(error), child.WaitForExitAsync()); }
+        var exited = child.WaitForExitAsync();
+        var readers = new List<Task> { Read(output), Read(error) };
+        try
+        {
+            while (readers.Count != 0)
+            {
+                var completed = await Task.WhenAny(readers);
+                await completed;
+                readers.Remove(completed);
+            }
+            await exited;
+        }
         catch (Exception e)
         {
             RecordLifecycle($"host_bridge_failed error_type={e.GetType().Name} hresult=0x{e.HResult:X8}");
+            try { if (!child.HasExited) child.Kill(entireProcessTree: true); }
+            catch (Exception failure) when (failure is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                RecordLifecycle($"host_bridge_terminate_failed error_type={failure.GetType().Name} hresult=0x{failure.HResult:X8}");
+            }
+            await exited;
+            try { await Task.WhenAll(readers); }
+            catch { } // The bridge failure is already recorded.
             Diagnostic?.Invoke(e.Message);
         }
         finally

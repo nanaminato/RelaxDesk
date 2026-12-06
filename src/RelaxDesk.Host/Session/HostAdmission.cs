@@ -22,7 +22,9 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
     readonly WindowsTotpPolicyStore totpPolicy = new();
     readonly TotpAttemptLimits totpLimits = new(TimeProvider.System);
     readonly SemaphoreSlim totpInteractions = new(3);
+    const int IngressPerSource = 6;
     readonly SemaphoreSlim ingress = new(16);
+    readonly Dictionary<string, int> ingressBySource = new();
     readonly SemaphoreSlim passwordWork = new(2);
     readonly HashSet<Task> workers = new();
     readonly object sync = new();
@@ -78,9 +80,9 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 {
                     var socket = await listener.AcceptTcpClientAsync(stop);
                     var key = AdmissionRateLimits.AddressKey(((IPEndPoint)socket.Client.RemoteEndPoint!).Address);
-                    if (!ingress.Wait(0)) { socket.Dispose(); continue; }
-                    if (!limits.Take("tls-global", "", 480) || !limits.Take("tls-ip", key, 60))
-                    { ingress.Release(); socket.Dispose(); continue; }
+                    if (!TryAcquireIngress(key)) { socket.Dispose(); continue; }
+                    if (!limits.Take("tls-ip", key, 60) || !limits.Take("tls-global", "", 480))
+                    { ReleaseIngress(key); socket.Dispose(); continue; }
                     var work = Handle(listener, socket, key);
                     lock (sync) workers.Add(work);
                     _ = work.ContinueWith(completed =>
@@ -99,6 +101,28 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         }
     }
 
+    bool TryAcquireIngress(string key)
+    {
+        lock (sync)
+        {
+            int current = ingressBySource.GetValueOrDefault(key);
+            if (current >= IngressPerSource || !ingress.Wait(0)) return false;
+            ingressBySource[key] = current + 1;
+            return true;
+        }
+    }
+
+    void ReleaseIngress(string key)
+    {
+        lock (sync)
+        {
+            int remaining = ingressBySource[key] - 1;
+            if (remaining == 0) ingressBySource.Remove(key);
+            else ingressBySource[key] = remaining;
+            ingress.Release();
+        }
+    }
+
     void Listening() => ShellBridge.Emit("listening", listeningEndpoint!.Address.ToString(),
         listeningEndpoint.Port, serverFingerprint: identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256));
 
@@ -109,9 +133,10 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         bool routed = false;
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(stop);
         handshake.CancelAfter(TimeSpan.FromSeconds(8));
-        var stream = new SslStream(socket.GetStream(), false);
+        SslStream? stream = null;
         try
         {
+            stream = new SslStream(socket.GetStream(), false);
             socket.NoDelay = true;
             await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
@@ -163,8 +188,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         }
         finally
         {
-            try { if (!routed) { socket.Dispose(); stream.Dispose(); } }
-            finally { ingress.Release(); }
+            try { if (!routed) { socket.Dispose(); stream?.Dispose(); } }
+            finally { ReleaseIngress(key); }
         }
     }
 
@@ -459,8 +484,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     await Status(tls, "denied-v2", lifetime.Token);
                     return;
                 }
-                var microphoneDriver = knownBeforeDecision && serviceInputEnabled && hello.DeviceKey is { } publicKey
-                    ? new HostMicrophoneDriver(publicKey,
+                var microphoneDriver = knownBeforeDecision && serviceInputEnabled && HostMicrophoneDriver.ReaderIsolationVerified
+                    ? new HostMicrophoneDriver(key,
                         identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256), () => Known(device))
                     : null;
                 await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, fileRoot,

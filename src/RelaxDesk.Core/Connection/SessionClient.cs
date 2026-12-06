@@ -969,7 +969,12 @@ public sealed class SessionClient : IDisposable
         {
             if (userName is null || !deviceChallenged || issued.Length is < 16 or > 800)
                 throw new InvalidDataException("Invalid device credential");
-            IssuedDeviceCredential = issued;
+            if (deviceKey is not null && Control.RemoteCertificate is { } remote)
+            {
+                using var issuer = X509CertificateLoader.LoadCertificate(remote.GetRawCertData());
+                if (DeviceAdmissionCredential.Verify(issuer, DeviceIdentity.Fingerprint(deviceKey), issued, DateTimeOffset.UtcNow))
+                    IssuedDeviceCredential = issued;
+            }
         }
         if(approval.Input is not null||approval.InputVersion is not (0 or InputProtocol.Version)||approval.InputVersion!=0&&approval.InputVersion!=RequestedInputVersion)throw new AuthenticationException("Unrequested/invalid input version");
         if (deviceKey is not null && (!deviceChallenged || approval.InputVersion != InputProtocol.Version))

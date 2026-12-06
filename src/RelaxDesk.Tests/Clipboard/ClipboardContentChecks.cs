@@ -365,8 +365,18 @@ static class ClipboardContentChecks
             link.Stop();await link.Completion.WaitAsync(TimeSpan.FromSeconds(2));
             Check(eofMemory.Disposed&&!ClipboardFormats.Granted(eofGate).Files);
         }
-        using var partialFrame=new IdleStream(true);var elapsed=System.Diagnostics.Stopwatch.StartNew();
-        try{await ClipboardContentWire.Read(partialFrame,transferTimeout:TimeSpan.FromMilliseconds(100));throw new InvalidOperationException("Partial frame did not time out");}catch(IOException){Check(elapsed.Elapsed<TimeSpan.FromSeconds(2));}
+        foreach (bool prefix in new[] { false, true })
+        {
+            using var stalledFrame = new IdleStream(prefix);
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try
+            {
+                await ClipboardContentWire.Read(stalledFrame, deadline.Token, TimeSpan.FromMilliseconds(100));
+                throw new InvalidOperationException("Stalled clipboard frame did not time out");
+            }
+            catch (IOException) { Check(elapsed.Elapsed < TimeSpan.FromSeconds(2)); }
+        }
         await CheckRecovery(Check);
         await CheckRecoveryStopsAfterAuthenticationFailure(Check);
         await CheckDelayedImages(Check);
