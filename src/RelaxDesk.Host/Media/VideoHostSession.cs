@@ -132,8 +132,9 @@ internal static class VideoHostSession
         var displaySelection=synthetic?testDisplay:lockedDisplay??WindowsDisplaySelection.ForSharing(selectedDisplay, out independentOnly);
         string? fixtureDisplayMode = synthetic && backend == "test-displays"
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") : null;
-        bool fixtureDisplays = fixtureDisplayMode is "1" or "4k";
-        bool fixtureOversizedDisplays = fixtureDisplayMode == "4k";
+        bool fixtureDisplays = fixtureDisplayMode is "1" or "4k" or "4k-capped";
+        bool fixtureOversizedDisplays = fixtureDisplayMode is "4k" or "4k-capped";
+        if (fixtureDisplayMode == "4k-capped") videoPolicy = videoPolicy with { MaximumBitrate = 6_000_000 };
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
         DisplayInfo[]? syntheticTopology = fixtureOversizedDisplays
@@ -142,6 +143,12 @@ internal static class VideoHostSession
             : backend is "test-oversized-udp" or "test-video-policy"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
         independentOnly |= fixtureOversizedDisplays;
+        const int maximumIndependentDisplays = 2;
+        int encoderSlots = maximumIndependentDisplays + 1; // Include the primary preview.
+        bool sharedVideoBudget = independentOnly && (attachments is not null || fixtureDisplays) && elevated is null &&
+            videoPolicy.MaximumBitrate is int cap && cap / encoderSlots >= VideoSettingsProtocol.MinimumBitrate;
+        if (sharedVideoBudget)
+            videoPolicy = videoPolicy with { MaximumBitrate = videoPolicy.MaximumBitrate!.Value / encoderSlots };
         var displays=new HostDisplaySession(displaySelection,fixtureOversizedDisplays ? "test-primary" : synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology,
             fixedTopology:testDisplay is not null, independentOnly: independentOnly);
         int displayVersion=displays?.Version??0;
@@ -1294,9 +1301,10 @@ internal static class VideoHostSession
             var region = layout is null ? null : DisplayWindowLayout.CalculateIndependent(layout, maximumHeight)
                 .FirstOrDefault(item => item.DisplayId == id);
             if (displayRouter is null || (!fixtureDisplays && originalSelection is null) || elevated is not null ||
-                videoPolicy.MaximumBitrate is not null || layout is null || (!independentOnly && layout.Selected != "all") || region is null ||
+                (videoPolicy.MaximumBitrate is not null && !sharedVideoBudget) || layout is null ||
+                (!independentOnly && layout.Selected != "all") || region is null ||
                 packet.DisplayGeneration != layout.Generation || !displays!.Switch.Ready || desktopPause.IsPaused ||
-                displayWorkers.Count >= 2 || displayWorkers.ContainsKey(id))
+                displayWorkers.Count >= maximumIndependentDisplays || displayWorkers.ContainsKey(id))
             {
                 await WriteControl(new(DisplayVideoChannel.UnavailableKind, packet.Sequence, DisplayId: id,
                     DisplayGeneration: packet.DisplayGeneration));
@@ -1340,6 +1348,7 @@ internal static class VideoHostSession
                             using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false,
                                 settings.FramesPerSecond, settings.Bitrate))
                             {
+                                HostSessionLog.Write($"test_display_encoder display={id} bitrate={settings.Bitrate}");
                                 var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
                                 await stream.Channel.Write(new(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
                                     false, 0, 0, [], key.Data, layout.Generation, settings.Generation), streamStop.Token);

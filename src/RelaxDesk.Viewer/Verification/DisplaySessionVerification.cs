@@ -14,11 +14,11 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false,
-        bool independent=false, bool oversized=false, bool gpuFallback=false)
+        bool independent=false, bool oversized=false, bool gpuFallback=false, bool capped=false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = oversized ? "4k" : "1";
+        if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = capped ? "4k-capped" : oversized ? "4k" : "1";
         if(!hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))start.ArgumentList.Add(hostPath);foreach(string arg in new[]{"127.0.0.1",port.ToString(),initializationRace?"test-topology-init-race":topology?"test-topology":"test-displays"})start.ArgumentList.Add(arg);
         using var host=Process.Start(start)??throw new IOException("Display test Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host bootstrap missing");
@@ -57,6 +57,9 @@ public sealed partial class ViewerWindow
                 running=window.ConnectVideo();await Until(()=>window.displaySession?.Ready==true);
                 if (oversized)
                 {
+                    if (capped && (window.videoSettingsSession is not { Current.Bitrate: 2_000_000 } policy ||
+                        !policy.Limits.HasFlag(VideoPolicyLimits.Bitrate)))
+                        throw new IOException("Primary preview did not get one third of the 6 Mbit/s Host cap");
                     var layout = window.displaySession!.Snapshot;
                     bool primaryReady = gpu ? window.gpuViewportActive && window.viewportVideoWidth == 3840 &&
                         window.viewportVideoHeight == 2160 : window.image.Source is BitmapSource { PixelWidth: 3840, PixelHeight: 2160 };
@@ -87,6 +90,15 @@ public sealed partial class ViewerWindow
                         if (!TryMapDisplayWindowInput(view, new System.Windows.Point(0, 0), false, out int x, out int y) ||
                             x != 0 || y != 0)
                             throw new IOException("Independent window did not report display-local input coordinates");
+                    }
+                    if (capped)
+                    {
+                        window.StopConnection();
+                        await running;
+                        await UntilWindowsClosed();
+                        window.Close();
+                        app.Shutdown();
+                        return;
                     }
                     if (gpuFallback)
                     {
@@ -317,11 +329,18 @@ public sealed partial class ViewerWindow
                 topology ? text.Split("display_topology generation=").Length == 7 : text.Split("display_switch generation=").Length == 7);
             if (host.ExitCode != 0 || !displayEvents || !text.Contains("native_live_resources=0"))
                 throw new IOException("Display switch Host lifecycle/cleanup failed");
-            if (oversized &&
+            if (oversized && !capped &&
                 (!text.Contains("test_independent_display_input display=test-primary") ||
                  !text.Contains("test_independent_display_input display=test-left") ||
                  text.Contains("test_independent_display_input display=unauthorized")))
                 throw new IOException("The Host did not enforce independent display input routing");
+            if (capped)
+            {
+                if (!text.Contains("test_display_encoder display=test-primary bitrate=2000000") ||
+                    !text.Contains("test_display_encoder display=test-left bitrate=2000000"))
+                    throw new IOException("Independent displays did not honor their share of the Host bitrate cap");
+                Console.WriteLine("PASS 6 Mbit/s Host budget: 2 Mbit/s configured for each of three encoders");
+            }
             Console.WriteLine("PASS display-switch Host worker join and zero native resources; loopback synthetic source only");
         }
         catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}

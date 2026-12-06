@@ -127,6 +127,8 @@ public sealed class App : Application
                 ViewerWindow.VerifyDisplaySession(app, dual4kGpuHost, gpu: true, independent: true, oversized: true);
             else if (args is ["--dual-4k-gpu-fallback-contracts", var dual4kFallbackHost])
                 ViewerWindow.VerifyDisplaySession(app, dual4kFallbackHost, gpu: true, independent: true, oversized: true, gpuFallback: true);
+            else if (args is ["--dual-4k-bitrate-budget-contracts", var dual4kBudgetHost])
+                ViewerWindow.VerifyDisplaySession(app, dual4kBudgetHost, independent: true, oversized: true, capped: true);
             else if(args is ["--gpu-display-session-contracts",var gpuDisplayHost])ViewerWindow.VerifyDisplaySession(app,gpuDisplayHost,gpu:true);
             else if(args is ["--input-ui-contracts"])ViewerWindow.VerifyInputUi(app);
             else if (args is ["--hwnd-contracts"]) HwndLifecycleVerification.Run(app);
