@@ -27,6 +27,8 @@
 
 使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。当前构建版本及产物位置见 [MSTSC 对齐验收](MSTSC-COMPARISON.md#9-实施顺序与验收)。
 
+本机用 `scripts/verify-role-packages.ps1` 验证解包产物时，将同次构建的 `RelaxDesk.Native.dll` 放在 `-SmokeApplication` 的程序目录，供 H.264 解码和 QUIC 测试使用。启用 `-VerifyAdaptiveIce` 时还需提供用 `-p:RelaxDeskIceTests=true` 构建的 `-TestsApplication`。
+
 | 验收项 | 操作和证据 |
 | --- | --- |
 | 4:4:4 清晰度和耗时 | 在测试文档滚动场景按 [弱网指南](WEAK-NETWORK-TESTING.md) 复测 4:2:0 与 4:4:4。用 [远程位图采样](BENCHMARK-COLLECTION.md#remote-420-and-444-bitmap-collection) 或 Viewer 诊断 ZIP 记录解码样本数、P50/P95、提交速率和实际尺寸。另记链路速率 |
@@ -171,7 +173,7 @@ Samsung SM-X510 上的 ARM64 诊断构建通过临时目录和 Relay 播放合�
 
 可用 `dotnet <RelaxDesk.Smoke.dll> <Host.exe> --audio-recovery-smoke` 复测合成 Host 的实际音频中断处理。用例在回环 TCP 上完成证书固定、密码和设备证明及一次审批，确认新音频第一个样本标记为不连续，旧提议不可重复使用，原控制流仍能返回心跳且原视频序号继续增长。
 
-校验角色 ZIP 时，传入当前版本的 `-SmokeApplication` 及 `-VerifyAudioRecovery`，可对从 ZIP 解压的 Host 执行同一检查。完整角色回归还要求 Smoke 程序目录包含与发布包匹配的 `RelaxDesk.Native.dll`，供其 QUIC 客户端使用。
+校验角色 ZIP 时，传入当前版本的 `-SmokeApplication` 及 `-VerifyAudioRecovery`，可对从 ZIP 解压的 Host 执行同一检查。[角色包验证依赖](#mstsc-对齐双机复测)。
 
 传入 `-VerifyDirectQuicReconnect` 可对解包后的 Host 检查 TCP 首帧之后的直连 QUIC 视频升级、原 TCP 控制流及显式 TCP 模式。
 
