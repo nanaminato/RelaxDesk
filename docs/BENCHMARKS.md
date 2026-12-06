@@ -240,3 +240,25 @@ The fixture uses the same 720p30 synthetic input and alternating order as the pr
 | Constant quality, QP 28 | 35,829 bytes | 13.111 / 13.444 ms |
 
 The comparison measures one local software encoder and a low-motion synthetic input. It does not measure visual quality or the session bitrate budget. The separate Viewer loopback fixture `--video-settings-contracts <Host.dll> video-quality-budget` uses a complex synthetic frame to exercise the budget and confirms a software CBR keyframe after fallback.
+
+### QUIC video fragmentation and single-parity FEC model
+
+```powershell
+dotnet run --project src/RelaxDesk.Tests -c Release -- --datagram-loss-model
+dotnet run --project src/RelaxDesk.Tests -c Release -- --datagram-slice-loss
+```
+
+The production frame writer supplies the fragment counts and application datagram sizes below. The budgets are QUIC DATAGRAM payload sizes in bytes. The Windows native transport gets its send limit from MsQuic and the attachment selects the smaller of that limit and the peer's receive budget.
+
+The completion model assumes independent loss per datagram and no deadline expiry. With `n` data datagrams and loss probability `p`, frame completion is `(1-p)^n`. One hypothetical XOR parity datagram can recover one missing data datagram if parity arrives, increasing completion to `(1-p)^n × (1+np)`. The byte cost assumes one extra datagram the size of the largest data datagram, before QUIC and IP overhead.
+
+| Budget | Frame KiB | Data datagrams | Extra bytes with parity | Completion at 1% loss | Completion with parity at 1% loss |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 900 | 8 | 10 | 10.63% | 90.44% | 99.48% |
+| 900 | 64 | 75 | 1.34% | 47.06% | 82.35% |
+| 900 | 256 | 298 | 0.34% | 5.00% | 19.91% |
+| 1200 | 8 | 8 | 14.25% | 92.27% | 99.66% |
+| 1200 | 64 | 56 | 1.80% | 56.96% | 88.86% |
+| 1200 | 256 | 223 | 0.45% | 10.63% | 34.34% |
+
+Keep the negotiated payload budget and defer a wire-format change for frame-wide parity. At 1% independent loss, one parity datagram still leaves most 256 KiB frames incomplete. Path MTU, burst losses, shared QUIC packets and latency under the playout deadline require network tests before choosing a smaller budget or evaluating parity across smaller groups.

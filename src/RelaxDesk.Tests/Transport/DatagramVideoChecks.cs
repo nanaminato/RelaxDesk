@@ -5,6 +5,33 @@ using RelaxDesk.Core;
 
 internal static class DatagramVideoChecks
 {
+    public static async Task MeasureLossModel()
+    {
+        Console.WriteLine("Budget | Frame KiB | Fragments | Parity byte cost | No FEC (0.1% / 1%) | One parity (0.1% / 1%)");
+        foreach (int budget in new[] { 900, QuicMediaAttachment.MaxDatagramBytes })
+        {
+            foreach (int frameKiB in new[] { 8, 64, 256 })
+            {
+                int fragments = 0, bytes = 0, largest = 0;
+                var channel = new DatagramVideoChannel(budget, (fragment, _) =>
+                {
+                    fragments++;
+                    bytes += fragment.Length;
+                    largest = Math.Max(largest, fragment.Length);
+                    return ValueTask.CompletedTask;
+                }, _ => throw new InvalidOperationException("Sender does not receive video"), videoGeneration: true);
+                await channel.Write(new MediaFrame(MediaCodec.H264, 1, 50, 1280, 720, true, false,
+                    0, 0, [], new byte[frameKiB * 1024], VideoGeneration: 2), CancellationToken.None);
+
+                static double Complete(int data, double loss) => Math.Pow(1 - loss, data);
+                // All data arrives, or exactly one data datagram is lost and parity arrives.
+                static double Recoverable(int data, double loss) => Complete(data, loss) * (1 + data * loss);
+                Console.WriteLine(FormattableString.Invariant(
+                    $"{budget} | {frameKiB} | {fragments} | {(double)largest / bytes:P2} | {Complete(fragments, .001):P2} / {Complete(fragments, .01):P2} | {Recoverable(fragments, .001):P2} / {Recoverable(fragments, .01):P2}"));
+            }
+        }
+    }
+
     public static async Task<int> VerifySliceLoss()
     {
         var packets = new List<ReadOnlyMemory<byte>>();

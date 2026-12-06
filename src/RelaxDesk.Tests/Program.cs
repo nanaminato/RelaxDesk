@@ -6,6 +6,7 @@ if (args is ["--pipeline-metrics"]) { Console.WriteLine($"PASS {await MetricsChe
 if (args is ["--display-window-layout"]) { DisplayWindowLayoutChecks.Run(); return; }
 if (args is ["--automatic-quality-network-model"]) { AutomaticQualityNetworkChecks.Run(report: true); return; }
 if (args is ["--datagram-slice-loss"]) { await DatagramVideoChecks.VerifySliceLoss(); return; }
+if (args is ["--datagram-loss-model"]) { await DatagramVideoChecks.MeasureLossModel(); return; }
 if (args is ["--microphone-contracts"]) { await MicrophoneChecks.Run(); return; }
 if (args is ["--totp-admission"]) { TotpAdmissionChecks.Run(); return; }
 if (args is ["--clipboard-content"]) { await ClipboardContentChecks.Run(); return; }
