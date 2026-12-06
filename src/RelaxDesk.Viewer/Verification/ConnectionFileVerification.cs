@@ -1,0 +1,75 @@
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using RelaxDesk.Core;
+using RelaxDesk.Windows;
+
+namespace RelaxDesk.Viewer;
+
+internal static class ConnectionFileVerification
+{
+    internal static void Run()
+    {
+        string hostPin = new('A', 64), directoryPin = new('B', 64);
+        var directory = new DeviceDirectorySettings(new Uri("https://directory.example/"), Guid.NewGuid(), directoryPin);
+        var relay = new DeviceRelayTarget(directory, "123456789", hostPin);
+        var direct = new ConnectionEndpoint("desk.example", 48200);
+        var profile = new SavedComputer(Guid.NewGuid(), "测试", direct, null, "local-user",
+            ViewerPreferences.OfficeDefaults with
+            {
+                FramesPerSecond = 60,
+                MicrophoneDeviceId = "local-microphone-id",
+                LoginNames = [new("other.example:48200", "private-login-name")]
+            }, Guid.NewGuid(), true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)
+        {
+            VerifiedHostFingerprint = hostPin,
+            AdditionalDirectoryAliases = [relay],
+            AdditionalEndpoints = [new("backup.example", 48200)],
+            PathPreference = ConnectionPathPreference.SpecifiedDirect,
+            RequiredDirectEndpoint = direct
+        };
+        int checks = 0;
+        void Check(bool result)
+        {
+            if (!result) throw new InvalidOperationException($"Connection file contract {checks + 1} failed");
+            checks++;
+        }
+        void Reject(Action action)
+        {
+            try { action(); }
+            catch (Exception error) when (error is InvalidDataException or JsonException) { checks++; return; }
+            throw new InvalidOperationException($"Connection file contract {checks + 1} accepted invalid data");
+        }
+        byte[] data = ComputerConnectionFile.From(profile, null).Encode();
+        string json = Encoding.UTF8.GetString(data);
+        foreach (var excluded in new[] { "credentialId", "lastConnectedAt", "verifiedHostFingerprint",
+            profile.Id.ToString(), profile.CredentialId.ToString()!, "local-microphone-id", "private-login-name", directoryPin })
+            Check(!json.Contains(excluded, StringComparison.Ordinal));
+        var file = ComputerConnectionFile.Decode(data);
+        Check(file.Name == profile.Name && file.Endpoint == direct && file.HostFingerprint == hostPin &&
+            file.Preferences.FramesPerSecond == 60 && file.UserName == profile.UserName);
+        Reject(() => file.CreateComputer("", []));
+        Reject(() => file.CreateComputer(directoryPin, []));
+        var restored = file.CreateComputer(hostPin, [directory]);
+        Check(restored.Id != profile.Id && restored.CredentialId is null && restored.LastConnectedAt is null && !restored.Favorite);
+        Check(restored.RequiredDirectEndpoint == direct && restored.AdditionalEndpoints!.SequenceEqual(profile.AdditionalEndpoints!) &&
+            restored.AdditionalDirectoryAliases!.Single() == relay);
+        Check(file.CreateComputer(hostPin, []).AdditionalDirectoryAliases!.Single().Directory.CertificateSha256 is null);
+
+        var relayOnly = profile with { Endpoint = null, Relay = relay, AdditionalDirectoryAliases = null,
+            PathPreference = ConnectionPathPreference.RelayOnly, RequiredDirectEndpoint = null };
+        Check(ComputerConnectionFile.Decode(ComputerConnectionFile.From(relayOnly, null).Encode())
+            .CreateComputer(hostPin, [directory]).Relay == relay);
+        var noPin = profile with { VerifiedHostFingerprint = null, AdditionalDirectoryAliases = null };
+        var unpinned = ComputerConnectionFile.Decode(ComputerConnectionFile.From(noPin, null).Encode());
+        Check(unpinned.HostFingerprint is null && unpinned.CreateComputer(hostPin, []).VerifiedHostFingerprint == hostPin);
+        Reject(() => ComputerConnectionFile.Decode(new byte[ComputerConnectionFile.MaximumBytes + 1]));
+        Reject(() => ComputerConnectionFile.Decode(Encoding.UTF8.GetBytes(json.Replace("\"version\": 1", "\"version\": 2"))));
+        Reject(() => ComputerConnectionFile.Decode(Encoding.UTF8.GetBytes(json.Replace("\"version\": 1", "\"version\": 1, \"version\": 1"))));
+        Reject(() => ComputerConnectionFile.Decode(Encoding.UTF8.GetBytes(json.Replace("\"version\": 1", "\"version\": 1, \"password\": \"fixture\""))));
+        Reject(() => (file with { Name = "test\nvalue" }).Encode());
+        Reject(() => (file with { AdditionalEndpoints = [direct] }).Encode());
+        Reject(() => (file with { Preferences = file.Preferences with { MicrophoneDeviceId = "non-portable" } }).Encode());
+        Console.WriteLine($"PASS {checks} connection file serialization, bounds, credential isolation and fingerprint contracts");
+    }
+}

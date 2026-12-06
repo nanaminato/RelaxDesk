@@ -124,6 +124,7 @@ public sealed class App : Application
             else if (args is ["--device-session-contracts", var sessionHost, var sessionOutput]) ComputerManagerWindow.VerifySessions(app, sessionHost, sessionOutput);
             else if (args is ["--device-manager-contracts", var statusHost, var deviceOutput]) ComputerManagerWindow.Verify(app, statusHost, deviceOutput);
             else if (args is ["--credential-contracts"]) ViewerWindow.VerifySavedCredentials(app);
+            else if (args is ["--connection-file-contracts"]) ConnectionFileVerification.Run();
             else if (args is ["--design-contracts", var designOutput]) ViewerWindow.VerifyDesign(app, designOutput);
             else if (args is ["--clipboard-paste-window"]) ClipboardPasteWindowVerification.Run(app);
             else if (args is ["--keyboard-contracts"]) KeyboardFocusVerification.Run(app);
