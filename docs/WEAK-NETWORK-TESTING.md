@@ -17,6 +17,14 @@
 
 0.3 源码将界面的数值乘以 1024，因此表中向下取整。直接输入 500/250/100 分别约为 4.10/2.05/0.82 Mbit/s。Clumsy 与 Linux 的字节计数位置及限速机制不同，原始结果应标注工具和实际校准值，不混成同一组。
 
+### 本机 QUIC 画质对照
+
+`RelaxDesk.Smoke <Host.dll> --quic-adaptive-quality B fixed` 和 `RelaxDesk.Smoke <Host.dll> --quic-adaptive-quality B smoothness` 依序运行同一合成 Host 和 QUIC 媒体通道。两轮采用相同的初始 30 FPS、8 Mbit/s 和 1080p 上限。档位也接受 `A` 或 `C`；`bandwidth` 使用省流优先的起始参数。Host 和 Smoke 需要同次构建的 Windows 原生 DLL。
+
+每轮按约 12 秒基线、45 秒弱网、42 秒恢复运行。回环转发器只整形 Host 发往 Viewer 的加密 UDP 载荷，下行队列最多保留 128 个包并分开记录抽样丢包和溢出。TCP/TLS 控制继续走本机原链路。JSON 行记录阶段内收到的媒体帧、应用字节、UDP 载荷字节、接收间隔和 RTT 分位数，还记录视频设置请求及实际解码成功的新代次关键帧。该入口用于验证视频路径和策略时序，物理双机及 MSTSC 对照按照下文的完整链路矩阵执行。
+
+本机第一对 B 档试跑中，固定与流畅优先的弱网阶段分别接收 7.49 和 7.23 FPS，收帧间隔 P95 分别为 311.31 和 311.37 ms。流畅优先从限流开始至首次降档请求为 25.23 秒，新代次关键帧在请求后 1.38 秒解码。切回未整形路径后，目标恢复到 27 FPS、7.5 Mbit/s。固定模式只固定 Viewer 的请求，Host 仍可在协商范围内调整实际编码速度。原始日志位于 `build/mstsc-quic-live-quality/profile-B-{fixed,smoothness}.txt`。
+
 ## 2. Windows 快速排查：Clumsy
 
 1. 在 Host 本地控制台，以管理员权限运行 [Clumsy 0.3](https://github.com/jagt/clumsy/releases/tag/0.3)。它用 WinDivert 过滤；旧版若没有 Bandwidth，只用于验证延时/丢包。不要用单机回环代替双机，因为[回环的方向和重复拦截规则不同](https://jagt.github.io/clumsy/manual.html)。

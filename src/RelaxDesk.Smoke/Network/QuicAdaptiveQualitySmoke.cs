@@ -1,0 +1,208 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using RelaxDesk.Core;
+using RelaxDesk.Windows;
+
+internal static class QuicAdaptiveQualitySmoke
+{
+    const int FpsCeiling = 30, BitrateCeiling = 8_000_000;
+    static readonly TimeSpan[] Durations = [TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(42)];
+    static readonly string[] Phases = ["baseline", "impaired", "recovery"];
+
+    public static async Task Run(string application, string profile, string mode)
+    {
+        var (bitsPerSecond, delayMs, lossProbability) = profile switch
+        {
+            "A" => (4_000_000, 30, .005),
+            "B" => (2_000_000, 60, .02),
+            "C" => (800_000, 100, .05),
+            _ => throw new ArgumentException("Expected weak network profile A, B or C", nameof(profile))
+        };
+        AutomaticQualityPreference preference = mode switch
+        {
+            "fixed" or "smoothness" => AutomaticQualityPreference.Smoothness,
+            "bandwidth" => AutomaticQualityPreference.Bandwidth,
+            _ => throw new ArgumentException("Expected fixed, smoothness or bandwidth", nameof(mode))
+        };
+        bool adaptive = mode != "fixed";
+        using var reservation = new TcpListener(IPAddress.Loopback, 0);
+        reservation.Start();
+        int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+        reservation.Stop();
+        using var host = Process.Start(ChildProcess.Create(application, "127.0.0.1", port.ToString(), "test-window-resolution"))
+            ?? throw new IOException("Host launch failed");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(125));
+        var ct = deadline.Token;
+        using var budget = new NetworkImpairmentRelay.SharedBudget(bitsPerSecond / 8);
+        UdpLossRelay? relay = null;
+        using var client = new SessionClient
+        {
+            Network = NetworkMode.Udp,
+            RequestVideoScaling = true,
+            RequestPointerSync = true,
+            RequestEncoderStatus = true,
+            RequestedInitialVideoSettings = AutomaticVideoQuality.Initial(FpsCeiling, BitrateCeiling, 1, true, preference),
+            ConnectQuic = (endpoint, certificate) =>
+            {
+                relay = new UdpLossRelay(endpoint, queueDownstream: true);
+                return WindowsQuicDatagrams.Connect(relay.Endpoint, certificate);
+            }
+        };
+        Task<string>? hostLog = null;
+        try
+        {
+            for (int i = 0; i < 3; i++)
+                if (await host.StandardOutput.ReadLineAsync(ct) is null)
+                    throw new IOException("Host exited before advertising the fixture");
+            var connecting = client.ConnectByApproval("127.0.0.1", port, ct);
+            if (!(await host.StandardOutput.ReadLineAsync(ct) ?? "").Contains("APPROVE", StringComparison.Ordinal))
+                throw new IOException("Host approval prompt missing");
+            await host.StandardInput.WriteLineAsync("APPROVE");
+            await host.StandardInput.FlushAsync(ct);
+            hostLog = host.StandardOutput.ReadToEndAsync(ct);
+            await connecting;
+            if (client.Video.TransportName != "UDP" || relay is null || !client.SupportsVideoScaling || client.VideoSettings is null)
+                throw new IOException("Expected a QUIC video connection with negotiated scaling");
+
+            var settings = new ViewerVideoSettings(client.VideoSettings, initialLimits: client.VideoLimits, allowScaling: true);
+            var quality = new AutomaticVideoQuality(preference);
+            Console.WriteLine(JsonSerializer.Serialize(new { profile, mode, bitsPerSecond, delayMs, lossProbability, initial = settings.Current }));
+            await Measure(client, relay, budget, settings, quality, adaptive, TimeSpan.FromMilliseconds(delayMs), lossProbability, ct);
+            client.Dispose();
+            await host.WaitForExitAsync(ct);
+            var log = await hostLog;
+            if (host.ExitCode != 0 || !log.Contains("session_cleanup native_live_resources=0", StringComparison.Ordinal))
+                throw new IOException("Host failed to clean up the weak network session");
+            Console.WriteLine("PASS three live QUIC phases, authenticated TLS control and clean Host shutdown; timing ends at receipt or keyframe decode");
+        }
+        finally
+        {
+            client.Dispose();
+            if (relay is not null) await relay.DisposeAsync();
+            if (!host.HasExited) { host.Kill(true); await host.WaitForExitAsync(); }
+        }
+    }
+
+    static async Task Measure(SessionClient client, UdpLossRelay relay, NetworkImpairmentRelay.SharedBudget budget,
+        ViewerVideoSettings settings, AutomaticVideoQuality quality, bool adaptive, TimeSpan delay, double lossProbability, CancellationToken ct)
+    {
+        var total = Stopwatch.StartNew();
+        var phaseClock = Stopwatch.StartNew();
+        var metrics = new PipelineMetrics();
+        var media = client.Video.Read(ct);
+        var control = SessionControl.Read(client.Control, ct);
+        var tick = Task.Delay(TimeSpan.FromSeconds(1), ct);
+        long frames = 0, bytes = 0, previousFrameAt = 0, sequence = 0, ping = 0, pingAt = 0;
+        long startingWireBytes = relay.DownstreamBytes;
+        int startingDrops = relay.Dropped, startingOverflow = relay.DelayQueueDrops;
+        int phase = 0, pongs = 0, decodedGeneration = 0;
+        int keyRequested = 0;
+        long nextKeyRequest = 0;
+        VideoEncoderStatus? encoder = null;
+        client.MissingVideoTailDetected = () => Interlocked.Exchange(ref keyRequested, 1);
+        while (true)
+        {
+            await Task.WhenAny(control, media, tick);
+            ct.ThrowIfCancellationRequested();
+            if (control.IsCompleted)
+            {
+                var packet = await control;
+                if (VideoSettingsProtocol.IsState(packet.Kind))
+                {
+                    if (settings.Receive(packet)) Interlocked.Exchange(ref keyRequested, 1);
+                }
+                else if (packet.Kind == "pong-v2" && ping != 0 && packet.Sequence == ping)
+                {
+                    client.ObserveControlPong(packet);
+                    double rtt = Stopwatch.GetElapsedTime(pingAt).TotalMilliseconds;
+                    metrics.Add("control_rtt", rtt);
+                    ping = 0;
+                    pongs++;
+                    var network = client.ReadVideoNetworkStatistics();
+                    if (network?.Quic is { RttMicroseconds: > 0 } path)
+                        metrics.Add("quic_rtt", path.RttMicroseconds / 1000d);
+                    if (adaptive && settings.Ready && quality.Observe(new(total.Elapsed.TotalSeconds, rtt, frames, bytes, 0,
+                            client.VideoTransportRevision, client.HostVideoQueue, network?.HostSend),
+                            settings.Current, FpsCeiling, BitrateCeiling, allowScaling: true) is { } target)
+                    {
+                        var requested = settings.Request(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
+                        settings.BindRequestSequence(++sequence);
+                        await Wire.Write(client.Control, new(VideoSettingsProtocol.RequestKind, sequence,
+                            VideoVersion: VideoSettingsProtocol.Version, VideoSettings: requested), ct);
+                        Console.WriteLine(JsonSerializer.Serialize(new { phase = Phases[phase], seconds = total.Elapsed.TotalSeconds, requested }));
+                    }
+                }
+                else if (packet.Kind == VideoEncoderStatusProtocol.Kind && VideoEncoderStatusProtocol.Valid(packet))
+                    encoder = packet.EncoderStatus;
+                else if (packet.Kind is not ("component-unavailable-v5" or PointerProtocol.UpdateKind))
+                    throw new IOException("Unexpected control reply during QUIC quality measurement");
+                control = SessionControl.Read(client.Control, ct);
+            }
+            if (media.IsCompleted)
+            {
+                var frame = await media;
+                if (frame.Codec != MediaCodec.H264 || frame.Data.Length == 0 || client.Video.TransportName != "UDP")
+                    throw new IOException("Unexpected media during QUIC quality measurement");
+                int length = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
+                frames++;
+                bytes += length;
+                metrics.Frame(length);
+                long now = Stopwatch.GetTimestamp();
+                if (previousFrameAt != 0) metrics.Add("receive_interval", Stopwatch.GetElapsedTime(previousFrameAt, now).TotalMilliseconds);
+                previousFrameAt = now;
+                if (settings.Accept(frame) && frame.VideoGeneration > decodedGeneration)
+                {
+                    if (frame.KeyFrame)
+                    {
+                        using var decoder = new MediaDecoder(() => { }, preferHardware: false);
+                        if (decoder.Decode(frame) is null) throw new IOException("New video generation keyframe did not decode");
+                        settings.Presented(frame);
+                        decodedGeneration = frame.VideoGeneration;
+                        Console.WriteLine(JsonSerializer.Serialize(new { phase = Phases[phase], seconds = total.Elapsed.TotalSeconds,
+                            decodedSettings = settings.Current, frame.Width, frame.Height }));
+                    }
+                    else Interlocked.Exchange(ref keyRequested, 1);
+                }
+                media = client.Video.Read(ct);
+            }
+            if (!tick.IsCompleted) continue;
+            if (phaseClock.Elapsed >= Durations[phase])
+            {
+                var snapshot = metrics.Snapshot(0, 0);
+                Console.WriteLine(JsonSerializer.Serialize(new
+                {
+                    phase = Phases[phase], snapshot.ElapsedSeconds, receivedFrames = snapshot.Frames, applicationBytes = snapshot.ApplicationBytes,
+                    udpPayloadBytes = relay.DownstreamBytes - startingWireBytes, injectedDrops = relay.Dropped - startingDrops,
+                    queueDrops = relay.DelayQueueDrops - startingOverflow, pongs, decodedGeneration, settings.Current,
+                    encoder = encoder?.VideoGeneration == decodedGeneration ? encoder : null, snapshot.Stages
+                }));
+                if (snapshot.Frames == 0 || pongs == 0) throw new IOException($"No advancing media or live control in {Phases[phase]}");
+                if (phase == 1 && relay.Dropped == startingDrops) throw new IOException("The configured loss profile did not drop any packets");
+                if (++phase == Phases.Length) break;
+                if (phase == 1) relay.ConfigureDownstream(delay, lossProbability, budget);
+                else relay.ConfigureDownstream(TimeSpan.Zero);
+                metrics = new();
+                previousFrameAt = 0;
+                pongs = 0;
+                startingWireBytes = relay.DownstreamBytes;
+                startingDrops = relay.Dropped;
+                startingOverflow = relay.DelayQueueDrops;
+                phaseClock.Restart();
+            }
+            if (ping == 0)
+            {
+                pingAt = Stopwatch.GetTimestamp();
+                ping = ++sequence;
+                await Wire.Write(client.Control, new("ping-v2", ping, QueryVideoQueue: true), ct);
+            }
+            if (Stopwatch.GetTimestamp() >= nextKeyRequest && Interlocked.Exchange(ref keyRequested, 0) != 0)
+            {
+                await Wire.Write(client.Control, new("keyframe-v2", ++sequence), ct);
+                nextKeyRequest = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+            }
+            tick = Task.Delay(TimeSpan.FromSeconds(1), ct);
+        }
+    }
+}
