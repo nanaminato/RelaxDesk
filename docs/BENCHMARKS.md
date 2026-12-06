@@ -306,7 +306,24 @@ The extended probe adds the following clean and shaped cases, with 50 frames per
 | Shaping and reordering | 8 KiB | 32 | 50 / 50 | 390.89 ms |
 | Shaping and reordering | 8 KiB | 248 | 40 / 50 | 886.51 ms |
 
-The 64 KiB shaped trial at limit 32 exceeded the 15-second case deadline during submission. Its offered payload rate was 640 KiB/s against a nominal relay rate of 512 KiB/s. The reported shaped cases offer 80 KiB/s. In the extended periodic-loss cases, limits 32 and 248 completed 22 / 50 and 5–6 / 50 respectively. The production limit stays at 248 given the clean-path latency cost. Burst traffic, concurrent audio and a physical link still need measurement.
+The 64 KiB shaped trial at limit 32 exceeded the 15-second case deadline during submission. Its offered payload rate was 640 KiB/s against a nominal relay rate of 512 KiB/s. The reported shaped cases offer 80 KiB/s. In the extended periodic-loss cases, limits 32 and 248 completed 22 / 50 and 5–6 / 50 respectively. The production limit stays at 248 given the clean-path latency cost.
+
+#### Burst video with concurrent audio over QUIC
+
+```powershell
+dotnet run --project src/RelaxDesk.Smoke -c Release -- --quic-datagram-mixed-media build/mstsc-quic-congestion-native/Release/RelaxDesk.Native.dll
+```
+
+Each case plays 50 synthetic video submissions at 10 FPS, with a 64 KiB frame every fifth submission and 8 KiB elsewhere. The same QUIC endpoint concurrently submits 250 synthetic 320-byte audio payloads at 20 ms intervals using the Opus datagram framing and receiver playout buffer. The probe checks payload integrity and measures audio through buffer release. It excludes codec, device and rendering time. The relay drops every 100th downstream UDP packet.
+
+| Pending video limit | Complete video | Video P95 | Complete bursts | Burst P95 | Audio released | Audio P95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 248 | 42 / 50 | 16.74 ms | 4 / 10 | 109.38 ms | 248 / 250 | 79.28 ms |
+| 32 | 43 / 50 | 30.73 ms | 5 / 10 | 31.88 ms | 247 / 250 | 79.08 ms |
+| 32 | 41 / 50 | 30.75 ms | 4 / 10 | 31.91 ms | 248 / 250 | 78.96 ms |
+| 248 | 43 / 50 | 16.32 ms | 5 / 10 | 15.70 ms | 247 / 250 | 79.00 ms |
+
+Each case dropped 10–11 UDP packets. A second pass reproduced 41–43 complete video frames and 246–248 audio packets released per case, with audio P95 between 78.89 and 79.10 ms. No audio submission exceeded its 60 ms deadline in either pass. Burst P95 is based on four or five complete bursts per case. A physical link and simultaneous capture, decode and audio playback still need measurement.
 
 ### Host idle disconnect over pinned TLS
 

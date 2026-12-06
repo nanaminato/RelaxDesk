@@ -7,7 +7,8 @@ using RelaxDesk.Windows;
 
 internal static class QuicDatagramSmoke
 {
-    public static async Task Run(string native, bool pkcs12 = false, bool impairment = false, bool queueComparison = false)
+    public static async Task Run(string native, bool pkcs12 = false, bool impairment = false, bool queueComparison = false,
+        bool mixedMedia = false)
     {
         string library = Path.GetFullPath(native);
         NativeLibrary.SetDllImportResolver(typeof(WindowsQuicDatagrams).Assembly,
@@ -18,7 +19,12 @@ internal static class QuicDatagramSmoke
             : SessionCertificate.Create();
         try
         {
-            if (queueComparison)
+            if (mixedMedia)
+            {
+                foreach (int limit in new[] { 248, 32, 32, 248 })
+                    await MeasureDelivery(certificate, 64 * 1024, dropEvery: 100, shaped: false, sendLimit: limit, mixedMedia: true);
+            }
+            else if (queueComparison)
             {
                 foreach (int limit in new[] { 248, 32, 96, 96, 32, 248 })
                     await MeasureDelivery(certificate, 64 * 1024, dropEvery: 100, shaped: false, sendLimit: limit);
@@ -44,7 +50,8 @@ internal static class QuicDatagramSmoke
         }
     }
 
-    static async Task MeasureDelivery(X509Certificate2 certificate, int bytes, int dropEvery, bool shaped, int? sendLimit = null)
+    static async Task MeasureDelivery(X509Certificate2 certificate, int bytes, int dropEvery, bool shaped,
+        int? sendLimit = null, bool mixedMedia = false)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var host = WindowsQuicDatagrams.Listen(IPAddress.Loopback, certificate);
@@ -53,35 +60,86 @@ internal static class QuicDatagramSmoke
         using var viewer = WindowsQuicDatagrams.Connect(relay.Endpoint, certificate);
         int budget = Math.Min(await host.WaitForBudget(deadline.Token), await viewer.WaitForBudget(deadline.Token));
         var writer = new DatagramVideoChannel(budget, host.SendAsync, host.ReceiveAsync);
-        var reader = new DatagramVideoChannel(budget, viewer.SendAsync, viewer.ReceiveAsync);
+        const string ticket = "loopback audio";
+        var audioWriter = mixedMedia ? new OpusAudioDatagrams(host, budget, ticket) : null;
+        var audioReader = mixedMedia ? new OpusAudioDatagrams(viewer, budget, ticket) : null;
+        var reader = new DatagramVideoChannel(budget, viewer.SendAsync,
+            audioReader is null ? viewer.ReceiveAsync : audioReader.ReceiveVideo);
         if (dropEvery > 0) relay.EnableLoss(dropEvery);
         if (shaped) relay.EnableShaping();
         const int offered = 50;
         var payload = new byte[bytes];
         new Random(44).NextBytes(payload);
+        var smallPayload = mixedMedia ? payload[..(8 * 1024)] : payload;
         var sent = new long[offered];
         var samples = new List<double>(offered);
+        var burstSamples = new List<double>(offered / 5);
+        var audioPayload = new byte[320];
+        new Random(45).NextBytes(audioPayload);
+        const int audioOffered = offered * 5;
+        var audioSent = new long[audioOffered];
+        var audioSamples = new List<double>(audioOffered);
+        int audioSendTimeouts = 0;
         using var reading = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         var receive = Receive();
         long origin = System.Diagnostics.Stopwatch.GetTimestamp();
+        var audioReceive = audioReader is null ? Task.CompletedTask : ReceiveAudio(audioReader);
+        var audioSend = audioWriter is null ? Task.CompletedTask : SendAudio(audioWriter);
         for (int i = 0; i < offered; i++)
         {
             Volatile.Write(ref sent[i], System.Diagnostics.Stopwatch.GetTimestamp());
-            await writer.Write(new(MediaCodec.H264, i + 1, i * 1_000_000L, 1280, 720, true, false, 0, 0, [], payload),
+            await writer.Write(new(MediaCodec.H264, i + 1, i * 1_000_000L, 1280, 720, true, false, 0, 0, [], FramePayload(i)),
                 deadline.Token);
             var remaining = TimeSpan.FromMilliseconds((i + 1) * 100) - System.Diagnostics.Stopwatch.GetElapsedTime(origin);
             if (remaining > TimeSpan.Zero) await Task.Delay(remaining, deadline.Token);
         }
+        await audioSend;
         await Task.Delay(300, deadline.Token);
         await reading.CancelAsync();
-        await receive;
+        await Task.WhenAll(receive, audioReceive);
         if (dropEvery == 0 && !shaped && samples.Count != offered ||
-            dropEvery > 0 && relay.Dropped == 0 || shaped && (relay.Shaped == 0 || relay.ReorderedPairs == 0))
+            dropEvery > 0 && relay.Dropped == 0 || shaped && (relay.Shaped == 0 || relay.ReorderedPairs == 0) ||
+            mixedMedia && audioSamples.Count == 0)
             throw new IOException("QUIC delivery probe did not exercise its configured path");
-        samples.Sort();
-        double? p95 = samples.Count == 0 ? null : samples[(int)Math.Ceiling(samples.Count * .95) - 1];
         Console.WriteLine(FormattableString.Invariant(
-            $"QUIC delivery payload_bytes={bytes} packet_budget={budget} send_limit={sendLimit ?? 248} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay.Dropped} reordered_pairs={relay.ReorderedPairs} frame_p95_ms={p95?.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable"}"));
+            $"QUIC delivery max_payload_bytes={bytes} packet_budget={budget} send_limit={sendLimit ?? 248} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay.Dropped} reordered_pairs={relay.ReorderedPairs} frame_p95_ms={P95(samples)}"));
+        if (audioReader is not null)
+        {
+            Console.WriteLine(FormattableString.Invariant(
+                $"QUIC mixed media burst_complete={burstSamples.Count}/{offered / 5} burst_p95_ms={P95(burstSamples)} audio_played={audioSamples.Count}/{audioOffered} audio_playout_p95_ms={P95(audioSamples)} audio_send_timeouts={audioSendTimeouts}"));
+        }
+
+        byte[] FramePayload(int index) => index % 5 == 0 ? payload : smallPayload;
+
+        async Task SendAudio(OpusAudioDatagrams audio)
+        {
+            for (int i = 0; i < audioOffered; i++)
+            {
+                var remaining = TimeSpan.FromMilliseconds(i * 20) - System.Diagnostics.Stopwatch.GetElapsedTime(origin);
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, deadline.Token);
+                using var submission = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                submission.CancelAfter(60);
+                Volatile.Write(ref audioSent[i], System.Diagnostics.Stopwatch.GetTimestamp());
+                try { await audio.Send(audioPayload, i + 1, i * 200_000L, i == 0, submission.Token); }
+                catch (OperationCanceledException) when (!deadline.IsCancellationRequested) { audioSendTimeouts++; }
+            }
+        }
+
+        async Task ReceiveAudio(OpusAudioDatagrams audio)
+        {
+            try
+            {
+                while (true)
+                {
+                    var packet = await audio.Read(reading.Token);
+                    if (packet.Payload.Length == 0) continue;
+                    if (packet.Sequence < 1 || packet.Sequence > audioOffered || !packet.Payload.AsSpan().SequenceEqual(audioPayload))
+                        throw new IOException("A QUIC audio packet did not match the original payload");
+                    audioSamples.Add(System.Diagnostics.Stopwatch.GetElapsedTime(Volatile.Read(ref audioSent[packet.Sequence - 1])).TotalMilliseconds);
+                }
+            }
+            catch (OperationCanceledException) when (reading.IsCancellationRequested) { }
+        }
 
         async Task Receive()
         {
@@ -90,14 +148,24 @@ internal static class QuicDatagramSmoke
                 while (true)
                 {
                     var frame = await reader.Read(reading.Token);
-                    if (frame.Sequence < 1 || frame.Sequence > offered || !frame.Data.AsSpan().SequenceEqual(payload))
+                    if (frame.Sequence < 1 || frame.Sequence > offered ||
+                        !frame.Data.AsSpan().SequenceEqual(FramePayload((int)frame.Sequence - 1)))
                         throw new IOException("An impaired QUIC frame did not match the original payload");
                     long sentAt = Volatile.Read(ref sent[frame.Sequence - 1]);
-                    samples.Add(System.Diagnostics.Stopwatch.GetElapsedTime(sentAt).TotalMilliseconds);
+                    double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(sentAt).TotalMilliseconds;
+                    samples.Add(elapsed);
+                    if (mixedMedia && (frame.Sequence - 1) % 5 == 0) burstSamples.Add(elapsed);
                 }
             }
             catch (OperationCanceledException) when (reading.IsCancellationRequested) { }
         }
+    }
+
+    static string P95(List<double> samples)
+    {
+        samples.Sort();
+        return samples.Count == 0 ? "unavailable" :
+            samples[(int)Math.Ceiling(samples.Count * .95) - 1].ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     static async Task VerifyDatagrams(X509Certificate2 certificate, byte[]? pfx, byte[]? password)

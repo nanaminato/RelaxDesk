@@ -212,6 +212,7 @@ if (args is [var hostWithoutUdp, "--quic-host-unavailable"]) { await ProductionQ
 if (args is ["--quic-datagram-probe", var quicNative]) { await QuicDatagramSmoke.Run(quicNative); return; }
 if (args is ["--quic-datagram-impairment", var impairedQuicNative]) { await QuicDatagramSmoke.Run(impairedQuicNative, impairment: true); return; }
 if (args is ["--quic-datagram-send-queue", var queueNative]) { await QuicDatagramSmoke.Run(queueNative, queueComparison: true); return; }
+if (args is ["--quic-datagram-mixed-media", var mixedNative]) { await QuicDatagramSmoke.Run(mixedNative, mixedMedia: true); return; }
 if (args is ["--quic-datagram-pkcs12-probe", var pkcs12QuicNative]) { await QuicDatagramSmoke.Run(pkcs12QuicNative, pkcs12: true); return; }
 if (args is [var accessHost, "--session-access"]) { await SessionAccessSmoke.Run(accessHost); return; }
 if (args is [var approvalHost, "--deny-approval"]) { await ApprovalSmoke.Denied(approvalHost); return; }
