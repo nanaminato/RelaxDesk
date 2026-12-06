@@ -401,6 +401,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 使用相同 v5 解包程序另跑 4 个双 4K 合成用例，覆盖位图、GPU 零整帧读回、单屏故障隔离和 6 Mbit/s Host 预算的三路分配。四个用例均验证配置代次变化后两路流在原窗口重新绑定，断开后原生资源归零。日志位于 `build/mstsc-video-v5-verification-final/dual-4k-*-contracts.txt`，后续 `-VerifyMstscVideo` 会自动执行。物理混合 DPI 双屏仍待验证。
 
 - 自包含 Windows x64 角色包 `0.4.2-roles.20261206-230829.g4fc90d5` 的本机解包验收通过 102 项。两条独立流在 30 FPS 至 15 FPS 的重绑定后均回读 2 Mbit/s 峰值受限 VBR。同次构建、同一原生 DLL 的 Smoke 通过 100 kbit/s CQ 回退及四项本机真屏采集检查。解包 Viewer 呈现 60 帧 4:4:4，诊断 ZIP 解码 P50/P95 为 3.51/4.26 ms。产物及报告位于验证工作树的 `build/mstsc-current-role-zip` 和 `build/mstsc-current-role-verification/result.json`。物理双机和机器级服务预览未执行。
+- 自包含 Windows x64 角色包 `0.4.2-roles.20261206-232854.gf26f58d` 的本机解包验收通过 113 项。新增覆盖逐屏断流与首帧超时、同尺寸解码器和 GPU 交换链复用、体验档位、Host 编码策略、VBR/GOP 及连接文件导入。解包 Viewer 在五个同尺寸代次中只创建一个 GPU 交换链，接收到首帧提交的 P50 为 0.77 ms。4:4:4 诊断 ZIP 的 64 个解码样本 P50/P95 为 3.56/4.06 ms。产物位于验证工作树 `build/mstsc-roles-f26f58d2`，报告位于主工作树 `build/mstsc-package-verify-f26f58d2/result.json`。只读服务预检在当前普通账户返回 `UnauthorizedAccessException`，最终套件显式跳过该项。物理双机未执行。
 
 ## 10. 不建议做
 
