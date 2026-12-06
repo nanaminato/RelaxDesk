@@ -364,7 +364,8 @@ public sealed partial class ViewerWindow : Window
 
         int lastTimedCpuVideoGeneration = -1;
         int lastTimedGpuVideoGeneration = -1;
-        void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null)
+        void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null,
+            long receivedAt = 0)
         {
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
             if (!gpu && frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedCpuVideoGeneration)
@@ -376,6 +377,7 @@ public sealed partial class ViewerWindow : Window
             {
                 lastTimedGpuVideoGeneration = frame.VideoGeneration;
                 metrics.Add("decode_h264_gpu_generation_start", decodeMs);
+                if (receivedAt != 0) metrics.Add("gpu_generation_first_submit", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
             }
             if (connectedAt != 0 && Interlocked.Exchange(ref firstFrameLogged, 1) == 0)
             {
@@ -969,8 +971,10 @@ public sealed partial class ViewerWindow : Window
                                 stage = "gpu-renderer-init";
                                 if (renderer is null)
                                 {
+                                    long rendererStarted = Stopwatch.GetTimestamp();
                                     renderer = new(surface.Surface, hwnd);
                                     renderer.SetOptions(connectionPreferences.VerticalSync, connectionPreferences.ScalingFilter);
+                                    metrics.Add("gpu_renderer_init", Stopwatch.GetElapsedTime(rendererStarted).TotalMilliseconds);
                                     rendererGenerations++;
                                 }
                                 nativeView!.SetVideoSize(frame.Width, frame.Height);
@@ -984,10 +988,15 @@ public sealed partial class ViewerWindow : Window
                                 CollectRenderState();
                                 if (shown)
                                 {
+                                    if (frame.VideoGeneration > lastTimedGpuVideoGeneration)
+                                    {
+                                        metrics.Add("gpu_generation_first_draw", renderer.Timing.DrawMs);
+                                        metrics.Add("gpu_generation_first_present", renderer.Timing.PresentMs);
+                                    }
                                     if (!connection.SupportsPointerSync)
                                         nativeView.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), surface.Metadata);
                                     metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
-                                    Presented(true, frame, surface.DecodeMilliseconds,drawnViewport,transport);
+                                    Presented(true, frame, surface.DecodeMilliseconds,drawnViewport,transport,receivedAt);
                                 }
                                 else Interlocked.Increment(ref skipped);
                                 BudgetReached(); continue;

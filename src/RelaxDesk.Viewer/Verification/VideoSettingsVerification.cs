@@ -231,6 +231,12 @@ public sealed partial class ViewerWindow
                 if (mode is "window-resolution" or "window-resolution-gpu")
                 {
                     bool gpuMode = mode == "window-resolution-gpu";
+                    var firstFrameTimes = new System.Collections.Concurrent.ConcurrentDictionary<int, long>();
+                    if (gpuMode)
+                        window.pointerFrameForVerification = frame =>
+                        {
+                            if (frame.KeyFrame) firstFrameTimes.TryAdd(frame.VideoGeneration, Stopwatch.GetTimestamp());
+                        };
                     bool PresentedSize(int width, int height) => gpuMode
                         ? window.gpuViewportActive && window.viewportVideoWidth == width && window.viewportVideoHeight == height
                         : window.image.Source is BitmapSource bitmap && bitmap.PixelWidth == width && bitmap.PixelHeight == height;
@@ -262,6 +268,9 @@ public sealed partial class ViewerWindow
                         double presentationMs = transition.Elapsed.TotalMilliseconds;
                         Console.WriteLine(FormattableString.Invariant(
                             $"window_resolution operation={operation} acknowledgement_ms={acknowledgementMs:F1} presentation_ms={presentationMs:F1} after_ack_ms={presentationMs - acknowledgementMs:F1}"));
+                        if (gpuMode && firstFrameTimes.TryGetValue(model.Current.Generation, out long firstFrameAt))
+                            Console.WriteLine(FormattableString.Invariant(
+                                $"window_resolution operation={operation} first_keyframe_to_presentation_ms={Stopwatch.GetElapsedTime(firstFrameAt).TotalMilliseconds:F1}"));
                     }
                     ToggleFollow();
                     await ObserveTransition("enable-720p", 720, 1280, 720);
@@ -291,6 +300,11 @@ public sealed partial class ViewerWindow
                         throw new IOException("Missing first decode timings for presented video generations");
                     Console.WriteLine(FormattableString.Invariant(
                         $"window_resolution first_decode_samples={firstDecodes.Samples} first_decode_p50_ms={firstDecodes.P50Milliseconds:F2} first_decode_p95_ms={firstDecodes.P95Milliseconds:F2}"));
+                    foreach (var timing in windowStats.Pipeline.Stages.Where(stage =>
+                        stage.Name is "gpu_generation_first_submit" or "gpu_generation_first_draw" or
+                            "gpu_generation_first_present" or "gpu_renderer_init"))
+                        Console.WriteLine(FormattableString.Invariant(
+                            $"window_resolution stage={timing.Name} samples={timing.Samples} p50_ms={timing.P50Milliseconds:F2} p95_ms={timing.P95Milliseconds:F2}"));
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation");
                     window.Close(); app.Shutdown(); return;
