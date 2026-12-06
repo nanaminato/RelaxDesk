@@ -57,6 +57,16 @@ internal static class ConnectionFileVerification
         Check(restored.RequiredDirectEndpoint == direct && restored.AdditionalEndpoints!.SequenceEqual(profile.AdditionalEndpoints!) &&
             restored.AdditionalDirectoryAliases!.Single() == relay);
         Check(file.CreateComputer(hostPin, []).AdditionalDirectoryAliases!.Single().Directory.CertificateSha256 is null);
+        var unrelatedDirectories = new[]
+        {
+            directory with { ServerId = Guid.NewGuid() },
+            directory with { Origin = new Uri("https://other-directory.example/") }
+        };
+        var unmatchedDirectory = file.CreateComputer(hostPin, unrelatedDirectories).AdditionalDirectoryAliases!.Single().Directory;
+        Check(unmatchedDirectory.Origin == directory.Origin && unmatchedDirectory.ServerId == directory.ServerId &&
+            unmatchedDirectory.CertificateSha256 is null);
+        Check(file.CreateComputer(hostPin, [.. unrelatedDirectories, directory])
+            .AdditionalDirectoryAliases!.Single().Directory == directory);
 
         var relayOnly = profile with { Endpoint = null, Relay = relay, AdditionalDirectoryAliases = null,
             PathPreference = ConnectionPathPreference.RelayOnly, RequiredDirectEndpoint = null };
@@ -69,6 +79,8 @@ internal static class ConnectionFileVerification
         Reject(() => ComputerConnectionFile.Decode(Encoding.UTF8.GetBytes(json.Replace("\"version\": 1", "\"version\": 2"))));
         Reject(() => ComputerConnectionFile.Decode(Encoding.UTF8.GetBytes(json.Replace("\"version\": 1", "\"version\": 1, \"version\": 1"))));
         Reject(() => ComputerConnectionFile.Decode(Encoding.UTF8.GetBytes(json.Replace("\"version\": 1", "\"version\": 1, \"password\": \"fixture\""))));
+        Reject(() => ComputerConnectionFile.Decode(Encoding.UTF8.GetBytes(json.Replace(
+            "\"origin\":", $"\"certificateSha256\": \"{directoryPin}\", \"origin\":"))));
         Reject(() => (file with { Name = "test\nvalue" }).Encode());
         Reject(() => (file with { AdditionalEndpoints = [direct] }).Encode());
         Reject(() => (file with { Preferences = file.Preferences with { MicrophoneDeviceId = "non-portable" } }).Encode());
