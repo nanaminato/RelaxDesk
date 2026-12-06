@@ -8,9 +8,9 @@ public sealed partial class ViewerWindow
     bool restoreVideoPreferences;
     bool allowVideoScaling;
     AutomaticVideoQuality automaticQuality = new();
-    (VideoSettings? State,bool Pending,bool Ready,MediaCodec? Codec,bool Automatic)? videoMenuState;
+    (VideoSettings? State,bool Pending,bool Ready,MediaCodec? Codec,bool Automatic,VideoPolicyLimits Limits)? videoMenuState;
     void BeginVideoSettings(SessionClient connection)
-    {videoSettingsSession=connection.VideoVersion==VideoSettingsProtocol.Version?new(connection.VideoSettings!):null;allowVideoScaling=connection.SupportsVideoScaling;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=true;automaticQuality=new();}
+    {videoSettingsSession=connection.VideoVersion==VideoSettingsProtocol.Version?new(connection.VideoSettings!, initialLimits: connection.VideoLimits):null;allowVideoScaling=connection.SupportsVideoScaling;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=true;automaticQuality=new();}
     void EndVideoSettings(){videoSettingsSession=null;allowVideoScaling=false;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=false;automaticQuality=new();}
     bool AcceptVideoFrame(MediaFrame frame)
     {
@@ -35,10 +35,10 @@ public sealed partial class ViewerWindow
     void RefreshVideoSettingsMenu()
     {
         if(sessionToolbar is null)return;
-        var model=videoSettingsSession;var state=(model?.Current,model?.Pending??false,model?.Ready??false,settingsCodec,preferences.AutomaticVideoQuality);
+        var model=videoSettingsSession;var state=(model?.Current,model?.Pending??false,model?.Ready??false,settingsCodec,preferences.AutomaticVideoQuality,model?.Limits??VideoPolicyLimits.None);
         if(videoMenuState==state)return;videoMenuState=state;
         sessionToolbar.SetVideoSettings(state.Item1,state.Item3,state.Item2,settingsCodec==MediaCodec.H264,ChangeVideoSettings,
-            preferences.AutomaticVideoQuality,SetAutomaticVideoQuality, allowVideoScaling ? ChangeVideoResolution : null);
+            preferences.AutomaticVideoQuality,SetAutomaticVideoQuality, allowVideoScaling ? ChangeVideoResolution : null, state.Item6);
     }
     internal void ChangeVideoSettings(int fps,int bitrate)
     {

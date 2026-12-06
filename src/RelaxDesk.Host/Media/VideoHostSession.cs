@@ -108,13 +108,21 @@ internal static class VideoHostSession
         var displaySelection=synthetic?testDisplay:lockedDisplay??new WindowsDisplaySelection(selectedDisplay);
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
-        DisplayInfo[]? syntheticTopology = backend == "test-oversized-udp"
+        DisplayInfo[]? syntheticTopology = backend is "test-oversized-udp" or "test-video-policy"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
         var displays=new HostDisplaySession(displaySelection,synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology,
             fixedTopology:testDisplay is not null);
         int displayVersion=displays?.Version??0;
         var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
-        var video=hello.VideoVersion==VideoSettingsProtocol.Version?new HostVideoSettings():null;
+        VideoPolicy videoPolicy;
+        try { videoPolicy = HostVideoPolicy.Load(backend, synthetic); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            HostSessionLog.Write($"video_policy_invalid type={error.GetType().Name}");
+            await Wire.Write(control, new(VideoSettingsProtocol.PolicyUnavailableKind), stop);
+            return;
+        }
+        var video = hello.VideoVersion == VideoSettingsProtocol.Version ? new HostVideoSettings(policy: videoPolicy) : null;
         var fileRoot = features.Contains(SessionCapabilities.FileTransfer) && selectedFileRoot is not null ? new WindowsFileRoot(selectedFileRoot) : null;
         // A directly launched Host is already in the interactive user session;
         // clipboard file exposure must not depend on the optional shell bridge.
@@ -232,6 +240,12 @@ internal static class VideoHostSession
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
         bool pointerSync = hello.PointerSync == true;
         bool videoScaling = highChroma is null && capabilities.Contains("h264") && hello.VideoScaling == true && video is not null && pointerSync && !lockedConsole;
+        if (videoPolicy.MaximumHeight is not null && !videoScaling ||
+            videoPolicy.MaximumBitrate is not null && (highChroma is not null || !capabilities.Contains("h264")))
+        {
+            await Wire.Write(control, new(VideoSettingsProtocol.PolicyUnavailableKind), stop);
+            return;
+        }
         string diagnosticSessionId = CursorDiagnostics.SessionId(ticket.Value);
         if (DiagnosticLogSetting.Host.Enabled)
             HostSessionLog.Write($"cursor_stage=negotiated session_id={diagnosticSessionId} path={(pointerSync ? "control_sync" : "legacy_video_metadata")}");
@@ -279,7 +293,7 @@ internal static class VideoHostSession
         if (offerDirectControl) approvedCodecs = [.. approvedCodecs, DirectControlMigration.Capability];
         if (offerStandbyKeepAlive) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.KeepAliveCapability];
 
-        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: approvedCodecs, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: directRecovery ? true : null, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneAvailable ? MicrophoneProtocol.Format : null), stop);
+        await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: approvedCodecs, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoLimits:video?.InitialLimits ?? VideoPolicyLimits.None, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: directRecovery ? true : null, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneAvailable ? MicrophoneProtocol.Format : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         if (offerDirectTcp)
         {
@@ -1410,7 +1424,7 @@ internal static class VideoHostSession
                     if (DiagnosticLogSetting.Host.Enabled)
                         HostSessionLog.Write($"cursor_stage=capture session_id={diagnosticSessionId} source={source} {CursorDiagnostics.Describe(update)}");
                     pointerQueue.Write(PointerProtocol.Encode(update, displayVersion != 0));
-                }, highChroma),
+                }, highChroma, requireBitrateTarget: videoPolicy.MaximumBitrate is not null),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
@@ -1734,7 +1748,7 @@ internal static class VideoHostSession
         catch (Exception error) { if (!ct.IsCancellationRequested) failures.Record(worker, worker, 0, error); throw; }
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -1780,7 +1794,7 @@ internal static class VideoHostSession
         string stage = "capture-init";
         Exception? producerFailure = null;
         bool forceSoftware = false, forceNextKeyFrame = false, inServiceSecure = false;
-        var activeVideo=VideoSettingsProtocol.Default;var pacer=new VideoFramePacer();int videoKeyAttempts=0;
+        var activeVideo=video?.Current ?? VideoSettingsProtocol.Default;var pacer=new VideoFramePacer();int videoKeyAttempts=0;
         bool bitrateOnlySettingsChange = false;
         int pendingStaticSettleFrames = 0;
         CapturedFrame? staticFrame=null;
@@ -2041,7 +2055,7 @@ internal static class VideoHostSession
                             try { encoder = new(null, encodedWidth, encodedHeight, hardware: false,fps:activeVideo.FramesPerSecond,bitrate:desiredBitrate); }
                             catch (Exception software) when (software is ExternalException or DllNotFoundException or BadImageFormatException)
                             {
-                                if (!capabilities.Contains("deflate")) throw;
+                                if (requireBitrateTarget || !capabilities.Contains("deflate")) throw;
                                 Console.WriteLine($"software_encoder_unavailable={software.Message}; codec=deflate"); codec = MediaCodec.DeflateBgra;
                             }
                         }

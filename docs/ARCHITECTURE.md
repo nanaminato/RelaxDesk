@@ -22,7 +22,9 @@ RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Andr
 
 Windows 使用 Desktop Duplication / Windows Graphics Capture 与硬件 H.264；另有明确的兼容回退。视频使用有界队列，并携带帧、显示与视频设置代次。硬件支持、HDR、驱动和桌面状态影响实际可用路径。
 
-媒体设置协议版本为 2。Host 和 Viewer 必须使用同一版本，握手失败时提示更新两端。Host 以请求序号确认每次设置变更，并返回实际生效值与新代次。Viewer 收到该确认后才接收新代次的帧，首帧实际呈现后才允许下一次变更。若关键帧先于控制确认到达，Viewer 在确认后请求补发。
+媒体设置协议版本为 2。Host 和 Viewer 必须使用同一版本，版本不匹配时提示更新两端。Host 以请求序号确认每次设置变更，并返回实际生效值与新代次。Viewer 收到该确认后才接收新代次的帧，首帧实际呈现后才允许下一次变更。若关键帧先于控制确认到达，Viewer 在确认后请求补发。
+
+Host 在会话开始时读取当前运行账户的 `%LOCALAPPDATA%\RelaxDesk\host-video-policy.json`，并在握手和每次设置确认中报告策略实际限制的字段。可配置的 JSON 字段为 `MaximumFramesPerSecond`（5–144）、`MaximumBitrate`（100,000–100,000,000 bit/s）和 `MaximumHeight`（720、1080、1440 或 2160）。省略字段表示不设该上限。码率上限约束 H.264 编码目标，分辨率上限要求协商画面缩放。所选画面路径无法满足策略时，Host 会在开始传输前拒绝连接。
 
 Android 可在连接前通过电脑列表的「设置 → 画面模式」选择「原画（RGB 像素无损）」。原画与 Windows RGB 无损共用原始尺寸的 Deflate BGRA 帧格式，使用可靠的 TCP/TLS 视频通道。连接端逐帧解压并绘制到 Surface，保留源像素；适应窗口或缩放只影响本地显示。高分辨率和频繁变化的画面会增加带宽。Android 登录页会随软键盘可用高度滚动，密码键盘的完成键可提交登录。
 

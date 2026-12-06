@@ -883,6 +883,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 TotpExchange.Cancelled => RelaxDesk.Core.Localization.Strings.Get("Admission.Cancelled"),
                 TotpExchange.Rejected => RelaxDesk.Core.Localization.Strings.Get("Admission.TotpRejected"),
                 FullControlProtocol.UpdateRequired => RelaxDesk.Core.Localization.Strings.Get("Admission.UpdateRequired"),
+                VideoSettingsProtocol.PolicyUnavailableKind => RelaxDesk.Core.Localization.Strings.Get("Admission.VideoPolicyUnavailable"),
                 "admission-rdp-taken-over-v1" => AndroidStrings.Get("err_rdp_took_over"),
                 "admission-rdp-takeover-failed-v1" => AndroidStrings.Get("err_rdp_takeover_failed"),
                 _ => AndroidStrings.Get("err_session_state_changed")

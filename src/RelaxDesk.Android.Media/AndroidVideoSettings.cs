@@ -15,15 +15,17 @@ public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitra
 // Serializes UI changes, protocol acknowledgements and decoder presentation.
 // A desired change waits for presentation + acknowledgement + protocol cooldown.
 public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPreferences preferences,
-    Action<Packet> send, TimeProvider? clock = null, bool allowScaling = false)
+    Action<Packet> send, TimeProvider? clock = null, bool allowScaling = false,
+    VideoPolicyLimits initialLimits = VideoPolicyLimits.None)
 {
     readonly object sync = new();
-    readonly ViewerVideoSettings model = new(initial, clock);
+    readonly ViewerVideoSettings model = new(initial, clock, initialLimits);
     AndroidVideoPreferences desired = preferences.Validate();
     AutomaticVideoQuality automatic = new();
     bool restore = true;
 
     public VideoSettings Current { get { lock (sync) return model.Current; } }
+    public string? LimitDescription { get { lock (sync) return VideoPolicy.DescribeLimits(model.Current, model.Limits); } }
     public bool Pending { get { lock (sync) return restore || model.Pending; } }
     public void Configure(AndroidVideoPreferences value)
     {

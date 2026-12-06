@@ -104,9 +104,10 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
     internal MenuItem VideoSettingsAction=>videoSettings;
     public void SetVideoSettings(VideoSettings? state,bool ready,bool pending,bool h264,Action<int,int> change,bool automatic=false,Action<bool>? setAutomatic=null,
-        Action<int?>? changeResolution=null)
+        Action<int?>? changeResolution=null, VideoPolicyLimits limits=VideoPolicyLimits.None)
     {
         LocalizedText.Bind(videoSettings,"Header",()=>state is null?Strings.Get("Ui.SessionToolbar.Text445"):pending?Strings.Get("Ui.SessionToolbar.Text447"):state.Generation==1_000_000?Strings.Get("Ui.SessionToolbar.Text448"):ready?Strings.Format("Ui.SessionToolbar.Text443",(automatic?Strings.Get("Ui.SessionToolbar.Text430"):""),state.FramesPerSecond):Strings.Get("Ui.SessionToolbar.Text446"));
+        videoSettings.ToolTip = VideoPolicy.DescribeLimits(state, limits);
         videoSettings.IsEnabled=state is not null&&ready;videoSettings.Items.Clear();if(state is null)return;
         var fps=LocalizedText.Bind(new MenuItem{},"Header","Viewer.FrameRateLimit");foreach(int value in new[]{15,30,60,120,144})
         {var item=new MenuItem{Header=$"{value} FPS",IsCheckable=true,IsChecked=state.FramesPerSecond==value,IsEnabled=automatic||state.FramesPerSecond!=value};item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;change(value,state.Bitrate);};fps.Items.Add(item);}videoSettings.Items.Add(fps);

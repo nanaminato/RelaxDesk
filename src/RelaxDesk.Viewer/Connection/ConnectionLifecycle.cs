@@ -126,6 +126,7 @@ public sealed partial class ViewerWindow
                         HostAdmissionException { Reason: TotpExchange.Cancelled } => Strings.Get("Admission.Cancelled"),
                         HostAdmissionException { Reason: TotpExchange.Rejected } => Strings.Get("Admission.TotpRejected"),
                         HostAdmissionException { Reason: FullControlProtocol.UpdateRequired } => Strings.Get("Admission.UpdateRequired"),
+                        HostAdmissionException { Reason: VideoSettingsProtocol.PolicyUnavailableKind } => Strings.Get("Admission.VideoPolicyUnavailable"),
                         RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Admission.Replaced"),
                         HostConsentRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text028"),
                         PasswordLoginRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text150"),

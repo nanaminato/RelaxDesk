@@ -13,10 +13,10 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-policy" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":"test-hardware"})info.ArgumentList.Add(value);
+        if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":mode=="video-policy"?"test-video-policy":"test-hardware"})info.ArgumentList.Add(value);
         if (mode == "h264-444-host-fallback") info.Environment.Remove(RelaxDesk.Windows.H264444Codec.PathVariable);
         using var host=Process.Start(info)??throw new IOException("Settings Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host closed");string pin=Read().Split(": ")[1],token=Read().Split(": ")[1];_=Read();
@@ -44,6 +44,7 @@ public sealed partial class ViewerWindow
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
+        window.allowVideoScalingForVerification = mode == "video-policy";
         if (mode == "software-decode")
         {
             window.gpuRendering.IsChecked = true;
@@ -64,6 +65,24 @@ public sealed partial class ViewerWindow
             try
             {
                 running=window.ConnectVideo();await Until(()=>window.videoSettingsSession?.Ready==true);
+                if (mode == "video-policy")
+                {
+                    const VideoPolicyLimits limits = VideoPolicyLimits.FrameRate | VideoPolicyLimits.Bitrate | VideoPolicyLimits.Resolution;
+                    var model = window.videoSettingsSession!;
+                    if (!window.allowVideoScaling || model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720 } ||
+                        model.Limits != limits || window.image.Source is not BitmapSource { PixelWidth: 1280, PixelHeight: 720 })
+                        throw new IOException("Host video policy did not constrain initial settings and output geometry");
+                    int generationBeforeRequest = model.Current.Generation;
+                    window.RequestVideoSettings(120, 40_000_000, 2160);
+                    await Until(() => model is { Ready: true } && model.Current.Generation > generationBeforeRequest);
+                    if (model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720 } ||
+                        model.Limits != limits || window.sessionToolbar?.VideoSettingsAction.ToolTip is not string notice ||
+                        !notice.Contains("720p", StringComparison.Ordinal))
+                        throw new IOException("Host video policy did not clamp and display a live settings request");
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS Host video policy: initial geometry, live clamp and Viewer reason");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode == "software-decode" && (window.gpuViewportActive || window.nativeView is not null ||
                     window.preferences.DecodeMode != RelaxDesk.Windows.VideoDecodeMode.Software ||
                     window.settingsCodec != MediaCodec.H264))

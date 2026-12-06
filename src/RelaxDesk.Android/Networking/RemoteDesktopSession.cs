@@ -82,9 +82,17 @@ internal sealed class RemoteDesktopSession : IDisposable
     public bool OriginalPicture { get; init; }
     long mediaBytes;
     readonly Stopwatch qualityClock = Stopwatch.StartNew();
-    public string VideoSettingsStatus => OriginalPicture ? AndroidStrings.Get("video_original_picture") : videoSettings is { } settings
-        ? $"{settings.Current.FramesPerSecond} FPS · {settings.Current.Bitrate / 1_000_000d:0.##} Mbps" +
-          (settings.Pending ? " …" : "") : "…";
+    public string VideoSettingsStatus
+    {
+        get
+        {
+            var settings = videoSettings;
+            string text = OriginalPicture ? AndroidStrings.Get("video_original_picture") : settings is null ? "…" :
+                $"{settings.Current.FramesPerSecond} FPS · {settings.Current.Bitrate / 1_000_000d:0.##} Mbps" +
+                (settings.Pending ? " …" : "");
+            return settings?.LimitDescription is { } limits ? $"{text} · {limits}" : text;
+        }
+    }
     public void ConfigureVideo(AndroidVideoPreferences preferences)
     {
         lock (videoSettingsLock)
@@ -304,7 +312,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         lock (videoSettingsLock)
         videoSettings = client.VideoVersion == VideoSettingsProtocol.Version && client.VideoSettings is { } initialVideo
             ? new AndroidVideoSettings(initialVideo, videoPreferences,
-                packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); }, allowScaling: client.SupportsVideoScaling)
+                packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); }, allowScaling: client.SupportsVideoScaling, initialLimits: client.VideoLimits)
             : throw new InvalidDataException("Host does not support video settings");
         var audioVideoClock = new AudioPlaybackClock();
         long lastVideoSubmit = 0, videoSubmissions = 0, maxVideoGap = 0, lastPong = 0, matchedPongs = 0;

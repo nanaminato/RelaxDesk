@@ -7,6 +7,14 @@ internal static class VideoSettingsChecks
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}
         void Reject(Action action){bool failed=false;try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or ArgumentOutOfRangeException){failed=true;}Check(failed);}
         var initial=VideoSettingsProtocol.Default;
+        var policy = new VideoPolicy(20, 3_000_000, 1080).Validate();
+        const VideoPolicyLimits allLimits = VideoPolicyLimits.FrameRate | VideoPolicyLimits.Bitrate | VideoPolicyLimits.Resolution;
+        Check(policy.Apply(initial) == (new VideoSettings(20, 3_000_000, 1, 1080), allLimits));
+        Check(policy.Apply(new(15, 2_000_000, 1, 720)) == (new VideoSettings(15, 2_000_000, 1, 720), VideoPolicyLimits.None));
+        Reject(() => new VideoPolicy(MaximumHeight: 900).Validate());
+        Reject(() => new VideoPolicy(MaximumFramesPerSecond: 0).Validate());
+        Check(!VideoPolicy.ValidLimits((VideoPolicyLimits)8, initial));
+        Check(!VideoPolicy.ValidLimits(VideoPolicyLimits.Resolution, initial));
         Check(VideoSettingsProtocol.EncodedSize(3840,2160,1080)==(1920,1080));
         Check(VideoSettingsProtocol.EncodedSize(2160,3840,720)==(720,1280));
         Check(VideoSettingsProtocol.EncodedSize(3440,1440,1080)==(1920,802));
@@ -54,6 +62,11 @@ internal static class VideoSettingsChecks
         viewer.BindRequestSequence(request.Sequence);host.Request(request);
         Check(!viewer.Receive(host.Commit(host.Pending!)) && viewer.Pending && !viewer.Accept(Frame(2)));
         viewer.Presented(Frame(3));Check(!viewer.Pending&&!viewer.Ready);clock.Advance(1000);Check(viewer.Ready);
+        var policyHost = new HostVideoSettings(clock, policy);
+        Check(policyHost.InitialLimits == allLimits);
+        policyHost.Request(Request(initial, 11));
+        Reject(() => policyHost.Commit(initial with { Generation = 2 }));
+        Check(policyHost.Commit(policyHost.Pending!) is { Sequence: 11, VideoLimits: allLimits });
         Reject(()=>host.Request(Request(initial, 9)));Reject(()=>viewer.Accept(Frame(4)));Check(!viewer.Accept(Frame(1)));
         var scaledViewer = new ViewerVideoSettings(initial, clock);
         scaledViewer.Presented(Frame(1));

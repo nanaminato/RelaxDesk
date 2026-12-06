@@ -494,6 +494,7 @@ public sealed class SessionClient : IDisposable
     public bool SupportsVideoScaling { get; private set; }
     public int VideoVersion{get;private set;}
     public VideoSettings? VideoSettings{get;private set;}
+    public VideoPolicyLimits VideoLimits { get; private set; }
     public DisplaySessionInfo? DisplayState {get;private set;}
     public bool RequestFileResume {get;init;}=true;
     public bool SupportsFileResume {get;private set;}
@@ -886,7 +887,7 @@ public sealed class SessionClient : IDisposable
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
         if (lockedConsole && approval == new Packet(FullControlProtocol.LockedConsoleOccupied))
             throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
-        if (approval.Kind is FullControlProtocol.UpdateRequired or TotpExchange.Rejected or "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5" or "admission-rdp-taken-over-v1" or "admission-rdp-takeover-failed-v1")
+        if (approval.Kind is FullControlProtocol.UpdateRequired or VideoSettingsProtocol.PolicyUnavailableKind or TotpExchange.Rejected or "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5" or "admission-rdp-taken-over-v1" or "admission-rdp-takeover-failed-v1")
         {
             if (approval != new Packet(approval.Kind)) throw new InvalidDataException("Invalid admission status");
             throw new HostAdmissionException(approval.Kind);
@@ -995,7 +996,10 @@ public sealed class SessionClient : IDisposable
             throw new AuthenticationException("Unrequested or invalid video scaling capability");
         SupportsVideoScaling = approval.VideoScaling == true;
         VideoVersion=approval.VideoVersion;VideoSettings=approval.VideoSettings is{} settings?VideoSettingsProtocol.Validate(settings):null;
-        if(VideoSettings is not null&&VideoSettings.Generation!=1)throw new AuthenticationException("Invalid initial video generation");
+        if (VideoSettings is not null && VideoSettings.Generation != 1 ||
+            !VideoPolicy.ValidLimits(approval.VideoLimits, VideoSettings))
+            throw new AuthenticationException("Invalid initial video settings");
+        VideoLimits = approval.VideoLimits;
         if(approval.FileResume&&(!requestResume||!Features.Contains(SessionCapabilities.FileTransfer)||approval.FileScope is not {Length:32}||!Guid.TryParseExact(approval.FileScope,"N",out _))||!approval.FileResume&&approval.FileScope is not null)throw new AuthenticationException("Unrequested/invalid file resume scope");
         SupportsFileResume=approval.FileResume;FileScope=approval.FileScope;
         if (Capabilities.Any(c => c is not ("h264" or "deflate") && !(OfferH264444 && c == "h264-444"))) throw new InvalidDataException("Unknown negotiated capability");

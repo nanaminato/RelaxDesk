@@ -8,10 +8,11 @@ public static class VideoSettingsProtocol
     public const int Version = 2;
     public const string RequestKind = "video-settings-v3";
     public const string StateKind = "video-settings-state-v3";
+    public const string PolicyUnavailableKind = "admission-video-policy-unavailable-v1";
     public const int MinimumBitrate=100_000,MaximumBitrate=100_000_000;
     public static readonly VideoSettings Default=new(30,8_000_000,1);
     public static bool Supported(int version)=>version is 0 or Version;
-    public static bool Empty(Packet p)=>p.VideoVersion==0&&p.VideoSettings is null;
+    public static bool Empty(Packet p)=>p.VideoVersion==0&&p.VideoSettings is null&&p.VideoLimits==VideoPolicyLimits.None;
     public static VideoSettings Validate(VideoSettings settings)
     {
         if(settings is null||settings.FramesPerSecond is <5 or >144||settings.Bitrate is <MinimumBitrate or >MaximumBitrate||
@@ -37,10 +38,23 @@ public static class VideoSettingsProtocol
     static bool Valid(VideoSettings settings){try{Validate(settings);return true;}catch(InvalidDataException){return false;}}
 }
 
-public sealed class HostVideoSettings(TimeProvider? time=null)
+public sealed class HostVideoSettings
 {
-    readonly TimeProvider clock=time??TimeProvider.System;readonly object sync=new();
-    VideoSettings current=VideoSettingsProtocol.Default;VideoSettings? pending;long? lastRequest; long pendingSequence;
+    readonly TimeProvider clock;
+    readonly object sync = new();
+    readonly VideoPolicy policy;
+    VideoSettings current;
+    VideoSettings? pending;
+    long? lastRequest;
+    long pendingSequence;
+    VideoPolicyLimits pendingLimits;
+    public VideoPolicyLimits InitialLimits { get; }
+    public HostVideoSettings(TimeProvider? time = null, VideoPolicy? policy = null)
+    {
+        clock = time ?? TimeProvider.System;
+        this.policy = (policy ?? new()).Validate();
+        (current, InitialLimits) = this.policy.Apply(VideoSettingsProtocol.Default);
+    }
     public VideoSettings Current{get{lock(sync)return current;}}
     public VideoSettings? Pending{get{lock(sync)return pending;}}
     public void Request(Packet command)
@@ -51,7 +65,8 @@ public sealed class HostVideoSettings(TimeProvider? time=null)
         lock(sync)
         {
             if(pending is not null||desired.Generation!=current.Generation||desired==current||current.Generation==1_000_000||lastRequest is{} last&&clock.GetElapsedTime(last)<TimeSpan.FromSeconds(1))throw new InvalidDataException("Video settings stale, pending or rate limited");
-            pending=desired with{Generation=current.Generation+1};pendingSequence=command.Sequence;lastRequest=clock.GetTimestamp();
+            (pending, pendingLimits) = policy.Apply(desired with { Generation = current.Generation + 1 });
+            pendingSequence=command.Sequence;lastRequest=clock.GetTimestamp();
         }
     }
     public Packet Commit(VideoSettings settings)
@@ -59,10 +74,10 @@ public sealed class HostVideoSettings(TimeProvider? time=null)
         VideoSettingsProtocol.Validate(settings);
         lock (sync)
         {
-            if (pending is null || settings.Generation != pending.Generation)
+            if (pending is null || settings.Generation != pending.Generation || policy.Apply(settings).Limits != VideoPolicyLimits.None)
                 throw new InvalidDataException("Video settings commit without matching request");
             var response = new Packet(VideoSettingsProtocol.StateKind, pendingSequence,
-                VideoVersion: VideoSettingsProtocol.Version, VideoSettings: settings);
+                VideoVersion: VideoSettingsProtocol.Version, VideoSettings: settings, VideoLimits: pendingLimits);
             current = settings;
             pending = null;
             pendingSequence = 0;
@@ -71,12 +86,14 @@ public sealed class HostVideoSettings(TimeProvider? time=null)
     }
 }
 
-public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time=null)
+public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time=null,VideoPolicyLimits initialLimits=VideoPolicyLimits.None)
 {
     readonly object sync=new();readonly TimeProvider clock=time??TimeProvider.System;
     VideoSettings current=VideoSettingsProtocol.Validate(initial);VideoSettings? pending;
+    VideoPolicyLimits limits = initialLimits;
     bool acknowledged,initialPresented,discardedUnconfirmedKeyFrame;long? lastAck;int lastPresented;long pendingSequence;
     public VideoSettings Current{get{lock(sync)return current;}}
+    public VideoPolicyLimits Limits{get{lock(sync)return limits;}}
     public bool Pending{get{lock(sync)return pending is not null;}}
     public bool Ready{get{lock(sync)return current.Generation<1_000_000&&pending is null&&initialPresented&&(lastAck is null||clock.GetElapsedTime(lastAck.Value)>=TimeSpan.FromSeconds(1));}}
     public VideoSettings Request(int fps,int bitrate) => Request(fps, bitrate, Current.MaximumHeight);
@@ -102,8 +119,9 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
 
     public bool Receive(Packet packet)
     {
-        if (packet.VideoSettings is not { } state || packet != new Packet(VideoSettingsProtocol.StateKind,
-            packet.Sequence, VideoVersion: VideoSettingsProtocol.Version, VideoSettings: state))
+        if (packet.VideoSettings is not { } state || !VideoPolicy.ValidLimits(packet.VideoLimits, state) ||
+            packet != new Packet(VideoSettingsProtocol.StateKind, packet.Sequence,
+                VideoVersion: VideoSettingsProtocol.Version, VideoSettings: state, VideoLimits: packet.VideoLimits))
             throw new InvalidDataException("Invalid video settings acknowledgement");
         VideoSettingsProtocol.Validate(state);
         lock (sync)
@@ -112,6 +130,7 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
                 pendingSequence != packet.Sequence || acknowledged)
                 throw new InvalidDataException("Unexpected video settings acknowledgement");
             current = state;
+            limits = packet.VideoLimits;
             acknowledged = true;
             lastAck = clock.GetTimestamp();
             return discardedUnconfirmedKeyFrame;
