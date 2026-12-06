@@ -130,11 +130,23 @@ try {
     $null = Invoke-App 'host-ffmpeg' $hostExe @('--h264-444-probe')
     $null = Invoke-App 'viewer-ffmpeg' $viewerExe @('--h264-444-probe')
     if ($VerifyMstscVideo) {
+        $legacyVideo = Invoke-App 'packaged-video-version-rejection' $SmokeApplication @($hostExe, '--reject-video-version')
+        Confirm ($legacyVideo.Contains('PASS pinned TLS Host rejected the previous media version before consent and media attachment')) 'Packaged media version rejection evidence missing'
+        $initialVideo = Invoke-App 'packaged-initial-video-policy' $SmokeApplication @($hostExe, '--video-settings', 'initial-policy')
+        Confirm ($initialVideo.Contains('PASS initial video settings clamped in approval and used by the first generation')) 'Packaged initial video settings evidence missing'
+        $initialViewer = Invoke-App 'packaged-viewer-video-policy' $viewerExe @('--video-settings-contracts', $hostExe, 'video-policy')
+        Confirm ($initialViewer.Contains('PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason')) 'Packaged Viewer initial and live settings evidence missing'
         $chroma = Invoke-App 'packaged-h264-444' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444')
         Confirm ($chroma.Contains('PASS sustained WPF 4:4:4 frames=60')) 'Packaged 4:4:4 presentation evidence missing'
         Confirm ($chroma -match 'PASS diagnostic ZIP 4:4:4 decode samples=[1-9][0-9]+') 'Packaged 4:4:4 diagnostic samples missing'
         $chromaFallback = Invoke-App 'packaged-h264-444-runtime-fallback' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444-runtime-fallback')
         Confirm ($chromaFallback.Contains('PASS runtime 4:4:4 fallback presented H.264 4:2:0 at generation 2')) 'Packaged 4:4:4 runtime fallback evidence missing'
+        $chromaRestart = Invoke-App 'packaged-h264-444-decoder-restart' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444-decoder-restart')
+        Confirm ($chromaRestart.Contains('PASS Viewer restarted the terminated FFmpeg decoder and continued 4:4:4 at generation 1')) 'Packaged Viewer FFmpeg restart evidence missing'
+        $chromaQueue = Invoke-App 'packaged-h264-444-backpressure' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444-backpressure')
+        Confirm ($chromaQueue.Contains('PASS 4:4:4 backpressure bounded encoded work without dropping queued frames')) 'Packaged 4:4:4 backpressure evidence missing'
+        $gpuNotice = Invoke-App 'packaged-encoder-runtime-fallback-gpu' $viewerExe @('--video-settings-contracts', $hostExe, 'encoder-runtime-fallback-gpu')
+        Confirm ($gpuNotice.Contains('PASS owned GPU fallback notice is input-transparent and closes once')) 'Packaged GPU fallback notice evidence missing'
         $gpuResolution = Invoke-App 'packaged-window-resolution-gpu' $viewerExe @('--video-settings-contracts', $hostExe, 'window-resolution-gpu')
         Confirm ($gpuResolution.Contains('PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation')) 'Packaged GPU resolution transition evidence missing'
         Confirm ($gpuResolution.Contains('PASS minimized GPU window retained its pending configuration until restore')) 'Packaged GPU restore evidence missing'
