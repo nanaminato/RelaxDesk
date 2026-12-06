@@ -29,6 +29,12 @@ public static class VideoExperiencePresets
             H264444 = chroma444,
             EncoderPreference = encoder,
             VideoGopSeconds = 0,
+            VideoRateControl = preset switch
+            {
+                VideoExperiencePreset.Motion => VideoRateControlPreference.ConstrainedVariableBitrate,
+                VideoExperiencePreset.Compatibility => VideoRateControlPreference.ConstantBitrate,
+                _ => VideoRateControlPreference.Auto
+            },
             DecodeMode = decode,
             Gpu = gpu,
             Zoom = 100

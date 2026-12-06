@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-rate-control" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -62,6 +62,11 @@ public sealed partial class ViewerWindow
         if (mode is "software-encode" or "hardware-encode-fallback" or "host-encoder-policy")
             window.videoEncoderPreference.SelectedIndex = (int)(mode == "software-encode"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
+        if (mode == "video-rate-control")
+        {
+            window.videoEncoderPreference.SelectedValue = (int)VideoEncoderPreference.SoftwareOnly;
+            window.videoRateControl.SelectedIndex = (int)VideoRateControlPreference.ConstrainedVariableBitrate;
+        }
         if (mode == "video-gop")
         {
             window.videoEncoderPreference.SelectedValue = (int)VideoEncoderPreference.SoftwareOnly;
@@ -108,6 +113,21 @@ public sealed partial class ViewerWindow
                         throw new IOException("Host policy override used the wrong encoding path or displayed a hardware fault");
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode}: Host policy reported for the actual software H.264 stream");
+                    window.Close(); app.Shutdown(); return;
+                }
+                if (mode == "video-rate-control")
+                {
+                    string rateLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.PeakVbr");
+                    string adjusted = RelaxDesk.Core.Localization.Strings.Get("Viewer.RateControlAdjusted");
+                    await Until(() => window.sessionToolbar?.MediaPathText.Contains(rateLabel, StringComparison.Ordinal) == true);
+                    if (window.sessionToolbar!.MediaPathText.Contains(adjusted, StringComparison.Ordinal))
+                        throw new IOException("Software encoder did not confirm bounded VBR");
+                    window.ChangeVideoSettings(30, 2_000_000);
+                    await Until(() => window.videoSettingsSession is { Ready: true, Current.Bitrate: 2_000_000 } &&
+                        window.sessionToolbar?.MediaPathText.Contains(rateLabel, StringComparison.Ordinal) == true &&
+                        window.sessionToolbar.MediaPathText.Contains("2 Mbps", StringComparison.Ordinal));
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS MFT confirmed peak VBR before and after changing the configured bitrate");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "video-gop")

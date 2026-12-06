@@ -385,6 +385,7 @@ public sealed partial class ComputerManagerWindow : Window
             ExperiencePreset = before.ExperiencePreset != after.ExperiencePreset ? after.ExperiencePreset : saved.ExperiencePreset,
             Gpu = before.Gpu != after.Gpu ? after.Gpu : saved.Gpu,
             EncoderPreference = before.EncoderPreference != after.EncoderPreference ? after.EncoderPreference : saved.EncoderPreference,
+            VideoRateControl = before.VideoRateControl != after.VideoRateControl ? after.VideoRateControl : saved.VideoRateControl,
             VideoGopSeconds = before.VideoGopSeconds != after.VideoGopSeconds ? after.VideoGopSeconds : saved.VideoGopSeconds,
             DecodeMode = before.DecodeMode != after.DecodeMode ? after.DecodeMode : saved.DecodeMode,
             RgbLossless = before.RgbLossless != after.RgbLossless ? after.RgbLossless : saved.RgbLossless,

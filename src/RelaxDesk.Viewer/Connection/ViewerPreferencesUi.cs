@@ -36,6 +36,7 @@ public sealed partial class ViewerWindow
             ApplyExperiencePreset(preset);
         };
         videoMaximumHeight.SelectionChanged += (_, _) => SavePreferences();
+        videoRateControl.SelectionChanged += (_, _) => SavePreferences();
         videoGopSeconds.SelectionChanged += (_, _) => SavePreferences();
         videoEncoderPreference.SelectionChanged += (_, _) => SavePreferences();
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
@@ -108,6 +109,7 @@ public sealed partial class ViewerWindow
             }
             experiencePreset.SelectedValue = preferences.ExperiencePreset;
             videoGopSeconds.SelectedValue = preferences.VideoGopSeconds;
+            videoRateControl.SelectedIndex = (int)preferences.VideoRateControl;
             videoMaximumHeight.SelectedValue = preferences.VideoMaximumHeight ?? 0;
             Select(videoFrameRate, preferences.FramesPerSecond, $"{preferences.FramesPerSecond} FPS");
             Select(videoBitrate, preferences.Bitrate, VideoBitrateChoices.Label(preferences.Bitrate));
@@ -128,6 +130,7 @@ public sealed partial class ViewerWindow
             Bitrate = videoBitrate.SelectedValue is int bitrate ? bitrate : preferences.Bitrate,
             VideoMaximumHeight = videoMaximumHeight.SelectedValue is int height ? height == 0 ? null : height : preferences.VideoMaximumHeight,
             EncoderPreference = videoEncoderPreference.SelectedIndex >= 0 ? (VideoEncoderPreference)videoEncoderPreference.SelectedIndex : preferences.EncoderPreference,
+            VideoRateControl = videoRateControl.SelectedIndex >= 0 ? (VideoRateControlPreference)videoRateControl.SelectedIndex : preferences.VideoRateControl,
             VideoGopSeconds = videoGopSeconds.SelectedValue is int gop ? gop : preferences.VideoGopSeconds,
             DecodeMode = videoDecodeMode.SelectedIndex >= 0 ? (VideoDecodeMode)videoDecodeMode.SelectedIndex : preferences.DecodeMode,
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : preferences.AudioQuality,

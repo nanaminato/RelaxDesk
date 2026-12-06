@@ -33,7 +33,7 @@ public sealed partial class ViewerWindow
                 Check(window.preferences is { H264444: true, Bitrate: 16_000_000, Zoom: 100 });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Motion;
                 Check(window.preferences is { H264444: false, FramesPerSecond: 60, Bitrate: 30_000_000,
-                    EncoderPreference: VideoEncoderPreference.HardwarePreferred });
+                    EncoderPreference: VideoEncoderPreference.HardwarePreferred, VideoRateControl: VideoRateControlPreference.ConstrainedVariableBitrate });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Compatibility;
                 Check(window.preferences is { Gpu: false, DecodeMode: VideoDecodeMode.Software,
                     EncoderPreference: VideoEncoderPreference.SoftwareOnly, VideoMaximumHeight: 1080 });

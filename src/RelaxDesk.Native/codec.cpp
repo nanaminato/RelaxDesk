@@ -269,7 +269,8 @@ struct nv12_input {
 
 struct encoder_context {
     resource_counter tracked{1};
-    runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps,gop_seconds;bool hardware=false,input_ready=false,hlsl_color=false;
+    runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps,gop_seconds,rate_control;
+    bool hardware=false,input_ready=false,hlsl_color=false,peak_vbr=false;
     ComPtr<IMFActivate> activation;
     ComPtr<IMFTransform> transform;ComPtr<IMFMediaEventGenerator> events;ComPtr<mft_events> event_pump;
     bool manager_bound=false,streaming=false;
@@ -282,7 +283,8 @@ struct encoder_context {
     ComPtr<ID3D11Buffer> color_cb;ComPtr<ID3D11RasterizerState> color_rs;
     ComPtr<ID3D11Texture2D> readable_bgra;ComPtr<ID3D11ShaderResourceView> cached_bgra_srv;ID3D11Texture2D* cached_bgra_tex=nullptr;
     std::vector<uint8_t> encoded;std::string name="Microsoft software H264 MFT";
-    encoder_context(UINT w,UINT h,UINT rate,UINT requested_gop_seconds):width(w),height(h),fps(rate),gop_seconds(requested_gop_seconds){}
+    encoder_context(UINT w, UINT h, UINT rate, UINT requested_gop_seconds, UINT requested_rate_control)
+        :width(w),height(h),fps(rate),gop_seconds(requested_gop_seconds),rate_control(requested_rate_control){}
     void stop_transform(){
         if(event_pump)event_pump->stop();
         if(transform){
@@ -370,6 +372,11 @@ struct encoder_context {
             check(last,"no compatible D3D11 hardware H264 encoder");
         }else{check(CoCreateInstance(CLSID_CMSH264EncoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"software H264 encoder");configure(bitrate);}
     }
+    bool confirms_peak_vbr(UINT bitrate) const {
+        return codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) ==
+            eAVEncCommonRateControlMode_PeakConstrainedVBR &&
+            codec_read_uint(transform.Get(), CODECAPI_AVEncCommonMaxBitRate) == bitrate;
+    }
     void configure(UINT bitrate){
         settings=0;
         ComPtr<IMFAttributes> attributes;check(transform->GetAttributes(&attributes),"encoder attributes");
@@ -400,7 +407,22 @@ struct encoder_context {
             for(auto target : {std::addressof(upload_start),std::addressof(upload_end),std::addressof(color_start),std::addressof(color_end)})check(capture->graphics.device->CreateQuery(&query,target->ReleaseAndGetAddressOf()),"encode timestamp query");
         }
         if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVLowLatencyMode,1,true)))settings|=1; if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVEncMPVDefaultBPictureCount,0)))settings|=2;
-        rate_mode_status=codec_property(transform.Get(),CODECAPI_AVEncCommonRateControlMode,eAVEncCommonRateControlMode_CBR);
+        // A VBR stream needs a verified peak. Leave CBR as the fallback when
+        // either property is unsupported or when the driver changes the value.
+        peak_vbr = false;
+        if (rate_control == 2) {
+            rate_mode_status = codec_property(transform.Get(), CODECAPI_AVEncCommonRateControlMode,
+                eAVEncCommonRateControlMode_PeakConstrainedVBR);
+            if (SUCCEEDED(rate_mode_status) &&
+                SUCCEEDED(codec_property(transform.Get(), CODECAPI_AVEncCommonMaxBitRate, bitrate))) {
+                peak_vbr = confirms_peak_vbr(bitrate);
+            }
+        }
+        if (!peak_vbr) {
+            rate_mode_status = codec_property(transform.Get(), CODECAPI_AVEncCommonRateControlMode,
+                eAVEncCommonRateControlMode_CBR);
+            if (rate_control == 2) check(rate_mode_status, "fallback CBR rate control");
+        }
         if(SUCCEEDED(rate_mode_status))settings|=4;
         rate_mean_status=codec_property(transform.Get(),CODECAPI_AVEncCommonMeanBitRate,bitrate);
         // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
@@ -417,7 +439,9 @@ struct encoder_context {
             check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH264VProfile_Main),"H264 Main profile");
             check(transform->SetOutputType(0,output.Get(),0),"encoder output H264");
         }
-        auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");if(event_pump)event_pump->start();
+        auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");
+        if (peak_vbr && !confirms_peak_vbr(bitrate)) check(MF_E_INVALIDMEDIATYPE,"VBR peak changed after format negotiation");
+        if(event_pump)event_pump->start();
         check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0),"begin encoder streaming");
         streaming=true;
         check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0),"start encoder stream");
@@ -755,6 +779,8 @@ std::string json_escape(const std::string& s){
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
     if (!encoder || bitrate < 100000 || bitrate > 100000000) return E_INVALIDARG;
     auto* context = static_cast<encoder_context*>(encoder);
+    // Changing only the mean would leave the previous peak in force.
+    if (context->peak_vbr) return E_NOTIMPL;
     return context->rate_mean_status = codec_property(context->transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
 }
 RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean_bitrate,
@@ -771,16 +797,20 @@ RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean
     *bitrate_status = context->rate_mean_status;
     return S_OK;
 }
-RD int32_t rd_encoder_create_with_gop(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
-    int hardware, uint32_t gop_seconds, void** encoder) {
+RD int32_t rd_encoder_create_profile(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop_seconds, uint32_t rate_control, void** encoder) {
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
-        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 10) return E_INVALIDARG;
+        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 10 || rate_control > 2) return E_INVALIDARG;
     *encoder = nullptr;
     return guarded([&] {
-        auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds);
+        auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds, rate_control);
         instance->initialize(static_cast<capture_context*>(capture), hardware != 0, bitrate);
         *encoder = instance.release();
     });
+}
+RD int32_t rd_encoder_create_with_gop(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop_seconds, void** encoder) {
+    return rd_encoder_create_profile(capture, width, height, fps, bitrate, hardware, gop_seconds, 0, encoder);
 }
 RD int32_t rd_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, void** encoder) {
