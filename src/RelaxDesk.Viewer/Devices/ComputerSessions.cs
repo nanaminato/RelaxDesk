@@ -21,6 +21,7 @@ internal sealed class ComputerSessions
     public event Action? Changed;
     public event Action<SavedComputer, string>? Connected;
     public event Action<SavedComputer, ViewerPreferences, ViewerPreferences>? PreferencesChanged;
+    public event Action<SavedComputer, string, string>? DisplayChanged;
 
     public ConnectionPhase Phase(Guid id) => sessions.TryGetValue(id, out var entry)
         ? entry.Window?.CurrentPhase switch
@@ -87,6 +88,7 @@ internal sealed class ComputerSessions
                 };
                 window.ManagedPhaseChanged = _ => Changed?.Invoke();
                 window.ManagedPreferencesChanged = (before, after) => PreferencesChanged?.Invoke(device, before, after);
+                window.ManagedDisplayChanged = (fingerprint, display) => DisplayChanged?.Invoke(device, fingerprint, display);
                 window.Closed += (_, _) => Remove();
                 void Replace(Action next)
                 {

@@ -164,11 +164,17 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     public void SetDisplays(DisplaySessionInfo? state,bool ready,Action<string>? select)
     {
         displays.Items.Clear();displays.IsEnabled=state is not null;LocalizedText.Bind(displays,"Header",()=>state is null?Strings.Get("Ui.SessionToolbar.Text299"):state.Unavailable?(state.Allowed.Length>0?Strings.Get("Ui.SessionToolbar.Text300"):Strings.Get("Ui.SessionToolbar.Text301")):ready?Strings.Get("Ui.SessionToolbar.Text298"):Strings.Get("Ui.SessionToolbar.Text302"));
+        displays.ClearValue(ToolTipProperty);
         if(state is null)return;
+        bool mixedLayout = state.Displays.Select(display => (display.DpiX, display.DpiY, display.Rotation)).Distinct().Skip(1).Any();
+        if (state.Selected == "all" && mixedLayout)
+            LocalizedText.Bind(displays, "ToolTip", "Viewer.MixedDisplayLayout");
         foreach(string id in state.Allowed)
         {
             string label=id=="all"?Strings.Get("Ui.SessionToolbar.Text119"):state.Displays.Single(d=>d.Id==id).ToString();
             var item=new MenuItem{Header=label,IsCheckable=true,IsChecked=id==state.Selected,IsEnabled=ready,Tag=id};
+            if (id == "all" && mixedLayout)
+                LocalizedText.Bind(item, "ToolTip", "Viewer.MixedDisplayLayout");
             item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;select?.Invoke(id);};displays.Items.Add(item);
         }
     }

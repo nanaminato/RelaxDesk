@@ -113,6 +113,10 @@ public sealed partial class ComputerManagerWindow
                 Check(device.Endpoint?.Port == port && window.library.ReadCredential(device)?.Password == password, "save and Credential Manager round trip");
                 Check(device.Preferences is { ExperiencePreset: VideoExperiencePreset.LowBandwidth, FramesPerSecond: 15,
                     Bitrate: 2_000_000, VideoMaximumHeight: 720 }, "device experience preset persisted");
+                var displayIdentity = new string('A', 64);
+                await window.ChangeDevice(device.Id, entry => entry with { PreferredDisplay = displayIdentity });
+                device = fixtureStore.Load()!.Entries.Single();
+                Check(device.PreferredDisplay == displayIdentity, "preferred physical display persists in the device library");
                 var pendingPreset = VideoExperiencePresets.Apply(device.Preferences, VideoExperiencePreset.Compatibility);
                 var merged = MergeSessionPreferences(device.Preferences with { Network = 1 }, device.Preferences, pendingPreset);
                 Check(merged is { ExperiencePreset: VideoExperiencePreset.Compatibility, Network: 1, Gpu: false,

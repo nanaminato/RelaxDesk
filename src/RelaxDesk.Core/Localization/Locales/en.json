@@ -116,6 +116,7 @@
     "Viewer.ScalingFilter": "Scaling filter",
     "Viewer.ScalingLinear": "Linear",
     "Viewer.ScalingNearestNeighbor": "Nearest neighbor",
+    "Viewer.MixedDisplayLayout": "All displays share one physical-pixel canvas. Choose an individual display if text sizes or orientation differ.",
     "Viewer.WindowsShortcuts": "Windows keyboard shortcuts",
     "Viewer.WindowsShortcutsFullScreen": "Remote in full screen only",
     "Viewer.WindowsShortcutsLocal": "On this computer",

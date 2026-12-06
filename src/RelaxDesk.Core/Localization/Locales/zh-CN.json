@@ -116,6 +116,7 @@
     "Viewer.ScalingFilter": "缩放过滤",
     "Viewer.ScalingLinear": "线性",
     "Viewer.ScalingNearestNeighbor": "最近邻",
+    "Viewer.MixedDisplayLayout": "所有显示器共享一张物理像素画布。如文字大小或方向不一致，可切换到单独的显示器。",
     "Viewer.WindowsShortcuts": "Windows 组合键",
     "Viewer.WindowsShortcutsFullScreen": "仅全屏时应用于远程电脑",
     "Viewer.WindowsShortcutsLocal": "应用于本机",

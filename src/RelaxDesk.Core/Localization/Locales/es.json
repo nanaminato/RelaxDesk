@@ -116,6 +116,7 @@
     "Viewer.ScalingFilter": "Filtro de escala",
     "Viewer.ScalingLinear": "Lineal",
     "Viewer.ScalingNearestNeighbor": "Vecino más cercano",
+    "Viewer.MixedDisplayLayout": "Todas las pantallas comparten un lienzo de píxeles físicos. Elige una pantalla si difieren el tamaño del texto o la orientación.",
     "Viewer.WindowsShortcuts": "Métodos abreviados de Windows",
     "Viewer.WindowsShortcutsFullScreen": "En el equipo remoto solo a pantalla completa",
     "Viewer.WindowsShortcutsLocal": "En este equipo",

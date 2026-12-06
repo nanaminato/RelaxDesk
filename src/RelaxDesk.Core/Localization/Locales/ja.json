@@ -116,6 +116,7 @@
     "Viewer.ScalingFilter": "拡大縮小フィルター",
     "Viewer.ScalingLinear": "線形",
     "Viewer.ScalingNearestNeighbor": "最近傍",
+    "Viewer.MixedDisplayLayout": "すべてのディスプレイを物理ピクセル単位で 1 つの画面に表示します。文字の大きさや向きが異なる場合は個別のディスプレイを選択してください。",
     "Viewer.WindowsShortcuts": "Windows キーボード ショートカット",
     "Viewer.WindowsShortcutsFullScreen": "全画面表示時のみリモート",
     "Viewer.WindowsShortcutsLocal": "この PC",

@@ -127,7 +127,8 @@
 
 ### P1-3 显示器
 
-- 近期：记住每设备上次选择的显示器；"所有显示器"画布在混合 DPI/旋转下的提示与回退。
+- Windows Viewer 按设备记住最近一次成功显示的手动选择。重新连接时仅在当前 Host 授权范围内按物理显示器标识恢复。显示器缺失、替换或不在当前授权范围内时，保留 Host 的初始选择。
+- 「所有显示器」在混合 DPI 或旋转的布局中沿用物理像素画布，菜单提示可切换到单独的显示器。
 - 中期：逐显示器窗口映射（MSTSC `use multimon` 的等价物），需要多路编码或分区域编码 + 输入坐标换算，属于大改动，先做设计验证。
 - 相关代码：[DisplayTopology.Select](../src/RelaxDesk.Core/Display/Displays.cs#L29-L31)（`all` 为并集）、[HostDisplaySession](../src/RelaxDesk.Host/Media/HostDisplaySession.cs)。
 

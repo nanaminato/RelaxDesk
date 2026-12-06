@@ -23,6 +23,7 @@ internal static class ConnectionFileVerification
             }, Guid.NewGuid(), true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)
         {
             VerifiedHostFingerprint = hostPin,
+            PreferredDisplay = new string('C', 64),
             AdditionalDirectoryAliases = [relay],
             AdditionalEndpoints = [new("backup.example", 48200)],
             PathPreference = ConnectionPathPreference.SpecifiedDirect,
@@ -43,7 +44,8 @@ internal static class ConnectionFileVerification
         byte[] data = ComputerConnectionFile.From(profile, null).Encode();
         string json = Encoding.UTF8.GetString(data);
         foreach (var excluded in new[] { "credentialId", "lastConnectedAt", "verifiedHostFingerprint",
-            profile.Id.ToString(), profile.CredentialId.ToString()!, "local-microphone-id", "private-login-name", directoryPin })
+            profile.Id.ToString(), profile.CredentialId.ToString()!, "local-microphone-id", "private-login-name", directoryPin,
+            profile.PreferredDisplay! })
             Check(!json.Contains(excluded, StringComparison.Ordinal));
         var file = ComputerConnectionFile.Decode(data);
         Check(file.Name == profile.Name && file.Endpoint == direct && file.HostFingerprint == hostPin &&

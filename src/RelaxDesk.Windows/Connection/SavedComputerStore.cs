@@ -10,6 +10,7 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
     public ConnectionEndpoint[]? AdditionalEndpoints { get; init; }
     public DeviceRelayTarget[]? AdditionalDirectoryAliases { get; init; }
     public string? VerifiedHostFingerprint { get; init; }
+    public string? PreferredDisplay { get; init; }
     public ConnectionPathPreference PathPreference { get; init; }
     public ConnectionEndpoint? RequiredDirectEndpoint { get; init; }
 
@@ -39,6 +40,8 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
             VerifiedHostFingerprint is { } fingerprint && (!DeviceDirectoryProtocol.IsHash(fingerprint) ||
                 Relay is { } primary && !primary.MatchesFingerprint(fingerprint)))
             throw new InvalidDataException("Invalid saved Host identity");
+        if (PreferredDisplay is { } display && display != "all" && !DeviceDirectoryProtocol.IsHash(display))
+            throw new InvalidDataException("Invalid saved display identity");
         if (AdditionalEndpoints is { } endpoints &&
             (endpoints.Length > 15 || endpoints.Any(item => item is null || item == Endpoint ||
                 ConnectionHistory.Endpoint(item.Address, item.Port) != item) ||

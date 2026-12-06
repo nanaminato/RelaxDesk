@@ -116,6 +116,7 @@
     "Viewer.ScalingFilter": "Filtre de mise à l’échelle",
     "Viewer.ScalingLinear": "Linéaire",
     "Viewer.ScalingNearestNeighbor": "Plus proche voisin",
+    "Viewer.MixedDisplayLayout": "Tous les écrans partagent une surface en pixels physiques. Choisissez un écran si la taille du texte ou l’orientation diffère.",
     "Viewer.WindowsShortcuts": "Raccourcis clavier Windows",
     "Viewer.WindowsShortcutsFullScreen": "Sur le PC distant en plein écran uniquement",
     "Viewer.WindowsShortcutsLocal": "Sur cet ordinateur",

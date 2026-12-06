@@ -22,6 +22,7 @@ public sealed partial class ViewerWindow
     ViewerPreferences? appliedDevicePreferences;
     internal Action<ViewerPreferences, ViewerPreferences>? ManagedPreferencesChanged { get; set; }
     internal Action<string>? ManagedConnected { get; set; }
+    internal Action<string, string>? ManagedDisplayChanged { get; set; }
     string managedSessionFingerprint = "";
     internal Action<ConnectionPhase>? ManagedPhaseChanged { get; set; }
     internal Action<DecodedMedia>? ThumbnailFrame { get; set; }
@@ -30,6 +31,7 @@ public sealed partial class ViewerWindow
 
     void ApplyComputer(SavedComputer device)
     {
+        rememberedDisplay = device.PreferredDisplay;
         preferences = device.Preferences;
         ApplyPreferences();
         if (device.Endpoint is { } endpoint)
@@ -164,7 +166,8 @@ public sealed partial class ViewerWindow
                 record = record with
                 {
                     AdditionalDirectoryAliases = aliases.Count == 0 ? null : aliases.ToArray(),
-                    VerifiedHostFingerprint = device.VerifiedHostFingerprint
+                    VerifiedHostFingerprint = device.VerifiedHostFingerprint,
+                    PreferredDisplay = device.PreferredDisplay
                 };
             result = new(record, password, rememberCredentials.IsChecked == true, start,
                 pendingTrustReset == record.TrustKey ? pendingTrustReset : null);

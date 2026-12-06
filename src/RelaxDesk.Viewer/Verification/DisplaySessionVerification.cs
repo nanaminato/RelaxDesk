@@ -25,6 +25,13 @@ public sealed partial class ViewerWindow
             await host.StandardInput.WriteLineAsync("APPROVE");await host.StandardInput.FlushAsync();return await host.StandardOutput.ReadToEndAsync(timeout.Token);
         });
         var window=new ViewerWindow{ShowActivated=false};window.host.Text="127.0.0.1";window.port.Text=port.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
+        var remembered = new List<string>();
+        if (!topology && !initializationRace)
+        {
+            window.rememberedDisplay = new string('B', 64);
+            window.managedSessionFingerprint = pin;
+            window.ManagedDisplayChanged = (_, selected) => remembered.Add(selected);
+        }
         Task? running=null;
         async Task Until(Func<bool> condition){while(!condition()){if(running?.IsCompleted==true)throw new IOException("Viewer ended early: "+window.status.Text);await Task.Delay(20,timeout.Token);}}
         window.Loaded+=async(_,_)=>
@@ -32,7 +39,8 @@ public sealed partial class ViewerWindow
             try
             {
                 running=window.ConnectVideo();await Until(()=>window.displaySession?.Ready==true);
-                if(window.sessionToolbar?.DisplaysAction.Items.Count!=4||window.displaySession!.Snapshot.Selected!="all")throw new IOException("Negotiated display choices missing");
+                string initialDisplay = topology || initializationRace ? "all" : "test-left";
+                if(window.sessionToolbar?.DisplaysAction.Items.Count!=4||window.displaySession!.Snapshot.Selected!=initialDisplay)throw new IOException("Negotiated display selection missing");
                 if(initializationRace)
                 {
                     var original=window.session;await Until(()=>window.displaySession!.Ready&&window.displaySession.Generation==2);
@@ -60,8 +68,21 @@ public sealed partial class ViewerWindow
                     if(!ReferenceEquals(window.session,identity)||window.displayUnavailable.IsVisible||window.displaySession.Snapshot.Selected!="test-primary")throw new IOException("Topology refresh restarted session or changed preferred screen");
                     window.StopConnection();await running;window.Close();Console.WriteLine("PASS actual WPF/Host/TLS topology lifecycle: resize/DPI, selected-screen removal, explicit surviving-screen choice, all screens absent, reused name/new identity denied, original target restored without new-screen/all-union leakage, original all-scope recovered; one session, synthetic surfaces/no system input");app.Shutdown();return;
                 }
-                long expected=1;
-                foreach(string id in new[]{"test-left","test-primary","test-portrait","all","test-left","test-primary"})
+                var initialState = window.displaySession.Snapshot;
+                var left = initialState.Displays.Single(display => display.Id == "test-left");
+                var changedId = initialState with
+                {
+                    Displays = [left with { Id = "new-id" }],
+                    Allowed = ["new-id"]
+                };
+                if (window.displaySession.Generation != 2 || remembered.Count != 0 ||
+                    ResolveRememberedDisplay(changedId, window.rememberedDisplay) != "new-id" ||
+                    ResolveRememberedDisplay(changedId with { Allowed = [] }, window.rememberedDisplay) is not null ||
+                    ResolveRememberedDisplay(changedId with { Displays = [left with { Id = "new-id", Identity = new string('D', 64) }] },
+                        window.rememberedDisplay) is not null)
+                    throw new IOException("Remembered display must use an authorized physical identity");
+                long expected=2;
+                foreach(string id in new[]{"test-primary","test-portrait","all","test-left","test-primary"})
                 {
                     var item=window.sessionToolbar.DisplaysAction.Items.Cast<MenuItem>().Single(item=>(string)item.Tag==id);
                     item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -72,6 +93,10 @@ public sealed partial class ViewerWindow
                     var state=window.displaySession.Snapshot;var bounds=DisplayTopology.Select(state.Displays,state.Selected);
                     if(state.Selected!=id||window.image.Source is not BitmapSource bitmap||bitmap.PixelWidth!=bounds.Width||bitmap.PixelHeight!=bounds.Height)throw new IOException("Presented image does not match selected display");
                     if(window.sessionToolbar.DisplaysAction.Items.Cast<MenuItem>().Count(item=>item.IsChecked)!=1)throw new IOException("Selected display mark lost");
+                    if (id == "all" && window.sessionToolbar.DisplaysAction.ToolTip is not string { Length: > 0 })
+                        throw new IOException("Mixed DPI and rotation hint missing on the all-display canvas");
+                    if (remembered.Count != expected - 2 || remembered[^1] != DisplayPreferenceIdentity(state, id))
+                        throw new IOException("Display preference saved before the chosen display was presented or missed the selection");
                 }
                 long displayGeneration=window.displaySession.Generation;
                 window.sessionToolbar.ZoomAction.Items.OfType<MenuItem>().Single(item=>item.Tag is int zoom&&zoom==200).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -82,7 +107,7 @@ public sealed partial class ViewerWindow
                 window.SendRich(new("move",X:65535,Y:65535));
                 window.StopConnection();await running;
                 if(window.displaySession is not null||window.displayDeadline is not null||window.sessionToolbar is not null)throw new IOException("Display UI/state leaked after disconnect");
-                Console.WriteLine("PASS actual WPF Viewer/Host/TLS live display switching: scope menu, all/negative-origin/same-size/portrait synthetic surfaces, six generation changes, input paused until matching presented frame, fullscreen and teardown; CPU renderer, no actual capture/input/physical multi-monitor claim");
+                Console.WriteLine("PASS actual WPF Viewer/Host/TLS live display switching: remembered identity restore, confirmed preference saves, mixed-layout hint, six generation changes, input pause, fullscreen and teardown; synthetic surfaces and CPU renderer");
                 window.Close();app.Shutdown();
             }
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;window.StopConnection();if(running is not null)try{await running;}catch(Exception){}window.Close();app.Shutdown(1);}

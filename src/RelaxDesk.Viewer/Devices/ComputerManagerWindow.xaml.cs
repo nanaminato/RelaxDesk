@@ -76,6 +76,9 @@ public sealed partial class ComputerManagerWindow : Window
         sessions.PreferencesChanged += async (device, before, after) => await Perform(() =>
             ChangeDevice(device.Id, entry => entry.TrustKey == device.TrustKey
                 ? entry with { Preferences = MergeSessionPreferences(entry.Preferences, before, after) } : entry));
+        sessions.DisplayChanged += async (device, fingerprint, display) => await Perform(() =>
+            ChangeDevice(device.Id, entry => entry.TrustKey == device.TrustKey && entry.VerifiedHostFingerprint == fingerprint
+                ? entry with { PreferredDisplay = display } : entry));
         Loaded += Initialize;
         Closing += FinishClosing;
     }
