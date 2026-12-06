@@ -20,6 +20,8 @@ RelaxPack payload compression mode. Defaults to optimal.
 Builds an isolated VM candidate for the verified driver-bearing Host role.
 .PARAMETER SignTool
 SignTool executable. Requires -CertificateThumbprint. -TimestampUrl is optional.
+.PARAMETER DesktopShortcutByDefault
+Preselects the optional desktop shortcut. Requires -OptionalDesktopShortcut.
 #>
 
 #Requires -Version 7.0
@@ -34,6 +36,7 @@ param(
     [switch] $RegisterInstalledApp,
     [switch] $CreateShortcuts,
     [switch] $OptionalDesktopShortcut,
+    [switch] $DesktopShortcutByDefault,
     [switch] $OfferLaunchAfterInstall,
     [switch] $RegisterViewerRunAlias,
     [ValidateSet('relaxpack-rdesk.exe', 'rdesk.exe')][string] $ViewerRunAlias = 'relaxpack-rdesk.exe',
@@ -46,6 +49,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($OptionalDesktopShortcut -and !$CreateShortcuts) { throw '-OptionalDesktopShortcut requires -CreateShortcuts.' }
+if ($DesktopShortcutByDefault -and !$OptionalDesktopShortcut) { throw '-DesktopShortcutByDefault requires -OptionalDesktopShortcut.' }
 if ($PSBoundParameters.ContainsKey('ViewerRunAlias') -and !$RegisterViewerRunAlias) {
     throw '-ViewerRunAlias requires -RegisterViewerRunAlias.'
 }
@@ -315,7 +319,7 @@ $results = foreach ($inputRole in $verified) {
     }
     if ($CreateShortcuts -and !$inputRole.Driver) {
         if ($OptionalDesktopShortcut) {
-            $project.components = @(@{ id = 'desktop-shortcut'; name = 'Desktop shortcut' })
+            $project.components = @(@{ id = 'desktop-shortcut'; name = 'Desktop shortcut'; default = $DesktopShortcutByDefault.IsPresent })
             $project.componentTranslations = @(
                 @{ component = 'desktop-shortcut'; language = 'en-US'; name = 'Desktop shortcut'; description = 'Create a shortcut on the desktop.' }
                 @{ component = 'desktop-shortcut'; language = 'zh-CN'; name = '桌面快捷方式'; description = '在桌面上创建快捷方式。' }

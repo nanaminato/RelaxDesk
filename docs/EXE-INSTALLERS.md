@@ -49,6 +49,8 @@ $roles = 'build/release-roles'
 
 用 `Get-Help ./scripts/package-installers.ps1 -Full` 查看工具选择和签名参数，使用 `Get-Help ./scripts/package-roles.ps1 -Full` 查看角色依赖参数。
 
+标准 RelaxPack 安装包的桌面快捷方式默认不勾选。构建时给 `package-installers.ps1` 加上 `-DesktopShortcutByDefault`，即可让两个角色的全新安装默认勾选，用户仍可取消。静默安装未显式指定组件时也会采用包内默认值。升级时沿用已安装的组件选择。
+
 交付目录根下有两份固定名称的 EXE、`SHA256SUMS.txt` 和 `candidates.json`。`work` 下是构建中间文件。标准包启用已安装应用登记、开始菜单、可选桌面快捷方式、完成页打开应用和 Viewer 的 `rdesk.exe` 别名。应用发布文件和设备配置继续分开存放。
 
 默认生成未签名产物。需要 Authenticode 时，将 `-SignTool` 和 `-CertificateThumbprint` 传给 `package-installers.ps1`，可另外提供 RFC 3161 时间戳服务 `-TimestampUrl`。脚本在签名完成后生成校验文件，清单以 `AUTHENTICODE_SIGNED` 标出签名包。分发前应按 Windows Authenticode 策略验证签名链。

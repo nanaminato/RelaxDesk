@@ -21,6 +21,8 @@ SignTool executable. Requires -CertificateThumbprint. -TimestampUrl is optional.
 SHA-1 thumbprint of the signing certificate, as 40 hexadecimal characters.
 .PARAMETER TimestampUrl
 Optional RFC 3161 timestamp server for signed output.
+.PARAMETER DesktopShortcutByDefault
+Preselect the optional desktop shortcut in both RelaxPack installers.
 .PARAMETER UseInno
 Use Inno Setup instead of RelaxPack. Requires -CompilerDirectory.
 .PARAMETER CompilerDirectory
@@ -42,6 +44,7 @@ param(
     [Parameter(ParameterSetName = 'RelaxPack')]
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $CertificateThumbprint,
     [Parameter(ParameterSetName = 'RelaxPack')][string] $TimestampUrl,
+    [Parameter(ParameterSetName = 'RelaxPack')][switch] $DesktopShortcutByDefault,
     [Parameter(Mandatory, ParameterSetName = 'Inno')][switch] $UseInno,
     [Parameter(Mandatory, ParameterSetName = 'Inno')][string] $CompilerDirectory
 )
@@ -101,7 +104,7 @@ $parameters = @{
     Cli = $Cli
 }
 if ($Engine) { $parameters.Engine = $Engine }
-foreach ($name in 'SourceRevision', 'SignTool', 'CertificateThumbprint', 'TimestampUrl') {
+foreach ($name in 'SourceRevision', 'SignTool', 'CertificateThumbprint', 'TimestampUrl', 'DesktopShortcutByDefault') {
     if ($PSBoundParameters.ContainsKey($name)) { $parameters[$name] = $PSBoundParameters[$name] }
 }
 & "$PSScriptRoot/package-relaxpack-installers.ps1" @parameters

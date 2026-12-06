@@ -20,6 +20,8 @@ SignTool executable. Requires -CertificateThumbprint. -TimestampUrl is optional.
 SHA-1 thumbprint of the signing certificate, as 40 hexadecimal characters.
 .PARAMETER TimestampUrl
 Optional RFC 3161 timestamp server for signed output.
+.PARAMETER DesktopShortcutByDefault
+Preselect the optional desktop shortcut in both installers.
 #>
 
 #Requires -Version 7.0
@@ -32,7 +34,8 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $SourceRevision,
     [string] $SignTool,
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string] $CertificateThumbprint,
-    [string] $TimestampUrl
+    [string] $TimestampUrl,
+    [switch] $DesktopShortcutByDefault
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,6 +50,7 @@ $parameters = @{
     RegisterInstalledApp = $true
     CreateShortcuts = $true
     OptionalDesktopShortcut = $true
+    DesktopShortcutByDefault = $DesktopShortcutByDefault
     OfferLaunchAfterInstall = $true
     RegisterViewerRunAlias = $true
     ViewerRunAlias = 'rdesk.exe'
