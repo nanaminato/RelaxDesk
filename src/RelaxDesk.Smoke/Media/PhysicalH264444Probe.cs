@@ -146,6 +146,7 @@ internal static class PhysicalH264444Probe
         PipelineSnapshot Consume()
         {
             using var decoder = codec.CreateDecoder();
+            decoder.MeasureStages = true;
             var channel = new TcpTlsVideoChannel(receiver, displayGeneration: false, videoGeneration: false);
             var output = new byte[checked(width * height * 4)];
             PipelineMetrics? metrics = null;
@@ -159,6 +160,13 @@ internal static class PhysicalH264444Probe
                 long started = Stopwatch.GetTimestamp();
                 decoder.DecodeInto(frame.Data, width, height, output, token);
                 metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                if (metrics is not null)
+                {
+                    var stages = decoder.LastStages ?? throw new IOException("The decoder did not report pipe timings");
+                    metrics.Add("decode_frame_header", stages.FrameHeaderMs);
+                    metrics.Add("decode_pixel_pipe", stages.PixelPipeMs);
+                    metrics.Add("decode_bgr_expand", stages.ExpandMs);
+                }
                 metrics?.Frame(frame.Data.Length);
             }
             return metrics!.Snapshot(0, 0);

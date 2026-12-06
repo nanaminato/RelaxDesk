@@ -26,6 +26,8 @@ public sealed partial class H264444Codec
         readonly MemoryStream input = new();
         Process? process;
         int width, height, timestamp;
+        internal bool MeasureStages { get; set; }
+        internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? LastStages { get; private set; }
 
         internal Decoder(H264444Codec codec, int filterThreads, bool packedBgr)
         {
@@ -36,6 +38,7 @@ public sealed partial class H264444Codec
 
         public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation)
         {
+            LastStages = null;
             if (pixels.Length != PixelBytes(frameWidth, frameHeight))
                 throw new ArgumentException("Unexpected BGRA buffer size", nameof(pixels));
             if (data.Length > MediaProtocol.PayloadLimit || !Has444Sps(data))
@@ -185,6 +188,7 @@ public sealed partial class H264444Codec
             deadline.CancelAfter(TimeSpan.FromSeconds(5));
             var ct = deadline.Token;
             using var kill = ct.Register(() => Stop(worker));
+            long started = MeasureStages ? Stopwatch.GetTimestamp() : 0;
             var sending = worker.StandardInput.BaseStream.WriteAsync(input.GetBuffer().AsMemory(0, (int)input.Length), ct).AsTask();
             try
             {
@@ -202,8 +206,14 @@ public sealed partial class H264444Codec
                     !int.TryParse(fields[2], CultureInfo.InvariantCulture, out int pts) || pts != timestamp ||
                     !int.TryParse(fields[4], CultureInfo.InvariantCulture, out int size) || size != outputBytes)
                     throw new InvalidDataException("Unexpected FFmpeg decoded frame");
+                long headerRead = MeasureStages ? Stopwatch.GetTimestamp() : 0;
                 await worker.StandardOutput.BaseStream.ReadExactlyAsync(pixels.AsMemory(0, outputBytes), ct).ConfigureAwait(false);
+                long pixelsRead = MeasureStages ? Stopwatch.GetTimestamp() : 0;
                 if (packedBgr) ExpandBgr(pixels, outputBytes);
+                if (MeasureStages)
+                    LastStages = (Stopwatch.GetElapsedTime(started, headerRead).TotalMilliseconds,
+                        Stopwatch.GetElapsedTime(headerRead, pixelsRead).TotalMilliseconds,
+                        Stopwatch.GetElapsedTime(pixelsRead).TotalMilliseconds);
                 await sending.ConfigureAwait(false);
             }
             catch (Exception error)
