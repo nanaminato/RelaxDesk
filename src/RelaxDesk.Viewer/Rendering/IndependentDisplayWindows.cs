@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -10,6 +11,7 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
+    static readonly TimeSpan IndependentRecoveryWindow = TimeSpan.FromSeconds(5);
     SessionClient? independentDisplayClient;
     long independentDisplayClock;
     Action<string>? independentGpuStartForVerification;
@@ -45,10 +47,12 @@ public sealed partial class ViewerWindow
 
     async Task RebindIndependentDisplay(DisplayWindow window, int generation, CancellationToken cancellation)
     {
+        if (window.RebindingIndependentGeneration == generation) return;
+        window.RebindingIndependentGeneration = generation;
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            deadline.CancelAfter(IndependentRecoveryWindow);
             while (displayWindows.Contains(window) && !window.Closing &&
                 window.DesiredIndependentGeneration == generation && !window.IndependentFrame &&
                 displaySession?.Generation == window.Region.Generation)
@@ -61,6 +65,15 @@ public sealed partial class ViewerWindow
             }
         }
         catch (OperationCanceledException) { }
+        finally
+        {
+            if (window.RebindingIndependentGeneration == generation)
+            {
+                window.RebindingIndependentGeneration = 0;
+                if (!window.IndependentFrame && window.IndependentVideoGeneration == generation)
+                    window.IndependentRequest = null;
+            }
+        }
     }
 
     async Task ReceiveIndependentDisplay(SessionClient connection, Packet offer, CancellationToken sessionToken)
@@ -89,6 +102,8 @@ public sealed partial class ViewerWindow
         nint nativeHandle = window.Native?.Handle ?? 0;
         var renderPreferences = sessionVideoPreferences ?? preferences;
         bool fallbackToBitmap = false;
+        bool transportLost = false;
+        long attachedAt = 0;
         PipelineMetrics? metrics = null;
         long timeline = independentDisplayClock;
         double? firstSubmitMilliseconds = null;
@@ -96,6 +111,7 @@ public sealed partial class ViewerWindow
         {
             using var scope = new DisplayVideoSession(layout, maximumHeight);
             using var attachment = await connection.AttachDisplayVideo(pending, offer, region, scope, stop.Token);
+            attachedAt = Stopwatch.GetTimestamp();
             if (independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed) metrics = new();
             await Task.Run(() =>
             {
@@ -140,10 +156,14 @@ public sealed partial class ViewerWindow
             ViewerSessionLog.Record("independent-display-gpu-fallback", error);
             fallbackToBitmap = true;
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or AuthenticationException or
+        catch (Exception error) when (error is IOException or SocketException or InvalidDataException or AuthenticationException or
             OperationCanceledException or ObjectDisposedException or NotSupportedException or System.Runtime.InteropServices.ExternalException)
         {
-            if (!stop.IsCancellationRequested) ViewerSessionLog.Record("independent-display-ended", error);
+            if (!stop.IsCancellationRequested)
+            {
+                ViewerSessionLog.Record("independent-display-ended", error);
+                transportLost = error is (IOException or SocketException) and not InvalidDataException;
+            }
         }
         finally
         {
@@ -168,17 +188,29 @@ public sealed partial class ViewerWindow
             if (!window.IndependentOnly && displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)
                 SetDisplayWindowBrush(window, fallback);
         }
-        if (fallbackToBitmap && displayWindows.Contains(window) && !window.Closing &&
-            window.Native is { } native && displaySession?.Generation == region.Generation &&
-            (videoSettingsSession?.Current.Generation ?? 1) == settings.Generation)
+        if (sessionToken.IsCancellationRequested || !ReferenceEquals(independentDisplayClient, connection) ||
+            !displayWindows.Contains(window) || window.Closing || displaySession?.Generation != region.Generation ||
+            (videoSettingsSession?.Current.Generation ?? 1) != settings.Generation)
+            return;
+
+        if (fallbackToBitmap && window.Native is { } native)
         {
             window.Surface.Child = null;
             native.Dispose();
             window.Native = null;
             window.Surface.Background = window.Brush;
-            window.DesiredIndependentGeneration = settings.Generation;
-            await RebindIndependentDisplay(window, settings.Generation, sessionToken);
         }
+        else
+        {
+            if (!transportLost || !window.IndependentOnly ||
+                (window.IndependentRecoveryGeneration == settings.Generation &&
+                 (attachedAt == 0 || Stopwatch.GetElapsedTime(attachedAt) < IndependentRecoveryWindow)))
+                return;
+            window.IndependentRecoveryGeneration = settings.Generation;
+            window.Brush.ImageSource = null;
+        }
+        window.DesiredIndependentGeneration = settings.Generation;
+        await RebindIndependentDisplay(window, settings.Generation, sessionToken);
 
         void MarkFirstSubmit()
         {

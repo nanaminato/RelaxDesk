@@ -155,6 +155,8 @@ public sealed class App : Application
                 ViewerWindow.VerifyDisplaySession(app, dual4kGpuHost, gpu: true, independent: true, oversized: true);
             else if (args is ["--dual-4k-gpu-fallback-contracts", var dual4kFallbackHost])
                 ViewerWindow.VerifyDisplaySession(app, dual4kFallbackHost, gpu: true, independent: true, oversized: true, gpuFallback: true);
+            else if (args is ["--dual-4k-stream-recovery-contracts", var dual4kRecoveryHost])
+                ViewerWindow.VerifyDisplaySession(app, dual4kRecoveryHost, gpu: true, independent: true, oversized: true, recoverStream: true);
             else if (args is ["--dual-4k-bitrate-budget-contracts", var dual4kBudgetHost])
                 ViewerWindow.VerifyDisplaySession(app, dual4kBudgetHost, independent: true, oversized: true, capped: true);
             else if(args is ["--gpu-display-session-contracts",var gpuDisplayHost])ViewerWindow.VerifyDisplaySession(app,gpuDisplayHost,gpu:true);

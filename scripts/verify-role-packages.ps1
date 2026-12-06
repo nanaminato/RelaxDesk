@@ -164,6 +164,7 @@ try {
             'dual-4k-display-window-contracts' = 'PASS WPF dual 4K primary preview, two independent full-resolution windows, and disconnect cleanup'
             'dual-4k-gpu-window-contracts' = 'PASS WPF dual 4K independent GPU swapchains, zero frame readback, and disconnect cleanup'
             'dual-4k-gpu-fallback-contracts' = 'PASS one independent display fell back to bitmap while the other kept its GPU swapchain'
+            'dual-4k-stream-recovery-contracts' = 'PASS one independent transport loss rebinds its original GPU window without replacing the other stream'
             'dual-4k-bitrate-budget-contracts' = 'PASS 6 Mbit/s Host budget: 2 Mbit/s configured for each of three encoders'
         }
         foreach ($check in $independentDisplays.GetEnumerator()) {

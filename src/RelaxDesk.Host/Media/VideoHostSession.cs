@@ -132,8 +132,9 @@ internal static class VideoHostSession
         var displaySelection=synthetic?testDisplay:lockedDisplay??WindowsDisplaySelection.ForSharing(selectedDisplay, out independentOnly);
         string? fixtureDisplayMode = synthetic && backend == "test-displays"
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") : null;
-        bool fixtureDisplays = fixtureDisplayMode is "1" or "4k" or "4k-capped";
-        bool fixtureOversizedDisplays = fixtureDisplayMode is "4k" or "4k-capped";
+        bool fixtureOversizedDisplays = fixtureDisplayMode is "4k" or "4k-capped" or "4k-recovery";
+        bool fixtureDisplays = fixtureDisplayMode == "1" || fixtureOversizedDisplays;
+        int fixtureDisplayDrops = 0;
         bool fixtureOversizedQualityFallback = backend == "test-quality-budget" &&
             Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") == "oversized";
         if (fixtureDisplayMode == "4k-capped") videoPolicy = videoPolicy with { MaximumBitrate = 6_000_000 };
@@ -1371,6 +1372,13 @@ internal static class VideoHostSession
                                 RecordSent(frame, sendStarted);
                             }
                             independentInputTargets[id] = (layout.Generation, null);
+                            if (fixtureDisplayMode == "4k-recovery" && id == "test-left" &&
+                                Interlocked.Exchange(ref fixtureDisplayDrops, 1) == 0)
+                            {
+                                await Task.Delay(1_500, streamStop.Token);
+                                HostSessionLog.Write("test_display_stream_dropped display=test-left");
+                                return;
+                            }
                             while (Current() && !streamStop.IsCancellationRequested)
                                 await Task.Delay(50, streamStop.Token);
                             return;

@@ -14,11 +14,12 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false,
-        bool independent=false, bool oversized=false, bool gpuFallback=false, bool capped=false)
+        bool independent=false, bool oversized=false, bool gpuFallback=false, bool capped=false, bool recoverStream=false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = capped ? "4k-capped" : oversized ? "4k" : "1";
+        if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] =
+            recoverStream ? "4k-recovery" : capped ? "4k-capped" : oversized ? "4k" : "1";
         if(!hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))start.ArgumentList.Add(hostPath);foreach(string arg in new[]{"127.0.0.1",port.ToString(),initializationRace?"test-topology-init-race":topology?"test-topology":"test-displays"})start.ArgumentList.Add(arg);
         using var host=Process.Start(start)??throw new IOException("Display test Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host bootstrap missing");
@@ -106,6 +107,25 @@ public sealed partial class ViewerWindow
                         if (fallbackView.Native is not null)
                             throw new IOException("Independent GPU failure left the native child active");
                         Console.WriteLine("PASS one independent display fell back to bitmap while the other kept its GPU swapchain");
+                    }
+                    if (recoverStream)
+                    {
+                        var interrupted = window.displayWindows.Single(view => view.Region.DisplayId == "test-left");
+                        var unaffected = window.displayWindows.Single(view => view.Region.DisplayId == "test-primary");
+                        var originalStream = interrupted.IndependentStop;
+                        var otherStream = unaffected.IndependentStop;
+                        nint originalHandle = interrupted.Native?.Handle ?? 0;
+                        await Until(() => !interrupted.IndependentFrame).WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
+                        if (window.DisplayWindowInputReady(interrupted))
+                            throw new IOException("Interrupted display was still enabled for input");
+                        await Until(() => interrupted.IndependentFrame).WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
+                        if (!window.displayWindows.Contains(interrupted) || interrupted.IndependentStop is null ||
+                            ReferenceEquals(interrupted.IndependentStop, originalStream) ||
+                            interrupted.IndependentVideoGeneration != initialVideoGeneration ||
+                            interrupted.Native?.Handle != originalHandle ||
+                            !unaffected.IndependentFrame || !ReferenceEquals(unaffected.IndependentStop, otherStream))
+                            throw new IOException("Interrupted display did not recover in its existing GPU window");
+                        Console.WriteLine("PASS one independent transport loss rebinds its original GPU window without replacing the other stream");
                     }
                     if (gpu)
                     {
@@ -351,6 +371,8 @@ public sealed partial class ViewerWindow
                 topology ? text.Split("display_topology generation=").Length == 7 : text.Split("display_switch generation=").Length == 7);
             if (host.ExitCode != 0 || !displayEvents || !text.Contains("native_live_resources=0"))
                 throw new IOException("Display switch Host lifecycle/cleanup failed");
+            if (recoverStream && !text.Contains("test_display_stream_dropped display=test-left", StringComparison.Ordinal))
+                throw new IOException("The independent display transport was not interrupted by the Host");
             if (oversized &&
                 (!text.Contains("test_independent_display_input display=test-primary") ||
                  !text.Contains("test_independent_display_input display=test-left") ||
