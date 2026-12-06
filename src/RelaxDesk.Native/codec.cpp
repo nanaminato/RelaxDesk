@@ -1,7 +1,10 @@
 #include "internal.h"
 #include <codecapi.h>
 #include <wmcodecdsp.h>
-#include <d3dcompiler.h>
+#include "codec_vs.h"
+#include "codec_encode_y.h"
+#include "codec_encode_uv.h"
+#include "codec_decode_bgra.h"
 #include <algorithm>
 #include <array>
 #include <wrl/implements.h>
@@ -170,101 +173,6 @@ void nv12_bgra(const uint8_t* src,LONG stride,uint8_t* dst,UINT w,UINT h,UINT co
     }
 }
 
-const char* codec_color_shader=R"(
-Texture2D<float4> srcBgra : register(t0);
-Texture2D<float>  texY    : register(t0);
-Texture2D<float2> texUV   : register(t1);
-
-cbuffer CodecColorParams : register(b0) {
-    int2 srcSize;
-    int2 pad0;
-};
-
-float4 vs(uint id : SV_VertexID) : SV_Position {
-    float2 p = id == 0 ? float2(-1.0, -1.0) : id == 1 ? float2(-1.0, 3.0) : float2(3.0, -1.0);
-    return float4(p, 0.0, 1.0);
-}
-
-float ps_encode_y(float4 pos : SV_Position) : SV_Target {
-    int2 p = clamp(int2(pos.xy), int2(0, 0), srcSize - 1);
-    float3 rgb = srcBgra.Load(int3(p, 0)).rgb;
-    float y0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    return (16.0 + 219.0 * y0) / 255.0;
-}
-
-float2 ps_encode_uv(float4 pos : SV_Position) : SV_Target {
-    int2 baseP = int2(pos.xy) * 2;
-    float2 uSum = 0.0;
-    float wSum = 0.0;
-    [unroll]
-    for (int dy = 0; dy < 2; ++dy) {
-        int py = min(baseP.y + dy, srcSize.y - 1);
-        float2 uvRow[6];
-        float magRow[6];
-        [unroll]
-        for (int k = 0; k < 6; ++k) {
-            int sx = clamp(baseP.x - 2 + k, 0, srcSize.x - 1);
-            float3 c = srcBgra.Load(int3(sx, py, 0)).rgb;
-            float y0 = dot(c, float3(0.2126, 0.7152, 0.0722));
-            float2 uv = float2((c.b - y0) / 1.8556, (c.r - y0) / 1.5748);
-            uvRow[k] = uv;
-            magRow[k] = length(uv);
-        }
-        [unroll]
-        for (int dx = 0; dx < 2; ++dx) {
-            float2 net5 = uvRow[dx] + uvRow[dx+1] + uvRow[dx+2] + uvRow[dx+3] + uvRow[dx+4];
-            float abs5 = magRow[dx] + magRow[dx+1] + magRow[dx+2] + magRow[dx+3] + magRow[dx+4];
-            float coh = abs5 > (3.0 / 255.0) ? length(net5) / abs5 : 1.0;
-            float keep = saturate((coh - 0.28) / (0.62 - 0.28));
-            float2 uv = uvRow[2 + dx] * keep;
-            float w = 1.0 + keep * (magRow[2 + dx] * keep * 20.0);
-            uSum += (float2(128.0, 128.0) + 224.0 * uv) * w;
-            wSum += w;
-        }
-    }
-    return (uSum / wSum) / 255.0;
-}
-
-float4 ps_decode_bgra(float4 pos : SV_Position) : SV_Target {
-    int2 sp = clamp(int2(pos.xy), int2(0, 0), srcSize - 1);
-    float curY = texY.Load(int3(sp, 0)) * 255.0;
-    float2 uvCoord = (float2(sp) + 0.5) * 0.5 - 0.5;
-    int2 c0 = int2(floor(uvCoord));
-    float2 f = uvCoord - float2(c0);
-    int2 uvMax = (srcSize / 2) - 1;
-    int2 pts[4] = {
-        clamp(c0, int2(0, 0), uvMax),
-        clamp(c0 + int2(1, 0), int2(0, 0), uvMax),
-        clamp(c0 + int2(0, 1), int2(0, 0), uvMax),
-        clamp(c0 + int2(1, 1), int2(0, 0), uvMax)
-    };
-    float sw[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
-    float2 uvSum = 0.0;
-    float wSum = 0.0;
-    [unroll]
-    for (int k = 0; k < 4; ++k) {
-        int2 yb = pts[k] * 2;
-        float yBlock = 0.25 * (
-            texY.Load(int3(yb, 0)) +
-            texY.Load(int3(yb + int2(1, 0), 0)) +
-            texY.Load(int3(yb + int2(0, 1), 0)) +
-            texY.Load(int3(yb + int2(1, 1), 0))) * 255.0;
-        float dy = curY - yBlock;
-        float rw = 1.0 / (1.0 + (dy * dy) / (14.0 * 14.0));
-        float w = sw[k] * rw + 1e-5;
-        uvSum += texUV.Load(int3(pts[k], 0)) * 255.0 * w;
-        wSum += w;
-    }
-    float2 uv = uvSum / wSum;
-    float yLin = (curY - 16.0) * (1.0 / 219.0);
-    float2 cbcr = (uv - 128.0) * (1.0 / 224.0);
-    float3 rgb;
-    rgb.r = yLin + 1.5748 * cbcr.y;
-    rgb.g = yLin - 0.187324 * cbcr.x - 0.468124 * cbcr.y;
-    rgb.b = yLin + 1.8556 * cbcr.x;
-    return float4(saturate(rgb), 1.0);
-}
-)";
 
 // The MFT may retain input after ProcessInput and even after it produces
 // output. Each slot is released by its tracked sample, not by frame count.
@@ -357,13 +265,9 @@ struct encoder_context {
         ruv.Format=DXGI_FORMAT_R8G8_UNORM;ruv.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
         ComPtr<ID3D11RenderTargetView> ty,tuv;
         if(FAILED(dev->CreateRenderTargetView(test_nv12.Get(),&ry,&ty))||FAILED(dev->CreateRenderTargetView(test_nv12.Get(),&ruv,&tuv)))return;
-        ComPtr<ID3DBlob> vs,psy,psuv,err;
-        if(FAILED(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"vs","vs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&vs,&err)))return;
-        if(FAILED(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"ps_encode_y","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&psy,&err)))return;
-        if(FAILED(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"ps_encode_uv","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&psuv,&err)))return;
-        if(FAILED(dev->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&color_vs)))return;
-        if(FAILED(dev->CreatePixelShader(psy->GetBufferPointer(),psy->GetBufferSize(),nullptr,&encode_y_ps)))return;
-        if(FAILED(dev->CreatePixelShader(psuv->GetBufferPointer(),psuv->GetBufferSize(),nullptr,&encode_uv_ps)))return;
+        if(FAILED(dev->CreateVertexShader(codec_vs_bytecode,sizeof(codec_vs_bytecode),nullptr,&color_vs)))return;
+        if(FAILED(dev->CreatePixelShader(codec_encode_y_bytecode,sizeof(codec_encode_y_bytecode),nullptr,&encode_y_ps)))return;
+        if(FAILED(dev->CreatePixelShader(codec_encode_uv_bytecode,sizeof(codec_encode_uv_bytecode),nullptr,&encode_uv_ps)))return;
         int cb_data[4]={static_cast<int>(width),static_cast<int>(height),0,0};
         D3D11_BUFFER_DESC bd{};bd.ByteWidth=16;bd.Usage=D3D11_USAGE_IMMUTABLE;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         D3D11_SUBRESOURCE_DATA init{cb_data,0,0};
@@ -665,11 +569,8 @@ struct decoder_context {
         }
         if(!converted_rtv&&FAILED(dev->CreateRenderTargetView(converted.Get(),nullptr,&converted_rtv)))return;
         if(!decode_vs){
-            ComPtr<ID3DBlob> vs,ps,err;
-            if(FAILED(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"vs","vs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&vs,&err)))return;
-            if(FAILED(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"ps_decode_bgra","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&ps,&err)))return;
-            if(FAILED(dev->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&decode_vs)))return;
-            if(FAILED(dev->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&decode_ps)))return;
+            if(FAILED(dev->CreateVertexShader(codec_vs_bytecode,sizeof(codec_vs_bytecode),nullptr,&decode_vs)))return;
+            if(FAILED(dev->CreatePixelShader(codec_decode_bgra_bytecode,sizeof(codec_decode_bgra_bytecode),nullptr,&decode_ps)))return;
             int cb_data[4]={static_cast<int>(width),static_cast<int>(height),0,0};
             D3D11_BUFFER_DESC bd{};bd.ByteWidth=16;bd.Usage=D3D11_USAGE_IMMUTABLE;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
             D3D11_SUBRESOURCE_DATA init{cb_data,0,0};
@@ -961,16 +862,11 @@ RD int32_t rd_color_convert_nv12_roundtrip(const uint8_t* src_bgra,uint32_t widt
         D3D11_TEXTURE2D_DESC nd{};nd.Width=width;nd.Height=height;nd.MipLevels=nd.ArraySize=1;nd.Format=DXGI_FORMAT_NV12;nd.SampleDesc.Count=1;nd.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
         ComPtr<ID3D11Texture2D> nv_tex;check(dev->CreateTexture2D(&nd,nullptr,&nv_tex),"roundtrip NV12");
         if(optimized){
-            ComPtr<ID3DBlob> vs_b,psy_b,psuv_b,psd_b,err;
-            check(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"vs","vs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&vs_b,&err),"roundtrip vs");
-            check(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"ps_encode_y","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&psy_b,&err),"roundtrip encode y");
-            check(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"ps_encode_uv","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&psuv_b,&err),"roundtrip encode uv");
-            check(D3DCompile(codec_color_shader,strlen(codec_color_shader),nullptr,nullptr,nullptr,"ps_decode_bgra","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&psd_b,&err),"roundtrip decode bgra");
             ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> psy,psuv,psd;
-            check(dev->CreateVertexShader(vs_b->GetBufferPointer(),vs_b->GetBufferSize(),nullptr,&vs),"roundtrip VS");
-            check(dev->CreatePixelShader(psy_b->GetBufferPointer(),psy_b->GetBufferSize(),nullptr,&psy),"roundtrip PSY");
-            check(dev->CreatePixelShader(psuv_b->GetBufferPointer(),psuv_b->GetBufferSize(),nullptr,&psuv),"roundtrip PSUV");
-            check(dev->CreatePixelShader(psd_b->GetBufferPointer(),psd_b->GetBufferSize(),nullptr,&psd),"roundtrip PSD");
+            check(dev->CreateVertexShader(codec_vs_bytecode,sizeof(codec_vs_bytecode),nullptr,&vs),"roundtrip VS");
+            check(dev->CreatePixelShader(codec_encode_y_bytecode,sizeof(codec_encode_y_bytecode),nullptr,&psy),"roundtrip PSY");
+            check(dev->CreatePixelShader(codec_encode_uv_bytecode,sizeof(codec_encode_uv_bytecode),nullptr,&psuv),"roundtrip PSUV");
+            check(dev->CreatePixelShader(codec_decode_bgra_bytecode,sizeof(codec_decode_bgra_bytecode),nullptr,&psd),"roundtrip PSD");
             int cb_data[4]={static_cast<int>(width),static_cast<int>(height),0,0};
             D3D11_BUFFER_DESC cbd{};cbd.ByteWidth=16;cbd.Usage=D3D11_USAGE_IMMUTABLE;cbd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;D3D11_SUBRESOURCE_DATA cbi{cb_data,0,0};
             ComPtr<ID3D11Buffer> cb;check(dev->CreateBuffer(&cbd,&cbi,&cb),"roundtrip CB");
