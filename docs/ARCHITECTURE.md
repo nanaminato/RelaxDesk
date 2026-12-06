@@ -2,6 +2,16 @@
 
 RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Android 连接端使用原生 Activity、MediaCodec 和 Surface。Host 核心不依赖 UI 或 RelaxKonOS，不创建独立 RDP 会话，不修改 Windows RDP 组件。
 
+## 画面与操作如何传递
+
+```mermaid
+flowchart LR
+    D["Host 当前物理桌面"] -->|"桌面像素"| C["Host 采集与编码"]
+    C -->|"加密视频通道"| V["Viewer 解码与显示"]
+    U["Viewer 键盘与鼠标"] -->|"已认证控制通道"| I["Host 校验与输入注入"]
+    I -->|"应用到交互桌面"| D
+```
+
 ## 组件边界
 
 | 组件 | 职责 |

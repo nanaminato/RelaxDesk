@@ -6,6 +6,8 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 
 ## 安装
 
+![Windows 安装包选择：被控电脑装 Host，发起连接的电脑装 Viewer，便携版须完整解压](images/windows-installation.png)
+
 1. 运行需要的角色安装器，按向导完成安装。默认目录为当前用户的 `%LOCALAPPDATA%\Programs\RelaxDesk\Host` 或 `Viewer`。
 2. 从桌面或开始菜单的 `RelaxDesk Host` / `RelaxDesk Viewer` 打开对应应用。支持该功能的 Viewer 安装器还会注册 `rdesk`，可在 Win+R 中输入运行；便携 ZIP 不注册此命令。
 3. 设置 Host 登录信息并开始共享，再由 Viewer 连接。首次设备需要 Host 本机批准，受信任设备仍需密码。

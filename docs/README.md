@@ -25,6 +25,6 @@
 - [采集工具](BENCHMARK-COLLECTION.md) / [弱网与 MSTSC 对照](WEAK-NETWORK-TESTING.md)
 - [MSTSC 对照与配置面提升建议](MSTSC-COMPARISON.md)
 - [物理环境测试清单](PHYSICAL-ACCEPTANCE.md)
-- [架构](ARCHITECTURE.md) / [路线与未完成项](ROADMAP.md)
+- [架构](ARCHITECTURE.md) / [自适应连接架构](ADAPTIVE-CONNECTIVITY.md) / [路线与未完成项](ROADMAP.md)
 
 旧开发日志、内部协议笔记、逐次修复和验收流水已从当前目录移除，原文可从 Git 历史追溯。自动化测试通过不等于目标硬件上的性能或部署验收通过。
