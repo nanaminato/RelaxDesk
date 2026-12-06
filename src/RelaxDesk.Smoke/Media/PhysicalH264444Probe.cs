@@ -28,7 +28,7 @@ internal static class PhysicalH264444Probe
             deadline.Token.ThrowIfCancellationRequested();
             if (i == Warmup) metrics = new();
             byte[] encoded = CaptureAndEncode(capture, encoder, width, height, metrics, deadline.Token,
-                ref readback, out _, out _);
+                ref readback, out _, out _, out _);
             long started = Stopwatch.GetTimestamp();
             decoder.DecodeInto(encoded, width, height, output, deadline.Token);
             metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -75,15 +75,19 @@ internal static class PhysicalH264444Probe
             PipelineMetrics? metrics = null;
             byte[]? readback = null;
             int cacheHits = 0;
+            int readbackHits = 0;
             long readbackAllocated = 0;
             for (int i = 0; i < Warmup + Measured; i++)
             {
                 if (i == Warmup) metrics = new();
                 byte[] payload = CaptureAndEncode(capture, encoder, width, height, metrics, token,
-                    ref readback, out bool cached, out long allocated);
+                    ref readback, out bool cached, out long allocated, out bool reusedReadback);
                 if (i >= Warmup)
                 {
                     if (cached) cacheHits++;
+                    if (reusedReadback) readbackHits++;
+                    if (dxgi && cached != reusedReadback)
+                        throw new IOException("Readback reuse did not match the retained capture frame");
                     readbackAllocated += allocated;
                 }
                 long started = Stopwatch.GetTimestamp();
@@ -95,7 +99,7 @@ internal static class PhysicalH264444Probe
             PipelineSnapshot result = metrics!.Snapshot(0, 0);
             int freshFrames = Measured - cacheHits;
             Console.WriteLine(FormattableString.Invariant(
-                $"capture_backend={capture.Name} fresh={freshFrames} cached={cacheHits} fresh_fps={freshFrames / result.ElapsedSeconds:F2} cached_fps={cacheHits / result.ElapsedSeconds:F2} readback_allocated_bytes={readbackAllocated}"));
+                $"capture_backend={capture.Name} fresh={freshFrames} cached={cacheHits} fresh_fps={freshFrames / result.ElapsedSeconds:F2} cached_fps={cacheHits / result.ElapsedSeconds:F2} readback_reused_frames={readbackHits} readback_allocated_bytes={readbackAllocated}"));
             if (capture is DxgiCaptureBackend nativeCapture)
                 Console.WriteLine("capture_color=" + nativeCapture.ColorStatus);
             return result;
@@ -124,7 +128,8 @@ internal static class PhysicalH264444Probe
     }
 
     static byte[] CaptureAndEncode(ICaptureBackend capture, H264444Codec.Encoder encoder, int width, int height,
-        PipelineMetrics? metrics, CancellationToken token, ref byte[]? readback, out bool cached, out long readbackAllocated)
+        PipelineMetrics? metrics, CancellationToken token, ref byte[]? readback, out bool cached, out long readbackAllocated,
+        out bool reusedReadback)
     {
         token.ThrowIfCancellationRequested();
         long started = Stopwatch.GetTimestamp();
@@ -132,7 +137,7 @@ internal static class PhysicalH264444Probe
         cached = fresh is null;
         var frame = fresh ?? capture.CachedFrame() ?? throw new IOException("The physical display did not return a frame");
         long beforeReadback = GC.GetAllocatedBytesForCurrentThread();
-        byte[] source = CaptureFrameRefresh.ReadPixels(capture, frame, ref readback);
+        byte[] source = CaptureFrameRefresh.ReadPixels(capture, frame, ref readback, out reusedReadback);
         readbackAllocated = GC.GetAllocatedBytesForCurrentThread() - beforeReadback;
         metrics?.Add("capture", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         started = Stopwatch.GetTimestamp();

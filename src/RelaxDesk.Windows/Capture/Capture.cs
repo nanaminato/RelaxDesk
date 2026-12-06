@@ -59,6 +59,7 @@ public sealed class GdiCaptureBackend : ICaptureBackend
 public sealed class DxgiCaptureBackend : ICaptureBackend
 {
     CapturedFrame? cached;
+    byte[]? cachedReadback;
     byte[]? pointerShape;
     readonly bool reusePointerShape;
     bool captureCopyMetricsAvailable = true;
@@ -101,9 +102,10 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
         WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsSessionAccess.EnsureAllowed();
         int hr = NativeMethods.rd_capture_next(context.Value, checked((uint)timeoutMilliseconds), out var info);
-        try{NativeMethods.Check(hr);}catch{cached=null;throw;}
+        try{NativeMethods.Check(hr);}catch{cached=null;cachedReadback=null;throw;}
         if (hr == 1) return null;
         cached=null;
+        cachedReadback = null;
         WindowsSessionAccess.EnsureAllowed();
         // The Host treats these buffers as read-only until it serializes them.
         byte[] shape = Blob(2, pointerShape);
@@ -136,7 +138,18 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
         NativeMethods.Check(NativeMethods.rd_capture_pixels(context.Value, destination, (uint)destination.Length));
     }
 
-    public void Dispose(){cached=null;pointerShape=null;context.Dispose();}
+    internal bool ReadPixelsForReuse(CapturedFrame frame, byte[] destination)
+    {
+        _ = context.Value;
+        // This buffer is private to the capture consumer and read-only between captures.
+        bool currentFrame = ReferenceEquals(frame.Metadata, cached?.Metadata);
+        if (currentFrame && ReferenceEquals(cachedReadback, destination)) return true;
+        ReadPixels(frame, destination);
+        if (currentFrame) cachedReadback = destination;
+        return false;
+    }
+
+    public void Dispose(){cached=null;cachedReadback=null;pointerShape=null;context.Dispose();}
 }
 
 public static class CaptureFrameRefresh
@@ -144,13 +157,17 @@ public static class CaptureFrameRefresh
     public static CapturedFrame? Read(ICaptureBackend capture,bool requested)
     {var frame=capture.Capture();return frame??(requested?capture.CachedFrame():null);}
 
-    public static byte[] ReadPixels(ICaptureBackend capture, CapturedFrame frame, ref byte[]? readbackBuffer)
+    public static byte[] ReadPixels(ICaptureBackend capture, CapturedFrame frame, ref byte[]? readbackBuffer) =>
+        ReadPixels(capture, frame, ref readbackBuffer, out _);
+
+    public static byte[] ReadPixels(ICaptureBackend capture, CapturedFrame frame, ref byte[]? readbackBuffer, out bool reusedReadback)
     {
+        reusedReadback = false;
         if (frame.Bgra is { } pixels) return pixels;
         if (capture is not DxgiCaptureBackend dxgi) return capture.ReadPixels(frame);
         int length = checked(frame.Width * frame.Height * 4);
         if (readbackBuffer?.Length != length) readbackBuffer = new byte[length];
-        dxgi.ReadPixels(frame, readbackBuffer);
+        reusedReadback = dxgi.ReadPixelsForReuse(frame, readbackBuffer);
         return readbackBuffer;
     }
 }
