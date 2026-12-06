@@ -2465,7 +2465,7 @@ internal static class VideoHostSession
                     byte[]? deltaSource = null;
                     stage = "encode-submit";
                     long encodeSubmitStarted = Stopwatch.GetTimestamp();
-                    if (backend == "test-software-pressure" && ct.WaitHandle.WaitOne(60)) break;
+                    if (backend == "test-software-pressure" && sequence < 24 && ct.WaitHandle.WaitOne(60)) break;
                     if(video?.Pending==activeVideo&&++videoKeyAttempts>60)throw new InvalidDataException("Video settings keyframe boundary unavailable");
                     if (backend == "test-producer-failure" && sequence >= 4) throw new InvalidDataException("Injected producer failure after four frames");
                     if (backend == "test-runtime-fallback" && encoder?.Hardware == true && sequence >= 4) throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));

@@ -117,12 +117,20 @@ public sealed partial class ViewerWindow
                 await Until(() => window.videoSettingsSession?.Ready == true);
                 if (mode == "software-encode-budget")
                 {
+                    string pacingNotice = RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncodePacingLimited");
                     await Until(() => window.sessionToolbar is { } toolbar &&
                         System.Text.RegularExpressions.Regex.IsMatch(toolbar.MediaPathText, @" · (?:[5-9]|1[0-4]) FPS") &&
-                        toolbar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncodePacingLimited"), StringComparison.Ordinal));
-                    if (window.videoSettingsSession!.Current.FramesPerSecond != 30)
+                        toolbar.MediaPathText.Contains(pacingNotice, StringComparison.Ordinal));
+                    var beforeRecovery = window.videoSettingsSession!.Current;
+                    if (beforeRecovery.FramesPerSecond != 30)
                         throw new IOException("CPU pacing changed the negotiated frame-rate setting");
                     Console.WriteLine("PASS CPU pressure reduced the effective software encode rate: " + window.sessionToolbar!.MediaPathText);
+                    await Until(() => window.sessionToolbar is { } toolbar &&
+                        toolbar.MediaPathText.Contains(" · 30 FPS", StringComparison.Ordinal) &&
+                        !toolbar.MediaPathText.Contains(pacingNotice, StringComparison.Ordinal));
+                    if (window.videoSettingsSession.Current != beforeRecovery)
+                        throw new IOException("CPU pacing recovery changed the negotiated generation or settings");
+                    Console.WriteLine("PASS software encode rate returned to 30 FPS and cleared the CPU pacing notice");
                     window.StopConnection(); await running;
                     window.Close(); app.Shutdown(); return;
                 }
