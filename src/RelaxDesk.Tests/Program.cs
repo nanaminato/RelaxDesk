@@ -4,6 +4,7 @@ using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
 if (args is ["--pipeline-metrics"]) { Console.WriteLine($"PASS {await MetricsChecks.Run()} pipeline metrics checks"); return; }
 if (args is ["--display-window-layout"]) { DisplayWindowLayoutChecks.Run(); return; }
+if (args is ["--display-video-channel"]) { await DisplayVideoChannelChecks.Run(); return; }
 if (args is ["--automatic-quality-network-model"]) { AutomaticQualityNetworkChecks.Run(report: true); return; }
 if (args is ["--datagram-slice-loss"]) { await DatagramVideoChecks.VerifySliceLoss(); return; }
 if (args is ["--datagram-loss-model"]) { await DatagramVideoChecks.MeasureLossModel(); return; }
@@ -448,6 +449,7 @@ count += LocalizationChecks.Run();
 count += DisplayChecks.Run();
 count += DisplayTopologyChecks.Run();
 count += DisplayWindowLayoutChecks.Run();
+count += await DisplayVideoChannelChecks.Run();
 count += ViewportChecks.Run();
 count += await DisplaySwitchChecks.Run();
 var invitation = new ConnectionInvitation("192.168.1.2", 48200, new string('A', 64), new string('B', 32));
