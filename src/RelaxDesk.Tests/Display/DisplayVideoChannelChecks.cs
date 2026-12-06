@@ -37,8 +37,37 @@ internal static class DisplayVideoChannelChecks
         staleFrame.Position = 0;
         var bound = await DisplayVideoChannel.Accept(staleFrame, session, null, default);
         await Reject(() => bound.Read(default));
-        Console.WriteLine("PASS 7 independent display channel contracts: stream identity, generation, grant, and dimensions");
-        return 7;
+
+        using var scope = new DisplayVideoSession(session);
+        using var active = new MemoryStream();
+        using var activeMedia = await scope.Open(active, "left", default);
+        using var duplicate = new MemoryStream();
+        await Reject(() => scope.Open(duplicate, "left", default));
+        if (duplicate.Length != 0)
+            throw new IOException("Duplicate local attachment sent a binding before rejecting it");
+        await DisplayVideoChannel.Open(duplicate, session, "left", null, default);
+        duplicate.Position = 0;
+        await Reject(() => scope.Accept(duplicate, default));
+        if (duplicate.CanRead || !active.CanRead)
+            throw new IOException("Duplicate attach closed the active stream or leaked the rejected stream");
+
+        activeMedia.Dispose();
+        using var replacement = new MemoryStream();
+        using var replacementMedia = await scope.Open(replacement, "left", default);
+        using var other = new MemoryStream();
+        using var otherMedia = await scope.Open(other, "main", default);
+        activeMedia.Dispose();
+        if (active.CanRead || !replacement.CanRead || !other.CanRead)
+            throw new IOException("Display stream close affected the replacement or a different display");
+        scope.Dispose();
+        if (replacement.CanRead || other.CanRead)
+            throw new IOException("Closing the display scope left a stream open");
+
+        using var next = new DisplayVideoSession(session with { Generation = 8 });
+        first.Position = 0;
+        await Reject(() => next.Accept(first, default));
+        Console.WriteLine("PASS 12 independent display channel contracts: stream identity, generation, grant, dimensions, duplicates, and stream cleanup");
+        return 12;
     }
 
     static async Task Reject(Func<Task> operation)
