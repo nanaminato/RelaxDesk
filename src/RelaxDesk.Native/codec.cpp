@@ -135,17 +135,81 @@ constexpr auto chroma_range_weights=[] {
     return weights;
 }();
 
-void store_bgra_pixel(uint8_t* dest,float blue,float green,float red) {
-    const auto channels=_mm_set_ps(255.0f,red,green,blue);
+__m128i round_color(__m128 channels) {
     const auto clipped=_mm_min_ps(_mm_max_ps(channels,_mm_setzero_ps()),_mm_set1_ps(255.0f));
     const auto whole=_mm_cvttps_epi32(clipped);
     const auto fraction=_mm_sub_ps(clipped,_mm_cvtepi32_ps(whole));
     // A separate fraction comparison preserves rounding at values just below a half.
     const auto half_or_more=_mm_castps_si128(_mm_cmpge_ps(fraction,_mm_set1_ps(0.5f)));
-    const auto rounded=_mm_sub_epi32(whole,half_or_more);
+    return _mm_sub_epi32(whole,half_or_more);
+}
+
+void store_bgra_pixel(uint8_t* dest,float blue,float green,float red) {
+    const auto rounded=round_color(_mm_set_ps(255.0f,red,green,blue));
     const auto words=_mm_packs_epi32(rounded,rounded);
     const uint32_t pixel=static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_packus_epi16(words,words)));
     memcpy(dest,&pixel,sizeof(pixel));
+}
+
+__m128i load_four_words(const void* source) {
+    uint64_t packed;
+    memcpy(&packed,source,sizeof(packed));
+    const auto words=_mm_cvtsi64_si128(static_cast<int64_t>(packed));
+    return _mm_unpacklo_epi16(words,_mm_setzero_si128());
+}
+
+struct chroma_accumulator {
+    __m128 u=_mm_setzero_ps(),v=_mm_setzero_ps(),weight=_mm_setzero_ps();
+
+    void add(__m128i pixel_luma,__m128i block_luma,__m128i uv,__m128 spatial) {
+        const auto difference=_mm_sub_epi32(pixel_luma,block_luma);
+        const auto distance=_mm_mul_ps(_mm_cvtepi32_ps(difference),_mm_set1_ps(0.25f));
+        const auto variance=_mm_mul_ps(_mm_mul_ps(distance,distance),_mm_set1_ps(1.0f/(14.0f*14.0f)));
+        const auto one=_mm_set1_ps(1.0f);
+        const auto range=_mm_div_ps(one,_mm_add_ps(one,variance));
+        const auto tap_weight=_mm_add_ps(_mm_mul_ps(spatial,range),_mm_set1_ps(1e-5f));
+        const auto tap_u=_mm_cvtepi32_ps(_mm_and_si128(uv,_mm_set1_epi32(255)));
+        const auto tap_v=_mm_cvtepi32_ps(_mm_srli_epi32(uv,8));
+        u=_mm_add_ps(u,_mm_mul_ps(tap_u,tap_weight));
+        v=_mm_add_ps(v,_mm_mul_ps(tap_v,tap_weight));
+        weight=_mm_add_ps(weight,tap_weight);
+    }
+};
+
+void reconstruct_four_bgra(uint8_t* dest,const uint8_t* y_row,const uint16_t* const luma_rows[2],
+    const uint8_t* const uv_rows[2],int x,const __m128 spatial[4]) {
+    uint32_t y_bytes;
+    memcpy(&y_bytes,y_row+x,sizeof(y_bytes));
+    const auto zero=_mm_setzero_si128();
+    const auto y_words=_mm_unpacklo_epi8(_mm_cvtsi32_si128(static_cast<int>(y_bytes)),zero);
+    const auto y_values=_mm_unpacklo_epi16(y_words,zero);
+    const auto pixel_luma=_mm_slli_epi32(y_values,2);
+    // Four interior pixels share four adjacent chroma blocks. Each lane selects
+    // its left and right neighbors from the same load.
+    const int column=x/2-1;
+    chroma_accumulator chroma;
+    for(int row=0;row<2;++row){
+        const auto luma=load_four_words(luma_rows[row]+column);
+        const auto uv=load_four_words(uv_rows[row]+column*2);
+        chroma.add(pixel_luma,_mm_shuffle_epi32(luma,_MM_SHUFFLE(2,1,1,0)),
+            _mm_shuffle_epi32(uv,_MM_SHUFFLE(2,1,1,0)),spatial[row*2]);
+        chroma.add(pixel_luma,_mm_shuffle_epi32(luma,_MM_SHUFFLE(3,2,2,1)),
+            _mm_shuffle_epi32(uv,_MM_SHUFFLE(3,2,2,1)),spatial[row*2+1]);
+    }
+
+    const auto center=_mm_set1_ps(128.0f);
+    const auto chroma_scale=_mm_set1_ps(255.0f/224.0f);
+    const auto cb=_mm_mul_ps(_mm_sub_ps(_mm_div_ps(chroma.u,chroma.weight),center),chroma_scale);
+    const auto cr=_mm_mul_ps(_mm_sub_ps(_mm_div_ps(chroma.v,chroma.weight),center),chroma_scale);
+    const auto y=_mm_mul_ps(_mm_sub_ps(_mm_cvtepi32_ps(y_values),_mm_set1_ps(16.0f)),_mm_set1_ps(255.0f/219.0f));
+    const auto blue=round_color(_mm_add_ps(y,_mm_mul_ps(_mm_set1_ps(1.8556f),cb)));
+    const auto green=round_color(_mm_sub_ps(_mm_sub_ps(y,_mm_mul_ps(_mm_set1_ps(0.187324f),cb)),_mm_mul_ps(_mm_set1_ps(0.468124f),cr)));
+    const auto red=round_color(_mm_add_ps(y,_mm_mul_ps(_mm_set1_ps(1.5748f),cr)));
+    const auto blue_green=_mm_packus_epi16(_mm_packs_epi32(blue,green),zero);
+    const auto red_alpha=_mm_packus_epi16(_mm_packs_epi32(red,_mm_set1_epi32(255)),zero);
+    const auto bg=_mm_unpacklo_epi8(blue_green,_mm_srli_si128(blue_green,4));
+    const auto ra=_mm_unpacklo_epi8(red_alpha,_mm_srli_si128(red_alpha,4));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dest),_mm_unpacklo_epi16(bg,ra));
 }
 
 // CPU NV12 -> BGRA with luma-guided bilateral chroma reconstruction.
@@ -169,7 +233,14 @@ void nv12_bgra(const uint8_t* src,LONG stride,uint8_t* dst,UINT w,UINT h,UINT co
         const uint16_t* luma_rows[2]={luma_sums.data()+static_cast<size_t>(py0)*uv_w,luma_sums.data()+static_cast<size_t>(py1)*uv_w};
         const uint8_t* uv_rows[2]={uv+static_cast<size_t>(py0)*stride,uv+static_cast<size_t>(py1)*stride};
         const auto* y_row=src+static_cast<size_t>(y)*stride;
-        for(int x=0;x<static_cast<int>(w);++x){
+        auto* dest_row=dst+static_cast<size_t>(y)*w*4;
+        const __m128 spatial[4]={
+            _mm_setr_ps(0.25f*(1.0f-fy),0.75f*(1.0f-fy),0.25f*(1.0f-fy),0.75f*(1.0f-fy)),
+            _mm_setr_ps(0.75f*(1.0f-fy),0.25f*(1.0f-fy),0.75f*(1.0f-fy),0.25f*(1.0f-fy)),
+            _mm_setr_ps(0.25f*fy,0.75f*fy,0.25f*fy,0.75f*fy),
+            _mm_setr_ps(0.75f*fy,0.25f*fy,0.75f*fy,0.25f*fy)
+        };
+        const auto reconstruct_edge_pixel=[&](int x){
             const int cur_y=y_row[x];
             const int cx0=x/2-(x%2==0);
             const float fx=x%2==0?0.75f:0.25f;
@@ -188,9 +259,14 @@ void nv12_bgra(const uint8_t* src,LONG stride,uint8_t* dst,UINT w,UINT h,UINT co
             float y_lin=(static_cast<float>(cur_y)-16.0f)*(255.0f/219.0f);
             float cb=(u_sum/w_sum-128.0f)*(255.0f/224.0f);
             float cr=(v_sum/w_sum-128.0f)*(255.0f/224.0f);
-            auto p=dst+(static_cast<size_t>(y)*w+x)*4;
-            store_bgra_pixel(p,y_lin+1.8556f*cb,y_lin-0.187324f*cb-0.468124f*cr,y_lin+1.5748f*cr);
-        }
+            store_bgra_pixel(dest_row+x*4,y_lin+1.8556f*cb,y_lin-0.187324f*cb-0.468124f*cr,y_lin+1.5748f*cr);
+        };
+        reconstruct_edge_pixel(0);
+        reconstruct_edge_pixel(1);
+        int x=2;
+        // Leave room for the rightmost chroma block of the last SIMD lane.
+        for(;x+5<static_cast<int>(w);x+=4)reconstruct_four_bgra(dest_row+x*4,y_row,luma_rows,uv_rows,x,spatial);
+        for(;x<static_cast<int>(w);++x)reconstruct_edge_pixel(x);
     }
 }
 
