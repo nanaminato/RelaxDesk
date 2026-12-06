@@ -151,7 +151,7 @@ public sealed partial class ViewerWindow
                     var mapped = view.IndependentOnly ? (X: x, Y: y) : view.Region.MapNormalizedInput(x, y);
                     SendPointerMove(mapped.X, mapped.Y);
                 },
-                PreparePointerAction = PreparePointerModifiers,
+                PreparePointerAction = keepHeld => PrepareDisplayPointerModifiers(view, keepHeld),
                 InputFocusLost = ReleaseHeldInputs,
                 InputCaptureLost = ReleaseMouseButtons,
                 InputBacklogExceeded = () => session?.Cancel(),
@@ -203,7 +203,7 @@ public sealed partial class ViewerWindow
         {
             if (!Move(input, standalone: false)) return;
             surface.Focus();
-            var cleanup = PreparePointerModifiers(surface.IsKeyboardFocusWithin);
+            var cleanup = PrepareDisplayPointerModifiers(view, surface.IsKeyboardFocusWithin);
             try
             {
                 if (!Mouse.Capture(surface)) return;
@@ -266,6 +266,9 @@ public sealed partial class ViewerWindow
         inputVersion == InputProtocol.Version && inputAuthorized && viewportInputReady &&
         displaySession is { Ready: true } display && display.Generation == window.Region.Generation &&
         session is { IsCancellationRequested: false };
+
+    Action? PrepareDisplayPointerModifiers(DisplayWindow view, bool keepHeld) =>
+        DisplayWindowInputReady(view) ? SynchronizePointerModifiers(keepHeld) : null;
 
     static bool TryMapDisplayWindowInput(DisplayWindow view, Point point, bool dragging, out int x, out int y)
     {
@@ -369,7 +372,7 @@ public sealed partial class ViewerWindow
     void SendDisplayWindowWheel(DisplayWindow view, int vertical, int horizontal)
     {
         view.Surface.Focus();
-        var cleanup = PreparePointerModifiers(view.Surface.IsKeyboardFocusWithin);
+        var cleanup = PrepareDisplayPointerModifiers(view, view.Surface.IsKeyboardFocusWithin);
         try { SendRich(new("wheel", WheelX: horizontal, WheelY: vertical)); }
         finally { cleanup?.Invoke(); }
     }

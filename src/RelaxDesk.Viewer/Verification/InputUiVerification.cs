@@ -78,15 +78,15 @@ public sealed partial class ViewerWindow
                 window.LocalKeyDownOverride = localModifiers.Contains;
                 try
                 {
-                    var keepCleanup = window.PreparePointerModifiers(keepHeld: true);
+                    var keepCleanup = window.SynchronizePointerModifiers(keepHeld: true);
                     Check(keepCleanup is null && window.richHeld.IsKeyHeld(0xA0) && window.richHeld.IsKeyHeld(0xA2));
                     Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA0, ScanCode: 0x2A, Extended: false, Up: false });
                     Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA2, ScanCode: 0x1D, Extended: false, Up: false });
                     // Already held modifiers must not emit duplicate key-downs.
-                    Check(window.PreparePointerModifiers(keepHeld: true) is null && window.outgoing.Depth == 0);
+                    Check(window.SynchronizePointerModifiers(keepHeld: true) is null && window.outgoing.Depth == 0);
                     // Adding a new modifier while unfocused wraps only the newly synced modifier.
                     localModifiers.Add(0xA5);
-                    var tempCleanup = window.PreparePointerModifiers(keepHeld: false);
+                    var tempCleanup = window.SynchronizePointerModifiers(keepHeld: false);
                     Check(tempCleanup is not null && window.richHeld.IsKeyHeld(0xA5));
                     Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA5, ScanCode: 0x38, Extended: true, Up: false });
                     tempCleanup!();
@@ -99,7 +99,7 @@ public sealed partial class ViewerWindow
                     localModifiers.Clear();
                     localModifiers.Add(0xA1);
                     localModifiers.Add(0xA4);
-                    var legacyCleanup = window.PreparePointerModifiers(keepHeld: false);
+                    var legacyCleanup = window.SynchronizePointerModifiers(keepHeld: false);
                     Check(legacyCleanup is not null && window.heldInputs.Contains(0xA1) && window.heldInputs.Contains(0xA4));
                     Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA1 && !key.Up);
                     Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA4 && !key.Up);

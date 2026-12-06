@@ -23,15 +23,15 @@ public sealed partial class ViewerWindow
     ];
     bool IsLocalKeyDown(int virtualKey) =>
         LocalKeyDownOverride is { } probe ? probe(virtualKey) : (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
-    internal Action? PreparePointerModifiers(bool keepHeld)
+    Action? PreparePointerModifiers(bool keepHeld) =>
+        IsActive ? SynchronizePointerModifiers(keepHeld) : null;
+
+    Action? SynchronizePointerModifiers(bool keepHeld)
     {
         if (smoke is not null || !inputAuthorized || !viewportInputReady || session is null || session.IsCancellationRequested)
             return null;
         if (displaySession is not null && !displaySession.Ready)
             return null;
-        if (!IsActive && LocalKeyDownOverride is null)
-            return null;
-
         List<RemoteInput>? temporaryRich = null;
         List<int>? temporaryLegacy = null;
         foreach (var (vk, scan, extended) in PointerModifiers)
