@@ -315,6 +315,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - Viewer 的连接统计诊断 ZIP 在 `pipeline.stages` 中记录位图路径每个视频代次首个呈现的 H.264 帧解码耗时，指标名为 `decode_h264_generation_start`。配置代次仍触发解码器重建，计时包含该帧所需的初始化。本机五个代次的 P50/P95 为 5.37/11.42 ms，P95 为这五个样本中的最大值。该指标不含排队和位图提交，也不代表 GPU 路径。
 - `--video-settings-contracts <Host.dll> window-resolution-gpu` 使用同一合成源，通过 GPU 验证 1440p、720p、1080p 和返回 1440p 的呈现尺寸，整帧 CPU 读回为零。本机五个代次的 `decode_h264_gpu_generation_start` 为 P50 70.19 ms、最大值 77.23 ms，计时包含生成该 GPU 帧的解码调用和该次调用中的解码器初始化。四次切换自确认至 Viewer 观察到呈现约 1.03–1.08 秒。实屏显示耗时与 GPU 路径多出的等待尚未分解。
 - 后续分段复测中，五个代次的首次 GPU 绘制 P50 为 988.28 ms，交换链初始化 P50 为 1.54 ms，Present 调用 P50 为 0.87 ms。第一张关键帧已在确认前后到达。首次绘制包含缓冲区调整、着色器准备和实际绘制，仍需对照隔离其中各项成本。
+- NV12 视频顶点和像素着色器字节码改为进程内编译一次。对照复测中，五个代次的首次绘制 P50 降至 11.02 ms，首次冷编译仍用 965.70 ms。四次配置确认至呈现为 81.1–101.6 ms，原生视口像素和双 4K GPU 窗口回归均通过。
 - 媒体版本拒绝：`dotnet run --project src/RelaxDesk.Smoke -c Release -- <Host.dll> --reject-video-version` 通过固定证书的 TLS 回环向合成 Host 发出上一版请求，要求返回无附加载荷的升级提示，并在审批前关闭。核心套件另验证 Viewer 收到上一版审批后按升级原因终止，文件、剪贴板和音频附件均未建立。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。

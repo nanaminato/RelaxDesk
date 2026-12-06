@@ -260,11 +260,20 @@ struct renderer_context {
         if(!hlsl_video_checked){
             hlsl_video_checked=true;
             shaders();
-            ComPtr<ID3DBlob> vs,ps,errors;
-            if(SUCCEEDED(D3DCompile(video_render_shader,strlen(video_render_shader),nullptr,nullptr,nullptr,"vs","vs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&vs,&errors))&&
-               SUCCEEDED(D3DCompile(video_render_shader,strlen(video_render_shader),nullptr,nullptr,nullptr,"ps","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&ps,&errors))&&
-               SUCCEEDED(graphics.device->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&video_vs))&&
-               SUCCEEDED(graphics.device->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&video_ps))){
+            struct shader_bytecode { ComPtr<ID3DBlob> vertex, pixel; };
+            // Bytecode is device independent. Each renderer still owns its D3D objects.
+            static const auto bytecode = [] {
+                shader_bytecode result;
+                if (FAILED(D3DCompile(video_render_shader, strlen(video_render_shader), nullptr, nullptr, nullptr,
+                    "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &result.vertex, nullptr)) ||
+                    FAILED(D3DCompile(video_render_shader, strlen(video_render_shader), nullptr, nullptr, nullptr,
+                    "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &result.pixel, nullptr)))
+                    return shader_bytecode{};
+                return result;
+            }();
+            if(bytecode.vertex && bytecode.pixel &&
+               SUCCEEDED(graphics.device->CreateVertexShader(bytecode.vertex->GetBufferPointer(),bytecode.vertex->GetBufferSize(),nullptr,&video_vs))&&
+               SUCCEEDED(graphics.device->CreatePixelShader(bytecode.pixel->GetBufferPointer(),bytecode.pixel->GetBufferSize(),nullptr,&video_ps))){
                 D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(video_constants_data);bd.Usage=D3D11_USAGE_DEFAULT;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
                 hlsl_video_ready=SUCCEEDED(graphics.device->CreateBuffer(&bd,nullptr,&video_constants));
             }
