@@ -293,7 +293,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| PR1 | `VideoProfile` 协议、Host 夹取、默认等价现有行为（全 Auto） | 单测覆盖验证/夹取矩阵；`--video-settings-contracts` 新增 `auto` 模式；覆盖版本不匹配拒绝、请求与生效值不同，以及 Host 主动回退 |
+| PR1 | `VideoProfile` 协议、Host 夹取、默认等价现有行为（全 Auto） | `RelaxDesk.Tests --video-settings` 覆盖协议、策略与自动画质；`--video-settings-contracts <Host.dll> h264` 验证默认连接与配置切换；`encoder-runtime-fallback` 验证 Host 主动回退 |
 | PR2 | Viewer 档位 + 编码器/解码选择 + 实际路径显示 | 契约测试覆盖档位映射与持久化；手工验证菜单同步 |
 | PR3 | Host 策略页 + 编码器能力探测 + 原因码展示 | `test-software` 端到端；双机 A/B（软/硬编）记录文字清晰度与 CPU/GPU |
 | PR4 | 码控/GOP/质量高级项 + 解码/渲染策略 | 基准对比（同负载、同码率），确认无回归 |
@@ -302,6 +302,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 自动化入口：
 
 - 单元/契约：`dotnet run --project src/RelaxDesk.Tests -c Release`，以及 Viewer 的 `--video-settings-contracts`、`--automatic-quality-contracts`、`--render-smoke`。
+- Host 编码策略：`--video-settings-contracts <Host.dll> host-encoder-policy`、`host-444-policy`、`host-rgb-policy`。运行 `host-444-policy` 时让 Viewer 提供可用的 FFmpeg，确保它实际请求 4:4:4，再验证 Host 策略裁决。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。
 - 双机：按 [WEAK-NETWORK-TESTING.md](WEAK-NETWORK-TESTING.md) 的矩阵记录；不要把编码目标当成链路实测。
