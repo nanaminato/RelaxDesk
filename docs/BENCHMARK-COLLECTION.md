@@ -45,3 +45,11 @@ python scripts/summarize-renderers.py benchmarks/my-remote-gpu --modes desktop-g
 ```
 
 Both modes use timed samples and collect GPU presentation and resources from the local Viewer. The summary leaves Host encode and resource measurements unavailable. Collect Host-side resources on the Host computer when needed. The run manifest identifies the binaries and environment on the Viewer computer. Use the physical acceptance checklist to record the actual network and hardware.
+
+For a same-size bitrate change over TCP, keep the Host desktop still and run the Viewer probe with the saved Host credentials and verified fingerprint.
+
+```powershell
+RelaxDesk.Viewer.exe --remote-gpu-probe <IP> <port> <user> tcp-settings
+```
+
+The probe waits 1.5 seconds after the initial GPU presentation, then requests a new H.264 bitrate. `video_settings_probe` reports the time from queuing the request to the first successful GPU submission of the acknowledged generation. Use samples with `idle_window_frames=0` when comparing idle capture. Repeat on each Host build with the same Viewer, display and encoder, and record the Host's encoder path alongside the Viewer timings. The result measures software presentation latency through the Viewer GPU submission.

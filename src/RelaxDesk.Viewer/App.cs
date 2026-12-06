@@ -19,6 +19,7 @@ namespace RelaxDesk.Viewer;
 public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerprint, string Token, string Renderer = "cpu", bool HardwareDecode = true, int Frames = 60, bool ExerciseWindow = false, bool RequireGpu = false, bool CloseWhileStreaming = false, bool FixedMediaBudget = false, bool SimulateDeviceLoss = false, bool SimulateGap = false, bool IdleRepaintTest = false, bool IdleSessionTest = false, string? ConnectionCode = null, bool ReconnectTest = false, bool RequireUdp=false, bool DesktopSample=false, bool AutoRecoveryTest=false)
 {
     internal string? SavedUserName { get; init; }
+    public bool VideoSettingsTest { get; init; }
 }
 public sealed class App : Application
 {
@@ -46,7 +47,7 @@ public sealed class App : Application
             smoke = JsonSerializer.Deserialize<ViewerSmokeSettings>(Console.ReadLine() ?? "") ?? throw new InvalidDataException("Smoke configuration missing");
             if (!IPAddress.TryParse(smoke.Host, out var address) || !IPAddress.IsLoopback(address)) throw new InvalidDataException("Render smoke is loopback-only");
         }
-        if (args is ["--remote-gpu-probe", var remoteAddress, var remotePort, var remoteUser, "tcp" or "udp" or "auto-recovery"])
+        if (args is ["--remote-gpu-probe", var remoteAddress, var remotePort, var remoteUser, "tcp" or "udp" or "auto-recovery" or "tcp-settings"])
         {
             if (!IPAddress.TryParse(remoteAddress, out var address) || !int.TryParse(remotePort, out int port) ||
                 !ConnectionHistory.TryEndpoint(address.ToString(), port, out var endpoint))
@@ -67,7 +68,7 @@ public sealed class App : Application
             bool recovery = args[^1] == "auto-recovery";
             smoke = new(endpoint.Address, port, savedPin, saved.Password, Renderer: "gpu", Frames: 1, RequireGpu: true,
                 RequireUdp: udp, IdleSessionTest: udp, DesktopSample: udp, AutoRecoveryTest: recovery)
-            { SavedUserName = saved.UserName };
+            { SavedUserName = saved.UserName, VideoSettingsTest = args[^1] == "tcp-settings" };
         }
         nint previousDpi = SetThreadDpiAwarenessContext(-4);
         try
@@ -240,6 +241,7 @@ public sealed partial class ViewerWindow : Window
         if (smoke is not null)
         {
             ShowActivated = false; Topmost = true; gpuRendering.IsChecked = smoke.Renderer == "gpu"; host.Text = smoke.Host; port.Text = smoke.Port.ToString(); fingerprint.Text = smoke.Fingerprint; token.Password = smoke.Token;
+            if (smoke.VideoSettingsTest) pictureMode.SelectedIndex = 0;
             if (smoke.SavedUserName is { } savedUser)
             {
                 loginName.Text = savedUser;
@@ -326,6 +328,7 @@ public sealed partial class ViewerWindow : Window
         long firstRecoveryTcpFrame = 0;
         double? recoveryFrameIntervalMs = null;
         bool autoRecoveryTest = smoke?.AutoRecoveryTest == true;
+        bool videoSettingsTest = smoke?.VideoSettingsTest == true;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
             (smoke is null || smoke.RequireUdp || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;
@@ -345,6 +348,8 @@ public sealed partial class ViewerWindow : Window
         mediaNotice.Visibility = Visibility.Collapsed;
         bool localRelayFixture = App.VerificationMode && relayControlMigrationForVerification && target.Relay is { Directory.Origin.IsLoopback: true, Directory.CertificateSha256: not null };
         connectionPreferences ??= preferences;
+        if (videoSettingsTest)
+            connectionPreferences = connectionPreferences with { Gpu = true, DecodeMode = VideoDecodeMode.Auto, AutomaticVideoQuality = false };
         var encoderPreference = connectionPreferences.EncoderPreference;
         VideoProfile? requestedVideoProfile = !target.RgbLossless &&
             (encoderPreference != VideoEncoderPreference.Auto || connectionPreferences.VideoGopSeconds != 0 ||
@@ -416,9 +421,32 @@ public sealed partial class ViewerWindow : Window
 
         int lastTimedCpuVideoGeneration = -1;
         int lastTimedGpuVideoGeneration = -1;
+        Task? videoSettingsProbe = null;
+        (VideoSettings Settings, int Width, int Height, long Started, int IdleFrames)? probeRequest = null;
+        bool videoSettingsProbePassed = false;
+        async Task ProbeVideoSettings(MediaFrame initial)
+        {
+            int beforeIdle = Volatile.Read(ref receivedFrames);
+            try
+            {
+                await Task.Delay(1_500, cancellation.Token);
+                if (videoSettingsSession is not { Ready: true } model || settingsCodec != MediaCodec.H264)
+                    throw new IOException("Video settings probe requires a ready H.264 session");
+                var current = model.Current;
+                int minimum = VideoSettingsProtocol.MinimumBitrate;
+                int bitrate = current.Bitrate > minimum ? Math.Max(minimum, current.Bitrate / 2) : minimum * 2;
+                probeRequest = (current with { Generation = current.Generation + 1, Bitrate = bitrate },
+                    initial.Width, initial.Height, Stopwatch.GetTimestamp(), Volatile.Read(ref receivedFrames) - beforeIdle);
+                RequestVideoSettings(current.FramesPerSecond, bitrate, current.MaximumHeight);
+                if (!model.Pending) throw new IOException("Video settings probe did not submit a request");
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (Exception error) { Failed("video-settings", "video-settings-probe", error); cancellation.Cancel(); }
+        }
         void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null,
             long receivedAt = 0, bool hardwareDecoded = false)
         {
+            long presentedAt = videoSettingsTest ? Stopwatch.GetTimestamp() : 0;
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
             if (!gpu && frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedCpuVideoGeneration)
             {
@@ -489,7 +517,22 @@ public sealed partial class ViewerWindow : Window
                 else if (warning is null) mediaNotice.Visibility = Visibility.Collapsed;
                 sessionToolbar?.SetMediaPath(frame, gpu, fallback, hardwareDecoded, runtimeFallback);
                 UpdateDisplayWindows(frame, gpu);
-                if (autoRecoveryTest)
+                if (videoSettingsTest)
+                {
+                    videoSettingsProbe ??= ProbeVideoSettings(frame);
+                    if (probeRequest is { } sample && frame.VideoGeneration >= sample.Settings.Generation)
+                    {
+                        if (!gpu || receivedAt < sample.Started || frame.Codec != MediaCodec.H264 ||
+                            frame.Width != sample.Width || frame.Height != sample.Height ||
+                            videoSettingsSession is not { Pending: false } model || model.Current != sample.Settings)
+                            throw new IOException("Video settings probe did not present the requested generation at the original size");
+                        Console.WriteLine(FormattableString.Invariant(
+                            $"video_settings_probe generation={frame.VideoGeneration} size={frame.Width}x{frame.Height} bitrate={sample.Settings.Bitrate} idle_window_frames={sample.IdleFrames} request_to_present_ms={Stopwatch.GetElapsedTime(sample.Started, presentedAt).TotalMilliseconds:F2}"));
+                        videoSettingsProbePassed = true;
+                        cancellation.Cancel();
+                    }
+                }
+                else if (autoRecoveryTest)
                 {
                     if (transport == "TCP/TLS")
                     {
@@ -590,6 +633,7 @@ public sealed partial class ViewerWindow : Window
             }
             if (managedComputer) managedSessionFingerprint = connection.VerifiedFingerprint;
             established=true;connectedAt=Stopwatch.GetTimestamp();onConnected();
+            if (videoSettingsTest) cancellation.CancelAfter(TimeSpan.FromSeconds(12));
             token.Clear();
             var permissionGate = new AccessGate(); permissionGate.Approve(connection.Features); sessionPermissions = permissionGate; inputVersion=connection.InputVersion;inputAuthorized=true;
             lockedConsoleInput = connection.SupportsLockedConsoleSas;
@@ -794,7 +838,7 @@ public sealed partial class ViewerWindow : Window
                             _ = Dispatcher.BeginInvoke(() =>
                             {
                                 if (!ReferenceEquals(session, cancellation) || cancellation.IsCancellationRequested) return;
-                                ObserveAutomaticVideoQuality(quality);
+                                if (!videoSettingsTest) ObserveAutomaticVideoQuality(quality);
                                 ObserveMicrophoneQuality(rtt);
                             });
                         }
@@ -1220,9 +1264,10 @@ public sealed partial class ViewerWindow : Window
                 bool faultsVerified = (!smoke.IdleSessionTest || (heartbeatReplies >= 4 && pacing.Elapsed.TotalSeconds >= 25 && (receivedFrames == 1 || smoke.DesktopSample))) && (!smoke.IdleRepaintTest || (idleRepaints >= 2 && resizeCount >= 2 && receivedFrames == 1)) && (!smoke.SimulateDeviceLoss || (simulatedLosses == 3 && gpuFrames >= 30 && cpuFrames > 0)) && (!smoke.SimulateGap || (keyframeRequests > 0 && rendererGenerations >= 2));
                 bool visibilityVerified = !smoke.FixedMediaBudget || !smoke.RequireGpu || (gpuFrames >= smoke.Frames * .9 && hiddenPresents == 0 && occludedPresents == 0);
                 bool recoveryVerified = !autoRecoveryTest || recoveryTcpFrames >= 5 && recoveryUdpFrames >= 5 && heartbeatReplies >= 2 && recoveryFrameIntervalMs is > 0;
+                bool settingsVerified = !videoSettingsTest || videoSettingsProbePassed;
                 if (recoveryFrameIntervalMs is double recoveryMs)
                     Console.WriteLine(FormattableString.Invariant($"auto_recovery_first_tcp_to_first_udp_frame_ms={recoveryMs:F2}"));
-                if ((smoke.FixedMediaBudget ? receivedFrames == smoke.Frames && smokeFrames > 0 : smokeFrames >= smoke.Frames) && (!smoke.RequireGpu || (gpuFrames > 0 && readbackBytes == 0 && cpuFrames == 0)) && resources.Empty && faultsVerified && visibilityVerified && recoveryVerified && (smoke.RequireUdp != true || connection.Video?.TransportName == "UDP")) Console.WriteLine("PASS WPF " + report + $" heartbeat_replies={heartbeatReplies} recovery_tcp_frames={recoveryTcpFrames} recovery_udp_frames={recoveryUdpFrames} native_live_resources=0");
+                if ((smoke.FixedMediaBudget ? receivedFrames == smoke.Frames && smokeFrames > 0 : smokeFrames >= smoke.Frames) && (!smoke.RequireGpu || (gpuFrames > 0 && readbackBytes == 0 && cpuFrames == 0)) && resources.Empty && faultsVerified && visibilityVerified && recoveryVerified && settingsVerified && (smoke.RequireUdp != true || connection.Video?.TransportName == "UDP")) Console.WriteLine("PASS WPF " + report + $" heartbeat_replies={heartbeatReplies} recovery_tcp_frames={recoveryTcpFrames} recovery_udp_frames={recoveryUdpFrames} native_live_resources=0");
                 else { Environment.ExitCode = 1; Console.Error.WriteLine("FAIL WPF " + report + $" resources_empty={resources.Empty}"); }
             }
             else Debug.WriteLine("viewer " + report);

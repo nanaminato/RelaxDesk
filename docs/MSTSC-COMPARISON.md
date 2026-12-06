@@ -382,6 +382,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 当分辨率上限变更但计算出的编码尺寸相同，也可复用 MFT。本机 2560×1440 合成源从原画切到 1440p 上限时，Host 到关键帧耗时 43.67 ms，MFT 初始化为 0 ms，Viewer 在 224.9 ms 后确认新代次并呈现同尺寸位图。
 - 显式刷新（包括配置切换所需的关键帧）现在先查询已到达的新帧，再使用仍有效的缓存画面。本机静止 HDR 实屏取帧阶段 P50 从 107.474 ms 降至 0.205 ms。此测量从采集路径开始，配置确认和呈现耗时需另测。[实屏刷新对照](RGB-LOSSLESS-SETTINGS.md)
 - 为缩短 Host 检查刷新和配置请求前的等待，主画面常规原生采集的等待参数降到 16 ms。本机静止 HDR 实屏的单次采集循环等待 P95 从约 111 ms 降到约 32 ms，采集探针 CPU 占单逻辑核心最高 1.30%。[静止采集对照](RGB-LOSSLESS-SETTINGS.md)
+- `--remote-gpu-probe <IP> <端口> <用户名> tcp-settings` 可用已保存的密码和已验证指纹测量同尺寸码率变更从请求到 GPU 呈现提交的时间。`gpu-static-settings` 合成回环已验证静止期零新帧、第 2 代仍为 1640×640，GPU 提交无整帧读回。本机一次样本为 249.99 ms，Host 的 Intel Quick Sync 路径因运行期码率更新未生效而重建编码器。物理双机结果待采集。[实屏计时入口](BENCHMARK-COLLECTION.md#remote-gpu-collection)
 - Viewer 的连接统计诊断 ZIP 在 `pipeline.stages` 中记录位图路径每个视频代次首个呈现的 H.264 帧解码耗时，指标名为 `decode_h264_generation_start`。旧版在每个配置代次重建解码器，计时包含初始化。早期分辨率切换回环的五代 P50/P95 为 5.37/11.42 ms。该指标不含排队和位图提交。
 - `--video-settings-contracts <Host.dll> window-resolution-gpu` 使用同一合成源，通过 GPU 验证 1440p、720p、1080p 和返回 1440p 的呈现尺寸，整帧 CPU 读回为零。本机五个代次的 `decode_h264_gpu_generation_start` 为 P50 70.19 ms、最大值 77.23 ms，计时包含生成该 GPU 帧的解码调用和该次调用中的解码器初始化。四次切换自确认至 Viewer 观察到呈现约 1.03–1.08 秒。实屏显示耗时与 GPU 路径多出的等待尚未分解。
 - H.264 同一显示拓扑、尺寸和 Host 软硬编路径中的配置代次变更会先刷新 MFT，再提交新代次关键帧。刷新或首帧解码失败时重建解码器并重试该帧。[Media Foundation 刷新行为](https://learn.microsoft.com/en-us/windows/win32/medfound/mft-message-command-flush)
