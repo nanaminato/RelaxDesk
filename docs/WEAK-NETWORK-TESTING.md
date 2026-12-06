@@ -31,14 +31,17 @@ C 档的强制 UDP 省流试跑通过基线阶段，进入弱网阶段后触发 
 
 首轮 C 档 Auto 回环从开始限流到解码 TCP 关键帧用时 3.23 秒，从解除限流到解码恢复后的 QUIC 关键帧用时 14.02 秒。45 秒弱网阶段接收了 350 个 TCP 帧、1 个 UDP 帧和 45 个控制心跳应答。原始日志位于 `build/mstsc-quic-auto-c/C-auto-bandwidth-first.txt`。
 
-Host 在 `VideoQueue.BackpressureMilliseconds` 上报当前会话因视频发送队列满而暂停采集的累计毫秒数。等待可降低采集和编码负担，这段时间通常不会增加队列的丢帧数。Windows 和 Android Viewer 在一个采样窗口内发现等待占比达到 20% 时将其计为拥塞，连续两个拥塞窗口后按现有策略降档。探针同时输出每阶段的等待增量。
+Host 在 `VideoQueue.BackpressureMilliseconds` 上报当前会话因视频发送队列满而暂停采集的累计毫秒数。等待可降低采集和编码负担，这段时间通常不会增加队列的丢帧数。Windows 和 Android Viewer 在 TCP 视频路径上发现等待占比达到采样窗口的 20% 时将其计为拥塞，连续两个拥塞窗口后按现有策略降档。QUIC 路径由 Host 根据传输反馈调整编码目标，等待时间继续用于诊断。探针输出每阶段的等待增量。
 
 | C 档 Auto 省流优先 | 弱网平均收帧 | 弱网收帧间隔 P95 | 解码恢复后的 QUIC 关键帧 | 解除限流约 42 秒时的目标 |
 | --- | ---: | ---: | --- | --- |
 | 原策略复跑 | 6.30 FPS | 233.19 ms | 解除限流后 13.84 s | 30 FPS、4.5 Mbit/s |
-| 计入采集等待 | 8.96 FPS | 142.86 ms | 解除限流前 2.16 s | 17 FPS、0.75 Mbit/s |
+| TCP 与 QUIC 均计入采集等待 | 8.96 FPS | 142.86 ms | 解除限流前 2.16 s | 17 FPS、0.75 Mbit/s |
+| 仅 TCP 计入采集等待 | 9.28 FPS | 142.90 ms | 解除限流前 0.14 s | 21 FPS、1.25 Mbit/s |
 
-两轮均在开始限流后约 3.3 秒解码 TCP 关键帧，弱网期均收到 45 个控制心跳。原策略运行至 4.5 Mbit/s；计入等待后，首个降档请求出现在开始限流后 12.13 秒，弱网期累计等待 13.89 秒，最终下调到 12 FPS、0.5 Mbit/s。两轮在弱网期间的 Host 队列丢帧数均为零。原始日志位于 `build/mstsc-quic-auto-c/C-auto-bandwidth-{baseline,pressure}.txt`。降档后在低带宽下更早恢复 QUIC，解除限流后的画质恢复仍较慢。数据来自本机合成画面，时间截至收帧或解码。
+两轮均在开始限流后约 3.3 秒解码 TCP 关键帧，弱网期均收到 45 个控制心跳。原策略运行至 4.5 Mbit/s；计入等待后，首个降档请求出现在开始限流后 12.13 秒，弱网期累计等待 13.89 秒，最终下调到 12 FPS、0.5 Mbit/s。两轮在弱网期间的 Host 队列丢帧数均为零。原始日志位于 `build/mstsc-quic-auto-c/C-auto-bandwidth-{baseline,pressure}.txt`。同一版本复跑得到 9.02 FPS、收帧间隔 P95 142.75 ms，解除限流后 16.15 秒恢复 QUIC。恢复 QUIC 的时刻随重试和成功解码的时机变化，解除限流后的画质恢复仍较慢。数据来自本机合成画面，时间截至收帧或解码。
+
+最终策略仍在开始限流后 3.23 秒解码 TCP 关键帧，在 12.17 秒时请求首次降档。弱网期收到 45 个心跳，累计等待 11.24 秒，阶段结束时目标为 16 FPS、1 Mbit/s。原始日志位于 `build/mstsc-quic-auto-c/C-auto-bandwidth-tcp-pressure.txt`。
 
 Host 在认证心跳的 `QuicSend.RttMicroseconds` 中上报视频发送路径的 QUIC RTT。可用同一命令比较控制 RTT 与发送端 RTT。加 `--host-rtt` 后，探针优先使用发送端 RTT 运行画质策略。默认 Windows 和 Android Viewer 保持使用控制 RTT。诊断 ZIP 会保留已收到的发送端数值。
 
@@ -50,6 +53,8 @@ Host 在认证心跳的 `QuicSend.RttMicroseconds` 中上报视频发送路径�
 发送端弱网 RTT 的 P50/P95 为 208.66/497.80 ms。同期接收端 QUIC RTT 维持在握手估值约 5.3 ms，控制 RTT 的 P95 约为 0.66 ms。发送端数值能反映下行瓶颈，但当前升档速度使较深的降档在链路恢复后持续更久。两轮测量使用相同的合成场景和原生 DLL，原始日志位于 `build/mstsc-quic-live-quality/B-{control,host}-rtt.txt`。
 
 最终代码加 `--host-rtt` 复跑，首次降档为 5.06 秒，收帧间隔 P95 为 284.55 ms，恢复期结束时仍为 14 FPS、3.16 Mbit/s 和 720p。复跑日志为 `build/mstsc-quic-live-quality/B-host-rtt-replay.txt`。另一项回环从握手起施加单向 60 ms 延时，Viewer 接收端和 Host 发送端的 RTT 分别为 75.72 和 66.16 ms，队列溢出为零。
+
+B 档流畅优先采用控制 RTT 时，试验版也把 QUIC 队列等待计入 Viewer 降档。首次降档提前到 9.12 秒，弱网收帧间隔 P95 从 311.50 ms 升到 402.06 ms，恢复期结束的目标从 27 FPS、7.5 Mbit/s 降到 21 FPS、5.625 Mbit/s。将等待信号限定在 TCP 后，B 档首次降档为 25.24 秒，弱网 P95 为 297.87 ms，恢复期结束的目标为 27 FPS、7.5 Mbit/s、1080p。两轮日志位于 `build/mstsc-quic-auto-c/B-smoothness-{pressure,tcp-pressure}.txt`。
 
 ## 2. Windows 快速排查：Clumsy
 

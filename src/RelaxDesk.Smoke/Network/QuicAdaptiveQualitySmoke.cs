@@ -187,7 +187,7 @@ internal static class QuicAdaptiveQualitySmoke
                     if (hostRtt is double measured) metrics.Add("host_quic_rtt", measured);
                     double qualityRtt = useHostRtt ? hostRtt ?? rtt : rtt;
                     if (adaptive && settings.Ready && quality.Observe(new(total.Elapsed.TotalSeconds, qualityRtt, frames, bytes, 0,
-                            client.VideoTransportRevision, hostQueue, network?.HostSend),
+                            client.VideoTransportRevision, hostQueue, network?.HostSend, UsesDatagramVideo: network is not null),
                             settings.Current, FpsCeiling, BitrateCeiling, allowScaling: true) is { } target)
                     {
                         var requested = settings.Request(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);

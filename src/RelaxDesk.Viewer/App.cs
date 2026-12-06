@@ -890,8 +890,10 @@ public sealed partial class ViewerWindow : Window
                             metrics.Add("control_rtt", rtt);
                             Volatile.Write(ref latestControlRtt, rtt);
                             var counters=metrics.ReadCounters();
+                            var network = connection.ReadVideoNetworkStatistics();
                             var quality=new ConnectionQualitySample(counters.ElapsedSeconds,rtt,Volatile.Read(ref receivedFrames),counters.ApplicationBytes,
-                                decoded.Dropped+Interlocked.Read(ref skipped),connection.VideoTransportRevision,connection.HostVideoQueue,connection.ReadVideoNetworkStatistics()?.HostSend);
+                                decoded.Dropped+Interlocked.Read(ref skipped),connection.VideoTransportRevision,connection.HostVideoQueue,network?.HostSend,
+                                UsesDatagramVideo: network is not null);
                             _ = Dispatcher.BeginInvoke(() =>
                             {
                                 if (!ReferenceEquals(session, cancellation) || cancellation.IsCancellationRequested) return;

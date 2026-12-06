@@ -644,9 +644,13 @@ internal sealed class RemoteDesktopSession : IDisposable
                         onPong();
                         telemetry.RecordRtt(rtt);
                         var sample = telemetry.Sample();
-                        if (!OriginalPicture) videoSettings?.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
-                            sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped,
-                            client.VideoTransportRevision, client.HostVideoQueue, client.ReadVideoNetworkStatistics()?.HostSend));
+                        if (!OriginalPicture && videoSettings is { } settings)
+                        {
+                            var network = client.ReadVideoNetworkStatistics();
+                            settings.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
+                                sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped,
+                                client.VideoTransportRevision, client.HostVideoQueue, network?.HostSend, UsesDatagramVideo: network is not null));
+                        }
                     }
                     continue;
                 }

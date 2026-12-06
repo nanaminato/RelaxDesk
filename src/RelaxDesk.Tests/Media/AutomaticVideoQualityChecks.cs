@@ -98,6 +98,13 @@ internal static class AutomaticVideoQualityChecks
             Check(policy.Observe(Backpressure(i, 3_200), lowerForBackpressure!, 60, 16_000_000) is null);
         Check(policy.Observe(Backpressure(10, 3_200), lowerForBackpressure!, 60, 16_000_000) is
             { FramesPerSecond: 27, Bitrate: 2_250_000 });
+        policy = new(AutomaticQualityPreference.Bandwidth);
+        for (int i = 0; i < 3; i++)
+            Check(policy.Observe(Backpressure(i, i * 1_600) with { UsesDatagramVideo = true }, saver, 60, 16_000_000) is null);
+        Check(policy.Observe(Backpressure(3, 4_800) with { TransportRevision = 1 }, saver, 60, 16_000_000) is null);
+        Check(policy.Observe(Backpressure(4, 6_400) with { TransportRevision = 1 }, saver, 60, 16_000_000) is null);
+        Check(policy.Observe(Backpressure(5, 8_000) with { TransportRevision = 1 }, saver, 60, 16_000_000) is
+            { FramesPerSecond: 22, Bitrate: 2_000_000 });
 
         policy = new();
         ulong lost = 0;

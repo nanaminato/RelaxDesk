@@ -2,7 +2,7 @@ namespace RelaxDesk.Core;
 
 public sealed record ConnectionQualitySample(double Seconds, double RttMilliseconds, long Frames, long MediaBytes,
     long ViewerDrops, int TransportRevision, VideoQueueStatistics? HostQueue = null, QuicSendStatistics? HostSend = null,
-    int CpuLimitedHeight = 0);
+    int CpuLimitedHeight = 0, bool UsesDatagramVideo = false);
 
 public enum AutomaticQualityPreference { Smoothness, Bandwidth }
 
@@ -34,7 +34,8 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             sample.TransportRevision < 0 || sample.RttMilliseconds < 0 || sample.Frames < 0 || sample.MediaBytes < 0 || sample.ViewerDrops < 0 ||
             sample.HostQueue is { IsValid: false } || sample.HostSend is { IsValid: false } || sample.CpuLimitedHeight < 0) return null;
         var before = previous;
-        if (before is null || sample.TransportRevision != before.TransportRevision || sample.Seconds < before.Seconds ||
+        if (before is null || sample.TransportRevision != before.TransportRevision ||
+            sample.UsesDatagramVideo != before.UsesDatagramVideo || sample.Seconds < before.Seconds ||
             sample.Frames < before.Frames || sample.MediaBytes < before.MediaBytes || sample.ViewerDrops < before.ViewerDrops ||
             sample.HostQueue is { } queue && before.HostQueue is { } oldQueue &&
                 (queue.Dropped < oldQueue.Dropped || queue.BackpressureMilliseconds < oldQueue.BackpressureMilliseconds) ||
@@ -61,7 +62,8 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             lossMeasured = true;
             lossFloor = Math.Min(lossFloor, loss);
         }
-        bool hostBackpressure = sample.HostQueue is { } hostWait && before.HostQueue is { } priorWait &&
+        // On datagram paths the Host already adjusts the encoder using QUIC feedback.
+        bool hostBackpressure = !sample.UsesDatagramVideo && sample.HostQueue is { } hostWait && before.HostQueue is { } priorWait &&
             hostWait.BackpressureMilliseconds - priorWait.BackpressureMilliseconds >= seconds * 1000 * HostBackpressureWindowFraction;
         bool hostDrops = sample.HostQueue is { } host && before.HostQueue is { } prior &&
             host.Depth > 0 && host.Dropped - prior.Dropped > Math.Max(1, frames / 10);
