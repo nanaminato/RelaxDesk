@@ -384,6 +384,7 @@ public sealed partial class ViewerWindow : Window
                 DisplayPresented(frame);ExerciseWindow(count);
                 audioSession?.VideoPresented(frame.Timestamp100ns);
                 VideoSettingsPresented(frame);
+                UpdateDisplayWindows(frame, gpu);
                 if (autoRecoveryTest)
                 {
                     if (transport == "TCP/TLS")

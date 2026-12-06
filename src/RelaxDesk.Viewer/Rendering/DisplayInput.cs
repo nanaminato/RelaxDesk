@@ -16,6 +16,7 @@ public sealed partial class ViewerWindow
     void ApplyDisplayTopology(DisplaySessionInfo state,CpuBitmapRenderer cpu)
     {
         if(displaySession?.Generation!=state.Generation)return;
+        CloseDisplayWindows(clearFrame: true);
         ReleaseHeldInputs();CloseTextInput();ResetViewportPan();
         if(state.Unavailable)
         {
@@ -47,7 +48,8 @@ public sealed partial class ViewerWindow
     }
     void RefreshDisplayMenu()
     {
-        sessionToolbar?.SetDisplays(displaySession?.Snapshot,displaySession?.CanSelect==true,SelectRemoteDisplay);
+        sessionToolbar?.SetDisplays(displaySession?.Snapshot,displaySession?.CanSelect==true,SelectRemoteDisplay,
+            CanOpenDisplayWindows ? ToggleDisplayWindows : null, displayWindows.Count > 0);
         bool inputReady=inputAuthorized&&viewportInputReady&&(displaySession is null||displaySession.Ready);
         sessionToolbar?.SetRemoteInputReady(inputReady);
         sessionToolbar?.SetTextInput(inputReady&&inputVersion==2?OpenTextInput:null);
@@ -71,6 +73,7 @@ public sealed partial class ViewerWindow
             RefreshDisplayMenu();
             return;
         }
+        CloseDisplayWindows(clearFrame: true);
         ReleaseHeldInputs();CloseTextInput();ResetViewportPan();ResetSyncedPointerToDefault();long generation=displaySession.Begin(id);
         if(!outgoing.TryWrite(new("display-select-v2",++sequence,DisplayId:id,DisplayGeneration:generation))){session.Cancel();return;}
         StartDisplayDeadline();RefreshDisplayMenu();LocalizedText.Bind(status,"Text","Ui.DisplayInput.Text349");
@@ -110,5 +113,5 @@ public sealed partial class ViewerWindow
         return matches.Length == 1 ? matches[0] : null;
     }
 
-    void EndDisplaySession(){displayDeadline?.Stop();displayDeadline=null;displaySession=null;displayToRestore=displayToRemember=null;displayUnavailable.Visibility=Visibility.Collapsed;sessionToolbar?.SetDisplays(null,false,null);sessionToolbar?.SetRemoteInputReady(false);sessionToolbar?.SetTextInput(null);sessionToolbar?.SetSecureAttention(null);}
+    void EndDisplaySession(){displayDeadline?.Stop();displayDeadline=null;displaySession=null;CloseDisplayWindows(clearFrame: true);displayToRestore=displayToRemember=null;displayUnavailable.Visibility=Visibility.Collapsed;sessionToolbar?.SetDisplays(null,false,null);sessionToolbar?.SetRemoteInputReady(false);sessionToolbar?.SetTextInput(null);sessionToolbar?.SetSecureAttention(null);}
 }

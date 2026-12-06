@@ -30,6 +30,7 @@ public sealed partial class ViewerWindow
     }
     void FilterBitmapKeyboard(ref MSG message, ref bool handled)
     {
+        if (!handled && FilterDisplayWindowKeyboard(message, ref handled)) return;
         if (!handled && HandleConnectionKeys(message, Keyboard.Modifiers)) { handled = true; return; }
         if (handled || !IsActive || !image.IsVisible || session is null || session.IsCancellationRequested || message.hwnd != new WindowInteropHelper(this).Handle) return;
         if (message.message == 0x20E && inputVersion == InputProtocol.Version)
@@ -55,11 +56,11 @@ public sealed partial class ViewerWindow
         else if (message.message is 0x102 or 0x103 or 0x106 or 0x107 or 0x286) handled = true;
     }
 
-    internal bool HandleConnectionKeys(MSG message, ModifierKeys modifiers)
+    internal bool HandleConnectionKeys(MSG message, ModifierKeys modifiers, bool auxiliary = false)
     {
-        if (sessionToolbar is null || !IsActive || message.message is not (0x100 or 0x101 or 0x104 or 0x105)) return false;
+        if (sessionToolbar is null || (!IsActive && !auxiliary) || message.message is not (0x100 or 0x101 or 0x104 or 0x105)) return false;
         nint owner = new WindowInteropHelper(this).Handle;
-        if (message.hwnd != owner && GetAncestor(message.hwnd, 2) != owner) return false;
+        if (!auxiliary && message.hwnd != owner && GetAncestor(message.hwnd, 2) != owner) return false;
         int key = (int)message.wParam;
         if (message.message is 0x101 or 0x105) return localConnectionKeys.Remove(key);
         bool repeated = ((long)message.lParam & (1L << 30)) != 0;
@@ -67,6 +68,7 @@ public sealed partial class ViewerWindow
         if (!repeated) localConnectionKeys.Remove(key);
         if (!IsConnectionShortcut(key, modifiers)) return false;
         localConnectionKeys.Add(key);
+        if (auxiliary) Activate();
         ExecuteConnectionShortcut(key);
         return true;
     }

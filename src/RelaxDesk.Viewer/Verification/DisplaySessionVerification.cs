@@ -40,7 +40,8 @@ public sealed partial class ViewerWindow
             {
                 running=window.ConnectVideo();await Until(()=>window.displaySession?.Ready==true);
                 string initialDisplay = topology || initializationRace ? "all" : "test-left";
-                if(window.sessionToolbar?.DisplaysAction.Items.Count!=4||window.displaySession!.Snapshot.Selected!=initialDisplay)throw new IOException("Negotiated display selection missing");
+                if(window.sessionToolbar?.DisplaysAction.Items.OfType<MenuItem>().Count(item => item.Tag is string)!=4||
+                    window.displaySession!.Snapshot.Selected!=initialDisplay)throw new IOException("Negotiated display selection missing");
                 if(initializationRace)
                 {
                     var original=window.session;await Until(()=>window.displaySession!.Ready&&window.displaySession.Generation==2);
@@ -84,7 +85,7 @@ public sealed partial class ViewerWindow
                 long expected=2;
                 foreach(string id in new[]{"test-primary","test-portrait","all","test-left","test-primary"})
                 {
-                    var item=window.sessionToolbar.DisplaysAction.Items.Cast<MenuItem>().Single(item=>(string)item.Tag==id);
+                    var item=window.sessionToolbar.DisplaysAction.Items.OfType<MenuItem>().Single(item=>Equals(item.Tag,id));
                     item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     if(window.sessionToolbar.TextInputAction.IsEnabled||window.sessionToolbar.RemoteKeyItems.OfType<MenuItem>().Any(item=>item.Tag is RemoteShortcut&&item.IsEnabled))throw new IOException("Input menu remained enabled while switching");
                     if(window.displaySession.Ready)throw new IOException("Input not paused for switch");
@@ -95,6 +96,33 @@ public sealed partial class ViewerWindow
                     if(window.sessionToolbar.DisplaysAction.Items.Cast<MenuItem>().Count(item=>item.IsChecked)!=1)throw new IOException("Selected display mark lost");
                     if (id == "all" && window.sessionToolbar.DisplaysAction.ToolTip is not string { Length: > 0 })
                         throw new IOException("Mixed DPI and rotation hint missing on the all-display canvas");
+                    if (id == "all")
+                    {
+                        var split = window.sessionToolbar.DisplaysAction.Items.OfType<MenuItem>().Single(item => item.Tag is null);
+                        split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        if (window.displayWindows.Count != state.Displays.Length || window.displayWindows.Any(view =>
+                            !view.Window.IsVisible || !ReferenceEquals(view.Brush.ImageSource, bitmap) ||
+                            view.Brush.Viewbox.X != view.Region.VideoRegion.X || view.Brush.Viewbox.Y != view.Region.VideoRegion.Y ||
+                            !TryMapDisplayWindowInput(view, new System.Windows.Point(0, 0), false, out _, out _)))
+                            throw new IOException("Separate windows did not share the presented frame and authorized display regions");
+                        foreach (var view in window.displayWindows)
+                        {
+                            var container = (FrameworkElement)view.Window.Content;
+                            int width = (int)container.ActualWidth, height = (int)container.ActualHeight;
+                            var rendered = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                            rendered.Render(container);
+                            byte[] actual = new byte[4], source = new byte[4];
+                            var center = view.Surface.TranslatePoint(new(view.Surface.ActualWidth / 2, view.Surface.ActualHeight / 2), container);
+                            rendered.CopyPixels(new Int32Rect((int)center.X, (int)center.Y, 1, 1), actual, 4, 0);
+                            var region = view.Region.VideoRegion;
+                            bitmap.CopyPixels(new Int32Rect(region.X + region.Width / 2, region.Y + region.Height / 2, 1, 1), source, 4, 0);
+                            if (Enumerable.Range(0, 3).Any(channel => Math.Abs(actual[channel] - source[channel]) > 15))
+                                throw new IOException($"Independent window {view.Region.DisplayId} pixel differs from the shared frame region: actual {string.Join(',', actual)}, expected {string.Join(',', source)}, area {region}");
+                        }
+                    }
+                    else if (window.displayWindows.Count > 0)
+                        throw new IOException("Separate windows remained open after switching to one display");
                     if (remembered.Count != expected - 2 || remembered[^1] != DisplayPreferenceIdentity(state, id))
                         throw new IOException("Display preference saved before the chosen display was presented or missed the selection");
                 }
@@ -107,7 +135,7 @@ public sealed partial class ViewerWindow
                 window.SendRich(new("move",X:65535,Y:65535));
                 window.StopConnection();await running;
                 if(window.displaySession is not null||window.displayDeadline is not null||window.sessionToolbar is not null)throw new IOException("Display UI/state leaked after disconnect");
-                Console.WriteLine("PASS actual WPF Viewer/Host/TLS live display switching: remembered identity restore, confirmed preference saves, mixed-layout hint, six generation changes, input pause, fullscreen and teardown; synthetic surfaces and CPU renderer");
+                Console.WriteLine("PASS actual WPF Viewer/Host/TLS live display switching: remembered identity restore, independent window crops/input geometry, six generation changes, input pause, fullscreen and teardown; synthetic surfaces and CPU renderer");
                 window.Close();app.Shutdown();
             }
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;window.StopConnection();if(running is not null)try{await running;}catch(Exception){}window.Close();app.Shutdown(1);}

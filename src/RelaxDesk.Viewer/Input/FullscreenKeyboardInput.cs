@@ -57,14 +57,16 @@ public sealed partial class ViewerWindow
 
     readonly HashSet<int> windowsHandledKeys = [];
 
-    bool LetWindowsHandleKey(int key, nint flags, bool up)
+    bool LetWindowsHandleKey(int key, nint flags, bool up) => LetWindowsHandleKey(key, flags, up, localWindow: false);
+
+    bool LetWindowsHandleKey(int key, nint flags, bool up, bool localWindow)
     {
         // Keep both halves of a press on the same desktop even if the
         // modifier is released first. WPF and the child HWND can see the same message.
         if (up || ((long)flags & (1L << 30)) != 0)
             return windowsHandledKeys.Contains(key);
 
-        bool local = !RoutesWindowsShortcutsToRemote && RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
+        bool local = (localWindow || !RoutesWindowsShortcutsToRemote) && RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
         if (local) windowsHandledKeys.Add(key);
         else windowsHandledKeys.Remove(key);
         return local;

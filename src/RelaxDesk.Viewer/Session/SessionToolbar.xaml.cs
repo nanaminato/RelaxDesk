@@ -161,7 +161,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
 
     public void SetRemoteInputReady(bool ready) => SetRemoteShortcuts(ready);
-    public void SetDisplays(DisplaySessionInfo? state,bool ready,Action<string>? select)
+    public void SetDisplays(DisplaySessionInfo? state,bool ready,Action<string>? select,
+        Action? toggleWindows = null, bool windowsOpen = false)
     {
         displays.Items.Clear();displays.IsEnabled=state is not null;LocalizedText.Bind(displays,"Header",()=>state is null?Strings.Get("Ui.SessionToolbar.Text299"):state.Unavailable?(state.Allowed.Length>0?Strings.Get("Ui.SessionToolbar.Text300"):Strings.Get("Ui.SessionToolbar.Text301")):ready?Strings.Get("Ui.SessionToolbar.Text298"):Strings.Get("Ui.SessionToolbar.Text302"));
         displays.ClearValue(ToolTipProperty);
@@ -176,6 +177,15 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             if (id == "all" && mixedLayout)
                 LocalizedText.Bind(item, "ToolTip", "Viewer.MixedDisplayLayout");
             item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;select?.Invoke(id);};displays.Items.Add(item);
+        }
+        if (state.Selected == "all" && state.Displays.Length > 1)
+        {
+            var split = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = windowsOpen, IsEnabled = toggleWindows is not null },
+                "Header", "Viewer.SeparateDisplayWindows");
+            ToolTipService.SetShowOnDisabled(split, true);
+            LocalizedText.Bind(split, "ToolTip", "Viewer.SeparateDisplayWindowsTip");
+            split.Click += (_, _) => { ShortcutMenu.IsOpen = false; toggleWindows?.Invoke(); };
+            displays.Items.Add(split);
         }
     }
     internal MenuItem VideoSettingsAction=>videoSettings;
