@@ -105,6 +105,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             else if (info.RateControlAdjusted) mediaPath += Environment.NewLine + Strings.Get("Viewer.RateControlAdjusted");
             if (info.GopAdjusted)
                 mediaPath += Environment.NewLine + Strings.Get("Viewer.VideoGopAdjusted");
+            if (info.SoftwarePacingLimited)
+                mediaPath += Environment.NewLine + Strings.Get("Viewer.SoftwareEncodePacingLimited");
             if (info.Policy.HasFlag(EncoderPolicyApplied.SoftwareOnly))
                 encoderFallback = "Viewer.HostRequiresSoftwareEncoder";
             if (info.Policy.HasFlag(EncoderPolicyApplied.StandardChroma))

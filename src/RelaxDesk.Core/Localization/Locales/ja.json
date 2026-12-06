@@ -190,6 +190,7 @@
     "Viewer.VideoQualityQp": "画質（QP）",
     "Viewer.QualityBitrateBudget": "映像ビットレート予算",
     "Viewer.QualityBudgetExceeded": "固定画質モードが映像の予算を超えたため、CBR に切り替えました。",
+    "Viewer.SoftwareEncodePacingLimited": "ホストはほかの処理に CPU 時間を確保するため、フレームレートを下げました。",
     "Viewer.PeakVbr": "ピーク制限 VBR",
     "Viewer.RateControlAdjusted": "要求されたレート制御モードをエンコーダーで確認できませんでした。",
     "Viewer.VideoGop": "H.264 4:2:0 GOP 間隔",

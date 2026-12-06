@@ -21,6 +21,8 @@ internal static class VideoSettingsChecks
             30, 8_000_000, EncoderRateMode.ConstantBitrate, 90, EncoderFallbackReason.HardwareFailed);
         var encoderPacket = new Packet(VideoEncoderStatusProtocol.Kind, 8, EncoderStatus: encoder);
         Check(VideoEncoderStatusProtocol.Valid(encoderPacket));
+        Check(VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { SoftwarePacingLimited = true } }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Hardware = true, SoftwarePacingLimited = true } }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { Sequence = 0 }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Name = "wrong\nname" } }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Codec = MediaCodec.H264444 } }));

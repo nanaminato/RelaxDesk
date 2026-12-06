@@ -190,6 +190,7 @@
     "Viewer.VideoQualityQp": "Quality (QP)",
     "Viewer.QualityBitrateBudget": "Video budget",
     "Viewer.QualityBudgetExceeded": "The quality mode exceeded the video budget. Using CBR.",
+    "Viewer.SoftwareEncodePacingLimited": "The host reduced the frame rate to leave CPU time for other work.",
     "Viewer.PeakVbr": "Peak-constrained VBR",
     "Viewer.RateControlAdjusted": "The encoder could not confirm the requested rate control mode.",
     "Viewer.VideoGop": "H.264 4:2:0 GOP interval",

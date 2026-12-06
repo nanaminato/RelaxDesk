@@ -305,7 +305,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 单元/契约：`dotnet run --project src/RelaxDesk.Tests -c Release`，以及 Viewer 的 `--video-settings-contracts`、`--automatic-quality-contracts`、`--render-smoke`。
 - Host 编码策略：`--video-settings-contracts <Host.dll> host-encoder-policy`、`host-444-policy`、`host-rgb-policy`。运行 `host-444-policy` 时让 Viewer 提供可用的 FFmpeg，确保它实际请求 4:4:4，再验证 Host 策略裁决。
 - 档位和编码器验收：`--video-settings-contracts <Host.dll> experience-preset`、`software-encode`、`software-decode`、`video-rate-control`、`video-gop` 均在本机通过。峰值 VBR 在调整码率前后均获 MFT 确认，30 FPS 下 2 秒 GOP 回读为 60 帧。
-- `--video-settings-contracts <Host.dll> software-encode-budget` 在合成软件编码路径为每帧增加 60 ms 工作延时。回环中协商目标保持 30 FPS，Viewer 显示当前有效上限降为 10 FPS。真实低端设备的 CPU 占用和分辨率调度仍待验证。
+- `--video-settings-contracts <Host.dll> software-encode-budget` 在合成软件编码路径为每帧增加 60 ms 工作延时。回环中协商目标保持 30 FPS，Viewer 显示当前有效上限降到 9–10 FPS，并通过编码器状态说明 Host 正为其他任务保留 CPU 时间。真实低端设备的 CPU 占用和分辨率调度仍待验证。
 - 分辨率上限：`--video-settings-contracts <Host.dll> video-policy` 验证 Host 始终将该用例的输出限制在 720p。WPF 窗口从 600×500 调整到 860×640 后实际视口改变，输入中心仍映射到画面中心，媒体配置代次未变。随后提交 2160p 请求，Viewer 等新代次画面呈现并显示 720p 限制。
 - 在 Windows Viewer 的会话画质菜单选择「分辨率 → 随窗口调整分辨率」。支持缩放的会话按物理像素计算可见区域，窗口停止变化约 400 ms 后再请求 720p、1080p、1440p、2160p 或原画上限。手动上限、自动画质和 Host 策略继续约束生效值。该选项仅在当前会话启用，关闭后恢复原配置。`--video-settings-contracts <Host.dll> window-resolution` 验证缩放请求和对应代次的呈现确认。
 - 上述回环用例的合成源为 2560×1440。已核对 WPF 呈现的位图依次为 2560×1440、1280×720、1920×1080 和 2560×1440。物理双机的尺寸切换与延迟仍需验收。

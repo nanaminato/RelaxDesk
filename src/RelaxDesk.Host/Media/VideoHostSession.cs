@@ -2246,8 +2246,8 @@ internal static class VideoHostSession
                     }
                     int desiredBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
                     int effectiveFps = QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, desiredBitrate);
-                    if (encoder is { Hardware: false } && !serviceSecure)
-                        effectiveFps = Math.Min(effectiveFps, softwareEncodeRate.Limit);
+                    bool softwarePacingLimited = encoder is { Hardware: false } && !serviceSecure && softwareEncodeRate.Limit < effectiveFps;
+                    if (softwarePacingLimited) effectiveFps = softwareEncodeRate.Limit;
                     if (serviceSecure) effectiveFps = Math.Min(effectiveFps, 30);
                     if (!pacedServiceSecure)
                     {
@@ -2636,7 +2636,8 @@ internal static class VideoHostSession
                             RateControlAdjusted: codec == MediaCodec.H264 && rateControl != VideoRateControlPreference.Auto &&
                                 rateMode != requestedRateMode,
                             QualityQp: codec == MediaCodec.H264 ? reportedQualityQp : null,
-                            QualityBudgetExceeded: codec == MediaCodec.H264 && qualityBudgetExceeded);
+                            QualityBudgetExceeded: codec == MediaCodec.H264 && qualityBudgetExceeded,
+                            SoftwarePacingLimited: codec == MediaCodec.H264 && !packet.HardwareEncoded && softwarePacingLimited);
                         if (status != lastEncoderStatus)
                         {
                             lastEncoderStatus = status;

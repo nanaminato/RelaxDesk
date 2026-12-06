@@ -190,6 +190,7 @@
     "Viewer.VideoQualityQp": "Qualité (QP)",
     "Viewer.QualityBitrateBudget": "Budget vidéo",
     "Viewer.QualityBudgetExceeded": "Le mode à qualité constante a dépassé le budget vidéo. Le CBR est utilisé.",
+    "Viewer.SoftwareEncodePacingLimited": "L’hôte a réduit la fréquence d’images pour libérer du temps processeur.",
     "Viewer.PeakVbr": "VBR à débit de pointe limité",
     "Viewer.RateControlAdjusted": "Impossible de confirmer le mode de contrôle du débit demandé.",
     "Viewer.VideoGop": "Intervalle GOP H.264 4:2:0",

@@ -118,7 +118,8 @@ public sealed partial class ViewerWindow
                 if (mode == "software-encode-budget")
                 {
                     await Until(() => window.sessionToolbar is { } toolbar &&
-                        System.Text.RegularExpressions.Regex.IsMatch(toolbar.MediaPathText, @" · (?:[5-9]|1[0-4]) FPS"));
+                        System.Text.RegularExpressions.Regex.IsMatch(toolbar.MediaPathText, @" · (?:[5-9]|1[0-4]) FPS") &&
+                        toolbar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncodePacingLimited"), StringComparison.Ordinal));
                     if (window.videoSettingsSession!.Current.FramesPerSecond != 30)
                         throw new IOException("CPU pacing changed the negotiated frame-rate setting");
                     Console.WriteLine("PASS CPU pressure reduced the effective software encode rate: " + window.sessionToolbar!.MediaPathText);
