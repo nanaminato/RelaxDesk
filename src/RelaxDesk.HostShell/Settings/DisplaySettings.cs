@@ -33,7 +33,9 @@ internal sealed partial class HostWindow
             string? selected=SelectedDisplay;var displays=await Task.Run(()=>WindowsDisplays.Enumerate());if(Host.Running||RestartPending)return;
             displayChoice.Items.Clear();displayChoice.Items.Add(LocalizedText.Bind(new ComboBoxItem{Tag=null},"Content","Ui.DisplaySettings.Text081"));
             foreach(var display in displays)displayChoice.Items.Add(LocalizedText.Bind(LocalizedText.Bind(new ComboBoxItem{Tag=display.Id},"Content",()=>display.ToString()),"ToolTip","Ui.DisplaySettings.Text161",display.Bounds.X,display.Bounds.Y,display.Rotation));
-            try{var union=DisplayTopology.Select(displays,"all");displayChoice.Items.Add(LocalizedText.Bind(new ComboBoxItem{Tag="all"},"Content","Ui.DisplaySettings.Text118",union.Width,union.Height));}catch(System.IO.IOException){}
+            var union = DisplayTopology.Union(displays);
+            if (DisplayTopology.FitsFrame(union) || displays.All(display => DisplayTopology.FitsFrame(display.Bounds)))
+                displayChoice.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = "all" }, "Content", "Ui.DisplaySettings.Text118", union.Width, union.Height));
             displayChoice.SelectedItem=displayChoice.Items.Cast<ComboBoxItem>().FirstOrDefault(item=>Equals(item.Tag,selected))??displayChoice.Items[0];
             LocalizedText.Bind(displayHint,"Text","Ui.DisplaySettings.Text229");
         }

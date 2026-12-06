@@ -22,7 +22,8 @@ internal sealed class HostDisplaySession
     public DisplaySwitchSession Switch {get;}
     public WindowsDisplaySelection? Active=>Volatile.Read(ref active);
     public bool NeedsRefresh=>Volatile.Read(ref needsRefresh);
-    public HostDisplaySession(WindowsDisplaySelection? initial,string? syntheticSelection=null,int requestedVersion=DisplayProtocol.TopologyVersion,bool scripted=false,DisplayInfo[]? syntheticTopology=null,bool fixedTopology=false)
+    public HostDisplaySession(WindowsDisplaySelection? initial,string? syntheticSelection=null,int requestedVersion=DisplayProtocol.TopologyVersion,bool scripted=false,DisplayInfo[]? syntheticTopology=null,bool fixedTopology=false,
+        bool independentOnly=false)
     {
         synthetic=initial is null;this.scripted=scripted;active=initial;
         this.fixedTopology=fixedTopology;
@@ -31,7 +32,8 @@ internal sealed class HostDisplaySession
             new("test-left",new(-640,0,640,360),0,144,144,false,false,new string('B',64)),
             new("test-portrait",new(640,0,360,640),90,192,192,false,false,new string('C',64))];
         originalCatalog=catalog.ToArray();string selected=initial?.Device??syntheticSelection??"all";
-        string[] allowed=selected=="all"?catalog.Select(d=>d.Id).Append("all").ToArray():[selected];
+        string[] allowed = selected == "all" ? catalog.Select(d => d.Id).Append("all").ToArray() :
+            independentOnly ? catalog.Select(d => d.Id).ToArray() : [selected];
         var state=new DisplaySessionInfo(catalog,allowed,selected,1);
         if(requestedVersion!=DisplayProtocol.TopologyVersion||!DisplayTopologyAuthorization.CanTrack(state))throw new InvalidDataException("Current display topology identity required");
         Version=DisplayProtocol.TopologyVersion;

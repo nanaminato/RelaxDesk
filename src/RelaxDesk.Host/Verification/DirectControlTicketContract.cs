@@ -3,6 +3,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 namespace RelaxDesk.Host;
 
@@ -39,9 +40,18 @@ internal static class DirectControlTicketContract
         Console.WriteLine("PASS pinned TLS direct control attachment rejects malformed, wrong-channel and replayed bindings");
 
         var layout = new DisplaySessionInfo(
-            [new("main", new(0, 0, 3840, 2160), 0, 96, 96, true, false),
-             new("left", new(-3840, 0, 3840, 2160), 0, 96, 96, false, false)],
+            [new("main", new(0, 0, 3840, 2160), 0, 96, 96, true, false, new string('A', 64)),
+             new("left", new(-3840, 0, 3840, 2160), 0, 96, 96, false, false, new string('B', 64))],
             ["main"], "main", 7);
+        var selected = WindowsDisplaySelection.ForSharing(layout.Displays, "all", out bool independentOnly);
+        var grants = new HostDisplaySession(selected, independentOnly: independentOnly).Switch.Snapshot;
+        if (!independentOnly || selected.Device != "main" || grants.Selected != "main" ||
+            grants.Allowed is not ["main", "left"] || DisplayWindowLayout.CalculateIndependent(grants).Length != 2)
+            throw new InvalidOperationException("Oversized display union hid individually eligible displays");
+        var single = WindowsDisplaySelection.ForSharing(layout.Displays, "main", out bool singleIndependent);
+        if (singleIndependent || new HostDisplaySession(single).Switch.Snapshot.Allowed is not ["main"])
+            throw new InvalidOperationException("Explicit single-display sharing expanded the grant");
+        Console.WriteLine("PASS dual 4K sharing grants both displays with a primary preview and preserves explicit single-display grants");
         var displayTicket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
         var displayBinding = DisplayVideoChannel.AttachmentBinding(displayTicket.Value, "main", 7);
         using var displaySlot = router.RegisterDisplayVideo(displayTicket, layout, "main");

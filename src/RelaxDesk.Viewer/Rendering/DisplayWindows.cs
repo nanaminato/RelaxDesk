@@ -26,6 +26,7 @@ public sealed partial class ViewerWindow
         public CancellationTokenSource? IndependentStop { get; set; }
         public bool IndependentFrame { get; set; }
         public bool IndependentUnavailable { get; set; }
+        public bool IndependentOnly { get; init; }
     }
 
     readonly List<DisplayWindow> displayWindows = [];
@@ -34,10 +35,22 @@ public sealed partial class ViewerWindow
     Action? displayGpuRepaint;
     Action<nint, RenderTiming?>? displayGpuOutputForVerification;
 
-    bool CanOpenDisplayWindows =>
+    bool CanOpenDisplayWindows => CanOpenSharedDisplayWindows || IndependentOnlyRegions().Length > 1;
+
+    bool CanOpenSharedDisplayWindows =>
         displaySession is { Ready: true } current && displayWindowFrame is { } frame &&
         frame.Generation == current.Generation &&
         DisplayWindowLayout.Calculate(current.Snapshot, frame.MaximumHeight).Length > 1;
+
+    DisplayWindowRegion[] IndependentOnlyRegions()
+    {
+        if (displaySession is not { Ready: true } current || independentDisplayClient?.DirectControlEndpoint is null)
+            return [];
+        var state = current.Snapshot;
+        if (state.Allowed.Length < 2 || state.Allowed.Contains("all") ||
+            DisplayTopology.FitsFrame(DisplayTopology.Union(state.Displays))) return [];
+        return DisplayWindowLayout.CalculateIndependent(state, videoSettingsSession?.Current.MaximumHeight).Take(2).ToArray();
+    }
 
     void ToggleDisplayWindows()
     {
@@ -47,9 +60,18 @@ public sealed partial class ViewerWindow
             RefreshDisplayMenu();
             return;
         }
-        if (!CanOpenDisplayWindows || displayWindowFrame is not { } frame || displaySession is not { } current) return;
-        foreach (var region in DisplayWindowLayout.Calculate(current.Snapshot, frame.MaximumHeight))
-            OpenDisplayWindow(region, frame.Bitmap);
+        var independent = IndependentOnlyRegions();
+        if (independent.Length > 1)
+        {
+            var blank = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
+            foreach (var region in independent) OpenDisplayWindow(region, blank, independentOnly: true);
+        }
+        else
+        {
+            if (!CanOpenSharedDisplayWindows || displayWindowFrame is not { } frame || displaySession is not { } current) return;
+            foreach (var region in DisplayWindowLayout.Calculate(current.Snapshot, frame.MaximumHeight))
+                OpenDisplayWindow(region, frame.Bitmap);
+        }
         RefreshDisplayMenu();
     }
 
@@ -82,7 +104,7 @@ public sealed partial class ViewerWindow
         RefreshDisplayMenu();
     }
 
-    void OpenDisplayWindow(DisplayWindowRegion region, BitmapSource? bitmap)
+    void OpenDisplayWindow(DisplayWindowRegion region, BitmapSource? bitmap, bool independentOnly = false)
     {
         var container = new Grid { Background = Brushes.Black };
         var surface = new Border { Focusable = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -95,7 +117,7 @@ public sealed partial class ViewerWindow
             Left = Left + 36 * (displayWindows.Count + 1), Top = Top + 36 * (displayWindows.Count + 1),
             Content = container
         };
-        var view = new DisplayWindow(window, surface, region);
+        var view = new DisplayWindow(window, surface, region) { IndependentOnly = independentOnly };
         if (bitmap is not null)
         {
             surface.Background = view.Brush;
@@ -223,7 +245,7 @@ public sealed partial class ViewerWindow
     }
 
     bool DisplayWindowInputReady(DisplayWindow window) =>
-        !window.Closing && window.Handle != 0 && GetForegroundWindow() == window.Handle &&
+        !window.Closing && !window.IndependentOnly && window.Handle != 0 && GetForegroundWindow() == window.Handle &&
         inputVersion == InputProtocol.Version && inputAuthorized && viewportInputReady &&
         displaySession is { Ready: true } display && display.Generation == window.Region.Generation &&
         session is { IsCancellationRequested: false };

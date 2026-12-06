@@ -528,7 +528,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         string? reason = snapshot.Denial;
         if (reason is null)
         {
-            try { _ = new WindowsDisplaySelection(display); return true; }
+            try { _ = WindowsDisplaySelection.ForSharing(display, out _); return true; }
             catch (Exception error) when (error is IOException or InvalidDataException or System.Runtime.InteropServices.ExternalException)
             {
                 HostSessionLog.Write($"display_unavailable error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");

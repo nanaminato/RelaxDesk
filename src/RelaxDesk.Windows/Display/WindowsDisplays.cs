@@ -41,6 +41,15 @@ public sealed class WindowsDisplaySelection
     public DisplayInfo[] Topology=>snapshot.ToArray();
     public WindowsDisplaySelection Select(string device)=>new(snapshot,device);
     public WindowsDisplaySelection(string? device):this(WindowsDisplays.Enumerate(),device){}
+    public static WindowsDisplaySelection ForSharing(string? device, out bool independentOnly) =>
+        ForSharing(WindowsDisplays.Enumerate(), device, out independentOnly);
+
+    public static WindowsDisplaySelection ForSharing(DisplayInfo[] displays, string? device, out bool independentOnly)
+    {
+        independentOnly = device == "all" && !DisplayTopology.FitsFrame(DisplayTopology.Union(displays)) &&
+            displays.All(display => DisplayTopology.FitsFrame(display.Bounds));
+        return new(displays, independentOnly ? null : device);
+    }
     public static Task<WindowsDisplaySelection> WaitForConsoleOutput(string? device, TimeSpan timeout, CancellationToken cancellation,
         string? expectedIdentity = null)
         => WaitForConsoleOutput(device, timeout, () => WindowsDisplays.Enumerate(false, true), cancellation, expectedIdentity);

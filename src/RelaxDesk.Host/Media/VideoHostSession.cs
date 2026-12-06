@@ -128,13 +128,14 @@ internal static class VideoHostSession
             if (elevated?.Desktop?.ConsoleTopology is null) lockedDisplay?.EnsureCurrent();
         }
         else originalDesktop?.EnsureAllowed();
-        var displaySelection=synthetic?testDisplay:lockedDisplay??new WindowsDisplaySelection(selectedDisplay);
+        bool independentOnly = false;
+        var displaySelection=synthetic?testDisplay:lockedDisplay??WindowsDisplaySelection.ForSharing(selectedDisplay, out independentOnly);
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
         DisplayInfo[]? syntheticTopology = backend is "test-oversized-udp" or "test-video-policy"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
         var displays=new HostDisplaySession(displaySelection,synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology,
-            fixedTopology:testDisplay is not null);
+            fixedTopology:testDisplay is not null, independentOnly: independentOnly);
         int displayVersion=displays?.Version??0;
         var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
         var video = hello.VideoVersion == VideoSettingsProtocol.Version ? new HostVideoSettings(policy: videoPolicy) : null;
@@ -1283,7 +1284,7 @@ internal static class VideoHostSession
             var region = layout is null ? null : DisplayWindowLayout.CalculateIndependent(layout, maximumHeight)
                 .FirstOrDefault(item => item.DisplayId == id);
             if (displayRouter is null || (!fixtureDisplays && originalSelection is null) || elevated is not null ||
-                videoPolicy.MaximumBitrate is not null || layout?.Selected != "all" || region is null ||
+                videoPolicy.MaximumBitrate is not null || layout is null || (!independentOnly && layout.Selected != "all") || region is null ||
                 packet.DisplayGeneration != layout.Generation || !displays!.Switch.Ready || desktopPause.IsPaused ||
                 displayWorkers.Count >= 2 || displayWorkers.ContainsKey(id))
             {

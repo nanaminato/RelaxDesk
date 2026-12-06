@@ -14,6 +14,8 @@ public sealed record DisplayInfo(string Id,DisplayBounds Bounds,int Rotation,int
 public static class DisplayTopology
 {
     public const int MaximumDisplays=32;
+    public const int MaximumFramePixels = 8_294_400;
+    public static bool FitsFrame(DisplayBounds bounds) => (long)bounds.Width * bounds.Height <= MaximumFramePixels;
     public static DisplayInfo[] Validate(DisplayInfo[] displays,bool allowEmpty=false)
     {
         if(allowEmpty&&displays is{Length:0})return [];
@@ -29,6 +31,6 @@ public static class DisplayTopology
     public static DisplayBounds Select(DisplayInfo[] displays,string? id)
     {
         Validate(displays);var bounds=id=="all"?Union(displays):(id is null?displays.Single(d=>d.Primary):displays.SingleOrDefault(d=>string.Equals(d.Id,id,StringComparison.OrdinalIgnoreCase))??throw new IOException("Selected display is no longer attached")).Bounds;
-        if((long)bounds.Width*bounds.Height>8_294_400)throw new IOException("Selected desktop exceeds the current 8294400 pixel frame bound");return bounds;
+        if(!FitsFrame(bounds))throw new IOException("Selected desktop exceeds the current 8294400 pixel frame bound");return bounds;
     }
 }

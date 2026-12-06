@@ -65,7 +65,7 @@ public sealed partial class ViewerWindow
         {
             window.IndependentStop = null;
             window.IndependentFrame = false;
-            if (displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)
+            if (!window.IndependentOnly && displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)
                 SetDisplayWindowBrush(window, fallback);
         }
     }
