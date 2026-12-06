@@ -136,6 +136,8 @@ try {
         $gpuResolution = Invoke-App 'packaged-window-resolution-gpu' $viewerExe @('--video-settings-contracts', $hostExe, 'window-resolution-gpu')
         Confirm ($gpuResolution.Contains('PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation')) 'Packaged GPU resolution transition evidence missing'
         Confirm ($gpuResolution.Contains('PASS minimized GPU window retained its pending configuration until restore')) 'Packaged GPU restore evidence missing'
+        $softwareResolution = Invoke-App 'packaged-software-resolution-budget' $viewerExe @('--video-settings-contracts', $hostExe, 'software-resolution-budget')
+        Confirm ($softwareResolution -match '(?m)^PASS sustained software encoder pressure changed presented H\.264 from 1080p to 720p in [0-9]+\.[0-9]+s') 'Packaged software encoder pressure downgrade evidence missing'
     }
     Confirm ((Invoke-App 'host-ui-version' $shellExe @('--version')).Trim() -ceq $hostPackage.metadata.version) 'Host UI version mismatch'
     Confirm ((Invoke-App 'viewer-version' $viewerExe @('--version')).Trim() -ceq $viewerPackage.metadata.version) 'Viewer version mismatch'
