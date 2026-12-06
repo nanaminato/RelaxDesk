@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -16,6 +17,7 @@ public sealed partial class ViewerWindow
     SessionClient? independentDisplayClient;
     long independentDisplayClock;
     Action<string>? independentGpuStartForVerification;
+    Action<string, MediaFrame>? independentBitmapHardwareDecodeForVerification;
     Action<string>? independentMetricsForVerification;
 
     void RequestIndependentDisplay(DisplayWindow window, int generation)
@@ -104,6 +106,9 @@ public sealed partial class ViewerWindow
         window.IndependentStop = stop;
         nint nativeHandle = window.Native?.Handle ?? 0;
         var renderPreferences = sessionVideoPreferences ?? preferences;
+        bool preferBitmapHardware = renderPreferences.DecodeMode != VideoDecodeMode.Software && !window.IndependentBitmapHardwareFailed;
+        bool? bitmapHardware = null;
+        bool bitmapHardwareFailed = false;
         bool fallbackToBitmap = false;
         bool transportLost = false;
         long firstDecodedAt = 0;
@@ -126,18 +131,30 @@ public sealed partial class ViewerWindow
                         settings.Generation, metrics, MarkFirstDecoded, MarkFirstSubmit, frameToken);
                     return;
                 }
-                using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: false);
+                using var decoder = CreateBitmapDecoder();
+                bitmapHardware = decoder.Hardware;
                 byte[]? pixels = null;
                 while (true)
                 {
                     var frame = attachment.Channel.Read(frameToken).GetAwaiter().GetResult();
-                    if (frame.VideoGeneration != settings.Generation)
-                        throw new InvalidDataException("Independent frame has an unexpected video generation");
+                    if (frame.Codec != MediaCodec.H264 || frame.VideoGeneration != settings.Generation)
+                        throw new InvalidDataException("Independent bitmap frame has an unexpected codec or video generation");
                     metrics?.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
                     long started = Stopwatch.GetTimestamp();
                     long allocationStart = metrics is null ? 0 : GC.GetAllocatedBytesForCurrentThread();
                     pixels ??= new byte[checked(region.VideoRegion.Width * region.VideoRegion.Height * 4)];
-                    bool decoded = decoder.DecodeInto(frame.Data, frame.Timestamp100ns, pixels);
+                    bool decoded;
+                    try
+                    {
+                        if (decoder.Hardware) independentBitmapHardwareDecodeForVerification?.Invoke(region.DisplayId, frame);
+                        decoded = decoder.DecodeInto(frame.Data, frame.Timestamp100ns, pixels);
+                    }
+                    catch (ExternalException error) when (decoder.Hardware && !stop.IsCancellationRequested)
+                    {
+                        ViewerSessionLog.Record($"independent-display-bitmap-decode-fallback display={region.DisplayId}", error);
+                        bitmapHardwareFailed = true;
+                        return;
+                    }
                     if (metrics is not null) bitmapDecodeManagedBytes += GC.GetAllocatedBytesForCurrentThread() - allocationStart;
                     metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                     if (!decoded) continue;
@@ -161,13 +178,13 @@ public sealed partial class ViewerWindow
         }
         catch (Exception error) when (nativeHandle != 0 && !stop.IsCancellationRequested &&
             error is NotSupportedException or DllNotFoundException or EntryPointNotFoundException or
-            System.Runtime.InteropServices.ExternalException)
+            ExternalException)
         {
             ViewerSessionLog.Record("independent-display-gpu-fallback", error);
             fallbackToBitmap = true;
         }
         catch (Exception error) when (error is IOException or SocketException or InvalidDataException or AuthenticationException or
-            OperationCanceledException or ObjectDisposedException or NotSupportedException or System.Runtime.InteropServices.ExternalException)
+            OperationCanceledException or ObjectDisposedException or NotSupportedException or ExternalException)
         {
             if (!stop.IsCancellationRequested)
             {
@@ -187,13 +204,15 @@ public sealed partial class ViewerWindow
                     $"display_media_receive display={region.DisplayId} display_generation={region.Generation} video_generation={settings.Generation} frames={snapshot.Frames} application_bytes={snapshot.ApplicationBytes} elapsed_s={snapshot.ElapsedSeconds:F3}");
                 if (firstSubmitMilliseconds is { } first)
                     report += FormattableString.Invariant($" first_submit_session_ms={first:F3}");
-                if (nativeHandle == 0) report += FormattableString.Invariant($" bitmap_decode_managed_bytes={bitmapDecodeManagedBytes}");
+                if (bitmapHardware is { } hardware)
+                    report += FormattableString.Invariant($" bitmap_decoder={(hardware ? "hardware" : "software")} bitmap_decode_managed_bytes={bitmapDecodeManagedBytes}");
                 report += " " + timing;
                 independentMetricsForVerification?.Invoke(report);
                 if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(report);
             }
             if (window.IndependentOnly && window.IndependentFrame && displayWindows.Contains(window))
                 ReleaseDisplayWindowInputs(window);
+            if (bitmapHardwareFailed) window.IndependentBitmapHardwareFailed = true;
             window.IndependentStop = null;
             window.IndependentFrame = false;
             if (window.Closing) window.FinishClose?.Invoke();
@@ -214,15 +233,30 @@ public sealed partial class ViewerWindow
         }
         else
         {
-            if (!transportLost || !window.IndependentOnly ||
-                (window.IndependentRecoveryGeneration == settings.Generation &&
-                 (firstDecodedAt == 0 || Stopwatch.GetElapsedTime(firstDecodedAt) < IndependentRecoveryWindow)))
-                return;
-            window.IndependentRecoveryGeneration = settings.Generation;
-            window.Brush.ImageSource = null;
+            bool rebindForSoftware = bitmapHardware == true && bitmapHardwareFailed;
+            bool canRecoverTransport = transportLost && window.IndependentOnly &&
+                (window.IndependentRecoveryGeneration != settings.Generation ||
+                 (firstDecodedAt != 0 && Stopwatch.GetElapsedTime(firstDecodedAt) >= IndependentRecoveryWindow));
+            if (!rebindForSoftware && !canRecoverTransport) return;
+            if (canRecoverTransport) window.IndependentRecoveryGeneration = settings.Generation;
+            if (window.IndependentOnly) window.Brush.ImageSource = null;
         }
         window.DesiredIndependentGeneration = settings.Generation;
         await RebindIndependentDisplay(window, settings.Generation, sessionToken);
+
+        H264Decoder CreateBitmapDecoder()
+        {
+            if (preferBitmapHardware)
+            {
+                try { return new(region.VideoRegion.Width, region.VideoRegion.Height, hardware: true); }
+                catch (ExternalException error)
+                {
+                    bitmapHardwareFailed = true;
+                    ViewerSessionLog.Record($"independent-display-bitmap-decoder-unavailable display={region.DisplayId}", error);
+                }
+            }
+            return new(region.VideoRegion.Width, region.VideoRegion.Height);
+        }
 
         void MarkFirstDecoded()
         {

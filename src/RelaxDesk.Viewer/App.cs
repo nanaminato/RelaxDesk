@@ -154,6 +154,10 @@ public sealed class App : Application
                 ViewerWindow.VerifyDisplaySession(app, dual4kDisplayHost, independent: true, oversized: true);
             else if (args is ["--dual-4k-display-window-contracts", var sustainedBitmapHost, "sustained"])
                 ViewerWindow.VerifyDisplaySession(app, sustainedBitmapHost, independent: true, oversized: true, sustainedBitmap: true);
+            else if (args is ["--dual-4k-display-window-contracts", var bitmapDecodeHost, "sustained-software" or "sustained-hardware" or "sustained-hardware-fallback"])
+                ViewerWindow.VerifyDisplaySession(app, bitmapDecodeHost, independent: true, oversized: true, sustainedBitmap: true,
+                    bitmapDecodeMode: args[^1] == "sustained-software" ? VideoDecodeMode.Software : VideoDecodeMode.HardwarePreferred,
+                    bitmapDecodeFallback: args[^1] == "sustained-hardware-fallback");
             else if (args is ["--dual-4k-gpu-window-contracts", var dual4kGpuHost])
                 ViewerWindow.VerifyDisplaySession(app, dual4kGpuHost, gpu: true, independent: true, oversized: true);
             else if (args is ["--dual-4k-gpu-fallback-contracts", var dual4kFallbackHost])

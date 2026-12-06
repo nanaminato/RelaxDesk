@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
@@ -15,7 +16,7 @@ public sealed partial class ViewerWindow
 {
     internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false,
         bool independent=false, bool oversized=false, bool gpuFallback=false, bool capped=false, bool recoverStream=false,
-        bool stallFirstFrame=false, bool sustainedBitmap=false)
+        bool stallFirstFrame=false, bool sustainedBitmap=false, VideoDecodeMode? bitmapDecodeMode = null, bool bitmapDecodeFallback = false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -32,6 +33,12 @@ public sealed partial class ViewerWindow
         });
         var window=new ViewerWindow{ShowActivated=false};window.host.Text="127.0.0.1";window.port.Text=port.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=gpu;
         var independentMetrics = new List<string>();
+        if (bitmapDecodeMode is { } requestedDecodeMode) window.videoDecodeMode.SelectedIndex = (int)requestedDecodeMode;
+        if (bitmapDecodeFallback)
+            window.independentBitmapHardwareDecodeForVerification = (id, frame) =>
+            {
+                if (id == "test-left" && frame.Sequence == 4) throw new ExternalException("Synthetic independent hardware decode failure");
+            };
         if (capped)
         {
             window.videoGopSeconds.SelectedValue = 2;
@@ -79,6 +86,7 @@ public sealed partial class ViewerWindow
                     window.sessionToolbar!.DisplaysAction.Items.OfType<MenuItem>()
                         .Single(item => Equals(item.Header, Strings.Get("Viewer.SeparateDisplayWindows")))
                         .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    var openedWindows = window.displayWindows.ToArray();
                     if (stallFirstFrame)
                     {
                         var stalled = window.displayWindows.Single(view => view.Region.DisplayId == "test-left");
@@ -108,6 +116,17 @@ public sealed partial class ViewerWindow
                             source.CopyPixels(new Int32Rect(1920, 1080, 1, 1), marker, 4, 0);
                             return marker[1] > 100;
                         })).WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
+                        if (bitmapDecodeFallback)
+                        {
+                            if (!window.displayWindows.SequenceEqual(openedWindows) ||
+                                !openedWindows.Single(view => view.Region.DisplayId == "test-left").IndependentBitmapHardwareFailed ||
+                                independentMetrics.Any(report => report.Contains("display=test-primary ")) ||
+                                !independentMetrics.Any(report => report.Contains("display=test-left ") &&
+                                    report.Contains("frames=4 ") && report.Contains("bitmap_decoder=hardware ") &&
+                                    report.Contains("bitmap_submit_samples=3 ")))
+                                throw new IOException("Hardware decode did not recover only the failed display in its original window");
+                            Console.WriteLine("PASS independent hardware decode failure rebinds only the failed display for software decode");
+                        }
                         Console.WriteLine("PASS both independent bitmap windows present the final changed frame");
                     }
                     foreach (var view in window.displayWindows)
@@ -213,9 +232,18 @@ public sealed partial class ViewerWindow
                             view.IndependentVideoGeneration == updated.Current.Generation))
                         .WaitAsync(TimeSpan.FromSeconds(10), timeout.Token);
                     Console.WriteLine("PASS settings generation change rebinds both independent streams in their existing windows");
+                    int updatedVideoGeneration = window.videoSettingsSession!.Current.Generation;
                     window.StopConnection();
                     await running;
                     await UntilWindowsClosed();
+                    if (bitmapDecodeMode is not null)
+                    {
+                        using var metricsDeadline = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                        metricsDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+                        while (independentMetrics.Count(report => report.Contains($"video_generation={updatedVideoGeneration} ") &&
+                            report.Contains("bitmap_submit_samples=")) < 2)
+                            await Task.Delay(20, metricsDeadline.Token);
+                    }
                     var firstSubmissions = new List<double>();
                     foreach (string id in new[] { "test-primary", "test-left" })
                     {
@@ -242,6 +270,16 @@ public sealed partial class ViewerWindow
                                     System.Globalization.CultureInfo.InvariantCulture, out long bytes) || bytes < 0 ||
                                 bytes >= 2L * 3840 * 2160 * 4)
                                 throw new IOException($"Expected one reused 4K decode buffer across 12 frames for {id}: {measurement}");
+                            if (bitmapDecodeMode is { } mode)
+                            {
+                                string expectedDecoder = mode == VideoDecodeMode.Software || (bitmapDecodeFallback && id == "test-left")
+                                    ? "software" : "hardware";
+                                if (!measurement!.Contains($"bitmap_decoder={expectedDecoder} ", StringComparison.Ordinal) ||
+                                    !independentMetrics.Any(report => report.Contains($"display={id} ") &&
+                                        report.Contains($"video_generation={updatedVideoGeneration} ") && report.Contains($"bitmap_decoder={expectedDecoder} ")))
+                                    throw new IOException($"Expected {expectedDecoder} bitmap decode before and after a settings rebind for {id}. " +
+                                        string.Join(Environment.NewLine, independentMetrics));
+                            }
                             Console.WriteLine(measurement);
                         }
                     }

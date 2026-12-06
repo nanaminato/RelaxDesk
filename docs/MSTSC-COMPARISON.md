@@ -182,6 +182,12 @@ Viewer 的位图逐屏窗口会在直连会话中请求独立媒体，并用当�
 
 Viewer 为每条独立位图流复用一块 BGRA 解码输出缓冲，冻结的 WPF 位图持有自己的像素副本。运行 `RelaxDesk.Viewer.exe --dual-4k-display-window-contracts <Host.dll> sustained`，可让两条合成 4K TLS 流各提交 12 帧并核对末帧变色。解码工作线程的每流托管分配从 398.14–398.16 MB 降至 33.18–33.26 MB，包含一次像素缓冲分配。该计数覆盖解码调用，WPF 位图内存及物理双屏表现需单独测量。对照日志位于 `build/mstsc-sustained-independent-before` 和 `build/mstsc-sustained-independent-after`。
 
+独立位图窗口沿用会话的解码偏好。自动及硬件优先使用 D3D11 解码并读回 BGRA，软件模式直接走软件解码。硬解初始化失败时在当前绑定上切换软件解码。运行中失败时只重新绑定该屏，Host 发送新关键帧后恢复窗口画面与输入。该窗口在后续配置代次继续使用软件解码。逐屏诊断的 `bitmap_decoder` 记录实际路径。
+
+在本机双 4K 合成 TLS 回环中，使用相同的原生 DLL 和编码帧，按硬、软、硬、软、硬顺序对照。每轮两路各提交 12 帧。软件解码的每流 P50 为 147.78–150.53 ms、P95 为 159.15–162.07 ms。硬件解码连同 BGRA 读回的 P50 为 11.56–18.35 ms、P95 为 51.62–63.70 ms。软硬两组的位图提交 P50 均约 8–9 ms。对照日志为 `build/mstsc-independent-hardware-readback/bitmap-readback-ab-*.txt` 及 `build/mstsc-sustained-independent-after/bitmap-readback-ab-*.txt`。
+
+可在同一命令后将 `sustained` 换成 `sustained-software`、`sustained-hardware` 或 `sustained-hardware-fallback` 复跑。后者在左屏第四帧注入硬解故障，验证左屏在原窗口软件解码至末帧、另一屏持续硬解，以及下一配置代次保留各自的路径。自动及三种测试模式均通过，日志位于 `build/mstsc-independent-decode-mode`。物理双屏及实测持续帧率待测。
+
 逐屏软编按最近八次缩放和编码耗时独立调整该流的帧率上限，初始化耗时不计入样本。Host 的详细日志按显示器记录限帧变化。本机 GDI 采集从 2560×1440 缩放到 1280×720，八个连续关键帧均通过 TLS 解码，计算上限由请求的 144 FPS 降至 41 FPS。该上限来自编码耗时，实测呈现帧率和多路总 CPU 占用需另行测量。
 
 逐屏硬编初始化失败时，Host 记录显示器和视频代次，并在同一独立流上尝试软件 H.264。`RelaxDesk.Smoke --independent-display-capture-hardware-fallback` 注入初始化故障后，使用本机 2560×1440 DXGI 采集，在已绑定的 TLS 流上发送并解码首个软件关键帧。
