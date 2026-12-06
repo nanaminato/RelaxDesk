@@ -541,6 +541,8 @@ public sealed partial class ViewerWindow
                     ReadCounter(report, "busy") > ReadCounter(report, "render_attempts")) ||
                 windows.Append(splitCanvas).Any(report => ReadCounter(report, "render_attempts") != ReadCounter(splitFrames, "decoded_frames")))
                 throw new IOException("Shared GPU canvas and windows did not report comparable zero-readback submissions");
+            if (ReadCounter(splitFrames, "window_skew_samples") * 2 < ReadCounter(splitFrames, "decoded_frames"))
+                throw new IOException("The shared GPU windows submitted fewer than half of the same decoded frames together");
             Console.WriteLine("PASS shared GPU canvas and per-window submission timing, same-frame window skew and one decode per shared frame");
         }
         try

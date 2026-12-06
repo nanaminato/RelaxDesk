@@ -32,11 +32,13 @@ struct video_constants_data {
 static_assert(sizeof(video_constants_data)==64);
 
 struct renderer_context {
+    static constexpr UINT swap_chain_flags=DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     resource_counter tracked{4};
     runtime lifetime;
     HWND hwnd=nullptr;
     gpu graphics;
     ComPtr<IDXGISwapChain1> swap;
+    std::unique_ptr<void,decltype(&CloseHandle)> frame_ready{nullptr,&CloseHandle};
     ComPtr<ID3D11VideoDevice> video;
     ComPtr<ID3D11VideoContext> video_commands;
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator;
@@ -53,7 +55,7 @@ struct renderer_context {
     UINT shape_width=0,shape_height=0,shape_type=0,shape_pitch=0,background_width=0,background_height=0;
     std::vector<uint8_t> shape_bytes;
     rd_render_timing timing{};
-    bool drawn=false,hlsl_video_checked=false,hlsl_video_ready=false;
+    bool drawn=false,frame_slot_acquired=false,hlsl_video_checked=false,hlsl_video_ready=false;
     UINT sync_interval=0;
     int scaling_filter=0;
     int zoom=0;double pan_x=.5,pan_y=.5;
@@ -73,13 +75,20 @@ struct renderer_context {
         ComPtr<IDXGIDevice> device;check(graphics.device.As(&device),"renderer DXGI device");ComPtr<IDXGIAdapter> adapter;check(device->GetAdapter(&adapter),"renderer adapter");
         ComPtr<IDXGIFactory2> factory;check(adapter->GetParent(IID_PPV_ARGS(&factory)),"renderer factory");
         DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=desc.Height=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;desc.Scaling=DXGI_SCALING_STRETCH;desc.AlphaMode=DXGI_ALPHA_MODE_IGNORE;
+        desc.Flags=swap_chain_flags;
         check(factory->CreateSwapChainForHwnd(graphics.device.Get(),hwnd,&desc,nullptr,nullptr,&swap),"CreateSwapChainForHwnd");
+        // Several output windows can present the same decoder texture in one frame.
+        // Give each swapchain one queued present on the shared D3D11 device.
+        ComPtr<IDXGISwapChain2> latency;
+        check(swap.As(&latency),"swapchain latency interface");
+        check(latency->SetMaximumFrameLatency(1),"set swapchain frame latency");
+        frame_ready.reset(latency->GetFrameLatencyWaitableObject());
+        if(!frame_ready)check(E_FAIL,"get swapchain frame latency handle");
         // This media protocol carries SDR BT.709, never PQ/HDR. Let Windows map
         // SDR to an HDR display; do not label 8-bit SDR values as HDR luminance.
         ComPtr<IDXGISwapChain3> color_swap;
         if(SUCCEEDED(swap.As(&color_swap)))check(color_swap->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709),"SDR swapchain color space");
         check(factory->MakeWindowAssociation(hwnd,DXGI_MWA_NO_ALT_ENTER),"swapchain window association");
-        ComPtr<IDXGIDevice1> latency;if(SUCCEEDED(device.As(&latency)))latency->SetMaximumFrameLatency(1);
     }
     ~renderer_context(){
         graphics.commands->ClearState();output_view.Reset();render_target.Reset();backbuffer.Reset();swap.Reset();
@@ -105,7 +114,7 @@ struct renderer_context {
         if(w>8192||h>8192)check(E_INVALIDARG,"render dimensions exceed cap");
         if(w!=width||h!=height){
             graphics.commands->ClearState();output_view.Reset();render_target.Reset();backbuffer.Reset();
-            check(swap->ResizeBuffers(2,w,h,DXGI_FORMAT_B8G8R8A8_UNORM,0),"swapchain ResizeBuffers");width=w;height=h;++timing.resizes;
+            check(swap->ResizeBuffers(2,w,h,DXGI_FORMAT_B8G8R8A8_UNORM,swap_chain_flags),"swapchain ResizeBuffers");width=w;height=h;++timing.resizes;
         }
         if(!backbuffer){check(swap->GetBuffer(0,IID_PPV_ARGS(&backbuffer)),"swapchain backbuffer");check(graphics.device->CreateRenderTargetView(backbuffer.Get(),nullptr,&render_target),"swapchain RTV");}
         return true;
@@ -195,6 +204,13 @@ struct renderer_context {
         if(IsRectEmpty(&region))region={0,0,static_cast<LONG>(frame.width),static_cast<LONG>(frame.height)};
         if(region.right>static_cast<LONG>(frame.width)||region.bottom>static_cast<LONG>(frame.height))
             check(E_INVALIDARG,"renderer source region exceeds decoded frame");
+        if(!frame_slot_acquired){
+            DWORD ready=WaitForSingleObjectEx(frame_ready.get(),0,FALSE);
+            if(ready==WAIT_TIMEOUT){++timing.skipped;++timing.busy;return false;}
+            if(ready==WAIT_FAILED)check(HRESULT_FROM_WIN32(GetLastError()),"wait for swapchain frame latency");
+            if(ready!=WAIT_OBJECT_0)check(E_UNEXPECTED,"unexpected swapchain wait status");
+            frame_slot_acquired=true;
+        }
         auto view=viewport_layout(width,height,region.right-region.left,region.bottom-region.top,zoom,pan_x,pan_y);
         view.source_x+=region.left;
         view.source_y+=region.top;
@@ -275,6 +291,8 @@ struct renderer_context {
         check(hr,"swapchain Present");
         if(hr==DXGI_STATUS_MODE_CHANGED){width=height=0;++timing.skipped;return S_FALSE;}
         if(hr!=S_OK)check(E_UNEXPECTED,"unexpected successful swapchain Present status");
+        // Only an accepted present consumes the acquired slot.
+        frame_slot_acquired=false;
         ++timing.presents;return S_OK;
     }
 };

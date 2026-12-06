@@ -157,6 +157,10 @@ GPU 模式下，解码线程复用同一帧提交各窗口的交换链。WPF 在
 
 `--gpu-display-session-contracts <Host.dll>` 使用同一 1640×640 合成 TLS 会话对照总览与总览加三个平铺窗口。两轮各测约 2 秒，总览单独提交的 P95 为 0.95–0.97 ms。打开附属窗口后，总览分别提交 66/67 和 69/69 帧，各附属窗口提交 10–12 帧，55–59 次 DXGI 忙，隐藏和遮挡均为零。同帧窗口提交时间差的 P95 均为 13.90 ms，解码与呈现整帧读回均为 0 字节。原始日志位于 `build/mstsc-shared-gpu-metrics/run-{1,2}--gpu-display-session-contracts.txt`。
 
+GPU 交换链改为各自最多排队一帧。渲染线程在绘制前查询本窗口的 DXGI 就绪状态，忙时继续处理其他窗口。使用相同 Viewer 和 Host、仅替换 Viewer 原生 DLL，以新、旧、新、旧、新顺序复测。旧版每个附属窗口提交 8–11 帧（11%–16%），新版每个窗口提交该轮全部 67–71 帧，附属窗口忙计数降为 0。单画布接收至提交 P95 从 0.84–0.86 ms 变为 0.87–1.08 ms，总览加附属窗口时的总览 P95 从 6.87–6.90 ms 变为 6.87–6.93 ms。同帧窗口提交时间差的 P95 约为 13.9 ms，解码和呈现整帧读回为 0。原始日志位于 `build/mstsc-shared-gpu-swapchain/ab-*.txt`。[DXGI 多交换链说明](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/dxgi-multiple-swap-chains) [逐交换链延迟设置](https://learn.microsoft.com/en-us/windows/uwp/gaming/reduce-latency-with-dxgi-1-3-swap-chains)
+
+最终构建通过 38 项原生 GPU 裁切、滤镜、指针与 VSync 检查，以及 Viewer 最小化恢复、同尺寸代次复用、双 4K 各自重绘与单屏位图回退。回环用例也检查至少一半的新解码帧在同一轮提交中到达全部附属窗口。日志位于 `build/mstsc-shared-gpu-swapchain/verified*.txt`。
+
 独立帧布局已通过双 4K 几何验证。每屏按自己的帧预算确定裁切和缩放。布局仅返回已获授权的显示器，输入沿用当前拓扑代数。
 
 独立媒体流在已认证的可靠通道上先绑定显示器 ID、拓扑代数与编码尺寸，再发送 RDM2 帧。不同显示器可以使用相同帧序号。接收端拒绝未授权的显示器、过期拓扑和尺寸不匹配的帧。每个拓扑作用域只允许每屏绑定一条流，关闭作用域会释放已绑定和正在绑定的流。`RelaxDesk.Tests.exe --display-video-channel` 验证绑定、去重、单流替换与关闭。

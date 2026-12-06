@@ -22,7 +22,16 @@ int viewport_render_contracts(){
         }
         if(!frame)throw std::runtime_error("viewport fixture produced no decoded GPU frame");require(rd_renderer_create(frame,child,&renderer));
         std::vector<uint8_t> metadata(68);int fields[14]={1,0,0,4,510,300,1,2,1,1,4,0,0,1};memcpy(metadata.data(),fields,sizeof(fields));metadata[64]=250;metadata[65]=10;metadata[66]=20;metadata[67]=255;
-        auto draw=[&](int zoom,double x,double y){require(rd_renderer_set_view(renderer,zoom,x,y));HRESULT hr=rd_renderer_draw(renderer,frame,metadata.data(),static_cast<uint32_t>(metadata.size()));require(hr);if(hr!=S_OK)throw std::runtime_error("viewport draw skipped");++checks;};
+        auto draw=[&](int zoom,double x,double y){
+            require(rd_renderer_set_view(renderer,zoom,x,y));
+            for(int attempt=0;attempt<8;++attempt){
+                HRESULT hr=rd_renderer_draw(renderer,frame,metadata.data(),static_cast<uint32_t>(metadata.size()));
+                require(hr);
+                if(hr==S_OK){++checks;return;}
+                Sleep(20);
+            }
+            throw std::runtime_error("viewport swapchain remained unavailable");
+        };
         auto pixel=[&](int x,int y,int b,int g,int r,int tolerance){uint32_t color=0;require(rd_renderer_probe_pixel(renderer,x,y,&color));if(abs(static_cast<int>(color&255)-b)>tolerance||abs(static_cast<int>((color>>8)&255)-g)>tolerance||abs(static_cast<int>((color>>16)&255)-r)>tolerance)throw std::runtime_error("viewport crop/pointer pixel mismatch");++checks;};
         draw(0,.5,.5);pixel(20,20,40,30,160,15);pixel(300,160,180,160,40,15);pixel(255,150,250,10,20,0);
         draw(100,0,0);pixel(20,20,40,30,160,15);pixel(300,160,40,30,160,15);
