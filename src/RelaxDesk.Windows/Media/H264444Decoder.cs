@@ -8,17 +8,26 @@ namespace RelaxDesk.Windows;
 
 public sealed partial class H264444Codec
 {
-    public Decoder CreateDecoder() => new(this);
+    public Decoder CreateDecoder(int filterThreads = 2)
+    {
+        if (filterThreads is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(filterThreads));
+        return new(this, filterThreads);
+    }
 
     public sealed class Decoder : IDisposable
     {
         const int MaxTagSize = 0xFF_FFFF;
         readonly H264444Codec codec;
+        readonly int filterThreads;
         readonly MemoryStream input = new();
         Process? process;
         int width, height, timestamp;
 
-        internal Decoder(H264444Codec codec) => this.codec = codec;
+        internal Decoder(H264444Codec codec, int filterThreads)
+        {
+            this.codec = codec;
+            this.filterThreads = filterThreads;
+        }
 
         public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation)
         {
@@ -55,7 +64,7 @@ public sealed partial class H264444Codec
 
         Process Start()
         {
-            var info = CreateStartInfo(codec.executable, "quiet");
+            var info = CreateStartInfo(codec.executable, "quiet", filterThreads);
             string[] arguments = ["-probesize", "32", "-analyzeduration", "1", "-threads", "2",
                 "-thread_type", "slice", "-flags", "+low_delay", "-max_pixels", "8294400",
                 "-drop_changed", "1", "-f", "flv", "-i", "pipe:0", "-copyts", "-map", "0:v",

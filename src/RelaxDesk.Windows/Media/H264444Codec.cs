@@ -201,14 +201,15 @@ public sealed partial class H264444Codec
         return value - 1;
     }
 
-    static ProcessStartInfo CreateStartInfo(string executable, string logLevel)
+    static ProcessStartInfo CreateStartInfo(string executable, string logLevel, int filterThreads = 2)
     {
         var info = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
-        foreach (var argument in new[] { "-hide_banner", "-loglevel", logLevel, "-nostdin", "-filter_threads", "2", "-protocol_whitelist", "pipe" })
+        foreach (var argument in new[] { "-hide_banner", "-loglevel", logLevel, "-nostdin", "-filter_threads",
+            filterThreads.ToString(System.Globalization.CultureInfo.InvariantCulture), "-protocol_whitelist", "pipe" })
             info.ArgumentList.Add(argument);
         return info;
     }
