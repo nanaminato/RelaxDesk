@@ -21,7 +21,7 @@ public sealed partial class ViewerWindow
     void BeginVideoSettings(SessionClient connection, ViewerPreferences videoPreferences)
     {
         videoSettingsSession = connection.VideoVersion == VideoSettingsProtocol.Version
-            ? new(connection.VideoSettings!, initialLimits: connection.VideoLimits) : null;
+            ? new(connection.VideoSettings!, initialLimits: connection.VideoLimits, allowScaling: connection.SupportsVideoScaling) : null;
         allowVideoScaling = connection.SupportsVideoScaling;
         sessionVideoPreferences = videoPreferences;
         settingsCodec = null;

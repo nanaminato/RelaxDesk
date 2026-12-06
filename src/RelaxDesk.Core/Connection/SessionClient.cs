@@ -1040,7 +1040,7 @@ public sealed class SessionClient : IDisposable
             approval.RequestEncoderStatus || approval.EncoderStatus is not null)
             throw new AuthenticationException("Invalid initial video settings");
         if (RequestedInitialVideoSettings is { } requestedInitial && VideoSettings is { } initial &&
-            !VideoPolicy.ValidInitialGrant(requestedInitial, initial, approval.VideoLimits, SupportsVideoScaling))
+            !VideoPolicy.ValidGrant(requestedInitial, initial, approval.VideoLimits, SupportsVideoScaling))
             throw new AuthenticationException("Initial video settings exceed the request or contain inconsistent policy limits");
         VideoLimits = approval.VideoLimits;
         if(approval.FileResume&&(!requestResume||!Features.Contains(SessionCapabilities.FileTransfer)||approval.FileScope is not {Length:32}||!Guid.TryParseExact(approval.FileScope,"N",out _))||!approval.FileResume&&approval.FileScope is not null)throw new AuthenticationException("Unrequested/invalid file resume scope");

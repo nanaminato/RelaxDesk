@@ -88,7 +88,7 @@ public sealed class HostVideoSettings
         VideoSettingsProtocol.Validate(settings);
         lock (sync)
         {
-            if (pending is null || settings.Generation != pending.Generation || policy.Apply(settings).Limits != VideoPolicyLimits.None)
+            if (settings != pending)
                 throw new InvalidDataException("Video settings commit without matching request");
             var response = new Packet(VideoSettingsProtocol.StateKind, pendingSequence,
                 VideoVersion: VideoSettingsProtocol.Version, VideoSettings: settings, VideoLimits: pendingLimits);
@@ -131,7 +131,8 @@ public sealed class HostVideoSettings
     }
 }
 
-public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time=null,VideoPolicyLimits initialLimits=VideoPolicyLimits.None)
+public sealed class ViewerVideoSettings(VideoSettings initial, TimeProvider? time = null,
+    VideoPolicyLimits initialLimits = VideoPolicyLimits.None, bool allowScaling = false)
 {
     readonly object sync=new();readonly TimeProvider clock=time??TimeProvider.System;
     VideoSettings current=VideoSettingsProtocol.Validate(initial);VideoSettings? pending;
@@ -156,6 +157,7 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
         lock(sync)
         {
             if(!Ready)throw new InvalidOperationException("Video settings not ready");
+            if (!allowScaling && maximumHeight is not null) throw new InvalidOperationException("Video scaling was not negotiated");
             var request=VideoSettingsProtocol.Validate(new(fps,bitrate,current.Generation,maximumHeight));
             if(request==current||current.Generation==1_000_000)throw new InvalidOperationException("Video settings unchanged or exhausted");
             pending=request with{Generation=current.Generation+1};acknowledged=discardedUnconfirmedKeyFrame=false;return request;
@@ -200,9 +202,11 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
                 discardedUnconfirmedKeyFrame = false;
                 return true;
             }
-            if (pending?.Generation != state.Generation || pendingSequence == 0 ||
+            if (pending is null || pending.Generation != state.Generation || pendingSequence == 0 ||
                 pendingSequence != packet.Sequence || acknowledged)
                 throw new InvalidDataException("Unexpected video settings acknowledgement");
+            if (!VideoPolicy.ValidGrant(pending, state, packet.VideoLimits, allowScaling))
+                throw new InvalidDataException("Video settings acknowledgement exceeds the request or contains inconsistent policy limits");
             current = state;
             limits = packet.VideoLimits;
             if (fallback) runtimeFallback = (state.Generation, (EncoderFallbackReason)packet.Code);

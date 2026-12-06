@@ -106,10 +106,20 @@ internal static class VideoSettingsChecks
         Reject(()=>host.Request(request));Reject(()=>viewer.Request(30,8_000_000));Reject(()=>host.Commit(initial));
         Check(!viewer.Accept(Frame(2)) && viewer.Accept(Frame(1)));
         viewer.Presented(Frame(2));
-        var state = host.Commit(host.Pending! with { Bitrate = 6_000_000, FramesPerSecond = 24 });
+        Reject(() => host.Commit(host.Pending! with { Bitrate = 13_000_000 }));
+        Reject(() => host.Commit(host.Pending! with { FramesPerSecond = 24 }));
+        var state = host.Commit(host.Pending!);
         Reject(()=>viewer.Receive(state with { Sequence = 6 }));
         Reject(()=>viewer.Receive(state with { VideoSettings = state.VideoSettings! with { Generation = 3 } }));
-        Check(viewer.Receive(state) && viewer.Pending && viewer.Current == new VideoSettings(24,6_000_000,2));
+        Reject(() => viewer.Receive(state with { VideoSettings = state.VideoSettings! with { FramesPerSecond = 31 } }));
+        Reject(() => viewer.Receive(state with { VideoSettings = state.VideoSettings! with { Bitrate = 13_000_000 } }));
+        Reject(() => viewer.Receive(state with
+        {
+            VideoSettings = state.VideoSettings! with { MaximumHeight = 720 }, VideoLimits = VideoPolicyLimits.Resolution
+        }));
+        Reject(() => viewer.Receive(state with { VideoLimits = VideoPolicyLimits.Bitrate }));
+        Check(viewer.Current == initial && viewer.Pending && !viewer.Accept(Frame(2)));
+        Check(viewer.Receive(state) && viewer.Pending && viewer.Current == new VideoSettings(30,12_000_000,2));
         Check(!viewer.Accept(Frame(1)) && viewer.Accept(Frame(2)));
         viewer.Presented(Frame(2));Check(!viewer.Pending&&!viewer.Ready&&viewer.Current==host.Current);
         Reject(()=>viewer.Receive(state));Reject(()=>host.Request(Request(host.Current with{FramesPerSecond=30}, 8)));
@@ -120,26 +130,34 @@ internal static class VideoSettingsChecks
         viewer.Presented(Frame(3));Check(!viewer.Pending&&!viewer.Ready);clock.Advance(1000);Check(viewer.Ready);
         var policyHost = new HostVideoSettings(clock, policy);
         Check(policyHost.InitialLimits == allLimits);
-        policyHost.Request(Request(initial, 11));
+        var policyViewer = new ViewerVideoSettings(policyHost.Current, clock, allLimits, allowScaling: true);
+        policyViewer.Presented(Frame(1));
+        policyHost.Request(Request(policyViewer.Request(30, 8_000_000, null), 11));
+        policyViewer.BindRequestSequence(11);
         Reject(() => policyHost.Commit(initial with { Generation = 2 }));
-        Check(policyHost.Commit(policyHost.Pending!) is { Sequence: 11, VideoLimits: allLimits });
+        var clamped = policyHost.Commit(policyHost.Pending!);
+        Check(clamped is { Sequence: 11, VideoLimits: allLimits });
+        Reject(() => policyViewer.Receive(clamped with { VideoLimits = allLimits & ~VideoPolicyLimits.Bitrate }));
+        Check(!policyViewer.Receive(clamped) && policyViewer.Current == policyHost.Current && policyViewer.Limits == allLimits);
+        policyViewer.Presented(Frame(2));
+        Check(!policyViewer.Pending);
         var initialRequest = new VideoSettings(60, 12_000_000, 1, 2160);
         Check(VideoSettingsProtocol.ValidInitialRequest(initialRequest, allowScaling: true));
         Check(!VideoSettingsProtocol.ValidInitialRequest(initialRequest, allowScaling: false));
         Check(!VideoSettingsProtocol.ValidInitialRequest(initialRequest with { Generation = 2 }, allowScaling: true));
         var negotiatedHost = new HostVideoSettings(clock, policy, initialRequest);
         Check(negotiatedHost.Current == new VideoSettings(20, 3_000_000, 1, 1080) && negotiatedHost.InitialLimits == allLimits);
-        Check(VideoPolicy.ValidInitialGrant(initialRequest, negotiatedHost.Current, allLimits, scaling: true));
-        Check(!VideoPolicy.ValidInitialGrant(initialRequest, negotiatedHost.Current, VideoPolicyLimits.None, scaling: true));
-        Check(!VideoPolicy.ValidInitialGrant(initialRequest, initialRequest with { FramesPerSecond = 61 },
+        Check(VideoPolicy.ValidGrant(initialRequest, negotiatedHost.Current, allLimits, scaling: true));
+        Check(!VideoPolicy.ValidGrant(initialRequest, negotiatedHost.Current, VideoPolicyLimits.None, scaling: true));
+        Check(!VideoPolicy.ValidGrant(initialRequest, initialRequest with { FramesPerSecond = 61 },
             VideoPolicyLimits.None, scaling: true));
-        Check(!VideoPolicy.ValidInitialGrant(initialRequest, initialRequest with { Bitrate = 13_000_000 },
+        Check(!VideoPolicy.ValidGrant(initialRequest, initialRequest with { Bitrate = 13_000_000 },
             VideoPolicyLimits.None, scaling: true));
-        Check(!VideoPolicy.ValidInitialGrant(initialRequest with { MaximumHeight = 720 }, initialRequest,
+        Check(!VideoPolicy.ValidGrant(initialRequest with { MaximumHeight = 720 }, initialRequest,
             VideoPolicyLimits.Resolution, scaling: true));
-        Check(!VideoPolicy.ValidInitialGrant(initialRequest, initialRequest with { MaximumHeight = null },
+        Check(!VideoPolicy.ValidGrant(initialRequest, initialRequest with { MaximumHeight = null },
             VideoPolicyLimits.None, scaling: true));
-        Check(VideoPolicy.ValidInitialGrant(initialRequest, initialRequest with { MaximumHeight = null },
+        Check(VideoPolicy.ValidGrant(initialRequest, initialRequest with { MaximumHeight = null },
             VideoPolicyLimits.None, scaling: false));
         Reject(()=>host.Request(Request(initial, 9)));Reject(()=>viewer.Accept(Frame(1_000_001)));
         Check(!viewer.Accept(Frame(5)) && !viewer.Accept(Frame(1)));
@@ -165,18 +183,25 @@ internal static class VideoSettingsChecks
         requestedFallbackHost.Request(inFlight);
         var requestedFallback = requestedFallbackHost.CommitFallback(requestedFallbackHost.Pending!, EncoderFallbackReason.HardwareFailed);
         Reject(() => requestedFallbackViewer.Receive(requestedFallback with { Code = 255 }));
+        Reject(() => requestedFallbackViewer.Receive(requestedFallback with
+        {
+            VideoSettings = requestedFallback.VideoSettings! with { Bitrate = 1_000_000 }
+        }));
         Check(requestedFallback.Sequence == inFlight.Sequence && requestedFallbackViewer.Receive(requestedFallback));
         Check(requestedFallbackViewer.Pending && !requestedFallbackViewer.Ready);
         requestedFallbackViewer.Presented(Frame(2));
         Check(!requestedFallbackViewer.Pending && requestedFallbackViewer.Current == requestedFallbackHost.Current);
-        var scaledViewer = new ViewerVideoSettings(initial, clock);
+        var scaledViewer = new ViewerVideoSettings(initial, clock, allowScaling: true);
         scaledViewer.Presented(Frame(1));
         scaledViewer.Request(30, 8_000_000, 1080);
         scaledViewer.BindRequestSequence(10);
         Check(scaledViewer.Accept(Frame(1), out var originalCap) && originalCap is null);
         Check(!scaledViewer.Accept(Frame(2), out var unconfirmedCap) && unconfirmedCap is null);
-        Check(scaledViewer.Receive(new(VideoSettingsProtocol.StateKind, 10, VideoVersion: VideoSettingsProtocol.Version,
-            VideoSettings: initial with { Generation = 2, MaximumHeight = 720 })));
+        var scaledState = new Packet(VideoSettingsProtocol.StateKind, 10, VideoVersion: VideoSettingsProtocol.Version,
+            VideoSettings: initial with { Generation = 2, MaximumHeight = 720 }, VideoLimits: VideoPolicyLimits.Resolution);
+        Reject(() => scaledViewer.Receive(scaledState with { VideoSettings = initial with { Generation = 2, MaximumHeight = 1440 } }));
+        Reject(() => scaledViewer.Receive(scaledState with { VideoSettings = initial with { Generation = 2 }, VideoLimits = VideoPolicyLimits.None }));
+        Check(scaledViewer.Receive(scaledState));
         Check(scaledViewer.Accept(Frame(2), out var pendingCap) && pendingCap == 720);
         var scalingDisplay = new DisplayViewerSession(new(
             [new("screen", new(-3840, 0, 3840, 2160), 0, 144, 144, true, false)], ["screen"], "screen", 1));

@@ -24,7 +24,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     VideoPolicyLimits initialLimits = VideoPolicyLimits.None, AndroidVideoPreferences? negotiatedPreferences = null)
 {
     readonly object sync = new();
-    readonly ViewerVideoSettings model = new(initial, clock, initialLimits);
+    readonly ViewerVideoSettings model = new(initial, clock, initialLimits, allowScaling);
     AndroidVideoPreferences desired = preferences.Validate();
     AutomaticVideoQuality automatic = new();
     bool restore = preferences != negotiatedPreferences;

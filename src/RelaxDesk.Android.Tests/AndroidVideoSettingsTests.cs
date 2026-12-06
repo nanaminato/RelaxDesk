@@ -30,6 +30,9 @@ internal static class AndroidVideoSettingsTests
         Check(sent.Count==1 && sent[^1].VideoSettings==new VideoSettings(60,12_000_000,1));
         settings.Configure(new(15,2_000_000));settings.Configure(new(24,4_000_000));
         settings.Presented(Frame(2));settings.Pump();Check(sent.Count==1);
+        Reject(() => Ack(61,12_000_000,2));
+        Reject(() => Ack(60,8_000_000,2));
+        Check(settings.Pending && settings.Current.Generation == 1 && !settings.Accept(Frame(2)));
         Ack(60,12_000_000,2);settings.Pump();Check(sent.Count==1);
         settings.Presented(Frame(2));
         clock.Seconds++;settings.Pump();Check(sent.Count==2 && sent[^1].VideoSettings==new VideoSettings(24,4_000_000,2));

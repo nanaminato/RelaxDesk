@@ -100,7 +100,7 @@ public sealed partial class ViewerWindow
                 Check(store.Load() is { FramesPerSecond:60, Bitrate:6_000_000, AutomaticVideoQuality:false });
                 Check(window.autoConnectionQuality.IsChecked == false && Equals(window.videoFrameRate.SelectedValue,60));
                 window.allowVideoScaling = true;
-                window.videoSettingsSession = new(VideoSettingsProtocol.Default, clock);
+                window.videoSettingsSession = new(VideoSettingsProtocol.Default, clock, allowScaling: true);
                 window.videoSettingsSession.Presented(Frame(1));
                 window.videoMenuState = null;
                 window.RefreshVideoSettingsMenu();
@@ -117,7 +117,7 @@ public sealed partial class ViewerWindow
                 window.preferences = VideoExperiencePresets.Apply(window.preferences, VideoExperiencePreset.LowBandwidth);
                 window.settingsCodec = MediaCodec.H264;
                 window.allowVideoScaling = true;
-                window.videoSettingsSession = new(VideoSettingsProtocol.Default, clock);
+                window.videoSettingsSession = new(VideoSettingsProtocol.Default, clock, allowScaling: true);
                 window.videoSettingsSession.Presented(Frame(1));
                 window.RequestVideoSettings(15, 2_000_000, 1080);
                 Check(window.outgoing.TryRead(out command) && command?.VideoSettings is { MaximumHeight: 720 });
@@ -137,7 +137,7 @@ public sealed partial class ViewerWindow
                 window.allowVideoScaling = true;
                 window.settingsCodec = MediaCodec.H264;
                 window.preferences = window.preferences with { AutomaticResolutionReduction = true, VideoMaximumHeight = null };
-                window.videoSettingsSession = new(new(22, 2_000_000, 1, 720), clock);
+                window.videoSettingsSession = new(new(22, 2_000_000, 1, 720), clock, allowScaling: true);
                 window.videoSettingsSession.Presented(Frame(1));
                 window.followWindowResolution = true;
                 window.windowResolutionLimit = 720;
@@ -148,7 +148,7 @@ public sealed partial class ViewerWindow
                 window.EndVideoSettings();
                 window.allowVideoScaling = true;
                 window.settingsCodec = MediaCodec.H264;
-                window.videoSettingsSession = new(new(30, 8_000_000, 1, 1080), clock);
+                window.videoSettingsSession = new(new(30, 8_000_000, 1, 1080), clock, allowScaling: true);
                 window.videoSettingsSession.Presented(Frame(1));
                 window.sessionToolbar.SetEncoderStatus(1, new(MediaCodec.H264, false, "Software MFT", 1920, 1080, 1,
                     15, 8_000_000, EncoderRateMode.ConstantBitrate, 90, EncoderFallbackReason.None, SoftwarePacingLimited: true));
