@@ -463,7 +463,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                 var path = client.AudioPath;
                 long attempt = recoveryAttempt;
                 string codec = client.SystemAudioOpusBitrate != 0 ? "Opus" : "PCM";
-                var datagramPath = attempt == 0 ? client.AudioDatagrams : null;
+                var datagramPath = client.AudioDatagrams;
                 string audioTransport = datagramPath is not null ? "QUIC-Datagram" : attempt == 0 && client.AudioUsesQuic ? "QUIC-Stream" : "TCP-TLS";
                 Action? onFirstWrite = DiagnosticLogPreference.Enabled ? () =>
                     global::Android.Util.Log.Info("RelaxDesk", $"audio_first_write correlation_id={diagnosticId} recovery_attempt={attempt} path={path} codec={codec} transport={audioTransport}") : null;
@@ -496,14 +496,17 @@ internal sealed class RemoteDesktopSession : IDisposable
                         await playback.ConfigureAwait(false);
                         return;
                     }
-                    offer = await offers.ReadAsync(cancellation).ConfigureAwait(false);
+                    do
+                    {
+                        offer = await offers.ReadAsync(cancellation).ConfigureAwait(false);
+                        stream = await client.ReattachAudio(offer, cancellation).ConfigureAwait(false);
+                    } while (stream is null);
                 }
                 finally
                 {
                     current.Dispose();
                     await Observe(playback).ConfigureAwait(false);
                 }
-                stream = await client.ReattachAudio(offer, cancellation).ConfigureAwait(false);
                 recoveryAttempt = offer.Sequence;
             }
         }
@@ -557,8 +560,8 @@ internal sealed class RemoteDesktopSession : IDisposable
 
                 if (packet.Kind == AudioRecoveryProtocol.OfferKind)
                 {
-                    if (!client.SupportsAudioRecovery || !AudioRecoveryProtocol.IsOffer(packet, 0) || !audioOffers.TryWrite(packet))
-                        throw new InvalidDataException("Unexpected audio recovery offer");
+                    if (client.SupportsAudioRecovery && AudioRecoveryProtocol.IsOffer(packet, 0))
+                        audioOffers.TryWrite(packet);
                     continue;
                 }
                 if (packet.Kind == PointerProtocol.UpdateKind)

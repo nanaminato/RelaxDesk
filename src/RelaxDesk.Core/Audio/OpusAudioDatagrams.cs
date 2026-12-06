@@ -6,7 +6,7 @@ namespace RelaxDesk.Core;
 
 public sealed class OpusAudioDatagrams
 {
-    public const string Capability = "system-audio-datagram-v1";
+    public const string Capability = "system-audio-datagram-v2";
     const uint Magic = 0x31424452; // RDB1
     const int HeaderBytes = 32;
     const long FrameDuration = 200_000; // 20 ms in 100 ns units
@@ -19,6 +19,11 @@ public sealed class OpusAudioDatagrams
     readonly SemaphoreSlim activity = new(0, 1);
     readonly SortedDictionary<long, (Packet Packet, long Arrival)> pending = new();
     readonly ulong streamId;
+    readonly int budget;
+    readonly SemaphoreSlim probes = new(0, 1);
+    OpusAudioDatagrams? successor;
+    long latestProbe, sourceClockSequence, sourceClockTimestamp;
+    double sourcePacketMs = 20;
     readonly IQuicDatagrams carrier;
     readonly byte[] sendBuffer;
     readonly byte[] heartbeat = new byte[HeaderBytes];
@@ -36,6 +41,7 @@ public sealed class OpusAudioDatagrams
     {
         if (!QuicDatagramAttachment.ValidBudget(budget)) throw new ArgumentOutOfRangeException(nameof(budget));
         this.carrier = carrier;
+        this.budget = budget;
         MaximumPayloadBytes = Math.Min(budget - HeaderBytes, SystemAudioFormat.MaximumOpusBytes);
         this.clock = clock ?? TimeProvider.System;
         streamId = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.ASCII.GetBytes(ticket)));
@@ -46,6 +52,28 @@ public sealed class OpusAudioDatagrams
 
     public static bool CanCarry(int budget, int bitrate) => bitrate != 0 &&
         budget >= (bitrate == 256_000 ? 768 : QuicMediaAttachment.MinDatagramBytes);
+
+    public OpusAudioDatagrams CreateGeneration(string ticket) => new(carrier, budget, ticket, clock);
+
+    internal void RouteTo(OpusAudioDatagrams path) => Volatile.Write(ref successor, path);
+
+    public async ValueTask SendProbe(int number, CancellationToken ct)
+    {
+        byte[] probe = new byte[HeaderBytes + MaximumPayloadBytes];
+        WritePrefix(probe);
+        BinaryPrimitives.WriteInt64LittleEndian(probe.AsSpan(12), number);
+        BinaryPrimitives.WriteUInt32LittleEndian(probe.AsSpan(28), 2);
+        await carrier.SendAsync(probe, ct);
+    }
+
+    internal async Task WaitForProbe(int number, CancellationToken ct)
+    {
+        while (Interlocked.Read(ref latestProbe) < number)
+        {
+            if (!await probes.WaitAsync(AudioRecoveryProtocol.ProbeTimeout, ct))
+                throw new IOException("Audio datagram probe expired");
+        }
+    }
 
     public int MaximumPayloadBytes { get; }
 
@@ -82,7 +110,7 @@ public sealed class OpusAudioDatagrams
     {
         try
         {
-            while (!Volatile.Read(ref retired))
+            while (!ct.IsCancellationRequested)
             {
                 var data = await carrier.ReceiveAsync(ct);
                 Dispatch(data.Span);
@@ -91,18 +119,33 @@ public sealed class OpusAudioDatagrams
         catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException)
         {
             Retire();
+            Volatile.Read(ref successor)?.Retire();
         }
     }
 
     internal bool Dispatch(ReadOnlySpan<byte> data)
     {
         if (data.Length < sizeof(uint) || BinaryPrimitives.ReadUInt32LittleEndian(data) != Magic) return false;
+        var route = Volatile.Read(ref successor);
+        if (route is not null) return route.Dispatch(data);
         if (data.Length < HeaderBytes || data.Length > HeaderBytes + MaximumPayloadBytes ||
             BinaryPrimitives.ReadUInt64LittleEndian(data[4..]) != streamId) return true;
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(data[12..]);
         long timestamp = BinaryPrimitives.ReadInt64LittleEndian(data[20..]);
         uint flags = BinaryPrimitives.ReadUInt32LittleEndian(data[28..]);
         bool empty = data.Length == HeaderBytes;
+        if (flags == 2 && data.Length == HeaderBytes + MaximumPayloadBytes)
+        {
+            lock (sync)
+            {
+                if (!retired && timestamp == 0 && sequence == latestProbe + 1 && sequence <= AudioRecoveryProtocol.ProbeCount)
+                {
+                    Interlocked.Exchange(ref latestProbe, sequence);
+                    if (probes.CurrentCount == 0) probes.Release();
+                }
+            }
+            return true;
+        }
         if (empty ? sequence != 0 || timestamp != 0 || flags != 0 : sequence <= 0 ||
             sequence == long.MaxValue || timestamp < 0 || timestamp > long.MaxValue - FrameDuration || flags > 1) return true;
         lock (sync)
@@ -128,6 +171,7 @@ public sealed class OpusAudioDatagrams
                     double desired = Math.Clamp(20 + 4 * jitterMs, 20, 120);
                     targetMs += Math.Clamp(desired - targetMs, -0.25, 4);
                 }
+                ObserveSourceClock(sequence, timestamp, flags == 1);
                 lastArrivalMedia = now;
                 lastMediaSequence = sequence;
                 lastMediaTimestamp = timestamp;
@@ -149,6 +193,24 @@ public sealed class OpusAudioDatagrams
             pending.Add(sequence, (new(sequence, timestamp, flags == 1, data[HeaderBytes..].ToArray()), now));
         }
         return true;
+    }
+
+    void ObserveSourceClock(long sequence, long timestamp, bool boundary)
+    {
+        if (boundary || sourceClockSequence == 0 || timestamp < sourceClockTimestamp)
+        {
+            sourceClockSequence = sequence;
+            sourceClockTimestamp = timestamp;
+            sourcePacketMs = 20;
+            return;
+        }
+        long packets = sequence - sourceClockSequence;
+        if (packets < 100) return;
+        double measuredMs = (timestamp - sourceClockTimestamp) / (10_000d * packets);
+        if (Math.Abs(measuredMs - 20) <= 0.06)
+            sourcePacketMs += (Math.Clamp(measuredMs, 19.96, 20.04) - sourcePacketMs) * 0.25;
+        sourceClockSequence = sequence;
+        sourceClockTimestamp = timestamp;
     }
 
     public Statistics ReadStatistics()
@@ -237,7 +299,7 @@ public sealed class OpusAudioDatagrams
         if (!playing) appliedTargetMs = targetMs;
         double adjustment = Math.Clamp(targetMs - appliedTargetMs, -0.25, 0.25);
         appliedTargetMs += adjustment;
-        slotInterval = Period + TimeSpan.FromMilliseconds(adjustment);
+        slotInterval = TimeSpan.FromMilliseconds(sourcePacketMs + adjustment);
         playing = true;
         return true;
     }

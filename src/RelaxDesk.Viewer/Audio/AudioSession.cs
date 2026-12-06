@@ -40,12 +40,13 @@ public sealed partial class ViewerWindow
         try
         {
             replacement = await connection.ReattachAudio(offer, ct);
+            if (replacement is null) return;
             await Dispatcher.InvokeAsync(async () =>
             {
                 if (!ReferenceEquals(sessionPermissions, gate) || ct.IsCancellationRequested || !gate.Allows(SessionCapabilities.SystemAudio)) return;
                 await EndAudio();
                 if (ct.IsCancellationRequested || !gate.Allows(SessionCapabilities.SystemAudio)) return;
-                StartAudioStream(new TrafficAccountingStream(replacement!, sharedCounters: counters), recoverable: true, metrics, ct, connection.DiagnosticSessionId, connection.SystemAudioOpusBitrate);
+                StartAudioStream(new TrafficAccountingStream(replacement!, sharedCounters: counters), recoverable: true, metrics, ct, connection.DiagnosticSessionId, connection.SystemAudioOpusBitrate, connection.AudioDatagrams);
                 replacement = null;
                 RefreshAudioToolbar();
             }).Task.Unwrap();

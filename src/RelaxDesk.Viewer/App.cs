@@ -677,9 +677,8 @@ public sealed partial class ViewerWindow : Window
                     }
                     if (packet.Kind == AudioRecoveryProtocol.OfferKind)
                     {
-                        if (!connection.SupportsAudioRecovery || !audioRecovery.IsCompleted)
-                            throw new InvalidDataException("Unexpected audio recovery offer");
-                        if (permissionGate.Allows(SessionCapabilities.SystemAudio))
+                        if (connection.SupportsAudioRecovery && audioRecovery.IsCompleted &&
+                            AudioRecoveryProtocol.IsOffer(packet, 0) && permissionGate.Allows(SessionCapabilities.SystemAudio))
                             audioRecovery = RecoverAudio(connection, packet, permissionGate, audioCounters, metrics, cancellation.Token);
                         continue;
                     }

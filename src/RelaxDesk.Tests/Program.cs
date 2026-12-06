@@ -15,7 +15,7 @@ if (args is ["--clipboard-recovery-tls"])
 }
 if (args is ["--audio-core-contracts"])
 {
-    Console.WriteLine($"PASS {await AudioChecks.Run() + await AudioDatagramChecks.Run()} audio protocol and playout checks");
+    Console.WriteLine($"PASS {await AudioChecks.Run() + await AudioDatagramChecks.Run() + AudioDriftChecks.Run()} audio protocol and playout checks");
     return;
 }
 if (args is ["--audio-recovery-tls"])
@@ -430,6 +430,7 @@ count += RecoveryChecks.Run();
 count += WorkerRestartChecks.Run();
 count += await AudioChecks.Run();
 count += await AudioDatagramChecks.Run();
+count += AudioDriftChecks.Run();
 count += await MicrophoneChecks.Run();
 count += AudioSessionChecks.Policies();
 count += ConnectionHistoryChecks.Run();

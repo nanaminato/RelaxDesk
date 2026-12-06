@@ -30,6 +30,8 @@ if(args is ["--history-store-contracts",var historyFixtures]){try{await RelaxDes
 if(args is ["--audio-device-contracts"]){try{await RelaxDesk.Windows.AudioDeviceContracts.Run().WaitAsync(TimeSpan.FromSeconds(15));}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if (args is [var streamAudioHost, "--quic-stream-audio-recovery-smoke"]) { await AudioRecoverySmoke.Run(streamAudioHost, opus: true, quicStream: true); return; }
 if (args is [var noUdpAudioHost, "--udp-unavailable-audio-smoke"]) { await AudioRecoverySmoke.Run(noUdpAudioHost, opus: true, udpUnavailable: true); return; }
+if (args is [var audioOnRecoveredHost, "--audio-on-recovered-quic-smoke"]) { await AudioRecoverySmoke.Run(audioOnRecoveredHost, opus: true, recoverVideoCarrier: true); return; }
+if (args is [var audioUpgradeHost, "--datagram-audio-upgrade-smoke"]) { await AudioRecoverySmoke.Run(audioUpgradeHost, opus: true, datagrams: true, verifyUpgrade: true); return; }
 if (args is [var udpAudioHost, "--datagram-audio-recovery-smoke"]) { await AudioRecoverySmoke.Run(udpAudioHost, opus: true, datagrams: true); return; }
 if (args is [var opusRecoveryHost, "--opus-audio-recovery-smoke"]) { await AudioRecoverySmoke.Run(opusRecoveryHost, opus: true); return; }
 if (args is ["--system-audio-codec-benchmark"]) { await RelaxDesk.Windows.SystemAudioCodecBenchmark.Run(); return; }

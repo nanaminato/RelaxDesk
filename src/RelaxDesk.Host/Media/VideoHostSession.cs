@@ -54,7 +54,7 @@ internal static class VideoHostSession
             }
         }
     }
-    sealed record RecoveredPath(WindowsQuicDatagrams Datagrams, DatagramVideoChannel Video)
+    sealed record RecoveredPath(WindowsQuicDatagrams Datagrams, DatagramVideoChannel Video, int Budget)
     {
         public QuicBitrateController Adaptation { get; } = new();
     }
@@ -264,7 +264,7 @@ internal static class VideoHostSession
             : null;
         string[] approvedCodecs = iceRecovery ? [.. capabilities, QuicRecoveryProtocol.IceCapability] :
             iceRefresh ? [.. capabilities, IceVideoProtocol.RefreshCapability] : capabilities;
-        bool offerAudioDatagrams = opusFormat is not null && audioRecovery && offerQuic &&
+        bool offerAudioDatagrams = opusFormat is not null && audioRecovery && (offerQuic || recoverVideo) &&
             hello.Capabilities?.Contains(OpusAudioDatagrams.Capability) == true;
         if (offerAudioDatagrams) approvedCodecs = [.. approvedCodecs, OpusAudioDatagrams.Capability];
         if (opusFormat is not null) approvedCodecs = [.. approvedCodecs, opusFormat];
@@ -602,65 +602,126 @@ internal static class VideoHostSession
             finally { controlWrite.Release(); }
         }
         AudioStreamSession? activeAudio = null;
+        RecoveredPath? activeRecovered = null;
         using var audioLifetime=CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         var audioWorker=audioTicket is null?Task.CompletedTask:Task.Run(async()=>
         {
             Stream? current = audioTraffic;
+            OpusAudioDatagrams? path = audioDatagrams;
+            long offerSequence = 0;
+            int upgrades = 0, reliableFailures = 0;
+            using var fixtureLifetime = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);
+            Task fixtureCut = audioRecovery && audioCutFile is not null && audioConnection?.Socket is { } socket
+                ? CutFixtureAudio(socket, audioCutFile, fixtureLifetime.Token) : Task.CompletedTask;
             try
             {
-                for (long attempt = 1; current is not null && gate.Allows(SessionCapabilities.SystemAudio); attempt++)
+                while (current is not null && gate.Allows(SessionCapabilities.SystemAudio))
                 {
                     await using var sound = new AudioStreamSession(current, true,
                         () => synthetic ? new TestAudioEndpoint(backend == "test-audio-failure") : new WindowsAudio(true),
                         audioLifetime.Token, HostSessionLog.Write,
                         frameDiagnostic: DiagnosticLogSetting.Host.Enabled
                             ? line => HostSessionLog.WriteSample($"{line} session_id={diagnosticSessionId}") : null,
-                        opusBitrate: SystemAudioFormat.ParseBitrate(opusFormat),
-                        datagrams: attempt == 1 ? audioDatagrams : null);
+                        opusBitrate: SystemAudioFormat.ParseBitrate(opusFormat), datagrams: path);
                     Volatile.Write(ref activeAudio, sound);
-                    if (attempt == 1 && audioRecovery && audioCutFile is not null && audioConnection?.Socket is { } socket)
+                    if (path is null && offerAudioDatagrams)
                     {
-                        using var fixtureLifetime = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);
-                        var cut = CutFixtureAudio(socket, audioCutFile, fixtureLifetime.Token);
-                        try { await sound.Completion; }
-                        finally
+                        using var upgradeLifetime = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);
+                        var upgrading = TryUpgrade(upgradeLifetime.Token);
+                        if (await Task.WhenAny(sound.Completion, upgrading) == sound.Completion)
+                            await upgradeLifetime.CancelAsync();
+                        var upgrade = await upgrading;
+                        if (upgrade.Stream is not null)
                         {
-                            await fixtureLifetime.CancelAsync();
-                            try { await cut; }
-                            catch (OperationCanceledException) when (fixtureLifetime.IsCancellationRequested) { }
+                            current = upgrade.Stream;
+                            path = upgrade.Path;
+                            reliableFailures = 0;
+                            continue;
                         }
                     }
                     else await sound.Completion;
-                    if (!audioRecovery || !sound.TransportInterrupted || attempt > 2 || audioLifetime.IsCancellationRequested ||
-                        !gate.Allows(SessionCapabilities.SystemAudio)) break;
-                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);
-                    deadline.CancelAfter(AudioRecoveryProtocol.AttachTimeout);
-                    var ticket = new SessionTicket(DateTimeOffset.UtcNow + AudioRecoveryProtocol.AttachTimeout);
-                    using var slot = attachments?.Register(AudioRecoveryProtocol.BindKind, ticket);
-                    await WriteControl(new(AudioRecoveryProtocol.OfferKind, attempt, Text: ticket.Value));
-                    var incoming = await Attach(slot, 2048, deadline.Token);
-                    try
-                    {
-                        if (!AudioRecoveryProtocol.IsBinding(incoming.First, attempt) ||
-                            !gate.Allows(SessionCapabilities.SystemAudio) || !ticket.Consume(incoming.First.Text, DateTimeOffset.UtcNow))
-                            throw new AuthenticationException("Audio recovery binding rejected");
-                        await Wire.Write(incoming.Stream, new(AudioRecoveryProtocol.ApprovedKind, attempt), deadline.Token);
-                        slot?.Detach();
-                        current = new TrafficAccountingStream(incoming.Stream, sharedCounters: audioCounters);
-                    }
-                    catch
-                    {
-                        if (slot is null) incoming.Dispose();
-                        throw;
-                    }
+
+                    if (!audioRecovery || !sound.TransportInterrupted || audioLifetime.IsCancellationRequested ||
+                        !gate.Allows(SessionCapabilities.SystemAudio) || path is null && ++reliableFailures > 2) break;
+                    (current, path) = await AttachAudio(upgrade: false, audioLifetime.Token);
                 }
             }
             catch(Exception e){HostSessionLog.Write($"audio_disabled stage=worker error_type={e.GetType().Name}");}
             finally
             {
+                await fixtureLifetime.CancelAsync();
+                try { await fixtureCut; }
+                catch (OperationCanceledException) when (fixtureLifetime.IsCancellationRequested) { }
+                catch (SocketException error) { HostSessionLog.Write($"test_audio_cut_failed error_type={error.GetType().Name}"); }
                 Volatile.Write(ref activeAudio, null);
                 gate.RevokeFeature(SessionCapabilities.SystemAudio);current?.Dispose();
                 if(!session.IsCancellationRequested)try{await WriteControl(new("component-unavailable-v5",Features:[SessionCapabilities.SystemAudio]));}catch(Exception e){HostSessionLog.Write($"audio_notification_failed error_type={e.GetType().Name}");}
+            }
+
+            async Task<(Stream? Stream, OpusAudioDatagrams? Path)> TryUpgrade(CancellationToken ct)
+            {
+                while (!ct.IsCancellationRequested && gate.Allows(SessionCapabilities.SystemAudio))
+                {
+                    try
+                    {
+                        await Task.Delay(AudioRecoveryProtocol.UpgradeDelay(upgrades), ct);
+                        var recovered = Volatile.Read(ref activeRecovered);
+                        if (audioDatagrams is null && recovered is null) continue;
+                        upgrades++;
+                        return await AttachAudio(upgrade: true, ct, recovered);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+                    catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException)
+                    {
+                        HostSessionLog.Write($"audio_datagram_probe_failed error_type={error.GetType().Name}");
+                    }
+                }
+                return default;
+            }
+
+            async Task<(Stream Stream, OpusAudioDatagrams? Path)> AttachAudio(bool upgrade, CancellationToken ct, RecoveredPath? recovered = null)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(AudioRecoveryProtocol.AttachTimeout);
+                var ticket = new SessionTicket(DateTimeOffset.UtcNow + AudioRecoveryProtocol.AttachTimeout);
+                OpusAudioDatagrams? next = !upgrade ? null : recovered is not null &&
+                    OpusAudioDatagrams.CanCarry(recovered.Budget, SystemAudioFormat.ParseBitrate(opusFormat))
+                    ? new(recovered.Datagrams, recovered.Budget, ticket.Value)
+                    : audioDatagrams?.CreateGeneration(ticket.Value);
+                if (upgrade && next is null) throw new IOException("No negotiated audio datagram carrier");
+                int carrier = !upgrade ? 0 : recovered is not null &&
+                    OpusAudioDatagrams.CanCarry(recovered.Budget, SystemAudioFormat.ParseBitrate(opusFormat)) ? 2 : 1;
+                long sequence = ++offerSequence;
+                using var slot = attachments?.Register(AudioRecoveryProtocol.BindKind, ticket);
+                await WriteControl(new(AudioRecoveryProtocol.OfferKind, sequence, Width: carrier, Text: ticket.Value));
+                var incoming = await Attach(slot, 2048, deadline.Token);
+                try
+                {
+                    if (!AudioRecoveryProtocol.IsBinding(incoming.First, sequence) ||
+                        !gate.Allows(SessionCapabilities.SystemAudio) || !ticket.Consume(incoming.First.Text, DateTimeOffset.UtcNow))
+                        throw new AuthenticationException("Audio recovery binding rejected");
+                    if (next is not null)
+                    {
+                        for (int i = 1; i <= AudioRecoveryProtocol.ProbeCount; i++)
+                        {
+                            using var probe = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                            probe.CancelAfter(AudioRecoveryProtocol.ProbeTimeout);
+                            await next.SendProbe(i, probe.Token);
+                            if (await Wire.Read(incoming.Stream, probe.Token, 2048) != new Packet(AudioRecoveryProtocol.ProbeAckKind, i))
+                                throw new AuthenticationException("Audio datagram probe rejected");
+                            if (i != AudioRecoveryProtocol.ProbeCount)
+                                await Task.Delay(AudioRecoveryProtocol.ProbeInterval, deadline.Token);
+                        }
+                    }
+                    await Wire.Write(incoming.Stream, new(AudioRecoveryProtocol.ApprovedKind, sequence), deadline.Token);
+                    slot?.Detach();
+                    return (new TrafficAccountingStream(incoming.Stream, sharedCounters: audioCounters), next);
+                }
+                catch
+                {
+                    if (slot is null) incoming.Dispose();
+                    throw;
+                }
             }
         });
         static async Task CutFixtureAudio(TcpClient socket, string marker, CancellationToken stop)
@@ -862,7 +923,7 @@ internal static class VideoHostSession
         RecoveryProbe? currentProbe = null;
         long lastRecoveryOffer = 0;
         int recoveryAborted = 0;
-        RecoveredPath? recoveryVideo = null, activeRecovered = null;
+        RecoveredPath? recoveryVideo = null;
         var firstFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstStandbyFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task WatchQuicRecovery()
@@ -963,7 +1024,7 @@ internal static class VideoHostSession
                                 Volatile.Write(ref hostFallbackReason, null);
                                 Volatile.Write(ref recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
                                     candidate.SendRecoveredVideoAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null,
-                                    recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}"))));
+                                    recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}")), budget));
                                 Interlocked.Exchange(ref forceKeyFrame, 1);
                                 while (Volatile.Read(ref recoveryVideo) is not null)
                                     await Task.Delay(TimeSpan.FromMilliseconds(200), session.Token);

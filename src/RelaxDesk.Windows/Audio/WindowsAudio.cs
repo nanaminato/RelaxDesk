@@ -16,6 +16,8 @@ public sealed partial class WindowsAudio:IAudioEndpoint
     readonly string? selectedDevice;
     int SampleBytes => microphone ? 2 : AudioProtocol.FrameBytes;
     object? enumeratorObject,clientObject,service;
+    IAudioClock? renderClock;
+    ulong renderFrequency;
     IMMDevice? device;IAudioClient? client;uint capacity;bool started,disposed;
     SafeWaitHandle? captureEvent;
     nint audioScheduling;
@@ -88,6 +90,15 @@ public sealed partial class WindowsAudio:IAudioEndpoint
             if (capacity == 0 || capacity > (exclusive ? AudioProtocol.MaximumFrames : AudioProtocol.Rate))
                 throw new IOException("Unbounded audio endpoint buffer");
             iid=capture?typeof(IAudioCaptureClient).GUID:typeof(IAudioRenderClient).GUID;Check(client.GetService(ref iid,out service));
+            if (!capture)
+            {
+                iid = typeof(IAudioClock).GUID;
+                if (client.GetService(ref iid, out object clock) >= 0)
+                {
+                    renderClock = (IAudioClock)clock;
+                    _ = renderClock.GetFrequency(out renderFrequency);
+                }
+            }
             if (scheduledMicrophone)
             {
                 uint taskIndex = 0;
@@ -193,6 +204,13 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         previousFallback = fallback;
         return deviceDiscontinuity || changed;
     }
+    public (double Frames, long Timestamp100ns)? ReadPlaybackPosition()
+    {
+        if (renderClock is null || renderFrequency == 0 || renderClock.GetPosition(out ulong position, out ulong timestamp) != 0)
+            return null;
+        return (position * (double)AudioProtocol.Rate / renderFrequency, (long)timestamp);
+    }
+
     public Action<double>? PlaybackQueueMeasured { get; init; }
 
     public unsafe int Write(ReadOnlySpan<byte> samples)
@@ -223,6 +241,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         {
             try
             {
+                if (renderClock is not null) Marshal.ReleaseComObject(renderClock);
                 if (service is not null) Marshal.ReleaseComObject(service);
                 if (clientObject is not null) Marshal.ReleaseComObject(clientObject);
                 if (device is not null) Marshal.ReleaseComObject(device);
@@ -249,6 +268,13 @@ public sealed partial class WindowsAudio:IAudioEndpoint
     [DllImport("avrt.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AvRevertMmThreadCharacteristics(nint handle);
+
+    [ComImport, Guid("CD63314F-3FBA-4A1B-812C-EF96358728E7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioClock
+    {
+        [PreserveSig] int GetFrequency(out ulong frequency);
+        [PreserveSig] int GetPosition(out ulong position, out ulong qpcPosition);
+    }
 
     [StructLayout(LayoutKind.Sequential,Pack=2)] struct WaveFormat{public ushort Tag,Channels;public uint Rate,AverageBytes;public ushort Align,Bits,Extra;}
     [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

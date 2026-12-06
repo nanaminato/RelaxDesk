@@ -160,7 +160,7 @@ internal static class UnifiedSessionChecks
                         var offer = await Wire.Read(client.Control, ct);
                         try
                         {
-                            using var recovered = await client.ReattachAudio(offer, ct);
+                            using var recovered = await client.ReattachAudio(offer, ct) ?? throw new IOException("Missing reliable audio attachment");
                             Check(mode == "audio-recovery");
                             var restored = await AudioProtocol.Read(recovered, ct);
                             Check(restored.Sequence == 1 && restored.Discontinuity && restored.Data.SequenceEqual(new byte[] { 1, 2, 3, 4 }));

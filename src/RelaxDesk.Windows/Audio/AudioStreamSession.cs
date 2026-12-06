@@ -7,6 +7,7 @@ namespace RelaxDesk.Windows;
 public interface IAudioEndpoint:IDisposable
 {
     bool IsDefaultDevice();AudioFrame? Read();int Write(ReadOnlySpan<byte> samples);void Flush();
+    (double Frames, long Timestamp100ns)? ReadPlaybackPosition() => null;
 }
 
 // Owns only an optional audio stream. Never cancels the parent screen session.
@@ -245,6 +246,10 @@ public sealed class AudioStreamSession:IAsyncDisposable
     void Device()
     {
         byte[]? gainBuffer = null;
+        var drift = sending ? null : new AudioDriftCorrector();
+        byte[] scratch = sending ? [] : new byte[AudioDriftCorrector.ScratchBytes];
+        ReadOnlyMemory<byte> playbackSamples = default;
+        long lastPosition = 0;
         IAudioEndpoint? endpoint=null;int retries=0,seenFlush=0,silentStreak=0;long sequence=0,lastTimestamp=0;
         AudioFrame? pending=null;int offset=0;long lastCheck=0,seenDiscontinuity=0;bool discontinuity=true,invalidated=false;
         try
@@ -270,7 +275,7 @@ public sealed class AudioStreamSession:IAsyncDisposable
                             try{endpoint=factory();}
                             catch(System.Runtime.InteropServices.COMException e)when(unchecked((uint)e.HResult) is 0x88890004 or 0x80070490 or 0x88890010){Log($"audio_device_retry attempt={retries}");}
                         }
-                        invalidated=false;discontinuity=true;silentStreak=0;pending=null;incoming.Flush();continue;
+                        invalidated=false;discontinuity=true;silentStreak=0;pending=null;drift?.Reset();incoming.Flush();continue;
                     }
                 }
                 if(sending)
@@ -310,6 +315,7 @@ public sealed class AudioStreamSession:IAsyncDisposable
                     if(seenDiscontinuity!=boundary)
                     {
                         seenDiscontinuity=boundary;
+                        drift!.Reset();
                         // Push already removed older queued packets. Preserve the
                         // new packet and any newer samples while clearing stale
                         // partially submitted/device-buffered sound.
@@ -319,13 +325,25 @@ public sealed class AudioStreamSession:IAsyncDisposable
                     int requestedFlush=Volatile.Read(ref flush);
                     if(seenFlush!=requestedFlush)
                     {
-                        seenFlush=requestedFlush;incoming.Flush();pending=null;
+                        seenFlush=requestedFlush;incoming.Flush();pending=null;drift!.Reset();
                         try{endpoint.Flush();}catch(System.Runtime.InteropServices.COMException e)when(unchecked((uint)e.HResult)==0x88890004){invalidated=true;lastCheck=0;continue;}
                     }
                     if(Volatile.Read(ref muted)!=0){incoming.Flush();pending=null;}
                     else
                     {
-                        if(pending is null&&incoming.TryTake(out pending))offset=0;
+                        if (pending is null && incoming.TryTake(out pending))
+                        {
+                            offset = 0;
+                            if (Stopwatch.GetElapsedTime(lastPosition, now) >= TimeSpan.FromSeconds(5))
+                            {
+                                lastPosition = now;
+                                if (endpoint.ReadPlaybackPosition() is { } position)
+                                    drift!.ObserveOutput(position.Frames, position.Timestamp100ns);
+                            }
+                            int adjusted = drift!.Correct(pending!, scratch);
+                            playbackSamples = adjusted < 0 ? pending!.Data : scratch.AsMemory(0, adjusted);
+                            if (playbackSamples.IsEmpty) pending = null;
+                        }
                         if(pending is not null)
                         {
                             double skew = double.NaN;
@@ -337,13 +355,14 @@ public sealed class AudioStreamSession:IAsyncDisposable
                             {
                                 Interlocked.Increment(ref lateDrops);
                                 late?.Add(pending.Timestamp100ns, offset / AudioProtocol.FrameBytes,
-                                    (pending.Data.Length - offset) / AudioProtocol.FrameBytes);
+                                    (playbackSamples.Length - offset) / AudioProtocol.FrameBytes);
                                 pending=null;
                                 continue;
                             }
                             if(timing==AudioTiming.Wait){if(lifetime.Token.WaitHandle.WaitOne(5))break;continue;}
                             late?.Advance(pending.Timestamp100ns);
-                            ReadOnlySpan<byte> samples = pending.Data.AsSpan(offset);
+                            ReadOnlySpan<byte> samples = playbackSamples.Span.Slice(offset, Math.Min(playbackSamples.Length - offset,
+                                AudioProtocol.MaximumFrames * AudioProtocol.FrameBytes));
                             double gain = Volatile.Read(ref volume);
                             if (gain != 1)
                             {
@@ -357,7 +376,7 @@ public sealed class AudioStreamSession:IAsyncDisposable
                             if(written<0||written>samples.Length||written%4!=0)throw new IOException("Invalid audio render progress");
                             this.written?.Add(pending.Timestamp100ns, offset / AudioProtocol.FrameBytes,
                                 written / AudioProtocol.FrameBytes);
-                            offset+=written;if(offset==pending.Data.Length)pending=null;
+                            offset+=written;if(offset==playbackSamples.Length)pending=null;
                             // Refill available WASAPI capacity immediately, even
                             // across packet/partial-write boundaries. A 5ms wait
                             // can last a full Windows timer tick (~15.6ms), slower

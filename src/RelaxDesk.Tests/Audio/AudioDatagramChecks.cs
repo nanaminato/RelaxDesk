@@ -122,6 +122,19 @@ internal static class AudioDatagramChecks
         var highJitter = receiver.ReadStatistics();
         Check(highJitter.TargetMs > 40 && highJitter.TargetMs <= 120 && highJitter.BufferedMs == 200);
         Console.WriteLine("PASS audio Datagram burst recovery, adaptive jitter target and bounded expiry");
+        var oldPath = new OpusAudioDatagrams(carrier, budget, ticket, time);
+        var newPath = oldPath.CreateGeneration("fresh ticket");
+        oldPath.RouteTo(newPath);
+        oldPath.Retire();
+        await sender.Send(audio, 27, 5_400_000, false, default);
+        Check(oldPath.Dispatch(carrier.Last) && newPath.ReadStatistics().BufferedMs == 0);
+        await newPath.SendProbe(1, default);
+        Check(carrier.Last.Length == budget && oldPath.Dispatch(carrier.Last));
+        await newPath.WaitForProbe(1, default);
+        Check(newPath.ReadStatistics().BufferedMs == 0);
+        Check(AudioRecoveryProtocol.UpgradeDelay(0).TotalSeconds == 15 &&
+            AudioRecoveryProtocol.UpgradeDelay(1).TotalSeconds == 30 &&
+            AudioRecoveryProtocol.UpgradeDelay(20).TotalSeconds == 60);
         return assertions;
     }
 }

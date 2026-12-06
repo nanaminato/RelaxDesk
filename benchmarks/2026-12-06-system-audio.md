@@ -26,6 +26,12 @@
 
 Windows 完整套件通过 20,048 项，专项音频套件通过 542 项，Windows 模拟端点流测试通过 16 项。WPF Viewer/Host 回环还验证了音量、静音清理、三次模拟设备切换和设备恢复耗尽后视频继续播放。复用编解码器的麦克风 Opus/TLS 合成回环也通过。确定性缓冲测试注入 1%、3%、5%、10% 缺包，并检查重排、重复、过期、连续丢包后的重置及会话标识。测试通过合成路径验证按序提交及丢包补偿请求，没有物理声音。独立的 Relay 契约验证新票据与 TLS 绑定，真实跨网 P2P、Relay 和文件并发需要专门测量。
 
+## 同会话 Datagram 回升与漂移回归
+
+真实 Windows QUIC 回环先丢弃所有音频 Datagram，再保留黑洞直至首次回升探测失败。可靠音频持续前进。测试清除黑洞后验证 30 秒退避，随后确认六次载荷探测通过才切换，再注入 350、650 和 900 ms 的音频 Datagram 中断。音频保持在同一新流代次。整个测试收到 45 个控制 Pong，视频传输代次为 0，最大收帧间隔为 49 ms。收帧间隔来自软件接收时钟。另一项回环在首次 UDP 建链失败后保留可靠音频，完成新 QUIC 视频连接绑定后自动升级音频，期间收到 9 个控制 Pong。
+
+独立时钟模拟用 20 ms 立体声块运行五分钟，分别施加 ±400 ppm 的采集速率偏差与反向 ±200 ppm 的播放速率偏差，并加入时间戳抖动。输出总量距目标不超过 400 帧，约 8.3 ms 的样本时长。稳定同速率、立体声幅值与不连续后的估计重置也通过。Windows 全量回归 20,058 项，音频协议与播放专项 552 项。硬件设备的长期听感、时钟稳定性和物理音画同步仍需实测。
+
 ## Android 模拟器
 
 API 36 x86_64 模拟器安装了 Release APK。应用完成真实 Host 审批，使用 Opus/TCP/TLS 接收立体声音频，成功写入 AudioTrack，视频同时提交首帧。测试 APK 含 Opus 与许可，未包含原生 QUIC/ICE 库。Android Datagram、物理扬声器与 ARM64 真机播放仍待实测。通过 `scripts/test-android-emulator.py` 的 `--api 36 --quic-host <Host.dll> --require-opus-audio` 选项可复现，参数中的 Host DLL 须与 Windows Opus 库置于同一目录。
@@ -51,6 +57,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release -- --audio-core-contracts
 & $smoke $hostExe --audio-recovery-smoke
 & $smoke $hostExe --opus-audio-recovery-smoke
 & $smoke $hostExe --datagram-audio-recovery-smoke
+& $smoke $hostExe --datagram-audio-upgrade-smoke
+& $smoke $hostExe --audio-on-recovered-quic-smoke
 & $smoke $hostExe --quic-stream-audio-recovery-smoke
 & $smoke $hostExe --udp-unavailable-audio-smoke
 & $smoke --system-audio-codec-benchmark
@@ -61,4 +69,4 @@ dotnet run --project src/RelaxDesk.Tests -c Release -- --audio-core-contracts
 - 在 Windows Home 双机和 Android 真机分别运行 PCM、Opus 可靠流和 Datagram，覆盖 LAN、P2P、Relay 和移动网络。用同一路径和 workload 对照基础版本，重复执行延时、抖动、乱序和突发丢包，验证 FEC 实际产出、播放间隙及恢复耗时。弱网注入步骤见[弱网测试](../docs/WEAK-NETWORK-TESTING.md)。
 - 分别在高码率视频和大文件并发下跑 10 分钟，在不同端点和设备切换下跑 60 分钟。记录缓冲、迟到、PLC/FEC、设备/传输恢复、吞吐、CPU 和内存。
 - 用同步视听脉冲、相机及音频回采测量延迟与音画偏差。WASAPI padding、AudioTrack 写入和源/提交时钟估算可用于定位各阶段。
-- 依正式发布参数重建相同架构的有/无 Opus 包，测最终包体差值。独立音频回退目前固定在可靠附件，长会话内的 UDP 回升和样本级漂移校正仍待实现。
+- 依正式发布参数重建相同架构的有/无 Opus 包，测最终包体差值。

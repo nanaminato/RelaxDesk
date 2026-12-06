@@ -1,4 +1,5 @@
 using Android.Media;
+using System.Diagnostics;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Mobile;
@@ -33,6 +34,12 @@ internal sealed class AndroidAudioPlayer : IDisposable
         {
             using var decoder = opusBitrate == 0 ? null : new SystemAudioOpusReceiver();
             AudioTrack output = StartTrack();
+            var drift = new AudioDriftCorrector();
+            byte[] scratch = new byte[AudioDriftCorrector.ScratchBytes];
+            using var deviceTime = new AudioTimestamp();
+            long lastPosition = 0;
+            uint previousPosition = 0;
+            long extendedPosition = 0;
             int deviceRecoveries = 0;
             long sequence = 0, timestamp = 0;
             while (!ct.IsCancellationRequested && !disposed)
@@ -44,20 +51,41 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     throw new InvalidDataException("Replayed or regressed audio");
                 sequence = frame.Sequence;
                 timestamp = frame.Timestamp100ns;
-                if (muted) continue;
+                if (muted) { drift.Reset(); continue; }
                 if (frame.Discontinuity)
                 {
+                    drift.Reset();
+                    previousPosition = 0;
+                    extendedPosition = 0;
                     output.Pause();
                     output.Flush();
                     output.Play();
                 }
-                for (int offset = 0; offset < frame.Data.Length && !muted && !disposed && !ct.IsCancellationRequested;)
+                long now = Stopwatch.GetTimestamp();
+                if (Stopwatch.GetElapsedTime(lastPosition, now) >= TimeSpan.FromSeconds(10))
                 {
-                    int written = output.Write(frame.Data, offset, frame.Data.Length - offset, WriteMode.Blocking);
+                    lastPosition = now;
+                    if (output.GetTimestamp(deviceTime))
+                    {
+                        uint position = (uint)deviceTime.FramePosition;
+                        extendedPosition += unchecked(position - previousPosition);
+                        previousPosition = position;
+                        drift.ObserveOutput(extendedPosition, deviceTime.NanoTime / 100);
+                    }
+                }
+                int correctedBytes = drift.Correct(frame, scratch);
+                byte[] samples = correctedBytes < 0 ? frame.Data : scratch;
+                int length = correctedBytes < 0 ? frame.Data.Length : correctedBytes;
+                for (int offset = 0; offset < length && !muted && !disposed && !ct.IsCancellationRequested;)
+                {
+                    int written = output.Write(samples, offset, length - offset, WriteMode.Blocking);
                     const int deadObject = -6; // AudioTrack.ERROR_DEAD_OBJECT
                     if (written == deadObject && deviceRecoveries < 3)
                     {
                         deviceRecoveries++;
+                        drift.Reset();
+                        previousPosition = 0;
+                        extendedPosition = 0;
                         ReleaseTrack();
                         if (!disposed && !ct.IsCancellationRequested) output = StartTrack();
                         break; // Samples submitted to the lost endpoint are stale.
