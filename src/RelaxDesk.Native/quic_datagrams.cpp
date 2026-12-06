@@ -41,6 +41,7 @@ struct Endpoint {
     size_t start{}, queued{};
     uint64_t queueDrops{}, receivedDatagrams{};
     std::atomic<unsigned> sending{};
+    std::atomic<unsigned> videoSendLimit{QueueCap - 8};
     bool acceptsStreams{};
     std::array<std::unique_ptr<rd::ReliableStream>, 8> incomingStreams{};
 
@@ -276,7 +277,7 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_send(Endpoint* self, const uint
     // RDB1 is the system audio datagram type. Reserve room for short audio packets
     // when video is producing a burst of fragments on the same connection.
     const bool audio = length >= 32 && std::memcmp(data, "RDB1", 4) == 0;
-    const size_t limit = audio ? QueueCap : QueueCap - 8;
+    const size_t limit = audio ? QueueCap : self->videoSendLimit.load(std::memory_order_relaxed);
     if (self->sending.fetch_add(1) >= limit) {
         --self->sending;
         return Retry;
@@ -292,6 +293,12 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_send(Endpoint* self, const uint
         --self->sending;
     }
     return status;
+}
+
+extern "C" __declspec(dllexport) HRESULT rd_quic_video_send_limit(Endpoint* self, unsigned limit) {
+    if (limit < 8 || limit > QueueCap - 8) return E_INVALIDARG;
+    self->videoSendLimit.store(limit, std::memory_order_relaxed);
+    return S_OK;
 }
 
 extern "C" __declspec(dllexport) HRESULT rd_quic_receive(Endpoint* self, uint8_t* data, uint16_t capacity,

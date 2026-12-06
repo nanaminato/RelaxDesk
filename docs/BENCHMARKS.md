@@ -281,6 +281,22 @@ The probe sends 50 frames per case, starting a frame every 100 ms, through a loo
 
 The shaping case reordered 31 packet pairs. The 64 KiB loss result includes real QUIC congestion and sender/receiver queue behavior on this machine. It cannot be inferred from the independent-loss model, which treats each application datagram as an independent delivery event. This probe measures one startup and run per case on Windows loopback. The physical link and a comparison of congestion-control alternatives remain to be measured.
 
+#### QUIC video send queue under packet loss
+
+```powershell
+dotnet run --project src/RelaxDesk.Smoke -c Release -- --quic-datagram-send-queue build/mstsc-quic-congestion-native/Release/RelaxDesk.Native.dll
+```
+
+The same relay dropped every 100th downstream UDP packet. The probe sent 50 frames of 64 KiB per case and tested the limits in the order 248, 32, 96, 96, 32, 248. The limit caps pending video datagrams submitted to MsQuic. Eight slots remain reserved for audio.
+
+| Pending video limit | Complete frames per case | P95 across case results |
+| ---: | ---: | ---: |
+| 248 | 6 / 50 in both cases | 170.94–172.80 ms |
+| 96 | 5 / 50 in both cases | 109.55–139.50 ms |
+| 32 | 22 / 50 in both cases | 32.32–32.49 ms |
+
+Each case dropped 26–28 UDP packets. Frame P95 covers only completed frames. The production limit is 248. A production change needs comparisons on clean and shaped links, with burst traffic and concurrent audio.
+
 ### Host idle disconnect over pinned TLS
 
 ```powershell

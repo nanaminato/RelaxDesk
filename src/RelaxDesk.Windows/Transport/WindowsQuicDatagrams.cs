@@ -53,6 +53,9 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     [DllImport(Library, EntryPoint = "rd_quic_ready", CallingConvention = CallingConvention.Cdecl)]
     static extern int Ready(Handle endpoint, out ushort budget);
 
+    [DllImport(Library, EntryPoint = "rd_quic_video_send_limit", CallingConvention = CallingConvention.Cdecl)]
+    static extern int VideoSendLimit(Handle endpoint, uint limit);
+
     [DllImport(Library, EntryPoint = "rd_quic_send", CallingConvention = CallingConvention.Cdecl)]
     static extern int Send(Handle endpoint, byte[] data, ushort length);
 
@@ -87,6 +90,12 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     readonly Handle handle;
     readonly byte[] input = new byte[QuicMediaAttachment.MaxDatagramBytes];
     public int Port { get; }
+
+    public void SetVideoSendLimit(int limit)
+    {
+        if (limit is < 8 or > 248) throw new ArgumentOutOfRangeException(nameof(limit));
+        RequireSuccess(VideoSendLimit(handle, (uint)limit), "set video send limit");
+    }
 
     public byte SetSendDscp(byte requested)
     {

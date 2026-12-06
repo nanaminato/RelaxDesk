@@ -7,7 +7,7 @@ using RelaxDesk.Windows;
 
 internal static class QuicDatagramSmoke
 {
-    public static async Task Run(string native, bool pkcs12 = false, bool impairment = false)
+    public static async Task Run(string native, bool pkcs12 = false, bool impairment = false, bool queueComparison = false)
     {
         string library = Path.GetFullPath(native);
         NativeLibrary.SetDllImportResolver(typeof(WindowsQuicDatagrams).Assembly,
@@ -18,7 +18,12 @@ internal static class QuicDatagramSmoke
             : SessionCertificate.Create();
         try
         {
-            if (impairment)
+            if (queueComparison)
+            {
+                foreach (int limit in new[] { 248, 32, 96, 96, 32, 248 })
+                    await MeasureDelivery(certificate, 64 * 1024, dropEvery: 100, shaped: false, sendLimit: limit);
+            }
+            else if (impairment)
             {
                 await MeasureDelivery(certificate, 8 * 1024, dropEvery: 0, shaped: false);
                 await MeasureDelivery(certificate, 8 * 1024, dropEvery: 100, shaped: false);
@@ -35,10 +40,11 @@ internal static class QuicDatagramSmoke
         }
     }
 
-    static async Task MeasureDelivery(X509Certificate2 certificate, int bytes, int dropEvery, bool shaped)
+    static async Task MeasureDelivery(X509Certificate2 certificate, int bytes, int dropEvery, bool shaped, int? sendLimit = null)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var host = WindowsQuicDatagrams.Listen(IPAddress.Loopback, certificate);
+        if (sendLimit is int limit) host.SetVideoSendLimit(limit);
         await using var relay = new UdpLossRelay(new(IPAddress.Loopback, host.Port));
         using var viewer = WindowsQuicDatagrams.Connect(relay.Endpoint, certificate);
         int budget = Math.Min(await host.WaitForBudget(deadline.Token), await viewer.WaitForBudget(deadline.Token));
@@ -70,7 +76,7 @@ internal static class QuicDatagramSmoke
             throw new IOException("QUIC delivery probe did not exercise its configured path");
         samples.Sort();
         Console.WriteLine(FormattableString.Invariant(
-            $"QUIC delivery payload_bytes={bytes} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay.Dropped} reordered_pairs={relay.ReorderedPairs} frame_p95_ms={samples[(int)Math.Ceiling(samples.Count * .95) - 1]:F2}"));
+            $"QUIC delivery payload_bytes={bytes} packet_budget={budget} send_limit={sendLimit ?? 248} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay.Dropped} reordered_pairs={relay.ReorderedPairs} frame_p95_ms={samples[(int)Math.Ceiling(samples.Count * .95) - 1]:F2}"));
 
         async Task Receive()
         {
