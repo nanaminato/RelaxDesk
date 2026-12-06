@@ -88,6 +88,8 @@ Host 现在先将 BGRA 采集帧打包为 BGR24，再写入同一个 FFmpeg 进�
 
 生产 Host 的 2560×1440 HDR 滚动文字 TLS 回环固定同一 Host 和 FFmpeg，仅交换 Viewer。每个 Viewer 测三轮，每轮 60 个不同标记。Viewer 解码 P95 从 24.94–25.49 ms 降至 19.29–19.53 ms。绘制请求至 WPF 位图提交 P95 从 148.20–158.39 ms 变为 144.67–156.66 ms，提交速率从 18.41–19.28 变为 18.51–18.96 FPS，三轮间有波动。此结果止于位图提交，双机与显示器发光时刻仍待测量。[生产回环运行方法](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
 
+Host 端也对照了 FFmpeg 标准输入与 64 KiB、256 KiB 像素管道。1080p、1440p 和 4K 每种配置各测两轮，每轮 30 张不同的合成帧。同一尺寸所有编码码流的 SHA-256 一致。1440p 编码 P95 分别为 8.35–8.53、8.20–8.32、8.23–8.33 ms，4K 分别为 18.26–18.44、18.94–18.98、18.60–18.63 ms。用同一 Viewer 做三对 1440p 实屏回环，标准输入与 256 KiB 管道的编码 P95 范围分别为 20.89–21.21 和 20.54–21.14 ms，位图提交范围分别为 18.63–19.29 和 18.73–19.11 FPS。保留 Host 的标准输入管道。试验补丁和日志位于 `build/mstsc-444-encoder-pipe`。
+
 Release 构建和 306 项媒体设置及自动画质核心检查通过。4:4:4 分辨率切换（含禁用硬件内建指令）、协商与呈现、FFmpeg 重启、回退到 4:2:0 及背压场景均通过。日志位于 `build/mstsc-444-output-pipe`。
 
 此前也测试了 FFmpeg 直接输出平面 GBR 并在 Viewer 中交错为 BGRA。两轮 4K 总解码 P50 为 41.49–42.75 ms，原 BGR24 为 43.28–43.62 ms，且平面路径需额外保留约 23.7 MiB 缓冲，因此继续使用原地扩展的 BGR24。平面格式试验日志位于 `build/mstsc-444-planar-viewer/pixel-format-ab.txt`。
