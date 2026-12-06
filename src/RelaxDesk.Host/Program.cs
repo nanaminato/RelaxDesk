@@ -305,6 +305,12 @@ if (args is ["--codec-benchmark"])
     catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
     return;
 }
+if (args is ["--codec-runtime-bitrate", "software" or "hardware"])
+{
+    try { CodecVerification.MeasureRuntimeBitrate(args[1] == "hardware"); }
+    catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+    return;
+}
 if (args is ["--codec-paced-1080p" or "--codec-paced-1440p", "software" or "hardware"])
 {
     bool fullHd = args[0] == "--codec-paced-1080p";

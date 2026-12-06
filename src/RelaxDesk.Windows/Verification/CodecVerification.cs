@@ -6,6 +6,67 @@ namespace RelaxDesk.Windows;
 
 public static class CodecVerification
 {
+    public static void MeasureRuntimeBitrate(bool hardware)
+    {
+        const int width = 1280, height = 720, fps = 30;
+        const int initialBitrate = 8_000_000, newBitrate = 2_000_000;
+        const int blockSize = 8, warmupFrames = 90, measuredFrames = 90;
+        using var runtime = MediaFoundationLifetime.TryStart();
+        var pixels = new byte[width * height * 4];
+        string name;
+        int updateStatus;
+        EncoderRateControl? immediateReadback;
+        (int frames, double mbps, EncoderRateControl? readback) before, after, fresh;
+        int frameIndex = 0;
+        using (var encoder = new H264Encoder(null, width, height, hardware, fps, initialBitrate))
+        {
+            name = encoder.Name;
+            before = Measure(encoder);
+            updateStatus = encoder.SetBitrateStatus(newBitrate);
+            immediateReadback = encoder.ReadRateControl();
+            after = Measure(encoder);
+        }
+        frameIndex = 0;
+        using (var encoder = new H264Encoder(null, width, height, hardware, fps, newBitrate))
+        {
+            if (encoder.Name != name) throw new IOException("The fresh bitrate control selected a different encoder");
+            fresh = Measure(encoder);
+        }
+        if (!GraphicsDiagnostics.Resources().Empty) throw new IOException("Runtime bitrate probe leaked native resources");
+        Console.WriteLine("runtime_bitrate " + JsonSerializer.Serialize(new
+        {
+            name, width, height, fps, initialBitrate, newBitrate, warmupFrames, measuredFrames,
+            status = $"0x{updateStatus:X8}", immediateReadback,
+            before = new { before.frames, before.mbps, before.readback },
+            after = new { after.frames, after.mbps, after.readback },
+            fresh = new { fresh.frames, fresh.mbps, fresh.readback }
+        }));
+
+        (int frames, double mbps, EncoderRateControl? readback) Measure(H264Encoder encoder)
+        {
+            // Replay the same changing image workload for every rate and encoder instance.
+            var random = new Random(1234);
+            long bytes = 0;
+            int frames = 0;
+            for (int sample = 0; sample < warmupFrames + measuredFrames; sample++)
+            {
+                for (int y = 0; y < height; y += blockSize)
+                for (int x = 0; x < width; x += blockSize)
+                {
+                    byte light = (byte)random.Next(16, 236);
+                    for (int row = y; row < y + blockSize; row++)
+                        pixels.AsSpan((row * width + x) * 4, blockSize * 4).Fill(light);
+                }
+                var packet = encoder.EncodeBgra(pixels, frameIndex++ * 10_000_000L / fps, forceKeyFrame: sample == 0);
+                if (sample < warmupFrames || packet is null) continue;
+                frames++;
+                bytes += packet.Data.Length;
+            }
+            if (frames == 0) throw new IOException("Runtime bitrate probe received no encoded frames");
+            return (frames, bytes * 8d * fps / measuredFrames / 1_000_000, encoder.ReadRateControl());
+        }
+    }
+
     public static async Task MeasureEncoderLifetimeWithRuntime(bool submitFrames)
     {
         using var runtime = MediaFoundationLifetime.TryStart() ?? throw new IOException("Media Foundation could not start");
