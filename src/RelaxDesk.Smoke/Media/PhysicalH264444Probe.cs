@@ -92,10 +92,13 @@ internal static class PhysicalH264444Probe
                 metrics?.Add("tls_write", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 metrics?.Frame(payload.Length);
             }
-            Console.WriteLine($"capture_backend={capture.Name} fresh={Measured - cacheHits} cached={cacheHits} readback_allocated_bytes={readbackAllocated}");
+            PipelineSnapshot result = metrics!.Snapshot(0, 0);
+            int freshFrames = Measured - cacheHits;
+            Console.WriteLine(FormattableString.Invariant(
+                $"capture_backend={capture.Name} fresh={freshFrames} cached={cacheHits} fresh_fps={freshFrames / result.ElapsedSeconds:F2} cached_fps={cacheHits / result.ElapsedSeconds:F2} readback_allocated_bytes={readbackAllocated}"));
             if (capture is DxgiCaptureBackend nativeCapture)
                 Console.WriteLine("capture_color=" + nativeCapture.ColorStatus);
-            return metrics!.Snapshot(0, 0);
+            return result;
         }
 
         PipelineSnapshot Consume()
