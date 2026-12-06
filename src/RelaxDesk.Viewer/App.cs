@@ -990,6 +990,8 @@ public sealed partial class ViewerWindow : Window
                         var pixels = decoder.DecodePooled(frame);
                         if (pixels is not null)
                         {
+                            if (frame.Codec == MediaCodec.H264444)
+                                metrics.Add("decode_h264_444", pixels.DecodeMilliseconds);
                             Interlocked.Add(ref readbackBytes, checked((long)pixels.Timing.ReadbackBytes));
                             if (!decoded.Write((pixels, transport, receivedAt))) pixels.Dispose();
                         }

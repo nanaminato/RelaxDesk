@@ -269,7 +269,7 @@ public sealed partial class ViewerWindow
                             window.settingsCodec != MediaCodec.H264444);
                         var pipeline = window.statisticsSource?.Invoke().Pipeline ??
                             throw new IOException("Expected 4:4:4 pipeline statistics");
-                        var decode = pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode");
+                        var decode = pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode_h264_444");
                         if (window.settingsCodec != MediaCodec.H264444 || decode is not { Samples: >= 60 } ||
                             pipeline.ApplicationBytes <= 0 || window.gpuViewportActive)
                             throw new IOException("Sustained 4:4:4 playback fell back or did not use the bitmap decoder");
@@ -277,6 +277,8 @@ public sealed partial class ViewerWindow
                         Console.WriteLine(FormattableString.Invariant(
                             $"PASS sustained WPF 4:4:4 frames={displayed} fps={displayed / clock.Elapsed.TotalSeconds:F2} decode_p50_ms={decode.P50Milliseconds:F2} decode_p95_ms={decode.P95Milliseconds:F2}"));
                     }
+                    else if (window.statisticsSource?.Invoke().Pipeline.Stages.Any(stage => stage.Name == "decode_h264_444") != false)
+                        throw new IOException("4:2:0 fallback reported a 4:4:4 decode sample");
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode} negotiated and rendered: {media}");
                     window.Close(); app.Shutdown(); return;
