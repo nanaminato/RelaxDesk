@@ -10,11 +10,13 @@ public sealed record ViewerLoginName(string Endpoint, string UserName);
 // Local preferences and login names only; never passwords or Host grants.
 public sealed record ViewerPreferences
 {
+    public static ViewerPreferences OfficeDefaults => VideoExperiencePresets.Apply(new(), VideoExperiencePreset.Office);
     public int Format { get; init; } = 2;
     public bool FullScreen { get; init; } = true;
     public bool Gpu { get; init; } = true;
     public VideoDecodeMode DecodeMode { get; init; }
     public VideoEncoderPreference EncoderPreference { get; init; }
+    public VideoExperiencePreset ExperiencePreset { get; init; }
     public bool RememberConnections { get; init; } = true;
     public int Network { get; init; }
     public int FileRate { get; init; }
@@ -33,7 +35,8 @@ public sealed record ViewerPreferences
 
     public void Validate()
     {
-        if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) || !Enum.IsDefined(DecodeMode) || !Enum.IsDefined(EncoderPreference) || !new ViewportOptions(Zoom).Valid)
+        if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) ||
+            !Enum.IsDefined(DecodeMode) || !Enum.IsDefined(EncoderPreference) || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));
         if (!double.IsFinite(MicrophoneGain) || MicrophoneGain is < 0 or > 1 ||
@@ -61,7 +64,7 @@ public sealed class ViewerPreferencesStore(string file)
     public ViewerPreferences Load()
     {
         Guard();
-        if (!File.Exists(path)) return new();
+        if (!File.Exists(path)) return ViewerPreferences.OfficeDefaults;
         using var input = File.OpenRead(path);
         if (input.Length > 16_384) throw new InvalidDataException("Preferences file too large");
         var result = JsonSerializer.Deserialize<ViewerPreferences>(input) ?? throw new InvalidDataException("Missing preferences");

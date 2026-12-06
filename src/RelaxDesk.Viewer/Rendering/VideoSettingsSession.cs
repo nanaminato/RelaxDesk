@@ -64,6 +64,8 @@ public sealed partial class ViewerWindow
     {
         var model=videoSettingsSession;if(model is null||!model.Ready||session is null||session.IsCancellationRequested)return;
         if(settingsCodec!=MediaCodec.H264)bitrate=model.Current.Bitrate;
+        if (allowVideoScaling && preferences.AutomaticVideoQuality && preferences.VideoMaximumHeight is int cap)
+            maximumHeight = Math.Min(maximumHeight ?? cap, cap);
         if(fps!=model.Current.FramesPerSecond||bitrate!=model.Current.Bitrate||maximumHeight!=model.Current.MaximumHeight)
         {
             var request=model.Request(fps,bitrate,maximumHeight);

@@ -30,7 +30,7 @@ internal sealed class ComputerLibrary(string directory)
     public ViewerPreferences DefaultPreferences()
     {
         try { return new ViewerPreferencesStore(Path.Combine(directory, "viewer.json")).Load(); }
-        catch (Exception error) when (StorageError(error)) { return new(); }
+        catch (Exception error) when (StorageError(error)) { return ViewerPreferences.OfficeDefaults; }
     }
 
     SavedComputers Import(ConnectionEndpoint[] history)

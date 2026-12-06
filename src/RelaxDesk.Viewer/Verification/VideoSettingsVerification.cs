@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "video-policy" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":mode=="video-policy"?"test-video-policy":mode=="hardware-encode-fallback"?"test-software":mode=="encoder-runtime-fallback"?"test-runtime-fallback":"test-hardware"})info.ArgumentList.Add(value);
@@ -44,7 +44,9 @@ public sealed partial class ViewerWindow
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
-        window.allowVideoScalingForVerification = mode == "video-policy";
+        window.allowVideoScalingForVerification = mode is "video-policy" or "experience-preset";
+        if (mode == "experience-preset")
+            window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
         if (mode is "software-encode" or "hardware-encode-fallback")
             window.videoEncoderPreference.SelectedIndex = (int)(mode == "software-encode"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
@@ -68,6 +70,17 @@ public sealed partial class ViewerWindow
             try
             {
                 running=window.ConnectVideo();await Until(()=>window.videoSettingsSession?.Ready==true);
+                if (mode == "experience-preset")
+                {
+                    await Until(() => window.videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 30,
+                        Bitrate: 6_000_000, MaximumHeight: 1080, Generation: 2 } } &&
+                        window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
+                    if (window.nativeView is not null || window.preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Compatibility)
+                        throw new IOException("Compatibility preset did not preserve its bitmap and saved settings");
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS compatibility preset applied software encoding, bitmap rendering and live video limits");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode == "encoder-runtime-fallback")
                 {
                     await Until(() => window.sessionToolbar?.MediaPathText.Contains(

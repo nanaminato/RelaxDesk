@@ -103,6 +103,7 @@ public sealed partial class ComputerManagerWindow
                     ((TextBox)editor.FindName("loginName")).Text = "fixture-user";
                     ((PasswordBox)editor.FindName("token")).Password = password;
                     ((CheckBox)editor.FindName("rememberCredentials")).IsChecked = true;
+                    ((ComboBox)editor.FindName("experiencePreset")).SelectedValue = VideoExperiencePreset.LowBandwidth;
                     var save = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.Save")));
                     save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }) ?? throw new IOException("Add editor did not save");
@@ -110,11 +111,15 @@ public sealed partial class ComputerManagerWindow
                 var device = fixtureStore.Load()!.Entries.Single();
                 credentialIds.Add(device.CredentialId!.Value);
                 Check(device.Endpoint?.Port == port && window.library.ReadCredential(device)?.Password == password, "save and Credential Manager round trip");
+                Check(device.Preferences is { ExperiencePreset: VideoExperiencePreset.LowBandwidth, FramesPerSecond: 15,
+                    Bitrate: 2_000_000, VideoMaximumHeight: 720 }, "device experience preset persisted");
                 Check(!File.ReadAllText(Path.Combine(root, "devices.json")).Contains(password, StringComparison.Ordinal), "no plaintext password");
                 Check(Editor(device, editor =>
                 {
                     var editorHost = (TextBox)editor.FindName("host");
                     Check(editorHost.Text == "127.0.0.1", "editor loads saved address");
+                    Check(Equals(((ComboBox)editor.FindName("experiencePreset")).SelectedValue, VideoExperiencePreset.LowBandwidth),
+                        "editor loads saved experience preset");
                     editorHost.Text = "localhost";
                     editor.Close();
                 }) is null && fixtureStore.Load()!.Entries.Single().Endpoint?.Address == "127.0.0.1", "cancel leaves saved configuration intact");

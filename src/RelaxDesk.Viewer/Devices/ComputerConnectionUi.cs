@@ -92,13 +92,8 @@ public sealed partial class ViewerWindow
             MaxLength = 264, Text = device?.RequiredDirectEndpoint?.ToString() ?? ""
         };
 
-        var height = new ComboBox { SelectedValuePath = "Tag", Margin = new Thickness(0, 0, 0, 10) };
-        height.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Common.Automatic"));
-        foreach (int pixels in new[] { 720, 1080, 1440, 2160 })
-            height.Items.Add(new ComboBoxItem { Content = $"{pixels}p", Tag = pixels });
-        height.SelectedValue = preferences.VideoMaximumHeight ?? 0;
         var aliases = (device?.AdditionalDirectoryAliases ?? []).ToList();
-        ConfigureComputerEditor(device, name, height, additionalAddresses, path, requiredAddress, directories ?? [], rememberDirectory, aliases);
+        ConfigureComputerEditor(device, name, additionalAddresses, path, requiredAddress, directories ?? [], rememberDirectory, aliases);
 
         connect.Visibility = Visibility.Collapsed;
         connect.IsDefault = false;
@@ -160,9 +155,8 @@ public sealed partial class ViewerWindow
                 path.Focus();
                 return;
             }
-            int limit = height.SelectedValue is int pixels ? pixels : 0;
             var record = new SavedComputer(device?.Id ?? Guid.NewGuid(), title, endpoint, relayTarget, user,
-                preferences with { LoginNames = [], VideoMaximumHeight = limit == 0 ? null : limit }, null,
+                preferences with { LoginNames = [] }, null,
                 device?.Favorite ?? false, device?.CreatedAt ?? DateTimeOffset.UtcNow, device?.LastConnectedAt)
                 { AdditionalEndpoints = additional.Length == 0 ? null : additional,
                     PathPreference = pathPreference, RequiredDirectEndpoint = required };
@@ -184,7 +178,7 @@ public sealed partial class ViewerWindow
         return result;
     }
 
-    void ConfigureComputerEditor(SavedComputer? device, TextBox name, ComboBox height, TextBox additionalAddresses,
+    void ConfigureComputerEditor(SavedComputer? device, TextBox name, TextBox additionalAddresses,
         ComboBox path, TextBox requiredAddress,
         IReadOnlyList<DeviceDirectorySettings> directories, Func<DeviceDirectorySettings, Task>? rememberDirectory,
         List<DeviceRelayTarget> aliases)
@@ -346,7 +340,8 @@ public sealed partial class ViewerWindow
             UpdateRoute();
         };
 
-        display.Children.Add(Pair(Field(pictureMode, "Viewer.PictureMode"), Field(height, "Devices.Resolution"), new GridLength(1, GridUnitType.Star)));
+        display.Children.Add(Field(experiencePreset, "Viewer.ExperiencePreset"));
+        display.Children.Add(Pair(Field(pictureMode, "Viewer.PictureMode"), Field(videoMaximumHeight, "Devices.Resolution"), new GridLength(1, GridUnitType.Star)));
         display.Children.Add(Pair(Field(videoFrameRate, "Viewer.FrameRateLimit"), Field(videoBitrate, "Viewer.VideoBitrate"), new GridLength(1, GridUnitType.Star)));
         Move(autoConnectionQuality, display);
         Move(startFullScreen, display);

@@ -380,14 +380,15 @@ public sealed partial class ComputerManagerWindow : Window
     }
 
     static ViewerPreferences MergeSessionPreferences(ViewerPreferences saved, ViewerPreferences before, ViewerPreferences after) =>
-        saved with
+        VideoExperiencePresets.WithMatchingPreset(saved with
         {
+            ExperiencePreset = before.ExperiencePreset != after.ExperiencePreset ? after.ExperiencePreset : saved.ExperiencePreset,
             FramesPerSecond = before.FramesPerSecond != after.FramesPerSecond ? after.FramesPerSecond : saved.FramesPerSecond,
             Bitrate = before.Bitrate != after.Bitrate ? after.Bitrate : saved.Bitrate,
             VideoMaximumHeight = before.VideoMaximumHeight != after.VideoMaximumHeight ? after.VideoMaximumHeight : saved.VideoMaximumHeight,
             AutomaticVideoQuality = before.AutomaticVideoQuality != after.AutomaticVideoQuality ? after.AutomaticVideoQuality : saved.AutomaticVideoQuality,
             Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
-        };
+        });
 
     Task ChangeDevice(Guid id, Func<SavedComputer, SavedComputer> change) => Write(() => library.Change(current =>
         current with { Entries = current.Entries.Select(entry => entry.Id == id ? change(entry) : entry).ToArray() }));

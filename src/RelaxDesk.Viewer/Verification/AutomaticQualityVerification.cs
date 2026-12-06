@@ -28,6 +28,23 @@ public sealed partial class ViewerWindow
                 string fixtureDirectory = Path.Combine(Path.GetFullPath(fixtures), Guid.NewGuid().ToString("N"));
                 var store = new ViewerPreferencesStore(Path.Combine(fixtureDirectory, "viewer.json"));
                 window.preferencesStore = store;
+                Check(store.Load() is { ExperiencePreset: VideoExperiencePreset.Office, AutomaticVideoQuality: true });
+                window.experiencePreset.SelectedValue = VideoExperiencePreset.TextClarity;
+                Check(window.preferences is { H264444: true, Bitrate: 16_000_000, Zoom: 100 });
+                window.experiencePreset.SelectedValue = VideoExperiencePreset.Motion;
+                Check(window.preferences is { H264444: false, FramesPerSecond: 60, Bitrate: 30_000_000,
+                    EncoderPreference: VideoEncoderPreference.HardwarePreferred });
+                window.experiencePreset.SelectedValue = VideoExperiencePreset.Compatibility;
+                Check(window.preferences is { Gpu: false, DecodeMode: VideoDecodeMode.Software,
+                    EncoderPreference: VideoEncoderPreference.SoftwareOnly, VideoMaximumHeight: 1080 });
+                window.videoMaximumHeight.SelectedValue = 1440;
+                Check(window.preferences is { ExperiencePreset: VideoExperiencePreset.Custom, VideoMaximumHeight: 1440,
+                    DecodeMode: VideoDecodeMode.Software });
+                window.experiencePreset.SelectedValue = VideoExperiencePreset.LowBandwidth;
+                await window.preferencesOperation;
+                Check(store.Load() is { ExperiencePreset: VideoExperiencePreset.LowBandwidth, FramesPerSecond: 15,
+                    Bitrate: 2_000_000, VideoMaximumHeight: 720, AutomaticVideoQuality: true });
+                window.experiencePreset.SelectedValue = VideoExperiencePreset.Office;
                 window.SetOptionsExpanded(true); window.connectionOptions.SelectedIndex = 2;
                 window.videoFrameRate.SelectedValue = 144; window.videoBitrate.SelectedValue = 100_000_000;
                 window.videoEncoderPreference.SelectedIndex = (int)VideoEncoderPreference.SoftwareOnly;
@@ -82,6 +99,14 @@ public sealed partial class ViewerWindow
                 window.autoConnectionQuality.IsChecked = true;
                 window.ObserveAutomaticVideoQuality(Sample(20,2000)); Check(window.outgoing.Depth == 0); // Older Host.
                 window.EndVideoSettings(); Check(window.videoSettingsSession is null);
+                window.preferences = VideoExperiencePresets.Apply(window.preferences, VideoExperiencePreset.LowBandwidth);
+                window.settingsCodec = MediaCodec.H264;
+                window.allowVideoScaling = true;
+                window.videoSettingsSession = new(VideoSettingsProtocol.Default, clock);
+                window.videoSettingsSession.Presented(Frame(1));
+                window.RequestVideoSettings(15, 2_000_000, 1080);
+                Check(window.outgoing.TryRead(out command) && command?.VideoSettings is { MaximumHeight: 720 });
+                window.EndVideoSettings();
                 Console.WriteLine($"PASS {checks} automatic quality WPF/state checks: Advanced controls/save, bounded auto request, ACK/keyframe/pending barrier, unchanged saved caps, toolbar manual override, old Host and teardown; synthetic metrics, no bandwidth claim");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }

@@ -30,6 +30,14 @@ public sealed partial class ViewerWindow
             check.Checked += (_, _) => SavePreferences();
             check.Unchecked += (_, _) => SavePreferences();
         }
+        experiencePreset.SelectionChanged += (_, _) =>
+        {
+            if (loadingPreferences || experiencePreset.SelectedValue is not VideoExperiencePreset preset) return;
+            preferences = VideoExperiencePresets.Apply(preferences, preset);
+            if (preset != VideoExperiencePreset.Custom) ApplyPreferences();
+            SavePreferences();
+        };
+        videoMaximumHeight.SelectionChanged += (_, _) => SavePreferences();
         videoEncoderPreference.SelectionChanged += (_, _) => SavePreferences();
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
         audioQuality.SelectionChanged += (_, _) => SavePreferences();
@@ -43,6 +51,7 @@ public sealed partial class ViewerWindow
     CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality];
     void ApplyPreferences()
     {
+        preferences = VideoExperiencePresets.WithMatchingPreset(preferences);
         loadingPreferences = true;
         try
         {
@@ -64,6 +73,11 @@ public sealed partial class ViewerWindow
     }
     void ConfigureVideoPreferenceChoices()
     {
+        foreach (var preset in Enum.GetValues<VideoExperiencePreset>())
+            experiencePreset.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = preset }, "Content", $"Viewer.Preset.{preset}"));
+        videoMaximumHeight.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Viewer.OriginalResolution"));
+        foreach (int height in new[] { 720, 1080, 1440, 2160 })
+            videoMaximumHeight.Items.Add(new ComboBoxItem { Content = $"{height}p", Tag = height });
         foreach (int fps in new[] { 15, 30, 60, 120, 144 })
             videoFrameRate.Items.Add(new ComboBoxItem { Content = $"{fps} FPS",Tag = fps });
         foreach (int rate in VideoBitrateChoices.BitsPerSecond)
@@ -80,6 +94,8 @@ public sealed partial class ViewerWindow
                     combo.Items.Add(new ComboBoxItem { Content = label,Tag = value });
                 combo.SelectedValue = value;
             }
+            experiencePreset.SelectedValue = preferences.ExperiencePreset;
+            videoMaximumHeight.SelectedValue = preferences.VideoMaximumHeight ?? 0;
             Select(videoFrameRate, preferences.FramesPerSecond, $"{preferences.FramesPerSecond} FPS");
             Select(videoBitrate, preferences.Bitrate, VideoBitrateChoices.Label(preferences.Bitrate));
             autoConnectionQuality.IsChecked = preferences.AutomaticVideoQuality;
@@ -97,6 +113,7 @@ public sealed partial class ViewerWindow
             FileRate = Math.Max(0, fileRateLimit.SelectedIndex), Zoom = CurrentViewport.Zoom,
             FramesPerSecond = videoFrameRate.SelectedValue is int fps ? fps : preferences.FramesPerSecond,
             Bitrate = videoBitrate.SelectedValue is int bitrate ? bitrate : preferences.Bitrate,
+            VideoMaximumHeight = videoMaximumHeight.SelectedValue is int height ? height == 0 ? null : height : preferences.VideoMaximumHeight,
             EncoderPreference = videoEncoderPreference.SelectedIndex >= 0 ? (VideoEncoderPreference)videoEncoderPreference.SelectedIndex : preferences.EncoderPreference,
             DecodeMode = videoDecodeMode.SelectedIndex >= 0 ? (VideoDecodeMode)videoDecodeMode.SelectedIndex : preferences.DecodeMode,
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : preferences.AudioQuality,
@@ -105,6 +122,13 @@ public sealed partial class ViewerWindow
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,
             MicrophoneDeviceId = microphoneDeviceId, MicrophoneGain = microphoneGain, MicrophoneMuted = microphoneMuted
         };
+        preferences = VideoExperiencePresets.WithMatchingPreset(preferences);
+        if (!Equals(experiencePreset.SelectedValue, preferences.ExperiencePreset))
+        {
+            loadingPreferences = true;
+            try { experiencePreset.SelectedValue = preferences.ExperiencePreset; }
+            finally { loadingPreferences = false; }
+        }
         if (previousAutomatic != preferences.AutomaticVideoQuality) AutomaticVideoModeChanged();
         if (appliedDevicePreferences is { } applied && applied != preferences)
         {

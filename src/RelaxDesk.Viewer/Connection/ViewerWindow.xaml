@@ -182,6 +182,9 @@
                                         <ComboBoxItem Content="{ui:Loc Viewer.AudioQualityHigh}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.AudioQualityLossless}" />
                                     </ComboBox>
+                                    <Label Content="{ui:Loc Viewer.ExperiencePreset}" Target="{Binding ElementName=experiencePreset}"
+                                           Padding="0" Margin="0,0,0,6" />
+                                    <ComboBox x:Name="experiencePreset" SelectedValuePath="Tag" Margin="0,0,0,12" />
                                     <Label Content="{ui:Loc Viewer.PictureMode}" Target="{Binding ElementName=pictureMode}"
                                            Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="pictureMode" SelectedIndex="0" Margin="0,0,0,12">
@@ -191,6 +194,9 @@
                                     </ComboBox>
                                     <TextBlock Text="{ui:Loc Viewer.PictureLosslessHint}" TextWrapping="Wrap"
                                                Foreground="#52647E" Margin="0,0,0,12" />
+                                    <Label Content="{ui:Loc Viewer.VideoResolution}" Target="{Binding ElementName=videoMaximumHeight}"
+                                           Padding="0" Margin="0,0,0,6" />
+                                    <ComboBox x:Name="videoMaximumHeight" SelectedValuePath="Tag" Margin="0,0,0,12" />
                                     <CheckBox x:Name="startFullScreen" Content="{ui:Loc Viewer.StartFullScreen}" IsChecked="True" />
                                     <TextBlock Text="{ui:Loc Viewer.EncoderPreference}" />
                                     <ComboBox x:Name="videoEncoderPreference" Margin="0,0,0,12"
