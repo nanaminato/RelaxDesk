@@ -34,3 +34,14 @@ python scripts/test-summarize-renderers.py
 ```
 
 The first uses its own real process for identity/CPU/memory contracts without desktop/input operations. Python uses invented fixtures to verify summary integrity; those values are not benchmark samples. Record each run's version, exit status and limitations. Current measurements are listed in the [benchmark index](../benchmarks/README.md).
+
+## Remote GPU collection
+
+Start password sharing in the Host window. On the Viewer computer, save the Host credentials and verify the fingerprint in a normal connection, then disconnect. Keep the desktop active during the Auto recovery sample so that both transports receive frames. Approve the connection in the Host window if prompted.
+
+```powershell
+./scripts/benchmark-renderers.ps1 -ArtifactsDirectory build/my-artifacts -OutputDirectory benchmarks/my-remote-gpu -Modes desktop-gpu-udp,desktop-gpu-auto-recovery -CaptureHostAddress <IP> -CaptureHostPort 48200 -CaptureHostUser <user>
+python scripts/summarize-renderers.py benchmarks/my-remote-gpu --modes desktop-gpu-udp desktop-gpu-auto-recovery
+```
+
+Both modes use timed samples and collect GPU presentation and resources from the local Viewer. The summary leaves Host encode and resource measurements unavailable. Collect Host-side resources on the Host computer when needed. The run manifest identifies the binaries and environment on the Viewer computer. Use the physical acceptance checklist to record the actual network and hardware.

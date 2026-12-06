@@ -182,6 +182,8 @@ Viewer 的位图逐屏窗口会在直连会话中请求独立媒体，并用当�
 
 一次完整解决方案构建后的四项逐屏实机检查均通过。要验收真实桌面经网络到 Viewer GPU 的路径，先在 Host 窗口启动密码共享，通过正常连接保存匹配的账号与已验证指纹，再运行 `scripts/verify.ps1 -Capture -CaptureHostAddress <IP> -CaptureHostPort <端口> -CaptureHostUser <用户名>`。Host 若显示授权提示，由操作者审批。也可单独运行 `RelaxDesk.Viewer.exe --remote-gpu-probe <IP> <端口> <用户名> tcp`。加 `-Quic` 会继续检查强制 UDP 和 Auto 恢复。未提供目标地址和账号时，脚本会报告跳过远程 GPU 验收，继续保留本机采集结果。
 
+两项远端 GPU 渲染基准现沿用相同的密码和指纹入口。[基准采集方式](BENCHMARK-COLLECTION.md#remote-gpu-collection) 本机合成 Host 分别审批了强制 UDP 与 Auto 恢复请求。GPU 呈现分别为 540 帧及 213 帧，整帧读回均为 0 字节。Auto 用例注入首次 QUIC 附件失败，随后从首个呈现的 TCP 帧到首个呈现的 UDP 帧为 4.66 秒。物理双机仍待测量。
+
 ### P1-4 键盘归属
 
 - Windows Viewer 的显示设置可选择本机、远程或仅全屏时远程。默认仅全屏，远程转发要求远程画面持有焦点且已获输入授权。

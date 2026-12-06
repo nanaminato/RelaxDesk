@@ -40,7 +40,8 @@ function Get-BenchmarkProcesses {
 }
 
 function Write-BenchmarkManifest {
-    param([string]$Output, [int]$Frames, [string[]]$Modes, [string[]]$Applications)
+    param([string]$Output, [int]$Frames, [string[]]$Modes, [string[]]$Applications,
+          [ValidateSet('synthetic-loopback','remote-host','mixed')][string]$Source = 'synthetic-loopback')
     $graphics = @(); $graphicsError = $null
     try { $graphics = @(Get-CimInstance Win32_VideoController -OperationTimeoutSec 2 | Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate) }
     catch { $graphicsError = $_.Exception.Message }
@@ -57,7 +58,7 @@ function Write-BenchmarkManifest {
     $binaries = @($binaries | Select-Object -Unique)
     $manifest = [ordered]@{
         SchemaVersion = 1; CollectedUtc = [DateTime]::UtcNow.ToString('O'); Revision = $revision
-        Source = 'synthetic-loopback'; PhysicalAcceptance = 'NOT_TESTED'
+        Source = $Source; PhysicalAcceptance = 'NOT_TESTED'
         Frames = $Frames; Modes = $Modes; OsVersion = [Environment]::OSVersion.VersionString; WindowsEdition = $edition
         PowerScheme = $powerScheme; LogicalProcessors = [Environment]::ProcessorCount
         Graphics = $graphics; GraphicsQueryError = $graphicsError
