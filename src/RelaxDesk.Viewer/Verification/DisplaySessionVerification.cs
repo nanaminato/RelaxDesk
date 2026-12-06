@@ -12,10 +12,12 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false)
+    internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false,
+        bool independent=false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "1";
         if(!hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))start.ArgumentList.Add(hostPath);foreach(string arg in new[]{"127.0.0.1",port.ToString(),initializationRace?"test-topology-init-race":topology?"test-topology":"test-displays"})start.ArgumentList.Add(arg);
         using var host=Process.Start(start)??throw new IOException("Display test Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host bootstrap missing");
@@ -140,10 +142,26 @@ public sealed partial class ViewerWindow
                             !TryMapDisplayWindowInput(view, new System.Windows.Point(0, 0), false, out _, out _)))
                             throw new IOException("Separate windows did not share the presented frame and authorized display regions");
                         await Until(() => window.displayWindows.All(view => view.IndependentRequest is null));
-                        if (window.independentDisplayClient?.DirectControlEndpoint is not null &&
+                        if (independent)
+                        {
+                            await Until(() => window.displayWindows.Count(view => view.IndependentFrame) == 2)
+                                .WaitAsync(TimeSpan.FromSeconds(8), timeout.Token);
+                            foreach (var view in window.displayWindows.Where(view => view.IndependentFrame))
+                            {
+                                var independentBitmap = (BitmapSource)view.Brush.ImageSource;
+                                byte[] pixel = new byte[4];
+                                independentBitmap.CopyPixels(new Int32Rect(independentBitmap.PixelWidth / 2,
+                                    independentBitmap.PixelHeight / 2, 1, 1), pixel, 4, 0);
+                                bool red = view.Region.DisplayId == "test-primary";
+                                if (pixel[red ? 2 : 0] <= 160 || pixel[red ? 0 : 2] >= 60)
+                                    throw new IOException("An independent display window received the wrong pixels");
+                            }
+                            Console.WriteLine("PASS WPF displayed two independent TLS media streams in their bound windows");
+                        }
+                        else if (window.independentDisplayClient?.DirectControlEndpoint is not null &&
                             window.displayWindows.Any(view => !view.IndependentUnavailable || view.IndependentFrame))
                             throw new IOException("Unavailable independent media replaced the canvas fallback");
-                        foreach (var view in window.displayWindows)
+                        foreach (var view in window.displayWindows.Where(view => !view.IndependentFrame))
                         {
                             var container = (FrameworkElement)view.Window.Content;
                             int width = (int)container.ActualWidth, height = (int)container.ActualHeight;

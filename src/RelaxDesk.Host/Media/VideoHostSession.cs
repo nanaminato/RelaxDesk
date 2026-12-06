@@ -564,7 +564,9 @@ internal static class VideoHostSession
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
         bool prepareDirectControl = offerDirectControl && quicControl is null;
-        bool stopAttachmentListener = attachments is null && !microphoneFixture && !fileRecovery && !audioRecovery;
+        bool fixtureDisplays = synthetic && backend == "test-displays" &&
+            Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") == "1";
+        bool stopAttachmentListener = attachments is null && !fixtureDisplays && !microphoneFixture && !fileRecovery && !audioRecovery;
         if (stopAttachmentListener && !prepareDirectControl) listener.Stop();
         async Task<IncomingConnection?> PrepareDirectControl()
         {
@@ -865,6 +867,23 @@ internal static class VideoHostSession
         Task fixtureMicrophoneWorker = Task.CompletedTask;
         long fixtureMicrophoneRequest = 0;
         Task fixtureMicrophoneRouting = microphoneFixture && attachments is null ? RouteFixtureMicrophone() : Task.CompletedTask;
+        var displayRouter = fixtureDisplays ? new AttachmentRouter() : attachments;
+        Task fixtureDisplayRouting = fixtureDisplays ? RouteFixtureDisplay() : Task.CompletedTask;
+
+        async Task RouteFixtureDisplay()
+        {
+            try
+            {
+                while (!session.IsCancellationRequested)
+                {
+                    var incoming = await Attach(null, 1024, session.Token);
+                    if (!IsLoopback(incoming.Socket?.Client.RemoteEndPoint) || !displayRouter!.Route(incoming))
+                        incoming.Dispose();
+                }
+            }
+            catch (Exception error) when (session.IsCancellationRequested &&
+                error is IOException or SocketException or OperationCanceledException) { }
+        }
 
         async Task RouteFixtureMicrophone()
         {
@@ -1263,7 +1282,7 @@ internal static class VideoHostSession
             int? maximumHeight = video?.Current.MaximumHeight ?? videoPolicy.MaximumHeight;
             var region = layout is null ? null : DisplayWindowLayout.CalculateIndependent(layout, maximumHeight)
                 .FirstOrDefault(item => item.DisplayId == id);
-            if (attachments is null || originalSelection is null || elevated is not null ||
+            if (displayRouter is null || (!fixtureDisplays && originalSelection is null) || elevated is not null ||
                 videoPolicy.MaximumBitrate is not null || layout?.Selected != "all" || region is null ||
                 packet.DisplayGeneration != layout.Generation || !displays!.Switch.Ready || desktopPause.IsPaused ||
                 displayWorkers.Count >= 2 || displayWorkers.ContainsKey(id))
@@ -1273,7 +1292,7 @@ internal static class VideoHostSession
                 return;
             }
             var ticket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(5));
-            var slot = attachments.RegisterDisplayVideo(ticket, layout, id);
+            var slot = displayRouter.RegisterDisplayVideo(ticket, layout, id);
             try
             {
                 await WriteControl(new(DisplayVideoChannel.OfferKind, packet.Sequence,
@@ -1294,7 +1313,26 @@ internal static class VideoHostSession
                     if (!Current()) return;
                     using var scope = new DisplayVideoSession(layout, maximumHeight);
                     using var stream = await scope.Open(connection.Stream, id, attachLimit.Token);
-                    var selected = originalSelection.Select(id);
+                    if (fixtureDisplays)
+                    {
+                        int width = region.VideoRegion.Width, height = region.VideoRegion.Height;
+                        var pixels = new byte[width * height * 4];
+                        for (int i = 0; i < pixels.Length; i += 4)
+                        {
+                            pixels[i + (region.DisplayId == "test-primary" ? 2 : 0)] = 220;
+                            pixels[i + 3] = 255;
+                        }
+                        using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false, 30, 2_000_000))
+                        {
+                            var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
+                            await stream.Channel.Write(new(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
+                                false, 0, 0, [], key.Data, layout.Generation, 1), attachLimit.Token);
+                        }
+                        while (Current() && !session.IsCancellationRequested)
+                            await Task.Delay(50, session.Token);
+                        return;
+                    }
+                    var selected = originalSelection!.Select(id);
                     WindowsSessionAccess.EnsureAllowed();
                     using var capture = CreateCapture(backend, selected);
                     int fps = Math.Min(30, videoPolicy.MaximumFramesPerSecond ?? 30);
@@ -1322,8 +1360,10 @@ internal static class VideoHostSession
 
             bool Current()
             {
-                if (desktopPause.IsPaused || !displays.Switch.Ready || displays.Switch.Generation != layout.Generation ||
-                    originalDesktop is null) return false;
+                if (desktopPause.IsPaused || !displays.Switch.Ready || displays.Switch.Generation != layout.Generation)
+                    return false;
+                if (fixtureDisplays) return true;
+                if (originalDesktop is null) return false;
                 var desktop = WindowsSessionAccess.Read();
                 return desktop.Denial is null && desktop.SessionChangeFrom(originalDesktop) is null;
             }
@@ -1855,6 +1895,7 @@ internal static class VideoHostSession
         {
             try { await Task.WhenAll(observedInput, observedSender, observedProducer, observedPointer, observedEncoderStatus, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition); } catch (Exception) { /* Causal failure is reported above; join all workers. */ }
             await Task.WhenAll(displayWorkers.Values);
+            await fixtureDisplayRouting;
             try { await fileWorker; } catch (Exception error) { HostSessionLog.Write($"file_worker_shutdown error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
             await audioWorker;
             try { await Task.WhenAll(fixtureMicrophoneWorker, fixtureMicrophoneRouting); }
