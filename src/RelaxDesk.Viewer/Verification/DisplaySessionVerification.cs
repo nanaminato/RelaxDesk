@@ -30,7 +30,11 @@ public sealed partial class ViewerWindow
         });
         var window=new ViewerWindow{ShowActivated=false};window.host.Text="127.0.0.1";window.port.Text=port.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=gpu;
         var independentMetrics = new List<string>();
-        if (capped) window.videoGopSeconds.SelectedValue = 2;
+        if (capped)
+        {
+            window.videoGopSeconds.SelectedValue = 2;
+            window.videoRateControl.SelectedIndex = (int)VideoRateControlPreference.ConstrainedVariableBitrate;
+        }
         if (oversized) window.independentMetricsForVerification = independentMetrics.Add;
         if (gpuFallback)
             window.independentGpuStartForVerification = id =>
@@ -360,11 +364,12 @@ public sealed partial class ViewerWindow
                 foreach (string id in new[] { "test-primary", "test-left" })
                 {
                     foreach (var (generation, fps, gop) in new[] { (1, 30, 60), (2, 15, 30) })
-                        if (!text.Contains($"test_display_encoder display={id} bitrate=2000000 generation={generation} fps={fps} gop={gop}", StringComparison.Ordinal))
-                            throw new IOException("Independent display did not honor the requested GOP after binding: " + id);
+                        if (!text.Contains($"test_display_encoder display={id} bitrate=2000000 generation={generation} fps={fps} gop={gop} rate_mode=1 mean_bitrate=2000000", StringComparison.Ordinal))
+                            throw new IOException("Independent display did not honor the requested GOP and constrained VBR after binding: " + id);
                 }
                 Console.WriteLine("PASS 6 Mbit/s Host budget: 2 Mbit/s configured for each of three encoders");
                 Console.WriteLine("PASS both independent encoders preserved the two-second GOP across frame-rate changes");
+                Console.WriteLine("PASS both independent encoders confirmed peak-constrained VBR at 2 Mbit/s across frame-rate changes");
             }
             if (oversized)
             {

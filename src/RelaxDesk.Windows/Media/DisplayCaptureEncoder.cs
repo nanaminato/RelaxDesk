@@ -11,9 +11,11 @@ public sealed class DisplayCaptureEncoder : IDisposable
     readonly ICaptureBackend capture;
     readonly DisplayWindowRegion region;
     H264Encoder? encoder;
-    readonly bool hardware;
+    bool preferHardware;
     readonly bool failHardwareForVerification;
-    readonly int fps, bitrate, gopSeconds;
+    readonly int fps, bitrate, gopSeconds, bitrateFrameLimit, qualityQp;
+    VideoRateControlPreference rateControl;
+    QualityVideoBudget? qualityBudget;
     readonly Action<string>? diagnostic;
     readonly bool failDuringEncodeForVerification;
     bool awaitingKeyframe = true;
@@ -26,25 +28,32 @@ public sealed class DisplayCaptureEncoder : IDisposable
     long sequence;
     readonly long origin = Stopwatch.GetTimestamp();
 
-    public int EffectiveFramesPerSecond => Math.Min(fps, softwareEncodeRate.Limit);
+    public int EffectiveFramesPerSecond => Math.Min(bitrateFrameLimit, softwareEncodeRate.Limit);
+    internal EncoderRateControl? ReadRateControl() => encoder?.ReadRateControl();
 
     public DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
-        int videoGeneration = 1, int gopSeconds = 0, Action<string>? diagnostic = null)
-        : this(capture, region, hardware, fps, bitrate, videoGeneration, gopSeconds, diagnostic, false)
+        int videoGeneration = 1, int gopSeconds = 0, Action<string>? diagnostic = null,
+        VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0)
+        : this(capture, region, hardware, fps, bitrate, videoGeneration, gopSeconds, diagnostic, false,
+            rateControl: rateControl, qualityQp: qualityQp)
     { }
 
     internal DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
         int videoGeneration, int gopSeconds, Action<string>? diagnostic, bool failHardwareForVerification,
-        bool failDuringEncodeForVerification = false)
+        bool failDuringEncodeForVerification = false, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto,
+        int qualityQp = 0)
     {
         this.capture = capture;
         this.region = region;
         this.videoGeneration = videoGeneration;
         this.fps = fps;
         this.bitrate = bitrate;
+        bitrateFrameLimit = QuicBitrateController.FramesPerSecond(fps, bitrate);
         this.gopSeconds = gopSeconds;
+        this.rateControl = rateControl;
+        this.qualityQp = qualityQp;
         this.diagnostic = diagnostic;
-        this.hardware = hardware;
+        preferHardware = hardware;
         this.failHardwareForVerification = failHardwareForVerification;
         this.failDuringEncodeForVerification = failDuringEncodeForVerification;
         scaled = region.VideoRegion.Width != region.DisplayBounds.Width ||
@@ -53,18 +62,32 @@ public sealed class DisplayCaptureEncoder : IDisposable
 
     H264Encoder OpenEncoder()
     {
-        var dxgi = hardware ? capture as DxgiCaptureBackend : null;
+        H264Encoder created;
         try
         {
-            if (hardware && failHardwareForVerification)
+            if (preferHardware && failHardwareForVerification)
                 throw new ExternalException("Injected display hardware encoder initialization failure");
-            return new(dxgi, region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate, gopSeconds);
+            created = CreateEncoder(preferHardware);
         }
-        catch (Exception error) when (hardware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
+        catch (Exception error) when (preferHardware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
         {
             diagnostic?.Invoke($"display_encoder_fallback error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
-            return new(null, region.VideoRegion.Width, region.VideoRegion.Height, false, fps, bitrate, gopSeconds);
+            preferHardware = false;
+            created = CreateEncoder(false);
         }
+        return created;
+    }
+
+    H264Encoder CreateEncoder(bool hardware)
+    {
+        var created = new H264Encoder(hardware ? capture as DxgiCaptureBackend : null,
+            region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate, gopSeconds,
+            rateControl, rateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0);
+        if (rateControl == VideoRateControlPreference.ConstantQuality && created.ReadRateControl()?.Mode != 0)
+            qualityBudget ??= new QualityVideoBudget();
+        else
+            qualityBudget = null;
+        return created;
     }
 
     public MediaFrame? Read(bool forceKeyFrame)
@@ -98,7 +121,8 @@ public sealed class DisplayCaptureEncoder : IDisposable
         {
             diagnostic?.Invoke($"display_encoder_runtime_fallback hresult=0x{error.HResult:X8}");
             encoder.Dispose();
-            encoder = new(null, region.VideoRegion.Width, region.VideoRegion.Height, false, fps, bitrate, gopSeconds);
+            preferHardware = false;
+            encoder = CreateEncoder(false);
             awaitingKeyframe = true;
             if (pixels is null)
             {
@@ -111,6 +135,15 @@ public sealed class DisplayCaptureEncoder : IDisposable
             packet = EncodePixels(pixels, keyFrame: true);
         }
         if (packet is null || (awaitingKeyframe && !packet.KeyFrame)) return null;
+        if (qualityBudget is not null && !qualityBudget.TryAdmit(packet.Data.Length, bitrate))
+        {
+            diagnostic?.Invoke($"display_quality_budget_exceeded target={bitrate} rejected_bytes={packet.Data.Length}");
+            encoder.Dispose();
+            encoder = null;
+            rateControl = VideoRateControlPreference.ConstantBitrate;
+            awaitingKeyframe = true;
+            return null;
+        }
         awaitingKeyframe = false;
         return new(MediaCodec.H264, ++sequence, packet.Timestamp, region.VideoRegion.Width, region.VideoRegion.Height,
             packet.KeyFrame, encoder.Hardware, captureMicroseconds, (long)Stopwatch.GetElapsedTime(began).TotalMicroseconds,

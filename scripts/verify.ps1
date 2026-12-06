@@ -99,6 +99,8 @@ try {
     if ($LASTEXITCODE) { throw 'Desktop pause/resume contracts failed' }
     Run-App $smokeDll --capture-refresh-contracts
     if($LASTEXITCODE){throw 'Explicit capture refresh contracts failed'}
+    Run-App $smokeDll --independent-display-quality-budget
+    if ($LASTEXITCODE) { throw 'Independent display quality budget checks failed' }
     Run-App $smokeDll --audio-stream-contracts
     if($LASTEXITCODE){throw 'Audio stream pacing/discontinuity contracts failed'}
     Run-App $smokeDll --diagnostic-log-contracts (Join-Path $root 'build/diagnostic-log-verification')

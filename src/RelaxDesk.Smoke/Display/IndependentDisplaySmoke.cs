@@ -8,6 +8,60 @@ internal static class IndependentDisplaySmoke
 {
     const int Width = 3840, Height = 2160;
 
+    public static void RunQualityBudget()
+    {
+        var bounds = new DisplayBounds(0, 0, 1280, 720);
+        var region = new DisplayWindowRegion("synthetic", 3, bounds, bounds, bounds);
+        using var capture = new BudgetCapture(bounds.Width, bounds.Height);
+        string? fallback = null;
+        using var encoder = new DisplayCaptureEncoder(capture, region, hardware: false, fps: 30,
+            bitrate: VideoSettingsProtocol.MinimumBitrate, videoGeneration: 2, diagnostic: message => fallback = message,
+            rateControl: VideoRateControlPreference.ConstantQuality, qualityQp: 12);
+        if (encoder.EffectiveFramesPerSecond != 6)
+            throw new IOException("Independent frame-rate ceiling did not reflect the 100 kbit/s budget");
+        var first = encoder.Read(forceKeyFrame: true);
+        if (first is not { Sequence: 1, KeyFrame: true } || encoder.ReadRateControl() is not { Mode: 3 })
+            throw new IOException("Independent quality-budget fixture did not start in CQ");
+        capture.FillPattern();
+        if (encoder.Read(forceKeyFrame: true) is not null ||
+            fallback?.StartsWith("display_quality_budget_exceeded", StringComparison.Ordinal) != true)
+            throw new IOException("An over-budget CQ frame was admitted");
+        capture.Clear();
+        var recovered = encoder.Read(forceKeyFrame: false);
+        if (recovered is not { Sequence: 2, KeyFrame: true, DisplayGeneration: 3, VideoGeneration: 2 } ||
+            encoder.ReadRateControl() is not { Mode: 0, MeanBitrate: 100_000 })
+            throw new IOException("Independent stream did not recover with a CBR keyframe on its original binding");
+        using var decoder = new H264Decoder(bounds.Width, bounds.Height, hardware: false);
+        if (decoder.Decode(first.Data, first.Timestamp100ns) is null ||
+            decoder.Decode(recovered.Data, recovered.Timestamp100ns) is null)
+            throw new IOException("Independent decoder could not follow the CQ-to-CBR transition");
+        Console.WriteLine("PASS independent CQ reached its 100 kbit/s budget and recovered with a CBR keyframe and a 6 FPS ceiling");
+    }
+
+    sealed class BudgetCapture(int width, int height) : ICaptureBackend
+    {
+        readonly byte[] pixels = new byte[width * height * 4];
+        static readonly CaptureMetadata Metadata = new(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []);
+
+        public string Name => "quality-budget-fixture";
+        public CapturedFrame Capture(int timeoutMilliseconds = 100) => new(width, height, pixels, Metadata);
+        public byte[] ReadPixels(CapturedFrame frame) => pixels;
+        public void FillPattern()
+        {
+            var colors = new byte[width / 8 * (height / 8)];
+            new Random(42).NextBytes(colors);
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    int index = (y * width + x) * 4;
+                    pixels[index] = pixels[index + 1] = pixels[index + 2] = colors[y / 8 * (width / 8) + x / 8];
+                }
+        }
+
+        public void Clear() => Array.Clear(pixels);
+        public void Dispose() { }
+    }
+
     public static void RunPhysical(bool softwareScaled = false, bool failHardware = false, bool failDuringEncode = false)
         => Run(physical: new WindowsDisplaySelection(null), softwareScaled: softwareScaled, failHardware: failHardware,
             failDuringEncode: failDuringEncode).GetAwaiter().GetResult();

@@ -55,6 +55,7 @@ if(args is [var topologyHost,"--topology-session",var topologyFixtures]){try{awa
 if(args is ["--viewport-contracts"]){try{RelaxDesk.Windows.ViewportContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is [var switchHost,"--display-switch"]){try{await DisplaySwitchSmoke.Run(switchHost);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if (args is ["--independent-display-tls"]) { await IndependentDisplaySmoke.Run(); return; }
+if (args is ["--independent-display-quality-budget"]) { IndependentDisplaySmoke.RunQualityBudget(); return; }
 if (args is ["--independent-display-capture"]) { IndependentDisplaySmoke.RunPhysical(); return; }
 if (args is ["--independent-display-capture-scaled"]) { IndependentDisplaySmoke.RunPhysical(softwareScaled: true); return; }
 if (args is ["--independent-display-capture-hardware-fallback"]) { IndependentDisplaySmoke.RunPhysical(failHardware: true); return; }

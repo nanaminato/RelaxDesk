@@ -1343,6 +1343,8 @@ internal static class VideoHostSession
                     using var streamStop = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
                     var peer = WatchPeer(connection.Stream, streamStop);
                     int gopSeconds = hello.VideoProfile?.GopSeconds ?? 0;
+                    var rateControl = hello.VideoProfile?.RateControl ?? VideoRateControlPreference.Auto;
+                    int qualityQp = hello.VideoProfile?.QualityQp ?? 0;
                     try
                     {
                         if (fixtureDisplays)
@@ -1355,9 +1357,10 @@ internal static class VideoHostSession
                                 pixels[i + 3] = 255;
                             }
                             using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false,
-                                settings.FramesPerSecond, settings.Bitrate, gopSeconds))
+                                settings.FramesPerSecond, settings.Bitrate, gopSeconds, rateControl, qualityQp))
                             {
-                                HostSessionLog.Write($"test_display_encoder display={id} bitrate={settings.Bitrate} generation={settings.Generation} fps={settings.FramesPerSecond} gop={fixtureCodec.ReadGopFrames()}");
+                                var control = fixtureCodec.ReadRateControl();
+                                HostSessionLog.Write($"test_display_encoder display={id} bitrate={settings.Bitrate} generation={settings.Generation} fps={settings.FramesPerSecond} gop={fixtureCodec.ReadGopFrames()} rate_mode={control?.Mode} mean_bitrate={control?.MeanBitrate}");
                                 long encodeStarted = Stopwatch.GetTimestamp();
                                 var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
                                 var frame = new MediaFrame(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
@@ -1376,11 +1379,12 @@ internal static class VideoHostSession
                         WindowsSessionAccess.EnsureAllowed();
                         using var capture = CreateCapture(backend, selected);
                         int fps = settings.FramesPerSecond;
-                        int effectiveFps = fps;
                         using var encoder = new DisplayCaptureEncoder(capture, region,
                             hardware: !videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly &&
                                 capture is DxgiCaptureBackend, fps, settings.Bitrate, settings.Generation, gopSeconds,
-                            diagnostic: message => HostSessionLog.Write($"{message} display={id} video_generation={settings.Generation}"));
+                            diagnostic: message => HostSessionLog.Write($"{message} display={id} video_generation={settings.Generation}"),
+                            rateControl: rateControl, qualityQp: qualityQp);
+                        int effectiveFps = encoder.EffectiveFramesPerSecond;
                         while (!streamStop.IsCancellationRequested && Current())
                         {
                             long began = Stopwatch.GetTimestamp();
