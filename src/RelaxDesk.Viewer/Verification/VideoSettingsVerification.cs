@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -30,6 +30,7 @@ public sealed partial class ViewerWindow
             "hardware-encode-fallback" => "test-software",
             "encoder-runtime-fallback" => "test-runtime-fallback",
             "encoder-pending-fallback" => "test-pending-encoder-fallback",
+            "h264-444-runtime-fallback" => "test-h264-444-runtime-fallback",
             _ => "test-hardware"
         };
         if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add(path);
@@ -98,7 +99,7 @@ public sealed partial class ViewerWindow
             window.gpuRendering.IsChecked = true;
             window.videoDecodeMode.SelectedIndex = (int)RelaxDesk.Windows.VideoDecodeMode.Software;
         }
-        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "host-444-policy")
+        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "host-444-policy")
             window.pictureMode.SelectedIndex = 2;
         if (mode is "lossless" or "host-rgb-policy")
         {
@@ -448,6 +449,20 @@ public sealed partial class ViewerWindow
                     window.sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareDecodingActive"), StringComparison.Ordinal) != true))
                     throw new IOException("Software decoding did not select the H.264 bitmap path");
+                if (mode == "h264-444-runtime-fallback")
+                {
+                    if (window.settingsCodec != MediaCodec.H264444 ||
+                        window.videoSettingsSession is not { Current.Generation: 1 })
+                        throw new IOException("Runtime fallback fixture did not present 4:4:4 before switching codecs");
+                    string reason = RelaxDesk.Core.Localization.Strings.Get("Viewer.Picture444RuntimeFallback");
+                    await Until(() => window.videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
+                        window.settingsCodec == MediaCodec.H264 &&
+                        window.sessionToolbar?.MediaPathText.Contains("4:2:0", StringComparison.Ordinal) == true &&
+                        window.sessionToolbar.MediaPathText.Contains(reason, StringComparison.Ordinal));
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS runtime 4:4:4 fallback presented H.264 4:2:0 at generation 2");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback")
                 {
                     bool expected444 = mode == "h264-444";

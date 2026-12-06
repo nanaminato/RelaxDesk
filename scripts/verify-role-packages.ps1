@@ -133,6 +133,8 @@ try {
         $chroma = Invoke-App 'packaged-h264-444' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444')
         Confirm ($chroma.Contains('PASS sustained WPF 4:4:4 frames=60')) 'Packaged 4:4:4 presentation evidence missing'
         Confirm ($chroma -match 'PASS diagnostic ZIP 4:4:4 decode samples=[1-9][0-9]+') 'Packaged 4:4:4 diagnostic samples missing'
+        $chromaFallback = Invoke-App 'packaged-h264-444-runtime-fallback' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444-runtime-fallback')
+        Confirm ($chromaFallback.Contains('PASS runtime 4:4:4 fallback presented H.264 4:2:0 at generation 2')) 'Packaged 4:4:4 runtime fallback evidence missing'
         $gpuResolution = Invoke-App 'packaged-window-resolution-gpu' $viewerExe @('--video-settings-contracts', $hostExe, 'window-resolution-gpu')
         Confirm ($gpuResolution.Contains('PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation')) 'Packaged GPU resolution transition evidence missing'
         Confirm ($gpuResolution.Contains('PASS minimized GPU window retained its pending configuration until restore')) 'Packaged GPU restore evidence missing'

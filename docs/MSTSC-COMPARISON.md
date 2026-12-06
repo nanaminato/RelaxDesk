@@ -228,6 +228,8 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 
 配置协议 v3 使用 `video-settings-fallback-v4` 发布运行期回退。已应用的待确认请求通过这条消息携带原请求序号，和回退后的关键帧一起完成。主动回退的序号为零。若请求在主动回退期间到达，Host 在下一代处理该请求，Viewer 继续等待其应答。媒体先到时丢弃未确认代次的帧，收到回退状态后请求关键帧。
 
+`--video-settings-contracts <Host.dll> h264-444-runtime-fallback` 使用实际 FFmpeg 编解码呈现初始 4:4:4 帧，在第 15 个编码帧之后注入 Host 故障，验证 Viewer 呈现代次 2 的 4:2:0 并显示运行期回退原因。此用例也纳入角色 ZIP 的 `-VerifyMstscVideo` 验收。
+
 ### 5.4 夹取与回退矩阵
 
 | 请求 | 能力/策略不满足时 | 结果 |

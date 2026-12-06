@@ -2479,6 +2479,8 @@ internal static class VideoHostSession
                         byte[] chromaPixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);
                         try
                         {
+                            if (backend == "test-h264-444-runtime-fallback" && sequence >= 15)
+                                throw new IOException("Injected 4:4:4 encoder runtime failure");
                             byte[] data = highChromaEncoder!.Encode(chromaPixels, frame.Width, frame.Height, ct);
                             encoded = new(data, true, timestamp);
                             codec = MediaCodec.H264444;
