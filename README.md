@@ -31,6 +31,8 @@ RelaxDesk 用于在像素级别远程共享并控制**当前物理桌面**，致
 
 RelaxDesk 将**被控端（Host）**与**连接端（Viewer）**拆分为独立安装包/便携包，无需在目标机安装 .NET SDK。
 
+![首次连接流程：Host 开始共享，Viewer 添加计算机，核对完整 SHA-256 指纹，再按 Host 策略批准或输入动态码](docs/images/first-connection.png)
+
 ### 1. 被控端（Host）
 
 1. 运行被控端安装程序（桌面/开始菜单名称为 `RelaxDesk Host`），或解压便携包后双击 `Start-RelaxDesk-Host.cmd`。
@@ -38,13 +40,22 @@ RelaxDesk 将**被控端（Host）**与**连接端（Viewer）**拆分为独立�
 3. 使用默认的自动监听（IPv4 与 IPv6 可用时启用），或选择指定的本机监听 IP。默认端口为 `48200`，点击**开始共享**后生效。
 4. 通过独立可信渠道将 Host 的 SHA-256 指纹交给 Viewer。首次有新设备连接时，在本机弹窗中批准。也可在停止共享后，从「设置 → 身份验证器设置」启用 [TOTP 动态码授权](docs/TOTP-DEVICE-ADMISSION.md)。
 
+![RelaxDesk Host 的「连接」页，红框标出「连接信息」下方的「开始共享」按钮](docs/images/host-start-sharing.png)
+
 详细步骤见 [被控端使用说明](packaging/roles/HOST.zh-CN.md)。
 
 ### 2. 连接端（Viewer）
 
 1. 运行连接端安装程序（桌面/开始菜单名称为 `RelaxDesk Viewer`），或解压便携包后双击 `Start-RelaxDesk-Viewer.cmd`。
 2. 点击「添加计算机」，输入名称、域名或 IP、端口（默认 `48200`）以及用户名和密码。可以仅保存，或立即「保存并连接」。勾选「记住我的凭据」可用 Windows 凭据管理器保存密码。连接时的密码弹窗也可以勾选「记住我的凭据」，该弹窗提交的密码只在连接成功后保存。
+
+![RelaxDesk Viewer 的「远程计算机」页，红框标出工具栏左侧的「添加计算机」按钮](docs/images/viewer-add-computer.png)
+
 3. 之后点击已保存的计算机即可连接。首次连接时，通过独立可信渠道核对显示的完整 SHA-256 指纹，并等待被控端本机批准或输入身份验证器动态码。需要保留设备信任时，按被控端策略选择「记住此设备」。
+
+首次连接时，将红框内的完整指纹与 Host「登录设置」中的 TLS 指纹逐字核对。完全一致才点击「继续」，不一致时点「取消」。下图使用示例指纹。
+
+![Viewer 首次连接的 TLS 指纹核对弹窗，红框标出完整指纹的位置，下方有「继续」和「取消」按钮](docs/images/viewer-first-fingerprint.png)
 
 详细步骤见 [连接端使用说明](packaging/roles/VIEWER.zh-CN.md)。
 

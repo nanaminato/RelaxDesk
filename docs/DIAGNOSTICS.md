@@ -2,6 +2,8 @@
 
 ## 连接失败
 
+![连接失败检查顺序：Host 共享状态与监听信息、Viewer 地址与网络、指纹和授权、记录复现信息](images/connection-troubleshooting.png)
+
 先记录两端版本、出错时间和操作步骤。确认 Host 已开始共享、地址及端口正确、网络可达，并检查证书核对、账号密码和 Host 本机批准状态。不要通过关闭认证或自动接受不匹配指纹来排障。
 
 Host 忙时按[接管流程](SESSION-ADMISSION.md)操作。使用公网转发或虚拟组网时先验证 LAN，再按[异地访问指南](REMOTE-ACCESS.zh-CN.md)检查路径。
