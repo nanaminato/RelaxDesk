@@ -1,5 +1,7 @@
-param([switch]$Graphics, [switch]$Wpf, [switch]$Capture, [switch]$SkipBuild, [string]$NativeBuildDirectory = 'build/native', [string]$PackageRoot = '', [string]$ArtifactsDirectory = '', [switch]$SkipInteractiveInput, [switch]$SkipPhysicalGraphics,[switch]$LargeFiles, [switch]$Quic)
+param([switch]$Graphics, [switch]$Wpf, [switch]$Capture, [switch]$SkipBuild, [string]$NativeBuildDirectory = 'build/native', [string]$PackageRoot = '', [string]$ArtifactsDirectory = '', [switch]$SkipInteractiveInput, [switch]$SkipPhysicalGraphics,[switch]$LargeFiles, [switch]$Quic,
+    [string]$CaptureHostAddress, [ValidateRange(1,65535)][int]$CaptureHostPort = 48200, [string]$CaptureHostUser)
 $ErrorActionPreference = 'Stop'
+if ([bool]$CaptureHostAddress -ne [bool]$CaptureHostUser) { throw 'Provide both CaptureHostAddress and CaptureHostUser.' }
 $root = Split-Path $PSScriptRoot -Parent
 if ($PackageRoot) { $root = [IO.Path]::GetFullPath($PackageRoot); $SkipBuild = $true }
 function Run-App([string]$Application, [Parameter(ValueFromRemainingArguments=$true)][string[]]$Arguments) {
@@ -245,13 +247,15 @@ try {
             Run-App $smokeDll "--independent-display-capture-$mode"
             if ($LASTEXITCODE) { throw "Real independent desktop capture failed: $mode" }
         }
-        Run-App $smokeDll $hostDll --wpf $viewer desktop-gpu
-        if ($LASTEXITCODE) { throw 'Real desktop-to-GPU-display proof failed' }
-        if ($Quic) {
-            Run-App $smokeDll $hostDll --wpf $viewer desktop-gpu-udp
-            if ($LASTEXITCODE) { throw 'Real desktop-to-QUIC-to-GPU-display proof failed' }
-            Run-App $smokeDll $hostDll --wpf $viewer desktop-gpu-auto-recovery
-            if ($LASTEXITCODE) { throw 'Real desktop Auto media recovery failed' }
+        if ($CaptureHostAddress) {
+            $captureModes = @('tcp')
+            if ($Quic) { $captureModes += @('udp', 'auto-recovery') }
+            foreach ($mode in $captureModes) {
+                Run-App $viewer --remote-gpu-probe $CaptureHostAddress "$CaptureHostPort" $CaptureHostUser $mode
+                if ($LASTEXITCODE) { throw "Real desktop-to-GPU-display proof failed: $mode" }
+            }
+        } else {
+            Write-Output 'SKIP remote GPU capture proof; provide an already sharing Host with CaptureHostAddress and CaptureHostUser.'
         }
     }
 }

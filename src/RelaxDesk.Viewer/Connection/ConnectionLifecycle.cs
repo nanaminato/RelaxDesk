@@ -54,7 +54,9 @@ public sealed partial class ViewerWindow
                 LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text462",PasswordVerifier.MinimumPasswordLength,PasswordVerifier.MaximumPasswordLength);
                 return;
             }
-            target = target with { UserName = name, Pin = RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(relay is null ? endpoint.ToString() : RelayStorageKey(relay)) ?? "",
+            string pin = smoke?.SavedUserName is not null ? smoke.Fingerprint :
+                RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(relay is null ? endpoint.ToString() : RelayStorageKey(relay)) ?? "";
+            target = target with { UserName = name, Pin = pin,
                 FullControl = true, Relay = relay, Network = relay is not null && target.Network != NetworkMode.Tcp ? NetworkMode.Auto : target.Network };
             token.Clear();
         }

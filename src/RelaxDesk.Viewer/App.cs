@@ -16,7 +16,10 @@ using System.Net;
 using System.Net.NetworkInformation;
 namespace RelaxDesk.Viewer;
 
-public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerprint, string Token, string Renderer = "cpu", bool HardwareDecode = true, int Frames = 60, bool ExerciseWindow = false, bool RequireGpu = false, bool CloseWhileStreaming = false, bool FixedMediaBudget = false, bool SimulateDeviceLoss = false, bool SimulateGap = false, bool IdleRepaintTest = false, bool IdleSessionTest = false, string? ConnectionCode = null, bool ReconnectTest = false, bool RequireUdp=false, bool DesktopSample=false, bool AutoRecoveryTest=false);
+public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerprint, string Token, string Renderer = "cpu", bool HardwareDecode = true, int Frames = 60, bool ExerciseWindow = false, bool RequireGpu = false, bool CloseWhileStreaming = false, bool FixedMediaBudget = false, bool SimulateDeviceLoss = false, bool SimulateGap = false, bool IdleRepaintTest = false, bool IdleSessionTest = false, string? ConnectionCode = null, bool ReconnectTest = false, bool RequireUdp=false, bool DesktopSample=false, bool AutoRecoveryTest=false)
+{
+    internal string? SavedUserName { get; init; }
+}
 public sealed class App : Application
 {
     internal static bool VerificationMode{get;private set;}
@@ -42,6 +45,29 @@ public sealed class App : Application
         {
             smoke = JsonSerializer.Deserialize<ViewerSmokeSettings>(Console.ReadLine() ?? "") ?? throw new InvalidDataException("Smoke configuration missing");
             if (!IPAddress.TryParse(smoke.Host, out var address) || !IPAddress.IsLoopback(address)) throw new InvalidDataException("Render smoke is loopback-only");
+        }
+        if (args is ["--remote-gpu-probe", var remoteAddress, var remotePort, var remoteUser, "tcp" or "udp" or "auto-recovery"])
+        {
+            if (!IPAddress.TryParse(remoteAddress, out var address) || !int.TryParse(remotePort, out int port) ||
+                !ConnectionHistory.TryEndpoint(address.ToString(), port, out var endpoint))
+            {
+                Console.Error.WriteLine("A valid Host IP address and port are required.");
+                Environment.ExitCode = 2;
+                return;
+            }
+            var saved = new ViewerCredentialStore().Read(endpoint.ToString());
+            var savedPin = PasswordLoginSettings.ReadServerPin(endpoint.ToString());
+            if (saved is null || saved.UserName != remoteUser || string.IsNullOrEmpty(savedPin))
+            {
+                Console.Error.WriteLine("Matching saved credentials and a verified Host fingerprint are required.");
+                Environment.ExitCode = 2;
+                return;
+            }
+            bool udp = args[^1] == "udp";
+            bool recovery = args[^1] == "auto-recovery";
+            smoke = new(endpoint.Address, port, savedPin, saved.Password, Renderer: "gpu", Frames: 1, RequireGpu: true,
+                RequireUdp: udp, IdleSessionTest: udp, DesktopSample: udp, AutoRecoveryTest: recovery)
+            { SavedUserName = saved.UserName };
         }
         nint previousDpi = SetThreadDpiAwarenessContext(-4);
         try
@@ -208,7 +234,13 @@ public sealed partial class ViewerWindow : Window
         if (smoke is not null)
         {
             ShowActivated = false; Topmost = true; gpuRendering.IsChecked = smoke.Renderer == "gpu"; host.Text = smoke.Host; port.Text = smoke.Port.ToString(); fingerprint.Text = smoke.Fingerprint; token.Password = smoke.Token;
-            pinnedConnection.IsChecked = !string.IsNullOrEmpty(smoke.Fingerprint);
+            if (smoke.SavedUserName is { } savedUser)
+            {
+                loginName.Text = savedUser;
+                token.Password = smoke.Token;
+                if (!smoke.RequireUdp && !smoke.AutoRecoveryTest) networkMode.SelectedIndex = 1;
+            }
+            pinnedConnection.IsChecked = smoke.SavedUserName is null && !string.IsNullOrEmpty(smoke.Fingerprint);
             if (smoke.ConnectionCode is not null) { invitation.Text = smoke.ConnectionCode; fingerprint.Clear(); token.Clear(); }
             Loaded += async (_, _) => { ApplyInvitation(); await ConnectVideo(); if(smoke.ReconnectTest)return; if (!smoke.FixedMediaBudget && smokeFrames < smoke.Frames) { Console.Error.WriteLine("WPF render smoke incomplete: " + status.Text); Environment.ExitCode = 1; } Close(); };
         }
@@ -525,6 +557,7 @@ public sealed partial class ViewerWindow : Window
                 }
                 async Task<bool> Confirm(string presented, CancellationToken ct)
                 {
+                    if (smoke?.SavedUserName is not null) return false;
                     if (target.Relay is { } route && !route.MatchesFingerprint(presented)) return false;
                     if (!await ConfirmPasswordServer(presented, ct)) return false;
                     try { PasswordLoginSettings.SaveServerPin(target.Relay is { } device ? RelayStorageKey(device) : endpoint, presented); }

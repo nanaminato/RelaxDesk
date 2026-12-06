@@ -180,7 +180,7 @@ Viewer 的位图逐屏窗口会在直连会话中请求独立媒体，并用当�
 
 在获授权的本地 Windows 控制台运行 `scripts/verify.ps1 -Capture`，可执行上述逐屏实机检查。运行期回退两项要求主显示器支持 DXGI 采集及硬件 H.264 编码。显式使用 `-SkipPhysicalGraphics` 会跳过真实桌面检查。
 
-一次完整解决方案构建后的四项逐屏实机检查均通过。完整 `-Capture` 套件中的既有 `desktop-gpu` 用例仍需更新启动方式。它通过命令行启动真实 Host 并等待指纹，当前真实 Host 要求从 Host 窗口启动密码共享并审批首台设备。
+一次完整解决方案构建后的四项逐屏实机检查均通过。要验收真实桌面经网络到 Viewer GPU 的路径，先在 Host 窗口启动密码共享，通过正常连接保存匹配的账号与已验证指纹，再运行 `scripts/verify.ps1 -Capture -CaptureHostAddress <IP> -CaptureHostPort <端口> -CaptureHostUser <用户名>`。Host 若显示授权提示，由操作者审批。也可单独运行 `RelaxDesk.Viewer.exe --remote-gpu-probe <IP> <端口> <用户名> tcp`。加 `-Quic` 会继续检查强制 UDP 和 Auto 恢复。未提供目标地址和账号时，脚本会报告跳过远程 GPU 验收，继续保留本机采集结果。
 
 ### P1-4 键盘归属
 
