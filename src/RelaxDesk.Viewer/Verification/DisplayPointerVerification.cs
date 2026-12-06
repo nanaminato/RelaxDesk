@@ -40,11 +40,15 @@ public sealed partial class ViewerWindow
                         : new DisplaySessionInfo(displays, ["primary", "extension", "all"], "all", generation);
                     owner.displaySession = new(info);
                     owner.displaySession.Presented(generation);
+                    owner.videoSettingsSession = independent ? new(VideoSettingsProtocol.Default) : null;
+                    owner.videoSettingsSession?.Presented(new(MediaCodec.H264, 1, 0, width, height, true, false,
+                        0, 0, [], [], generation, VideoSettingsProtocol.Default.Generation));
                     var regions = independent ? DisplayWindowLayout.CalculateIndependent(info) : DisplayWindowLayout.Calculate(info);
                     var blank = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
                     owner.OpenDisplayWindow(regions.Single(region => region.DisplayId == extension.Id), gpu ? null : blank, independent);
                     var view = owner.displayWindows.Single();
                     view.IndependentFrame = independent;
+                    view.IndependentVideoGeneration = owner.CurrentIndependentVideoGeneration;
                     await Activate(view.Window);
                     Require(owner.DisplayWindowInputReady(view) && !owner.IsActive, "Only the display window must be active");
                     Drain();
@@ -73,6 +77,7 @@ public sealed partial class ViewerWindow
                     SendPointer(view);
                     Require(Drain().All(packet => packet.Input is not { Kind: "key" }),
                         "A second pointer action must not repeat a held modifier");
+                    if (independent) await VerifyVideoChange(view);
                     await Activate(owner);
                     var releases = Drain().Where(packet => packet.Input is { Kind: "key", Up: true }).ToArray();
                     Require(releases.Length == 2 && releases.Select(packet => packet.Input!.VirtualKey).Order().SequenceEqual([0xA0, 0xA2]),
@@ -98,6 +103,53 @@ public sealed partial class ViewerWindow
             }
         };
         app.Run(owner);
+
+        async Task VerifyVideoChange(DisplayWindow view)
+        {
+            var model = owner.videoSettingsSession!;
+            var hostVideo = new HostVideoSettings();
+            int previous = model.Current.Generation;
+            owner.SendRich(new("button", Button: 1));
+            Require(Drain() is [{ Input: { Kind: "button", Button: 1, Up: false } }], "A delivered button must be held before settings change");
+            Packet acknowledgement;
+            if (view.Native is not null)
+                acknowledgement = hostVideo.CommitFallback(hostVideo.Current, EncoderFallbackReason.HardwareFailed);
+            else
+            {
+                var requested = model.Request(15, model.Current.Bitrate);
+                long sequence = ++owner.sequence;
+                model.BindRequestSequence(sequence);
+                hostVideo.Request(new(VideoSettingsProtocol.RequestKind, sequence,
+                    VideoVersion: VideoSettingsProtocol.Version, VideoSettings: requested));
+                acknowledgement = hostVideo.Commit(hostVideo.Pending!);
+            }
+            owner.ReceiveVideoSettings(acknowledgement, lifetime.Token);
+            Require(view.IndependentFrame && !owner.DisplayWindowInputReady(view) &&
+                !owner.CanPresentIndependentFrame(view, generation, previous), "Acknowledgement must gate input and delayed frames from the previous generation");
+            owner.SendPointerMove(32000, 32000);
+            owner.SendRich(new("button", Button: 2));
+            Require(owner.outgoing.Depth == 0, "The previous generation must not send fresh input");
+
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var releases = Drain();
+            Require(releases.Length == 3 &&
+                releases.Count(packet => packet.Input is { Kind: "key", Up: true }) == 2 &&
+                releases.Count(packet => packet.Input is { Kind: "button", Button: 1, Up: true }) == 1 &&
+                releases.All(packet => packet.DisplayId is null && packet.DisplayGeneration == generation) &&
+                owner.richHeld.Count == 0, "Previously held inputs must release without a retired display binding");
+
+            view.IndependentVideoGeneration = model.Current.Generation;
+            view.IndependentFrame = false;
+            SendPointer(view);
+            Require(owner.outgoing.Depth == 0 && owner.CanPresentIndependentFrame(view, generation, model.Current.Generation),
+                "Binding a new stream must wait for its first submission before enabling input");
+            view.IndependentFrame = true;
+            owner.RefreshIndependentDisplaySettings(previous);
+            SendPointer(view);
+            Require(Drain().Count(packet => packet.Input is { Kind: "key", Up: false }) == 2,
+                "Input must resume in the original window after the new generation presents");
+            Console.WriteLine($"PASS independent {(view.Native is null ? "bitmap settings acknowledgement" : "GPU runtime fallback")}: stale input blocked, held input released, fresh frame restores input");
+        }
 
         static async Task Activate(Window window)
         {
