@@ -1343,6 +1343,7 @@ internal static class VideoHostSession
             async Task RunIndependentDisplay()
             {
                 PipelineMetrics? metrics = null;
+                long previousSendStarted = 0;
                 using (slot)
                 try
                 {
@@ -1354,6 +1355,7 @@ internal static class VideoHostSession
                     using var stream = await scope.Open(connection.Stream, id, attachLimit.Token);
                     if (fixtureDisplays || DiagnosticLogSetting.Host.Detailed) metrics = new();
                     using var streamStop = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                    using var frameWait = new VideoFrameWait(streamStop.Token);
                     var peer = WatchPeer(connection.Stream, streamStop);
                     int gopSeconds = hello.VideoProfile?.GopSeconds ?? 0;
                     var rateControl = hello.VideoProfile?.RateControl ?? VideoRateControlPreference.Auto;
@@ -1362,6 +1364,7 @@ internal static class VideoHostSession
                     {
                         if (fixtureDisplays)
                         {
+                            long FrameTimestamp(int index) => index * TimeSpan.TicksPerSecond / settings.FramesPerSecond;
                             if (fixtureDisplayMode == "4k-first-frame-stall" && id == "test-left" &&
                                 Interlocked.Exchange(ref fixtureDisplayDrops, 1) == 0)
                             {
@@ -1387,7 +1390,7 @@ internal static class VideoHostSession
                                     if (index != 0)
                                         for (int pixel = 1; pixel < pixels.Length; pixel += 4) pixels[pixel] = 180;
                                     long encodeStarted = Stopwatch.GetTimestamp();
-                                    var key = fixtureCodec.EncodeBgra(pixels, index * 333_333L, true);
+                                    var key = fixtureCodec.EncodeBgra(pixels, FrameTimestamp(index), true);
                                     if (key is not { KeyFrame: true }) throw new IOException("Fixture keyframe missing");
                                     keys[index] = (key, (long)Stopwatch.GetElapsedTime(encodeStarted).TotalMicroseconds);
                                 }
@@ -1396,13 +1399,13 @@ internal static class VideoHostSession
                             for (int index = 0; index < frameCount && Current() && !streamStop.IsCancellationRequested; index++)
                             {
                                 var key = keys[index == frameCount - 1 ? keys.Length - 1 : 0];
-                                var frame = new MediaFrame(MediaCodec.H264, index + 1, index * 333_333L, width, height, true,
+                                var frame = new MediaFrame(MediaCodec.H264, index + 1, FrameTimestamp(index), width, height, true,
                                     false, 0, key.EncodeMicroseconds, [], key.Frame.Data, layout.Generation, settings.Generation);
                                 long sendStarted = Stopwatch.GetTimestamp();
                                 await stream.Channel.Write(frame, streamStop.Token);
                                 RecordSent(frame, sendStarted);
                                 independentInputTargets[id] = (layout.Generation, null);
-                                if (index + 1 < frameCount) await Task.Delay(33, streamStop.Token);
+                                if (index + 1 < frameCount && WaitForNextFrame(sendStarted, settings.FramesPerSecond)) break;
                             }
                             if (fixtureDisplayMode == "4k-recovery" && id == "test-left" &&
                                 Interlocked.Exchange(ref fixtureDisplayDrops, 1) == 0)
@@ -1444,8 +1447,13 @@ internal static class VideoHostSession
                                 effectiveFps = encoder.EffectiveFramesPerSecond;
                                 HostSessionLog.WriteSample($"display_software_encode_pacing display={id} video_generation={settings.Generation} fps_limit={effectiveFps}");
                             }
-                            var wait = TimeSpan.FromSeconds(1d / effectiveFps) - Stopwatch.GetElapsedTime(began);
-                            if (wait > TimeSpan.Zero) streamStop.Token.WaitHandle.WaitOne(wait);
+                            if (WaitForNextFrame(began, effectiveFps)) break;
+                        }
+
+                        bool WaitForNextFrame(long started, int fps)
+                        {
+                            var wait = TimeSpan.FromSeconds(1d / fps) - Stopwatch.GetElapsedTime(started);
+                            return wait > TimeSpan.Zero && frameWait.WaitForCancellation(wait);
                         }
                     }
                     finally
@@ -1467,7 +1475,7 @@ internal static class VideoHostSession
                         var snapshot = metrics.Snapshot(0, 0);
                         var rate = PipelineRate.Between(null, snapshot);
                         var timing = string.Join(' ', snapshot.Stages.Select(stage => FormattableString.Invariant(
-                            $"{stage.Name}_p50_ms={stage.P50Milliseconds:F2} {stage.Name}_p95_ms={stage.P95Milliseconds:F2}")));
+                            $"{stage.Name}_samples={stage.Samples} {stage.Name}_p50_ms={stage.P50Milliseconds:F2} {stage.Name}_p95_ms={stage.P95Milliseconds:F2}")));
                         string report = FormattableString.Invariant(
                             $"display_media_metrics display={id} display_generation={layout.Generation} video_generation={settings.Generation} frames={snapshot.Frames} application_bytes={snapshot.ApplicationBytes} elapsed_s={snapshot.ElapsedSeconds:F3} fps={rate.FramesPerSecond:F2} application_mbps={rate.ApplicationMegabitsPerSecond:F3}");
                         if (fixtureDisplays) HostSessionLog.Write(report + " " + timing);
@@ -1481,6 +1489,9 @@ internal static class VideoHostSession
                     if (!fixtureDisplays) metrics.Add("capture", frame.CaptureMicroseconds / 1000d);
                     metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
                     metrics.Add("send", Stopwatch.GetElapsedTime(sendStarted).TotalMilliseconds);
+                    if (previousSendStarted != 0)
+                        metrics.Add("send_interval", Stopwatch.GetElapsedTime(previousSendStarted, sendStarted).TotalMilliseconds);
+                    previousSendStarted = sendStarted;
                     metrics.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
                 }
             }

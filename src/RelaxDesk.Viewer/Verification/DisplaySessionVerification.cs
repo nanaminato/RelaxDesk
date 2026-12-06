@@ -521,10 +521,12 @@ public sealed partial class ViewerWindow
             {
                 foreach (string id in new[] { "test-primary", "test-left" })
                 {
-                    if (!text.Split('\n').Any(line => line.Contains($"display_media_metrics display={id} ") &&
+                    var report = text.Split('\n').FirstOrDefault(line => line.Contains($"display_media_metrics display={id} ") &&
                         line.Contains(sustainedBitmap ? " frames=12 " : " frames=1 ") && line.Contains("encode_p95_ms=") && line.Contains("send_p95_ms=") &&
-                        !line.Contains("capture_p95_ms=")))
+                        !line.Contains("capture_p95_ms="));
+                    if (report is null || (sustainedBitmap && !report.Contains(" send_interval_samples=11 ")))
                         throw new IOException($"Missing independent media diagnostics for {id}");
+                    if (sustainedBitmap) Console.WriteLine(report.TrimEnd());
                 }
                 Console.WriteLine("PASS independent Host streams report separate frame bytes and encode/send timings");
             }

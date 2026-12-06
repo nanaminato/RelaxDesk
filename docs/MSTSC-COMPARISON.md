@@ -192,6 +192,8 @@ Viewer 的逐屏详细日志按流绑定记录成功解码帧数、分辨率，�
 
 逐屏软编按最近八次缩放和编码耗时独立调整该流的帧率上限，初始化耗时不计入样本。Host 的详细日志按显示器记录限帧变化。本机 GDI 采集从 2560×1440 缩放到 1280×720，八个连续关键帧均通过 TLS 解码，计算上限由请求的 144 FPS 降至 41 FPS。该上限来自编码耗时，实测呈现帧率和多路总 CPU 占用需另行测量。
 
+Host 为每条独立流复用可取消的高精度帧等待，`display_media_metrics` 增加 `send_interval` 样本数和分位数。双 4K TLS 合成回环用相同的预编码帧按新、旧、新、旧、新顺序对照。每轮两路各发 12 帧、测 11 个发送间隔，30 FPS 配置下的 P95 从 47.76–48.26 ms 降至 33.80–33.99 ms。日志位于 `build/mstsc-independent-pacing-precise/independent-ab-*.txt`。同次本机单屏验收涵盖真实采集的全分辨率硬编、软编缩放、硬编初始化失败回退，以及原尺寸和缩放流的运行期软编回退。物理双屏采集和持续呈现仍待测。
+
 逐屏硬编初始化失败时，Host 记录显示器和视频代次，并在同一独立流上尝试软件 H.264。`RelaxDesk.Smoke --independent-display-capture-hardware-fallback` 注入初始化故障后，使用本机 2560×1440 DXGI 采集，在已绑定的 TLS 流上发送并解码首个软件关键帧。
 
 逐屏硬编在运行中失败时，Host 保留独立流的 TLS 绑定和媒体代次，以软件 H.264 关键帧继续发送，帧序号连续递增。`RelaxDesk.Smoke --independent-display-capture-runtime-fallback` 在本机 2560×1440 DXGI 采集路径发送首个硬编关键帧后注入故障，并用同一个软件解码器解码回退前后的两帧。
