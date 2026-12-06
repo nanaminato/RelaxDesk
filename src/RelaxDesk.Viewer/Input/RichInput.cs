@@ -88,7 +88,7 @@ public sealed partial class ViewerWindow
     }
     void SendPointerMove(int x, int y) => Send(0, false, x, y, discardOnBacklog: true);
 
-    void SendRich(RemoteInput input, bool discardOnBacklog)
+    void SendRich(RemoteInput input, bool discardOnBacklog, bool heldRelease = false)
     {
         if(smoke is not null||!inputAuthorized||inputVersion!=InputProtocol.Version||session is null||session.IsCancellationRequested)return;
         if(displaySession is not null&&!displaySession.Ready)return;
@@ -98,8 +98,10 @@ public sealed partial class ViewerWindow
         if (input.Kind is not ("release" or "sas") && displayWindows.FirstOrDefault(view =>
             view.IndependentOnly && view.Window.IsActive) is { } independent)
         {
-            if (!DisplayWindowInputReady(independent)) return;
-            displayId = independent.Region.DisplayId;
+            // Key/button releases from our held state still apply to the Host
+            // desktop after an independent stream retires its display binding.
+            if (DisplayWindowInputReady(independent)) displayId = independent.Region.DisplayId;
+            else if (!heldRelease) return;
         }
         if(!outgoing.TryWrite(InputProtocol.Encode(input,++sequence,displaySession?.Generation??0,displayId)))
         {

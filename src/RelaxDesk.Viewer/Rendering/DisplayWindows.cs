@@ -262,7 +262,9 @@ public sealed partial class ViewerWindow
     }
 
     bool DisplayWindowInputReady(DisplayWindow window) =>
-        !window.Closing && (!window.IndependentOnly || window.IndependentFrame) && window.Handle != 0 && GetForegroundWindow() == window.Handle &&
+        !window.Closing &&
+        (!window.IndependentOnly || window.IndependentFrame && window.IndependentVideoGeneration == CurrentIndependentVideoGeneration) &&
+        window.Handle != 0 && GetForegroundWindow() == window.Handle &&
         inputVersion == InputProtocol.Version && inputAuthorized && viewportInputReady &&
         displaySession is { Ready: true } display && display.Generation == window.Region.Generation &&
         session is { IsCancellationRequested: false };

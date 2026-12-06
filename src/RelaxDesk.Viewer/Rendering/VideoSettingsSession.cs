@@ -213,7 +213,15 @@ public sealed partial class ViewerWindow
         var model=videoSettingsSession;
         if(model is null)throw new InvalidDataException("Invalid video settings state");
         bool refreshKeyFrame = model.Receive(packet);
-        Dispatcher.BeginInvoke(()=>{if(!ReferenceEquals(videoSettingsSession,model)||ct.IsCancellationRequested)return;RefreshVideoSettingsMenu();_=RefreshVideoSettingsAfterCooldown(model,ct);});
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(videoSettingsSession, model) || ct.IsCancellationRequested) return;
+            if (displayWindows.FirstOrDefault(view => view.IndependentOnly && view.Window.IsActive &&
+                view.IndependentVideoGeneration != CurrentIndependentVideoGeneration) is { } stale)
+                ReleaseDisplayWindowInputs(stale);
+            RefreshVideoSettingsMenu();
+            _ = RefreshVideoSettingsAfterCooldown(model, ct);
+        });
         return refreshKeyFrame;
     }
     async Task RefreshVideoSettingsAfterCooldown(ViewerVideoSettings model,CancellationToken ct)

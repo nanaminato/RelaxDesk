@@ -325,11 +325,15 @@ public sealed partial class ViewerWindow : Window
         }
         heldInputs.Update(code, up);
     }
-    void ReleaseMouseButtons() { foreach(var input in richHeld.ReleaseButtons())SendRich(input); foreach (int code in heldInputs.ReleaseButtons()) Send(code, true); }
+    void ReleaseMouseButtons()
+    {
+        foreach (var input in richHeld.ReleaseButtons()) SendRich(input, discardOnBacklog: false, heldRelease: true);
+        foreach (int code in heldInputs.ReleaseButtons()) Send(code, true);
+    }
     void ReleaseHeldInputs()
     {
         forwardingKeys.Clear();
-        foreach(var input in richHeld.ReleaseAll())SendRich(input);
+        foreach (var input in richHeld.ReleaseAll()) SendRich(input, discardOnBacklog: false, heldRelease: true);
         foreach (int code in heldInputs.ReleaseAll()) Send(code, true);
         if (Mouse.Captured == image) Mouse.Capture(null);
         nativeView?.ReleaseInputCapture();
