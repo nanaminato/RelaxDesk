@@ -17,7 +17,7 @@ internal static class IndependentDisplaySmoke
     {
         WindowsSessionAccess.EnsureAllowed();
         string? fallback = null;
-        using (ICaptureBackend capture = softwareScaled || selection.RequiresGdi
+        using (ICaptureBackend capture = (softwareScaled && !failDuringEncode) || selection.RequiresGdi
             ? new GdiCaptureBackend(selection) : new DxgiCaptureBackend(selection.Device))
         using (var encoder = new DisplayCaptureEncoder(capture, region,
             hardware: capture is DxgiCaptureBackend, fps: 30, bitrate: 8_000_000, videoGeneration: 1,
@@ -43,6 +43,7 @@ internal static class IndependentDisplaySmoke
             if (recovered is not { Sequence: 2, DisplayGeneration: 1, VideoGeneration: 1, HardwareEncoded: false, KeyFrame: true } ||
                 fallback?.StartsWith("display_encoder_runtime_fallback", StringComparison.Ordinal) != true)
                 throw new IOException("The independent stream did not preserve its binding during runtime fallback");
+            Console.WriteLine($"Recovered {recovered.Width}x{recovered.Height} software keyframe, capture_us={recovered.CaptureMicroseconds}, encode_us={recovered.EncodeMicroseconds}");
             return [frame, recovered];
         }
     }

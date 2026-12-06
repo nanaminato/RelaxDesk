@@ -10,11 +10,14 @@ public sealed class DisplayCaptureEncoder : IDisposable
 {
     readonly ICaptureBackend capture;
     readonly DisplayWindowRegion region;
-    H264Encoder encoder;
+    H264Encoder? encoder;
+    readonly bool hardware;
+    readonly bool failHardwareForVerification;
     readonly int fps, bitrate, gopSeconds;
     readonly Action<string>? diagnostic;
     readonly bool failDuringEncodeForVerification;
     bool awaitingKeyframe = true;
+    bool disposed;
     readonly bool scaled;
     readonly int videoGeneration;
     byte[]? readbackBuffer;
@@ -38,34 +41,46 @@ public sealed class DisplayCaptureEncoder : IDisposable
         this.bitrate = bitrate;
         this.gopSeconds = gopSeconds;
         this.diagnostic = diagnostic;
+        this.hardware = hardware;
+        this.failHardwareForVerification = failHardwareForVerification;
         this.failDuringEncodeForVerification = failDuringEncodeForVerification;
-        var dxgi = hardware ? capture as DxgiCaptureBackend : null;
         scaled = region.VideoRegion.Width != region.DisplayBounds.Width ||
             region.VideoRegion.Height != region.DisplayBounds.Height;
+    }
+
+    H264Encoder OpenEncoder()
+    {
+        var dxgi = hardware ? capture as DxgiCaptureBackend : null;
         try
         {
             if (hardware && failHardwareForVerification)
                 throw new ExternalException("Injected display hardware encoder initialization failure");
-            encoder = new(dxgi, region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate, gopSeconds);
+            return new(dxgi, region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate, gopSeconds);
         }
         catch (Exception error) when (hardware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
         {
             diagnostic?.Invoke($"display_encoder_fallback error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
-            encoder = new(null, region.VideoRegion.Width, region.VideoRegion.Height, false, fps, bitrate, gopSeconds);
+            return new(null, region.VideoRegion.Width, region.VideoRegion.Height, false, fps, bitrate, gopSeconds);
         }
     }
 
     public MediaFrame? Read(bool forceKeyFrame)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         long began = Stopwatch.GetTimestamp();
         var captured = CaptureFrameRefresh.Read(capture, forceKeyFrame || awaitingKeyframe);
         if (captured is null) return null;
         if (captured.Width != region.DisplayBounds.Width || captured.Height != region.DisplayBounds.Height)
             throw new InvalidDataException("Capture no longer matches the bound display dimensions");
+        long initializationStarted = Stopwatch.GetTimestamp();
+        // The video processor needs the first capture texture to configure input dimensions.
+        encoder ??= OpenEncoder();
+        long initialization = Stopwatch.GetTimestamp() - initializationStarted;
         bool gpu = encoder.Hardware && capture is DxgiCaptureBackend;
         byte[]? pixels = gpu ? null : CaptureFrameRefresh.ReadPixels(capture, captured, ref readbackBuffer);
-        long captureMicroseconds = (long)Stopwatch.GetElapsedTime(began).TotalMicroseconds;
-        began = Stopwatch.GetTimestamp();
+        long captureEnded = Stopwatch.GetTimestamp();
+        long captureMicroseconds = (long)Stopwatch.GetElapsedTime(began, captureEnded - initialization).TotalMicroseconds;
+        began = captureEnded - initialization;
         long time = Stopwatch.GetElapsedTime(origin).Ticks;
         bool key = forceKeyFrame || awaitingKeyframe;
         EncodedVideo? packet;
@@ -82,7 +97,14 @@ public sealed class DisplayCaptureEncoder : IDisposable
             encoder.Dispose();
             encoder = new(null, region.VideoRegion.Width, region.VideoRegion.Height, false, fps, bitrate, gopSeconds);
             awaitingKeyframe = true;
-            pixels ??= CaptureFrameRefresh.ReadPixels(capture, captured, ref readbackBuffer);
+            if (pixels is null)
+            {
+                long readbackStarted = Stopwatch.GetTimestamp();
+                pixels = CaptureFrameRefresh.ReadPixels(capture, captured, ref readbackBuffer);
+                long readbackTicks = Stopwatch.GetTimestamp() - readbackStarted;
+                captureMicroseconds += (long)Stopwatch.GetElapsedTime(0, readbackTicks).TotalMicroseconds;
+                began += readbackTicks;
+            }
             packet = EncodePixels(pixels, keyFrame: true);
         }
         if (packet is null || (awaitingKeyframe && !packet.KeyFrame)) return null;
@@ -104,5 +126,9 @@ public sealed class DisplayCaptureEncoder : IDisposable
         }
     }
 
-    public void Dispose() => encoder.Dispose();
+    public void Dispose()
+    {
+        encoder?.Dispose();
+        disposed = true;
+    }
 }
