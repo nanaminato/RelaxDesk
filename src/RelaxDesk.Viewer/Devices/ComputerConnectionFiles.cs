@@ -1,0 +1,109 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using RelaxDesk.Core;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.SharedUI;
+using RelaxDesk.Windows;
+
+namespace RelaxDesk.Viewer;
+
+public sealed partial class ComputerManagerWindow
+{
+    const string ConnectionFileExtension = ".relaxdesk.json";
+    static string ConnectionFileFilter => $"{Strings.Get("Devices.ConnectionFile")}|*{ConnectionFileExtension}";
+
+    async void ImportConnectionClick(object sender, RoutedEventArgs args) => await Perform(ImportConnection);
+
+    async Task ImportConnection()
+    {
+        if (collection is null) return;
+        var picker = new OpenFileDialog { Filter = ConnectionFileFilter, Title = Strings.Get("Devices.ImportConnection") };
+        if (picker.ShowDialog(this) != true) return;
+        ComputerConnectionFile file;
+        try
+        {
+            await using var stream = new FileStream(picker.FileName, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: 4096, useAsync: true);
+            if (stream.Length > ComputerConnectionFile.MaximumBytes)
+                throw new InvalidDataException("Connection file is too large");
+            byte[] data = new byte[checked((int)stream.Length)];
+            await stream.ReadExactlyAsync(data, lifetime.Token);
+            file = ComputerConnectionFile.Decode(data);
+        }
+        catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException)
+        {
+            LocalizedText.Bind(notice, "Text", "Devices.ConnectionFileInvalid");
+            return;
+        }
+        if (shutdown || ConfirmConnectionFile(file) is not { } fingerprint) return;
+        var legacy = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
+        await Write(() => library.Change(current =>
+        {
+            var device = file.CreateComputer(fingerprint, ComputerLibrary.DirectoryChoices(current, legacy));
+            return current with { Entries = [device, .. current.Entries] };
+        }));
+        LocalizedText.Bind(notice, "Text", "Devices.ConnectionFileImported");
+        _ = Refresh();
+    }
+
+    string? ConfirmConnectionFile(ComputerConnectionFile file)
+    {
+        var dialog = CreateDialog("Devices.ImportConnection");
+        var panel = (StackPanel)dialog.Content;
+        string address = file.Endpoint?.ToString() ?? $"{file.Directory!.Origin} · {file.Directory.DeviceId}";
+        panel.Children.Add(new TextBlock { Text = $"{file.Name}\n{address}", TextWrapping = TextWrapping.Wrap });
+        if (file.HostFingerprint is { } expected)
+        {
+            panel.Children.Add(LocalizedText.Bind(new TextBlock { Margin = new Thickness(0, 12, 0, 4) },
+                "Text", "Devices.ConnectionFileFingerprint"));
+            panel.Children.Add(new TextBox { Text = expected, IsReadOnly = true, TextWrapping = TextWrapping.Wrap });
+        }
+        var instruction = new TextBlock { Margin = new Thickness(0, 12, 0, 4), TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(LocalizedText.Bind(instruction, "Text", "Devices.ConnectionFileConfirm"));
+        var input = new TextBox { MaxLength = 128 };
+        System.Windows.Automation.AutomationProperties.SetLabeledBy(input, instruction);
+        panel.Children.Add(input);
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        panel.Children.Add(LocalizedText.Bind(error, "Text", "Devices.ConnectionFileMismatch"));
+        var buttons = DialogButtons(panel);
+        string? fingerprint = null;
+        AddAction(buttons, "Devices.ImportConnection", () =>
+        {
+            string candidate = input.Text.Trim().ToUpperInvariant();
+            if (!DeviceDirectoryProtocol.IsHash(candidate) || file.HostFingerprint is { } pin && pin != candidate)
+            {
+                error.Visibility = Visibility.Visible;
+                input.Focus();
+                return;
+            }
+            fingerprint = candidate;
+            dialog.DialogResult = true;
+        }, isDefault: true);
+        AddAction(buttons, "Common.Cancel", dialog.Close);
+        dialog.Loaded += (_, _) => input.Focus();
+        return dialog.ShowDialog() == true ? fingerprint : null;
+    }
+
+    async Task ExportConnection(SavedComputer device)
+    {
+        string name = string.Concat(device.Name.Select(character => Path.GetInvalidFileNameChars().Contains(character) ? '_' : character));
+        var picker = new SaveFileDialog
+        {
+            Filter = ConnectionFileFilter, Title = Strings.Get("Devices.ExportConnection"),
+            DefaultExt = ConnectionFileExtension, FileName = name + ConnectionFileExtension
+        };
+        if (picker.ShowDialog(this) != true) return;
+        var file = await Task.Run(() => ComputerConnectionFile.From(device,
+            device.VerifiedHostFingerprint is null && device.Relay is null
+                ? PasswordLoginSettings.ReadServerPin(device.TrustKey) : null).Encode());
+        string temporary = Path.Combine(Path.GetDirectoryName(picker.FileName)!, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            await File.WriteAllBytesAsync(temporary, file, lifetime.Token);
+            File.Move(temporary, picker.FileName, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
+    }
+}

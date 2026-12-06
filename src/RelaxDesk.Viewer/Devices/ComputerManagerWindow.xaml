@@ -171,6 +171,7 @@
             <TextBlock x:Name="heading" DockPanel.Dock="Top" Text="{ui:Loc Devices.All}" FontSize="29" FontWeight="SemiBold" Margin="0,0,0,16" />
             <WrapPanel x:Name="actions" DockPanel.Dock="Top" Margin="0,0,0,8">
                 <Button x:Name="add" Content="{ui:Loc Devices.Add}" Style="{DynamicResource ConnectAction}" IsEnabled="False" Click="AddClick" Margin="0,0,8,7" />
+                <Button x:Name="importConnection" Content="{ui:Loc Devices.ImportConnection}" IsEnabled="False" Click="ImportConnectionClick" Margin="0,0,8,7" />
                 <Button Content="{ui:Loc Devices.Refresh}" Click="RefreshClick" Margin="0,0,8,7" />
                 <Grid Width="190" Margin="0,0,8,7">
                 <TextBox x:Name="search" TextChanged="SearchChanged"

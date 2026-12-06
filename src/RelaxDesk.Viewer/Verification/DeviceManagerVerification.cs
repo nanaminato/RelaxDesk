@@ -197,6 +197,7 @@ public sealed partial class ComputerManagerWindow
                     VerifiedHostFingerprint = wrongPin
                 }, timeout.Token) == ComputerReachability.Unverified, "wrong TLS certificate never marks the Host online");
                 Check(window.devices.Items.Count == 2, "both devices shown");
+                Check(window.importConnection.IsEnabled && window.importConnection.IsVisible, "connection file import is available");
                 window.detailId = device.Id;
                 window.UpdateDetails();
                 Snapshot("cards.png");
@@ -207,6 +208,8 @@ public sealed partial class ComputerManagerWindow
                 Check(flyout.IsOpen && flyout.Items.OfType<MenuItem>().All(item => item.Icon is TextBlock) &&
                     Children<Border>(flyout).Any(border => border.CornerRadius.TopLeft == 10),
                     "device flyout uses the rounded template and action icons");
+                Check(flyout.Items.OfType<MenuItem>().Any(item => Equals(item.Header, Strings.Get("Devices.ExportConnection"))),
+                    "device flyout offers connection file export");
                 flyout.IsOpen = false;
                 window.search.Text = "Office";
                 Check(window.devices.Items.Count == 1, "search matches one device");

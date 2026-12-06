@@ -106,6 +106,7 @@ public sealed partial class ComputerManagerWindow : Window
             if (shutdown) return;
             Apply(loaded);
             add.IsEnabled = true;
+            importConnection.IsEnabled = true;
             if (periodicStatusRefresh) refreshLoop = RefreshPeriodically();
         }
         finally { loadingLibrary = false; }
@@ -442,6 +443,7 @@ public sealed partial class ComputerManagerWindow : Window
             });
         Item("Devices.Edit", "\uE713", () => Edit(device));
         Item("Devices.Rename", "\uE8AC", () => Rename(device));
+        Item("Devices.ExportConnection", "\uE74E", () => ExportConnection(device));
         Item(device.Favorite ? "Devices.Unfavorite" : "Devices.Favorite", device.Favorite ? "\uE735" : "\uE734", () => ChangeDevice(device.Id, entry => entry with { Favorite = !entry.Favorite }));
         if (ActualWidth >= 790)
             Item("Devices.Details", "\uE946", () =>
