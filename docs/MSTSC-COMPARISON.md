@@ -468,7 +468,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
    - Host 将输入管道改为 BGR24，实屏 1440p 缓存帧两轮回环的编码 P50 从 12.57 ms 降为 11.40–11.79 ms。合成交替对照的呈现 FPS 接近，测试结果见同一编解码记录。
    - Viewer 在可见窗口收到新解码的 4:4:4 帧后提交最新位图。本机 1640×640 TLS 回环从解码完成到提交的 P95 由 43.32–44.71 ms 降至 0.68–0.90 ms。[交替对照记录](RGB-LOSSLESS-SETTINGS.md)
    - Host 主采集线程使用可取消的高精度帧间等待。同一合成回环请求 30 FPS 时，Host 实际发送从 21.51–21.59 提升到 27.80–27.93 FPS，发送帧间隔 P95 降至 36.55–36.66 ms。[定时器对照记录](RGB-LOSSLESS-SETTINGS.md)
-   - 本机 `--physical-444-bitmap-tls` 将 2560×1440 HDR 实屏的保留帧经固定证书的 TCP/TLS 送至 WPF，三轮各提交 30 帧。采集调用开始至 WPF 提交 P95 为 63.69–65.82 ms。动态桌面与物理双机仍待验收。[实屏回环记录](RGB-LOSSLESS-SETTINGS.md)
+   - 本机 `--physical-444-bitmap-tls` 将 2560×1440 HDR 实屏的保留帧经固定证书的 TCP/TLS 送至 WPF，三轮各提交 30 帧。采集调用开始至 WPF 提交 P95 为 63.69–65.82 ms。另有 `--physical-bitmap-motion-tls` 使用滚动文字窗口逐帧验证实屏采集、解码及 WPF 位图提交，覆盖 4:2:0 和 4:4:4。物理双机链路仍待验收。[实屏回环记录](RGB-LOSSLESS-SETTINGS.md#动态实屏-420-与-444-对照)
    - `--remote-bitmap-probe` 复用正常密码登录、指纹验证和审批，可在相同链路分别采样 4:2:0 和 4:4:4。隔离 Host 的 1640×640 合成回环中，两种模式均完成 60 帧测量。Host 禁用 4:4:4 时，探针明确报告收到 4:2:0 并以失败退出。原始记录位于 `build/mstsc-remote-bitmap-probe`，远程实机采样待执行。[运行方法](BENCHMARK-COLLECTION.md#remote-420-and-444-bitmap-collection)
    - `--video-settings-contracts <Host.dll> h264-444-backpressure` 在 1640×640 合成回环中给发送端每帧增加 100 ms 延时。呈现 30 帧时，Host 编码次数由 72 降至 31–32，发送端报告的丢弃由 39 帧降至 0 帧，发送速率约 9 FPS。4:4:4 在采集和编码前只允许一帧排队。
    - 同机各四轮读取 FFmpeg 编码子进程的累计 CPU 时间。对照构建仅关闭 4:4:4 队列检查，中位数为 359.37 ms，范围 171.88–812.50 ms。优化构建的中位数为 70.32 ms，范围 31.25–187.50 ms。CPU 时间波动较大，真实双机链路仍待测量。

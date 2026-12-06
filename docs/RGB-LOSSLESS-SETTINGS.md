@@ -120,7 +120,25 @@ Windows Viewer 的 `--physical-444-bitmap-contracts` 将本机 HDR 桌面捕获�
 
 运行 `RelaxDesk.Viewer.exe --physical-444-bitmap-tls` 可在同一探针中加入固定证书的本机 TCP/TLS 回环。用例逐帧核对 4:4:4 码流、拓扑与视频代次，并检查提交到 WPF 位图的首末帧中心像素。本机 2560×1440 HDR 实屏由 WGC 采集并转换为 SDR。三轮各预热 5 帧、测量 30 帧，测量帧均来自已保留的桌面画面。串行提交速率为 15.90–16.46 FPS，采集调用开始至 WPF 提交 P95 为 63.69–65.82 ms，TLS 传输 P95 为 0.88–1.05 ms，解码 P95 为 20.29–22.41 ms。日志位于 `build/mstsc-physical-chroma-wpf-tls-final/tls-generation-*.txt`。
 
-该探针在静止画面上重复使用保留帧，以便测量各阶段。动态色块用例未在本机捕获到预期变化，真实动态桌面的新帧吞吐、生产 Host 调度和双机链路延迟仍待现场验证。
+### 动态实屏 4:2:0 与 4:4:4 对照
+
+```powershell
+RelaxDesk.Viewer.exe --physical-bitmap-motion-tls h264
+RelaxDesk.Viewer.exe --physical-bitmap-motion-tls h264-444
+```
+
+探针在主屏临时打开软件绘制的滚动文字窗口。每次绘制带有唯一序号的黑白标记，实屏采集只接收携带当前标记的新帧。帧经过固定证书的 TCP/TLS 回环后，探针核对码流和代次、解码画面中的序号以及提交到 WPF 位图的标记像素。两条路径均读取 BGRA 像素验证采集标记，4:2:0 编码仍直接使用采集的 GPU 纹理。退出时检查原生资源计数。4:4:4 需要可用的 FFmpeg。
+
+本机 2560×1440 HDR 屏幕使用 WGC 将 FP16 桌面映射至 SDR，参考白为 240 nit。两条路径交替运行，每种三轮，每轮预热 5 帧并核对 30 个实屏新帧。
+
+| 路径 | 串行提交速率 | 编码 P95 | 解码 P95 | 回环 TLS P95 | 采集至位图提交 P95 | 每轮 30 帧的有效载荷 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4:2:0，Intel Quick Sync MFT、8 Mbit/s 目标与硬解读回 | 12.07–12.16 FPS | 4.82–4.93 ms | 5.70–5.82 ms | 0.29–0.41 ms | 96.01–96.11 ms | 894,132 B |
+| 4:4:4，FFmpeg libx264rgb、CRF 16、全帧内编码 | 8.85–9.18 FPS | 13.79–14.61 ms | 24.04–25.76 ms | 1.53–2.28 ms | 114.71–125.54 ms | 33,827,101 B |
+
+两行使用各自的产品编码配置。编码预算与图像质量都随路径变化。原始日志位于 `build/mstsc-dynamic-desktop-final/motion-*.txt`。
+
+用例串行执行绘制、采集、编解码和位图写入。采集至提交包含等候桌面更新和校验读回，计时截至 WPF 位图提交。生产 Host 的流水线吞吐、双机链路和物理屏幕显示耗时需独立测量。
 
 Viewer 主位图在 WPF 忙于复制缓冲时，按需创建并复用一张同尺寸备用位图。两个位图都忙时等待当前位图可写。备用位图在尺寸改变或会话结束时释放引用。三对 2560×1440 HDR 交替对照各测量 30 帧，单张位图的写锁等待 P50 为 17.48–18.17 ms，位图提交 P50/P95 为 18.45–19.12/20.40–21.41 ms。备用位图路径的提交 P50/P95 为 0.54–0.57/0.81–1.05 ms，串行采集、编解码和提交速率从 9.12–9.22 升至 10.68–10.69 FPS。正式路径复测的提交 P50/P95 为 0.52/0.85 ms，另一次合成 TLS 回环仍测得 9.71 FPS。`--physical-444-bitmap-contracts` 记录获取位图写锁的耗时，并核对尺寸与首末帧中心像素。对照及正式复测日志分别位于 `build/mstsc-bitmap-buffer-experiment` 和 `build/mstsc-bitmap-buffer`。[WPF 位图写锁说明](https://learn.microsoft.com/dotnet/api/system.windows.media.imaging.writeablebitmap.lock)
 
