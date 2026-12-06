@@ -10,10 +10,29 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
     internal sealed class SharedBudget(int bytesPerSecond) : IDisposable
     {
         readonly SemaphoreSlim turn = new(1);
+        long updated = Stopwatch.GetTimestamp();
+        double available;
         public async Task Pace(int bytes, CancellationToken cancellation)
         {
             await turn.WaitAsync(cancellation);
-            try { await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(bytes * 1000d / bytesPerSecond)), cancellation); }
+            try
+            {
+                // Carry a bounded credit so scheduler oversleep is not charged
+                // anew for every TCP chunk and much smaller UDP datagram.
+                double burst = Math.Max(bytes, bytesPerSecond * 0.020);
+                while (true)
+                {
+                    long now = Stopwatch.GetTimestamp();
+                    available = Math.Min(burst, available + Stopwatch.GetElapsedTime(updated, now).TotalSeconds * bytesPerSecond);
+                    updated = now;
+                    if (available >= bytes)
+                    {
+                        available -= bytes;
+                        break;
+                    }
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling((bytes - available) * 1000 / bytesPerSecond)), cancellation);
+                }
+            }
             finally { turn.Release(); }
         }
         public void Dispose() => turn.Dispose();
