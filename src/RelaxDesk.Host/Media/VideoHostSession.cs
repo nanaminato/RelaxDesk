@@ -1378,7 +1378,8 @@ internal static class VideoHostSession
                         int fps = settings.FramesPerSecond;
                         using var encoder = new DisplayCaptureEncoder(capture, region,
                             hardware: !videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly &&
-                                capture is DxgiCaptureBackend, fps, settings.Bitrate, settings.Generation, gopSeconds);
+                                capture is DxgiCaptureBackend, fps, settings.Bitrate, settings.Generation, gopSeconds,
+                            diagnostic: message => HostSessionLog.Write($"{message} display={id} video_generation={settings.Generation}"));
                         while (!streamStop.IsCancellationRequested && Current())
                         {
                             long began = Stopwatch.GetTimestamp();

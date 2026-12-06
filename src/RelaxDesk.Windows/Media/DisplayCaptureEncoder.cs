@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
@@ -19,16 +20,31 @@ public sealed class DisplayCaptureEncoder : IDisposable
     readonly long origin = Stopwatch.GetTimestamp();
 
     public DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
-        int videoGeneration = 1, int gopSeconds = 0)
+        int videoGeneration = 1, int gopSeconds = 0, Action<string>? diagnostic = null)
+        : this(capture, region, hardware, fps, bitrate, videoGeneration, gopSeconds, diagnostic, false)
+    { }
+
+    internal DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
+        int videoGeneration, int gopSeconds, Action<string>? diagnostic, bool failHardwareForVerification)
     {
         this.capture = capture;
         this.region = region;
         this.videoGeneration = videoGeneration;
         var dxgi = hardware ? capture as DxgiCaptureBackend : null;
-        gpu = dxgi is not null;
         scaled = region.VideoRegion.Width != region.DisplayBounds.Width ||
             region.VideoRegion.Height != region.DisplayBounds.Height;
-        encoder = new(dxgi, region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate, gopSeconds);
+        try
+        {
+            if (hardware && failHardwareForVerification)
+                throw new ExternalException("Injected display hardware encoder initialization failure");
+            encoder = new(dxgi, region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate, gopSeconds);
+        }
+        catch (Exception error) when (hardware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
+        {
+            diagnostic?.Invoke($"display_encoder_fallback error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+            encoder = new(null, region.VideoRegion.Width, region.VideoRegion.Height, false, fps, bitrate, gopSeconds);
+        }
+        gpu = encoder.Hardware && dxgi is not null;
     }
 
     public MediaFrame? Read(bool forceKeyFrame)
