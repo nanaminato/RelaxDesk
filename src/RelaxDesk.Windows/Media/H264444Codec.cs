@@ -51,16 +51,23 @@ public sealed partial class H264444Codec
         }
     }
 
-    public Encoder CreateEncoder() => new(executable);
+    public Encoder CreateEncoder(bool measureWorkerCpu = false) => new(executable, measureWorkerCpu);
 
     public sealed class Encoder : IDisposable
     {
         readonly string executable;
+        readonly bool measureWorkerCpu;
         Process? process;
         int width;
         int height;
 
-        internal Encoder(string executable) => this.executable = executable;
+        internal Encoder(string executable, bool measureWorkerCpu)
+        {
+            this.executable = executable;
+            this.measureWorkerCpu = measureWorkerCpu;
+        }
+
+        public TimeSpan? WorkerCpuTime { get; private set; }
 
         public byte[] Encode(byte[] bgra, int frameWidth, int frameHeight, CancellationToken cancellation)
         {
@@ -147,6 +154,11 @@ public sealed partial class H264444Codec
         public void Dispose()
         {
             if (process is null) return;
+            if (measureWorkerCpu)
+            {
+                try { WorkerCpuTime = (WorkerCpuTime ?? TimeSpan.Zero) + process.TotalProcessorTime; }
+                catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
+            }
             Stop(process);
             process.Dispose();
             process = null;

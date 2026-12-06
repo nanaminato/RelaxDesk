@@ -2076,7 +2076,8 @@ internal static class VideoHostSession
         void EmitPointer(RemotePointerUpdate? update, string source = "reset")
         { if (update is not null) pointerUpdated!(update, source); }
         ICaptureBackend? capture = null; H264Encoder? encoder = null;
-        using var highChromaEncoder = highChroma?.CreateEncoder();
+        bool measureChromaCpu = backend == "test-h264-444-backpressure";
+        using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu);
         var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderSourceWidth = 0, encoderSourceHeight = 0;
         var recovery = new PipelineRecovery();
         bool injectedCaptureLoss = false,injectedTopologyRace=false;
@@ -2741,6 +2742,12 @@ internal static class VideoHostSession
                 }
             }
             Release(encoder, "encoder-dispose"); Release(capture, "capture-dispose");
+            if (measureChromaCpu && highChromaEncoder is not null)
+            {
+                Release(highChromaEncoder, "chroma-encoder-dispose");
+                if (highChromaEncoder.WorkerCpuTime is { } cpu)
+                    Console.WriteLine(FormattableString.Invariant($"h264_444_worker_cpu_ms={cpu.TotalMilliseconds:F2}"));
+            }
             queue.Complete(); Console.WriteLine($"encode_stages upload_bytes={uploaded} accepted_setting_mask={accepted} gpu_timestamp_samples={gpuSamples} " + encodeMetrics.Report(0, queue.Depth));
             if (dxgiFrames != 0 || dxgiIdlePolls != 0)
                 HostSessionLog.Write($"dxgi_changes frames={dxgiFrames} desktop_changed={dxgiDesktopChanges} pointer_only={dxgiPointerOnly} unknown_change={dxgiUnknownChanges} idle_polls={dxgiIdlePolls} no_dirty={dxgiEmpty} full_dirty={dxgiFull} with_moves={dxgiMove} repeated_present_time={dxgiRepeatedTime} pointer_bytes={dxgiPointerBytes} encoded_pointer_bytes={dxgiWirePointerBytes}");

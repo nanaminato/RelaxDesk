@@ -657,8 +657,11 @@ public sealed partial class ViewerWindow
             if (mode == "h264-444-backpressure")
             {
                 foreach (string line in output.Split('\n').Where(line => line.StartsWith("media frames=", StringComparison.Ordinal) ||
-                    line.StartsWith("encode_stages ", StringComparison.Ordinal)))
+                    line.StartsWith("encode_stages ", StringComparison.Ordinal) ||
+                    line.StartsWith("h264_444_worker_cpu_ms=", StringComparison.Ordinal)))
                     Console.WriteLine(line.TrimEnd());
+                if (!System.Text.RegularExpressions.Regex.IsMatch(output, @"(?m)^h264_444_worker_cpu_ms=\d+\.\d+"))
+                    throw new IOException("FFmpeg worker CPU time was not reported");
                 var encoded = System.Text.RegularExpressions.Regex.Match(output, @"(?m)^encode_stages .*?\bframes=(\d+)");
                 var sent = System.Text.RegularExpressions.Regex.Match(output, @"(?m)^media frames=(\d+).*?\bdropped=(\d+)");
                 if (!encoded.Success || !sent.Success || int.Parse(sent.Groups[1].Value) < 30 ||
