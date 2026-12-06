@@ -2253,7 +2253,10 @@ internal static class VideoHostSession
                         activeVideo = desired; forceNextKeyFrame = true; videoKeyAttempts = 0;
                     }
                     int desiredBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
-                    int effectiveFps = QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, desiredBitrate);
+                    int effectiveFps = activeVideo.FramesPerSecond;
+                    // 4:4:4 CRF and RGB lossless do not encode to the H.264 bitrate target.
+                    if (codec == MediaCodec.H264 && (highChroma is null || serviceSecure))
+                        effectiveFps = QuicBitrateController.FramesPerSecond(effectiveFps, desiredBitrate);
                     bool bitratePacingLimited = effectiveFps < activeVideo.FramesPerSecond;
                     bool softwarePacingLimited = encoder is { Hardware: false } && !serviceSecure && softwareEncodeRate.Limit < effectiveFps;
                     if (softwarePacingLimited) effectiveFps = softwareEncodeRate.Limit;

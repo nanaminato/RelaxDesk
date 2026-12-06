@@ -16,13 +16,13 @@ public sealed partial class ViewerWindow
 
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "deflate-low-bitrate" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
         {
             "audio" => "test-audio",
-            "deflate" => "test-deflate",
+            "deflate" or "deflate-low-bitrate" => "test-deflate",
             "static" => "test-video-settings-static",
             "video-policy" => "test-video-policy",
             "window-resolution" or "window-resolution-gpu" => "test-window-resolution",
@@ -78,6 +78,11 @@ public sealed partial class ViewerWindow
             // snapshot these controls back into preferences.
             window.ApplyVideoPreferenceValues();
         }
+        if (mode is "h264-444-low-bitrate" or "deflate-low-bitrate")
+        {
+            window.preferences = window.preferences with { FramesPerSecond = 30, Bitrate = 100_000, AutomaticVideoQuality = false };
+            window.ApplyVideoPreferenceValues();
+        }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
         window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-resolution-budget";
         if (mode == "software-resolution-budget")
@@ -113,7 +118,7 @@ public sealed partial class ViewerWindow
             window.gpuRendering.IsChecked = true;
             window.videoDecodeMode.SelectedIndex = (int)RelaxDesk.Windows.VideoDecodeMode.Software;
         }
-        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "host-444-policy")
+        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "host-444-policy")
             window.pictureMode.SelectedIndex = 2;
         if (mode is "lossless" or "host-rgb-policy")
         {
@@ -138,6 +143,20 @@ public sealed partial class ViewerWindow
                     window.Close(); app.Shutdown(); return;
                 }
                 await Until(() => window.videoSettingsSession?.Ready == true);
+                if (mode is "h264-444-low-bitrate" or "deflate-low-bitrate")
+                {
+                    var expectedCodec = mode == "h264-444-low-bitrate" ? MediaCodec.H264444 : MediaCodec.DeflateBgra;
+                    await Until(() => window.sessionToolbar?.MediaPathText.Contains("×", StringComparison.Ordinal) == true);
+                    string media = window.sessionToolbar!.MediaPathText;
+                    if (window.settingsCodec != expectedCodec ||
+                        window.videoSettingsSession?.Current is not { FramesPerSecond: 30, Bitrate: 100_000, Generation: 1 } ||
+                        !media.Contains(" · 30 FPS", StringComparison.Ordinal) ||
+                        media.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.BitratePacingLimited"), StringComparison.Ordinal))
+                        throw new IOException("A saved H.264 bitrate incorrectly paced an original picture codec: " + media);
+                    window.StopConnection(); await running;
+                    Console.WriteLine($"PASS {mode}: saved bitrate preserved without reducing the 30 FPS ceiling");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode == "software-encode-budget")
                 {
                     string pacingNotice = RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncodePacingLimited");
