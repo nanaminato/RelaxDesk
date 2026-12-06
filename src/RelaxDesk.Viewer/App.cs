@@ -419,8 +419,12 @@ public sealed partial class ViewerWindow : Window
                 audioSession?.VideoPresented(frame.Timestamp100ns);
                 VideoSettingsPresented(frame);
                 var runtimeFallback = videoSettingsSession?.PresentedRuntimeFallback ?? EncoderFallbackReason.None;
-                string? warning = runtimeFallback == EncoderFallbackReason.HardwareFailed
-                    ? "Viewer.HardwareEncoderFailed" : fallback;
+                string? warning = runtimeFallback switch
+                {
+                    EncoderFallbackReason.HardwareFailed => "Viewer.HardwareEncoderFailed",
+                    EncoderFallbackReason.QualityBudgetExceeded => "Viewer.QualityBudgetExceeded",
+                    _ => fallback
+                };
                 if (warning is not null && warning != displayedMediaWarning)
                 {
                     displayedMediaWarning = warning;

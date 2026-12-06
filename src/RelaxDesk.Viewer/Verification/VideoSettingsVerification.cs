@@ -213,9 +213,17 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "video-quality-initial-budget")
                 {
+                    string reason = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded");
                     await Until(() => window.videoSettingsSession is
                         { Ready: true, Current: { Bitrate: 100_000, Generation: 2 }, PresentedRuntimeFallback: EncoderFallbackReason.QualityBudgetExceeded } &&
                         window.sessionToolbar?.MediaPathText.Contains("CBR", StringComparison.Ordinal) == true);
+                    if (!window.mediaNotice.IsVisible || window.mediaNoticeText.Text != reason)
+                        throw new IOException("Presented CBR fallback did not open the quality budget notice");
+                    await Until(() => !window.mediaNotice.IsVisible);
+                    int frameCount = Volatile.Read(ref window.smokeFrames);
+                    await Until(() => Volatile.Read(ref window.smokeFrames) > frameCount);
+                    if (window.mediaNotice.IsVisible || window.sessionToolbar?.MediaPathText.Contains(reason, StringComparison.Ordinal) != true)
+                        throw new IOException("Quality budget notice repeated or disappeared from the persistent media path");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS unsolicited quality budget fallback presented CBR at generation 2");
                     window.Close(); app.Shutdown(); return;

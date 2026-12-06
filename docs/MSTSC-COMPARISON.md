@@ -235,7 +235,7 @@ Viewer 校验明确提交的初始上限和对应的策略原因位。`RelaxDesk
 
 运行期回退使用 `video-settings-fallback-v4` 消息。已应用的待确认请求通过这条消息携带原请求序号，和回退后的关键帧一起完成。主动回退的序号为零。若请求在主动回退期间到达，Host 在下一代处理该请求，Viewer 继续等待其应答。媒体先到时丢弃未确认代次的帧，收到回退状态后请求关键帧。
 
-配置协议 v5 将 CQ 超出码率预算转 CBR 纳入同一回退流程。WPF 的 `video-quality-budget` 验证实时码率请求与回退一起完成，`video-quality-initial-budget` 验证初始预算不足时，Host 无需等待 Viewer 请求即可发布第 2 代 CBR 并呈现关键帧。
+配置协议 v5 将 CQ 超出码率预算转 CBR 纳入同一回退流程。WPF 的 `video-quality-budget` 验证实时码率请求与回退一起完成。`video-quality-initial-budget` 验证初始预算不足时，Host 主动发布第 2 代 CBR。新画面呈现后，Viewer 显示一次临时提示，收起后仍可在工具栏查看原因。
 
 Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置都显示最近一次已呈现的运行期回退原因。Windows 工具栏用例验证编码器诊断迟到时仍能显示该原因。Android 契约覆盖收到状态、收到旧帧、呈现新代次三个阶段，提示在新代次呈现后出现。
 
