@@ -17,6 +17,17 @@ internal static class VideoHostSession
 {
     sealed record DesktopBinding(long Epoch, long DisplayGeneration);
     sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt, byte[]? Rgb = null);
+    readonly record struct RetiringBitrateEncoder(H264Encoder Encoder, int Target, int Ceiling, int PreviousStatus, double InitMs) : IDisposable
+    {
+        public void Dispose()
+        {
+            long started = Stopwatch.GetTimestamp();
+            Encoder.Dispose();
+            double disposeMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            HostSessionLog.Write(FormattableString.Invariant(
+                $"adaptive_bitrate target={Target} ceiling={Ceiling} applied=True method=recreate previous_hresult=0x{PreviousStatus:X8} mft_init_ms={InitMs:F2} previous_dispose_ms={disposeMs:F2}"));
+        }
+    }
     sealed class IceAttemptNetworkWatch : IDisposable
     {
         readonly object sync = new();
@@ -2490,6 +2501,7 @@ internal static class VideoHostSession
                         HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied={applied} method=in-place hresult=0x{bitrateStatus:X8}");
                         ReportRateControl(encoder, desiredBitrate);
                     }
+                    RetiringBitrateEncoder? retiredEncoder = null;
                     if (encoder is not null && rejectedBitrate == desiredBitrate && desiredBitrate != configuredBitrate &&
                         (bitrateOnlySettingsChange || lastBitrateRebuild == 0 || Stopwatch.GetElapsedTime(lastBitrateRebuild) >=
                             TimeSpan.FromSeconds(desiredBitrate < configuredBitrate ? 5 : 12)))
@@ -2513,16 +2525,10 @@ internal static class VideoHostSession
                                 encoderInitMs = Stopwatch.GetElapsedTime(encoderInitStarted).TotalMilliseconds;
                                 if (videoSettingsApplyStarted != 0) videoSettingsEncoderInitMs += encoderInitMs;
                             }
-                            var previousEncoder = encoder;
+                            retiredEncoder = new(encoder, desiredBitrate, activeVideo.Bitrate, bitrateStatus, encoderInitMs);
                             encoder = replacement;
-                            long disposeStarted = Stopwatch.GetTimestamp();
-                            previousEncoder.Dispose();
-                            double disposeMs = Stopwatch.GetElapsedTime(disposeStarted).TotalMilliseconds;
                             configuredBitrate = desiredBitrate; rejectedBitrate = 0;
                             awaitBitrateKeyFrame = true; force = true;
-                            HostSessionLog.Write(FormattableString.Invariant(
-                                $"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied=True method=recreate previous_hresult=0x{bitrateStatus:X8} mft_init_ms={encoderInitMs:F2} previous_dispose_ms={disposeMs:F2}"));
-                            ReportRateControl(encoder, desiredBitrate);
                         }
                         catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
                         {
@@ -2534,6 +2540,10 @@ internal static class VideoHostSession
                             }
                         }
                     }
+                    // Let the sender take the replacement's keyframe before the old MFT shuts down.
+                    // The capture thread still releases it on every exit from this iteration.
+                    using var retireAfterFrame = retiredEncoder;
+                    if (retireAfterFrame.HasValue) ReportRateControl(encoder, desiredBitrate);
                     EncodedVideo? encoded;
                     bool tiledRgb = false;
                     byte[]? deltaSource = null;
