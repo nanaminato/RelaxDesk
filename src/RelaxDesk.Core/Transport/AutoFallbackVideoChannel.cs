@@ -74,12 +74,20 @@ internal sealed class AutoFallbackVideoChannel(
                 }
             }
 
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            long fallbackStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             MediaFrame recovered;
             while (true)
             {
-                recovered = await pendingStandby.WaitAsync(deadline.Token);
+                TimeSpan remaining = TimeSpan.FromSeconds(5) - System.Diagnostics.Stopwatch.GetElapsedTime(fallbackStarted);
+                try { recovered = await pendingStandby.WaitAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, cancellation); }
+                catch (TimeoutException error)
+                {
+                    if (!pendingStandby.IsCompleted && tcp is not TcpTlsVideoChannel { ReadingLossless: true })
+                        throw new IOException("TCP fallback did not receive a frame before the deadline", error);
+                    // The validated RGB header arrived. Body reads now enforce both
+                    // a progress deadline and a total frame deadline on the TCP channel.
+                    recovered = await pendingStandby.WaitAsync(cancellation);
+                }
                 if (!viewerRequestedFallback && recovered.Sequence <= lastUdpSequence)
                 {
                     standbyFrame = pendingStandby = Observe(tcp.Read(CancellationToken.None));

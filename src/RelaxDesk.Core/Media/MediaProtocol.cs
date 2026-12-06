@@ -48,11 +48,20 @@ public static class MediaProtocol
         BinaryPrimitives.WriteInt64LittleEndian(header.Slice(56), frame.EncodeMicroseconds);
         BinaryPrimitives.WriteInt64LittleEndian(header.Slice(64), frame.DisplayGeneration);
     }
-    public static async Task<MediaFrame> Read(Stream stream, CancellationToken ct = default,bool displayGeneration=false,bool videoGeneration=false)
+    public static Task<MediaFrame> Read(Stream stream, CancellationToken ct = default,bool displayGeneration=false,bool videoGeneration=false)
+        => Read(stream, ct, displayGeneration, videoGeneration, null);
+
+    internal static async Task<MediaFrame> Read(Stream stream, CancellationToken ct, bool displayGeneration, bool videoGeneration,
+        Func<MediaFrame, CancellationToken, Task>? readLosslessBody)
     {
         byte[] header = new byte[HeaderSize]; await stream.ReadExactlyAsync(header, ct);
         var frame = ReadHeader(header, displayGeneration, videoGeneration, out int metadata, out int payload);
         frame = frame with { Metadata = new byte[metadata], Data = new byte[payload] };
+        if (readLosslessBody is not null && frame.Codec is (MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta))
+        {
+            await readLosslessBody(frame, ct).ConfigureAwait(false);
+            return frame;
+        }
         await stream.ReadExactlyAsync(frame.Metadata, ct); await stream.ReadExactlyAsync(frame.Data, ct); return frame;
     }
 

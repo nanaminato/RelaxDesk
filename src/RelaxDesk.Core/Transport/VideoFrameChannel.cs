@@ -13,11 +13,45 @@ public interface IVideoFrameChannel
 
 public sealed class TcpTlsVideoChannel(Stream stream, bool displayGeneration, bool videoGeneration) : IVideoFrameChannel
 {
+    static readonly TimeSpan LosslessReadIdle = TimeSpan.FromSeconds(2);
+    static readonly TimeSpan LosslessReadLimit = TimeSpan.FromSeconds(20);
+    int readingLossless;
+    internal bool ReadingLossless => Volatile.Read(ref readingLossless) != 0;
     public string TransportName => "TCP/TLS";
     public Task<MediaFrame> Read(CancellationToken cancellation) =>
-        MediaProtocol.Read(stream, cancellation, displayGeneration, videoGeneration);
+        MediaProtocol.Read(stream, cancellation, displayGeneration, videoGeneration, ReadLosslessBody);
     public Task Write(MediaFrame frame, CancellationToken cancellation) =>
         MediaProtocol.Write(stream, frame, cancellation);
+
+    async Task ReadLosslessBody(MediaFrame frame, CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        long started = Stopwatch.GetTimestamp();
+        Volatile.Write(ref readingLossless, 1);
+        try
+        {
+            await ReadPart(frame.Metadata).ConfigureAwait(false);
+            await ReadPart(frame.Data).ConfigureAwait(false);
+        }
+        finally { Volatile.Write(ref readingLossless, 0); }
+
+        async Task ReadPart(Memory<byte> remaining)
+        {
+            while (!remaining.IsEmpty)
+            {
+                TimeSpan budget = LosslessReadLimit - Stopwatch.GetElapsedTime(started);
+                if (budget <= TimeSpan.Zero) throw new IOException("RGB frame read deadline");
+                bool totalDeadline = budget <= LosslessReadIdle;
+                deadline.CancelAfter(totalDeadline ? budget : LosslessReadIdle);
+                int read;
+                try { read = await stream.ReadAsync(remaining, deadline.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !cancellation.IsCancellationRequested)
+                { throw new IOException(totalDeadline ? "RGB frame read deadline" : "RGB frame read stalled", error); }
+                if (read == 0) throw new EndOfStreamException("Incomplete RGB frame");
+                remaining = remaining[read..];
+            }
+        }
+    }
 
     // A full RGB frame can take several seconds on Wi-Fi. Keep the RDM2 frame
     // intact while letting forward progress reset the short write timeout.

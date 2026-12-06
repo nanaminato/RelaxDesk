@@ -85,7 +85,50 @@ internal static class QuicMediaAttachmentChecks
         }
         await VerifyRecoveryDeadline();
         count++;
+        await VerifySlowRgbFallback();
+        count++;
         return count;
+    }
+
+    internal static async Task VerifySlowRgbFallback()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        byte[] payload = new byte[6 * 1024];
+        new Random(13).NextBytes(payload);
+        var frame = new MediaFrame(MediaCodec.DeflateBgra, 1, 0, 640, 360, true, false, 0, 0, [], payload);
+        using var control = new MemoryStream();
+        using var slow = new SlowRgbStream(TimeSpan.FromMilliseconds(900));
+        await MediaProtocol.Write(slow, frame, timeout.Token);
+        slow.Position = 0;
+        var udp = new ReadChannel("UDP", _ => Task.FromException<MediaFrame>(new DatagramSilenceException()));
+        string? reason = null;
+        var channel = new AutoFallbackVideoChannel(udp, new TcpTlsVideoChannel(slow, false, false), control,
+            () => { }, value => reason = value);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var delivered = await channel.Read(timeout.Token);
+        if (!delivered.Data.AsSpan().SequenceEqual(payload) || timer.Elapsed <= TimeSpan.FromSeconds(5) ||
+            channel.TransportName != "TCP/TLS" || channel.TransportRevision != 1 || reason != "udp-datagrams-silent")
+            throw new IOException("An advancing RGB frame did not complete the TCP fallback");
+
+        using var stalled = new SlowRgbStream(Timeout.InfiniteTimeSpan);
+        await MediaProtocol.Write(stalled, frame, timeout.Token);
+        stalled.Position = 0;
+        try { await new TcpTlsVideoChannel(stalled, false, false).Read(timeout.Token); }
+        catch (IOException error) when (error.Message == "RGB frame read stalled" && ConnectionRecovery.IsTransient(error))
+        {
+            Console.WriteLine("PASS Auto accepted a progressing RGB fallback beyond five seconds and rejected a stalled RGB body");
+            return;
+        }
+        throw new IOException("A stalled RGB body did not time out");
+    }
+
+    sealed class SlowRgbStream(TimeSpan delay) : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position >= MediaProtocol.HeaderSize) await Task.Delay(delay, cancellationToken);
+            return await base.ReadAsync(buffer[..Math.Min(buffer.Length, 1024)], cancellationToken);
+        }
     }
 
     static async Task VerifyRecoveryDeadline()
