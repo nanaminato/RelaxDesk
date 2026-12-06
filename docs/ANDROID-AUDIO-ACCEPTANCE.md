@@ -46,7 +46,7 @@ python $collector report --run $run "build/$run.log" > "build/$run.json"
 
 首次用局域网 IP 直连、标准画质和正常 Host 审批建立对照。设备 ID 模式下，直连 TCP 视频可以先于后台 ICE 被选中。当前 Host 会等待 Relay 备用视频发出首帧才在这一路径下启动后台探测。会话留在直连 TCP 时，从该会话的 TCP 结果无法判断 UDP 可达性。
 
-使用 `-p:RelaxDeskAudioAcceptance=true` 构建单独的 Host 测试目录，按正常 Host 方式启动，保留原生 QUIC 和 Opus 库。启动前在 Host 的父进程设置 `RELAXDESK_ACCEPTANCE_AUDIO_DROP_FILE` 为本机验收目录下一个尚不存在的绝对文件路径。只有此构建配置包含故障注入。它通过文件标记丢弃 Host 发出的音频 Datagram、心跳和音频恢复探测，其他 QUIC 数据及所有可靠流继续走原连接。
+使用 `-p:RelaxDeskAudioAcceptance=true` 构建单独的 Host 测试目录，按正常 Host 方式启动，保留原生 QUIC 和 Opus 库。默认标记是测试 Host 可执行文件同目录下的 `audio-acceptance-drop.marker`。也可在启动前设置 `RELAXDESK_ACCEPTANCE_AUDIO_DROP_FILE` 为尚不存在的绝对文件路径。只有此构建配置包含故障注入。它通过文件标记丢弃 Host 发出的音频 Datagram、心跳和音频恢复探测，其他 QUIC 数据及所有可靠流继续走原连接。Host 日志记录实际标记路径和 `audio_acceptance_drop active=1`，用于确认注入已经生效。
 
 1. 在实际出现 `audio_first_write transport=QUIC-Datagram` 并稳定播放后记录 `switch-start`。
 2. 创建标记文件并保留至少 20 秒。确认可靠音频已首写并持续播放；在测试结束或提前退出时删除标记。
@@ -80,3 +80,7 @@ python $collector physical-av build/av-pulses-observed.csv
 Samsung SM-X510，Android API 36，ARM64，ADB 仅报告 Wi-Fi 网络。使用仓库固定的 MsQuic、QuicTLS 和 libjuice 源码重新构建原生库，ARM64 APK 原生导出检查和设备端 ICE/QUIC 自检通过。原 Viewer 因签名差异不能原位升级，经授权卸载后安装新版。
 
 经 USB ADB reverse 运行 75.07 秒的 Opus/TCP/TLS 对照。平板同一会话内提交增量为 1,499 个视频帧，收到 15 个匹配 Pong，取得 7 次设备时间戳观测。估算软件提交偏差中位数为 +20.1 ms，P95 为 +32.1 ms。首个采样窗口包含 3.74 秒视频帧间隔，超过连续性阈值。对照的合成采集速率不用于判断实际长时漂移。这一组数据也不能用于判断 Wi-Fi Datagram 或外部物理音画偏差。
+
+同一平板通过设备 ID 的 TCP 对照按要求在 42 分 39 秒结束。Host 在约第 40 分钟记录直连 TCP 视频中断和控制流 EOF，报告包含多个会话关联 ID，未满足同一会话稳态标准。
+
+随后使用局域网 IP 直连，平板首写确认系统音频为 Opus/QUIC Datagram，视频和控制均走 DirectQuic。首次注入未观察到音频回退，改用验收 Host 同目录的标记并核对 Host 丢包日志后，60.10 秒复测确认音频在注入 2.265 秒后回退到 TCP/TLS，在注入 49.805 秒后回到 Datagram。首次回升探测被丢弃，实际只发生一次回退和一次回升。期间同一会话收到 12 个匹配 Pong，视频和控制路径未变，视频提交增量为 1,074 帧。回升后出现一次 4.45 秒的视频提交间隔，未达到 1 秒连续性标准。Host 同期仍在编码，具体停顿原因待定位。此轮验证的是音频独立丢包，蜂窝换网和外部物理音画偏差未测。

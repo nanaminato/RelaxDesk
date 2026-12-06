@@ -503,11 +503,14 @@ internal static class VideoHostSession
         IQuicDatagrams AudioCarrier(IQuicDatagrams connection)
         {
 #if RELAXDESK_AUDIO_ACCEPTANCE
-            var marker = Environment.GetEnvironmentVariable("RELAXDESK_ACCEPTANCE_AUDIO_DROP_FILE");
-            if (marker is not null && Path.IsPathFullyQualified(marker))
-                return new AudioDatagramDropFixture(connection, marker);
-#endif
+            string marker = Environment.GetEnvironmentVariable("RELAXDESK_ACCEPTANCE_AUDIO_DROP_FILE") ??
+                Path.Combine(AppContext.BaseDirectory, "audio-acceptance-drop.marker");
+            if (!Path.IsPathFullyQualified(marker)) throw new InvalidOperationException("Audio drop marker must be absolute");
+            HostSessionLog.Write($"audio_acceptance_fixture marker={marker}");
+            return new AudioDatagramDropFixture(connection, marker, HostSessionLog.Write);
+#else
             return connection;
+#endif
         }
         var audioDatagrams = offerAudioDatagrams && audioData is not null &&
             OpusAudioDatagrams.CanCarry(quicBudget, SystemAudioFormat.ParseBitrate(opusFormat))
