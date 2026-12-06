@@ -279,6 +279,33 @@ public sealed partial class ViewerWindow
                         int displayed = Volatile.Read(ref window.smokeFrames) - initialFrames;
                         Console.WriteLine(FormattableString.Invariant(
                             $"PASS sustained WPF 4:4:4 frames={displayed} fps={displayed / clock.Elapsed.TotalSeconds:F2} decode_p50_ms={decode.P50Milliseconds:F2} decode_p95_ms={decode.P95Milliseconds:F2}"));
+                        window.OpenStatistics();
+                        var panel = window.statisticsWindow ?? throw new IOException("Statistics dialog did not open");
+                        string bundlePath = Path.Combine(Path.GetTempPath(), $"relaxdesk-444-{Guid.NewGuid():N}.zip");
+                        try
+                        {
+                            await Until(() => panel.IsVisible && panel.ExportBundleButton.IsEnabled);
+                            panel.ChooseBundlePathForVerification = () => bundlePath;
+                            panel.ExportBundleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            await Until(() => File.Exists(bundlePath) && panel.ExportBundleButton.IsEnabled);
+                            using var zip = System.IO.Compression.ZipFile.OpenRead(bundlePath);
+                            using var entry = (zip.GetEntry("session.json") ?? throw new IOException("Session entry missing")).Open();
+                            using var json = System.Text.Json.JsonDocument.Parse(entry);
+                            var exported = json.RootElement.GetProperty("pipeline").GetProperty("stages").EnumerateArray()
+                                .Single(stage => stage.GetProperty("name").GetString() == "decode_h264_444");
+                            int samples = exported.GetProperty("samples").GetInt32();
+                            double p50 = exported.GetProperty("p50Milliseconds").GetDouble();
+                            double p95 = exported.GetProperty("p95Milliseconds").GetDouble();
+                            if (samples < decode.Samples || p50 <= 0 || p95 < p50)
+                                throw new IOException("Diagnostic bundle contains invalid 4:4:4 timings");
+                            Console.WriteLine(FormattableString.Invariant(
+                                $"PASS diagnostic ZIP 4:4:4 decode samples={samples} p50_ms={p50:F2} p95_ms={p95:F2}"));
+                        }
+                        finally
+                        {
+                            panel.Close();
+                            File.Delete(bundlePath);
+                        }
                     }
                     else if (window.statisticsSource?.Invoke().Pipeline.Stages.Any(stage => stage.Name == "decode_h264_444") != false)
                         throw new IOException("4:2:0 fallback reported a 4:4:4 decode sample");
