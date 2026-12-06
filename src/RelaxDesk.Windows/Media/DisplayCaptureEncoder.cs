@@ -13,6 +13,8 @@ public sealed class DisplayCaptureEncoder : IDisposable
     readonly bool gpu;
     readonly bool scaled;
     readonly int videoGeneration;
+    byte[]? readbackBuffer;
+    byte[]? scaledBuffer;
     long sequence;
     readonly long origin = Stopwatch.GetTimestamp();
 
@@ -36,12 +38,16 @@ public sealed class DisplayCaptureEncoder : IDisposable
         if (captured is null) return null;
         if (captured.Width != region.DisplayBounds.Width || captured.Height != region.DisplayBounds.Height)
             throw new InvalidDataException("Capture no longer matches the bound display dimensions");
-        byte[]? pixels = gpu ? null : capture.ReadPixels(captured);
+        byte[]? pixels = gpu ? null : CaptureFrameRefresh.ReadPixels(capture, captured, ref readbackBuffer);
         long captureMicroseconds = (long)Stopwatch.GetElapsedTime(began).TotalMicroseconds;
         began = Stopwatch.GetTimestamp();
         if (pixels is not null && scaled)
-            pixels = BgraDownsampling.Resize(pixels, captured.Width, captured.Height,
-                region.VideoRegion.Width, region.VideoRegion.Height);
+        {
+            int outputWidth = region.VideoRegion.Width, outputHeight = region.VideoRegion.Height;
+            scaledBuffer ??= new byte[checked(outputWidth * outputHeight * 4)];
+            BgraDownsampling.ResizeInto(pixels, captured.Width, captured.Height, scaledBuffer, outputWidth, outputHeight);
+            pixels = scaledBuffer;
+        }
         long time = Stopwatch.GetElapsedTime(origin).Ticks;
         bool key = forceKeyFrame || sequence == 0;
         var packet = pixels is null ? encoder.EncodeGpu(time, key) : encoder.EncodeBgra(pixels, time, key);

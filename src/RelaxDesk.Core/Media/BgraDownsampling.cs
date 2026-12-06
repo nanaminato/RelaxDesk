@@ -8,6 +8,17 @@ public static class BgraDownsampling
             source.Length != checked(width * height * 4))
             throw new InvalidDataException("Invalid BGRA downsampling dimensions");
         var output = new byte[checked(outputWidth * outputHeight * 4)];
+        ResizeInto(source, width, height, output, outputWidth, outputHeight);
+        return output;
+    }
+
+    public static void ResizeInto(ReadOnlySpan<byte> source, int width, int height, Span<byte> output,
+        int outputWidth, int outputHeight)
+    {
+        if (outputWidth < 2 || outputHeight < 2 || outputWidth > width || outputHeight > height ||
+            source.Length != checked(width * height * 4) || output.Length != checked(outputWidth * outputHeight * 4) ||
+            source.Overlaps(output))
+            throw new InvalidDataException("Invalid BGRA downsampling buffers or dimensions");
         int destination = 0;
         for (int y = 0; y < outputHeight; y++)
         {
@@ -35,6 +46,5 @@ public static class BgraDownsampling
                 output[destination++] = 255;
             }
         }
-        return output;
     }
 }

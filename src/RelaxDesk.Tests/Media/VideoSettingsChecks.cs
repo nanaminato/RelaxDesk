@@ -67,6 +67,14 @@ internal static class VideoSettingsChecks
         Check(VideoSettingsProtocol.EncodedSize(2160,3840,720)==(720,1280));
         Check(VideoSettingsProtocol.EncodedSize(3440,1440,1080)==(1920,802));
         Check(VideoSettingsProtocol.EncodedSize(1280,720,2160)==(1280,720));
+        byte[] sourcePixels = Enumerable.Range(0, 4 * 4 * 4).Select(value => (byte)value).ToArray();
+        byte[] scaledPixels = new byte[2 * 2 * 4];
+        BgraDownsampling.ResizeInto(sourcePixels, 4, 4, scaledPixels, 2, 2);
+        Check(scaledPixels.AsSpan().SequenceEqual(new byte[] { 10, 11, 12, 255, 18, 19, 20, 255, 42, 43, 44, 255, 50, 51, 52, 255 }));
+        Array.Fill(sourcePixels, (byte)33);
+        BgraDownsampling.ResizeInto(sourcePixels, 4, 4, scaledPixels, 2, 2);
+        Check(scaledPixels.AsSpan().SequenceEqual(BgraDownsampling.Resize(sourcePixels, 4, 4, 2, 2)) && scaledPixels[0] == 33);
+        Reject(() => BgraDownsampling.ResizeInto(sourcePixels, 4, 4, sourcePixels.AsSpan(0, 16), 2, 2));
         Reject(()=>VideoSettingsProtocol.Validate(initial with { MaximumHeight = 900 }));
         var scaled = new Packet(VideoSettingsProtocol.RequestKind, 1, VideoVersion: VideoSettingsProtocol.Version, VideoSettings: initial with { MaximumHeight = 1080 });
         Check(!VideoSettingsProtocol.ValidCommand(scaled) && VideoSettingsProtocol.ValidCommand(scaled, allowScaling: true));
