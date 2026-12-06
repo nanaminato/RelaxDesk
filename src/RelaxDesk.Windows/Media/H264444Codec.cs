@@ -106,7 +106,8 @@ public sealed partial class H264444Codec
                 FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", "60",
                 "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
                 "-c:v", "libx264rgb", "-threads", "2", "-pix_fmt", "bgr24", "-profile:v", "high444",
-                "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "16", "-g", "1",
+                // Keep independently decodable frames and use CAVLC for the low-latency decode path.
+                "-preset", "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", "-g", "1",
                 "-f", "tee", "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=h264:flush_packets=1:onfail=abort]pipe:1"];
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
             return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
