@@ -8,7 +8,7 @@
 // Convert to linear BT.709 relative to Windows SDR
 // reference white, then use a hue-preserving shoulder and sRGB encoding.
 static const char* shader=R"(
-cbuffer Settings : register(b0) { uint kind; float whiteNits; float2 unused; };
+cbuffer Settings : register(b0) { uint kind; float whiteNits; float shoulder; float headroom; };
 Texture2D<float4> image : register(t0);
 float4 vs(uint id : SV_VertexID) : SV_Position {
     return float4(id==0?float2(-1,-1):id==1?float2(-1,3):float2(3,-1),0,1);
@@ -22,11 +22,15 @@ float4 ps(float4 position : SV_Position) : SV_Target {
     v=v*80/max(whiteNits,1); // scRGB
     v=max(v,0);
     float peak=max(v.r,max(v.g,v.b));
-    if(peak>.8) { float x=peak-.8; float mapped=.8+x/(1+x/.2); v*=mapped/peak; }
+    if(peak>shoulder) {
+        float x=peak-shoulder;
+        float mapped=shoulder+x/(1+x/headroom);
+        v*=mapped/peak;
+    }
     return float4(saturate(srgb(v)),1);
 })";
 
-void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Texture2D* target,const desktop_color& color){
+void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Texture2D* target,const desktop_color& color,float shoulder){
     D3D11_TEXTURE2D_DESC input{},output{};source->GetDesc(&input);target->GetDesc(&output);
     if(input.Width!=output.Width||input.Height!=output.Height)check(E_INVALIDARG,"desktop conversion dimensions");
     if(input.Format==DXGI_FORMAT_R10G10B10A2_UNORM&&color.hdr)
@@ -53,7 +57,8 @@ void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Text
     ComPtr<ID3D11RenderTargetView> target_view;check(graphics.device->CreateRenderTargetView(target,nullptr,&target_view),"desktop BGRA output view");
     UINT kind=input.Format==DXGI_FORMAT_R16G16B16A16_FLOAT?1:
         input.Format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||input.Format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB||input.Format==DXGI_FORMAT_B8G8R8X8_UNORM_SRGB?3:0;
-    struct settings{UINT kind;float white;float unused[2];} settings{kind,std::clamp(color.white_nits,1.0f,10000.0f),{0,0}};
+    const float headroom=shoulder==.8f?.2f:1.f-shoulder;
+    struct settings{UINT kind;float white,shoulder,headroom;} settings{kind,std::clamp(color.white_nits,1.0f,10000.0f),shoulder,headroom};
     graphics.commands->UpdateSubresource(constants.Get(),0,nullptr,&settings,0,0);
     graphics.commands->ClearState();
     auto* rtv=target_view.Get();graphics.commands->OMSetRenderTargets(1,&rtv,nullptr);

@@ -119,6 +119,12 @@ static int gdi_test(){
 }
 int main(int argc,char** argv){
     if(argc==2&&!strcmp(argv[1],"--viewport-render-contracts"))return viewport_render_contracts();
+    if(argc==2&&!strcmp(argv[1],"--hdr-shoulder-probe")){
+        const char* report=nullptr;
+        HRESULT hr=rd_hdr_shoulder_probe(&report);
+        if(FAILED(hr)){printf("FAIL HDR probe HRESULT=0x%08lx operation=%s\n",hr,rd_last_error());return 1;}
+        fputs(report,stdout);return 0;
+    }
     if(argc==3&&!strcmp(argv[1],"--encoder-slice-probe")&&
         (!strcmp(argv[2],"software")||!strcmp(argv[2],"hardware")))return codec_slice_probe(!strcmp(argv[2],"hardware"));
     if(argc==2&&!strcmp(argv[1],"--capture-contracts")){

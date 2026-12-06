@@ -30,6 +30,7 @@ RD uint32_t rd_abi_version();
 RD int32_t rd_codec_slice_probe(int hardware,uint32_t macroblock_rows,const char** json);
 RD int32_t rd_capture_diagnostics(const char** json);
 RD int32_t rd_capture_self_test(const char** report);
+RD int32_t rd_hdr_shoulder_probe(const char** report);
 RD int32_t rd_capture_color_status(void* context,const char** json);
 RD int32_t rd_capture_create(void** context);
 struct rd_display { wchar_t name[32]; int32_t x,y,width,height,rotation,dpi_x,dpi_y,primary,hdr; };

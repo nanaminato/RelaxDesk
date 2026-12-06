@@ -2,7 +2,9 @@
 #include "capture_frame.h"
 #include "desktop_formats.h"
 #include <sstream>
+#include <algorithm>
 #include <cmath>
+#include <DirectXPackedVector.h>
 
 RD int32_t rd_capture_self_test(const char** report){if(!report)return E_POINTER;static thread_local std::string text;return guarded([&]{
     int tests=0;
@@ -105,3 +107,60 @@ RD int32_t rd_capture_self_test(const char** report){if(!report)return E_POINTER
     }
     text="PASS "+std::to_string(tests)+" capture/color/release WARP contracts; scRGB/SDR white/transfer and ambiguous RGB10 rejection validated on GPU textures; no physical HDR desktop validation";*report=text.c_str();
 });}
+
+RD int32_t rd_hdr_shoulder_probe(const char** report){
+    if(!report)return E_POINTER;
+    static thread_local std::string text;
+    return guarded([&] {
+        gpu graphics;
+        check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            nullptr,0,D3D11_SDK_VERSION,&graphics.device,nullptr,&graphics.commands),"HDR probe WARP device");
+        desktop_converter converter;
+        std::ostringstream output;
+        for(float white : {80.f,160.f,240.f}){
+            std::vector<float> levels{0,.18f,.5f,.75f,1};
+            for(int nits=static_cast<int>(white)+20;nits<=1000;nits+=20)levels.push_back(nits/white);
+            std::vector<uint16_t> pixels;
+            for(float value : levels){
+                uint16_t half=DirectX::PackedVector::XMConvertFloatToHalf(value*white/80);
+                pixels.insert(pixels.end(), {half,half,half,0x3c00});
+            }
+            D3D11_TEXTURE2D_DESC description{};
+            description.Width=static_cast<UINT>(levels.size());
+            description.Height=description.MipLevels=description.ArraySize=description.SampleDesc.Count=1;
+            description.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+            D3D11_SUBRESOURCE_DATA initial{pixels.data(),description.Width*8,0};
+            ComPtr<ID3D11Texture2D> source,target,staging;
+            check(graphics.device->CreateTexture2D(&description,&initial,&source),"HDR probe source");
+            description.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+            description.BindFlags=D3D11_BIND_RENDER_TARGET;
+            check(graphics.device->CreateTexture2D(&description,nullptr,&target),"HDR probe SDR target");
+            description.BindFlags=0;
+            description.Usage=D3D11_USAGE_STAGING;
+            description.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            check(graphics.device->CreateTexture2D(&description,nullptr,&staging),"HDR probe readback");
+            desktop_color color{};
+            color.hdr=true;
+            color.white_nits=white;
+            for(float shoulder : {.65f,.8f,.95f}){
+                converter.convert(graphics,source.Get(),target.Get(),color,shoulder);
+                graphics.commands->CopyResource(staging.Get(),target.Get());
+                std::vector<unsigned> codes(levels.size());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                check(graphics.commands->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped),"HDR probe map");
+                for(size_t i=0;i<codes.size();i++)codes[i]=static_cast<const uint8_t*>(mapped.pData)[i*4];
+                graphics.commands->Unmap(staging.Get(),0);
+                if(codes.front()!=0||!std::is_sorted(codes.begin(),codes.end()))
+                    check(E_FAIL,"HDR probe ramp must preserve black and stay monotonic");
+                unsigned highlights=0;
+                for(size_t i=5;i<codes.size();i++)if(codes[i]>codes[i-1])++highlights;
+                output << "{\"sdrWhiteNits\":" << white << ",\"shoulderStart\":" << shoulder
+                    << ",\"gray18\":" << codes[1] << ",\"textEdge50\":" << codes[2]
+                    << ",\"textEdge75\":" << codes[3] << ",\"textWhite\":" << codes[4]
+                    << ",\"highlightCodesAboveWhite\":" << highlights << ",\"codeAt1000Nits\":" << codes.back() << "}\n";
+            }
+        }
+        text=output.str();
+        *report=text.c_str();
+    });
+}
