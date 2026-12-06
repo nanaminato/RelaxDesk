@@ -23,6 +23,7 @@
 - [近期实测与限制](../benchmarks/README.md)
 - [性能指标与比较方法](BENCHMARKS.md)
 - [采集工具](BENCHMARK-COLLECTION.md) / [弱网与 MSTSC 对照](WEAK-NETWORK-TESTING.md)
+- [MSTSC 对照与配置面提升建议](MSTSC-COMPARISON.md)
 - [物理环境测试清单](PHYSICAL-ACCEPTANCE.md)
 - [架构](ARCHITECTURE.md) / [路线与未完成项](ROADMAP.md)
 

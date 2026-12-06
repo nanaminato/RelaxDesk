@@ -1,0 +1,285 @@
+# RelaxDesk 与 MSTSC：能力对照与配置面提升建议
+
+> 状态：差距分析与设计建议，**不是已实现功能**；不含性能实测结论。
+> 日期：2026-12-06。对照基准：Windows 10/11 自带 `mstsc`（RDP 客户端）与当前 `main` 源码。
+> MSTSC 的具体选项随 Windows 版本和组策略略有差异；本文只描述用户可见的界面与 `.rdp` 文件配置面，不涉及未公开注册表开关。
+
+## 0. 结论摘要
+
+- **两者不是同一类产品**：MSTSC 连接的是独立 RDP 会话（虚拟显示器、独立桌面、独立登录），RelaxDesk 共享当前**物理桌面**。多会话、RemoteApp、会话接管这类能力不应作为对标项；真正可比的是"办公操作体验"和"用户可配置面"。
+- **RelaxDesk 的配置面偏窄，且集中在 Viewer**：目前只有帧率、目标码率、分辨率上限、自动质量四个连续参数，加上画面模式（H.264 4:2:0 / 4:4:4 / RGB 无损）、网络模式、文件限速和少量复选框；Host 端**没有任何媒体策略可配**。
+- **编码/解码后端完全自动，且用户不可见**：Host 只要拿到 DXGI 采集就直接创建硬件 H.264 MFT，失败才回退软件（[VideoHostSession.cs:2036](../src/RelaxDesk.Host/Media/VideoHostSession.cs#L2036)）；Viewer 默认硬件解码，失败回退软件（[MediaDecoder.cs:134](../src/RelaxDesk.Windows/Media/MediaDecoder.cs#L134)）。用户既不能选择，也看不到实际使用的编码器名称和回退原因。
+- **最值得先补的不是"更多滑块"，而是三类东西**：① 后端可选、实际路径可见；② 少量体验档位替代裸参数；③ Host 侧上限与隐私策略。MSTSC 的优势正是"少量档位 + 好默认值"，而不是参数多。
+- **协议升级**：Host 和 Viewer 同步切换到新版媒体配置协议。新版确认请求的处理结果，并报告实际生效值，详见 §5。
+
+## 1. 定位差异：哪些能对标，哪些不能
+
+| 维度 | MSTSC / RDP | RelaxDesk | 是否对标 |
+| --- | --- | --- | --- |
+| 会话模型 | 独立 RDP 会话，虚拟显示与独立登录 | 共享当前物理桌面与交互会话 | 不对标（非目标） |
+| 显示器 | 会话内虚拟显示器，可任意分辨率 | 物理显示器，采集后本机缩放 | 部分对标 |
+| 编码 | RDP 服务端自动选择 AVC/H.264 等编码 | Host 自动选择硬件/软件 MF 编码器 | 可对标 |
+| 传输 | TCP 3389、UDP Shortpath、RDP 网关 | TCP+TLS、QUIC DATAGRAM、P2P/Relay | 机制不同，不逐项对标 |
+| 安全 | 域/本地凭据 + NLA + 服务端策略 | 设备审批、证书固定、TOTP、单会话接管 | 机制不同 |
+| 部署 | 系统组件，需 Pro/Enterprise 才能被控 | 独立安装包，Home 可用 | RelaxDesk 卖点 |
+| 多会话 / 远程应用 / 驱动器重定向 | 有 | 明确非目标 | 不对标 |
+
+结论：下面的对照只覆盖"画面、输入、外设、连接配置、诊断"这些用户能感知的部分。
+
+## 2. 现状能力对照
+
+| 能力 | MSTSC | RelaxDesk 现状 | 差距 |
+| --- | --- | --- | --- |
+| 视频编码族 | 服务端自动（AVC 等），用户不可选 | H.264 4:2:0（Media Foundation）、可选 4:4:4（外部 FFmpeg）、RGB 无损 Deflate | RelaxDesk 反而可选编码族 |
+| 硬件/软件编码选择 | 不可选 | 不可选，DXGI 即硬件，失败回退软件 | **待补（重点）** |
+| 码控 / GOP / profile | 服务端自动 | 固定 CBR、3 秒 GOP、High→Main 回退（[codec.cpp:403-416](../src/RelaxDesk.Native/codec.cpp#L403-L416)） | **待补** |
+| 帧率 / 目标码率 | 无直接选项（由体验档位间接影响） | 15–144 FPS、0.5–100 Mbit/s 档位 | RelaxDesk 更细 |
+| 自动质量 | 带宽自动检测 | 基于 RTT、丢包、队列与掉帧（[AutomaticVideoQuality.cs](../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs)） | 机制不同，各有取舍 |
+| 分辨率 | 连接前设置 + 会话内动态调整 | 连接前/会话内手动上限；**不随窗口尺寸自适应** | **待补：动态分辨率** |
+| 多显示器 | 逐台映射到本地显示器（`use multimon`） | 单屏切换，或把全部显示器并集当作一块画布（`all`） | **待补：逐屏映射** |
+| 缩放 | 智能缩放 / 本机缩放 | 适应窗口 / 1:1 物理像素 / 自定义缩放（本机） | 接近 |
+| 颜色 | 32bpp 为主，色深基本固定 | 4:2:0 / 4:4:4 / 像素无损三档 | 不同模型，不需要色深滑块 |
+| 输入 | Windows 键组合归属三选项 | 全屏且聚焦时全部转发，`Ctrl+Alt+Home` 打开本地菜单 | **待补：键盘归属** |
+| 剪贴板 / 文件 / 音频 / 麦克风 | 分项开关（本机重定向选择） | 不提供分项：一次会话审批后提供全部能力（`RequireAll`），属于设计选择 | 不对标；明确不做按功能授权或能力裁剪 |
+| 音频 | 播放位置、录制开关 | 系统音频 + 麦克风，音质档位（自动/省流/标准/高/无损） | RelaxDesk 更细 |
+| 自动重连 | 有（`autoreconnection`） | 有，带退避、预算与稳定会话判定 | 接近 |
+| 公网穿透 | RDP Gateway | Relay/P2P/QUIC，或用 Tailscale/frp 等外部方案 | 不同 |
+| 连接配置文件 | `.rdp` 导入导出 | 本机设备库 JSON，无导入导出 | **待补** |
+| 体验档位 | 有（连接速度 + 性能复选） | 无，只有裸参数 | **待补** |
+| 诊断 | 事件日志、连接质量指示 | 统计窗口、诊断日志、阶段耗时 | 接近 |
+
+关于外设能力：RelaxDesk 刻意**不做按功能授权或能力裁剪**——一次会话审批（或受信任设备放行）之后提供全部能力，`SessionCapabilities.RequireAll` 就是这个语义。这与 MSTSC 的分项重定向开关不同，属于设计选择，不是缺口；新增能力仍走现有的会话审批，不增加逐项提示。
+
+## 3. 现有配置项盘点
+
+### 3.1 MSTSC 暴露给用户的配置面
+
+| 类别 | 选项 | 作用 |
+| --- | --- | --- |
+| 体验 | 连接速度（自动检测 / 56k / 低带宽 / 高带宽 / 局域网） | 一次性设定画质与性能取舍 |
+| 体验 | 桌面背景、字体平滑、桌面合成、拖动时显示内容、菜单动画、视觉样式、位图缓存 | 以"关掉什么"换流畅 |
+| 显示 | 分辨率、使用所有显示器 | 会话显示配置 |
+| 本地资源 | 远程音频播放位置、音频录制、Windows 键组合应用位置 | 外设与输入归属 |
+| 本地资源 | 剪贴板、打印机、更多（驱动器/端口/智能卡/USB） | 重定向开关 |
+| 高级 | 服务器身份验证策略、Remote Desktop Gateway | 连接与网关 |
+| `.rdp` 文件 | `session bpp`、`desktopwidth/height`、`smart sizing`、`dynamic resolution`、`use multimon` / `selectedmonitors`、`bandwidthautodetect`、`networkautodetect`、`compression`、`videoplaybackmode`、`connection type`、`autoreconnection enabled`、`keyboardhook`、`audiomode`、`audiocapturemode`、`redirectclipboard`、`drivestoredirect`、`redirectprinters`、`redirectsmartcards`、`redirectcomports`、`usbdevicestoredirect`、`gatewayhostname` 等 | 批量部署与技术支持 |
+
+需要强调：现代 MSTSC **不提供**编码器、码控、GOP 选择，色深选项也已从界面移除；这些都由 RDP 服务端自动协商（`.rdp` 的 `session bpp` 是旧字段，一般不影响新客户端）。所以 RelaxDesk 在"编码可配置"上不是追赶 MSTSC，而是可以做得比 MSTSC 更透明——前提是默认值仍然自动、且参数有边界。
+
+### 3.2 RelaxDesk 现有配置面
+
+| 位置 | 配置项 |
+| --- | --- |
+| 全局默认（[ViewerPreferencesStore.cs:9-28](../src/RelaxDesk.Windows/Connection/ViewerPreferencesStore.cs#L9-L28)） | 全屏、GPU 渲染、记住连接、网络模式（自动/TCP/UDP）、文件限速、缩放、帧率、目标码率、分辨率上限、自动质量、音频质量、RGB 无损、H.264 4:4:4、麦克风设备/增益/静音 |
+| 每设备覆盖（`SavedComputer.Preferences`） | 同上整套参数，可逐设备不同 |
+| 连接中（会话菜单，[SessionToolbar.xaml.cs:106-142](../src/RelaxDesk.Viewer/Session/SessionToolbar.xaml.cs#L106-L142)） | 帧率、码率、分辨率上限、自动质量、显示器、缩放、刷新画面、音频、麦克风、统计 |
+| Host（[HostWindow.xaml](../src/RelaxDesk.HostShell/Connection/HostWindow.xaml)） | 监听地址/端口、登录用户名密码、TOTP、受信任设备、系统服务、诊断日志 |
+| 命令行 | Host：监听/采集后端；Viewer：大量诊断与契约测试入口 |
+
+现状可以概括为：**视频面只有 4 个连续参数 + 2 个互斥模式（无损 / 4:4:4），没有编码器、码控、GOP、色彩、解码策略；Host 没有任何媒体策略。**
+
+## 4. 提升清单
+
+按"用户价值 ÷ 实现风险"排序。P0 是建议先做的，直接回答"让用户选软件/硬件编解码"。
+
+### P0-1 编码器后端可选（自动 / 硬件 / 软件）
+
+- **现状**：`hardware: !forceSoftware && backend != "test-software" && (synthetic || capture is DxgiCaptureBackend)`；只有初始化异常或运行时失败才回退软件（[VideoHostSession.cs:2036-2045](../src/RelaxDesk.Host/Media/VideoHostSession.cs#L2036-L2045)）。
+- **需求**：Viewer 逐设备选择"自动 / 优先硬件 / 仅软件"；选择进入协议；Host 按策略执行并把**实际生效值**（含编码器名称，如 `NVIDIA H.264 Encoder MFT`）回显；发生降级时给出原因。
+- **价值**：部分核显/驱动在滚动文字上有块状伪影，可强制软件编码；低端 CPU、虚拟机、远程桌面里的虚拟机可强制硬件；排障时能复现"到底是哪条路径"。
+- **风险**：软件编码 1080p60 可能跑不动。Host 需要测量编码耗时，在仅软件模式下自动限制帧率/分辨率上限，而不是让用户自己猜。
+- **验收**：`test-software` 采集后端已存在，可做端到端契约；双机 A/B 用现有 `--office-text-quality software|hardware` 与 `--text-quality-suite` 对比文字清晰度，用 `scripts/measure-resources.ps1` 对比 CPU/GPU。
+
+### P0-2 体验档位（预设）替代裸参数
+
+- **现状**：用户面对"帧率 / 码率 / 分辨率 / 自动质量"四组独立参数，很容易配出互相打架的组合（例如 144 FPS + 0.5 Mbit/s）。
+- **需求**：5 个档位（办公 / 文字清晰 / 视频流畅 / 省流弱网 / 兼容模式）+ 自定义；选择档位即写入一组参数；手动改任一参数退回"自定义"（与 MSTSC 体验页的行为一致）。
+- **落点**：`ViewerPreferences` 增加档位字段；连接属性「画面」页与会话菜单共用同一套映射；每设备可覆盖。
+- **风险**：档位与逐设备覆盖、自动质量之间的优先级要明确（建议：档位是参数模板，自动质量是运行时策略，二者不互相改写）。
+- **验收**：契约测试覆盖"档位 → 参数组 → 持久化 → 连接时应用"；更新 [VIEWER-UI.md](VIEWER-UI.md)。
+
+### P0-3 解码与渲染策略（纯 Viewer，本地生效，不改协议）
+
+- **现状**：`gpuRendering` 只控制显示渲染器；解码硬件偏好写死为 `true`（[App.cs:811](../src/RelaxDesk.Viewer/App.cs#L811)），失败后静默回落。
+- **需求**：解码"自动 / 硬件 / 软件"；渲染"GPU / 兼容位图"；垂直同步"开 / 关"（关 = 更低延迟，可能撕裂）；缩放过滤"线性 / 最近邻"（1:1 时文字更锐）。
+- **价值**：驱动兼容、虚拟机、低端机、录屏/串流场景；比编码器选择风险低得多，且完全本地。
+- **风险**：组合数量膨胀。只暴露 3 个选项，其余保持内部自动。
+- **验收**：扩展 `--render-smoke`、`--pointer-contracts`；不涉及网络即可回归。
+
+### P0-4 实际路径与回退原因可见
+
+- **现状**：编码器名称只写到 Host 控制台（[VideoHostSession.cs:2050](../src/RelaxDesk.Host/Media/VideoHostSession.cs#L2050)）；Viewer 只显示 "H.264 4:2:0 · 硬件/软件"（[SessionToolbar.xaml.cs:40](../src/RelaxDesk.Viewer/Session/SessionToolbar.xaml.cs#L40)）。
+- **需求**：会话菜单/统计中显示：编码器 MFT 名称、硬件与否、码控模式、GOP、实际编码分辨率、回退原因；降级时在会话里提示一次。
+- **价值**：用户报障时第一手信息；避免"以为在用硬件编码"。
+
+### P1-1 码控与质量参数
+
+- CBR / VBR / 恒定质量（CQ）三选一；质量等级；GOP 秒数；B 帧（当前固定 0）；slice 数量（丢包鲁棒性，视 MFT 支持）。
+- **动机**：CBR 在静态办公画面下浪费码率，在滚动时又可能不够；文字场景更吃质量而不是码率。MSTSC 不暴露这些，但 RelaxDesk 可以给出"默认自动 + 高级可调"。
+- **风险**：不同厂商 MFT 对属性支持差异大（设置失败必须可探测）；CQ 模式下码率不可控，弱网可能爆量，需要同时提供码率上限。
+
+### P1-2 自适应策略参数
+
+- 当前策略写死在 [AutomaticVideoQuality.cs:20-70](../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs#L20-L70)：4 秒窗口、连续 2 个坏窗口降档、6 个好窗口升档、固定 10 秒变更间隔、固定缩放映射。
+- 建议只暴露三个：码率/FPS 上限（已有）、"省流优先 / 流畅优先"倾向、是否允许自动降低分辨率（现在 `VideoScaling` 由协议协商，用户不可控）。
+
+### P1-3 显示器
+
+- 近期：记住每设备上次选择的显示器；"所有显示器"画布在混合 DPI/旋转下的提示与回退。
+- 中期：逐显示器窗口映射（MSTSC `use multimon` 的等价物），需要多路编码或分区域编码 + 输入坐标换算，属于大改动，先做设计验证。
+- 相关代码：[DisplayTopology.Select](../src/RelaxDesk.Core/Display/Displays.cs#L29-L31)（`all` 为并集）、[HostDisplaySession](../src/RelaxDesk.Host/Media/HostDisplaySession.cs)。
+
+### P1-4 键盘归属
+
+- MSTSC 三个选项：本机 / 远程 / 仅全屏时远程。RelaxDesk 目前是"全屏 + 聚焦 + 已授权"即全部转发（[ARCHITECTURE.md](ARCHITECTURE.md) "画面与输入"）。
+- 增加一个偏好即可覆盖大多数场景；注意与 `Ctrl+Alt+Home`、`Ctrl+Alt+Break` 本地快捷键的冲突说明。
+
+### P1-5 连接文件导入导出
+
+- 导出/导入不含密码与证书私钥的设备配置 JSON（schema 带版本），配合现有连接二维码（`ConnectionQr`）用于技术支持与批量部署。
+- 约束：不得导出指纹以外的信任材料；导入时必须重新核对指纹。
+
+### P2（评估类，先测量再决定）
+
+| 项 | 说明 |
+| --- | --- |
+| HDR 色调映射模式 | 当前 HDR 自动做 SDR 映射；可提供"电影感 / 文字优先"或亮度映射参数 |
+| HEVC / AV1 | 需要先测 MF HEVC 编码器可用性、授权、硬编覆盖率与同画质码率收益 |
+| 网络面 | 代理、DSCP/QoS 标记、QUIC 拥塞参数、FEC、MTU、端口范围 |
+| 诊断 | 日志级别、统计 HUD、一键导出诊断包（日志 + 系统信息 + 编码器能力探测） |
+| Host 隐私 | 黑屏共享、阻止本地输入、空闲/会话时长超时（注意与"不提供隐蔽远控"原则一致，必须显式同意） |
+
+## 5. 媒体配置模型：从"能力位"到"受策略约束的配置"
+
+### 5.1 请求值与生效值
+
+- `VideoSettings` 只有 4 个字段，且 `Validate` 有硬范围（[VideoSettings.cs:13-19](../src/RelaxDesk.Core/Media/VideoSettings.cs#L13-L19)）。
+- 当前确认要求待处理请求与返回状态逐字段相等。Host 限制码率或切换编码器时，实际生效值可能不同，因此新版按请求序号确认，并单独记录生效配置。
+
+### 5.2 建议的线上模型
+
+```csharp
+public enum VideoCodecPreference : byte { Auto = 0, H264 = 1, H264444 = 2, RgbLossless = 3 }
+public enum EncoderPreference : byte { Auto = 0, Hardware = 1, Software = 2 }
+public enum RateControlPreference : byte { Auto = 0, Cbr = 1, Vbr = 2, Quality = 3 }
+
+public sealed record VideoProfile(
+    VideoCodecPreference Codec = VideoCodecPreference.Auto,
+    EncoderPreference Encoder = EncoderPreference.Auto,
+    RateControlPreference RateControl = RateControlPreference.Auto,
+    int QualityLevel = 0,   // 0 = 自动；1..51 越小越好（H.264 QP 语义）
+    int GopSeconds = 0,     // 0 = 自动（3 秒）；1..10
+    int SliceCount = 1);    // 1..8，视 MFT 支持
+
+public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generation,
+    int? MaximumHeight = null, VideoProfile? Profile = null);
+```
+
+- 提升 `VideoSettingsProtocol.Version`，同步更新 Host 和各 Viewer 的握手、配置命令与状态校验。握手版本不匹配时终止连接并提示更新两端。
+- Viewer 请求带控制消息序号和当前代次。Host 返回对应请求序号、实际生效配置、新代次及原因码（例如 `cpu-budget` 或 `policy-bitrate-cap`）。Host 主动发起的状态变化使用独立消息类型。
+
+### 5.3 协商与夹取流程
+
+1. Viewer 在握手中提交所需配置，默认全 Auto。Host 根据本机策略、编码器能力和链路预算确定初始配置，并在 `approved` 中返回生效值与初始代次。
+2. 会话内 Viewer 每次提交一项配置请求。Host 校验当前代次，在编码切换边界提交配置，并发送对应状态。Viewer 按请求序号确认，等该代次的首个可解码帧实际呈现后完成切换。若媒体流先到，Viewer 等待对应状态再呈现该代次。
+3. 运行期编码器失败时，Host 明确结束仍在等待的请求，并通过独立状态消息发布回退后的配置、递增代次和原因。Viewer 沿用同一呈现屏障更新会话显示。
+
+### 5.4 夹取与回退矩阵
+
+| 请求 | 能力/策略不满足时 | 结果 |
+| --- | --- | --- |
+| 硬件编码 | 无硬件 MFT / 驱动初始化失败 | 软件编码 + `hardware-encoder-unavailable` |
+| 仅软件 | 策略允许 | 软件编码；若 CPU 预算不足，自动限制 FPS/分辨率 |
+| H.264 4:4:4 | 无 FFmpeg 或策略禁用 | H.264 4:2:0 + `codec-unavailable` |
+| RGB 无损 | 带宽或策略不满足 | H.264 4:2:0 + `codec-policy`（或直接拒绝连接，按产品决定） |
+| 码率 100 Mbit/s | 策略上限 20 Mbit/s | 20 Mbit/s + `policy-bitrate-cap` |
+| 144 FPS | 编码器/策略上限 60 | 60 + `policy-fps-cap` |
+| 质量模式 | MFT 不支持 CQ | CBR 等效 + `rate-control-unavailable` |
+
+所有降级都必须在 Viewer 可见，不能静默。
+
+### 5.5 参数到 Media Foundation 的映射
+
+| 配置 | MF 属性/接口 | 现状/备注 |
+| --- | --- | --- |
+| 码控模式 | `CODECAPI_AVEncCommonRateControlMode`（CBR/VBR/Quality） | 现在固定 CBR（[codec.cpp:403](../src/RelaxDesk.Native/codec.cpp#L403)） |
+| 质量等级 | `CODECAPI_AVEncCommonQuality`（0–100） | 需实测映射；与 CQ 模式配套 |
+| 目标码率 | `CODECAPI_AVEncCommonMeanBitRate` | 已有，运行时可调（`rd_encoder_set_bitrate`） |
+| 码率上限/缓冲 | `CODECAPI_AVEncCommonMaxBitRate`、`AVEncCommonBufferSize` | 新增，VBR/CQ 下防止爆量 |
+| GOP | `CODECAPI_AVEncMPVGOPSize` | 现在固定 `fps * 3`（[codec.cpp:407](../src/RelaxDesk.Native/codec.cpp#L407)） |
+| B 帧 | `CODECAPI_AVEncMPVDefaultBPictureCount` | 现在固定 0 |
+| 低延迟 | `CODECAPI_AVLowLatencyMode` | 现在固定开启 |
+| profile | `MF_MT_MPEG2_PROFILE`（High/Main） | 现在 High 优先、失败回落 Main |
+| 强制关键帧 | `CODECAPI_AVEncVideoForceKeyFrame` | 已有 |
+| slice 数 | `CODECAPI_AVEncSliceControlMode/Size`（视 MFT） | 新增，需逐 MFT 探测 |
+
+## 6. 体验档位建议
+
+| 档位 | 编码 | 编码器 | 码控 | 帧率 | 码率 | 分辨率 | 其他 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 办公（默认） | H.264 4:2:0 | 自动 | 自动 CBR + 自动质量 | 30 | 8 Mbit/s | 原分辨率 | GPU 渲染、光标同步 |
+| 文字清晰 | H.264 4:4:4（无 FFmpeg 时 H.264 4:2:0） | 自动 | 质量优先 | 30 | 12–20 Mbit/s | 原分辨率 | 1:1 或不放大；关闭垂直同步 |
+| 视频流畅 | H.264 4:2:0 | 自动（优先硬件） | VBR / 高质量 | 60 | 20–40 Mbit/s | 原分辨率 | 关闭垂直同步 |
+| 省流 / 弱网 | H.264 4:2:0 | 自动 | CBR 低码率 | 15–30 | 1–2 Mbit/s | 720p 上限 | 允许自动降分辨率 |
+| 兼容模式 | H.264 4:2:0 | 软件 | CBR | 30 | 4–8 Mbit/s | 1080p 上限 | 软件解码 + 兼容位图渲染 |
+
+档位是参数模板；自动质量是运行时策略，两者不互相改写。手动改任一参数即转为"自定义"。
+
+## 7. Host 侧策略
+
+目前 Host 完全没有媒体策略，连接端可以请求任意码率/帧率（在协议范围内）。建议增加一页"共享策略"：
+
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| 最大帧率 / 最大码率 / 最高分辨率 | 不限 / 不限 / 原分辨率 | 夹取连接端请求，回显原因 |
+| 允许的编码器 | 自动（硬件优先） | 可强制软件（驱动有问题的主机） |
+| 允许的编码族 | 4:2:0 + 4:4:4 + 无损 | 可关闭 4:4:4（依赖外部 FFmpeg，不希望被调用） |
+| 隐私 | 默认关闭 | 黑屏共享、禁止本地输入、会话结束后恢复 |
+| 超时/并发 | 默认不限 | 空闲断开、单会话时长上限 |
+
+注意：能力范围（剪贴板/文件/音频/麦克风）**不设开关**，一次审批后全部提供（见 §2）。
+
+这些策略必须落在 Host 进程（无 UI 依赖的核心），UI 只是配置入口，测试可以直接验证夹取逻辑。
+
+## 8. UI 信息架构
+
+- **连接属性 → 画面**：档位（默认"办公"）、分辨率上限、显示/编码器"自动/硬件/软件"、解码"自动/GPU/软件"；"高级"展开码控、GOP、质量、slice。
+- **会话菜单 → 画质**：档位、编码器（显示实际 MFT 名称）、分辨率、自动质量、统计入口；降级时在"画质"标题上加一次提示。
+- **设置 → 高级（全局默认）**：与连接属性相同的字段，作为新设备的默认值。
+- **Host → 共享策略**：§7 的表格。
+- **状态反馈**：会话菜单 tooltip 显示完整路径，例如 `H.264 4:2:0 · 硬件（NVIDIA H.264 Encoder MFT）· 8 Mbit/s · 30 FPS`。
+
+## 9. 实施顺序与验收
+
+| 阶段 | 内容 | 验收 |
+| --- | --- | --- |
+| PR1 | `VideoProfile` 协议、Host 夹取、默认等价现有行为（全 Auto） | 单测覆盖验证/夹取矩阵；`--video-settings-contracts` 新增 `auto` 模式；覆盖版本不匹配拒绝、请求与生效值不同，以及 Host 主动回退 |
+| PR2 | Viewer 档位 + 编码器/解码选择 + 实际路径显示 | 契约测试覆盖档位映射与持久化；手工验证菜单同步 |
+| PR3 | Host 策略页 + 编码器能力探测 + 原因码展示 | `test-software` 端到端；双机 A/B（软/硬编）记录文字清晰度与 CPU/GPU |
+| PR4 | 码控/GOP/质量高级项 + 解码/渲染策略 | 基准对比（同负载、同码率），确认无回归 |
+| PR5 | 键盘归属、连接文件导入导出 | 输入/授权回归；导入导出不泄露信任材料 |
+
+自动化入口：
+
+- 单元/契约：`dotnet run --project src/RelaxDesk.Tests -c Release`，以及 Viewer 的 `--video-settings-contracts`、`--automatic-quality-contracts`、`--render-smoke`。
+- 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
+- 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。
+- 双机：按 [WEAK-NETWORK-TESTING.md](WEAK-NETWORK-TESTING.md) 的矩阵记录；不要把编码目标当成链路实测。
+
+## 10. 不建议做
+
+- **不要照搬 `.rdp` 的全部键**：色深、位图缓存、桌面合成这些是 RDP 虚拟会话的概念，和像素共享模型不对应。
+- **不要用配置项掩盖默认值**：默认必须"自动且最优"，高级项只服务于排障和特殊硬件。
+- **不要暴露无法验证的厂商私有开关**：MF 属性设置失败必须能探测并回退。
+- **不要引入按功能授权或能力裁剪**：一次会话审批后提供全部能力（剪贴板/文件/音频/麦克风）是明确的产品决定，不要把它做成逐项开关或逐次提示。
+- **不要为了对齐 MSTSC 而做独立会话/RemoteFX 模拟**：与项目定位冲突。
+- **不要做隐蔽控制**：任何隐私/黑屏/无人值守能力都必须显式同意并可撤销。
+
+## 11. 待实测的问题
+
+1. 软件 H.264（MF 自带编码器）在 1080p30 / 1080p60 的 CPU 占用与帧时间，覆盖低端 Intel/AMD。
+2. 硬件编码在滚动文字、暗部渐变上的画质差异；用现有 TextQuality 套件给量化指标。
+3. 4:4:4 路径当前每帧启动一次 FFmpeg 进程，是否可接受；若否，需要常驻进程或改用硬件/其他编码器。
+4. "all" 并集画布在混合 DPI、旋转屏下的输入坐标与缩放正确性。
+5. 自动质量策略参数（窗口长度、升降档阈值）在 A/B/C 弱网档位下的稳定性。
+6. Host 策略上限对现有自动化测试与安装包默认值的影响。

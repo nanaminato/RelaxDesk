@@ -120,6 +120,7 @@ dotnet run --project src/RelaxDesk.Tests -c Release
   - [弱网与 MSTSC 对比测试指南](docs/WEAK-NETWORK-TESTING.md)
 - **架构与项目说明**
   - [Architecture](docs/ARCHITECTURE.md) / [Roadmap](docs/ROADMAP.md) / [Benchmark Plan](docs/BENCHMARKS.md)
+  - [MSTSC 对照与配置面提升建议](docs/MSTSC-COMPARISON.md)
   - [旧版英文 README 归档](README-en.md)
 
 ---
