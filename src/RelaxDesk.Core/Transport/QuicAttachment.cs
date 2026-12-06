@@ -23,7 +23,8 @@ public static class QuicAttachment
     static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(2);
 
     public static async Task<SslStream?> Select(Stream control, bool host,
-        Func<CancellationToken, Task<SslStream>> open, CancellationToken cancellation, string? attachmentKind = null)
+        Func<CancellationToken, Task<SslStream>> open, CancellationToken cancellation, string? attachmentKind = null,
+        bool allowQuic = true)
     {
         string choice = attachmentKind is null ? Choice : "quic-attachment-choice-v1/" + attachmentKind;
         string selection = attachmentKind is null ? Selected : "quic-attachment-selected-v1/" + attachmentKind;
@@ -41,7 +42,7 @@ public static class QuicAttachment
             bool selected;
             if (host)
             {
-                selected = ReadChoice(await Wire.Read(control, cancellation, 2048), choice) && stream is not null;
+                selected = ReadChoice(await Wire.Read(control, cancellation, 2048), choice) && stream is not null && allowQuic;
                 await Wire.Write(control, new(selection, Code: selected ? 1 : 0), cancellation);
             }
             else

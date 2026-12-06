@@ -1007,7 +1007,7 @@ internal static class DeviceRelayChecks
                 viewer.UsesIceVideo != initialUdp || ice is { ExpectUdp: false, BackgroundRecovery: false, StandbyUnavailable: false,
                     SameSessionFileRecovery: false, MoveControlToDirectTcp: false, DropDirectControlBinding: false,
                     MeasureRelayControlBaseline: false, ExpectLegacyControl: false } && viewer.VideoFallback != "ice-direct-unavailable" ||
-                viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic != (ice?.ExpectQuicFile == true) || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
+                viewer.ControlUsesQuic != (ice?.ExpectQuicControl == true) || viewer.FileUsesQuic != (ice?.ExpectQuicFile == true) || viewer.AudioUsesQuic || viewer.ClipboardUsesQuic != (ice?.ExpectQuicFile == true) ||
                 !viewer.Features.SequenceEqual(SessionCapabilities.All))
                 throw new IOException($"Unexpected Relay session: video={viewer.Video.TransportName}, fallback={viewer.VideoFallback}, ICE={viewer.UsesIceVideo}, " +
                     $"QUIC control={viewer.ControlUsesQuic}, file={viewer.FileUsesQuic}, audio={viewer.AudioUsesQuic}, clipboard={viewer.ClipboardUsesQuic}, " +
@@ -1383,9 +1383,9 @@ internal static class DeviceRelayChecks
                 Console.WriteLine($"PASS file, clipboard and audio use pinned direct TCP with {viewer.ReadSessionPaths().Control} control");
             }
             else if (directAttachments.Count != 0) throw new IOException("A direct attachment used an unverified route");
-            if (ice?.RequestFile == true) Console.WriteLine(viewer.AudioUsesQuic
-                ? "PASS production QUIC audio and clipboard alongside video"
-                : "PASS audio and clipboard attach through Relay when QUIC stream open fails");
+            if (ice?.RequestFile == true) Console.WriteLine(viewer.ClipboardUsesQuic
+                ? "PASS TLS audio and QUIC clipboard alongside video"
+                : "PASS TLS audio and clipboard attachments through Relay");
             {
                 byte[] payload = RandomNumberGenerator.GetBytes(1024 * 1024);
                 using var upload = new MemoryStream(payload);

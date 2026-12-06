@@ -197,7 +197,7 @@ internal static class ProductionQuicSmoke
             else if (pong.QuicSend is not null) throw new IOException("TCP session returned UDP counters");
             if (oversized)
             {
-                if (!viewer.AudioUsesQuic) throw new IOException("The initial QUIC carrier did not carry audio");
+                if (viewer.AudioUsesQuic || viewer.AudioData is null) throw new IOException("Audio did not attach over TCP/TLS");
                 async Task ReadUntilRecovered()
                 {
                     do { await viewer.Video.Read(ct); } while (viewer.Video.TransportName != "UDP");
@@ -206,13 +206,13 @@ internal static class ProductionQuicSmoke
                 var offer = await ReadControlPacket();
                 var result = await viewer.ProbeQuicRecovery(offer, ct);
                 if (!QuicDatagramAttachment.ValidBudget(result.Width))
-                    throw new IOException("Video recovery did not bind alongside the initial QUIC audio carrier");
+                    throw new IOException("Video recovery did not bind alongside the TCP/TLS audio channel");
                 await Wire.Write(viewer.Control, result, ct);
                 await recoveredVideo;
                 await CheckAudio(Interlocked.Read(ref audioSequence));
                 if (viewer.ReadVideoNetworkStatistics() is not { Quic.ReceivedPackets: > 0 } || viewer.VideoFallback is not null)
                     throw new IOException("Recovered video did not publish its own QUIC statistics");
-                Console.WriteLine("PASS video recovered over a new QUIC connection while audio continued on the initial connection");
+                Console.WriteLine("PASS video recovered over a new QUIC connection while audio continued over TCP/TLS");
             }
             else if (viewer.SupportsQuicRecovery)
             {

@@ -8,6 +8,20 @@ namespace RelaxDesk.Windows;
 
 public static class AudioStreamContracts
 {
+    sealed class FirstWriteGate : MemoryStream
+    {
+        public int Writes { get; private set; }
+        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Writes++;
+            if (Entered.TrySetResult()) await Resume.Task.WaitAsync(cancellationToken);
+            await base.WriteAsync(buffer, cancellationToken);
+        }
+    }
+
     sealed class Endpoint : IAudioEndpoint
     {
         public readonly ConcurrentQueue<AudioFrame> Capture = new();
@@ -110,6 +124,53 @@ public static class AudioStreamContracts
             await Task.Delay(100, timeout.Token);
             Check(endpoint.Written.SelectMany(bytes => bytes).SequenceEqual(frame.Data), "Partial audio writes were throttled below real-time playback or changed PCM");
         });
-        Console.WriteLine($"PASS {checks} audio stream discontinuity/first-packet/stale-pending/no-fabricated-silence/PCM-timestamp contracts; real loopback TCP with synthetic endpoints, no physical sound claim");
+        await WithPair(async (writer, reader) =>
+        {
+            var capture = new Endpoint();
+            var render = new Endpoint { MaximumWriteBytes = 48 };
+            var diagnostics = new ConcurrentQueue<string>();
+            await using var sender = new AudioStreamSession(writer, true, () => capture, timeout.Token,
+                frameDiagnostic: diagnostics.Enqueue);
+            await using var receiver = new AudioStreamSession(reader, false, () => render, timeout.Token,
+                frameDiagnostic: diagnostics.Enqueue);
+            var frame = new AudioFrame(1, 99_950_000, false, Enumerable.Repeat((byte)42, 1920).ToArray());
+            capture.Capture.Enqueue(frame);
+            await Until(() => render.Written.Sum(bytes => bytes.Length) == frame.Data.Length);
+            string[] stages = ["captured", "sent", "received", "wasapi_written"];
+            Check(stages.All(stage => diagnostics.Contains(
+                $"audio_frames stage={stage} source_window_start_100ns=0 window_seconds=10 frames=240")),
+                "Four audio stages did not report the same completed source window while the session was active");
+            await sender.DisposeAsync();
+            await receiver.DisposeAsync();
+            Check(stages.All(stage => diagnostics.Contains(
+                $"audio_frames stage={stage} source_window_start_100ns=100000000 window_seconds=10 frames=240")),
+                "Audio diagnostics lost the final window or counted partial writes twice");
+        });
+        {
+            var endpoint = new Endpoint();
+            var diagnostics = new ConcurrentQueue<string>();
+            using var stream = new FirstWriteGate();
+            await using var sender = new AudioStreamSession(stream, true, () => endpoint, timeout.Token,
+                frameDiagnostic: diagnostics.Enqueue);
+            endpoint.Capture.Enqueue(new(1, 100_000_000, false, Enumerable.Repeat((byte)42, 1920).ToArray()));
+            await stream.Entered.Task.WaitAsync(timeout.Token);
+            for (int i = 2; i <= 6; i++)
+                endpoint.Capture.Enqueue(new(i, 100_000_000 + (i - 1) * 100_000, false,
+                    Enumerable.Repeat((byte)42, 1920).ToArray()));
+            await Until(() => endpoint.Capture.IsEmpty);
+            await Task.Delay(60, timeout.Token);
+            stream.Resume.TrySetResult();
+            await Until(() => sender.Packets == 3);
+            await sender.DisposeAsync();
+            Check(stream.Writes == 3, "Each audio packet must use a single stream write");
+            Check(diagnostics.Contains(
+                "audio_frames stage=send_queue_dropped source_window_start_100ns=100000000 window_seconds=10 frames=1440"),
+                "A blocked write did not account for the three old packets evicted from the queue");
+            Check(diagnostics.Any(line => line.StartsWith(
+                "audio_write source_window_start_100ns=100000000 window_seconds=10 attempts=3 failed=0 ") &&
+                line.EndsWith("writes_ge_20ms=1 writes_ge_50ms=1")),
+                "The blocked write did not appear in the corresponding write-duration window");
+        }
+        Console.WriteLine($"PASS {checks} audio stream contracts including four-stage accounting and blocked-write queue eviction; synthetic endpoints, no physical sound claim");
     }
 }

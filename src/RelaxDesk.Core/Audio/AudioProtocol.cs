@@ -19,15 +19,17 @@ public static class AudioProtocol
     }
     public static async Task Write(Stream stream,AudioFrame frame,CancellationToken ct=default)
     {
-        Validate(frame);byte[] header=new byte[HeaderSize];
-        BinaryPrimitives.WriteUInt32LittleEndian(header,Magic);
-        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(4),1);
-        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(6),frame.Discontinuity?(ushort)1:(ushort)0);
-        BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(8),frame.Sequence);
-        BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(16),frame.Timestamp100ns);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(24),frame.Frames);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(28),frame.Data.Length);
-        await stream.WriteAsync(header,ct);await stream.WriteAsync(frame.Data,ct);
+        Validate(frame);
+        byte[] packet = new byte[HeaderSize + frame.Data.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(packet, Magic);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(6), frame.Discontinuity ? (ushort)1 : (ushort)0);
+        BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(8), frame.Sequence);
+        BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(16), frame.Timestamp100ns);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(24), frame.Frames);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(28), frame.Data.Length);
+        frame.Data.CopyTo(packet.AsSpan(HeaderSize));
+        await stream.WriteAsync(packet, ct);
     }
     public static async Task<AudioFrame> Read(Stream stream,CancellationToken ct=default)
     {

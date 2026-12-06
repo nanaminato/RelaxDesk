@@ -408,7 +408,7 @@ internal static class VideoHostSession
         IVideoFrameChannel? standbyVideo = (directTcpStandby || quicBudget != 0 || recoverVideo) && standbyMedia is not null
             ? new TcpTlsVideoChannel(standbyMedia, displayVersion != 0, video is not null) : null;
         HostSessionLog.Write($"media_transport={videoChannel.TransportName}");
-        Task<SslStream?> SelectQuicAttachment(string? kind = null) => QuicAttachment.Select(control, host: true, async deadline =>
+        Task<SslStream?> SelectQuicAttachment(string? kind = null, bool allowQuic = true) => QuicAttachment.Select(control, host: true, async deadline =>
         {
             ushort? priority = kind switch
             {
@@ -427,7 +427,7 @@ internal static class VideoHostSession
                 return tls;
             }
             catch { tls.Dispose(); throw; }
-        }, attach.Token, kind);
+        }, attach.Token, kind, allowQuic);
         async Task<IncomingConnection> ReadAttachment(SslStream? quicStream, AttachmentRouter.Slot? slot, CancellationToken cancellation)
         {
             if (quicStream is null) return await Attach(slot, 8192, cancellation);
@@ -466,12 +466,14 @@ internal static class VideoHostSession
         IncomingConnection? audioConnection = null;
         if (audioTicket is not null)
         {
-            var quicAudio = tryQuicAttachments ? await SelectQuicAttachment("audio") : null;
+            // Complete the existing probe so older Viewers proceed to the TCP
+            // attachment without leaving an audio stream pending on the QUIC carrier.
+            if (tryQuicAttachments) await SelectQuicAttachment("audio", allowQuic: false);
             using var audioAttach = CancellationTokenSource.CreateLinkedTokenSource(stop);
             audioAttach.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
-                audioConnection = await ReadAttachment(quicAudio, audioSlot, audioAttach.Token);
+                audioConnection = await ReadAttachment(null, audioSlot, audioAttach.Token);
                 var binding = audioConnection.First;
                 if (binding != new Packet("audio-v2", Text: binding.Text) || !audioTicket.Consume(binding.Text, DateTimeOffset.UtcNow))
                     throw new AuthenticationException("Audio binding rejected");
@@ -593,7 +595,9 @@ internal static class VideoHostSession
                 {
                     await using var sound = new AudioStreamSession(current, true,
                         () => synthetic ? new TestAudioEndpoint(backend == "test-audio-failure") : new WindowsAudio(true),
-                        audioLifetime.Token, HostSessionLog.Write);
+                        audioLifetime.Token, HostSessionLog.Write,
+                        frameDiagnostic: DiagnosticLogSetting.Host.Enabled
+                            ? line => HostSessionLog.WriteSample($"{line} session_id={diagnosticSessionId}") : null);
                     if (attempt == 1 && audioRecovery && audioCutFile is not null && audioConnection?.Socket is { } socket)
                     {
                         using var fixtureLifetime = CancellationTokenSource.CreateLinkedTokenSource(audioLifetime.Token);

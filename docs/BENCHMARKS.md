@@ -164,3 +164,15 @@ Old development logs, package hashes and intermediate acceptance reports have be
 ### Windows Viewer connection information
 
 The dialog shows averages from the most recent 10 seconds of available samples. Video measures local frame receipt to render submission. Control measures the full control-channel round trip, including queueing. Audio estimates how long new samples wait behind the existing WASAPI output buffer, using its padding at the time of a successful write. These timings do not measure physical display or speaker output and do not share a clock with the Host. Full diagnostic counters and percentiles remain available in the copyable reports.
+
+### Live system audio frame counts
+
+The Host selects the dedicated TCP/TLS audio channel even when the session uses QUIC for video and control. The authenticated attachment exchange remains compatible with Viewers that offer QUIC audio. Use the Viewer log's `audio-tcp` and `audio-tls` steps to verify the selected audio carrier.
+
+Enable diagnostic logging on both roles before opening the test session. Host logging is enabled by default. Play continuous audio on the Host for at least 35 seconds with Viewer audio unmuted. Search `%LOCALAPPDATA%\RelaxDesk\logs\host.log` on the Host and `%LOCALAPPDATA%\RelaxDesk\logs\viewer.log` on the Viewer for `audio_frames`. Use the Windows account running each role when resolving the path.
+
+Join records by `session_id` and `source_window_start_100ns`. Sum repeated records for the same stage and window if the audio stream reattaches. Both roles use the Host's PCM timestamp, so no wall-clock synchronization is needed. Each window covers 10 seconds of source audio, including the portions of any packet crossing the boundary. A stage publishes when it reaches a later window and flushes the last fragment when the stream ends. Compare interior windows bracketed by later records, since the first and last windows can be partial. An absent record from a stalled stage may still be pending. No samples or credentials are logged.
+
+Compare Host `captured` with approximately 480,000 frames in a full window of continuous audio. Compare `captured` minus `silence_suppressed` with `sent`, then compare `sent` with Viewer `received` and `received` with `wasapi_written`. The Viewer also records `late_dropped` when its A/V clock rejects samples. WASAPI writes count frames accepted by the device buffer. A later device flush can discard frames that were already counted as written.
+
+Host `send_queue_dropped` counts frames evicted by the bounded send queue, using the discarded samples' timestamps. Host `audio_write` groups complete packet write attempts by their first source sample and reports attempts, failures, total and maximum elapsed microseconds, and counts at or above 20 and 50 ms. Divide total time by attempts for the mean. Timing covers submission of the header and payload together through one stream write and excludes time spent waiting in the send queue.
