@@ -133,9 +133,18 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
     VideoSettings current=VideoSettingsProtocol.Validate(initial);VideoSettings? pending;
     VideoPolicyLimits limits = initialLimits;
     bool acknowledged,initialPresented,discardedUnconfirmedKeyFrame;long? lastAck;int lastPresented;long pendingSequence;
+    (int Generation, EncoderFallbackReason Reason) runtimeFallback;
+    EncoderFallbackReason presentedRuntimeFallback;
     public VideoSettings Current{get{lock(sync)return current;}}
     public VideoPolicyLimits Limits{get{lock(sync)return limits;}}
     public bool Pending{get{lock(sync)return pending is not null;}}
+    public EncoderFallbackReason PresentedRuntimeFallback
+    {
+        get
+        {
+            lock (sync) return presentedRuntimeFallback;
+        }
+    }
     public bool Ready{get{lock(sync)return current.Generation<1_000_000&&pending is null&&initialPresented&&lastPresented==current.Generation&&(lastAck is null||clock.GetElapsedTime(lastAck.Value)>=TimeSpan.FromSeconds(1));}}
     public VideoSettings Request(int fps,int bitrate) => Request(fps, bitrate, Current.MaximumHeight);
     public VideoSettings Request(int fps,int bitrate,int? maximumHeight)
@@ -183,6 +192,7 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
                     pendingSequence = 0;
                 }
                 current = state;
+                runtimeFallback = (state.Generation, (EncoderFallbackReason)packet.Code);
                 discardedUnconfirmedKeyFrame = false;
                 return true;
             }
@@ -191,6 +201,7 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
                 throw new InvalidDataException("Unexpected video settings acknowledgement");
             current = state;
             limits = packet.VideoLimits;
+            if (fallback) runtimeFallback = (state.Generation, (EncoderFallbackReason)packet.Code);
             acknowledged = true;
             lastAck = clock.GetTimestamp();
             return fallback || discardedUnconfirmedKeyFrame;
@@ -217,6 +228,11 @@ public sealed class ViewerVideoSettings(VideoSettings initial,TimeProvider? time
         lock(sync)
         {
             if(!Accept(frame))return;initialPresented=true;lastPresented=frame.VideoGeneration;
+            if (runtimeFallback.Generation != 0 && lastPresented >= runtimeFallback.Generation)
+            {
+                presentedRuntimeFallback = runtimeFallback.Reason;
+                runtimeFallback = default;
+            }
             if (acknowledged && pending?.Generation == frame.VideoGeneration)
             {
                 pending = null;

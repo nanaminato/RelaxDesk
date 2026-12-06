@@ -90,7 +90,9 @@ internal sealed class RemoteDesktopSession : IDisposable
             string text = OriginalPicture ? AndroidStrings.Get("video_original_picture") : settings is null ? "…" :
                 $"{settings.Current.FramesPerSecond} FPS · {settings.Current.Bitrate / 1_000_000d:0.##} Mbps" +
                 (settings.Pending ? " …" : "");
-            return settings?.LimitDescription is { } limits ? $"{text} · {limits}" : text;
+            if (settings?.LimitDescription is { } limits) text += $" · {limits}";
+            if (settings?.RuntimeFallbackDescription is { } fallback) text += $" · {fallback}";
+            return text;
         }
     }
     public void ConfigureVideo(AndroidVideoPreferences preferences)

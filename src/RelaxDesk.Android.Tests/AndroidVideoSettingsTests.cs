@@ -40,8 +40,12 @@ internal static class AndroidVideoSettingsTests
         Check(!settings.Accept(Frame(4)));
         Check(settings.Receive(new(VideoSettingsProtocol.FallbackKind, Code: (int)EncoderFallbackReason.HardwareFailed,
             VideoVersion: VideoSettingsProtocol.Version, VideoSettings: new(24,4_000_000,4))));
+        Check(settings.RuntimeFallbackDescription is null);
         Check(!settings.Accept(Frame(3)) && settings.Accept(Frame(4)));
+        settings.Presented(Frame(3));
+        Check(settings.RuntimeFallbackDescription is null);
         settings.Presented(Frame(4));
+        Check(settings.RuntimeFallbackDescription == RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"));
         Reject(()=>settings.Configure(new(0,8_000_000)));Reject(()=>settings.Configure(new(30,100_000_001)));
         sent.Clear();clock.Seconds=0;
         settings=new(VideoSettingsProtocol.Default,new(60,16_000_000,true),Send,clock);

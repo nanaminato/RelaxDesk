@@ -26,6 +26,12 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
 
     public VideoSettings Current { get { lock (sync) return model.Current; } }
     public string? LimitDescription { get { lock (sync) return VideoPolicy.DescribeLimits(model.Current, model.Limits); } }
+    public string? RuntimeFallbackDescription => model.PresentedRuntimeFallback switch
+    {
+        EncoderFallbackReason.HardwareFailed => RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"),
+        EncoderFallbackReason.HighChromaFailed => RelaxDesk.Core.Localization.Strings.Get("Viewer.Picture444RuntimeFallback"),
+        _ => null
+    };
     public bool Pending { get { lock (sync) return restore || model.Pending; } }
     public void Configure(AndroidVideoPreferences value)
     {
