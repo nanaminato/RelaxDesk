@@ -27,6 +27,7 @@ public sealed partial class ViewerWindow
         public long DecodedFrames { get; private set; }
         public ulong DecodeReadbackBytes { get; private set; }
         public long BitmapDecodeManagedBytes { get; set; }
+        public int BitmapSurfacesCreated { get; set; }
         public RenderTiming? RendererTiming { get; set; }
 
         public void RecordDecode(double milliseconds, bool decoded, H264Decoder decoder)
@@ -200,13 +201,16 @@ public sealed partial class ViewerWindow
                     var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32,
                         null, pixels, frame.Width * 4);
                     bitmap.Freeze();
+                    if (metrics is not null) metrics.BitmapSurfacesCreated++;
                     Dispatcher.InvokeAsync(() =>
                     {
                         if (!CanPresentIndependentFrame(window, region.Generation, settings.Generation)) return;
+                        long uiStarted = metrics is null ? 0 : Stopwatch.GetTimestamp();
                         window.Brush.ImageSource = bitmap;
                         window.Brush.Viewbox = new(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
                         MarkIndependentPresented(window);
                         MarkFirstSubmit();
+                        metrics?.Pipeline.Add("bitmap_ui", Stopwatch.GetElapsedTime(uiStarted).TotalMilliseconds);
                     }, System.Windows.Threading.DispatcherPriority.Render, frameToken).Task.GetAwaiter().GetResult();
                     metrics?.Pipeline.Add("bitmap_submit", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 }
@@ -241,7 +245,7 @@ public sealed partial class ViewerWindow
                 if (firstSubmitMilliseconds is { } first)
                     report += FormattableString.Invariant($" first_submit_session_ms={first:F3}");
                 if (bitmapHardware is { } hardware)
-                    report += FormattableString.Invariant($" bitmap_decoder={(hardware ? "hardware" : "software")} bitmap_decode_managed_bytes={metrics.BitmapDecodeManagedBytes}");
+                    report += FormattableString.Invariant($" bitmap_decoder={(hardware ? "hardware" : "software")} bitmap_decode_managed_bytes={metrics.BitmapDecodeManagedBytes} bitmap_surfaces_created={metrics.BitmapSurfacesCreated}");
                 if (metrics.RendererTiming is { } renderer)
                     report += FormattableString.Invariant($" gpu_presents={renderer.Presents} render_readback_bytes={renderer.FullFrameReadbackBytes}");
                 report += FormattableString.Invariant($" request_sequence={pending.Sequence} ") + timing;
