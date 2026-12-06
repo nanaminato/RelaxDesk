@@ -12,8 +12,11 @@ internal sealed class HostMediaIdentity : IDisposable
     readonly byte[]? pkcs12;
     readonly byte[]? password;
 
-    public HostMediaIdentity(bool persistent = false)
+    readonly (int First, int Last) mediaPorts;
+
+    public HostMediaIdentity(bool persistent = false, (int First, int Last) mediaPorts = default)
     {
+        this.mediaPorts = mediaPorts;
         if (persistent)
         {
             Certificate = OpenPersistentCertificate();
@@ -65,9 +68,21 @@ internal sealed class HostMediaIdentity : IDisposable
 
     public X509Certificate2 Certificate { get; }
 
-    public WindowsQuicDatagrams Listen(IPAddress address) => pkcs12 is null
-        ? WindowsQuicDatagrams.Listen(address, Certificate)
-        : WindowsQuicDatagrams.ListenWithPkcs12(address, Certificate, pkcs12, password!);
+    public WindowsQuicDatagrams Listen(IPAddress address)
+    {
+        const int addressInUse = unchecked((int)0x80072740);
+        for (int port = mediaPorts.First; ; port++)
+        {
+            try
+            {
+                return pkcs12 is null
+                    ? WindowsQuicDatagrams.Listen(address, Certificate, port)
+                    : WindowsQuicDatagrams.ListenWithPkcs12(address, Certificate, pkcs12, password!, port);
+            }
+            catch (IOException error) when (port < mediaPorts.Last &&
+                error.Data["QuicStatus"] is int status && status == addressInUse) { }
+        }
+    }
 
     public void Dispose()
     {

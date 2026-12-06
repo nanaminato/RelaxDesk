@@ -95,14 +95,15 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         Port = assigned;
     }
 
-    public static WindowsQuicDatagrams Listen(IPAddress address, X509Certificate2 certificate) =>
-        new(address, 0, certificate, true);
+    public static WindowsQuicDatagrams Listen(IPAddress address, X509Certificate2 certificate, int port = 0) =>
+        new(address, port, certificate, true);
 
-    public static WindowsQuicDatagrams ListenWithPkcs12(IPAddress address, X509Certificate2 certificate, byte[] pfx, byte[] password)
+    public static WindowsQuicDatagrams ListenWithPkcs12(IPAddress address, X509Certificate2 certificate, byte[] pfx, byte[] password,
+        int port = 0)
     {
         if (password.Length is < 2 or > 128 || password[^1] != 0 || password.AsSpan(0, password.Length - 1).Contains((byte)0))
             throw new ArgumentException("Expected a terminated PKCS#12 password", nameof(password));
-        return new(address, 0, certificate, true, pfx, password);
+        return new(address, port, certificate, true, pfx, password);
     }
 
     public static WindowsQuicDatagrams Connect(IPEndPoint remote, X509Certificate2 pinnedCertificate) =>

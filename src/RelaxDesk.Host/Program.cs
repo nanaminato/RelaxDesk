@@ -21,6 +21,7 @@ while(args is [var option,var value,.. var remaining]&&option is "--file-root" o
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
 if (args is ["--status-fixture"]) { await HostStatusFixture.Run(); return; }
 if (args is ["--session-duration-contract"]) { await HostSessionDuration.Verify(); return; }
+if (args is ["--quic-port-range-contract"]) { HostMediaPorts.Verify(); return; }
 if (args is ["--candidate-relay-fixture", var candidateFixtureDevice]) { await HostStatusFixture.Run(candidateFixtureDevice); return; }
 if (args is ["--candidate-query-check"]) { await HostStatusFixture.CheckCandidateQuery(); return; }
 if (args is ["--direct-control-ticket-contract"]) { await DirectControlTicketContract.Run(); return; }
@@ -371,7 +372,8 @@ if (!syntheticBackend && !shellMode)
 }
 // Keep the platform initialized between sessions while native codecs still own their per-thread scopes.
 using var mediaRuntime = MediaFoundationLifetime.TryStart();
-using var mediaIdentity = new HostMediaIdentity(persistent: !syntheticBackend);
+using var mediaIdentity = new HostMediaIdentity(persistent: !syntheticBackend,
+    mediaPorts: HostMediaPorts.Parse(Environment.GetEnvironmentVariable(HostMediaPorts.Variable)));
 var cert = mediaIdentity.Certificate;
 bool persistent = shellMode || listenMode || interactiveLaunch;
 using var listener = syntheticBackend ? HostListenAddress.CreateListener(address, port) : null;
