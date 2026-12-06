@@ -251,6 +251,15 @@ public sealed partial class ViewerWindow
                     if (!PresentedSize(2560, 1440))
                         throw new IOException("Window resolution fixture did not present its full-size source");
                     int windowGeneration = model.Current.Generation;
+                    int deferredGeneration = windowGeneration + 1;
+                    int deferredFrames = 0;
+                    if (gpuMode)
+                        window.deferGpuPresentForVerification = frame =>
+                        {
+                            if (frame.VideoGeneration != deferredGeneration) return false;
+                            Interlocked.Increment(ref deferredFrames);
+                            return true;
+                        };
                     void ToggleFollow()
                     {
                         string label = RelaxDesk.Core.Localization.Strings.Get("Viewer.FollowWindowResolution");
@@ -274,6 +283,8 @@ public sealed partial class ViewerWindow
                     }
                     ToggleFollow();
                     await ObserveTransition("enable-720p", 720, 1280, 720);
+                    if (gpuMode && Volatile.Read(ref deferredFrames) == 0)
+                        throw new IOException("GPU test did not exercise the deferred presentation path");
                     await Until(() => model.Ready);
                     windowGeneration = model.Current.Generation;
                     transition.Restart();
