@@ -475,6 +475,18 @@ public sealed partial class ViewerWindow
                         model.Limits != limits || window.sessionToolbar?.VideoSettingsAction.ToolTip is not string notice ||
                         !notice.Contains("720p", StringComparison.Ordinal))
                         throw new IOException("Host video policy did not clamp and display a live settings request");
+                    await Until(() => model.Ready);
+                    window.RequestVideoSettings(15, 100_000, 720);
+                    string pacingLimit = RelaxDesk.Core.Localization.Strings.Get("Viewer.BitratePacingLimited");
+                    await Until(() => !model.Pending && model.Current is { FramesPerSecond: 15, Bitrate: 100_000 } &&
+                        window.sessionToolbar?.MediaPathText.Contains(" · 6 FPS", StringComparison.Ordinal) == true &&
+                        window.sessionToolbar.MediaPathText.Contains(pacingLimit, StringComparison.Ordinal));
+                    await Until(() => model.Ready);
+                    window.RequestVideoSettings(15, 2_000_000, 720);
+                    await Until(() => !model.Pending && model.Current is { FramesPerSecond: 15, Bitrate: 2_000_000 } &&
+                        window.sessionToolbar?.MediaPathText.Contains(" · 15 FPS", StringComparison.Ordinal) == true &&
+                        !window.sessionToolbar.MediaPathText.Contains(pacingLimit, StringComparison.Ordinal));
+                    Console.WriteLine("PASS bitrate pacing displayed an effective 6 FPS and recovered to the negotiated 15 FPS");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason");
                     window.Close(); app.Shutdown(); return;

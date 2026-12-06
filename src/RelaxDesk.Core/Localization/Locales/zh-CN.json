@@ -191,6 +191,7 @@
     "Viewer.QualityBitrateBudget": "视频码率预算",
     "Viewer.QualityBudgetExceeded": "恒定质量模式超出视频预算，已切换到 CBR。",
     "Viewer.SoftwareEncodePacingLimited": "Host 已降低帧率，为其他任务留出 CPU 时间。",
+    "Viewer.BitratePacingLimited": "当前码率预算降低了帧率上限。",
     "Viewer.PeakVbr": "峰值受限 VBR",
     "Viewer.RateControlAdjusted": "编码器未确认请求的码控模式。",
     "Viewer.VideoGop": "H.264 4:2:0 GOP 间隔",

@@ -191,6 +191,7 @@
     "Viewer.QualityBitrateBudget": "Presupuesto de vídeo",
     "Viewer.QualityBudgetExceeded": "El modo de calidad constante superó el presupuesto de vídeo. Se usa CBR.",
     "Viewer.SoftwareEncodePacingLimited": "El host redujo la frecuencia de fotogramas para dejar tiempo de CPU a otras tareas.",
+    "Viewer.BitratePacingLimited": "La tasa de bits disponible limita la frecuencia de fotogramas efectiva.",
     "Viewer.PeakVbr": "VBR con pico limitado",
     "Viewer.RateControlAdjusted": "El codificador no pudo confirmar el modo de control de tasa solicitado.",
     "Viewer.VideoGop": "Intervalo GOP H.264 4:2:0",

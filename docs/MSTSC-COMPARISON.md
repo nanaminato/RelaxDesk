@@ -257,6 +257,8 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 
 所有降级都必须在 Viewer 可见，不能静默。
 
+当当前码率预算不足以维持协商的帧率上限时，Windows 工具栏显示生效上限及限帧原因。`video-policy` 回环验证协商设置仍为 15 FPS，码率降至 100 kbit/s 时工具栏显示 6 FPS，恢复到 2 Mbit/s 后显示 15 FPS 并清除提示。
+
 ### 5.5 参数到 Media Foundation 的映射
 
 | 配置 | MF 属性/接口 | 现状/备注 |

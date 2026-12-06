@@ -28,7 +28,9 @@ public readonly record struct VideoEncoderStatus(MediaCodec Codec, bool Hardware
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool QualityBudgetExceeded = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool SoftwarePacingLimited = false);
+    bool SoftwarePacingLimited = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool BitratePacingLimited = false);
 
 public static class VideoEncoderStatusProtocol
 {
