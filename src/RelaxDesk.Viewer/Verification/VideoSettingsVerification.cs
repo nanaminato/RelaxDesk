@@ -69,9 +69,10 @@ public sealed partial class ViewerWindow
             window.videoFrameRate.SelectedValue=144;window.videoBitrate.SelectedValue=100_000_000;
             window.autoConnectionQuality.IsChecked=true;window.networkMode.SelectedIndex=1;
         }
-        if(mode=="remember")
+        if(mode is "remember" or "video-policy")
         {
-            window.preferences=window.preferences with{FramesPerSecond=60,Bitrate=20_000_000,AutomaticVideoQuality=false};
+            window.preferences=window.preferences with{FramesPerSecond=60,Bitrate=20_000_000,AutomaticVideoQuality=false,
+                VideoMaximumHeight=mode=="video-policy"?2160:null};
             // Match the saved-preference load path; later connection UI changes
             // snapshot these controls back into preferences.
             window.ApplyVideoPreferenceValues();
@@ -236,7 +237,7 @@ public sealed partial class ViewerWindow
         if (mode == "experience-preset")
                 {
                     await Until(() => window.videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 30,
-                        Bitrate: 6_000_000, MaximumHeight: 1080, Generation: 2 } } &&
+                        Bitrate: 6_000_000, MaximumHeight: 1080, Generation: 1 } } &&
                         window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
                     if (window.nativeView is not null || window.preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Compatibility)
                         throw new IOException("Compatibility preset did not preserve its bitmap and saved settings");
@@ -249,14 +250,14 @@ public sealed partial class ViewerWindow
                     if (!Equals(saver.Header, saverLabel)) throw new IOException("Session preset hid deferred encoder and renderer changes");
                     saver.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     await Until(() => window.videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 15,
-                        Bitrate: 2_000_000, MaximumHeight: 720, Generation: 3 } } &&
+                        Bitrate: 2_000_000, MaximumHeight: 720, Generation: 2 } } &&
                         window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
                     if (!FindPreset(RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth).IsChecked || window.nativeView is not null ||
                         window.preferences is not { ExperiencePreset: RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth,
                             Gpu: true, EncoderPreference: VideoEncoderPreference.Auto })
                         throw new IOException("Live preset did not persist reconnect-only settings without disturbing the active media path");
                     FindPreset(RelaxDesk.Windows.VideoExperiencePreset.Custom).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    if (window.videoSettingsSession is not { Pending: false, Current.Generation: 3 } ||
+                    if (window.videoSettingsSession is not { Pending: false, Current.Generation: 2 } ||
                         window.preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Custom)
                         throw new IOException("Switching to Custom modified the live parameters");
                     window.StopConnection(); await running;
@@ -441,7 +442,8 @@ public sealed partial class ViewerWindow
                 {
                     const VideoPolicyLimits limits = VideoPolicyLimits.FrameRate | VideoPolicyLimits.Bitrate | VideoPolicyLimits.Resolution;
                     var model = window.videoSettingsSession!;
-                    if (!window.allowVideoScaling || model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720 } ||
+                    if (!window.allowVideoScaling || window.restoreVideoPreferences ||
+                        model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720, Generation: 1 } ||
                         model.Limits != limits || window.image.Source is not BitmapSource { PixelWidth: 1280, PixelHeight: 720 })
                         throw new IOException("Host video policy did not constrain initial settings and output geometry");
                     int generationBeforeRequest = model.Current.Generation;
@@ -586,7 +588,7 @@ public sealed partial class ViewerWindow
                     throw new IOException("Lossless selection did not negotiate original-size RGB video");
                 if(mode=="remember")
                 {
-                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:60,Bitrate:20_000_000,Generation:2}});
+                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:60,Bitrate:20_000_000,Generation:1}});
                     await Until(()=>window.sessionToolbar?.VideoSettingsAction.IsEnabled==true);
                     if(window.restoreVideoPreferences)throw new IOException("Remembered settings not restored exactly once");
                 }
@@ -620,7 +622,7 @@ public sealed partial class ViewerWindow
                 }
                 if(mode=="audio")await Until(()=>audio?.Writes>0);
                 if((mode is "deflate" or "lossless")&&((MenuItem)window.sessionToolbar.VideoSettingsAction.Items[1]).IsEnabled)throw new IOException("Deflate advertised bitrate effect");
-                int generation=mode=="remember"?2:1;
+                int generation=1;
                 if(mode=="automatic")
                 {
                     ConnectionQualitySample Sample(int i,double rtt)=>new(i*5,rtt,i*100,i*1_000_000,0,0);

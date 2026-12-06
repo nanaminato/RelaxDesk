@@ -19,7 +19,23 @@ public sealed partial class ViewerWindow
     (VideoSettings? State,bool Pending,bool Ready,MediaCodec? Codec,bool Automatic,VideoPolicyLimits Limits,
         VideoExperiencePreset Preset,bool ReconnectRequired,bool FollowWindow)? videoMenuState;
     void BeginVideoSettings(SessionClient connection, ViewerPreferences videoPreferences)
-    {videoSettingsSession=connection.VideoVersion==VideoSettingsProtocol.Version?new(connection.VideoSettings!, initialLimits: connection.VideoLimits):null;allowVideoScaling=connection.SupportsVideoScaling;sessionVideoPreferences=videoPreferences;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=true;automaticQuality=new(preferences.AutomaticQualityPreference);}
+    {
+        videoSettingsSession = connection.VideoVersion == VideoSettingsProtocol.Version
+            ? new(connection.VideoSettings!, initialLimits: connection.VideoLimits) : null;
+        allowVideoScaling = connection.SupportsVideoScaling;
+        sessionVideoPreferences = videoPreferences;
+        settingsCodec = null;
+        videoMenuState = null;
+        restoreVideoPreferences = connection.RequestedInitialVideoSettings is null;
+        automaticResolutionLimit = videoPreferences.AutomaticVideoQuality ? connection.VideoSettings?.MaximumHeight : null;
+        automaticQuality = new(videoPreferences.AutomaticQualityPreference);
+    }
+
+    static VideoSettings PreferredVideoSettings(ViewerPreferences desired, int generation, bool allowScaling) =>
+        desired.AutomaticVideoQuality
+            ? AutomaticVideoQuality.Initial(desired.FramesPerSecond, desired.Bitrate, generation,
+                allowScaling && desired.AutomaticResolutionReduction, desired.AutomaticQualityPreference)
+            : new(desired.FramesPerSecond, desired.Bitrate, generation, allowScaling ? desired.VideoMaximumHeight : null);
     void EndVideoSettings(){videoSettingsSession=null;allowVideoScaling=false;sessionVideoPreferences=null;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=false;automaticQuality=new();followWindowResolution=false;windowResolutionPending=false;windowResolutionLimit=null;automaticResolutionLimit=null;windowResolutionTimer?.Stop();}
     bool AcceptVideoFrame(MediaFrame frame)
     {
@@ -176,10 +192,7 @@ public sealed partial class ViewerWindow
     {
         if (!restoreVideoPreferences || videoSettingsSession is not { Ready: true } model || settingsCodec is null) return;
         restoreVideoPreferences = false;
-        var target = preferences.AutomaticVideoQuality
-            ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation, AllowAutomaticScaling, preferences.AutomaticQualityPreference)
-            : new VideoSettings(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation,
-                allowVideoScaling ? preferences.VideoMaximumHeight : null);
+        var target = PreferredVideoSettings(preferences, model.Current.Generation, allowVideoScaling);
         automaticResolutionLimit = preferences.AutomaticVideoQuality ? target.MaximumHeight : null;
         RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
     }
