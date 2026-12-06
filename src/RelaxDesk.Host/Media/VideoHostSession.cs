@@ -1758,6 +1758,7 @@ internal static class VideoHostSession
         void EmitPointer(RemotePointerUpdate? update, string source = "reset")
         { if (update is not null) pointerUpdated!(update, source); }
         ICaptureBackend? capture = null; H264Encoder? encoder = null;
+        using var highChromaEncoder = highChroma?.CreateEncoder();
         var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderSourceWidth = 0, encoderSourceHeight = 0;
         var recovery = new PipelineRecovery();
         bool injectedCaptureLoss = false,injectedTopologyRace=false;
@@ -2099,7 +2100,7 @@ internal static class VideoHostSession
                         byte[] chromaPixels = frame.Bgra ?? capture!.ReadPixels(frame);
                         try
                         {
-                            byte[] data = highChroma.Encode(chromaPixels, frame.Width, frame.Height, ct);
+                            byte[] data = highChromaEncoder!.Encode(chromaPixels, frame.Width, frame.Height, ct);
                             encoded = new(data, true, timestamp);
                             codec = MediaCodec.H264444;
                         }

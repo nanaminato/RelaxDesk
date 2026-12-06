@@ -279,7 +279,7 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 
 1. 软件 H.264（MF 自带编码器）在 1080p30 / 1080p60 的 CPU 占用与帧时间，覆盖低端 Intel/AMD。
 2. 硬件编码在滚动文字、暗部渐变上的画质差异；用现有 TextQuality 套件给量化指标。
-3. 4:4:4 路径当前每帧启动一次 FFmpeg 进程，是否可接受；若否，需要常驻进程或改用硬件/其他编码器。
+3. 4:4:4 Host 已按采集尺寸复用 FFmpeg 编码进程。Viewer 仍逐帧启动 FFmpeg，需测量解码耗时与双机帧率，再决定是否复用解码进程。
 4. "all" 并集画布在混合 DPI、旋转屏下的输入坐标与缩放正确性。
 5. 自动质量策略参数（窗口长度、升降档阈值）在 A/B/C 弱网档位下的稳定性。
 6. Host 策略上限对现有自动化测试与安装包默认值的影响。

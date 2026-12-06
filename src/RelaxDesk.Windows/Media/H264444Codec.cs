@@ -29,7 +29,9 @@ public sealed class H264444Codec
                 probe[i + (i / 4 % 2 == 0 ? 0 : 2)] = 255;
                 probe[i + 3] = 255;
             }
-            byte[] encoded = codec.Encode(probe, 32, 32, cancellation);
+            using var encoder = codec.CreateEncoder();
+            byte[] encoded = encoder.Encode(probe, 32, 32, cancellation);
+            _ = encoder.Encode(probe, 32, 32, cancellation);
             if (decode)
             {
                 byte[] decoded = codec.Decode(encoded, 32, 32, cancellation);
@@ -43,17 +45,106 @@ public sealed class H264444Codec
         }
     }
 
-    public byte[] Encode(byte[] bgra, int width, int height, CancellationToken cancellation)
+    public Encoder CreateEncoder() => new(executable);
+
+    public sealed class Encoder : IDisposable
     {
-        int size = PixelBytes(width, height);
-        if (bgra.Length != size) throw new InvalidDataException("Invalid BGRA length");
-        var bytes = Run(["-f", "rawvideo", "-pixel_format", "bgra", "-video_size",
-            FormattableString.Invariant($"{width}x{height}"), "-i", "pipe:0", "-frames:v", "1",
-            "-c:v", "libx264rgb", "-threads", "2", "-pix_fmt", "bgr24", "-profile:v", "high444",
-            "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "16", "-g", "1", "-f", "h264", "pipe:1"],
-            bgra, MediaProtocol.PayloadLimit, cancellation);
-        if (!Has444Sps(bytes)) throw new InvalidDataException("Encoder did not produce H.264 chroma_format_idc 3");
-        return bytes;
+        readonly string executable;
+        Process? process;
+        int width;
+        int height;
+
+        internal Encoder(string executable) => this.executable = executable;
+
+        public byte[] Encode(byte[] bgra, int frameWidth, int frameHeight, CancellationToken cancellation)
+        {
+            if (bgra.Length != PixelBytes(frameWidth, frameHeight))
+                throw new InvalidDataException("Invalid BGRA length");
+            cancellation.ThrowIfCancellationRequested();
+            if (process is null || width != frameWidth || height != frameHeight)
+            {
+                Dispose();
+                process = Start(frameWidth, frameHeight);
+                width = frameWidth;
+                height = frameHeight;
+            }
+
+            try { return EncodeAsync(process, bgra, cancellation).GetAwaiter().GetResult(); }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        Process Start(int frameWidth, int frameHeight)
+        {
+            var info = CreateStartInfo(executable, "quiet");
+            string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgra", "-video_size",
+                FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", "60",
+                "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
+                "-c:v", "libx264rgb", "-threads", "2", "-pix_fmt", "bgr24", "-profile:v", "high444",
+                "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "16", "-g", "1",
+                "-f", "tee", "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=h264:flush_packets=1:onfail=abort]pipe:1"];
+            foreach (string argument in arguments) info.ArgumentList.Add(argument);
+            return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
+        }
+
+        static async Task<byte[]> EncodeAsync(Process worker, byte[] bgra, CancellationToken cancellation)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            var ct = deadline.Token;
+            using var kill = ct.Register(() => Stop(worker));
+            try
+            {
+                // The tee muxer flushes the packet size before writing the Annex B payload.
+                // Read concurrently with input so a full pipe cannot stall the frame.
+                var sending = worker.StandardInput.BaseStream.WriteAsync(bgra, ct).AsTask();
+                try
+                {
+                    string? line;
+                    do { line = await worker.StandardError.ReadLineAsync(ct).ConfigureAwait(false); }
+                    while (line is not null && line.StartsWith('#'));
+                    string[]? fields = line?.Split(',');
+                    if (fields is not { Length: >= 6 } ||
+                        !int.TryParse(fields[4], System.Globalization.CultureInfo.InvariantCulture, out int size) ||
+                        size <= 0 || size > MediaProtocol.PayloadLimit)
+                        throw new InvalidDataException("Invalid FFmpeg encoded packet size");
+                    var output = new byte[size];
+                    await worker.StandardOutput.BaseStream.ReadExactlyAsync(output, ct).ConfigureAwait(false);
+                    if (!Has444Sps(output)) throw new InvalidDataException("Encoder did not produce H.264 chroma_format_idc 3");
+                    await sending.ConfigureAwait(false);
+                    return output;
+                }
+                catch
+                {
+                    Stop(worker);
+                    try { await sending.ConfigureAwait(false); }
+                    catch (Exception error) when (error is IOException or OperationCanceledException) { }
+                    throw;
+                }
+            }
+            catch (Exception error) when (ct.IsCancellationRequested && error is IOException or OperationCanceledException or InvalidDataException)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                throw new IOException("FFmpeg timed out", error);
+            }
+        }
+
+        static void Stop(Process worker)
+        {
+            try { if (!worker.HasExited) worker.Kill(entireProcessTree: true); }
+            catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
+        }
+
+        public void Dispose()
+        {
+            if (process is null) return;
+            Stop(process);
+            process.Dispose();
+            process = null;
+        }
     }
 
     public byte[] Decode(byte[] data, int width, int height, CancellationToken cancellation)
@@ -68,9 +159,9 @@ public sealed class H264444Codec
         int size = PixelBytes(width, height);
         if (pixels.Length != size) throw new ArgumentException("Unexpected BGRA buffer size", nameof(pixels));
         if (!Has444Sps(data)) throw new InvalidDataException("Missing H.264 4:4:4 SPS");
-        _ = RunAsync(["-threads", "2", "-max_pixels", "8294400",
+        DecodeAsync(["-threads", "2", "-max_pixels", "8294400",
             "-f", "h264", "-i", "pipe:0", "-frames:v", "1", "-threads", "2", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"],
-            data, size, cancellation, pixels).GetAwaiter().GetResult();
+            data, pixels, cancellation).GetAwaiter().GetResult();
     }
 
     static int PixelBytes(int width, int height)
@@ -106,21 +197,24 @@ public sealed class H264444Codec
         return value - 1;
     }
 
-    byte[] Run(string[] arguments, byte[] input, int limit, CancellationToken cancellation) =>
-        RunAsync(arguments, input, limit, cancellation).GetAwaiter().GetResult();
-
-    async Task<byte[]> RunAsync(string[] arguments, byte[] input, int limit, CancellationToken cancellation, byte[]? destination = null)
+    static ProcessStartInfo CreateStartInfo(string executable, string logLevel)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromSeconds(5));
-        var ct = deadline.Token;
         var info = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
-        foreach (var argument in new[] { "-hide_banner", "-loglevel", "error", "-nostdin", "-filter_threads", "2", "-protocol_whitelist", "pipe" })
+        foreach (var argument in new[] { "-hide_banner", "-loglevel", logLevel, "-nostdin", "-filter_threads", "2", "-protocol_whitelist", "pipe" })
             info.ArgumentList.Add(argument);
+        return info;
+    }
+
+    async Task DecodeAsync(string[] arguments, byte[] input, byte[] destination, CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var ct = deadline.Token;
+        var info = CreateStartInfo(executable, "error");
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info) ?? throw new IOException("FFmpeg did not start");
         using var kill = ct.Register(() =>
@@ -138,34 +232,14 @@ public sealed class H264444Codec
             var sending = Send();
             var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
             var stdout = process.StandardOutput.BaseStream;
-            byte[] output;
-            bool shortFrame = false;
-            if (destination is not null)
-            {
-                int read = await stdout.ReadAtLeastAsync(destination, destination.Length, false, ct).ConfigureAwait(false);
-                shortFrame = read != destination.Length;
-                if (!shortFrame && await stdout.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0)
-                    throw new InvalidDataException("FFmpeg output exceeds media bounds");
-                output = destination;
-            }
-            else
-            {
-                using var result = new MemoryStream();
-                var buffer = new byte[65536];
-                int size;
-                while ((size = await stdout.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
-                {
-                    if (result.Length + size > limit) throw new InvalidDataException("FFmpeg output exceeds media bounds");
-                    result.Write(buffer, 0, size);
-                }
-                output = result.ToArray();
-            }
+            int read = await stdout.ReadAtLeastAsync(destination, destination.Length, false, ct).ConfigureAwait(false);
+            if (read == destination.Length && await stdout.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0)
+                throw new InvalidDataException("FFmpeg output exceeds media bounds");
             await sending.ConfigureAwait(false);
             await errors.ConfigureAwait(false);
             await process.WaitForExitAsync(ct).ConfigureAwait(false);
             if (process.ExitCode != 0) throw new IOException("FFmpeg rejected this frame");
-            if (shortFrame) throw new InvalidDataException("Unexpected H.264 4:4:4 frame size");
-            return output;
+            if (read != destination.Length) throw new InvalidDataException("Unexpected H.264 4:4:4 frame size");
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
