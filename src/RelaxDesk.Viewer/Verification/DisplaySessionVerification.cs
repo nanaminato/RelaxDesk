@@ -57,6 +57,7 @@ public sealed partial class ViewerWindow
                 running=window.ConnectVideo();await Until(()=>window.displaySession?.Ready==true);
                 if (oversized)
                 {
+                    await Until(() => window.videoSettingsSession is { Ready: true });
                     if (capped && (window.videoSettingsSession is not { Current.Bitrate: 2_000_000 } policy ||
                         !policy.Limits.HasFlag(VideoPolicyLimits.Bitrate)))
                         throw new IOException("Primary preview did not get one third of the 6 Mbit/s Host cap");
@@ -90,15 +91,6 @@ public sealed partial class ViewerWindow
                         if (!TryMapDisplayWindowInput(view, new System.Windows.Point(0, 0), false, out int x, out int y) ||
                             x != 0 || y != 0)
                             throw new IOException("Independent window did not report display-local input coordinates");
-                    }
-                    if (capped)
-                    {
-                        window.StopConnection();
-                        await running;
-                        await UntilWindowsClosed();
-                        window.Close();
-                        app.Shutdown();
-                        return;
                     }
                     if (gpuFallback)
                     {
@@ -150,11 +142,15 @@ public sealed partial class ViewerWindow
                         throw new IOException("Reopening one independent stream disturbed the other display");
                     Console.WriteLine("PASS static independent stream closes and reopens while the second display stays live");
                     var rebindWindows = window.displayWindows.ToArray();
+                    await Until(() => window.videoSettingsSession is { Ready: true });
                     var priorSettings = window.videoSettingsSession!.Current;
-                    window.RequestVideoSettings(15, 2_000_000, priorSettings.MaximumHeight);
+                    window.RequestVideoSettings(15, capped ? 7_000_000 : 2_000_000, priorSettings.MaximumHeight);
+                    if (!window.videoSettingsSession.Pending)
+                        throw new IOException("Viewer did not queue the video settings request");
                     await Until(() => window.videoSettingsSession is { Ready: true } updated &&
                         updated.Current.Generation > priorSettings.Generation && updated.Current.FramesPerSecond == 15 &&
-                        updated.Current.Bitrate == 2_000_000 && window.displayWindows.SequenceEqual(rebindWindows) &&
+                        updated.Current.Bitrate == 2_000_000 && (!capped || updated.Limits.HasFlag(VideoPolicyLimits.Bitrate)) &&
+                        window.displayWindows.SequenceEqual(rebindWindows) &&
                         rebindWindows.All(view => view.IndependentFrame &&
                             view.IndependentVideoGeneration == updated.Current.Generation))
                         .WaitAsync(TimeSpan.FromSeconds(10), timeout.Token);
@@ -329,7 +325,7 @@ public sealed partial class ViewerWindow
                 topology ? text.Split("display_topology generation=").Length == 7 : text.Split("display_switch generation=").Length == 7);
             if (host.ExitCode != 0 || !displayEvents || !text.Contains("native_live_resources=0"))
                 throw new IOException("Display switch Host lifecycle/cleanup failed");
-            if (oversized && !capped &&
+            if (oversized &&
                 (!text.Contains("test_independent_display_input display=test-primary") ||
                  !text.Contains("test_independent_display_input display=test-left") ||
                  text.Contains("test_independent_display_input display=unauthorized")))
