@@ -249,15 +249,27 @@ public sealed partial class ViewerWindow
                     {
                         string stage = gpu && (!gpuFallback || id != "test-left") ? "gpu_present" : "bitmap_submit";
                         const string timestamp = "first_submit_session_ms=";
-                        var samples = independentMetrics.Where(report => report.StartsWith($"display_media_receive display={id} ",
+                        var reports = independentMetrics.Where(report => report.StartsWith($"display_media_receive display={id} ",
                             StringComparison.Ordinal) && report.Contains($" video_generation={initialVideoGeneration} ") &&
-                            report.Contains("decode_p95_ms=") && report.Contains(stage + "_p95_ms="))
-                            .SelectMany(report => report.Split(' ')).Where(field => field.StartsWith(timestamp, StringComparison.Ordinal))
+                            report.Contains("decode_p95_ms=") && report.Contains(stage + "_p95_ms=")).ToArray();
+                        var samples = reports.SelectMany(report => report.Split(' ')).Where(field => field.StartsWith(timestamp, StringComparison.Ordinal))
                             .Select(field => double.Parse(field[timestamp.Length..], System.Globalization.CultureInfo.InvariantCulture))
                             .ToArray();
                         if (samples.Length == 0 || samples.Any(sample => !double.IsFinite(sample) || sample < 0))
                             throw new IOException($"Missing independent Viewer diagnostics for {id}");
                         firstSubmissions.Add(samples.Min());
+                        foreach (var report in reports)
+                        {
+                            ulong decodedFrames = ReadCounter(report, "decoded_frames");
+                            ulong expectedReadback = report.Contains(" bitmap_decoder=hardware ", StringComparison.Ordinal)
+                                ? decodedFrames * 3840 * 2160 * 4 : 0;
+                            if (ReadCounter(report, "frame_width") != 3840 || ReadCounter(report, "frame_height") != 2160 ||
+                                decodedFrames == 0 || decodedFrames > ReadCounter(report, "frames") ||
+                                ReadCounter(report, "decode_readback_bytes") != expectedReadback ||
+                                (stage == "gpu_present" && (ReadCounter(report, "gpu_presents") == 0 || ReadCounter(report, "render_readback_bytes") != 0)))
+                                throw new IOException($"Incorrect independent decode or GPU readback counters: {report}");
+                            if (!sustainedBitmap) Console.WriteLine(report);
+                        }
                         if (sustainedBitmap)
                         {
                             const string allocation = "bitmap_decode_managed_bytes=";
@@ -268,7 +280,7 @@ public sealed partial class ViewerWindow
                             string? allocated = measurement?.Split(' ').SingleOrDefault(field => field.StartsWith(allocation, StringComparison.Ordinal));
                             if (allocated is null || !long.TryParse(allocated.AsSpan(allocation.Length),
                                     System.Globalization.CultureInfo.InvariantCulture, out long bytes) || bytes < 0 ||
-                                bytes >= 2L * 3840 * 2160 * 4)
+                                bytes >= 2L * 3840 * 2160 * 4 || ReadCounter(measurement!, "decoded_frames") != 12)
                                 throw new IOException($"Expected one reused 4K decode buffer across 12 frames for {id}: {measurement}");
                             if (bitmapDecodeMode is { } mode)
                             {
@@ -465,6 +477,14 @@ public sealed partial class ViewerWindow
         {
             while (window.displayWindows.Count != 0 || !GraphicsDiagnostics.Resources().Empty)
                 await Task.Delay(20, timeout.Token);
+        }
+        static ulong ReadCounter(string report, string name)
+        {
+            string prefix = name + "=";
+            string? field = report.Split(' ').SingleOrDefault(value => value.StartsWith(prefix, StringComparison.Ordinal));
+            if (field is null || !ulong.TryParse(field.AsSpan(prefix.Length), System.Globalization.CultureInfo.InvariantCulture, out ulong counter))
+                throw new IOException($"Missing or invalid {name} in independent display diagnostics: {report}");
+            return counter;
         }
         try
         {

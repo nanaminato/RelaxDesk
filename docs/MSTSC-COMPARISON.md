@@ -188,6 +188,8 @@ Viewer 为每条独立位图流复用一块 BGRA 解码输出缓冲，冻结的 
 
 可在同一命令后将 `sustained` 换成 `sustained-software`、`sustained-hardware` 或 `sustained-hardware-fallback` 复跑。后者在左屏第四帧注入硬解故障，验证左屏在原窗口软件解码至末帧、另一屏持续硬解，以及下一配置代次保留各自的路径。自动及三种测试模式均通过，日志位于 `build/mstsc-independent-decode-mode`。物理双屏及实测持续帧率待测。
 
+Viewer 的逐屏详细日志按流绑定记录成功解码帧数、分辨率，以及解码和呈现各自的 GPU 读回字节数。本机双 4K 回环中，纯 GPU 窗口两项读回均为 0。位图路径每屏硬解 12 帧累计读回 398,131,200 字节，即每帧 33,177,600 字节。软解读回为 0。注入硬解故障后，左屏软件流读回为 0，右屏仍报告 12 帧硬解读回。日志位于 `build/mstsc-display-readback-diagnostics`。[现场采集方式](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+
 逐屏软编按最近八次缩放和编码耗时独立调整该流的帧率上限，初始化耗时不计入样本。Host 的详细日志按显示器记录限帧变化。本机 GDI 采集从 2560×1440 缩放到 1280×720，八个连续关键帧均通过 TLS 解码，计算上限由请求的 144 FPS 降至 41 FPS。该上限来自编码耗时，实测呈现帧率和多路总 CPU 占用需另行测量。
 
 逐屏硬编初始化失败时，Host 记录显示器和视频代次，并在同一独立流上尝试软件 H.264。`RelaxDesk.Smoke --independent-display-capture-hardware-fallback` 注入初始化故障后，使用本机 2560×1440 DXGI 采集，在已绑定的 TLS 流上发送并解码首个软件关键帧。
