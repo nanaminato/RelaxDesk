@@ -36,6 +36,9 @@ internal static class QuicDatagramSmoke
         using (var viewer = WindowsQuicDatagrams.Connect(new(IPAddress.Loopback, host.Port), certificate))
         {
             int budget = Math.Min(await host.WaitForBudget(deadline.Token), await viewer.WaitForBudget(deadline.Token));
+            if (host.SetSendDscp(34) != 34)
+                throw new IOException("MsQuic did not retain the requested send DSCP");
+            Console.WriteLine("PASS MsQuic accepted and reported send DSCP 34");
             foreach (var (name, endpoint) in new[] { ("Host", host), ("Viewer", viewer) })
             {
                 var settings = endpoint.ReadCongestionSettings();

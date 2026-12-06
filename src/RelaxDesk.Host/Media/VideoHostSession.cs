@@ -180,6 +180,19 @@ internal static class VideoHostSession
                 return null;
             }
         }
+        void ApplyMediaDscp(WindowsQuicDatagrams endpoint)
+        {
+            if (identity.MediaDscp is not byte requested) return;
+            try
+            {
+                byte effective = endpoint.SetSendDscp(requested);
+                HostSessionLog.Write($"quic_dscp requested={requested} effective={effective}");
+            }
+            catch (Exception error) when (error is IOException or EntryPointNotFoundException)
+            {
+                HostSessionLog.Write($"quic_dscp_unavailable requested={requested} type={error.GetType().Name}");
+            }
+        }
         bool highChromaBlocked = !videoPolicy.AllowH264444 && hello.Capabilities?.Contains("h264-444") == true;
         var highChroma = videoPolicy.AllowH264444 && !lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
             capabilities.Contains("h264") && hello.Capabilities?.Contains("h264-444") == true
@@ -331,6 +344,7 @@ internal static class VideoHostSession
                 try
                 {
                     int budget = await QuicDatagramAttachment.Accept(datagrams!, quicTicket!, probe.Token);
+                    ApplyMediaDscp(datagrams!);
                     HostSessionLog.Write("udp_attach result=bound");
                     if (DiagnosticLogSetting.Host.Detailed && datagrams!.ReadCongestionSettings() is { } congestion)
                         HostSessionLog.WriteSample($"quic_congestion algorithm={congestion.Algorithm} initial_window_packets={congestion.InitialWindowPackets} pacing={congestion.Pacing}");
@@ -1052,7 +1066,11 @@ internal static class VideoHostSession
                         using var probe = CancellationTokenSource.CreateLinkedTokenSource(attemptToken);
                         probe.CancelAfter(QuicDatagramAttachment.ProbeLimit + TimeSpan.FromSeconds(1));
                         int bound = 0;
-                        try { bound = await QuicDatagramAttachment.Accept(candidate, recoveryTicket, probe.Token); }
+                        try
+                        {
+                            bound = await QuicDatagramAttachment.Accept(candidate, recoveryTicket, probe.Token);
+                            ApplyMediaDscp(candidate);
+                        }
                         catch (Exception error) when (!attemptToken.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error)) { }
                         try
                         {

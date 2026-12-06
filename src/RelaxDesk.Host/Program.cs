@@ -373,7 +373,8 @@ if (!syntheticBackend && !shellMode)
 // Keep the platform initialized between sessions while native codecs still own their per-thread scopes.
 using var mediaRuntime = MediaFoundationLifetime.TryStart();
 using var mediaIdentity = new HostMediaIdentity(persistent: !syntheticBackend,
-    mediaPorts: HostMediaPorts.Parse(Environment.GetEnvironmentVariable(HostMediaPorts.Variable)));
+    mediaPorts: HostMediaPorts.Parse(Environment.GetEnvironmentVariable(HostMediaPorts.Variable)),
+    mediaDscp: HostMediaPorts.ParseDscp(Environment.GetEnvironmentVariable(HostMediaPorts.DscpVariable)));
 var cert = mediaIdentity.Certificate;
 bool persistent = shellMode || listenMode || interactiveLaunch;
 using var listener = syntheticBackend ? HostListenAddress.CreateListener(address, port) : null;

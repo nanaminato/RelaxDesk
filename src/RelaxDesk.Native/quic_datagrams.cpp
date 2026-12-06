@@ -339,6 +339,16 @@ extern "C" __declspec(dllexport) void rd_quic_stop(Endpoint* self) {
         self->api->ConnectionShutdown(connection, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 0);
 }
 
+extern "C" __declspec(dllexport) HRESULT rd_quic_send_dscp(Endpoint* self, uint8_t requested, uint8_t* effective) {
+    auto connection = self->connection.load();
+    if (!connection) return E_FAIL;
+    if (requested > 63) return E_INVALIDARG;
+    const auto status = self->api->SetParam(connection, QUIC_PARAM_CONN_SEND_DSCP, sizeof(requested), &requested);
+    if (QUIC_FAILED(status)) return status;
+    uint32_t length = sizeof(*effective);
+    return self->api->GetParam(connection, QUIC_PARAM_CONN_SEND_DSCP, &length, effective);
+}
+
 extern "C" __declspec(dllexport) HRESULT rd_quic_congestion_settings(Endpoint* self,
     uint16_t* algorithm, uint32_t* initialWindowPackets, uint8_t* pacing) {
     auto connection = self->connection.load();

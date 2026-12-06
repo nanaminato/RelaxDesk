@@ -7,6 +7,15 @@ namespace RelaxDesk.Host;
 internal static class HostMediaPorts
 {
     public const string Variable = "RELAXDESK_QUIC_PORT_RANGE";
+    public const string DscpVariable = "RELAXDESK_QUIC_DSCP";
+
+    public static byte? ParseDscp(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        if (byte.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out byte value) && value <= 63)
+            return value;
+        throw new ArgumentException($"{DscpVariable} must be a whole number from 0 to 63.");
+    }
 
     public static (int First, int Last) Parse(string? text)
     {
@@ -23,6 +32,14 @@ internal static class HostMediaPorts
 
     public static void Verify()
     {
+        if (ParseDscp(null) is not null || ParseDscp("0") != 0 || ParseDscp("63") != 63)
+            throw new InvalidOperationException("Unexpected Host QUIC DSCP bounds.");
+        try
+        {
+            ParseDscp("64");
+            throw new InvalidOperationException("Out-of-range Host QUIC DSCP was accepted.");
+        }
+        catch (ArgumentException) { }
         if (Parse(null) != (0, 0) || Parse("48201") != (48201, 48201) ||
             Parse("48201-48232") != (48201, 48232))
             throw new InvalidOperationException("Unexpected Host QUIC media port configuration.");

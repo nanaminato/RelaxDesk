@@ -14,9 +14,10 @@ internal sealed class HostMediaIdentity : IDisposable
 
     readonly (int First, int Last) mediaPorts;
 
-    public HostMediaIdentity(bool persistent = false, (int First, int Last) mediaPorts = default)
+    public HostMediaIdentity(bool persistent = false, (int First, int Last) mediaPorts = default, byte? mediaDscp = null)
     {
         this.mediaPorts = mediaPorts;
+        MediaDscp = mediaDscp;
         if (persistent)
         {
             Certificate = OpenPersistentCertificate();
@@ -67,6 +68,7 @@ internal sealed class HostMediaIdentity : IDisposable
     }
 
     public X509Certificate2 Certificate { get; }
+    public byte? MediaDscp { get; }
 
     public WindowsQuicDatagrams Listen(IPAddress address)
     {

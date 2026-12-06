@@ -217,7 +217,20 @@ public sealed partial class ViewerWindow
             }
             catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;window.StopConnection();if(running is not null)try{await running;}catch{}window.Close();app.Shutdown(1);}
         };
-        try{app.Run(window);host.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();string output=logs.GetAwaiter().GetResult();if(host.ExitCode!=0||!output.Contains("native_live_resources=0"))throw new IOException("Statistics Host cleanup missing");}
+        try
+        {
+            app.Run(window);
+            host.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
+            string output = logs.GetAwaiter().GetResult();
+            if (host.ExitCode != 0 || !output.Contains("native_live_resources=0"))
+                throw new IOException("Statistics Host cleanup missing");
+            if (udp && Environment.GetEnvironmentVariable("RELAXDESK_QUIC_DSCP") == "34")
+            {
+                if (!output.Contains("quic_dscp requested=34 effective=34"))
+                    throw new IOException("The Host did not apply DSCP 34 to the active QUIC media connection");
+                Console.WriteLine("PASS Host applied DSCP 34 to the pinned QUIC media connection");
+            }
+        }
         finally{if(!host.HasExited)host.Kill(true);}
     }
 }

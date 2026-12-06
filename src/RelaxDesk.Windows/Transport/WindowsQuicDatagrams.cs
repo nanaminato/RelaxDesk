@@ -44,6 +44,9 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         [MarshalAs(UnmanagedType.LPStr)] string address, ref ushort port, byte[] pfx, uint length,
         byte[] password, out Handle endpoint);
 
+    [DllImport(Library, EntryPoint = "rd_quic_send_dscp", CallingConvention = CallingConvention.Cdecl)]
+    static extern int SendDscp(Handle endpoint, byte requested, out byte effective);
+
     [DllImport(Library, EntryPoint = "rd_quic_congestion_settings", CallingConvention = CallingConvention.Cdecl)]
     static extern int CongestionSettings(Handle endpoint, out ushort algorithm, out uint initialWindowPackets, out byte pacing);
 
@@ -84,6 +87,13 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     readonly Handle handle;
     readonly byte[] input = new byte[QuicMediaAttachment.MaxDatagramBytes];
     public int Port { get; }
+
+    public byte SetSendDscp(byte requested)
+    {
+        if (requested > 63) throw new ArgumentOutOfRangeException(nameof(requested));
+        RequireSuccess(SendDscp(handle, requested, out byte effective), "set send DSCP");
+        return effective;
+    }
 
     public (ushort Algorithm, uint InitialWindowPackets, bool Pacing)? ReadCongestionSettings()
     {
