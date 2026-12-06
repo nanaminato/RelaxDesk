@@ -125,6 +125,13 @@ public sealed partial class ViewerWindow
                     if (!window.displayWindows.Contains(surviving) || !surviving.IndependentFrame)
                         throw new IOException("Reopening one independent stream disturbed the other display");
                     Console.WriteLine("PASS static independent stream closes and reopens while the second display stays live");
+                    var priorSettings = window.videoSettingsSession!.Current;
+                    window.RequestVideoSettings(15, 2_000_000, priorSettings.MaximumHeight);
+                    await Until(() => window.videoSettingsSession is { Ready: true } updated &&
+                        updated.Current.Generation > priorSettings.Generation && updated.Current.FramesPerSecond == 15 &&
+                        updated.Current.Bitrate == 2_000_000 && window.displayWindows.Count == 0)
+                        .WaitAsync(TimeSpan.FromSeconds(10), timeout.Token);
+                    Console.WriteLine("PASS settings generation change retires both independent display streams");
                     window.StopConnection();
                     await running;
                     await UntilWindowsClosed();

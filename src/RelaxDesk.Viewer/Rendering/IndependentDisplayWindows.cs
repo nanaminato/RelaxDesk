@@ -24,7 +24,9 @@ public sealed partial class ViewerWindow
             displaySession is not { Ready: true } display || display.Generation != pending.DisplayGeneration)
             return;
         var layout = display.Snapshot;
-        int? maximumHeight = videoSettingsSession?.Current.MaximumHeight;
+        var settings = videoSettingsSession?.Current ?? VideoSettingsProtocol.Default;
+        if (settings.Generation != window.IndependentVideoGeneration) return;
+        int? maximumHeight = settings.MaximumHeight;
         var region = DisplayWindowLayout.CalculateIndependent(layout, maximumHeight)
             .FirstOrDefault(item => item.DisplayId == pending.DisplayId);
         if (region is null) return;
@@ -41,13 +43,16 @@ public sealed partial class ViewerWindow
             {
                 if (nativeHandle != 0)
                 {
-                    PresentIndependentGpu(window, nativeHandle, region.VideoRegion, attachment.Channel, renderPreferences, stop.Token);
+                    PresentIndependentGpu(window, nativeHandle, region.VideoRegion, attachment.Channel, renderPreferences,
+                        settings.Generation, stop.Token);
                     return;
                 }
                 using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: false);
                 while (true)
                 {
                     var frame = attachment.Channel.Read(stop.Token).GetAwaiter().GetResult();
+                    if (frame.VideoGeneration != settings.Generation)
+                        throw new InvalidDataException("Independent frame has an unexpected video generation");
                     var pixels = decoder.Decode(frame.Data, frame.Timestamp100ns);
                     if (pixels is null) continue;
                     var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32,
@@ -81,7 +86,7 @@ public sealed partial class ViewerWindow
     }
 
     void PresentIndependentGpu(DisplayWindow window, nint hwnd, DisplayBounds size, IVideoFrameChannel channel,
-        ViewerPreferences renderPreferences, CancellationToken cancellation)
+        ViewerPreferences renderPreferences, int videoGeneration, CancellationToken cancellation)
     {
         using var decoder = new H264Decoder(size.Width, size.Height, hardware: true);
         D3D11Renderer? renderer = null;
@@ -99,7 +104,8 @@ public sealed partial class ViewerWindow
                 if (wake == read)
                 {
                     var frame = read.GetAwaiter().GetResult();
-                    if (frame.Codec != MediaCodec.H264) throw new InvalidDataException("Independent GPU display requires H.264");
+                    if (frame.Codec != MediaCodec.H264 || frame.VideoGeneration != videoGeneration)
+                        throw new InvalidDataException("Independent GPU frame has an unexpected codec or video generation");
                     var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
                     read = channel.Read(lifetime.Token);
                     if (decoded is null) continue;

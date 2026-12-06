@@ -12,13 +12,16 @@ public sealed class DisplayCaptureEncoder : IDisposable
     readonly H264Encoder encoder;
     readonly bool gpu;
     readonly bool scaled;
+    readonly int videoGeneration;
     long sequence;
     readonly long origin = Stopwatch.GetTimestamp();
 
-    public DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate)
+    public DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
+        int videoGeneration = 1)
     {
         this.capture = capture;
         this.region = region;
+        this.videoGeneration = videoGeneration;
         var dxgi = hardware ? capture as DxgiCaptureBackend : null;
         gpu = dxgi is not null;
         scaled = region.VideoRegion.Width != region.DisplayBounds.Width ||
@@ -45,7 +48,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
         if (packet is null || (sequence == 0 && !packet.KeyFrame)) return null;
         return new(MediaCodec.H264, ++sequence, packet.Timestamp, region.VideoRegion.Width, region.VideoRegion.Height,
             packet.KeyFrame, encoder.Hardware, captureMicroseconds, (long)Stopwatch.GetElapsedTime(began).TotalMicroseconds,
-            [], packet.Data, region.Generation, VideoGeneration: 1);
+            [], packet.Data, region.Generation, VideoGeneration: videoGeneration);
     }
 
     public void Dispose() => encoder.Dispose();

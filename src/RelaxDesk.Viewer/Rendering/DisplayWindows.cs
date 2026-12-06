@@ -27,6 +27,7 @@ public sealed partial class ViewerWindow
         public bool IndependentFrame { get; set; }
         public bool IndependentUnavailable { get; set; }
         public bool IndependentOnly { get; init; }
+        public int IndependentVideoGeneration { get; set; }
         public SemaphoreSlim IndependentRepaint { get; } = new(0, 1);
     }
 
@@ -229,7 +230,11 @@ public sealed partial class ViewerWindow
         {
             var request = new Packet(DisplayVideoChannel.RequestKind, ++sequence,
                 DisplayId: region.DisplayId, DisplayGeneration: region.Generation);
-            if (outgoing.TryWrite(request)) view.IndependentRequest = request;
+            if (outgoing.TryWrite(request))
+            {
+                view.IndependentRequest = request;
+                view.IndependentVideoGeneration = videoSettingsSession?.Current.Generation ?? 1;
+            }
         }
 
         void FinishClose()

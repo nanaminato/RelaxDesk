@@ -1289,7 +1289,8 @@ internal static class VideoHostSession
 
             var layout = displays?.Switch.Snapshot;
             var originalSelection = displays?.Active;
-            int? maximumHeight = video?.Current.MaximumHeight ?? videoPolicy.MaximumHeight;
+            var settings = video?.Current ?? videoPolicy.Apply(VideoSettingsProtocol.Default).Settings;
+            int? maximumHeight = settings.MaximumHeight;
             var region = layout is null ? null : DisplayWindowLayout.CalculateIndependent(layout, maximumHeight)
                 .FirstOrDefault(item => item.DisplayId == id);
             if (displayRouter is null || (!fixtureDisplays && originalSelection is null) || elevated is not null ||
@@ -1336,11 +1337,12 @@ internal static class VideoHostSession
                                 pixels[i + (region.DisplayId == "test-primary" ? 2 : 0)] = 220;
                                 pixels[i + 3] = 255;
                             }
-                            using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false, 30, 2_000_000))
+                            using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false,
+                                settings.FramesPerSecond, settings.Bitrate))
                             {
                                 var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
                                 await stream.Channel.Write(new(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
-                                    false, 0, 0, [], key.Data, layout.Generation, 1), streamStop.Token);
+                                    false, 0, 0, [], key.Data, layout.Generation, settings.Generation), streamStop.Token);
                             }
                             independentInputTargets[id] = (layout.Generation, null);
                             while (Current() && !streamStop.IsCancellationRequested)
@@ -1350,9 +1352,10 @@ internal static class VideoHostSession
                         var selected = originalSelection!.Select(id);
                         WindowsSessionAccess.EnsureAllowed();
                         using var capture = CreateCapture(backend, selected);
-                        int fps = Math.Min(30, videoPolicy.MaximumFramesPerSecond ?? 30);
+                        int fps = settings.FramesPerSecond;
                         using var encoder = new DisplayCaptureEncoder(capture, region,
-                            hardware: !videoPolicy.ForceSoftwareEncoder && capture is DxgiCaptureBackend, fps, 8_000_000);
+                            hardware: !videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly &&
+                                capture is DxgiCaptureBackend, fps, settings.Bitrate, settings.Generation);
                         while (!streamStop.IsCancellationRequested && Current())
                         {
                             long began = Stopwatch.GetTimestamp();
@@ -1400,7 +1403,8 @@ internal static class VideoHostSession
 
             bool Current()
             {
-                if (desktopPause.IsPaused || !displays.Switch.Ready || displays.Switch.Generation != layout.Generation)
+                if (desktopPause.IsPaused || !displays.Switch.Ready || displays.Switch.Generation != layout.Generation ||
+                    (video is not null && video.Current.Generation != settings.Generation))
                     return false;
                 if (fixtureDisplays) return true;
                 if (originalDesktop is null) return false;
