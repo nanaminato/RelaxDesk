@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 
@@ -14,7 +15,7 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
         double available;
         public async Task Pace(int bytes, CancellationToken cancellation)
         {
-            await turn.WaitAsync(cancellation);
+            await turn.WaitAsync(cancellation).ConfigureAwait(false);
             try
             {
                 // Carry a bounded credit so scheduler oversleep is not charged
@@ -30,7 +31,7 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
                         available -= bytes;
                         break;
                     }
-                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling((bytes - available) * 1000 / bytesPerSecond)), cancellation);
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling((bytes - available) * 1000 / bytesPerSecond)), cancellation).ConfigureAwait(false);
                 }
             }
             finally { turn.Release(); }
@@ -62,18 +63,18 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
             byte[] buffer = new byte[4096];
             while (true)
             {
-                int count = await source.ReadAsync(buffer, ct);
+                int count = await source.ReadAsync(buffer, ct).ConfigureAwait(false);
                 if (count == 0) return;
                 var current = Volatile.Read(ref profile);
-                if (current.DelayMilliseconds > 0) await Task.Delay(current.DelayMilliseconds, ct);
+                if (current.DelayMilliseconds > 0) await Task.Delay(current.DelayMilliseconds, ct).ConfigureAwait(false);
                 if (downstream)
                 {
                     double remaining = (Interlocked.Read(ref stallUntil) - Stopwatch.GetTimestamp()) / (double)Stopwatch.Frequency;
-                    if (remaining > 0) await Task.Delay(TimeSpan.FromSeconds(remaining), ct);
-                    if (current.BytesPerSecond > 0) await Task.Delay(TimeSpan.FromSeconds(count / (double)current.BytesPerSecond), ct);
-                    if (Volatile.Read(ref sharedDownstream) is { } shared) await shared.Pace(count, ct);
+                    if (remaining > 0) await Task.Delay(TimeSpan.FromSeconds(remaining), ct).ConfigureAwait(false);
+                    if (current.BytesPerSecond > 0) await Task.Delay(TimeSpan.FromSeconds(count / (double)current.BytesPerSecond), ct).ConfigureAwait(false);
+                    if (Volatile.Read(ref sharedDownstream) is { } shared) await shared.Pace(count, ct).ConfigureAwait(false);
                 }
-                await destination.WriteAsync(buffer.AsMemory(0, count), ct);
+                await destination.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
                 if (downstream) Interlocked.Add(ref bytes, count);
             }
         }
@@ -85,13 +86,15 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
     readonly List<Task> workers = [];
     readonly Task accepting;
     readonly int destination;
+    readonly SharedBudget? initialDownstreamBudget;
     static TaskCompletionSource<Link> NewLink() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
     public Task<Link> Connected(int index, CancellationToken ct) => links[index].Task.WaitAsync(ct);
-    public NetworkImpairmentRelay(int destination, int connections = 2)
+    public NetworkImpairmentRelay(int destination, int connections = 2, SharedBudget? initialDownstreamBudget = null)
     {
-        if (connections is < 2 or > 5) throw new ArgumentOutOfRangeException(nameof(connections));
+        if (connections is < 1 or > 5) throw new ArgumentOutOfRangeException(nameof(connections));
         links = Enumerable.Range(0, connections).Select(_ => NewLink()).ToArray();
+        this.initialDownstreamBudget = initialDownstreamBudget;
         this.destination = destination; listener.Start(); accepting = Accept();
     }
     async Task Accept()
@@ -101,11 +104,11 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
             // Accept only the fixed control/media/file/clipboard/audio fixture attachments.
             for (int index = 0; index < links.Length; index++)
             {
-                var peer = await listener.AcceptTcpClientAsync(stop.Token);
+                var peer = await listener.AcceptTcpClientAsync(stop.Token).ConfigureAwait(false);
                 workers.Add(Forward(peer, links[index]));
             }
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception error) when (stop.IsCancellationRequested && error is OperationCanceledException or SocketException or ObjectDisposedException) { }
     }
     async Task Forward(TcpClient peer, TaskCompletionSource<Link> ready)
     {
@@ -117,13 +120,15 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
             {
                 peer.NoDelay = upstream.NoDelay = true;
                 peer.ReceiveBufferSize = peer.SendBufferSize = upstream.ReceiveBufferSize = upstream.SendBufferSize = 16 * 1024;
-                await upstream.ConnectAsync(IPAddress.Loopback, destination, stop.Token);
-                link = new(peer, upstream); ready.TrySetResult(link);
+                await upstream.ConnectAsync(IPAddress.Loopback, destination, stop.Token).ConfigureAwait(false);
+                link = new(peer, upstream);
+                link.ShareDownstream(initialDownstreamBudget);
+                ready.TrySetResult(link);
                 Task incoming = link.Pump(peer.GetStream(), upstream.GetStream(), false, stop.Token);
                 Task outgoing = link.Pump(upstream.GetStream(), peer.GetStream(), true, stop.Token);
-                await Task.WhenAny(incoming, outgoing);
+                await Task.WhenAny(incoming, outgoing).ConfigureAwait(false);
                 link.Cut();
-                try { await Task.WhenAll(incoming, outgoing); }
+                try { await Task.WhenAll(incoming, outgoing).ConfigureAwait(false); }
                 catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
             }
             catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
@@ -135,6 +140,8 @@ internal sealed class NetworkImpairmentRelay : IAsyncDisposable
     {
         stop.Cancel(); listener.Stop();
         foreach (var ready in links) if (ready.Task.IsCompletedSuccessfully) ready.Task.Result.Cut();
-        await accepting; await Task.WhenAll(workers); stop.Dispose();
+        await accepting.ConfigureAwait(false);
+        await Task.WhenAll(workers).ConfigureAwait(false);
+        stop.Dispose();
     }
 }

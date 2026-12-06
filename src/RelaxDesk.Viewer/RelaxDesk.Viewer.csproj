@@ -14,6 +14,7 @@
     <Compile Include="../SharedUI/DiagnosticLogToggle.cs" Link="SharedUI/DiagnosticLogToggle.cs" />
     <Compile Include="../SharedUI/DeviceDirectoryWindow.cs" Link="SharedUI/DeviceDirectoryWindow.cs" />
     <Compile Include="../SharedUI/DeviceDirectoryWindowVerification.cs" Link="SharedUI/DeviceDirectoryWindowVerification.cs" />
+    <Compile Include="../RelaxDesk.Smoke/Network/NetworkImpairmentRelay.cs" Link="Verification/NetworkImpairmentRelay.cs" />
     <Page Include="../SharedUI/ModernTheme.xaml" Link="Themes/ModernTheme.xaml" />
     <Resource Include="Assets\viewer.ico" />
   </ItemGroup>

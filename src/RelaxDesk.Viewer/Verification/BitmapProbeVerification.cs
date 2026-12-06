@@ -11,7 +11,8 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    internal static void VerifyBitmapProbe(Application app, string hostPath, string mode, bool physicalMotion = false)
+    internal static void VerifyBitmapProbe(Application app, string hostPath, string mode, bool physicalMotion = false,
+        int downstreamMbps = 0)
     {
         const string user = "bitmap-probe";
         string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -52,8 +53,9 @@ public sealed partial class ViewerWindow
                 throw new IOException("The physical motion Host fixture must listen on loopback");
             var codec = mode == "h264" ? MediaCodec.H264 : MediaCodec.H264444;
             using var motion = physicalMotion ? new ProductionMotionSource() : null;
+            using var shaped = downstreamMbps > 0 ? new BitmapProbeTransport(port, downstreamMbps) : null;
             var window = new ViewerWindow(new("127.0.0.1", port, pin, password, Frames: BitmapSessionProbe.RequiredFrames)
-                { SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeMotion = motion });
+                { SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeMotion = motion, BitmapProbeTransport = shaped });
             window.sessionDeviceKeyForVerification = () => ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var output = Task.Run(async () =>
             {
@@ -90,7 +92,10 @@ public sealed partial class ViewerWindow
                 var media = log.Split('\n').Single(line => line.StartsWith("media ", StringComparison.Ordinal)).TrimEnd();
                 Console.WriteLine("bitmap_motion_host " + media);
                 if (Environment.ExitCode == 0)
+                {
+                    shaped?.Report(token);
                     Console.WriteLine("PASS production Host admission and physical motion capture over pinned TLS");
+                }
             }
             else Console.WriteLine("PASS bitmap probe fixture used pinned password login and local approval over TLS");
         }
@@ -108,6 +113,44 @@ public sealed partial class ViewerWindow
                 if (json.RootElement.GetProperty("type").GetString() == type) return json.RootElement.Clone();
             }
             throw new IOException($"Bitmap probe fixture missing event {type}");
+        }
+    }
+
+    sealed class BitmapProbeTransport : ISessionTransport, IDisposable
+    {
+        readonly int hostPort;
+        readonly int downstreamMbps;
+        readonly NetworkImpairmentRelay.SharedBudget budget;
+        readonly NetworkImpairmentRelay relay;
+
+        public BitmapProbeTransport(int hostPort, int downstreamMbps)
+        {
+            this.hostPort = hostPort;
+            this.downstreamMbps = downstreamMbps;
+            budget = new(downstreamMbps * 125_000);
+            try { relay = new(hostPort, connections: 1, initialDownstreamBudget: budget); }
+            catch { budget.Dispose(); throw; }
+        }
+
+        public ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
+        {
+            if (host != "127.0.0.1" || port != hostPort)
+                throw new IOException("The motion bandwidth fixture only accepts its own loopback Host");
+            int destination = kind == SessionStreamKind.Video ? relay.Port : port;
+            return DirectTcpSessionTransport.Instance.OpenAsync(host, destination, kind, cancellation);
+        }
+
+        public void Report(CancellationToken cancellation)
+        {
+            long bytes = relay.Connected(0, cancellation).GetAwaiter().GetResult().DownstreamBytes;
+            if (bytes <= 0) throw new IOException("The motion bandwidth fixture did not forward video traffic");
+            Console.WriteLine($"bitmap_motion_link video_downstream_mbps={downstreamMbps} tls_bytes={bytes}");
+        }
+
+        public void Dispose()
+        {
+            try { relay.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+            finally { budget.Dispose(); }
         }
     }
 }
