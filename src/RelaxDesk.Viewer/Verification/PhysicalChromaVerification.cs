@@ -5,6 +5,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RelaxDesk.Core;
@@ -14,11 +15,26 @@ namespace RelaxDesk.Viewer;
 
 internal static class PhysicalChromaVerification
 {
-    public static void Run(Application app, bool restartDecoder = false, bool tlsLoopback = false)
+    public static void Run(Application app, bool restartDecoder = false, bool tlsLoopback = false, MediaCodec? motionCodec = null)
     {
         var image = new Image();
-        var window = new Window { Title = "RelaxDesk 4:4:4 display verification", Width = 800, Height = 500,
-            Content = image, ShowActivated = false };
+        var motion = motionCodec is not null ? new OfficeMotionCaptureFixture() : null;
+        var window = new Window { Title = motion is null ? "RelaxDesk 4:4:4 display verification" : "RelaxDesk motion capture verification", Width = 800, Height = 500,
+            Content = motion is null ? image : motion, ShowActivated = false };
+        if (motion is not null)
+        {
+            WindowsSessionAccess.EnsureAllowed();
+            // Use software composition for the synthetic desktop source.
+            System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+            window.WindowStyle = WindowStyle.None;
+            window.ResizeMode = ResizeMode.NoResize;
+            window.Left = 0;
+            window.Top = 0;
+            window.Width = SystemParameters.PrimaryScreenWidth;
+            window.Height = SystemParameters.PrimaryScreenHeight;
+            window.ShowInTaskbar = false;
+            window.Topmost = true;
+        }
         var renderer = new CpuBitmapRenderer(image);
         renderer.SetPointerVisible(false);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -31,7 +47,11 @@ internal static class PhysicalChromaVerification
         };
         window.Loaded += async (_, _) =>
         {
-            try { await Task.Run(Verify); }
+            try
+            {
+                if (motion is not null) await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                await Task.Run(Verify);
+            }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally { renderer.Clear(); finished = true; window.Close(); app.Shutdown(Environment.ExitCode); }
         };
@@ -63,15 +83,35 @@ internal static class PhysicalChromaVerification
                 receiver.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "RelaxDesk" }, token)).GetAwaiter().GetResult();
             VerifyFrames(new TcpTlsVideoChannel(sender, displayGeneration: true, videoGeneration: true),
                 new TcpTlsVideoChannel(receiver, displayGeneration: true, videoGeneration: true));
+            if (motion is not null)
+            {
+                if (!GraphicsDiagnostics.Resources().Empty)
+                    throw new IOException("Native motion-capture resources were retained after closing the pipeline");
+                Console.WriteLine("PASS physical motion native resources released");
+            }
         }
 
         void VerifyFrames(TcpTlsVideoChannel? sender = null, TcpTlsVideoChannel? receiver = null)
         {
             // The capture is thread-owned. Keep all capture operations on this worker.
             var token = deadline.Token;
-            var codec = H264444Codec.Probe(true, token) ?? throw new IOException("FFmpeg 4:4:4 is unavailable");
-            using var capture = new DxgiCaptureBackend();
-            using var encoder = codec.CreateEncoder();
+            MediaCodec mediaCodec = motionCodec ?? MediaCodec.H264444;
+            var codec = mediaCodec == MediaCodec.H264444
+                ? H264444Codec.Probe(true, token) ?? throw new IOException("FFmpeg 4:4:4 is unavailable") : null;
+            DisplayInfo? display = null;
+            (int X, int Y)[]? markerCenters = null;
+            if (motion is not null)
+            {
+                var screenPoints = window.Dispatcher.Invoke(motion.ReadMarkerCenters, DispatcherPriority.Render, token);
+                display = WindowsDisplays.Enumerate(false).Single(item =>
+                    screenPoints.All(point => point.X >= item.Bounds.X && point.X < item.Bounds.Right &&
+                        point.Y >= item.Bounds.Y && point.Y < item.Bounds.Bottom));
+                markerCenters = screenPoints.Select(point => ((int)point.X - display.Bounds.X, (int)point.Y - display.Bounds.Y)).ToArray();
+            }
+            using var capture = new DxgiCaptureBackend(display?.Id);
+            using var encoder = codec?.CreateEncoder();
+            using var h264 = mediaCodec == MediaCodec.H264
+                ? new H264Encoder(capture, display!.Bounds.Width, display.Bounds.Height, hardware: true) : null;
             using var decoder = new MediaDecoder(() => throw new IOException("Unexpected keyframe request"),
                 highChroma: codec, cancellation: token);
             var metrics = new PipelineMetrics();
@@ -81,24 +121,46 @@ internal static class PhysicalChromaVerification
             const int restartIndex = 20;
             double? restartMilliseconds = null;
             int width = 0, height = 0;
-            int freshFrames = 0;
+            int freshFrames = 0, hardwareDecodedFrames = 0;
             int captureWaitMilliseconds = tlsLoopback ? 16 : 50;
             for (int index = 0; index < frames + 5; index++)
             {
                 token.ThrowIfCancellationRequested();
                 if (index == 5) metrics = new();
+                int sequence = index + 1;
+                long paintRequested = Stopwatch.GetTimestamp();
+                if (motion is not null)
+                    window.Dispatcher.Invoke(() => motion.ShowFrame(sequence), DispatcherPriority.Render, token);
                 long captureStarted = Stopwatch.GetTimestamp();
-                var fresh = capture.Capture(captureWaitMilliseconds);
-                var captured = fresh ?? capture.CachedFrame() ?? throw new IOException("No captured desktop frame");
+                CapturedFrame? fresh;
+                CapturedFrame captured;
+                byte[] pixels;
+                double readbackMilliseconds = 0;
+                if (markerCenters is null)
+                {
+                    fresh = capture.Capture(captureWaitMilliseconds);
+                    captured = fresh ?? capture.CachedFrame() ?? throw new IOException("No captured desktop frame");
+                    pixels = CaptureFrameRefresh.ReadPixels(capture, captured, ref readback);
+                }
+                else
+                {
+                    (captured, pixels, readbackMilliseconds) = ReadMotionFrame(capture, display!.Bounds, markerCenters,
+                        sequence, captureWaitMilliseconds, token, ref readback);
+                    fresh = captured;
+                }
                 width = captured.Width;
                 height = captured.Height;
-                var pixels = CaptureFrameRefresh.ReadPixels(capture, captured, ref readback);
                 double captureMilliseconds = Stopwatch.GetElapsedTime(captureStarted).TotalMilliseconds;
                 long encodeStarted = Stopwatch.GetTimestamp();
-                var payload = encoder.Encode(pixels, captured.Width, captured.Height, token);
+                long timestamp = index * 333_333L;
+                var encoded = encoder is not null
+                    ? new EncodedVideo(encoder.Encode(pixels, width, height, token), true, timestamp)
+                    : h264!.EncodeGpu(timestamp, index == 0) ?? throw new IOException("H.264 encoder returned no packet for the current desktop frame");
+                if (encoded.Timestamp != timestamp)
+                    throw new IOException("Video encoder output timestamp differs from the current desktop frame");
                 double encodeMilliseconds = Stopwatch.GetElapsedTime(encodeStarted).TotalMilliseconds;
-                var frame = new MediaFrame(MediaCodec.H264444, index + 1, index * 333_333L,
-                    captured.Width, captured.Height, true, false, 0, 0, CaptureMetadataCodec.Encode(captured.Metadata), payload,
+                var frame = new MediaFrame(mediaCodec, sequence, timestamp,
+                    width, height, encoded.KeyFrame, h264?.Hardware == true, 0, 0, CaptureMetadataCodec.Encode(captured.Metadata), encoded.Data,
                     DisplayGeneration: 1, VideoGeneration: 1);
                 double transferMilliseconds = 0;
                 if (sender is not null && receiver is not null)
@@ -118,24 +180,36 @@ internal static class PhysicalChromaVerification
                         throw;
                     }
                     transferMilliseconds = Stopwatch.GetElapsedTime(transferStarted).TotalMilliseconds;
-                    if (frame.Sequence != index + 1 || frame.Codec != MediaCodec.H264444 ||
+                    if (frame.Sequence != sequence || frame.Codec != mediaCodec ||
                         frame.DisplayGeneration != 1 || frame.VideoGeneration != 1 ||
-                        frame.Width != width || frame.Height != height || !frame.KeyFrame ||
-                        !frame.Data.AsSpan().SequenceEqual(payload))
-                        throw new IOException("Unexpected physical 4:4:4 TLS frame");
+                        frame.Width != width || frame.Height != height || frame.Timestamp100ns != timestamp ||
+                        frame.KeyFrame != encoded.KeyFrame || frame.HardwareEncoded != (h264?.Hardware == true) ||
+                        !frame.Data.AsSpan().SequenceEqual(encoded.Data))
+                        throw new IOException("Unexpected physical TLS frame");
                 }
                 bool restart = restartDecoder && index == restartIndex;
                 if (restart) decoder.TerminateChromaWorkerForVerification();
-                var decoded = decoder.DecodePooled(frame) ?? throw new IOException("4:4:4 returned no decoded image");
+                var decoded = decoder.DecodePooled(frame) ?? throw new IOException("Video decoder returned no image");
                 try
                 {
+                    if (markerCenters is not null && OfficeMotionCaptureFixture.ReadSequence(decoded.Pixels, width, markerCenters) != sequence)
+                        throw new IOException($"Decoded bitmap did not contain desktop marker {sequence}");
                     var submission = window.Dispatcher.Invoke(() =>
                     {
                         double elapsed = renderer.Submit(decoded, out double lockMs);
                         long submitted = Stopwatch.GetTimestamp();
                         if (image.Source is not BitmapSource bitmap || bitmap.PixelWidth != frame.Width || bitmap.PixelHeight != frame.Height)
                             throw new IOException("WPF bitmap dimensions differ from the captured frame");
-                        if (index == 0 || index == frames + 4)
+                        if (markerCenters is not null)
+                        {
+                            foreach (var (x, y) in markerCenters)
+                            {
+                                bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+                                if (!pixel.AsSpan(0, 3).SequenceEqual(decoded.Pixels.AsSpan((y * frame.Width + x) * 4, 3)))
+                                    throw new IOException("WPF bitmap marker differs from the decoded frame");
+                            }
+                        }
+                        else if (index == 0 || index == frames + 4)
                         {
                             int x = frame.Width / 2, y = frame.Height / 2;
                             bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
@@ -146,6 +220,7 @@ internal static class PhysicalChromaVerification
                     }, DispatcherPriority.Render, token);
                     if (index >= 5)
                     {
+                        if (decoded.HardwareDecoded) hardwareDecodedFrames++;
                         if (restart) restartMilliseconds = decoded.DecodeMilliseconds;
                         else metrics.Add("decode", decoded.DecodeMilliseconds);
                         metrics.Add("bitmap_submit", submission.Elapsed);
@@ -157,8 +232,13 @@ internal static class PhysicalChromaVerification
                             metrics.Add("encode", encodeMilliseconds);
                             metrics.Add("tls_transfer", transferMilliseconds);
                             metrics.Add("capture_to_submit", Stopwatch.GetElapsedTime(captureStarted, submission.At).TotalMilliseconds);
+                            if (motion is not null)
+                            {
+                                metrics.Add("validation_readback", readbackMilliseconds);
+                                metrics.Add("paint_request_to_submit", Stopwatch.GetElapsedTime(paintRequested, submission.At).TotalMilliseconds);
+                            }
                         }
-                        metrics.Frame(payload.Length);
+                        metrics.Frame(encoded.Data.Length);
                     }
                 }
                 finally
@@ -167,9 +247,16 @@ internal static class PhysicalChromaVerification
                 }
             }
             var result = metrics.Snapshot(0, 0);
-            Console.WriteLine(FormattableString.Invariant(
-                $"PASS physical 4:4:4 WPF bitmap size={width}x{height} frames={result.Frames} fps={result.Frames / result.ElapsedSeconds:F2} capture_color={capture.ColorStatus}"));
-            if (tlsLoopback)
+            if (motion is not null)
+            {
+                Console.WriteLine(FormattableString.Invariant(
+                    $"PASS physical motion codec={mediaCodec} size={width}x{height} fresh={freshFrames} frames={result.Frames} fps={result.Frames / result.ElapsedSeconds:F2} payload_bytes={result.ApplicationBytes} hardware_decode_frames={hardwareDecodedFrames} capture_color={capture.ColorStatus}"));
+                Console.WriteLine($"motion_encoder={h264?.Name ?? "FFmpeg libx264rgb"}");
+            }
+            else
+                Console.WriteLine(FormattableString.Invariant(
+                    $"PASS physical 4:4:4 WPF bitmap size={width}x{height} frames={result.Frames} fps={result.Frames / result.ElapsedSeconds:F2} capture_color={capture.ColorStatus}"));
+            if (tlsLoopback && motion is null)
                 Console.WriteLine($"PASS physical 4:4:4 frames crossed pinned TLS and reached WPF backend={capture.Name} capture_wait_ms={captureWaitMilliseconds} fresh={freshFrames} cached={result.Frames - freshFrames}");
             foreach (var stage in result.Stages)
                 Console.WriteLine(FormattableString.Invariant($"{stage.Name} p50_ms={stage.P50Milliseconds:F2} p95_ms={stage.P95Milliseconds:F2}"));
@@ -177,5 +264,28 @@ internal static class PhysicalChromaVerification
                 Console.WriteLine(FormattableString.Invariant(
                     $"PASS physical 4:4:4 decoder restart retry_decode_ms={restartMs:F2} subsequent_frames={frames + 4 - restartIndex}"));
         }
+    }
+
+    static (CapturedFrame Frame, byte[] Pixels, double ReadbackMs) ReadMotionFrame(DxgiCaptureBackend capture,
+        DisplayBounds bounds, (int X, int Y)[] markerCenters, int sequence, int captureWaitMilliseconds, CancellationToken ct,
+        ref byte[]? readback)
+    {
+        long started = Stopwatch.GetTimestamp();
+        int observed = 0, lastMarker = -1;
+        double readbackMs = 0;
+        while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(2))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (capture.Capture(captureWaitMilliseconds) is not { } fresh) continue;
+            observed++;
+            if (fresh.Width != bounds.Width || fresh.Height != bounds.Height)
+                throw new IOException("Selected desktop changed dimensions during motion capture");
+            long readbackStarted = Stopwatch.GetTimestamp();
+            var pixels = CaptureFrameRefresh.ReadPixels(capture, fresh, ref readback);
+            readbackMs += Stopwatch.GetElapsedTime(readbackStarted).TotalMilliseconds;
+            lastMarker = OfficeMotionCaptureFixture.ReadSequence(pixels, fresh.Width, markerCenters);
+            if (lastMarker == sequence) return (fresh, pixels, readbackMs);
+        }
+        throw new IOException($"Physical capture did not see marker {sequence} in {observed} fresh frames (last marker {lastMarker})");
     }
 }

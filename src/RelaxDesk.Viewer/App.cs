@@ -126,6 +126,16 @@ public sealed class App : Application
             else if(args is ["--viewport-contracts"])ViewerWindow.VerifyViewport(app);
             else if (args is ["--physical-444-bitmap-contracts"]) PhysicalChromaVerification.Run(app);
             else if (args is ["--physical-444-bitmap-tls"]) PhysicalChromaVerification.Run(app, tlsLoopback: true);
+            else if (args.FirstOrDefault() == "--physical-bitmap-motion-tls")
+            {
+                if (args is ["--physical-bitmap-motion-tls", "h264" or "h264-444"])
+                    PhysicalChromaVerification.Run(app, tlsLoopback: true, motionCodec: args[1] == "h264" ? MediaCodec.H264 : MediaCodec.H264444);
+                else
+                {
+                    Console.Error.WriteLine("Usage: --physical-bitmap-motion-tls <h264|h264-444>");
+                    Environment.ExitCode = 2;
+                }
+            }
             else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-policy"])
                 ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1]);
             else if (args is ["--physical-444-decoder-restart"]) PhysicalChromaVerification.Run(app, restartDecoder: true);

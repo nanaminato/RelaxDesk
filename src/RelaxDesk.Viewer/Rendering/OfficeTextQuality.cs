@@ -723,6 +723,14 @@ internal static class OfficeTextQuality
 
     static byte[] RenderReference()
     {
+        var bitmap = RenderReferenceBitmap();
+        var pixels = new byte[Width * Height * 4];
+        bitmap.CopyPixels(pixels, Width * 4, 0);
+        return pixels;
+    }
+
+    internal static BitmapSource RenderReferenceBitmap()
+    {
         var drawing = new DrawingVisual();
         using (var context = drawing.RenderOpen())
         {
@@ -746,9 +754,8 @@ internal static class OfficeTextQuality
         }
         var bitmap = new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(drawing);
-        var pixels = new byte[Width * Height * 4];
-        bitmap.CopyPixels(pixels, Width * 4, 0);
-        return pixels;
+        bitmap.Freeze();
+        return bitmap;
     }
 
     static byte[] RenderWpfDirectWriteDesktop(int w, int h, int dpi)
