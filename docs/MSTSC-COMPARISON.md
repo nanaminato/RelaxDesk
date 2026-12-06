@@ -303,6 +303,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 
 - 单元/契约：`dotnet run --project src/RelaxDesk.Tests -c Release`，以及 Viewer 的 `--video-settings-contracts`、`--automatic-quality-contracts`、`--render-smoke`。
 - Host 编码策略：`--video-settings-contracts <Host.dll> host-encoder-policy`、`host-444-policy`、`host-rgb-policy`。运行 `host-444-policy` 时让 Viewer 提供可用的 FFmpeg，确保它实际请求 4:4:4，再验证 Host 策略裁决。
+- 分辨率上限：`--video-settings-contracts <Host.dll> video-policy` 验证 Host 始终将该用例的输出限制在 720p。WPF 窗口从 600×500 调整到 860×640 后实际视口改变，输入中心仍映射到画面中心，媒体配置代次未变。随后提交 2160p 请求，Viewer 等新代次画面呈现并显示 720p 限制。
 - 媒体版本拒绝：`dotnet run --project src/RelaxDesk.Smoke -c Release -- <Host.dll> --reject-video-version` 通过固定证书的 TLS 回环向合成 Host 发出上一版请求，要求返回无附加载荷的升级提示，并在审批前关闭。核心套件另验证 Viewer 收到上一版审批后按升级原因终止，文件、剪贴板和音频附件均未建立。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。

@@ -233,6 +233,27 @@ public sealed partial class ViewerWindow
                         model.Limits != limits || window.image.Source is not BitmapSource { PixelWidth: 1280, PixelHeight: 720 })
                         throw new IOException("Host video policy did not constrain initial settings and output geometry");
                     int generationBeforeRequest = model.Current.Generation;
+                    if (window.fullScreen) window.ToggleFullScreen();
+                    window.WindowState = WindowState.Normal;
+                    window.Width = 600;
+                    window.Height = 500;
+                    window.UpdateLayout();
+                    window.SetViewportZoom(0);
+                    await Until(() => window.viewportInputReady);
+                    int framesBeforeResize = Volatile.Read(ref window.smokeFrames);
+                    if (!window.TryViewportLayout(out var beforeResize))
+                        throw new IOException("Initial viewport missing");
+                    window.Width = 860;
+                    window.Height = 640;
+                    window.UpdateLayout();
+                    await Until(() => window.viewportInputReady && Volatile.Read(ref window.smokeFrames) > framesBeforeResize &&
+                        window.TryViewportLayout(out var view) && view.DestinationWidth != beforeResize.DestinationWidth);
+                    if (model.Current.Generation != generationBeforeRequest || model.Pending ||
+                        !window.TryViewportLayout(out var resized) || resized.VideoWidth != 1280 || resized.VideoHeight != 720 ||
+                        !resized.TryNormalize(resized.DestinationX + (resized.DestinationWidth - 1) / 2d,
+                            resized.DestinationY + (resized.DestinationHeight - 1) / 2d, false, out int x, out int y) ||
+                        x != 32767 || y != 32767)
+                        throw new IOException("Window resize changed Host configuration or displaced viewport input");
                     window.RequestVideoSettings(120, 40_000_000, 2160);
                     await Until(() => model is { Ready: true } && model.Current.Generation > generationBeforeRequest);
                     if (model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720 } ||
@@ -240,7 +261,7 @@ public sealed partial class ViewerWindow
                         !notice.Contains("720p", StringComparison.Ordinal))
                         throw new IOException("Host video policy did not clamp and display a live settings request");
                     window.StopConnection(); await running;
-                    Console.WriteLine("PASS Host video policy: initial geometry, live clamp and Viewer reason");
+                    Console.WriteLine("PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "software-decode" && (window.gpuViewportActive || window.nativeView is not null ||
