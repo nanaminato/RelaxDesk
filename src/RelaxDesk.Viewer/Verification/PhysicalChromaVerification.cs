@@ -11,7 +11,7 @@ namespace RelaxDesk.Viewer;
 
 internal static class PhysicalChromaVerification
 {
-    public static void Run(Application app)
+    public static void Run(Application app, bool restartDecoder = false)
     {
         var image = new Image();
         var window = new Window { Title = "RelaxDesk 4:4:4 display verification", Width = 800, Height = 500,
@@ -45,15 +45,22 @@ internal static class PhysicalChromaVerification
             var metrics = new PipelineMetrics();
             byte[]? readback = null;
             const int frames = 30;
+            const int restartIndex = 20;
+            double? restartMilliseconds = null;
+            int width = 0, height = 0;
             for (int index = 0; index < frames + 5; index++)
             {
                 token.ThrowIfCancellationRequested();
                 if (index == 5) metrics = new();
                 var captured = capture.Capture(50) ?? capture.CachedFrame() ?? throw new IOException("No captured desktop frame");
+                width = captured.Width;
+                height = captured.Height;
                 var pixels = CaptureFrameRefresh.ReadPixels(capture, captured, ref readback);
                 var payload = encoder.Encode(pixels, captured.Width, captured.Height, token);
                 var frame = new MediaFrame(MediaCodec.H264444, index + 1, index * 333_333L,
                     captured.Width, captured.Height, true, false, 0, 0, CaptureMetadataCodec.Encode(captured.Metadata), payload);
+                bool restart = restartDecoder && index == restartIndex;
+                if (restart) decoder.TerminateChromaWorkerForVerification();
                 var decoded = decoder.DecodePooled(frame) ?? throw new IOException("4:4:4 returned no decoded image");
                 try
                 {
@@ -66,7 +73,8 @@ internal static class PhysicalChromaVerification
                     }, DispatcherPriority.Render, token);
                     if (index >= 5)
                     {
-                        metrics.Add("decode", decoded.DecodeMilliseconds);
+                        if (restart) restartMilliseconds = decoded.DecodeMilliseconds;
+                        else metrics.Add("decode", decoded.DecodeMilliseconds);
                         metrics.Add("bitmap_submit", submitMs);
                         metrics.Frame(payload.Length);
                     }
@@ -78,9 +86,12 @@ internal static class PhysicalChromaVerification
             }
             var result = metrics.Snapshot(0, 0);
             Console.WriteLine(FormattableString.Invariant(
-                $"PASS physical 4:4:4 WPF bitmap frames={result.Frames} fps={result.Frames / result.ElapsedSeconds:F2} capture_color={capture.ColorStatus}"));
+                $"PASS physical 4:4:4 WPF bitmap size={width}x{height} frames={result.Frames} fps={result.Frames / result.ElapsedSeconds:F2} capture_color={capture.ColorStatus}"));
             foreach (var stage in result.Stages)
                 Console.WriteLine(FormattableString.Invariant($"{stage.Name} p50_ms={stage.P50Milliseconds:F2} p95_ms={stage.P95Milliseconds:F2}"));
+            if (restartMilliseconds is { } restartMs)
+                Console.WriteLine(FormattableString.Invariant(
+                    $"PASS physical 4:4:4 decoder restart retry_decode_ms={restartMs:F2} subsequent_frames={frames + 4 - restartIndex}"));
         }
     }
 }

@@ -237,6 +237,8 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 
 `--video-settings-contracts <Host.dll> h264-444-decoder-restart` 终止 Viewer 的 FFmpeg 解码子进程，验证管道提前关闭后，Viewer 只为当前完整帧重启并重试一次，在原会话和代次继续呈现 4:4:4。
 
+`--physical-444-decoder-restart` 在本机 2560×1440 HDR 桌面启用 Windows Graphics Capture 和 scRGB 转 SDR，使用真实编码、解码和 WPF 位图提交。第二次实测的重试帧解码耗时 68.76 ms，之后再呈现 14 帧。30 个测量帧的循环速率为 23.39 FPS，常规运行同样测量 30 帧，速率为 24.02 FPS。该入口只在内存处理画面，未使用网络，也未测量屏幕实际发光时刻。
+
 ### 5.4 夹取与回退矩阵
 
 | 请求 | 能力/策略不满足时 | 结果 |
