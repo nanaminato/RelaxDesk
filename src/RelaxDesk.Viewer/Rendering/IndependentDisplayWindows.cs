@@ -321,6 +321,8 @@ public sealed partial class ViewerWindow
             WriteableBitmap? target = null;
             nint backBuffer = 0;
             int destinationStride = 0;
+            long bufferRequestedAt = metrics is null ? 0 : Stopwatch.GetTimestamp();
+            long bufferReadyAt = 0;
             double uiMs = 0;
             bool copied = false, submitted = false;
             try
@@ -351,6 +353,7 @@ public sealed partial class ViewerWindow
                         frameToken.ThrowIfCancellationRequested();
                 }
 
+                if (metrics is not null) bufferReadyAt = Stopwatch.GetTimestamp();
                 int sourceStride = checked(width * 4);
                 if (backBuffer == 0 || destinationStride < sourceStride)
                     throw new InvalidDataException("Invalid independent WPF bitmap buffer");
@@ -365,6 +368,7 @@ public sealed partial class ViewerWindow
             {
                 if (target is not null)
                 {
+                    long publishRequestedAt = metrics is null ? 0 : Stopwatch.GetTimestamp();
                     Dispatcher.InvokeAsync(() =>
                     {
                         long uiStarted = metrics is null ? 0 : Stopwatch.GetTimestamp();
@@ -375,6 +379,12 @@ public sealed partial class ViewerWindow
                         if (!publish) return;
                         buffers.Commit(target);
                         Publish(target);
+                        if (metrics is not null)
+                        {
+                            metrics.Pipeline.Add("bitmap_buffer_wait", Stopwatch.GetElapsedTime(bufferRequestedAt, bufferReadyAt).TotalMilliseconds);
+                            metrics.Pipeline.Add("bitmap_buffer_copy", Stopwatch.GetElapsedTime(bufferReadyAt, publishRequestedAt).TotalMilliseconds);
+                            metrics.Pipeline.Add("bitmap_publish_wait", Stopwatch.GetElapsedTime(publishRequestedAt, uiStarted).TotalMilliseconds);
+                        }
                         RecordUiTime(uiStarted);
                     }, DispatcherPriority.Render).Task.GetAwaiter().GetResult();
                 }
