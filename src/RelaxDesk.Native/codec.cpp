@@ -276,7 +276,7 @@ struct encoder_context {
         if(FAILED(dev->CreateRasterizerState(&rs,&color_rs)))return;
         hlsl_color=true;
     }
-    void initialize(capture_context* c,bool hw,UINT bitrate) {
+    void initialize(capture_context* c,bool hw,UINT bitrate,bool verify_lost_rate_control = false) {
         hardware=hw;capture=c;
         if(hw){
             if(!capture){synthetic=std::make_unique<capture_context>();synthetic->graphics.create();capture=synthetic.get();}
@@ -290,12 +290,12 @@ struct encoder_context {
                 try {
                     check(activations[i]->ActivateObject(IID_PPV_ARGS(&transform)),"activate hardware H264");
                     activation=activations[i];
-                    configure(bitrate);
+                    configure(bitrate, verify_lost_rate_control);
                     WCHAR* friendly=nullptr;UINT length=0;if(SUCCEEDED(activations[i]->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute,&friendly,&length))){int bytes=WideCharToMultiByte(CP_UTF8,0,friendly,static_cast<int>(length),nullptr,0,nullptr,nullptr);name.resize(bytes);WideCharToMultiByte(CP_UTF8,0,friendly,static_cast<int>(length),name.data(),bytes,nullptr,nullptr);CoTaskMemFree(friendly);}else name="Hardware H264 MFT";return;}
                 catch(failure e){last=e.hr;stop_transform();}
             }
             check(last,"no compatible D3D11 hardware H264 encoder");
-        }else{check(CoCreateInstance(CLSID_CMSH264EncoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"software H264 encoder");configure(bitrate);}
+        }else{check(CoCreateInstance(CLSID_CMSH264EncoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"software H264 encoder");configure(bitrate, verify_lost_rate_control);}
     }
     bool confirms_peak_vbr(UINT bitrate) const {
         return codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) ==
@@ -306,7 +306,7 @@ struct encoder_context {
         return codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) ==
             eAVEncCommonRateControlMode_Quality && codec_read_qp(transform.Get()) == quality_qp;
     }
-    void configure(UINT bitrate){
+    void configure(UINT bitrate, bool verify_lost_rate_control){
         settings=0;
         ComPtr<IMFAttributes> attributes;check(transform->GetAttributes(&attributes),"encoder attributes");
         UINT32 async=0;attributes->GetUINT32(MF_TRANSFORM_ASYNC,&async);
@@ -359,11 +359,12 @@ struct encoder_context {
             quality_mode = SUCCEEDED(rate_mode_status) && SUCCEEDED(codec_set_qp(transform.Get(), quality_qp)) &&
                 confirms_quality();
         }
-        if (!peak_vbr && !quality_mode) {
+        const auto set_cbr = [&] {
             rate_mode_status = codec_property(transform.Get(), CODECAPI_AVEncCommonRateControlMode,
                 eAVEncCommonRateControlMode_CBR);
             if (rate_control >= 2) check(rate_mode_status, "fallback CBR rate control");
-        }
+        };
+        if (!peak_vbr && !quality_mode) set_cbr();
         if(SUCCEEDED(rate_mode_status))settings|=4;
         rate_mean_status=quality_mode ? E_NOTIMPL : codec_property(transform.Get(),CODECAPI_AVEncCommonMeanBitRate,bitrate);
         // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
@@ -381,9 +382,17 @@ struct encoder_context {
             check(transform->SetOutputType(0,output.Get(),0),"encoder output H264");
         }
         auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");
-        if (peak_vbr && !confirms_peak_vbr(bitrate)) check(MF_E_INVALIDMEDIATYPE,"VBR peak changed after format negotiation");
-        if (quality_mode && !confirms_quality()) check(MF_E_INVALIDMEDIATYPE, "fixed QP changed after format negotiation");
-        if (rate_control == 1 && codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) !=
+        if (verify_lost_rate_control && !quality_mode)
+            check(MF_E_INVALIDMEDIATYPE, "probe requires initially confirmed quality mode");
+        if ((peak_vbr && !confirms_peak_vbr(bitrate)) ||
+            (quality_mode && (verify_lost_rate_control || !confirms_quality()))) {
+            peak_vbr = false;
+            quality_mode = false;
+            set_cbr();
+            rate_mean_status = codec_property(transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
+        }
+        if (rate_control != 0 && !peak_vbr && !quality_mode &&
+            codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) !=
             eAVEncCommonRateControlMode_CBR) check(MF_E_INVALIDMEDIATYPE, "requested CBR mode not confirmed");
         if(event_pump)event_pump->start();
         check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0),"begin encoder streaming");
@@ -931,6 +940,28 @@ RD int32_t rd_color_convert_nv12_roundtrip(const uint8_t* src_bgra,uint32_t widt
         base_p=static_cast<const uint8_t*>(map.pData);
         for(UINT y=0;y<height;++y)memcpy(recon_bgra_out+static_cast<size_t>(y)*width*4,base_p+static_cast<size_t>(y)*map.RowPitch,width*4);
         ctx->Unmap(stage_b.Get(),0);
+    });
+}
+
+RD int32_t rd_codec_quality_fallback_probe() {
+    constexpr UINT width = 640, height = 360, bitrate = 2'000'000;
+    return guarded([&] {
+        encoder_context encoder(width, height, 30, 0, 3, 28);
+        encoder.initialize(nullptr, false, bitrate, true);
+        if (codec_read_uint(encoder.transform.Get(), CODECAPI_AVEncCommonRateControlMode) !=
+            eAVEncCommonRateControlMode_CBR)
+            check(MF_E_INVALIDMEDIATYPE, "quality fallback mode");
+        if (codec_read_uint(encoder.transform.Get(), CODECAPI_AVEncCommonMeanBitRate) != bitrate)
+            check(MF_E_INVALIDMEDIATYPE, "quality fallback bitrate");
+        std::vector<uint8_t> pixels(width * height * 4, 127);
+        const uint8_t* output = nullptr;
+        uint32_t bytes = 0;
+        int key = 0;
+        int64_t time = 0;
+        check(rd_encoder_bgra(&encoder, pixels.data(), static_cast<uint32_t>(pixels.size()),
+            0, 1, &output, &bytes, &key, &time), "quality fallback encode");
+        if (!output || !bytes || !key)
+            check(MF_E_INVALID_STREAM_DATA, "quality fallback keyframe");
     });
 }
 

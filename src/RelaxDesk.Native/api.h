@@ -28,6 +28,7 @@ struct rd_encode_timing {
 };
 RD uint32_t rd_abi_version();
 RD int32_t rd_codec_slice_probe(int hardware,uint32_t macroblock_rows,const char** json);
+RD int32_t rd_codec_quality_fallback_probe();
 RD int32_t rd_capture_diagnostics(const char** json);
 RD int32_t rd_capture_self_test(const char** report);
 RD int32_t rd_hdr_shoulder_probe(const char** report);

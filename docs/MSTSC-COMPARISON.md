@@ -255,6 +255,8 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 | 144 FPS | 编码器/策略上限 60 | 60 + `policy-fps-cap` |
 | 质量模式 | MFT 不支持 CQ | CBR 等效 + `rate-control-unavailable` |
 
+完成媒体格式协商后，Host 重新读取 CQ 或峰值 VBR 设置。读取结果不再匹配时，在同一个 MFT 上尝试设定并确认 CBR。原生探针 `RelaxDesk.NativeProbe.exe --encoder-quality-fallback` 模拟格式协商后无法确认 CQ，验证微软软件 MFT 回读 CBR 和 2 Mbit/s，并编码出关键帧。真实驱动导致设置丢失的场景仍待复测。
+
 所有降级都必须在 Viewer 可见，不能静默。
 
 当 H.264 4:2:0 的当前码率预算不足以维持协商的帧率上限时，Windows 工具栏显示生效上限及限帧原因。`video-policy` 回环验证协商设置仍为 15 FPS，码率降至 100 kbit/s 时工具栏显示 6 FPS，恢复到 2 Mbit/s 后显示 15 FPS 并清除提示。4:4:4 CRF 和 RGB 无损使用各自的编码路径，保存的 H.264 码率不限制它们的出帧。`h264-444-low-bitrate` 和 `deflate-low-bitrate` 验证保存 100 kbit/s 时两者仍有 30 FPS 的上限。
