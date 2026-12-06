@@ -6,6 +6,18 @@ internal static class H264444FilterProbe
 {
     public static void VerifySizeChanges()
     {
+        var random = new Random(42);
+        for (int pixels = 0; pixels <= 33; pixels++)
+        {
+            var bgra = new byte[pixels * 4];
+            var bgr = new byte[pixels * 3];
+            random.NextBytes(bgra);
+            H264444Codec.PackBgr(bgra, bgr);
+            for (int at = 0; at < pixels; at++)
+                if (!bgra.AsSpan(at * 4, 3).SequenceEqual(bgr.AsSpan(at * 3, 3)))
+                    throw new IOException($"4:4:4 input packing changed a color channel at pixel {at}");
+        }
+        Console.WriteLine("PASS 34 BGR24 input packing lengths preserved channel order and discarded alpha");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
             throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");

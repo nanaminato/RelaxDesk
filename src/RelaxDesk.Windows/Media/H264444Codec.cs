@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
@@ -58,6 +61,7 @@ public sealed partial class H264444Codec
         readonly string executable;
         readonly bool measureWorkerCpu;
         Process? process;
+        byte[]? packedPixels;
         int width;
         int height;
 
@@ -82,7 +86,12 @@ public sealed partial class H264444Codec
                 height = frameHeight;
             }
 
-            try { return EncodeAsync(process, bgra, cancellation).GetAwaiter().GetResult(); }
+            try
+            {
+                packedPixels ??= GC.AllocateUninitializedArray<byte>(bgra.Length / 4 * 3);
+                PackBgr(bgra, packedPixels);
+                return EncodeAsync(process, packedPixels, cancellation).GetAwaiter().GetResult();
+            }
             catch
             {
                 Dispose();
@@ -93,7 +102,7 @@ public sealed partial class H264444Codec
         Process Start(int frameWidth, int frameHeight)
         {
             var info = CreateStartInfo(executable, "quiet");
-            string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgra", "-video_size",
+            string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgr24", "-video_size",
                 FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", "60",
                 "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
                 "-c:v", "libx264rgb", "-threads", "2", "-pix_fmt", "bgr24", "-profile:v", "high444",
@@ -103,7 +112,7 @@ public sealed partial class H264444Codec
             return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
         }
 
-        static async Task<byte[]> EncodeAsync(Process worker, byte[] bgra, CancellationToken cancellation)
+        static async Task<byte[]> EncodeAsync(Process worker, byte[] bgr, CancellationToken cancellation)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -113,7 +122,7 @@ public sealed partial class H264444Codec
             {
                 // The tee muxer flushes the packet size before writing the Annex B payload.
                 // Read concurrently with input so a full pipe cannot stall the frame.
-                var sending = worker.StandardInput.BaseStream.WriteAsync(bgra, ct).AsTask();
+                var sending = worker.StandardInput.BaseStream.WriteAsync(bgr, ct).AsTask();
                 try
                 {
                     string? line;
@@ -155,6 +164,7 @@ public sealed partial class H264444Codec
 
         public void Dispose()
         {
+            packedPixels = null;
             if (process is null) return;
             if (measureWorkerCpu)
             {
@@ -164,6 +174,33 @@ public sealed partial class H264444Codec
             Stop(process);
             process.Dispose();
             process = null;
+        }
+    }
+
+    internal static void PackBgr(ReadOnlySpan<byte> bgra, Span<byte> bgr)
+    {
+        if (bgra.Length % 4 != 0 || bgr.Length != bgra.Length / 4 * 3)
+            throw new ArgumentException("Unexpected packed BGR buffer size", nameof(bgr));
+        int source = 0, destination = 0;
+        if (Ssse3.IsSupported)
+        {
+            var shuffle = Vector128.Create((byte)0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 128, 128, 128, 128);
+            ref byte input = ref MemoryMarshal.GetReference(bgra);
+            ref byte output = ref MemoryMarshal.GetReference(bgr);
+            // The next iteration overwrites the four unused bytes from each store.
+            while (destination <= bgr.Length - 16)
+            {
+                var pixels = Vector128.LoadUnsafe(ref input, (nuint)source);
+                Ssse3.Shuffle(pixels, shuffle).StoreUnsafe(ref output, (nuint)destination);
+                source += 16;
+                destination += 12;
+            }
+        }
+        while (source < bgra.Length)
+        {
+            bgra.Slice(source, 3).CopyTo(bgr[destination..]);
+            source += 4;
+            destination += 3;
         }
     }
 
