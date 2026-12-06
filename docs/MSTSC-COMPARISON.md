@@ -306,6 +306,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 分辨率上限：`--video-settings-contracts <Host.dll> video-policy` 验证 Host 始终将该用例的输出限制在 720p。WPF 窗口从 600×500 调整到 860×640 后实际视口改变，输入中心仍映射到画面中心，媒体配置代次未变。随后提交 2160p 请求，Viewer 等新代次画面呈现并显示 720p 限制。
 - 在 Windows Viewer 的会话画质菜单选择「分辨率 → 随窗口调整分辨率」。支持缩放的会话按物理像素计算可见区域，窗口停止变化约 400 ms 后再请求 720p、1080p、1440p、2160p 或原画上限。手动上限、自动画质和 Host 策略继续约束生效值。该选项仅在当前会话启用，关闭后恢复原配置。`--video-settings-contracts <Host.dll> window-resolution` 验证缩放请求和对应代次的呈现确认。
 - 上述回环用例的合成源为 2560×1440。已核对 WPF 呈现的位图依次为 2560×1440、1280×720、1920×1080 和 2560×1440。物理双机的尺寸切换与延迟仍需验收。
+- 关闭窗口跟随后解除窗口上限，并保留当前帧率、码率与自动画质分辨率目标。同一窗口高度档位内的后续缩放不会重复提交配置。
 - 媒体版本拒绝：`dotnet run --project src/RelaxDesk.Smoke -c Release -- <Host.dll> --reject-video-version` 通过固定证书的 TLS 回环向合成 Host 发出上一版请求，要求返回无附加载荷的升级提示，并在审批前关闭。核心套件另验证 Viewer 收到上一版审批后按升级原因终止，文件、剪贴板和音频附件均未建立。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。

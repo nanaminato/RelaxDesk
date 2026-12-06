@@ -134,6 +134,18 @@ public sealed partial class ViewerWindow
                 window.AutomaticVideoModeChanged();
                 Check(window.outgoing.TryRead(out command) && command?.VideoSettings is { Bitrate: 4_000_000, MaximumHeight: null });
                 window.EndVideoSettings();
+                window.allowVideoScaling = true;
+                window.settingsCodec = MediaCodec.H264;
+                window.preferences = window.preferences with { AutomaticResolutionReduction = true, VideoMaximumHeight = null };
+                window.videoSettingsSession = new(new(22, 2_000_000, 1, 720), clock);
+                window.videoSettingsSession.Presented(Frame(1));
+                window.followWindowResolution = true;
+                window.windowResolutionLimit = 720;
+                window.automaticResolutionLimit = 1080;
+                window.SetFollowWindowResolution(false);
+                Check(window.outgoing.TryRead(out command) && command?.VideoSettings is
+                    { FramesPerSecond: 22, Bitrate: 2_000_000, MaximumHeight: 1080, Generation: 1 });
+                window.EndVideoSettings();
                 Console.WriteLine($"PASS {checks} automatic quality WPF/state checks: Advanced controls/save, bounded auto request, ACK/keyframe/pending barrier, unchanged saved caps, toolbar manual override, old Host and teardown; synthetic metrics, no bandwidth claim");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }

@@ -112,8 +112,8 @@ public sealed partial class ViewerWindow
         if (enabled) ScheduleWindowResolution();
         else
         {
-            restoreVideoPreferences = true;
-            TryRestoreVideoPreferences();
+            windowResolutionPending = true;
+            ApplyPendingWindowResolution();
         }
         RefreshVideoSettingsMenu();
     }
@@ -148,10 +148,15 @@ public sealed partial class ViewerWindow
     void ApplyPendingWindowResolution()
     {
         if (!windowResolutionPending || videoSettingsSession is not { Ready: true } model ||
-            WindowState == System.Windows.WindowState.Minimized || videoPanel.ActualHeight <= 0)
+            followWindowResolution && (WindowState == System.Windows.WindowState.Minimized || videoPanel.ActualHeight <= 0))
             return;
         windowResolutionPending = false;
-        windowResolutionLimit = WindowResolutionLimit();
+        if (followWindowResolution)
+        {
+            int? limit = WindowResolutionLimit();
+            if (limit == windowResolutionLimit) return;
+            windowResolutionLimit = limit;
+        }
         int? height = preferences.VideoMaximumHeight;
         if (preferences.AutomaticVideoQuality && AllowAutomaticScaling && automaticResolutionLimit is int automaticHeight)
             height = Math.Min(height ?? automaticHeight, automaticHeight);
