@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -24,6 +24,7 @@ public sealed partial class ViewerWindow
             "video-policy" => "test-video-policy",
             "window-resolution" or "window-resolution-gpu" => "test-window-resolution",
             "software-encode-budget" => "test-software-pressure",
+            "software-resolution-budget" => "test-software-resolution-pressure",
             "video-quality-budget" => "test-quality-budget",
             "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
             "hardware-encode-fallback" => "test-software",
@@ -62,12 +63,18 @@ public sealed partial class ViewerWindow
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
-        window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset";
+        window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-resolution-budget";
+        if (mode == "software-resolution-budget")
+        {
+            window.autoConnectionQuality.IsChecked = true;
+            window.automaticResolutionReduction.IsChecked = true;
+            window.networkMode.SelectedIndex = 1;
+        }
         if (mode == "window-resolution-gpu") window.gpuRendering.IsChecked = true;
         if (mode == "experience-preset")
             window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
-        if (mode is "software-encode" or "software-encode-budget" or "hardware-encode-fallback" or "host-encoder-policy")
-            window.videoEncoderPreference.SelectedIndex = (int)(mode is "software-encode" or "software-encode-budget"
+        if (mode is "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "host-encoder-policy")
+            window.videoEncoderPreference.SelectedIndex = (int)(mode is "software-encode" or "software-encode-budget" or "software-resolution-budget"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
         if (mode is "video-quality" or "video-quality-budget")
         {
@@ -131,6 +138,23 @@ public sealed partial class ViewerWindow
                     if (window.videoSettingsSession.Current != beforeRecovery)
                         throw new IOException("CPU pacing recovery changed the negotiated generation or settings");
                     Console.WriteLine("PASS software encode rate returned to 30 FPS and cleared the CPU pacing notice");
+                    window.StopConnection(); await running;
+                    window.Close(); app.Shutdown(); return;
+                }
+                if (mode == "software-resolution-budget")
+                {
+                    var model = window.videoSettingsSession!;
+                    await Until(() => model is { Ready: true, Current: { MaximumHeight: 1080 } } &&
+                        window.image.Source is BitmapSource { PixelWidth: 1920, PixelHeight: 1080 });
+                    var initial = model.Current;
+                    var transition = Stopwatch.StartNew();
+                    await Until(() => !model.Pending && model.Current is { MaximumHeight: 720 } &&
+                        window.image.Source is BitmapSource { PixelWidth: 1280, PixelHeight: 720 });
+                    if (model.Current.Bitrate != initial.Bitrate || model.Current.FramesPerSecond != initial.FramesPerSecond ||
+                        model.Current.Generation != initial.Generation + 1)
+                        throw new IOException("CPU-only downgrade changed other video settings or missed its generation");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"PASS sustained software encoder pressure changed presented H.264 from 1080p to 720p in {transition.Elapsed.TotalSeconds:F2}s"));
                     window.StopConnection(); await running;
                     window.Close(); app.Shutdown(); return;
                 }

@@ -140,7 +140,7 @@ internal static class VideoHostSession
         DisplayInfo[]? syntheticTopology = fixtureOversizedDisplays
             ? [new("test-primary", new(0, 0, 3840, 2160), 0, 96, 96, true, false, new string('A', 64)),
                new("test-left", new(-3840, 0, 3840, 2160), 0, 96, 96, false, false, new string('B', 64))]
-            : backend is "test-oversized-udp" or "test-video-policy" or "test-window-resolution"
+            : backend is "test-oversized-udp" or "test-video-policy" or "test-window-resolution" or "test-software-resolution-pressure"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
         independentOnly |= fixtureOversizedDisplays;
         const int maximumIndependentDisplays = 2;
@@ -2465,7 +2465,8 @@ internal static class VideoHostSession
                     byte[]? deltaSource = null;
                     stage = "encode-submit";
                     long encodeSubmitStarted = Stopwatch.GetTimestamp();
-                    if (backend == "test-software-pressure" && sequence < 24 && ct.WaitHandle.WaitOne(60)) break;
+                    if ((backend == "test-software-resolution-pressure" || backend == "test-software-pressure" && sequence < 24) &&
+                        ct.WaitHandle.WaitOne(60)) break;
                     if(video?.Pending==activeVideo&&++videoKeyAttempts>60)throw new InvalidDataException("Video settings keyframe boundary unavailable");
                     if (backend == "test-producer-failure" && sequence >= 4) throw new InvalidDataException("Injected producer failure after four frames");
                     if (backend == "test-runtime-fallback" && encoder?.Hardware == true && sequence >= 4) throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
