@@ -1242,6 +1242,92 @@ internal static class VideoHostSession
         int firstInputApplied = 0;
         DesktopBinding? desktopBinding = elevated?.Desktop is { } initialDesktop
             ? new(initialDesktop.Epoch, displays!.Switch.Generation) : null;
+        var displayWorkers = new Dictionary<string, Task>(StringComparer.Ordinal);
+        long lastDisplayRequest = 0;
+
+        async Task RequestIndependentDisplay(Packet packet)
+        {
+            var id = packet.DisplayId;
+            if (id is not { Length: > 0 and <= 32 } || packet.Sequence <= lastDisplayRequest ||
+                packet.DisplayGeneration is < 1 or > 1_000_000 ||
+                packet != new Packet(DisplayVideoChannel.RequestKind, packet.Sequence, DisplayId: id,
+                    DisplayGeneration: packet.DisplayGeneration))
+                throw new InvalidDataException("Invalid independent display video request");
+            lastDisplayRequest = packet.Sequence;
+            foreach (string completed in displayWorkers.Where(entry => entry.Value.IsCompletedSuccessfully)
+                .Select(entry => entry.Key).ToArray())
+                displayWorkers.Remove(completed);
+
+            var layout = displays?.Switch.Snapshot;
+            var originalSelection = displays?.Active;
+            var region = layout is null ? null : DisplayWindowLayout.CalculateIndependent(layout, videoPolicy.MaximumHeight)
+                .FirstOrDefault(item => item.DisplayId == id);
+            if (attachments is null || originalSelection is null || elevated is not null ||
+                videoPolicy.MaximumBitrate is not null || layout?.Selected != "all" || region is null ||
+                packet.DisplayGeneration != layout.Generation || !displays!.Switch.Ready || desktopPause.IsPaused ||
+                displayWorkers.Count >= 2 || displayWorkers.ContainsKey(id))
+            {
+                await WriteControl(new(DisplayVideoChannel.UnavailableKind, packet.Sequence, DisplayId: id,
+                    DisplayGeneration: packet.DisplayGeneration));
+                return;
+            }
+            var ticket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(5));
+            var slot = attachments.RegisterDisplayVideo(ticket, layout, id);
+            try
+            {
+                await WriteControl(new(DisplayVideoChannel.OfferKind, packet.Sequence,
+                    Width: region.VideoRegion.Width, Height: region.VideoRegion.Height, Text: ticket.Value,
+                    DisplayId: id, DisplayGeneration: layout.Generation));
+                displayWorkers[id] = Task.Run(RunIndependentDisplay);
+            }
+            catch { slot.Dispose(); throw; }
+
+            async Task RunIndependentDisplay()
+            {
+                using (slot)
+                try
+                {
+                    using var attachLimit = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                    attachLimit.CancelAfter(TimeSpan.FromSeconds(5));
+                    var connection = await slot.Read(attachLimit.Token);
+                    if (!Current()) return;
+                    using var scope = new DisplayVideoSession(layout, videoPolicy.MaximumHeight);
+                    using var stream = await scope.Open(connection.Stream, id, attachLimit.Token);
+                    var selected = originalSelection.Select(id);
+                    WindowsSessionAccess.EnsureAllowed();
+                    using var capture = CreateCapture(backend, selected);
+                    int fps = Math.Min(30, videoPolicy.MaximumFramesPerSecond ?? 30);
+                    using var encoder = new DisplayCaptureEncoder(capture, region,
+                        hardware: !videoPolicy.ForceSoftwareEncoder && capture is DxgiCaptureBackend, fps, 8_000_000);
+                    while (!session.IsCancellationRequested && Current())
+                    {
+                        long began = Stopwatch.GetTimestamp();
+                        WindowsSessionAccess.EnsureAllowed();
+                        var frame = encoder.Read(forceKeyFrame: false);
+                        if (frame is not null && Current())
+                        {
+                            using var writeLimit = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                            writeLimit.CancelAfter(TimeSpan.FromSeconds(2));
+                            stream.Channel.Write(frame, writeLimit.Token).GetAwaiter().GetResult();
+                        }
+                        var wait = TimeSpan.FromSeconds(1d / fps) - Stopwatch.GetElapsedTime(began);
+                        if (wait > TimeSpan.Zero) session.Token.WaitHandle.WaitOne(wait);
+                    }
+                }
+                catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException or
+                    InvalidDataException or ExternalException or ArgumentException)
+                { HostSessionLog.Write($"display_media_ended type={error.GetType().Name}"); }
+            }
+
+            bool Current()
+            {
+                if (desktopPause.IsPaused || !displays.Switch.Ready || displays.Switch.Generation != layout.Generation ||
+                    originalDesktop is null) return false;
+                var desktop = WindowsSessionAccess.Read();
+                return desktop.Denial is null && desktop.SessionChangeFrom(originalDesktop) is null;
+            }
+        }
+
         var input = Task.Run(async () =>
         {
             using var directControl = prepareDirectControl ? await PrepareDirectControl() : null;
@@ -1409,6 +1495,11 @@ internal static class VideoHostSession
                         }
                     }
                     else fixtureMicrophoneLifetime?.Cancel();
+                    continue;
+                }
+                if (packet.Kind == DisplayVideoChannel.RequestKind)
+                {
+                    await RequestIndependentDisplay(packet);
                     continue;
                 }
                 if (!gate.AcceptControl(packet)) throw new InvalidDataException("Unauthorized control event");
@@ -1762,6 +1853,7 @@ internal static class VideoHostSession
         finally
         {
             try { await Task.WhenAll(observedInput, observedSender, observedProducer, observedPointer, observedEncoderStatus, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition); } catch (Exception) { /* Causal failure is reported above; join all workers. */ }
+            await Task.WhenAll(displayWorkers.Values);
             try { await fileWorker; } catch (Exception error) { HostSessionLog.Write($"file_worker_shutdown error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
             await audioWorker;
             try { await Task.WhenAll(fixtureMicrophoneWorker, fixtureMicrophoneRouting); }

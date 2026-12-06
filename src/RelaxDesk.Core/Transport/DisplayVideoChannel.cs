@@ -6,6 +6,9 @@ public sealed class DisplayVideoChannel : IVideoFrameChannel
 {
     const string BindKind = "display-media-bind-v1";
     public const string AttachmentKind = "display-media-attach-v1";
+    public const string RequestKind = "display-media-request-v1";
+    public const string OfferKind = "display-media-offer-v1";
+    public const string UnavailableKind = "display-media-unavailable-v1";
     readonly DisplayWindowRegion region;
     readonly TcpTlsVideoChannel video;
 
