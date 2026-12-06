@@ -57,6 +57,7 @@ if(args is [var switchHost,"--display-switch"]){try{await DisplaySwitchSmoke.Run
 if (args is ["--independent-display-tls"]) { await IndependentDisplaySmoke.Run(); return; }
 if (args is ["--independent-display-capture"]) { IndependentDisplaySmoke.RunPhysical(); return; }
 if (args is ["--independent-display-capture-scaled"]) { IndependentDisplaySmoke.RunPhysical(softwareScaled: true); return; }
+if (args is ["--physical-h264-444"]) { PhysicalH264444Probe.Run(); return; }
 if (args is [var deadlineHost, var deadlineOption] && deadlineOption is "--session-idle" or "--session-maximum")
 {
     try { await DisplaySwitchSmoke.Run(deadlineHost, deadlineOption == "--session-idle" ? "idle" : "maximum"); }
