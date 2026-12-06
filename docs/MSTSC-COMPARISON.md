@@ -329,6 +329,8 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。
 - 双机：按 [WEAK-NETWORK-TESTING.md](WEAK-NETWORK-TESTING.md) 的矩阵记录；不要把编码目标当成链路实测。
 - 本地构建的自包含 Windows x64 角色 ZIP 版本为 `0.4.2-roles.20261206-200316.g10c522c`，位于 `build/mstsc-current-roles`。解包后 4:4:4 回环显示 60 帧，导出 ZIP 中的解码 P50/P95 为 3.51/4.12 ms。GPU 分辨率切换与最小化恢复通过。修正限速夹具以实际经过时间累计字节额度后，共享 512 KiB/s 下的 Auto 下载与 SHA-256 验证通过，视频在下载期间从 TCP 切至 UDP。相同角色包的 83 项解包验收通过，报告在 `build/mstsc-current-role-verification-v3/result.json`。系统服务预览与物理双机未执行。
+- 在具备 H.264 硬件解码和交互桌面的 Windows 机器上，给 `scripts/verify-role-packages.ps1` 加上 `-VerifyMstscVideo`，即可用解包后的 Host、Viewer 和内置 FFmpeg 执行 4:4:4 呈现、诊断 ZIP、GPU 分辨率切换及最小化恢复检查。
+- 使用该选项复测同一套角色包，87 项断言通过。4:4:4 诊断 ZIP 含 63 个解码样本，P50/P95 为 3.76/5.95 ms。GPU 窗口恢复到呈现确认为 22.6 ms。报告在 `build/mstsc-current-role-verification-media/result.json`。
 
 ## 10. 不建议做
 
