@@ -31,12 +31,12 @@
 | 能力 | MSTSC | RelaxDesk 现状 | 差距 |
 | --- | --- | --- | --- |
 | 视频编码族 | 服务端自动（AVC 等），用户不可选 | H.264 4:2:0（Media Foundation）、可选 4:4:4（外部 FFmpeg）、RGB 无损 Deflate | RelaxDesk 反而可选编码族 |
-| 硬件/软件编码选择 | 不可选 | 不可选，DXGI 即硬件，失败回退软件 | **待补（重点）** |
-| 码控 / GOP / profile | 服务端自动 | 固定 CBR、3 秒 GOP、High→Main 回退（[codec.cpp:403-416](../src/RelaxDesk.Native/codec.cpp#L403-L416)） | **待补** |
+| 硬件/软件编码选择 | 不可选 | Windows Viewer 可选自动、优先硬件或仅软件，Host 策略可限制，Viewer 显示实际编码器和回退原因 | 已通过 WPF 回环，待补其他设备的硬件对照 |
+| 码控 / GOP / profile | 服务端自动 | CBR、峰值受限 VBR、恒定质量及 GOP 可配置，H.264 profile 由编码器选择 | 已接入，支持范围取决于本机 MFT |
 | 帧率 / 目标码率 | 无直接选项（由体验档位间接影响） | 15–144 FPS、0.5–100 Mbit/s 档位 | RelaxDesk 更细 |
 | 自动质量 | 带宽自动检测 | 基于 RTT、丢包、队列与掉帧（[AutomaticVideoQuality.cs](../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs)） | 机制不同，各有取舍 |
 | 分辨率 | 连接前设置 + 会话内动态调整 | 连接前与会话内手动上限；Windows Viewer 可按窗口尺寸调整编码上限 | 已实现编码分辨率跟随，物理桌面的显示模式保持独立 |
-| 多显示器 | 逐台映射到本地显示器（`use multimon`） | 单屏切换，或把全部显示器并集当作一块画布（`all`） | **待补：逐屏映射** |
+| 多显示器 | 逐台映射到本地显示器（`use multimon`） | 单屏、并集画布或逐屏窗口，超限布局使用独立媒体流 | 双 4K 合成验收通过，物理混合 DPI 布局待测 |
 | 缩放 | 智能缩放 / 本机缩放 | 适应窗口 / 1:1 物理像素 / 自定义缩放（本机） | 接近 |
 | 颜色 | 32bpp 为主，色深基本固定 | 4:2:0 / 4:4:4 / 像素无损三档 | 不同模型，不需要色深滑块 |
 | 输入 | Windows 键组合归属三选项 | Windows Viewer 设备设置可选本机、远程、仅全屏时远程，保留会话快捷键 | 已实现，待实机验证 |
@@ -45,7 +45,7 @@
 | 自动重连 | 有（`autoreconnection`） | 有，带退避、预算与稳定会话判定 | 接近 |
 | 公网穿透 | RDP Gateway | Relay/P2P/QUIC，或用 Tailscale/frp 等外部方案 | 不同 |
 | 连接配置文件 | `.rdp` 导入导出 | 设备库支持版本化 `.relaxdesk.json` 导入导出 | 已实现 |
-| 体验档位 | 有（连接速度 + 性能复选） | 无，只有裸参数 | **待补** |
+| 体验档位 | 有（连接速度 + 性能复选） | Windows Viewer 支持五个体验档位及自定义，设置可按设备保存，会话菜单标记需重连的变更 | 已通过界面回环 |
 | 诊断 | 事件日志、连接质量指示 | 统计窗口、诊断日志、阶段耗时 | 接近 |
 
 关于外设能力：RelaxDesk 刻意**不做按功能授权或能力裁剪**——一次会话审批（或受信任设备放行）之后提供全部能力，`SessionCapabilities.RequireAll` 就是这个语义。这与 MSTSC 的分项重定向开关不同，属于设计选择，不是缺口；新增能力仍走现有的会话审批，不增加逐项提示。
@@ -80,11 +80,11 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 
 ## 4. 提升清单
 
-按"用户价值 ÷ 实现风险"排序。P0 是建议先做的，直接回答"让用户选软件/硬件编解码"。
+按最初的用户价值和实现风险排序。P0 条目保留设计背景，当前状态见第 2 节及验收记录。
 
 ### P0-1 编码器后端可选（自动 / 硬件 / 软件）
 
-- **现状**：`hardware: !forceSoftware && backend != "test-software" && (synthetic || capture is DxgiCaptureBackend)`；只有初始化异常或运行时失败才回退软件（[VideoHostSession.cs:2036-2045](../src/RelaxDesk.Host/Media/VideoHostSession.cs#L2036-L2045)）。
+- **实现前**：由采集后端决定硬件偏好，初始化或运行失败时回退软件。
 - **需求**：Viewer 逐设备选择"自动 / 优先硬件 / 仅软件"；选择进入协议；Host 按策略执行并把**实际生效值**（含编码器名称，如 `NVIDIA H.264 Encoder MFT`）回显；发生降级时给出原因。
 - **价值**：部分核显/驱动在滚动文字上有块状伪影，可强制软件编码；低端 CPU、虚拟机、远程桌面里的虚拟机可强制硬件；排障时能复现"到底是哪条路径"。
 - **风险**：软件编码 1080p60 可能跑不动。Host 需要测量编码耗时，在仅软件模式下自动限制帧率/分辨率上限，而不是让用户自己猜。
@@ -92,7 +92,7 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 
 ### P0-2 体验档位（预设）替代裸参数
 
-- **现状**：用户面对"帧率 / 码率 / 分辨率 / 自动质量"四组独立参数，很容易配出互相打架的组合（例如 144 FPS + 0.5 Mbit/s）。
+- **实现前**：帧率、码率、分辨率与自动质量需分别配置。
 - **需求**：5 个档位（办公 / 文字清晰 / 视频流畅 / 省流弱网 / 兼容模式）+ 自定义；选择档位即写入一组参数；手动改任一参数退回"自定义"（与 MSTSC 体验页的行为一致）。
 - **落点**：`ViewerPreferences` 增加档位字段；连接属性「画面」页与会话菜单共用同一套映射；每设备可覆盖。
 - **风险**：档位与逐设备覆盖、自动质量之间的优先级要明确（建议：档位是参数模板，自动质量是运行时策略，二者不互相改写）。
@@ -100,7 +100,7 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 
 ### P0-3 解码与渲染策略（纯 Viewer，本地生效，不改协议）
 
-- **现状**：`gpuRendering` 只控制显示渲染器；解码硬件偏好写死为 `true`（[App.cs:811](../src/RelaxDesk.Viewer/App.cs#L811)），失败后静默回落。
+- **实现前**：GPU 渲染开关控制显示路径，解码偏好固定为硬件优先。
 - **需求**：解码"自动 / 硬件 / 软件"；渲染"GPU / 兼容位图"；垂直同步"开 / 关"（关 = 更低延迟，可能撕裂）；缩放过滤"线性 / 最近邻"（1:1 时文字更锐）。
 - **价值**：驱动兼容、虚拟机、低端机、录屏/串流场景；比编码器选择风险低得多，且完全本地。
 - **风险**：组合数量膨胀。只暴露 3 个选项，其余保持内部自动。
@@ -109,7 +109,7 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 
 ### P0-4 实际路径与回退原因可见
 
-- **现状**：编码器名称只写到 Host 控制台（[VideoHostSession.cs:2050](../src/RelaxDesk.Host/Media/VideoHostSession.cs#L2050)）；Viewer 只显示 "H.264 4:2:0 · 硬件/软件"（[SessionToolbar.xaml.cs:40](../src/RelaxDesk.Viewer/Session/SessionToolbar.xaml.cs#L40)）。
+- **实现前**：Host 控制台记录编码器名称，Viewer 只显示编码格式和软硬件路径。
 - **需求**：会话菜单/统计中显示：编码器 MFT 名称、硬件与否、码控模式、GOP、实际编码分辨率、回退原因；降级时在会话里提示一次。
 - **价值**：用户报障时第一手信息；避免"以为在用硬件编码"。
 
@@ -242,13 +242,11 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 
 | 配置 | MF 属性/接口 | 现状/备注 |
 | --- | --- | --- |
-| 码控模式 | `CODECAPI_AVEncCommonRateControlMode`（CBR/VBR/Quality） | 现在固定 CBR（[codec.cpp:403](../src/RelaxDesk.Native/codec.cpp#L403)） |
-| 质量等级 | `CODECAPI_AVEncCommonQuality`（0–100） | 需实测映射；与 CQ 模式配套 |
-| 目标码率 | `CODECAPI_AVEncCommonMeanBitRate` | 已有，运行时可调（`
-档位是参数模板；自动质量是运行时策略，两者不互相改写。手动改任一参数即转为"自定义"。
-rd_encoder_set_bitrate`） |
-| 码率上限/缓冲 | `CODECAPI_AVEncCommonMaxBitRate`、`AVEncCommonBufferSize` | 新增，VBR/CQ 下防止爆量 |
-| GOP | `CODECAPI_AVEncMPVGOPSize` | 现在固定 `fps * 3`（[codec.cpp:407](../src/RelaxDesk.Native/codec.cpp#L407)） |
+| 码控模式 | `CODECAPI_AVEncCommonRateControlMode` | 默认 CBR，支持时应用峰值受限 VBR 或恒定质量 |
+| 质量等级 | H.264 QP | 恒定质量模式应用并回读 QP |
+| 目标码率 | `CODECAPI_AVEncCommonMeanBitRate` | 运行时通过 `rd_encoder_set_bitrate` 调整 |
+| 峰值码率 | `CODECAPI_AVEncCommonMaxBitRate` | 峰值受限 VBR 设置并回读上限 |
+| GOP | `CODECAPI_AVEncMPVGOPSize` | 默认 3 秒且不超过 300 帧，自定义被拒绝时尝试默认值 |
 | B 帧 | `CODECAPI_AVEncMPVDefaultBPictureCount` | 现在固定 0 |
 | 低延迟 | `CODECAPI_AVLowLatencyMode` | 现在固定开启 |
 | profile | `MF_MT_MPEG2_PROFILE`（High/Main） | 现在 High 优先、失败回落 Main |
@@ -256,6 +254,8 @@ rd_encoder_set_bitrate`） |
 | slice 大小 | `CODECAPI_AVEncSliceControlMode/Size` | 软件和 Intel MFT 已实测，等待能受益的传输路径 |
 
 ## 6. 体验档位建议
+
+档位是参数模板，自动质量在运行时使用这些上限。手动修改档位参数时转为「自定义」。
 
 | 档位 | 编码 | 编码器 | 码控 | 帧率 | 码率 | 分辨率 | 其他 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -303,6 +303,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 
 - 单元/契约：`dotnet run --project src/RelaxDesk.Tests -c Release`，以及 Viewer 的 `--video-settings-contracts`、`--automatic-quality-contracts`、`--render-smoke`。
 - Host 编码策略：`--video-settings-contracts <Host.dll> host-encoder-policy`、`host-444-policy`、`host-rgb-policy`。运行 `host-444-policy` 时让 Viewer 提供可用的 FFmpeg，确保它实际请求 4:4:4，再验证 Host 策略裁决。
+- 档位和编码器验收：`--video-settings-contracts <Host.dll> experience-preset`、`software-encode`、`software-decode`、`video-rate-control`、`video-gop` 均在本机通过。峰值 VBR 在调整码率前后均获 MFT 确认，30 FPS 下 2 秒 GOP 回读为 60 帧。
 - 分辨率上限：`--video-settings-contracts <Host.dll> video-policy` 验证 Host 始终将该用例的输出限制在 720p。WPF 窗口从 600×500 调整到 860×640 后实际视口改变，输入中心仍映射到画面中心，媒体配置代次未变。随后提交 2160p 请求，Viewer 等新代次画面呈现并显示 720p 限制。
 - 在 Windows Viewer 的会话画质菜单选择「分辨率 → 随窗口调整分辨率」。支持缩放的会话按物理像素计算可见区域，窗口停止变化约 400 ms 后再请求 720p、1080p、1440p、2160p 或原画上限。手动上限、自动画质和 Host 策略继续约束生效值。该选项仅在当前会话启用，关闭后恢复原配置。`--video-settings-contracts <Host.dll> window-resolution` 验证缩放请求和对应代次的呈现确认。
 - 上述回环用例的合成源为 2560×1440。已核对 WPF 呈现的位图依次为 2560×1440、1280×720、1920×1080 和 2560×1440。物理双机的尺寸切换与延迟仍需验收。
