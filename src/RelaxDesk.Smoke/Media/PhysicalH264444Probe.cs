@@ -182,10 +182,14 @@ internal static class PhysicalH264444Probe
         var fresh = capture.Capture(capture is DxgiCaptureBackend && readback is not null ? 5 : 100);
         cached = fresh is null;
         var frame = fresh ?? capture.CachedFrame() ?? throw new IOException("The physical display did not return a frame");
+        long acquired = Stopwatch.GetTimestamp();
         long beforeReadback = GC.GetAllocatedBytesForCurrentThread();
         byte[] source = CaptureFrameRefresh.ReadPixels(capture, frame, ref readback, out reusedReadback);
         readbackAllocated = GC.GetAllocatedBytesForCurrentThread() - beforeReadback;
-        metrics?.Add("capture", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        long readbackDone = Stopwatch.GetTimestamp();
+        metrics?.Add("capture", Stopwatch.GetElapsedTime(started, readbackDone).TotalMilliseconds);
+        metrics?.Add("capture_acquire", Stopwatch.GetElapsedTime(started, acquired).TotalMilliseconds);
+        metrics?.Add("capture_readback", Stopwatch.GetElapsedTime(acquired, readbackDone).TotalMilliseconds);
         started = Stopwatch.GetTimestamp();
         byte[] payload = encoder.Encode(source, width, height, token);
         metrics?.Add("encode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
