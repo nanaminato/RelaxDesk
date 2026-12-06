@@ -19,7 +19,7 @@ internal static class UnifiedSessionChecks
         {try{FullControlProtocol.RequireCurrent(bad);throw new Exception("Old/partial profile accepted");}catch(InvalidDataException){count++;}}
         Check(!FullControlProtocol.IsRequest("full-control-request-v3"));
         foreach(string mode in audioRecoveryOnly ? new[]{"audio-recovery","audio-recovery-wrong-cert"} :
-            clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","alternate-transport","partial","old","input","display","video","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
+            clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","alternate-transport","partial","old","input","display","video","video-over-cap","video-missing-reason","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
         {
             bool alternate = mode == "alternate-transport" || clipboardRecoveryOnly || audioRecoveryOnly;
             var transport = new RecordingTransport();
@@ -30,6 +30,7 @@ internal static class UnifiedSessionChecks
             int hostPort = ((IPEndPoint)listener.LocalEndpoint).Port;
             await using var relay = alternate ? LoopbackTcpRelay.Start(hostPort) : null;
             var state=new DisplaySessionInfo([new("one",new(0,0,640,360),0,96,96,true,false,new string('A',64))],["one","all"],"one",1);
+            VideoSettings? offeredVideo = mode is "video-over-cap" or "video-missing-reason" ? new(24, 4_000_000, 1) : null;
             var response=new Packet(FullControlProtocol.Approved,Text:new string('A',64),
                 Capabilities: audioRecoveryOnly ? ["deflate", AudioRecoveryProtocol.Capability] : ["deflate"], Features:SessionCapabilities.All,
                 InputVersion:InputProtocol.Version,DisplayVersion:DisplayProtocol.TopologyVersion,DisplayState:state,
@@ -43,6 +44,8 @@ internal static class UnifiedSessionChecks
                 "old"=>response with{Kind="full-control-approved-v3"},
                 "input"=>response with{InputVersion=0},"display"=>response with{DisplayVersion=0},
                 "video"=>response with{VideoVersion=VideoSettingsProtocol.Version - 1},
+                "video-over-cap" => response with { VideoSettings = offeredVideo! with { Bitrate = 5_000_000 } },
+                "video-missing-reason" => response with { VideoSettings = offeredVideo! with { Bitrate = 3_000_000 } },
                 "missing-file"=>response with{DataTicket=null},"missing-clipboard"=>response with{ClipboardTicket=null},"missing-audio"=>response with{AudioTicket=null},
                 "reused-audio"=>response with{AudioTicket=response.Text},"denied"=>new("denied-v2"),_=>response
             };
@@ -55,6 +58,8 @@ internal static class UnifiedSessionChecks
                     catch{tls.Dispose();socket.Dispose();throw;}
                 }
                 using var control=await Accept();var hello=await Wire.Read(control,ct);FullControlProtocol.RequireCurrent(hello);
+                if (hello.VideoSettings != offeredVideo)
+                    throw new InvalidDataException("Viewer did not send the expected initial video request");
                 if (hello.Kind != (audioRecoveryOnly ? FullControlProtocol.PasswordRequest : FullControlProtocol.Request))
                     throw new IOException("Wrong approval mode");
                 if (!hello.Capabilities!.SequenceEqual(audioRecoveryOnly ? ["h264", "deflate", AudioRecoveryProtocol.Capability] : ["h264", "deflate"]))
@@ -137,7 +142,7 @@ internal static class UnifiedSessionChecks
                 OpenDeviceKey = audioRecoveryOnly ? () => ECDsa.Create(ECCurve.NamedCurves.nistP256) : null,
                 RequestQuicRecovery = true,
                 ConnectQuic = (_, _) => throw new InvalidOperationException("UDP on a relayed peer")
-            } : new SessionClient())
+            } : new SessionClient { RequestedInitialVideoSettings = offeredVideo })
             {
                 bool rejected=false;
                 try
@@ -153,7 +158,13 @@ internal static class UnifiedSessionChecks
                     Check(client.Data is null && client.ClipboardData is null && client.AudioData is null);
                     rejected = true;
                 }
-                catch(Exception e)when(e is AuthenticationException or InvalidDataException or HostConsentRejectedException){if(clipboardRecoveryOnly||audioRecoveryOnly||mode=="video")throw;rejected=true;}
+                catch (AuthenticationException error) when (offeredVideo is not null &&
+                    error.Message.Contains("inconsistent policy limits", StringComparison.Ordinal))
+                {
+                    Check(client.Data is null && client.ClipboardData is null && client.AudioData is null);
+                    rejected = true;
+                }
+                catch(Exception e)when(e is AuthenticationException or InvalidDataException or HostConsentRejectedException){if(clipboardRecoveryOnly||audioRecoveryOnly||mode=="video"||offeredVideo is not null)throw;rejected=true;}
                 bool audioFailure=mode is "bad-audio-cert" or "bad-audio-ack";
                 Check(rejected==!(alternate||mode=="all"||audioFailure));
                 if(!rejected)

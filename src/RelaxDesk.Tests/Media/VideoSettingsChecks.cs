@@ -121,6 +121,18 @@ internal static class VideoSettingsChecks
         Check(!VideoSettingsProtocol.ValidInitialRequest(initialRequest with { Generation = 2 }, allowScaling: true));
         var negotiatedHost = new HostVideoSettings(clock, policy, initialRequest);
         Check(negotiatedHost.Current == new VideoSettings(20, 3_000_000, 1, 1080) && negotiatedHost.InitialLimits == allLimits);
+        Check(VideoPolicy.ValidInitialGrant(initialRequest, negotiatedHost.Current, allLimits, scaling: true));
+        Check(!VideoPolicy.ValidInitialGrant(initialRequest, negotiatedHost.Current, VideoPolicyLimits.None, scaling: true));
+        Check(!VideoPolicy.ValidInitialGrant(initialRequest, initialRequest with { FramesPerSecond = 61 },
+            VideoPolicyLimits.None, scaling: true));
+        Check(!VideoPolicy.ValidInitialGrant(initialRequest, initialRequest with { Bitrate = 13_000_000 },
+            VideoPolicyLimits.None, scaling: true));
+        Check(!VideoPolicy.ValidInitialGrant(initialRequest with { MaximumHeight = 720 }, initialRequest,
+            VideoPolicyLimits.Resolution, scaling: true));
+        Check(!VideoPolicy.ValidInitialGrant(initialRequest, initialRequest with { MaximumHeight = null },
+            VideoPolicyLimits.None, scaling: true));
+        Check(VideoPolicy.ValidInitialGrant(initialRequest, initialRequest with { MaximumHeight = null },
+            VideoPolicyLimits.None, scaling: false));
         Reject(()=>host.Request(Request(initial, 9)));Reject(()=>viewer.Accept(Frame(1_000_001)));
         Check(!viewer.Accept(Frame(5)) && !viewer.Accept(Frame(1)));
         var fallbackHost = new HostVideoSettings(clock);

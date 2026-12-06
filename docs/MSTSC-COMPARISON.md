@@ -231,6 +231,8 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 
 配置协议 v4 允许连接请求携带第 1 代帧率、码率和分辨率上限。Host 用策略夹取并在审批中回送生效值。未提供设置时采用默认值。`RelaxDesk.Smoke <Host.dll> --video-settings initial-policy` 验证 60 FPS、12 Mbit/s、2160p 的请求被限制到 15 FPS、2 Mbit/s、720p，首代画面以 1280×720 解码。Windows 与 Android Viewer 在握手中提交保存值或自动画质的起始档位，并直接采用 Host 回送的配置。WPF 的 `remember`、`video-policy` 和 `experience-preset` 覆盖第 1 代画面。Android 契约验证了夹取后无需重复提交，以及握手期间的新设置在首帧呈现后发出。Android 真机仍待验证。
 
+Viewer 校验明确提交的初始上限和对应的策略原因位。`RelaxDesk.Tests --unified-session` 通过 TLS 验证码率超出请求或降低码率却漏报原因时，Viewer 在建立媒体和附件通道前终止会话。
+
 运行期回退使用 `video-settings-fallback-v4` 消息。已应用的待确认请求通过这条消息携带原请求序号，和回退后的关键帧一起完成。主动回退的序号为零。若请求在主动回退期间到达，Host 在下一代处理该请求，Viewer 继续等待其应答。媒体先到时丢弃未确认代次的帧，收到回退状态后请求关键帧。
 
 Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置都显示最近一次已呈现的运行期回退原因。Windows 工具栏用例验证编码器诊断迟到时仍能显示该原因。Android 契约覆盖收到状态、收到旧帧、呈现新代次三个阶段，提示在新代次呈现后出现。

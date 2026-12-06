@@ -32,6 +32,7 @@ if (args is ["--worker-restart"]) { Console.WriteLine($"PASS {WorkerRestartCheck
 if (args is ["--host-listen"]) { await HostListenChecks.Run(); return; }
 if (args is ["--ice-candidates"]) { IceCandidateChecks.Run(); return; }
 if (args is ["--session-attachment"]) { await SessionAttachmentChecks.Run(); return; }
+if (args is ["--unified-session"]) { Console.WriteLine($"PASS {await UnifiedSessionChecks.Run()} TLS session profile checks"); return; }
 if (args is ["--loopback-relay"]) { await LoopbackRelayChecks.Run(); return; }
 if (args is ["--device-directory"]) { await DeviceDirectoryChecks.Run(); return; }
 if (args is ["--relay-soak", var soakSeconds])

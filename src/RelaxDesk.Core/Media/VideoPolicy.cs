@@ -38,6 +38,20 @@ public sealed record VideoPolicy(int? MaximumFramesPerSecond = null, int? Maximu
         (limits == VideoPolicyLimits.None || settings is not null) &&
         (!limits.HasFlag(VideoPolicyLimits.Resolution) || settings?.MaximumHeight is not null);
 
+    public static bool ValidInitialGrant(VideoSettings requested, VideoSettings granted, VideoPolicyLimits limits, bool scaling)
+    {
+        int? requestedHeight = scaling ? requested.MaximumHeight : null;
+        if (granted.FramesPerSecond > requested.FramesPerSecond || granted.Bitrate > requested.Bitrate ||
+            requestedHeight is int cap && (granted.MaximumHeight is null || granted.MaximumHeight > cap))
+            return false;
+
+        var expected = VideoPolicyLimits.None;
+        if (granted.FramesPerSecond < requested.FramesPerSecond) expected |= VideoPolicyLimits.FrameRate;
+        if (granted.Bitrate < requested.Bitrate) expected |= VideoPolicyLimits.Bitrate;
+        if (granted.MaximumHeight != requestedHeight) expected |= VideoPolicyLimits.Resolution;
+        return limits == expected;
+    }
+
     public static string? DescribeLimits(VideoSettings? settings, VideoPolicyLimits limits)
     {
         if (limits == VideoPolicyLimits.None || settings is null) return null;
