@@ -134,8 +134,9 @@ try {
     if ($VerifyPhysicalMotion) {
         $physicalMotion='FAIL'
         $motionSize=$null
-        foreach ($mode in @('h264', 'h264-444')) {
-            $codec=if ($mode -eq 'h264') { 'H264' } else { 'H264444' }
+        $motionCodecs=[ordered]@{ 'h264'='H264'; 'h264-444'='H264444'; 'rgb-refresh'='DeflateBgra' }
+        foreach ($mode in $motionCodecs.Keys) {
+            $codec=$motionCodecs[$mode]
             $motion=Invoke-App "packaged-physical-motion-$mode" $viewerExe @('--physical-host-bitmap-motion-tls', $hostExe, $mode)
             $sample=[regex]::Match($motion, "(?m)^bitmap_probe codec=$codec transport=TCP/TLS size=(?<size>[1-9][0-9]*x[1-9][0-9]*) frames=60 ")
             Confirm $sample.Success "Packaged $mode physical motion must submit 60 frames over pinned TLS"
@@ -146,6 +147,11 @@ try {
                 $motion -match '(?m)^bitmap_probe_stage stage=paint_request_to_submit samples=60 ' -and
                 $motion.Contains('PASS production Host admission and physical motion capture over pinned TLS')) `
                 "Packaged $mode physical motion markers, matched size, timing or Host approval evidence missing"
+            if ($mode -eq 'rgb-refresh') {
+                Confirm ($motion -match '(?m)^bitmap_probe_rgb full=[0-9]+ tiles=[0-9]+ delta=[1-9][0-9]*\r?$' -and
+                    $motion -match '(?m)^bitmap_probe_rgb_refresh dropped=[1-9][0-9]* independent=[1-9][0-9]* frames_after_drop=[2-5] requests=1\r?$') `
+                    'Packaged RGB motion must present delta frames and recover the skipped reference with one refresh request'
+            }
         }
         $physicalMotion='PASS_SAME_MACHINE_TCP_TLS'
     }
