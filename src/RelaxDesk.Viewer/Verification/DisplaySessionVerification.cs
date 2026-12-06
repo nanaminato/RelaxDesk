@@ -14,7 +14,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false,
-        bool independent=false, bool oversized=false)
+        bool independent=false, bool oversized=false, bool gpuFallback=false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -29,6 +29,11 @@ public sealed partial class ViewerWindow
             await host.StandardInput.WriteLineAsync("APPROVE");await host.StandardInput.FlushAsync();return await host.StandardOutput.ReadToEndAsync(timeout.Token);
         });
         var window=new ViewerWindow{ShowActivated=false};window.host.Text="127.0.0.1";window.port.Text=port.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=gpu;
+        if (gpuFallback)
+            window.independentGpuStartForVerification = id =>
+            {
+                if (id == "test-left") throw new NotSupportedException("Synthetic GPU initialization failure");
+            };
         var gpuPresents = new System.Collections.Concurrent.ConcurrentDictionary<nint, RenderTiming>();
         var gpuRetired = new System.Collections.Concurrent.ConcurrentDictionary<nint, byte>();
         if (gpu) window.displayGpuOutputForVerification = (hwnd, timing) =>
@@ -64,7 +69,7 @@ public sealed partial class ViewerWindow
                         .WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
                     foreach (var view in window.displayWindows)
                     {
-                        if (gpu)
+                        if (gpu && (!gpuFallback || view.Region.DisplayId != "test-left"))
                         {
                             if (!view.IndependentOnly || view.Native is not { Handle: not 0 } target ||
                                 !gpuPresents.TryGetValue(target.Handle, out var timing) ||
@@ -83,9 +88,16 @@ public sealed partial class ViewerWindow
                             x != 0 || y != 0)
                             throw new IOException("Independent window did not report display-local input coordinates");
                     }
+                    if (gpuFallback)
+                    {
+                        var fallbackView = window.displayWindows.Single(view => view.Region.DisplayId == "test-left");
+                        if (fallbackView.Native is not null)
+                            throw new IOException("Independent GPU failure left the native child active");
+                        Console.WriteLine("PASS one independent display fell back to bitmap while the other kept its GPU swapchain");
+                    }
                     if (gpu)
                     {
-                        var resized = window.displayWindows[0];
+                        var resized = window.displayWindows.First(view => view.Native is not null);
                         nint handle = resized.Native!.Handle;
                         var beforeResize = gpuPresents[handle];
                         resized.Window.Width += 100;
@@ -139,7 +151,9 @@ public sealed partial class ViewerWindow
                     await running;
                     await UntilWindowsClosed();
                     window.Close();
-                    Console.WriteLine(gpu
+                    Console.WriteLine(gpuFallback
+                        ? "PASS WPF dual 4K mixed GPU/bitmap presentation and disconnect cleanup"
+                        : gpu
                         ? "PASS WPF dual 4K independent GPU swapchains, zero frame readback, and disconnect cleanup"
                         : "PASS WPF dual 4K primary preview, two independent full-resolution windows, and disconnect cleanup");
                     app.Shutdown();

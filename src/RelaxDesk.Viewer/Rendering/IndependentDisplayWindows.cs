@@ -10,6 +10,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     SessionClient? independentDisplayClient;
+    Action<string>? independentGpuStartForVerification;
 
     void RequestIndependentDisplay(DisplayWindow window, int generation)
     {
@@ -84,6 +85,7 @@ public sealed partial class ViewerWindow
         window.IndependentStop = stop;
         nint nativeHandle = window.Native?.Handle ?? 0;
         var renderPreferences = sessionVideoPreferences ?? preferences;
+        bool fallbackToBitmap = false;
         try
         {
             using var scope = new DisplayVideoSession(layout, maximumHeight);
@@ -92,6 +94,7 @@ public sealed partial class ViewerWindow
             {
                 if (nativeHandle != 0)
                 {
+                    independentGpuStartForVerification?.Invoke(region.DisplayId);
                     PresentIndependentGpu(window, nativeHandle, region.VideoRegion, attachment.Channel, renderPreferences,
                         settings.Generation, stop.Token);
                     return;
@@ -117,6 +120,13 @@ public sealed partial class ViewerWindow
                 }
             }, stop.Token);
         }
+        catch (Exception error) when (nativeHandle != 0 && !stop.IsCancellationRequested &&
+            error is NotSupportedException or DllNotFoundException or EntryPointNotFoundException or
+            System.Runtime.InteropServices.ExternalException)
+        {
+            ViewerSessionLog.Record("independent-display-gpu-fallback", error);
+            fallbackToBitmap = true;
+        }
         catch (Exception error) when (error is IOException or InvalidDataException or AuthenticationException or
             OperationCanceledException or ObjectDisposedException or NotSupportedException or System.Runtime.InteropServices.ExternalException)
         {
@@ -131,6 +141,17 @@ public sealed partial class ViewerWindow
             if (window.Closing) window.FinishClose?.Invoke();
             if (!window.IndependentOnly && displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)
                 SetDisplayWindowBrush(window, fallback);
+        }
+        if (fallbackToBitmap && displayWindows.Contains(window) && !window.Closing &&
+            window.Native is { } native && displaySession?.Generation == region.Generation &&
+            (videoSettingsSession?.Current.Generation ?? 1) == settings.Generation)
+        {
+            window.Surface.Child = null;
+            native.Dispose();
+            window.Native = null;
+            window.Surface.Background = window.Brush;
+            window.DesiredIndependentGeneration = settings.Generation;
+            await RebindIndependentDisplay(window, settings.Generation, sessionToken);
         }
     }
 
