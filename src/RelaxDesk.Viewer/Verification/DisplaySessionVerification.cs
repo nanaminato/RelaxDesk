@@ -29,6 +29,8 @@ public sealed partial class ViewerWindow
             await host.StandardInput.WriteLineAsync("APPROVE");await host.StandardInput.FlushAsync();return await host.StandardOutput.ReadToEndAsync(timeout.Token);
         });
         var window=new ViewerWindow{ShowActivated=false};window.host.Text="127.0.0.1";window.port.Text=port.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=gpu;
+        var independentMetrics = new List<string>();
+        if (oversized) window.independentMetricsForVerification = independentMetrics.Add;
         if (gpuFallback)
             window.independentGpuStartForVerification = id =>
             {
@@ -158,6 +160,15 @@ public sealed partial class ViewerWindow
                     window.StopConnection();
                     await running;
                     await UntilWindowsClosed();
+                    foreach (string id in new[] { "test-primary", "test-left" })
+                    {
+                        string stage = gpu && (!gpuFallback || id != "test-left") ? "gpu_present" : "bitmap_submit";
+                        if (!independentMetrics.Any(report => report.Contains($"display_media_receive display={id} ",
+                            StringComparison.Ordinal) && report.Contains("decode_p95_ms=") &&
+                            report.Contains(stage + "_p95_ms=")))
+                            throw new IOException($"Missing independent Viewer diagnostics for {id}");
+                    }
+                    Console.WriteLine("PASS independent Viewer streams report separate decode and presentation timings");
                     window.Close();
                     Console.WriteLine(gpuFallback
                         ? "PASS WPF dual 4K mixed GPU/bitmap presentation and disconnect cleanup"

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Security.Authentication;
 using System.Windows.Media;
@@ -11,6 +12,7 @@ public sealed partial class ViewerWindow
 {
     SessionClient? independentDisplayClient;
     Action<string>? independentGpuStartForVerification;
+    Action<string>? independentMetricsForVerification;
 
     void RequestIndependentDisplay(DisplayWindow window, int generation)
     {
@@ -86,17 +88,19 @@ public sealed partial class ViewerWindow
         nint nativeHandle = window.Native?.Handle ?? 0;
         var renderPreferences = sessionVideoPreferences ?? preferences;
         bool fallbackToBitmap = false;
+        PipelineMetrics? metrics = null;
         try
         {
             using var scope = new DisplayVideoSession(layout, maximumHeight);
             using var attachment = await connection.AttachDisplayVideo(pending, offer, region, scope, stop.Token);
+            if (independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed) metrics = new();
             await Task.Run(() =>
             {
                 if (nativeHandle != 0)
                 {
                     independentGpuStartForVerification?.Invoke(region.DisplayId);
                     PresentIndependentGpu(window, nativeHandle, region.VideoRegion, attachment.Channel, renderPreferences,
-                        settings.Generation, stop.Token);
+                        settings.Generation, metrics, stop.Token);
                     return;
                 }
                 using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: false);
@@ -105,8 +109,12 @@ public sealed partial class ViewerWindow
                     var frame = attachment.Channel.Read(stop.Token).GetAwaiter().GetResult();
                     if (frame.VideoGeneration != settings.Generation)
                         throw new InvalidDataException("Independent frame has an unexpected video generation");
+                    metrics?.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
+                    long started = Stopwatch.GetTimestamp();
                     var pixels = decoder.Decode(frame.Data, frame.Timestamp100ns);
+                    metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                     if (pixels is null) continue;
+                    started = Stopwatch.GetTimestamp();
                     var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32,
                         null, pixels, frame.Width * 4);
                     bitmap.Freeze();
@@ -117,6 +125,7 @@ public sealed partial class ViewerWindow
                         window.Brush.ImageSource = bitmap;
                         window.Brush.Viewbox = new(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
                     }, System.Windows.Threading.DispatcherPriority.Render, stop.Token).Task.GetAwaiter().GetResult();
+                    metrics?.Add("bitmap_submit", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 }
             }, stop.Token);
         }
@@ -134,6 +143,17 @@ public sealed partial class ViewerWindow
         }
         finally
         {
+            if (metrics is not null)
+            {
+                var snapshot = metrics.Snapshot(0, 0);
+                var timing = string.Join(' ', snapshot.Stages.Select(stage => FormattableString.Invariant(
+                    $"{stage.Name}_samples={stage.Samples} {stage.Name}_p50_ms={stage.P50Milliseconds:F2} {stage.Name}_p95_ms={stage.P95Milliseconds:F2}")));
+                string report = FormattableString.Invariant(
+                    $"display_media_receive display={region.DisplayId} display_generation={region.Generation} video_generation={settings.Generation} frames={snapshot.Frames} application_bytes={snapshot.ApplicationBytes} elapsed_s={snapshot.ElapsedSeconds:F3}");
+                report += " " + timing;
+                independentMetricsForVerification?.Invoke(report);
+                if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(report);
+            }
             if (window.IndependentOnly && window.IndependentFrame && displayWindows.Contains(window))
                 ReleaseDisplayWindowInputs(window);
             window.IndependentStop = null;
@@ -156,7 +176,7 @@ public sealed partial class ViewerWindow
     }
 
     void PresentIndependentGpu(DisplayWindow window, nint hwnd, DisplayBounds size, IVideoFrameChannel channel,
-        ViewerPreferences renderPreferences, int videoGeneration, CancellationToken cancellation)
+        ViewerPreferences renderPreferences, int videoGeneration, PipelineMetrics? metrics, CancellationToken cancellation)
     {
         using var decoder = new H264Decoder(size.Width, size.Height, hardware: true);
         D3D11Renderer? renderer = null;
@@ -171,12 +191,16 @@ public sealed partial class ViewerWindow
             {
                 var wake = Task.WhenAny(read, repaint).GetAwaiter().GetResult();
                 cancellation.ThrowIfCancellationRequested();
-                if (wake == read)
+                bool newFrame = wake == read;
+                if (newFrame)
                 {
                     var frame = read.GetAwaiter().GetResult();
                     if (frame.Codec != MediaCodec.H264 || frame.VideoGeneration != videoGeneration)
                         throw new InvalidDataException("Independent GPU frame has an unexpected codec or video generation");
+                    metrics?.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
+                    long started = Stopwatch.GetTimestamp();
                     var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
+                    metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                     read = channel.Read(lifetime.Token);
                     if (decoded is null) continue;
                     retained?.Dispose();
@@ -189,7 +213,9 @@ public sealed partial class ViewerWindow
                     renderer = new(retained, hwnd);
                     renderer.SetOptions(renderPreferences.VerticalSync, renderPreferences.ScalingFilter);
                 }
+                long presentStarted = Stopwatch.GetTimestamp();
                 if (!renderer.Present(retained, [], showPointer: false)) continue;
+                metrics?.Add(newFrame ? "gpu_present" : "gpu_repaint", Stopwatch.GetElapsedTime(presentStarted).TotalMilliseconds);
                 displayGpuOutputForVerification?.Invoke(hwnd, renderer.Timing);
                 if (presented) continue;
                 Dispatcher.InvokeAsync(() => window.IndependentFrame = true,
