@@ -300,6 +300,12 @@ if (args is ["--codec-benchmark"])
     catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
     return;
 }
+if (args is ["--codec-paced-1080p", "software" or "hardware"])
+{
+    try { CodecVerification.MeasurePaced1080p(args[1] == "hardware"); }
+    catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
+    return;
+}
 if (args is ["--codec-test", var mode])
 {
     try { if (mode is not ("hardware" or "software")) throw new ArgumentException("Use hardware or software"); CodecVerification.Run(mode == "hardware"); }

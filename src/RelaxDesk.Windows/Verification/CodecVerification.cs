@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.IO.Compression;
+using System.Text.Json;
 namespace RelaxDesk.Windows;
 
 public static class CodecVerification
@@ -127,6 +128,69 @@ public static class CodecVerification
         Run(false, 1920, 1080); Run(true, 1920, 1080);
     }
     public static double Percentile(List<double> sorted, double quantile) => sorted.Count == 0 ? 0 : sorted[Math.Clamp((int)Math.Ceiling(sorted.Count * quantile) - 1, 0, sorted.Count - 1)];
+
+    public static void MeasurePaced1080p(bool hardware)
+    {
+        const int width = 1920, height = 1080, bitrate = 8_000_000, seconds = 5;
+        // Prepare identical changing input before starting either measurement.
+        var frames = Enumerable.Range(0, 12).Select(index =>
+        {
+            byte[] pixels = Pattern(width, height, index * 11);
+            StampTemporalMarker(pixels, width, index);
+            return pixels;
+        }).ToArray();
+        using var process = Process.GetCurrentProcess();
+        foreach (int fps in new[] { 30, 60 })
+        {
+            using var encoder = new H264Encoder(null, width, height, hardware, fps, bitrate, gopSeconds: 1);
+            int submitted = fps * seconds, outputs = 0, overruns = 0, keyframes = 0;
+            long bytes = 0;
+            var calls = new List<double>(submitted);
+            var lateness = new List<double>(submitted);
+            for (int i = 0; i < fps; i++)
+                _ = Encode(i);
+            process.Refresh();
+            var cpuStart = process.TotalProcessorTime;
+            var elapsed = Stopwatch.StartNew();
+            for (int i = 0; i < submitted; i++)
+            {
+                double deadline = i * 1000d / fps;
+                double delay = deadline - elapsed.Elapsed.TotalMilliseconds;
+                if (delay >= 1) Thread.Sleep((int)delay);
+                double callStart = elapsed.Elapsed.TotalMilliseconds;
+                var packet = Encode(fps + i);
+                double callMs = elapsed.Elapsed.TotalMilliseconds - callStart;
+                calls.Add(callMs);
+                lateness.Add(Math.Max(0, callStart - deadline));
+                if (callMs > 1000d / fps) overruns++;
+                if (packet is null) continue;
+                outputs++;
+                if (packet.KeyFrame) keyframes++;
+                bytes += packet.Data.Length;
+            }
+            elapsed.Stop();
+            process.Refresh();
+            double cpuMs = (process.TotalProcessorTime - cpuStart).TotalMilliseconds;
+            if (outputs != submitted || keyframes == 0 || bytes == 0)
+                throw new InvalidDataException($"Encoder did not emit every paced sample. {fps} FPS, {outputs}/{submitted} frames, {keyframes} keyframes.");
+            calls.Sort();
+            lateness.Sort();
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                mode = hardware ? "hardware" : "software", encoder = encoder.Name, width, height, targetFps = fps,
+                targetBitrate = bitrate, gopFrames = encoder.ReadGopFrames(), submitted, outputs, keyframes, overruns,
+                actualFps = outputs / elapsed.Elapsed.TotalSeconds, wallMs = elapsed.Elapsed.TotalMilliseconds,
+                processCpuMs = cpuMs, processCpuPercentOneCore = 100 * cpuMs / elapsed.Elapsed.TotalMilliseconds,
+                encodeP50Ms = Percentile(calls, .50), encodeP95Ms = Percentile(calls, .95),
+                startLateP95Ms = Percentile(lateness, .95), bytes
+            }));
+
+            EncodedVideo? Encode(int index) => encoder.EncodeBgra(frames[index % frames.Length],
+                index * 10_000_000L / fps, forceKeyFrame: index % fps == 0);
+        }
+        if (!GraphicsDiagnostics.Resources().Empty) throw new InvalidOperationException("Paced codec benchmark leaked native resources");
+    }
+
     public static byte[] Pattern(int width, int height, int frame)
     {
         byte[] pixels = new byte[checked(width * height * 4)];

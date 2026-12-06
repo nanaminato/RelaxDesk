@@ -189,6 +189,10 @@ The 1080p Deflate fixture compares the allocating and pooled decode paths after 
 
 For the hardware encoder comparison, run `build/native/Release/RelaxDesk.NativeProbe.exe --render-test`. To measure the baseline with the same changing-pixel workload, copy the probe beside the pre-change native DLL and run it from that directory. Compare `encoder_metrics` across runs on the same GPU and driver. The probe submits 70 synthetic 640×360 frames and averages native timings over the final 62. It also checks decoded pixels, window resizing, and resource cleanup.
 
+### Paced H.264 and office motion comparison
+
+For paced 1080p30 and 1080p60 codec timing, run the Host with `--codec-paced-1080p software` or `--codec-paced-1080p hardware`. The Viewer command `--office-motion-quality` compares scrolling text and a dark grayscale ramp using a common software decoder. [Paced H.264 and office motion results](../benchmarks/2026-12-06-h264-paced-office.md)
+
 ### Software H.264 GOP comparison
 
 ```powershell

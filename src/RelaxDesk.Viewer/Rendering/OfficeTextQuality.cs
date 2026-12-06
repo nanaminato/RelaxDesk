@@ -53,36 +53,71 @@ internal static class OfficeTextQuality
         double RenderMs,
         TextQualityMetrics Metrics);
 
-    public static void Run(bool hardware)
+    public static void Run(bool hardware, bool scrolling = false)
     {
         var reference = RenderReference();
-        Task.Run(() => Measure(reference, hardware)).GetAwaiter().GetResult();
+        Task.Run(() => Measure(reference, hardware, scrolling)).GetAwaiter().GetResult();
     }
 
-    static void Measure(byte[] reference, bool hardware)
+    static void Measure(byte[] reference, bool hardware, bool scrolling)
     {
+        const int gradientWidth = 256, gradientHeight = 128;
+        int gradientX = Width - gradientWidth, gradientY = Height - gradientHeight;
+        byte[] source = scrolling ? new byte[reference.Length] : reference;
+        void Prepare(int index)
+        {
+            if (!scrolling) return;
+            int stride = Width * 4, offset = index * 6 % Height * stride;
+            reference.AsSpan(offset).CopyTo(source);
+            reference.AsSpan(0, offset).CopyTo(source.AsSpan(reference.Length - offset));
+            for (int y = gradientY; y < Height; y++)
+                for (int x = gradientX; x < Width; x++)
+                {
+                    int position = (y * Width + x) * 4;
+                    byte level = (byte)(16 + (x - gradientX) * 48 / gradientWidth);
+                    source[position] = source[position + 1] = source[position + 2] = level;
+                    source[position + 3] = 255;
+                }
+        }
         foreach (int bitrate in new[] { 2_000_000, 4_000_000, 6_000_000, 8_000_000 })
         {
             using var encoder = new H264Encoder(null, Width, Height, hardware, fps: 30, bitrate: bitrate);
-            using var decoder = new H264Decoder(Width, Height, hardware);
+            using var decoder = new H264Decoder(Width, Height, hardware && !scrolling);
             byte[]? decoded = null;
             long encodedBytes = 0;
             int outputFrames = 0;
+            int lastDecodedIndex = -1;
             for (int index = 0; index < Frames; index++)
             {
-                if (encoder.EncodeBgra(reference, index * 10_000_000L / 30, index == 0) is not { } packet) continue;
+                Prepare(index);
+                long timestamp = index * 10_000_000L / 30;
+                if (encoder.EncodeBgra(source, timestamp, index == 0) is not { } packet) continue;
+                if (scrolling && packet.Timestamp != timestamp) throw new InvalidDataException("Unexpected scroll test frame timestamp");
                 encodedBytes += packet.Data.Length;
                 if (decoder.Decode(packet.Data, packet.Timestamp) is not { } pixels) continue;
                 decoded = pixels;
+                lastDecodedIndex = index;
                 outputFrames++;
             }
             if (decoded is null || outputFrames < Frames / 2) throw new InvalidOperationException("Insufficient decoded office text samples");
-            var metrics = EvaluateMetrics(reference, decoded, Width, Height);
+            Prepare(lastDecodedIndex);
+            var metrics = EvaluateMetrics(source, decoded, Width, Height);
+            double? gradientMae = null;
+            int? gradientLevels = null;
+            if (scrolling)
+            {
+                int row = (gradientY + gradientHeight / 2) * Width * 4;
+                var ramp = Enumerable.Range(gradientX + 4, gradientWidth - 8).Select(x => row + x * 4).ToArray();
+                double Luma(int i) => 0.0722 * decoded[i] + 0.7152 * decoded[i + 1] + 0.2126 * decoded[i + 2];
+                gradientMae = ramp.Average(i => Math.Abs(source[i] - Luma(i)));
+                gradientLevels = ramp.Select(i => (int)Math.Round(Luma(i))).Distinct().Count();
+            }
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 encoder = encoder.Name, hardware, decoderHardware = decoder.Hardware, targetBitsPerSecond = bitrate, outputFrames, encodedBytes,
                 metrics.HorizontalEdgeSamples, metrics.MeanHorizontalEdgeError, metrics.ColoredPixelSamples, metrics.MeanColorError,
-                metrics.LumaPsnrDb, metrics.NeutralBleedMean, metrics.NeutralBleedOutliers, metrics.DarkCoreSatMean, metrics.EdgeSharpnessRatio
+                metrics.LumaPsnrDb, metrics.NeutralBleedMean, metrics.NeutralBleedOutliers, metrics.DarkCoreSatMean, metrics.EdgeSharpnessRatio,
+                scrolling, gradientMae, gradientLevels
             }));
         }
         if (!GraphicsDiagnostics.Resources().Empty) throw new InvalidOperationException("Office text codec resources leaked");

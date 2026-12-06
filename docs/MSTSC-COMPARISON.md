@@ -295,8 +295,8 @@ rd_encoder_set_bitrate`） |
 
 ## 11. 待实测的问题
 
-1. 软件 H.264（MF 自带编码器）在 1080p30 / 1080p60 的 CPU 占用与帧时间，覆盖低端 Intel/AMD。
-2. 硬件编码在滚动文字、暗部渐变上的画质差异；用现有 TextQuality 套件给量化指标。
+1. 已记录 Intel Core Ultra 7 265K 的 1080p30 / 1080p60 软件与硬件编码 CPU 和帧时间。低端 Intel/AMD 覆盖待补。[定时编码结果](../benchmarks/2026-12-06-h264-paced-office.md)
+2. 已在同机测量滚动文字和暗部梯度的亮度及边缘误差。更多驱动和实际桌面负载待测。[画质对照](../benchmarks/2026-12-06-h264-paced-office.md)
 3. 4:4:4 Host 和 Viewer 都按画面尺寸复用 FFmpeg 进程。[本机编解码对照](RGB-LOSSLESS-SETTINGS.md#h264-444-安装及回退)已记录合成帧耗时，待测真实双机帧率。
 4. "all" 并集画布在混合 DPI、旋转屏下的输入坐标与缩放正确性。
 5. 自动质量策略参数（窗口长度、升降档阈值）在 A/B/C 弱网档位下的稳定性。
