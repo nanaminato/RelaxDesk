@@ -107,6 +107,26 @@ internal static class AndroidVideoSettingsTests
         settings.Pump();
         Check(sent.Count == 0); // Older Host receives no scaling request.
         Reject(() => (manual with { MaximumHeight = 900 }).Validate());
+        var offered = new AndroidVideoPreferences(60, 12_000_000, MaximumHeight: 2160);
+        Check(offered.RequestedSettings(allowScaling: true) == new VideoSettings(60, 12_000_000, 1, 2160));
+        Check(offered.RequestedSettings(allowScaling: false) == new VideoSettings(60, 12_000_000, 1));
+        Check((offered with { Automatic = true }).RequestedSettings(allowScaling: true) == new VideoSettings(30, 8_000_000, 1, 1080));
+        var negotiated = new VideoSettings(15, 2_000_000, 1, 720);
+        const VideoPolicyLimits negotiatedLimits = VideoPolicyLimits.FrameRate | VideoPolicyLimits.Bitrate | VideoPolicyLimits.Resolution;
+        settings = new(negotiated, offered, Send, clock, allowScaling: true, initialLimits: negotiatedLimits,
+            negotiatedPreferences: offered);
+        settings.Presented(Frame(1));
+        settings.Pump();
+        Check(sent.Count == 0 && !settings.Pending && settings.Current == negotiated &&
+            settings.LimitDescription == VideoPolicy.DescribeLimits(negotiated, negotiatedLimits));
+        var changedDuringConnect = new AndroidVideoPreferences(10, 1_000_000, MaximumHeight: 720);
+        settings = new(negotiated, changedDuringConnect, Send, clock, allowScaling: true, initialLimits: negotiatedLimits,
+            negotiatedPreferences: offered);
+        settings.Pump();
+        Check(sent.Count == 0 && settings.Pending);
+        settings.Presented(Frame(1));
+        settings.Pump();
+        Check(sent.Single().VideoSettings == changedDuringConnect.RequestedSettings(allowScaling: true));
         return checks;
     }
 }

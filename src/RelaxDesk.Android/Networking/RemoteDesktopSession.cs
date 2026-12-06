@@ -205,6 +205,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         bool recoverDirectQuic = reconnectOnly && preferTcp && relay is null;
         bool datagrams = !OriginalPicture && allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp || recoverDirectQuic ||
             reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic && LibjuiceIceVideoPath.Available);
+        AndroidVideoPreferences offeredPreferences;
+        lock (videoSettingsLock) offeredPreferences = videoPreferences;
         using var client = new SessionClient
         {
             ClientPlatform = "Android",
@@ -232,6 +234,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             OfferLosslessRgbTiles = OriginalPicture,
             RequestPointerSync = true,
             RequestVideoScaling = !OriginalPicture,
+            RequestedInitialVideoSettings = offeredPreferences.RequestedSettings(allowScaling: !OriginalPicture),
             RequestPointerCompression = true,
             RequestFileResume = false,
             RequestAudioRecovery = true,
@@ -314,7 +317,9 @@ internal sealed class RemoteDesktopSession : IDisposable
         lock (videoSettingsLock)
         videoSettings = client.VideoVersion == VideoSettingsProtocol.Version && client.VideoSettings is { } initialVideo
             ? new AndroidVideoSettings(initialVideo, videoPreferences,
-                packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); }, allowScaling: client.SupportsVideoScaling, initialLimits: client.VideoLimits)
+                packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); },
+                allowScaling: client.SupportsVideoScaling, initialLimits: client.VideoLimits,
+                negotiatedPreferences: offeredPreferences)
             : throw new InvalidDataException("Host does not support video settings");
         var audioVideoClock = new AudioPlaybackClock();
         long lastVideoSubmit = 0, videoSubmissions = 0, maxVideoGap = 0, lastPong = 0, matchedPongs = 0;
