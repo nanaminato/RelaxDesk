@@ -191,6 +191,10 @@ try {
         }
         & $probe --viewport-render-contracts
         if ($LASTEXITCODE) { throw 'GPU viewport draw/crop contracts failed' }
+        if ($Wpf -and !$SkipPhysicalGraphics) {
+            Run-App $viewer --gpu-display-session-contracts $hostDll
+            if ($LASTEXITCODE) { throw 'Viewer independent GPU display windows failed' }
+        }
         $fileFixtures = Join-Path $root 'build/file-transfer-validation'
         Run-App $smokeDll --file-root-contracts $fileFixtures
         if ($LASTEXITCODE) { throw 'Scoped file contracts failed' }

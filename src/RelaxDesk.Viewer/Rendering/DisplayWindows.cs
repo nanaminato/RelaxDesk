@@ -19,14 +19,20 @@ public sealed partial class ViewerWindow
         public DisplayWindowRegion Region { get; set; } = region;
         public ImageBrush Brush { get; } = new() { ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
         public nint Handle { get; set; }
+        public NativeVideoHost? Native { get; set; }
+        public bool Closing { get; set; }
+        public Action? FinishClose { get; set; }
     }
 
     readonly List<DisplayWindow> displayWindows = [];
-    (BitmapSource Bitmap, long Generation, int? MaximumHeight)? displayWindowFrame;
+    (BitmapSource? Bitmap, long Generation, int? MaximumHeight, int Width, int Height)? displayWindowFrame;
+    DisplayGpuTarget[] displayGpuTargets = [];
+    Action? displayGpuRepaint;
+    Action<nint, RenderTiming?>? displayGpuOutputForVerification;
 
     bool CanOpenDisplayWindows =>
         displaySession is { Ready: true } current && displayWindowFrame is { } frame &&
-        frame.Generation == current.Generation && !gpuViewportActive &&
+        frame.Generation == current.Generation &&
         DisplayWindowLayout.Calculate(current.Snapshot, frame.MaximumHeight).Length > 1;
 
     void ToggleDisplayWindows()
@@ -45,31 +51,34 @@ public sealed partial class ViewerWindow
 
     void UpdateDisplayWindows(MediaFrame frame, bool gpu)
     {
-        if (gpu || image.Source is not BitmapSource bitmap ||
-            displaySession is not { Ready: true } current || current.Generation != frame.DisplayGeneration) return;
-        var presentation = (bitmap, frame.DisplayGeneration, videoSettingsSession?.Current.MaximumHeight);
+        if (displaySession is not { Ready: true } current || current.Generation != frame.DisplayGeneration) return;
+        var bitmap = gpu ? null : image.Source as BitmapSource;
+        if (!gpu && bitmap is null) return;
+        var presentation = (bitmap, frame.DisplayGeneration, videoSettingsSession?.Current.MaximumHeight, frame.Width, frame.Height);
         if (displayWindowFrame == presentation) return;
         if (current.Snapshot.Selected != "all") return;
         displayWindowFrame = presentation;
         if (displayWindows.Count != 0)
         {
             var layout = DisplayWindowLayout.Calculate(current.Snapshot, presentation.Item3);
-            foreach (var window in displayWindows.ToArray())
+            foreach (var window in displayWindows.Where(view => !view.Closing).ToArray())
             {
                 var region = layout.FirstOrDefault(item => item.DisplayId == window.Region.DisplayId);
-                if (region is null)
+                if (region is null || (bitmap is null) != (window.Native is not null))
                 {
                     CloseDisplayWindows(clearFrame: true);
                     break;
                 }
                 window.Region = region;
-                SetDisplayWindowBrush(window, bitmap);
+                if (bitmap is not null) SetDisplayWindowBrush(window, bitmap);
+                else window.Native!.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
             }
+            PublishDisplayGpuTargets();
         }
         RefreshDisplayMenu();
     }
 
-    void OpenDisplayWindow(DisplayWindowRegion region, BitmapSource bitmap)
+    void OpenDisplayWindow(DisplayWindowRegion region, BitmapSource? bitmap)
     {
         var container = new Grid { Background = Brushes.Black };
         var surface = new Border { Focusable = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -83,8 +92,52 @@ public sealed partial class ViewerWindow
             Content = container
         };
         var view = new DisplayWindow(window, surface, region);
-        surface.Background = view.Brush;
-        SetDisplayWindowBrush(view, bitmap);
+        if (bitmap is not null)
+        {
+            surface.Background = view.Brush;
+            SetDisplayWindowBrush(view, bitmap);
+        }
+        else
+        {
+            var nativeSurface = new NativeVideoHost
+            {
+                RichInput = input =>
+                {
+                    if (!DisplayWindowInputReady(view)) return;
+                    if (input.Kind == "move")
+                    {
+                        var mapped = view.Region.MapNormalizedInput(input.X, input.Y);
+                        input = input with { X = mapped.X, Y = mapped.Y };
+                    }
+                    SendRich(input);
+                },
+                PointerMove = (x, y) =>
+                {
+                    if (!DisplayWindowInputReady(view)) return;
+                    var mapped = view.Region.MapNormalizedInput(x, y);
+                    SendPointerMove(mapped.X, mapped.Y);
+                },
+                PreparePointerAction = PreparePointerModifiers,
+                InputFocusLost = ReleaseHeldInputs,
+                InputCaptureLost = ReleaseMouseButtons,
+                InputBacklogExceeded = () => session?.Cancel(),
+                LetWindowsHandleKey = (key, flags, up) => LetWindowsHandleKey(key, flags, up, localWindow: true),
+                RenderInvalidated = () => displayGpuRepaint?.Invoke()
+            };
+            nativeSurface.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
+            view.Native = nativeSurface;
+            surface.Child = nativeSurface;
+            view.FinishClose = FinishClose;
+            window.Closing += (_, args) =>
+            {
+                if (displayGpuRepaint is null || view.FinishClose is null) return;
+                args.Cancel = true;
+                if (view.Closing) return;
+                ReleaseDisplayWindowInputs(view);
+                view.Closing = true;
+                PublishDisplayGpuTargets();
+            };
+        }
         InputMethod.SetIsInputMethodEnabled(surface, false);
         container.SizeChanged += (_, _) => Resize();
         window.DpiChanged += (_, _) => Resize();
@@ -93,6 +146,8 @@ public sealed partial class ViewerWindow
         {
             if (Mouse.Captured == view.Surface) Mouse.Capture(null);
             displayWindows.Remove(view);
+            view.Native?.Dispose();
+            PublishDisplayGpuTargets();
             RefreshDisplayMenu();
         };
         surface.MouseMove += (_, input) => Move(input, standalone: true);
@@ -127,6 +182,14 @@ public sealed partial class ViewerWindow
         displayWindows.Add(view);
         window.Show();
         view.Handle = new WindowInteropHelper(window).Handle;
+        PublishDisplayGpuTargets();
+
+        void FinishClose()
+        {
+            if (!displayWindows.Contains(view)) return;
+            view.FinishClose = null;
+            window.Close();
+        }
 
         void Resize()
         {
@@ -149,7 +212,7 @@ public sealed partial class ViewerWindow
     }
 
     bool DisplayWindowInputReady(DisplayWindow window) =>
-        window.Handle != 0 && GetForegroundWindow() == window.Handle &&
+        !window.Closing && window.Handle != 0 && GetForegroundWindow() == window.Handle &&
         inputVersion == InputProtocol.Version && inputAuthorized && viewportInputReady &&
         displaySession is { Ready: true } display && display.Generation == window.Region.Generation &&
         session is { IsCancellationRequested: false };
@@ -184,6 +247,7 @@ public sealed partial class ViewerWindow
     void ReleaseDisplayWindowInputs(DisplayWindow window)
     {
         if (Mouse.Captured == window.Surface) Mouse.Capture(null);
+        window.Native?.ReleaseInputCapture();
         ReleaseHeldInputs();
     }
 
@@ -193,10 +257,30 @@ public sealed partial class ViewerWindow
         foreach (var window in displayWindows.ToArray()) window.Window.Close();
     }
 
+    void PublishDisplayGpuTargets()
+    {
+        var frame = displayWindowFrame;
+        var targets = displayWindows.Where(view => view.Native is { Handle: not 0 } && view.FinishClose is not null)
+            .Select(view => new DisplayGpuTarget(view.Native!.Handle, view.Region, frame?.Width ?? 0, frame?.Height ?? 0,
+                view.Closing, view.FinishClose!)).ToArray();
+        Volatile.Write(ref displayGpuTargets, targets);
+        displayGpuRepaint?.Invoke();
+    }
+
     bool FilterDisplayWindowKeyboard(MSG message, ref bool handled)
     {
-        var window = displayWindows.FirstOrDefault(view => view.Handle == message.hwnd && view.Window.IsActive);
+        var window = displayWindows.FirstOrDefault(view => view.Window.IsActive &&
+            (view.Handle == message.hwnd || view.Native?.Handle == message.hwnd));
         if (window is null) return false;
+        if (window.Native is { } nativeSurface)
+        {
+            if (nativeSurface.OwnsKeyboard && HandleConnectionKeys(message, Keyboard.Modifiers, auxiliary: true))
+            {
+                handled = true;
+                return true;
+            }
+            return false;
+        }
         if (message.message == 0x20E) return HandleHorizontalDisplayWindowWheel(window, message, ref handled);
         if (!window.Surface.IsKeyboardFocusWithin) return false;
         if (HandleConnectionKeys(message, Keyboard.Modifiers, auxiliary: true))

@@ -116,6 +116,7 @@ public sealed class App : Application
             else if(args is ["--topology-race-contracts",var raceHost])ViewerWindow.VerifyDisplaySession(app,raceHost,initializationRace:true);
             else if(args is ["--topology-session-contracts",var topologyHost])ViewerWindow.VerifyDisplaySession(app,topologyHost,true);
             else if(args is ["--display-session-contracts",var displayHost])ViewerWindow.VerifyDisplaySession(app,displayHost);
+            else if(args is ["--gpu-display-session-contracts",var gpuDisplayHost])ViewerWindow.VerifyDisplaySession(app,gpuDisplayHost,gpu:true);
             else if(args is ["--input-ui-contracts"])ViewerWindow.VerifyInputUi(app);
             else if (args is ["--hwnd-contracts"]) HwndLifecycleVerification.Run(app);
             else if (args is ["--toolbar-contracts"]) ToolbarVerification.Run(app);
@@ -306,6 +307,7 @@ public sealed partial class ViewerWindow : Window
         bool softwareDecode = connectionPreferences.DecodeMode == VideoDecodeMode.Software;
         bool preferGpu = connectionPreferences.Gpu && !softwareDecode; nint hwnd = 0;
         using var repaintSignal = new AutoResetEvent(false);
+        displayGpuRepaint = () => repaintSignal.Set();
         pointerPresentationChanged = visible => { cpu.SetPointerVisible(visible); repaintSignal.Set(); };
         int receivedFrames = 0; bool budgetComplete = false;
         int firstFrameLogged = 0;
@@ -837,6 +839,7 @@ public sealed partial class ViewerWindow : Window
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
                 MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? !softwareDecode, highChroma, cancellation.Token); D3D11Renderer? renderer = null;
+                using var gpuOutputs = new DisplayGpuOutput(action => Dispatcher.BeginInvoke(action), displayGpuOutputForVerification);
                 DecodedSurface? retained = null; Task<MediaFrame>? pendingRead = null; Task? ioNotification = null;
                 using var ioReady = new AutoResetEvent(false);
                 WaitHandle[] wake = [ioReady, repaintSignal, cancellation.Token.WaitHandle];
@@ -868,12 +871,13 @@ public sealed partial class ViewerWindow : Window
                 void RecoverGpu(Exception error)
                 {
                     if (smoke is null) ViewerSessionLog.Record("gpu-recovery stage=" + stage, error);
+                    gpuOutputs.Reset();
                     retained?.Dispose(); retained = null; renderer?.Dispose(); renderer = null; decoder.Dispose();
                     bool lost = error.HResult is unchecked((int)0x887A0005) or unchecked((int)0x887A0007) or unchecked((int)0x887A0026);
                     if (lost && retries++ < 2) { Diagnostic("GPU device lost; recreating decoder and swapchain"); decoder = new(KeyFrame, Diagnostic); generation = -1; KeyFrame(); return; }
                     if (smoke?.RequireGpu == true) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
                     gpu = false; decoder = new(KeyFrame, Diagnostic, preferHardware: false); KeyFrame();
-                    Dispatcher.BeginInvoke(() => { if(!ReferenceEquals(session,cancellation)||cancellation.IsCancellationRequested)return; gpuViewportActive=false;if (nativeView is not null) nativeView.Visibility = Visibility.Collapsed; image.Visibility = Visibility.Visible; RefreshPointerPresentation(); FocusRemoteSurface(); LocalizedText.Bind(status,"Text",()=>Strings.Get("Viewer.CpuFallback") + error.Message); });
+                    Dispatcher.BeginInvoke(() => { if(!ReferenceEquals(session,cancellation)||cancellation.IsCancellationRequested)return; displayGpuRepaint=null; CloseDisplayWindows(clearFrame: true); gpuViewportActive=false;if (nativeView is not null) nativeView.Visibility = Visibility.Collapsed; image.Visibility = Visibility.Visible; RefreshPointerPresentation(); FocusRemoteSurface(); LocalizedText.Bind(status,"Text",()=>Strings.Get("Viewer.CpuFallback") + error.Message); });
                 }
                 try
                 {
@@ -885,14 +889,17 @@ public sealed partial class ViewerWindow : Window
                             pendingRead = connection.Video.Read(cancellation.Token);
                             ioNotification = pendingRead.ContinueWith(_ => ioReady.Set(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                         }
-                        int signal = WaitHandle.WaitAny(wake,renderer?.OutputBlocked==true?100:Timeout.Infinite); if (signal == 2) break;
-                        if (signal is 1 or WaitHandle.WaitTimeout && renderer is not null && retained is not null)
+                        int signal = WaitHandle.WaitAny(wake, renderer?.OutputBlocked == true || gpuOutputs.HasBlockedOutput ? 100 : Timeout.Infinite);
+                        if (signal == 2) break;
+                        if (signal is 1 or WaitHandle.WaitTimeout)
                         {
                             try
                             {
                                 stage = "gpu-present";
                                 var idleViewport=CurrentViewport;
-                                if (AcceptVideoFrame(retained.Frame)&&renderer.Present(retained.Surface, retained.Frame.Metadata,idleViewport,showPointer:remotePointerVisible,systemPointer:true))
+                                bool canDraw = renderer is not null && retained is not null && AcceptVideoFrame(retained.Frame);
+                                gpuOutputs.Update(Volatile.Read(ref displayGpuTargets), canDraw ? retained : null, connectionPreferences);
+                                if (canDraw && renderer!.Present(retained!.Surface, retained.Frame.Metadata,idleViewport,showPointer:remotePointerVisible,systemPointer:true))
                                 {
                                     Interlocked.Increment(ref idleRepaints);_ = Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)ViewportDrawn(idleViewport);});
                                 }
@@ -926,7 +933,7 @@ public sealed partial class ViewerWindow : Window
                                 retained?.Dispose(); retained = null;
                                 stage = "gpu-decode"; InjectPipelineFault(stage);
                                 var surface = decoder.DecodeSurface(frame); if (surface is null) continue; retained = surface;
-                                if (generation != decoder.Generation) { renderer?.Dispose(); renderer = null; lastRendererResizes = 0; lastHidden = lastOccluded = lastBusy = 0; reportedOcclusion = false; generation = decoder.Generation; }
+                                if (generation != decoder.Generation) { gpuOutputs.Reset(); renderer?.Dispose(); renderer = null; lastRendererResizes = 0; lastHidden = lastOccluded = lastBusy = 0; reportedOcclusion = false; generation = decoder.Generation; }
                                 stage = "gpu-renderer-init";
                                 if (renderer is null)
                                 {
@@ -938,6 +945,7 @@ public sealed partial class ViewerWindow : Window
                                 stage = "gpu-present"; InjectPipelineFault(stage);
                                 var drawnViewport=CurrentViewport;
                                 bool shown = renderer.Present(surface.Surface, frame.Metadata,drawnViewport,showPointer:remotePointerVisible,systemPointer:true);
+                                gpuOutputs.Update(Volatile.Read(ref displayGpuTargets), surface, connectionPreferences);
                                 if(smoke is not null && receivedFrames==1)Console.WriteLine("render_environment="+renderer.Diagnostics());
                                 metrics.Add("decode", surface.DecodeMilliseconds); metrics.Add("gpu_draw_submit", renderer.Timing.DrawMs); metrics.Add("present_call", renderer.Timing.PresentMs);
                                 metrics.Add("readback", surface.Timing.ReadbackMs); Interlocked.Add(ref readbackBytes, checked((long)surface.Timing.ReadbackBytes));
@@ -976,6 +984,7 @@ public sealed partial class ViewerWindow : Window
                     try { connection.CloseVideo(); } catch (Exception error) { Failed("media", "media-close", error); }
                     if (pendingRead is not null) { try { pendingRead.GetAwaiter().GetResult(); } catch (Exception) { } }
                     if (ioNotification is not null) { try { ioNotification.GetAwaiter().GetResult(); } catch (Exception) { } }
+                    gpuOutputs.Dispose();
                     retained?.Dispose(); renderer?.Dispose(); decoder.Dispose();
                 }
             }, cancellation.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -1023,6 +1032,7 @@ public sealed partial class ViewerWindow : Window
             decoded.Complete();
             while (decoded.TryRead(out var abandoned)) abandoned.Frame.Dispose();
             sessionToolbar?.SetScreenRefresh(null);
+            displayGpuRepaint = null;
             heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
             try { await fileRecovery; } catch (Exception) { }
             await fileFailureWatch;

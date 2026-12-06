@@ -11,10 +11,13 @@ public sealed record DisplayWindowRegion(string DisplayId, long Generation, Disp
             viewport.VideoHeight != DisplayBounds.Height ||
             !viewport.TryNormalize(x, y, dragging, out int localX, out int localY))
             return false;
-        normalizedX = ToDesktopAxis(localX, DisplayBounds.X - DesktopBounds.X, DisplayBounds.Width, DesktopBounds.Width);
-        normalizedY = ToDesktopAxis(localY, DisplayBounds.Y - DesktopBounds.Y, DisplayBounds.Height, DesktopBounds.Height);
+        (normalizedX, normalizedY) = MapNormalizedInput(localX, localY);
         return true;
     }
+
+    public (int X, int Y) MapNormalizedInput(int localX, int localY) =>
+        (ToDesktopAxis(localX, DisplayBounds.X - DesktopBounds.X, DisplayBounds.Width, DesktopBounds.Width),
+         ToDesktopAxis(localY, DisplayBounds.Y - DesktopBounds.Y, DisplayBounds.Height, DesktopBounds.Height));
 
     static int ToDesktopAxis(int local, int offset, int displaySize, int desktopSize)
     {

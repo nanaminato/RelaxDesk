@@ -117,7 +117,7 @@
     "Viewer.ScalingLinear": "線形",
     "Viewer.ScalingNearestNeighbor": "最近傍",
     "Viewer.SeparateDisplayWindows": "ディスプレイごとのウィンドウ",
-    "Viewer.SeparateDisplayWindowsTip": "互換表示を使用し、すべてのディスプレイが許可されている場合に利用できます。",
+    "Viewer.SeparateDisplayWindowsTip": "ホストがすべてのディスプレイを許可し、デスクトップが 1 フレームに収まる場合に利用できます。",
     "Viewer.DisplayWindowTitle": "リモート ディスプレイ {0}",
     "Viewer.MixedDisplayLayout": "すべてのディスプレイを物理ピクセル単位で 1 つの画面に表示します。文字の大きさや向きが異なる場合は個別のディスプレイを選択してください。",
     "Viewer.WindowsShortcuts": "Windows キーボード ショートカット",

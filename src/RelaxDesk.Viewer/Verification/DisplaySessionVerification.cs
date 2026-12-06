@@ -6,12 +6,13 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false)
+    internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -24,7 +25,14 @@ public sealed partial class ViewerWindow
             string prompt=await host.StandardOutput.ReadLineAsync(timeout.Token)??"";if(!prompt.Contains("APPROVE"))throw new IOException("Consent missing");
             await host.StandardInput.WriteLineAsync("APPROVE");await host.StandardInput.FlushAsync();return await host.StandardOutput.ReadToEndAsync(timeout.Token);
         });
-        var window=new ViewerWindow{ShowActivated=false};window.host.Text="127.0.0.1";window.port.Text=port.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
+        var window=new ViewerWindow{ShowActivated=false};window.host.Text="127.0.0.1";window.port.Text=port.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=gpu;
+        var gpuPresents = new System.Collections.Concurrent.ConcurrentDictionary<nint, RenderTiming>();
+        var gpuRetired = new System.Collections.Concurrent.ConcurrentDictionary<nint, byte>();
+        if (gpu) window.displayGpuOutputForVerification = (hwnd, timing) =>
+        {
+            if (timing is { } counters) gpuPresents[hwnd] = counters;
+            else gpuRetired[hwnd] = 0;
+        };
         var remembered = new List<string>();
         if (!topology && !initializationRace)
         {
@@ -92,7 +100,11 @@ public sealed partial class ViewerWindow
                     long sequence=window.sequence;window.SendRich(new("key",VirtualKey:65));if(window.sequence!=sequence)throw new IOException("Input queued while display pending");
                     expected++;await Until(()=>window.displaySession.Ready&&window.displaySession.Generation==expected);
                     var state=window.displaySession.Snapshot;var bounds=DisplayTopology.Select(state.Displays,state.Selected);
-                    if(state.Selected!=id||window.image.Source is not BitmapSource bitmap||bitmap.PixelWidth!=bounds.Width||bitmap.PixelHeight!=bounds.Height)throw new IOException("Presented image does not match selected display");
+                    var bitmap = window.image.Source as BitmapSource;
+                    if (state.Selected != id || (gpu
+                        ? !window.gpuViewportActive || window.viewportVideoWidth != bounds.Width || window.viewportVideoHeight != bounds.Height
+                        : bitmap is null || bitmap.PixelWidth != bounds.Width || bitmap.PixelHeight != bounds.Height))
+                        throw new IOException("Presented image does not match selected display");
                     if(window.sessionToolbar.DisplaysAction.Items.Cast<MenuItem>().Count(item=>item.IsChecked)!=1)throw new IOException("Selected display mark lost");
                     if (id == "all" && window.sessionToolbar.DisplaysAction.ToolTip is not string { Length: > 0 })
                         throw new IOException("Mixed DPI and rotation hint missing on the all-display canvas");
@@ -101,6 +113,27 @@ public sealed partial class ViewerWindow
                         var split = window.sessionToolbar.DisplaysAction.Items.OfType<MenuItem>().Single(item => item.Tag is null);
                         split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        if (gpu)
+                        {
+                            if (window.displayWindows.Count != state.Displays.Length ||
+                                window.displayWindows.Any(view => view.Native is not { Handle: not 0 }))
+                                throw new IOException("GPU display windows did not create native child surfaces");
+                            await Until(() => window.displayWindows.All(view => gpuPresents.ContainsKey(view.Native!.Handle)) &&
+                                GraphicsDiagnostics.Resources().Renderers == state.Displays.Length + 1);
+                            if (gpuPresents.Values.Any(timing => timing.FullFrameReadbackBytes != 0))
+                                throw new IOException("GPU display windows did not retain independent zero-readback swapchains");
+                            var closing = window.displayWindows[0];
+                            nint closingHandle = closing.Native!.Handle;
+                            closing.Window.Close();
+                            await Until(() => !window.displayWindows.Contains(closing));
+                            if (!gpuRetired.ContainsKey(closingHandle))
+                                throw new IOException("GPU child HWND was destroyed before decoder worker retirement");
+                            var remaining = GraphicsDiagnostics.Resources();
+                            if (remaining.Renderers > state.Displays.Length)
+                                throw new IOException($"GPU display window retirement left {remaining.Renderers} renderers, expected at most {state.Displays.Length}");
+                            await Until(() => GraphicsDiagnostics.Resources().Renderers == state.Displays.Length);
+                            continue;
+                        }
                         if (window.displayWindows.Count != state.Displays.Length || window.displayWindows.Any(view =>
                             !view.Window.IsVisible || !ReferenceEquals(view.Brush.ImageSource, bitmap) ||
                             view.Brush.Viewbox.X != view.Region.VideoRegion.X || view.Brush.Viewbox.Y != view.Region.VideoRegion.Y ||
@@ -116,13 +149,12 @@ public sealed partial class ViewerWindow
                             var center = view.Surface.TranslatePoint(new(view.Surface.ActualWidth / 2, view.Surface.ActualHeight / 2), container);
                             rendered.CopyPixels(new Int32Rect((int)center.X, (int)center.Y, 1, 1), actual, 4, 0);
                             var region = view.Region.VideoRegion;
-                            bitmap.CopyPixels(new Int32Rect(region.X + region.Width / 2, region.Y + region.Height / 2, 1, 1), source, 4, 0);
+                            bitmap!.CopyPixels(new Int32Rect(region.X + region.Width / 2, region.Y + region.Height / 2, 1, 1), source, 4, 0);
                             if (Enumerable.Range(0, 3).Any(channel => Math.Abs(actual[channel] - source[channel]) > 15))
                                 throw new IOException($"Independent window {view.Region.DisplayId} pixel differs from the shared frame region: actual {string.Join(',', actual)}, expected {string.Join(',', source)}, area {region}");
                         }
                     }
-                    else if (window.displayWindows.Count > 0)
-                        throw new IOException("Separate windows remained open after switching to one display");
+                    else await Until(() => window.displayWindows.Count == 0);
                     if (remembered.Count != expected - 2 || remembered[^1] != DisplayPreferenceIdentity(state, id))
                         throw new IOException("Display preference saved before the chosen display was presented or missed the selection");
                 }
@@ -134,8 +166,9 @@ public sealed partial class ViewerWindow
                 window.ToggleFullScreen();window.ToggleFullScreen();await Until(()=>window.viewportInputReady);if(!window.displaySession.Ready)throw new IOException("Fullscreen lost display readiness");
                 window.SendRich(new("move",X:65535,Y:65535));
                 window.StopConnection();await running;
-                if(window.displaySession is not null||window.displayDeadline is not null||window.sessionToolbar is not null)throw new IOException("Display UI/state leaked after disconnect");
-                Console.WriteLine("PASS actual WPF Viewer/Host/TLS live display switching: remembered identity restore, independent window crops/input geometry, six generation changes, input pause, fullscreen and teardown; synthetic surfaces and CPU renderer");
+                if(window.displaySession is not null||window.displayDeadline is not null||window.sessionToolbar is not null||
+                    window.displayWindows.Count != 0 || !GraphicsDiagnostics.Resources().Empty)throw new IOException("Display UI/state leaked after disconnect");
+                Console.WriteLine($"PASS WPF/Host/TLS display switching and independent {(gpu ? "GPU swapchains, zero frame readbacks and window retirement" : "bitmap crops and input geometry")}; synthetic Host surfaces");
                 window.Close();app.Shutdown();
             }
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;window.StopConnection();if(running is not null)try{await running;}catch(Exception){}window.Close();app.Shutdown(1);}

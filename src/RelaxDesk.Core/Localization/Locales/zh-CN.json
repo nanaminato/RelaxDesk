@@ -117,7 +117,7 @@
     "Viewer.ScalingLinear": "线性",
     "Viewer.ScalingNearestNeighbor": "最近邻",
     "Viewer.SeparateDisplayWindows": "为每台显示器打开窗口",
-    "Viewer.SeparateDisplayWindowsTip": "在兼容位图显示模式下，且 Host 已授权所有显示器时可用。",
+    "Viewer.SeparateDisplayWindowsTip": "Host 已授权所有显示器，且联合桌面可装入单帧时可用。",
     "Viewer.DisplayWindowTitle": "远程显示器 {0}",
     "Viewer.MixedDisplayLayout": "所有显示器共享一张物理像素画布。如文字大小或方向不一致，可切换到单独的显示器。",
     "Viewer.WindowsShortcuts": "Windows 组合键",
