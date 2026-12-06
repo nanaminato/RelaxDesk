@@ -259,6 +259,8 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 
 当 H.264 4:2:0 的当前码率预算不足以维持协商的帧率上限时，Windows 工具栏显示生效上限及限帧原因。`video-policy` 回环验证协商设置仍为 15 FPS，码率降至 100 kbit/s 时工具栏显示 6 FPS，恢复到 2 Mbit/s 后显示 15 FPS 并清除提示。4:4:4 CRF 和 RGB 无损使用各自的编码路径，保存的 H.264 码率不限制它们的出帧。`h264-444-low-bitrate` 和 `deflate-low-bitrate` 验证保存 100 kbit/s 时两者仍有 30 FPS 的上限。
 
+`RelaxDesk.Smoke <Host.dll> --quic-bitrate-pacing` 在真实 QUIC 回环数据报上注入丢包。协商为 48 FPS、800 kbit/s 时，编码器目标降至 600 kbit/s，TLS 诊断报第 1 代的生效上限为 37 FPS。停止丢包后，目标恢复至 680 kbit/s，上限升至 42 FPS。媒体未离开 UDP，这些值是编码上限，双机链路的呈现帧率仍待测量。
+
 ### 5.5 参数到 Media Foundation 的映射
 
 | 配置 | MF 属性/接口 | 现状/备注 |

@@ -29,13 +29,16 @@ internal static class ProductionQuicSmoke
     public static Task VerifyRetainedQuicRecovery(string host) =>
         Verify(host, NetworkMode.Auto, false, "UDP", null, oversized: true);
 
+    public static Task VerifyBitratePacing(string host) =>
+        Verify(host, NetworkMode.Udp, false, "UDP", null, simulateLoss: true, verifyBitratePacing: true);
+
     public static async Task VerifyUnavailableHost(string host)
     {
         await Verify(host, NetworkMode.Auto, false, "TCP/TLS", "udp-not-offered", noHostUdp: true);
         await Verify(host, NetworkMode.Udp, false, null, null, noHostUdp: true);
     }
 
-    static async Task Verify(string host, NetworkMode mode, bool hideUdp, string? transport, string? fallback, bool interrupt = false, bool silent = false, bool simulateLoss = false, bool shapeUdp = false, bool persistentLoss = false, bool noLocalUdp = false, bool incompleteFrames = false, bool oversized = false, bool noHostUdp = false)
+    static async Task Verify(string host, NetworkMode mode, bool hideUdp, string? transport, string? fallback, bool interrupt = false, bool silent = false, bool simulateLoss = false, bool shapeUdp = false, bool persistentLoss = false, bool noLocalUdp = false, bool incompleteFrames = false, bool oversized = false, bool noHostUdp = false, bool verifyBitratePacing = false)
     {
         var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
@@ -65,6 +68,8 @@ internal static class ProductionQuicSmoke
         using var viewer = new SessionClient
         {
             Network = mode,
+            RequestedInitialVideoSettings = verifyBitratePacing ? new(48, 800_000, 1) : null,
+            RequestEncoderStatus = verifyBitratePacing,
             RequestedFeatures=SessionCapabilities.All,
             RequestQuicRecovery = hideUdp || noLocalUdp || oversized,
             RequestQuicAttachments = oversized,
@@ -173,12 +178,20 @@ internal static class ProductionQuicSmoke
             }
             else if (viewer.ReadVideoNetworkStatistics() is not null)
                 throw new IOException("TCP session exposed UDP statistics");
+            VideoEncoderStatus? observedEncoder = null;
             async Task<Packet> ReadControlPacket()
             {
                 while (true)
                 {
                     var packet = await SessionControl.Read(viewer.Control, ct);
                     if (packet.Kind == "component-unavailable-v5") continue;
+                    if (verifyBitratePacing && packet.Kind == VideoEncoderStatusProtocol.Kind)
+                    {
+                        if (!VideoEncoderStatusProtocol.Valid(packet))
+                            throw new IOException("Invalid encoder pacing status on QUIC");
+                        observedEncoder = packet.EncoderStatus;
+                        continue;
+                    }
                     return packet;
                 }
             }
@@ -357,6 +370,9 @@ internal static class ProductionQuicSmoke
             }
             if (relay is not null && simulateLoss)
             {
+                if (verifyBitratePacing && (viewer.VideoSettings != new VideoSettings(48, 800_000, 1) ||
+                    observedEncoder is not { BitratePacingLimited: false, TargetBitrate: 800_000 }))
+                    throw new IOException("Initial QUIC frame rate was not using the negotiated bitrate");
                 relay.EnableLoss();
                 long sequence = 1;
                 while (viewer.ReadVideoNetworkStatistics()?.HostSend is not { EstimatedLostPackets: > 0 } &&
@@ -364,7 +380,7 @@ internal static class ProductionQuicSmoke
                 {
                     await Task.Delay(350, ct);
                     await Wire.Write(viewer.Control, new("ping-v2", ++sequence), ct);
-                    var sample = await Wire.Read(viewer.Control, ct);
+                    var sample = await ReadControlPacket();
                     if (sample != new Packet("pong-v2", sequence, QuicSend: sample.QuicSend))
                         throw new IOException("Loss fixture interrupted TLS control");
                     viewer.ObserveControlPong(sample);
@@ -378,17 +394,49 @@ internal static class ProductionQuicSmoke
                 string? adjustment;
                 do { adjustment = await process.StandardOutput.ReadLineAsync(adaptationDeadline.Token); }
                 while (adjustment is not null && !adjustment.Contains("adaptive_bitrate", StringComparison.Ordinal));
-                if (adjustment is null || !adjustment.Contains("target=6000000 ceiling=8000000 applied=True", StringComparison.Ordinal))
+                var reducedTarget = verifyBitratePacing ? "target=600000 ceiling=800000 applied=True" : "target=6000000 ceiling=8000000 applied=True";
+                if (adjustment is null || !adjustment.Contains(reducedTarget, StringComparison.Ordinal))
                     throw new IOException($"The active H.264 encoder did not accept the UDP bitrate reduction: {adjustment}");
-                Console.WriteLine("PASS loss relay drove the running H.264 encoder from 8 to 6 Mbit/s target");
+                if (verifyBitratePacing)
+                {
+                    while (observedEncoder is not { BitratePacingLimited: true, TargetBitrate: 600_000, VideoGeneration: 1 } &&
+                           sequence < 24)
+                    {
+                        await Task.Delay(100, ct);
+                        await Wire.Write(viewer.Control, new("ping-v2", ++sequence), ct);
+                        var sample = await ReadControlPacket();
+                        if (sample != new Packet("pong-v2", sequence, QuicSend: sample.QuicSend))
+                            throw new IOException("TLS control failed while waiting for encoder pacing");
+                    }
+                    if (observedEncoder is not { BitratePacingLimited: true, TargetBitrate: 600_000, FrameRateLimit: <= 37, VideoGeneration: 1 })
+                        throw new IOException($"QUIC bitrate reduction did not publish the effective FPS limit: {observedEncoder}");
+                    Console.WriteLine($"PASS QUIC bitrate pacing: 48 FPS negotiated, {observedEncoder.Value.FrameRateLimit} FPS effective at 600 kbit/s");
+                }
+                else Console.WriteLine("PASS loss relay drove the running H.264 encoder from 8 to 6 Mbit/s target");
                 relay.DisableLoss();
                 using var healthyDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 healthyDeadline.CancelAfter(TimeSpan.FromSeconds(14));
                 do { adjustment = await process.StandardOutput.ReadLineAsync(healthyDeadline.Token); }
-                while (adjustment is not null && !adjustment.Contains("target=6800000 ceiling=8000000 applied=True", StringComparison.Ordinal));
+                while (adjustment is not null && !adjustment.Contains(verifyBitratePacing
+                    ? "target=680000 ceiling=800000 applied=True" : "target=6800000 ceiling=8000000 applied=True", StringComparison.Ordinal));
                 if (adjustment is null || viewer.Video.TransportName != "UDP" || (await viewer.Video.Read(ct)).Sequence <= frame.Sequence)
                     throw new IOException("The running H.264 encoder did not recover bitrate on the healthy UDP path");
-                Console.WriteLine("PASS healthy QUIC path raised the running H.264 target from 6 to 6.8 Mbit/s");
+                if (verifyBitratePacing)
+                {
+                    for (int attempt = 0; attempt < 12 &&
+                        observedEncoder is not { TargetBitrate: >= 680_000, FrameRateLimit: > 37, VideoGeneration: 1 }; attempt++)
+                    {
+                        await Task.Delay(100, ct);
+                        await Wire.Write(viewer.Control, new("ping-v2", ++sequence), ct);
+                        var sample = await ReadControlPacket();
+                        if (sample != new Packet("pong-v2", sequence, QuicSend: sample.QuicSend))
+                            throw new IOException("TLS control failed while waiting for recovered encoder pacing");
+                    }
+                    if (observedEncoder is not { TargetBitrate: >= 680_000, FrameRateLimit: > 37, VideoGeneration: 1 })
+                        throw new IOException($"Recovered QUIC bitrate was not reflected in encoder pacing: {observedEncoder}");
+                    Console.WriteLine($"PASS healthy QUIC restored pacing to {observedEncoder.Value.FrameRateLimit} FPS at {observedEncoder.Value.TargetBitrate} bit/s");
+                }
+                else Console.WriteLine("PASS healthy QUIC path raised the running H.264 target from 6 to 6.8 Mbit/s");
             }
             if (interrupt)
             {
