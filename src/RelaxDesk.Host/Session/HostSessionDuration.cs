@@ -5,13 +5,14 @@ namespace RelaxDesk.Host;
 internal static class HostSessionDuration
 {
     public const string Variable = "RELAXDESK_MAX_SESSION_MINUTES";
+    public const string IdleVariable = "RELAXDESK_IDLE_SESSION_MINUTES";
 
-    public static TimeSpan? Parse(string? value)
+    public static TimeSpan? Parse(string? value, string variable = Variable)
     {
         if (string.IsNullOrEmpty(value) || value == "0") return null;
         if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int minutes) ||
             minutes is < 1 or > 1440)
-            throw new ArgumentException($"{Variable} must be 0 or a whole number of minutes from 1 to 1440.");
+            throw new ArgumentException($"{variable} must be 0 or a whole number of minutes from 1 to 1440.");
         return TimeSpan.FromMinutes(minutes);
     }
 
@@ -43,5 +44,24 @@ internal static class HostSessionDuration
             host.IsCancellationRequested || next.IsCancellationRequested)
             throw new InvalidOperationException("The deadline must cancel only the approved session.");
         Console.WriteLine("PASS Host session duration bounds and per-session cancellation");
+
+        using var idle = new CancellationTokenSource();
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(host.Token, idle.Token);
+        using var limitedObserved = new SemaphoreSlim(0);
+        using var limitedRegistration = limited.Token.Register(() => limitedObserved.Release());
+        Start(idle, TimeSpan.FromMilliseconds(20));
+        if (!await limitedObserved.WaitAsync(TimeSpan.FromSeconds(5)) ||
+            !idle.IsCancellationRequested || next.IsCancellationRequested)
+            throw new InvalidOperationException("Idle expiry must propagate only to its own session.");
+        using var activeIdle = new CancellationTokenSource();
+        using var capped = CancellationTokenSource.CreateLinkedTokenSource(host.Token, activeIdle.Token);
+        using var capObserved = new SemaphoreSlim(0);
+        using var capRegistration = capped.Token.Register(() => capObserved.Release());
+        Start(capped, TimeSpan.FromMilliseconds(20));
+        Start(activeIdle, TimeSpan.FromMinutes(1));
+        Start(activeIdle, TimeSpan.FromMinutes(1));
+        if (!await capObserved.WaitAsync(TimeSpan.FromSeconds(5)) || activeIdle.IsCancellationRequested)
+            throw new InvalidOperationException("Rearming the idle deadline must leave the absolute limit in force.");
+        Console.WriteLine("PASS Host idle deadline is isolated from other sessions");
     }
 }

@@ -13,7 +13,7 @@ namespace RelaxDesk.Host;
 
 internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shell, PasswordVerifier password,
     string backend, string? fileRoot, FileTransferResumeStore? resumes, string? display, CancellationToken stop,
-    DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null)
+    DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null, TimeSpan? idleSessionDuration = null)
 {
     readonly AttachmentRouter attachments = new();
     readonly SingleSessionAdmission sessions = new();
@@ -364,7 +364,10 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             stop.ThrowIfCancellationRequested();
             using var diagnostic = DiagnosticCorrelation.Begin();
             using var scope = pendingConsent is null ? shell.Begin() : shell.PromoteConsent(pendingConsent);
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, lease.Replacement);
+            using var idle = idleSessionDuration is null ? null : new CancellationTokenSource();
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
+                scope.Token, lease.Replacement, idle?.Token ?? CancellationToken.None);
+            Action? recordInputActivity = idle is null ? null : () => HostSessionDuration.Start(idle, idleSessionDuration);
             try
             {
                 var snapshot = WindowsSessionAccess.Read();
@@ -468,6 +471,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     ShellBridge.Emit(lockedWorker is null ? "approved" : "locked-console-approved", sourceAddress, clientPlatform: platform,
                         sessionId: scope.Id, deviceFingerprint: device);
                     HostSessionDuration.Start(lifetime, maximumSessionDuration);
+                    recordInputActivity?.Invoke();
                     return credential;
                 }
                 if (locked is { } authorized)
@@ -476,7 +480,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                         (totpAnswer is null && !await Known(device))) { await Status(tls, "denied-v2", lifetime.Token); return; }
                     await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, null,
                         scope, lifetime.Token, null, display, attachments, lease, sessions, lockedWorker: authorized.Worker,
-                        lockedDisplay: authorized.Display, commitAdmission: CommitAdmission);
+                        lockedDisplay: authorized.Display, commitAdmission: CommitAdmission, recordInputActivity: recordInputActivity);
                     return;
                 }
                 if (!await CheckDesktop(tls, decision.Token)) return;
@@ -494,7 +498,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     : null;
                 await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, fileRoot,
                     scope, lifetime.Token, resumes, display, attachments, lease, sessions, commitAdmission: CommitAdmission,
-                    splitStack: splitStack, deviceFingerprint: device, microphoneDriver: microphoneDriver);
+                    splitStack: splitStack, deviceFingerprint: device, microphoneDriver: microphoneDriver,
+                    recordInputActivity: recordInputActivity);
             }
             finally { ShellBridge.Emit("session-ended", sessionId: scope.Id); }
         }

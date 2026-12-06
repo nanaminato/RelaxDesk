@@ -392,9 +392,12 @@ try
     {
         var maximumSessionDuration = HostSessionDuration.Parse(
             Environment.GetEnvironmentVariable(HostSessionDuration.Variable));
+        var idleSessionDuration = HostSessionDuration.Parse(
+            Environment.GetEnvironmentVariable(HostSessionDuration.IdleVariable), HostSessionDuration.IdleVariable);
         using var admissionStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         await new HostAdmission(mediaIdentity, shell!, verifier!, backend, selectedFileRoot,
-            fileResumes, selectedDisplay, admissionStop.Token, maximumSessionDuration: maximumSessionDuration)
+            fileResumes, selectedDisplay, admissionStop.Token, maximumSessionDuration: maximumSessionDuration,
+            idleSessionDuration: idleSessionDuration)
             .Run(address, port, automatic, admissionStop);
         return;
     }

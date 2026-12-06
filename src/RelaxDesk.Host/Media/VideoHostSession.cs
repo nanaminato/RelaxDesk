@@ -67,7 +67,7 @@ internal static class VideoHostSession
         SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null,
         WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null,
         Func<string?>? commitAdmission=null, HostMicrophoneDriver? microphoneDriver = null, bool splitStack = false,
-        string? deviceFingerprint = null)
+        string? deviceFingerprint = null, Action? recordInputActivity = null)
     {
         var certificate = identity.Certificate;
         string[] capabilities = (hello.Capabilities ?? []).Intersect(["h264", "deflate"]).ToArray();
@@ -1273,8 +1273,9 @@ internal static class VideoHostSession
                             {
                                 if (elevated?.LockedConsole == true &&
                                     Volatile.Read(ref desktopBinding) is { } sasBinding &&
-                                    sasBinding.DisplayGeneration == packet.DisplayGeneration)
-                                    _ = elevated.RequestSecureAttention(sasBinding.Epoch);
+                                    sasBinding.DisplayGeneration == packet.DisplayGeneration &&
+                                    elevated.RequestSecureAttention(sasBinding.Epoch))
+                                    recordInputActivity?.Invoke();
                                 return;
                             }
                             if (synthetic && elevated is null)
@@ -1304,8 +1305,12 @@ internal static class VideoHostSession
                             {
                                 bool accepted = packet.Input is { } rich ? inputDesktop!.TryInjectOrdinary(rich) :
                                     inputDesktop!.TryInjectOrdinaryLegacy(packet.Code,packet.Up,packet.X,packet.Y);
-                                if (accepted && Interlocked.Exchange(ref firstInputApplied, 1) == 0)
-                                    HostSessionLog.Write("input_first_applied");
+                                if (accepted)
+                                {
+                                    recordInputActivity?.Invoke();
+                                    if (Interlocked.Exchange(ref firstInputApplied, 1) == 0)
+                                        HostSessionLog.Write("input_first_applied");
+                                }
                                 bool blocked = !accepted;
                                 if (blocked != ordinaryInputBlocked)
                                 {
@@ -1328,6 +1333,7 @@ internal static class VideoHostSession
                         {
                             if (await forwarding)
                             {
+                                recordInputActivity?.Invoke();
                                 elevatedDisplay = nextElevatedDisplay ?? elevatedDisplay;
                                 if (!elevatedInputForwarded)
                                 {
