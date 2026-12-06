@@ -181,6 +181,7 @@
     "Viewer.StatisticsShareCopied": "Informe anonimizado copiado",
     "Viewer.HostVideoLimits": "Límites de vídeo del anfitrión: {0}",
     "Viewer.VideoResolution": "Resolución de vídeo",
+    "Viewer.FollowWindowResolution": "Ajustar la resolución al tamaño de la ventana",
     "Viewer.OriginalResolution": "Original",
     "Viewer.VideoRateControl": "Control de tasa H.264 4:2:0",
     "Viewer.ConstantQuality": "Calidad constante",

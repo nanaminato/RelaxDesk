@@ -38,6 +38,7 @@ public sealed partial class ViewerWindow
     {
         if(updatingViewport)return;ReleaseHeldInputs();viewportInputReady=false;
         Volatile.Write(ref viewport,CurrentViewport with{});ApplyViewport();RefreshDisplayMenu();
+        ScheduleWindowResolution();
     }
     void SetViewportVideoSize(int width,int height)
     {

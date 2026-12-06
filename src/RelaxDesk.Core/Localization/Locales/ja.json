@@ -181,6 +181,7 @@
     "Viewer.StatisticsShareCopied": "匿名化したレポートをコピーしました",
     "Viewer.HostVideoLimits": "ホストの映像制限：{0}",
     "Viewer.VideoResolution": "映像の解像度",
+    "Viewer.FollowWindowResolution": "ウィンドウサイズに合わせる",
     "Viewer.OriginalResolution": "元の解像度",
     "Viewer.VideoRateControl": "H.264 4:2:0 レート制御",
     "Viewer.ConstantQuality": "固定画質",

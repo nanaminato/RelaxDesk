@@ -35,7 +35,7 @@
 | 码控 / GOP / profile | 服务端自动 | 固定 CBR、3 秒 GOP、High→Main 回退（[codec.cpp:403-416](../src/RelaxDesk.Native/codec.cpp#L403-L416)） | **待补** |
 | 帧率 / 目标码率 | 无直接选项（由体验档位间接影响） | 15–144 FPS、0.5–100 Mbit/s 档位 | RelaxDesk 更细 |
 | 自动质量 | 带宽自动检测 | 基于 RTT、丢包、队列与掉帧（[AutomaticVideoQuality.cs](../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs)） | 机制不同，各有取舍 |
-| 分辨率 | 连接前设置 + 会话内动态调整 | 连接前/会话内手动上限；**不随窗口尺寸自适应** | **待补：动态分辨率** |
+| 分辨率 | 连接前设置 + 会话内动态调整 | 连接前与会话内手动上限；Windows Viewer 可按窗口尺寸调整编码上限 | 已实现编码分辨率跟随，物理桌面的显示模式保持独立 |
 | 多显示器 | 逐台映射到本地显示器（`use multimon`） | 单屏切换，或把全部显示器并集当作一块画布（`all`） | **待补：逐屏映射** |
 | 缩放 | 智能缩放 / 本机缩放 | 适应窗口 / 1:1 物理像素 / 自定义缩放（本机） | 接近 |
 | 颜色 | 32bpp 为主，色深基本固定 | 4:2:0 / 4:4:4 / 像素无损三档 | 不同模型，不需要色深滑块 |
@@ -304,6 +304,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 单元/契约：`dotnet run --project src/RelaxDesk.Tests -c Release`，以及 Viewer 的 `--video-settings-contracts`、`--automatic-quality-contracts`、`--render-smoke`。
 - Host 编码策略：`--video-settings-contracts <Host.dll> host-encoder-policy`、`host-444-policy`、`host-rgb-policy`。运行 `host-444-policy` 时让 Viewer 提供可用的 FFmpeg，确保它实际请求 4:4:4，再验证 Host 策略裁决。
 - 分辨率上限：`--video-settings-contracts <Host.dll> video-policy` 验证 Host 始终将该用例的输出限制在 720p。WPF 窗口从 600×500 调整到 860×640 后实际视口改变，输入中心仍映射到画面中心，媒体配置代次未变。随后提交 2160p 请求，Viewer 等新代次画面呈现并显示 720p 限制。
+- 在 Windows Viewer 的会话画质菜单选择「分辨率 → 随窗口调整分辨率」。支持缩放的会话按物理像素计算可见区域，窗口停止变化约 400 ms 后再请求 720p、1080p、1440p、2160p 或原画上限。手动上限、自动画质和 Host 策略继续约束生效值。该选项仅在当前会话启用，关闭后恢复原配置。`--video-settings-contracts <Host.dll> window-resolution` 验证缩放请求和对应代次的呈现确认。
 - 媒体版本拒绝：`dotnet run --project src/RelaxDesk.Smoke -c Release -- <Host.dll> --reject-video-version` 通过固定证书的 TLS 回环向合成 Host 发出上一版请求，要求返回无附加载荷的升级提示，并在审批前关闭。核心套件另验证 Viewer 收到上一版审批后按升级原因终止，文件、剪贴板和音频附件均未建立。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。

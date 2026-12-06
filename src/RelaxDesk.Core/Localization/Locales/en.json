@@ -181,6 +181,7 @@
     "Viewer.StatisticsShareCopied": "Redacted report copied",
     "Viewer.HostVideoLimits": "Host video limits: {0}",
     "Viewer.VideoResolution": "Video resolution",
+    "Viewer.FollowWindowResolution": "Follow window size",
     "Viewer.OriginalResolution": "Original",
     "Viewer.VideoRateControl": "H.264 4:2:0 rate control",
     "Viewer.ConstantQuality": "Constant quality",

@@ -193,7 +193,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         Action<VideoExperiencePreset> Select, Func<VideoExperiencePreset, bool> RequiresReconnect);
 
     public void SetVideoSettings(VideoSettings? state,bool ready,bool pending,bool h264,Action<int,int> change,bool automatic=false,Action<bool>? setAutomatic=null,
-        Action<int?>? changeResolution=null, VideoPolicyLimits limits=VideoPolicyLimits.None, VideoPresetMenu? presets=null)
+        Action<int?>? changeResolution=null, VideoPolicyLimits limits=VideoPolicyLimits.None, VideoPresetMenu? presets=null,
+        Action<bool>? followWindowResolution = null, bool followingWindow = false)
     {
         LocalizedText.Bind(videoSettings,"Header",()=>state is null?Strings.Get("Ui.SessionToolbar.Text445"):pending?Strings.Get("Ui.SessionToolbar.Text447"):state.Generation==1_000_000?Strings.Get("Ui.SessionToolbar.Text448"):ready?Strings.Format("Ui.SessionToolbar.Text443",(automatic?Strings.Get("Ui.SessionToolbar.Text430"):""),state.FramesPerSecond):Strings.Get("Ui.SessionToolbar.Text446"));
         bool reconnectRequired = presets?.ReconnectRequired == true;
@@ -220,13 +221,20 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         if (changeResolution is not null)
         {
             var resolution = LocalizedText.Bind(new MenuItem(), "Header", "Viewer.VideoResolution");
+            if (followWindowResolution is not null)
+            {
+                var follow = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = followingWindow },
+                    "Header", "Viewer.FollowWindowResolution");
+                follow.Click += (_, _) => { ShortcutMenu.IsOpen = false; followWindowResolution(follow.IsChecked); };
+                resolution.Items.Add(follow);
+            }
             foreach (int? height in new int?[] { null, 2160, 1440, 1080, 720 })
             {
                 var item = new MenuItem
                 {
                     Header = height switch { null => Strings.Get("Viewer.OriginalResolution"), 2160 => "4K", _ => $"{height}p" },
-                    IsCheckable = true, IsChecked = state.MaximumHeight == height,
-                    IsEnabled = automatic || state.MaximumHeight != height
+                    IsCheckable = true, IsChecked = !followingWindow && state.MaximumHeight == height,
+                    IsEnabled = followingWindow || automatic || state.MaximumHeight != height
                 };
                 item.Click += (_, _) => { ShortcutMenu.IsOpen = false; changeResolution(height); };
                 resolution.Items.Add(item);

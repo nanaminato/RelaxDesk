@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -60,7 +60,7 @@ public sealed partial class ViewerWindow
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
-        window.allowVideoScalingForVerification = mode is "video-policy" or "experience-preset";
+        window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "experience-preset";
         if (mode == "experience-preset")
             window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
         if (mode is "software-encode" or "hardware-encode-fallback" or "host-encoder-policy")
@@ -223,6 +223,39 @@ public sealed partial class ViewerWindow
                         throw new IOException("Wrong H.264 encoder path or fallback feedback: " + media);
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode}: negotiated and presented H.264 software encoding");
+                    window.Close(); app.Shutdown(); return;
+                }
+                if (mode == "window-resolution")
+                {
+                    var model = window.videoSettingsSession!;
+                    if (!window.allowVideoScaling) throw new IOException("Host did not negotiate resolution scaling");
+                    if (window.fullScreen) window.ToggleFullScreen();
+                    window.WindowState = WindowState.Normal;
+                    window.Width = 600;
+                    window.Height = 500;
+                    window.SetAutomaticVideoQuality(false);
+                    await Until(() => model.Ready && !window.restoreVideoPreferences);
+                    int windowGeneration = model.Current.Generation;
+                    void ToggleFollow()
+                    {
+                        string label = RelaxDesk.Core.Localization.Strings.Get("Viewer.FollowWindowResolution");
+                        var item = window.sessionToolbar!.VideoSettingsAction.Items.OfType<MenuItem>()
+                            .SelectMany(menu => menu.Items.OfType<MenuItem>()).Single(entry => Equals(entry.Header, label));
+                        item.IsChecked = !item.IsChecked;
+                        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    }
+                    ToggleFollow();
+                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 720);
+                    windowGeneration = model.Current.Generation;
+                    window.Width = 2100;
+                    window.Height = 1150;
+                    window.UpdateLayout();
+                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 1080);
+                    windowGeneration = model.Current.Generation;
+                    ToggleFollow();
+                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == window.preferences.VideoMaximumHeight);
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "video-policy")
