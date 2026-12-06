@@ -25,7 +25,7 @@
 
 ## MSTSC 对齐双机复测
 
-使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。当前验收版本 `0.4.2-roles.20261206-203847.g26e1c65` 位于 `build/mstsc-cpu-roles`。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。
+使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。当前验收版本 `0.4.2-roles.20261206-205700.gbd2cb3f` 位于 `build/mstsc-fallback-roles`。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。
 
 | 验收项 | 操作和证据 |
 | --- | --- |
@@ -36,7 +36,7 @@
 | 物理连接寿命 | 在 Host 本地设置短时长或空闲超时，分别验证持续输入、仅心跳与停止输入的行为。确认到期时控制关闭，且没有卡键和旧输入重放 |
 | MSTSC 响应对照 | 在支持 RDP Host 的测试机上按同一网络与固定任务做 A/B。用同一相机拍下触发和屏幕反馈，各项记录至少 30 个样本及超时。Windows Home 上验证 RelaxDesk 物理桌面 |
 
-该角色包已通过 88 项本机解包断言。解包后的服务载荷独立验证返回正确版本，另通过 143 项隔离文件、ACL 和模拟 SCM 事务检查。机器级 `--what-if` 还会读取已安装服务的受保护状态与注册信息。当前账户尝试时返回 `UnauthorizedAccessException`，隔离契约也因现有机器部署跳过该预检。系统服务操作与上表的双机用例仍待现场验证。
+当前包的本机回环记录见 [MSTSC 对齐验收](MSTSC-COMPARISON.md#9-实施顺序与验收)。解包后的服务载荷返回正确版本。上一版的 143 项隔离文件、ACL 和模拟 SCM 事务检查已通过。机器级 `--what-if` 会读取已安装服务的受保护状态与注册信息，当前普通账户尝试时返回 `UnauthorizedAccessException`。系统服务操作与上表的双机用例仍待现场验证。
 
 ## 自适应选路证据
 
