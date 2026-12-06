@@ -1068,7 +1068,20 @@ public sealed partial class ViewerWindow : Window
                                 retainedSubmitted = false;
                                 retainedReceivedAt = receivedAt;
                                 retainedTransport = transport;
-                                if (generation != decoder.Generation) { gpuOutputs.Reset(); renderer?.Dispose(); renderer = null; lastRendererResizes = 0; lastHidden = lastOccluded = lastBusy = 0; reportedOcclusion = false; generation = decoder.Generation; }
+                                if (generation != decoder.Generation)
+                                {
+                                    // A flushed decoder keeps its D3D11 device and the same output geometry.
+                                    if (!decoder.ReusedFirstFrame)
+                                    {
+                                        gpuOutputs.Reset();
+                                        renderer?.Dispose();
+                                        renderer = null;
+                                        lastRendererResizes = 0;
+                                        lastHidden = lastOccluded = lastBusy = 0;
+                                        reportedOcclusion = false;
+                                    }
+                                    generation = decoder.Generation;
+                                }
                                 stage = "gpu-renderer-init";
                                 if (renderer is null)
                                 {

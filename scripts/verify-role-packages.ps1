@@ -159,6 +159,9 @@ try {
         foreach ($renderer in @('gpu', 'bitmap')) {
             $sameSizeDecode = Invoke-App "packaged-same-size-decoder-$renderer" $viewerExe @('--video-settings-contracts', $hostExe, "same-size-decoder-$renderer")
             Confirm ($sameSizeDecode.Contains("PASS same-size H.264 decoder reuse renderer=$renderer reused=4")) "Packaged same-size decoder reuse evidence missing for $renderer"
+            if ($renderer -eq 'gpu') {
+                Confirm ($sameSizeDecode.Contains('PASS one GPU swapchain presented all five same-size video generations')) 'Packaged GPU swapchain reuse evidence missing'
+            }
         }
         $softwareResolution = Invoke-App 'packaged-software-resolution-budget' $viewerExe @('--video-settings-contracts', $hostExe, 'software-resolution-budget')
         Confirm ($softwareResolution -match '(?m)^PASS sustained software encoder pressure changed presented H\.264 from 1080p to 720p in [0-9]+\.[0-9]+s') 'Packaged software encoder pressure downgrade evidence missing'

@@ -179,6 +179,17 @@ public sealed partial class ViewerWindow
                         throw new IOException("Same-size video changes did not reuse the H.264 decoder four times");
                     Console.WriteLine(FormattableString.Invariant(
                         $"PASS same-size H.264 decoder reuse renderer={(gpuMode ? "gpu" : "bitmap")} reused={reused.Samples} p50_ms={reused.P50Milliseconds:F2} p95_ms={reused.P95Milliseconds:F2}"));
+                    if (gpuMode)
+                    {
+                        var submit = stats.Pipeline.Stages.Single(stage => stage.Name == "gpu_generation_first_submit");
+                        if (submit.Samples != 5)
+                            throw new IOException("Same-size GPU changes did not record all five first submissions");
+                        Console.WriteLine(FormattableString.Invariant(
+                            $"same_size_gpu_submit samples={submit.Samples} p50_ms={submit.P50Milliseconds:F2} p95_ms={submit.P95Milliseconds:F2} renderer_creations={stats.RendererGenerations}"));
+                        if (stats.RendererGenerations != 1)
+                            throw new IOException("Same-size GPU changes recreated the renderer");
+                        Console.WriteLine("PASS one GPU swapchain presented all five same-size video generations");
+                    }
                     window.StopConnection(); await running;
                     window.Close(); app.Shutdown(); return;
                 }
