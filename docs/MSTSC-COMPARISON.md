@@ -141,6 +141,10 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 
 选中「所有显示器」后，在会话显示器菜单选择「为每台显示器打开窗口」。各窗口从同一个解码帧裁出自己的物理像素区域，可独立移动和调整大小。主会话保留总览和会话工具栏。附属窗口使用本机 Windows 系统组合键，普通键鼠输入按焦点和当前 Host 权限发送。选择单屏、拓扑变化或断开会关闭这些窗口。
 
+前台逐屏窗口在点击或滚动前同步已按住的 Ctrl、Shift 和 Alt，失焦时释放已转发的修饰键。独立流窗口的修饰键按下和指针操作携带同一个显示器 ID 与代次。`--display-pointer-input-contracts` 在本机以自有 WPF 窗口和 HWND 检查共享画布和独立流的位图、GPU 输入入口，核对 Win 键归于本机、修饰键先于指针操作、失焦仅释放一次及后台操作被拒绝。该验证检查 Viewer 队列，物理键盘和两端实际输入仍按双机清单复测。[双机复测](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+
+本次 Release 回归通过 4 个逐屏指针场景、92 项 WPF 输入适配检查、445 项 WPF/原生键盘路由检查及 4 个实际 Host/TLS 合成逐屏用例。日志位于 `build/mstsc-display-pointer-input`。
+
 GPU 模式下，解码线程复用同一帧提交各窗口的交换链。WPF 在释放交换链后关闭对应的 HWND。原生探针验证各窗口的裁切像素和零整帧 CPU 读回，Viewer 的 `--gpu-display-session-contracts` 验证回环会话中的多窗口提交、单窗关闭和会话资源回收。
 
 [DisplayWindowLayout](../src/RelaxDesk.Core/Display/DisplayWindowLayout.cs) 验证了几何契约。它按同一套边缘舍入规则划分降采样帧，避免相邻窗口的边界重叠或遗漏。输入先从各窗口视口换算到源显示器的物理像素，再映射到 Host 现有的虚拟桌面坐标。旋转已体现在 Host 发布的物理矩形内。旧拓扑代数、窗口黑边、未获授权的区域及重叠布局均有回退路径。

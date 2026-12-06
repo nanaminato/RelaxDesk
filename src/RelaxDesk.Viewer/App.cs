@@ -217,6 +217,7 @@ public sealed class App : Application
                 ViewerWindow.VerifyDisplaySession(app, dual4kBudgetHost, independent: true, oversized: true, capped: true);
             else if(args is ["--gpu-display-session-contracts",var gpuDisplayHost])ViewerWindow.VerifyDisplaySession(app,gpuDisplayHost,gpu:true);
             else if(args is ["--input-ui-contracts"])ViewerWindow.VerifyInputUi(app);
+            else if (args is ["--display-pointer-input-contracts"]) ViewerWindow.VerifyDisplayPointerInput(app);
             else if (args is ["--hwnd-contracts"]) HwndLifecycleVerification.Run(app);
             else if (args is ["--toolbar-contracts"]) ToolbarVerification.Run(app);
             else if (args is ["--interaction-preview", var interactionOutput]) ViewerWindow.RunInteractionPreview(app, interactionOutput);

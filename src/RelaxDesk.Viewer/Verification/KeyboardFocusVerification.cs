@@ -10,7 +10,7 @@ namespace RelaxDesk.Viewer;
 // Owned-window message tests only. Never SendInput into another application.
 internal static class KeyboardFocusVerification
 {
-    [DllImport("user32.dll")] static extern nint SendMessage(nint hwnd, int message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] internal static extern nint SendMessage(nint hwnd, int message, nint wParam, nint lParam);
     [DllImport("user32.dll")] static extern nint GetFocus();
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);
