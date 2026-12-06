@@ -3,8 +3,10 @@ using System.IO;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Authentication;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
@@ -153,10 +155,20 @@ public sealed partial class ViewerWindow
         IndependentDisplayMetrics? metrics = null;
         long timeline = independentDisplayClock;
         double? firstSubmitMilliseconds = null;
+        var bitmapBuffers = nativeHandle == 0 ? new BitmapFrameBuffer(PixelFormats.Bgra32) : null;
         try
         {
             using var scope = new DisplayVideoSession(layout, maximumHeight);
-            using var attachment = await connection.AttachDisplayVideo(pending, offer, region, scope, stop.Token);
+            var pendingAttachment = connection.AttachDisplayVideo(pending, offer, region, scope, stop.Token);
+            if (bitmapBuffers is not null)
+            {
+                _ = Dispatcher.InvokeAsync(() =>
+                {
+                    if (CanPresentIndependentFrame(window, region.Generation, settings.Generation))
+                        bitmapBuffers.Prepare(region.VideoRegion.Width, region.VideoRegion.Height);
+                }, DispatcherPriority.Background, stop.Token);
+            }
+            using var attachment = await pendingAttachment;
             firstFrameDeadline.CancelAfter(IndependentFirstFrameTimeout);
             if (independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed) metrics = new();
             await Task.Run(() =>
@@ -169,6 +181,7 @@ public sealed partial class ViewerWindow
                     return;
                 }
                 using var decoder = CreateBitmapDecoder();
+                using var bufferWait = new VideoFrameWait(frameToken);
                 bitmapHardware = decoder.Hardware;
                 byte[]? pixels = null;
                 while (true)
@@ -197,22 +210,8 @@ public sealed partial class ViewerWindow
                     if (!decoded) continue;
                     MarkFirstDecoded();
                     started = Stopwatch.GetTimestamp();
-                    // The frozen bitmap has its own pixels, so the worker can reuse the decoder buffer.
-                    var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32,
-                        null, pixels, frame.Width * 4);
-                    bitmap.Freeze();
-                    if (metrics is not null) metrics.BitmapSurfacesCreated++;
-                    Dispatcher.InvokeAsync(() =>
-                    {
-                        if (!CanPresentIndependentFrame(window, region.Generation, settings.Generation)) return;
-                        long uiStarted = metrics is null ? 0 : Stopwatch.GetTimestamp();
-                        window.Brush.ImageSource = bitmap;
-                        window.Brush.Viewbox = new(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
-                        MarkIndependentPresented(window);
-                        MarkFirstSubmit();
-                        metrics?.Pipeline.Add("bitmap_ui", Stopwatch.GetElapsedTime(uiStarted).TotalMilliseconds);
-                    }, System.Windows.Threading.DispatcherPriority.Render, frameToken).Task.GetAwaiter().GetResult();
-                    metrics?.Pipeline.Add("bitmap_submit", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                    if (SubmitBitmap(bitmapBuffers!, pixels, frame.Width, frame.Height, bufferWait))
+                        metrics?.Pipeline.Add("bitmap_submit", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 }
             }, frameToken);
         }
@@ -313,6 +312,90 @@ public sealed partial class ViewerWindow
         {
             if (metrics is not null)
                 firstSubmitMilliseconds ??= Stopwatch.GetElapsedTime(timeline).TotalMilliseconds;
+        }
+
+        bool SubmitBitmap(BitmapFrameBuffer buffers, byte[] pixels, int width, int height, VideoFrameWait bufferWait)
+        {
+            WriteableBitmap? target = null;
+            nint backBuffer = 0;
+            int destinationStride = 0;
+            double uiMs = 0;
+            bool copied = false, submitted = false;
+            try
+            {
+                // WPF owns the lock and dirty rectangle. The decode worker copies while the buffer is locked.
+                while (target is null)
+                {
+                    bool eligible = Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!CanPresentIndependentFrame(window, region.Generation, settings.Generation)) return false;
+                        long uiStarted = metrics is null ? 0 : Stopwatch.GetTimestamp();
+                        target = buffers.TryLockUnpublished(width, height);
+                        if (target is not null)
+                        {
+                            backBuffer = target.BackBuffer;
+                            destinationStride = target.BackBufferStride;
+                        }
+                        else if (buffers.StagingUnavailable)
+                        {
+                            Publish(buffers.Write(pixels, width, height, out _));
+                        }
+                        RecordUiTime(uiStarted);
+                        return true;
+                    }, DispatcherPriority.Render, frameToken).Task.GetAwaiter().GetResult();
+                    if (!eligible) return false;
+                    if (submitted) return true;
+                    if (target is null && bufferWait.WaitForCancellation(TimeSpan.FromMilliseconds(2)))
+                        frameToken.ThrowIfCancellationRequested();
+                }
+
+                int sourceStride = checked(width * 4);
+                if (backBuffer == 0 || destinationStride < sourceStride)
+                    throw new InvalidDataException("Invalid independent WPF bitmap buffer");
+                if (destinationStride == sourceStride)
+                    Marshal.Copy(pixels, 0, backBuffer, checked(sourceStride * height));
+                else
+                    for (int row = 0; row < height; row++)
+                        Marshal.Copy(pixels, row * sourceStride, backBuffer + row * destinationStride, sourceStride);
+                copied = true;
+            }
+            finally
+            {
+                if (target is not null)
+                {
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        long uiStarted = metrics is null ? 0 : Stopwatch.GetTimestamp();
+                        bool publish = copied && !frameToken.IsCancellationRequested &&
+                            CanPresentIndependentFrame(window, region.Generation, settings.Generation);
+                        try { if (publish) target.AddDirtyRect(new(0, 0, width, height)); }
+                        finally { target.Unlock(); }
+                        if (!publish) return;
+                        buffers.Commit(target);
+                        Publish(target);
+                        RecordUiTime(uiStarted);
+                    }, DispatcherPriority.Render).Task.GetAwaiter().GetResult();
+                }
+            }
+            return submitted;
+
+            void Publish(WriteableBitmap bitmap)
+            {
+                if (!ReferenceEquals(window.Brush.ImageSource, bitmap)) window.Brush.ImageSource = bitmap;
+                var bounds = new Rect(0, 0, width, height);
+                if (window.Brush.Viewbox != bounds) window.Brush.Viewbox = bounds;
+                MarkIndependentPresented(window);
+                MarkFirstSubmit();
+                submitted = true;
+            }
+
+            void RecordUiTime(long started)
+            {
+                if (metrics is null) return;
+                metrics.BitmapSurfacesCreated = buffers.SurfacesCreated;
+                uiMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (submitted) metrics.Pipeline.Add("bitmap_ui", uiMs);
+            }
         }
     }
 

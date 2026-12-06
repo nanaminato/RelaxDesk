@@ -299,8 +299,8 @@ public sealed partial class ViewerWindow
                                 bytes >= 2L * 3840 * 2160 * 4 || ReadCounter(measurement!, "decoded_frames") != 12)
                                 throw new IOException($"Expected one reused 4K decode buffer across 12 frames for {id}: {measurement}");
                             if (ReadCounter(measurement!, "bitmap_ui_samples") != 12 ||
-                                ReadCounter(measurement!, "bitmap_surfaces_created") == 0)
-                                throw new IOException($"Missing WPF submission timing or bitmap surface count for {id}: {measurement}");
+                                ReadCounter(measurement!, "bitmap_surfaces_created") is < 1 or > 2)
+                                throw new IOException($"Expected at most two WPF bitmap surfaces across 12 frames for {id}: {measurement}");
                             if (bitmapDecodeMode is { } mode)
                             {
                                 string expectedDecoder = mode == VideoDecodeMode.Software || (bitmapDecodeFallback && id == "test-left")
