@@ -104,9 +104,18 @@ internal sealed class ComputerLibrary(string directory)
         var servers = current.DirectoryServers ?? [];
         var previous = servers.FirstOrDefault(item => item.Origin == server.Origin && item.ServerId == server.ServerId);
         if (previous?.CertificateSha256 is not null && server.CertificateSha256 is null)
-            server = previous;
+            server = server with { CertificateSha256 = previous.CertificateSha256 };
+        DeviceRelayTarget UpdateProxy(DeviceRelayTarget alias) =>
+            alias.Directory.Origin == server.Origin && alias.Directory.ServerId == server.ServerId
+                ? alias with { Directory = alias.Directory with { UseSystemProxy = server.UseSystemProxy } }
+                : alias;
         return current with
         {
+            Entries = current.Entries.Select(entry => entry with
+            {
+                Relay = entry.Relay is { } relay ? UpdateProxy(relay) : null,
+                AdditionalDirectoryAliases = entry.AdditionalDirectoryAliases?.Select(UpdateProxy).ToArray()
+            }).ToArray(),
             DirectoryServers = [server, .. servers.Where(item =>
                 item.Origin != server.Origin || item.ServerId != server.ServerId).Take(99)]
         };

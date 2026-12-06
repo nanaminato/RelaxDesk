@@ -111,6 +111,18 @@ public sealed partial class ComputerManagerWindow
                 var device = fixtureStore.Load()!.Entries.Single();
                 credentialIds.Add(device.CredentialId!.Value);
                 Check(device.Endpoint?.Port == port && window.library.ReadCredential(device)?.Password == password, "save and Credential Manager round trip");
+                await window.ChangeDevice(device.Id, entry => entry with
+                {
+                    VerifiedHostFingerprint = fingerprint,
+                    AdditionalDirectoryAliases = [new(directory, "100000001", fingerprint), new(otherDirectory, "100000002", fingerprint)]
+                });
+                await window.Write(() => window.library.RememberDirectory(directory with { CertificateSha256 = null, UseSystemProxy = false }));
+                var updated = fixtureStore.Load()!;
+                Check(updated.DirectoryServers![0] == directory with { UseSystemProxy = false } &&
+                    updated.Entries.Single().AdditionalDirectoryAliases is
+                    [{ Directory.UseSystemProxy: false }, { Directory.UseSystemProxy: true }],
+                    "proxy policy persists on matching aliases while retaining the directory certificate pin");
+                await window.ChangeDevice(device.Id, entry => entry with { AdditionalDirectoryAliases = null, VerifiedHostFingerprint = null });
                 Check(device.Preferences is { ExperiencePreset: VideoExperiencePreset.LowBandwidth, FramesPerSecond: 15,
                     Bitrate: 2_000_000, VideoMaximumHeight: 720 }, "device experience preset persisted");
                 var displayIdentity = new string('A', 64);

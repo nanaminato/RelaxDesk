@@ -88,6 +88,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
                 remembered = selectedServer;
                 origin.Text = selectedServer.Origin.AbsoluteUri;
                 namespaceId.Text = selectedServer.ServerId.ToString("D");
+                useSystemProxy.IsChecked = selectedServer.UseSystemProxy;
             };
             serverPicker.SelectedItem = serverPicker.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, current));
         }
@@ -95,12 +96,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
         namespaceId.Text = current?.ServerId.ToString("D") ?? "";
         Field(content, origin, "Directory.Origin");
         Field(content, namespaceId, "Directory.ServerId");
-        if (!viewer)
-        {
-            useSystemProxy.IsChecked = current?.UseSystemProxy ?? true;
-            LocalizedText.Bind(useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
-            content.Children.Add(useSystemProxy);
-        }
+        useSystemProxy.IsChecked = current?.UseSystemProxy ?? true;
+        LocalizedText.Bind(useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
+        content.Children.Add(useSystemProxy);
         lookup = ActionButton("Directory.Lookup");
         if (viewer)
         {
@@ -125,6 +123,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
         origin.TextChanged += (_, _) => ResetLookup();
         namespaceId.TextChanged += (_, _) => ResetLookup();
         deviceId.TextChanged += (_, _) => ResetLookup();
+        useSystemProxy.Checked += (_, _) => ResetLookup();
+        useSystemProxy.Unchecked += (_, _) => ResetLookup();
         lookup.Click += async (_, _) => await Lookup();
         save.Click += async (_, _) => await Save();
         connect.Click += (_, _) =>
@@ -177,7 +177,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         return settings with
         {
             CertificateSha256 = match?.CertificateSha256,
-            UseSystemProxy = rememberServer is null ? useSystemProxy.IsChecked == true : match?.UseSystemProxy ?? true
+            UseSystemProxy = useSystemProxy.IsChecked == true
         };
     }
 

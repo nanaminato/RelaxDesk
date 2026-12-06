@@ -16,7 +16,7 @@ public sealed class DirectoryPreferences(bool host)
             if (key?.GetValue(valueName) is not string[] { Length: 2 or 3 or 4 } values ||
                 DeviceDirectorySettings.Parse(values[0], values[1]) is not { } settings) return null;
             if (values.Length == 2) return settings;
-            if (values.Length == 4 && (values[3] != "direct" || !host)) return null;
+            if (values.Length == 4 && values[3] != "direct") return null;
             string? pin = values.Length == 4 && values[2] == "-" ? null : values[2];
             if (pin is not null && (pin.Length != 64 || !pin.All(char.IsAsciiHexDigit))) return null;
             return settings with { CertificateSha256 = pin?.ToUpperInvariant(), UseSystemProxy = values.Length != 4 };
@@ -32,7 +32,7 @@ public sealed class DirectoryPreferences(bool host)
         else
         {
             string origin = settings.Origin.AbsoluteUri, serverId = settings.ServerId.ToString("D");
-            string[] values = host && !settings.UseSystemProxy
+            string[] values = !settings.UseSystemProxy
                 ? [origin, serverId, settings.CertificateSha256 ?? "-", "direct"]
                 : settings.CertificateSha256 is { } pin ? [origin, serverId, pin] : [origin, serverId];
             key.SetValue(valueName, values, RegistryValueKind.MultiString);

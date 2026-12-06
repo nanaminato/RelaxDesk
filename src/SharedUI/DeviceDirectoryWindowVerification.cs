@@ -31,7 +31,7 @@ internal sealed partial class DeviceDirectoryWindow
         void VerifySavedServers()
         {
             var first = new DeviceDirectorySettings(new Uri("https://first.example/"), Guid.NewGuid());
-            var second = new DeviceDirectorySettings(first.Origin, Guid.NewGuid(), new string('D', 64));
+            var second = new DeviceDirectorySettings(first.Origin, Guid.NewGuid(), new string('D', 64)) { UseSystemProxy = false };
             const string id = "100000001";
             string fingerprint = new('E', 64);
             DeviceDirectorySettings? remembered = null;
@@ -50,6 +50,8 @@ internal sealed partial class DeviceDirectoryWindow
                 try
                 {
                     dialog.serverPicker!.SelectedIndex = 1;
+                    if (dialog.useSystemProxy.IsChecked != false)
+                        throw new InvalidOperationException("Saved server proxy preference was not restored");
                     await dialog.Lookup();
                     dialog.connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     if (chosen is null) dialog.Close();
@@ -66,7 +68,7 @@ internal sealed partial class DeviceDirectoryWindow
             string hostFingerprint = new('A', 64);
             var settings = new DeviceDirectorySettings(new Uri("https://directory.example/"), Guid.NewGuid());
             var certificate = new DirectoryCertificate(new string('B', 64), DateTime.Today, DateTime.Today.AddDays(1));
-            var pinnedSettings = settings with { CertificateSha256 = certificate.Sha256, UseSystemProxy = viewer };
+            var pinnedSettings = settings with { CertificateSha256 = certificate.Sha256, UseSystemProxy = false };
             int confirmations = 0;
             int lookups = 0;
             DeviceDirectorySettings? persisted = null;
@@ -88,12 +90,9 @@ internal sealed partial class DeviceDirectoryWindow
                 {
                     if (dialog.origin.IsEnabled) throw new InvalidOperationException("Directory should be disabled by default");
                     dialog.enabled.IsChecked = true;
-                    if (!viewer)
-                    {
-                        if (dialog.useSystemProxy.IsChecked != true || !dialog.useSystemProxy.IsEnabled)
-                            throw new InvalidOperationException("Host directory should use the system proxy by default");
-                        dialog.useSystemProxy.IsChecked = false;
-                    }
+                    if (dialog.useSystemProxy.IsChecked != true || !dialog.useSystemProxy.IsEnabled)
+                        throw new InvalidOperationException("Directory should use the system proxy by default");
+                    dialog.useSystemProxy.IsChecked = false;
                     dialog.origin.Text = "http://directory.example";
                     dialog.namespaceId.Text = settings.ServerId.ToString("D");
                     dialog.save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
