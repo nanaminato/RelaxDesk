@@ -42,6 +42,19 @@ python $collector report --run $run "build/$run.log" > "build/$run.json"
 
 每次转移附近检查 `video_age_ms`、`pong_age_ms` 和 `telemetry_gap_ms`。播放有持续动作时，若视频最大软件提交间隔超过 1 秒、最近匹配 Pong 的年龄超过 8 秒（Android 心跳周期为 5 秒）、采集间隔超过 8 秒，或会话关联 ID 改变，记录事件及影响，标为未满足本轮连续性标准。仅看累计帧数无法排除中途卡顿。采样窗口约 5 秒，控制年龄为采样值。精确停顿起止和网络切换时刻应结合打点与外部录制。
 
+## 单独丢弃音频 Datagram
+
+首次用局域网 IP 直连、标准画质和正常 Host 审批建立对照。设备 ID 模式下，直连 TCP 视频可以先于后台 ICE 被选中。当前 Host 会等待 Relay 备用视频发出首帧才在这一路径下启动后台探测。会话留在直连 TCP 时，从该会话的 TCP 结果无法判断 UDP 可达性。
+
+使用 `-p:RelaxDeskAudioAcceptance=true` 构建单独的 Host 测试目录，按正常 Host 方式启动，保留原生 QUIC 和 Opus 库。启动前在 Host 的父进程设置 `RELAXDESK_ACCEPTANCE_AUDIO_DROP_FILE` 为本机验收目录下一个尚不存在的绝对文件路径。只有此构建配置包含故障注入。它通过文件标记丢弃 Host 发出的音频 Datagram、心跳和音频恢复探测，其他 QUIC 数据及所有可靠流继续走原连接。
+
+1. 在实际出现 `audio_first_write transport=QUIC-Datagram` 并稳定播放后记录 `switch-start`。
+2. 创建标记文件并保留至少 20 秒。确认可靠音频已首写并持续播放；在测试结束或提前退出时删除标记。
+3. 删除标记后继续等待最多 90 秒，观察是否有且仅有一次音频 Datagram 恢复首写，再观察至少 10 秒后记录 `switch-end`。另开一轮用 1 秒标记验证短暂丢包不会触发路径切换。
+4. 保存报告并核对 `one_datagram_fallback_and_return`、会话 ID、视频/控制路径和连续性时限。该夹具验证音频独立回退与回升。使用路由器屏蔽整个 UDP 路径的测试另行验证共享网络故障。
+
+Windows 回环可用 `dotnet <RelaxDesk.Smoke.dll> <Host.exe> --datagram-audio-host-drop-smoke` 预检同一夹具。Smoke 和测试 Host 都需可加载打包的 Opus 和 QUIC 原生库。
+
 ## 长时漂移与音画偏差
 
 Android 记录的 `estimated_submit_skew_ms` 是同一 Host 时间线上的软件提交估计，正值表示音频源时间线在本机提交时领先。它可定位趋势，不能代表扬声器与屏幕之间的偏差。校正 ppm 是重采样器当前校正比例，设备时间戳观测为零时不可宣称验证了播放设备时钟。

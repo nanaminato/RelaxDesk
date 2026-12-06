@@ -9,7 +9,7 @@ using RelaxDesk.Windows;
 
 internal static class AudioRecoverySmoke
 {
-    public static async Task Run(string hostPath, bool opus = false, bool datagrams = false, bool quicStream = false, bool udpUnavailable = false, bool verifyUpgrade = false, bool recoverVideoCarrier = false)
+    public static async Task Run(string hostPath, bool opus = false, bool datagrams = false, bool quicStream = false, bool udpUnavailable = false, bool verifyUpgrade = false, bool recoverVideoCarrier = false, bool hostDrop = false)
     {
         var fixture = Directory.CreateTempSubdirectory("relaxdesk-audio-");
         string marker = Path.Combine(fixture.FullName, "cut-audio");
@@ -23,7 +23,8 @@ internal static class AudioRecoverySmoke
         var start = ChildProcess.Create(hostPath, "--shell", "--file-root", fixture.FullName, "127.0.0.1",
             port.ToString(), "test-audio");
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, secret));
-        start.Environment["RELAXDESK_TEST_AUDIO_CUT_FILE"] = marker;
+        start.Environment["RELAXDESK_TEST_AUDIO_CUT_FILE"] = hostDrop ? Path.Combine(fixture.FullName, "unused-tcp-cut") : marker;
+        if (hostDrop) start.Environment["RELAXDESK_ACCEPTANCE_AUDIO_DROP_FILE"] = marker;
         using var host = Process.Start(start) ?? throw new IOException("Host launch failed");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(verifyUpgrade || recoverVideoCarrier ? 100 : 30));
         var ct = deadline.Token;
@@ -100,7 +101,7 @@ internal static class AudioRecoverySmoke
                     throw new IOException("Audio datagram decode failed");
 
                 cutAt = Stopwatch.GetTimestamp();
-                cut.DropAudio = true;
+                SetDatagramLoss(true);
                 try
                 {
                     while (true) await decoder.Read(initialAudio, ct, path);
@@ -255,7 +256,7 @@ internal static class AudioRecoverySmoke
                     await Task.Delay(300, ct);
                     if (Interlocked.Read(ref reliablePackets) <= packets)
                         throw new IOException("Reliable audio stopped after a failed upgrade");
-                    cut!.DropAudio = false;
+                    SetDatagramLoss(false);
 
                     started = Stopwatch.GetTimestamp();
                     Packet successful = await NextUpgrade();
@@ -271,9 +272,9 @@ internal static class AudioRecoverySmoke
                         throw new IOException("Restored audio did not start with fresh media");
                     foreach (int interruption in new[] { 350, 650, 900 })
                     {
-                        cut.DropAudio = true;
+                        SetDatagramLoss(true);
                         await Task.Delay(interruption, ct);
-                        cut.DropAudio = false;
+                        SetDatagramLoss(false);
                         _ = await decoder.Read(upgraded, ct, upgradedPath);
                         if (!ReferenceEquals(upgradedPath, viewer.AudioDatagrams))
                             throw new IOException("Intermittent loss switched the audio generation");
@@ -328,6 +329,13 @@ internal static class AudioRecoverySmoke
                     catch (OperationCanceledException) when (traffic.IsCancellationRequested) { }
                     catch (IOException) { }
                 }
+            }
+
+            void SetDatagramLoss(bool enabled)
+            {
+                if (!hostDrop) cut!.DropAudio = enabled;
+                else if (enabled) File.WriteAllText(marker, "");
+                else File.Delete(marker);
             }
 
             async Task ReadVideoContinuously()

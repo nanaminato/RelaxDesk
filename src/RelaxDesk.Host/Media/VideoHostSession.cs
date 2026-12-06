@@ -500,9 +500,18 @@ internal static class VideoHostSession
         }
         using var ownedAudio = audioConnection;
         var audioData = audioConnection?.Stream;
+        IQuicDatagrams AudioCarrier(IQuicDatagrams connection)
+        {
+#if RELAXDESK_AUDIO_ACCEPTANCE
+            var marker = Environment.GetEnvironmentVariable("RELAXDESK_ACCEPTANCE_AUDIO_DROP_FILE");
+            if (marker is not null && Path.IsPathFullyQualified(marker))
+                return new AudioDatagramDropFixture(connection, marker);
+#endif
+            return connection;
+        }
         var audioDatagrams = offerAudioDatagrams && audioData is not null &&
             OpusAudioDatagrams.CanCarry(quicBudget, SystemAudioFormat.ParseBitrate(opusFormat))
-            ? new OpusAudioDatagrams(datagrams!, quicBudget, audioTicket!.Value) : null;
+            ? new OpusAudioDatagrams(AudioCarrier(datagrams!), quicBudget, audioTicket!.Value) : null;
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
         bool prepareDirectControl = offerDirectControl && quicControl is null;
@@ -685,7 +694,7 @@ internal static class VideoHostSession
                 var ticket = new SessionTicket(DateTimeOffset.UtcNow + AudioRecoveryProtocol.AttachTimeout);
                 OpusAudioDatagrams? next = !upgrade ? null : recovered is not null &&
                     OpusAudioDatagrams.CanCarry(recovered.Budget, SystemAudioFormat.ParseBitrate(opusFormat))
-                    ? new(recovered.Datagrams, recovered.Budget, ticket.Value)
+                    ? new(AudioCarrier(recovered.Datagrams), recovered.Budget, ticket.Value)
                     : audioDatagrams?.CreateGeneration(ticket.Value);
                 if (upgrade && next is null) throw new IOException("No negotiated audio datagram carrier");
                 int carrier = !upgrade ? 0 : recovered is not null &&
