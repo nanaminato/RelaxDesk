@@ -7,6 +7,13 @@ internal static class VideoSettingsChecks
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}
         void Reject(Action action){bool failed=false;try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or ArgumentOutOfRangeException){failed=true;}Check(failed);}
         var initial=VideoSettingsProtocol.Default;
+        var sender = new QuicSendStatistics(100, 2, RttMicroseconds: 62_500);
+        Check(sender.IsValid && !(sender with { RttMicroseconds = 0 }).IsValid);
+        var senderPong = new Packet("pong-v2", 1, QuicSend: sender);
+        using var senderBytes = new MemoryStream();
+        await Wire.Write(senderBytes, senderPong);
+        senderBytes.Position = 0;
+        Check(await Wire.Read(senderBytes) == senderPong);
         var softwareRate = new SoftwareEncodeRate();
         for (int i = 0; i < 7; i++) Check(!softwareRate.Observe(60));
         Check(!softwareRate.Observe(double.NaN) && softwareRate.Limit == 144);

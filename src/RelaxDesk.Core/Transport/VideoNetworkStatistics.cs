@@ -4,14 +4,16 @@ public readonly record struct QuicPathStatistics(uint RttMicroseconds, uint RttV
     ulong ReceivedPackets, ulong ReorderedPackets, ulong ReceiverQueueDrops, QuicSendStatistics? Send = null);
 
 public sealed record QuicSendStatistics(ulong SentPackets, ulong EstimatedLostPackets,
-    int? VideoQueueDepth = null, long? VideoQueueDrops = null)
+    int? VideoQueueDepth = null, long? VideoQueueDrops = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    uint? RttMicroseconds = null)
 {
     public const int HostVideoQueueCapacity = 2;
 
     public static QuicSendStatistics FromCounters(ulong sent, ulong suspected, ulong spurious) =>
         new(sent, Math.Min(sent, suspected > spurious ? suspected - spurious : 0));
 
-    public bool IsValid => EstimatedLostPackets <= SentPackets &&
+    public bool IsValid => EstimatedLostPackets <= SentPackets && RttMicroseconds is not 0 &&
         (VideoQueueDepth is null && VideoQueueDrops is null || VideoQueueDepth is >= 0 and <= HostVideoQueueCapacity && VideoQueueDrops is >= 0);
 }
 

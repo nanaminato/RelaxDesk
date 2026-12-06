@@ -440,10 +440,12 @@ internal static class ProductionQuicSmoke
                 else Console.WriteLine("PASS healthy QUIC path raised the running H.264 target from 6 to 6.8 Mbit/s");
                 if (delayUdp)
                 {
-                    var path = viewer.ReadVideoNetworkStatistics()?.Quic;
-                    if (path is not { RttMicroseconds: >= 40_000 } || relay.DelayQueueDrops != 0)
-                        throw new IOException($"Delayed UDP did not preserve the configured lag and queue budget: RTT={path?.RttMicroseconds} us, overflow={relay.DelayQueueDrops}");
-                    Console.WriteLine($"PASS QUIC bitrate recovered with 60 ms of retained Host-to-Viewer delay: RTT={path.Value.RttMicroseconds} us, queue_overflow={relay.DelayQueueDrops}");
+                    var network = viewer.ReadVideoNetworkStatistics();
+                    uint? sender = network?.HostSend?.RttMicroseconds;
+                    if (network?.Quic is not { RttMicroseconds: >= 40_000 } receiver ||
+                        sender is not >= 40_000 || relay.DelayQueueDrops != 0)
+                        throw new IOException($"Delayed UDP did not preserve the lag at both endpoints: receiver RTT={network?.Quic?.RttMicroseconds} us, sender RTT={sender} us, overflow={relay.DelayQueueDrops}");
+                    Console.WriteLine($"PASS QUIC bitrate recovered with 60 ms of retained Host-to-Viewer delay: receiver_rtt_us={receiver.RttMicroseconds}, sender_rtt_us={sender}, queue_overflow={relay.DelayQueueDrops}");
                 }
             }
             if (interrupt)

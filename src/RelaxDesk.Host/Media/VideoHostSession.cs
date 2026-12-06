@@ -1733,9 +1733,15 @@ internal static class VideoHostSession
                 {
                     var source = Volatile.Read(ref activeRecovered)?.Datagrams ??
                         (quicBudget != 0 && Volatile.Read(ref fallbackRequested) == 0 ? datagrams : null);
-                    var sendStats = source?.ReadPathStatistics()?.Send;
+                    var path = source?.ReadPathStatistics();
+                    var sendStats = path?.Send;
                     if (sendStats is not null)
-                        sendStats = sendStats with { VideoQueueDepth = queue.Depth, VideoQueueDrops = queue.Dropped };
+                        sendStats = sendStats with
+                        {
+                            VideoQueueDepth = queue.Depth,
+                            VideoQueueDrops = queue.Dropped,
+                            RttMicroseconds = path is { RttMicroseconds: > 0 } measured ? measured.RttMicroseconds : null
+                        };
                     var queueSample = packet.QueryVideoQueue == true ? new VideoQueueStatistics(queue.Depth, queue.Dropped) : null;
                     var fallbackReason = packet.QueryVideoQueue == true && sendStats is null ? Volatile.Read(ref hostFallbackReason) : null;
                     var audioQueue = packet.QueryVideoQueue == true && opusFormat is not null

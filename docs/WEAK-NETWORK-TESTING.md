@@ -25,6 +25,19 @@
 
 本机第一对 B 档试跑中，固定与流畅优先的弱网阶段分别接收 7.49 和 7.23 FPS，收帧间隔 P95 分别为 311.31 和 311.37 ms。流畅优先从限流开始至首次降档请求为 25.23 秒，新代次关键帧在请求后 1.38 秒解码。切回未整形路径后，目标恢复到 27 FPS、7.5 Mbit/s。固定模式只固定 Viewer 的请求，Host 仍可在协商范围内调整实际编码速度。原始日志位于 `build/mstsc-quic-live-quality/profile-B-{fixed,smoothness}.txt`。
 
+C 档的强制 UDP 省流试跑通过基线阶段，进入弱网阶段后触发 `DatagramSilenceException`，未完成恢复阶段。失败记录位于 `build/mstsc-quic-live-quality/C-video-rtt-bandwidth.txt`。Auto 从 UDP 切到 TCP 的体验需要单独验收。
+
+Host 在认证心跳的 `QuicSend.RttMicroseconds` 中上报视频发送路径的 QUIC RTT。可用同一命令比较控制 RTT 与发送端 RTT。加 `--host-rtt` 后，探针优先使用发送端 RTT 运行画质策略。默认 Windows 和 Android Viewer 保持使用控制 RTT。诊断 ZIP 会保留已收到的发送端数值。
+
+| B 档流畅优先的 RTT 来源 | 限流至首次降档请求 | 弱网收帧间隔 P95 | 解除限流约 42 秒后的请求目标 |
+| --- | ---: | ---: | --- |
+| TLS 控制 | 25.28 s | 311.50 ms | 27 FPS、7.5 Mbit/s、1080p |
+| Host QUIC 发送端 | 5.08 s | 281.25 ms | 14 FPS、3.16 Mbit/s、720p |
+
+发送端弱网 RTT 的 P50/P95 为 208.66/497.80 ms。同期接收端 QUIC RTT 维持在握手估值约 5.3 ms，控制 RTT 的 P95 约为 0.66 ms。发送端数值能反映下行瓶颈，但当前升档速度使较深的降档在链路恢复后持续更久。两轮测量使用相同的合成场景和原生 DLL，原始日志位于 `build/mstsc-quic-live-quality/B-{control,host}-rtt.txt`。
+
+最终代码加 `--host-rtt` 复跑，首次降档为 5.06 秒，收帧间隔 P95 为 284.55 ms，恢复期结束时仍为 14 FPS、3.16 Mbit/s 和 720p。复跑日志为 `build/mstsc-quic-live-quality/B-host-rtt-replay.txt`。另一项回环从握手起施加单向 60 ms 延时，Viewer 接收端和 Host 发送端的 RTT 分别为 75.72 和 66.16 ms，队列溢出为零。
+
 ## 2. Windows 快速排查：Clumsy
 
 1. 在 Host 本地控制台，以管理员权限运行 [Clumsy 0.3](https://github.com/jagt/clumsy/releases/tag/0.3)。它用 WinDivert 过滤；旧版若没有 Bandwidth，只用于验证延时/丢包。不要用单机回环代替双机，因为[回环的方向和重复拦截规则不同](https://jagt.github.io/clumsy/manual.html)。

@@ -217,8 +217,9 @@ if(args is [var dataHost,"--reject-data",var dataFixtures]){string root=Path.Com
 if (args is [var quicHost, "--quic-production"]) { await ProductionQuicSmoke.Run(quicHost); return; }
 if (args is [var pacingHost, "--quic-bitrate-pacing"]) { await ProductionQuicSmoke.VerifyBitratePacing(pacingHost); return; }
 if (args is [var delayedPacingHost, "--quic-delayed-bitrate-pacing"]) { await ProductionQuicSmoke.VerifyBitratePacing(delayedPacingHost, delayed: true); return; }
-if (args is [var weakNetworkHost, "--quic-adaptive-quality", var weakProfile, var qualityMode])
-{ await QuicAdaptiveQualitySmoke.Run(weakNetworkHost, weakProfile, qualityMode); return; }
+if (args is [var weakNetworkHost, "--quic-adaptive-quality", var weakProfile, var qualityMode, .. var qualityOptions] &&
+    qualityOptions is [] or ["--host-rtt"])
+{ await QuicAdaptiveQualitySmoke.Run(weakNetworkHost, weakProfile, qualityMode, qualityOptions.Length != 0); return; }
 if (args is [var retainedQuicHost, "--quic-retained-recovery"]) { await ProductionQuicSmoke.VerifyRetainedQuicRecovery(retainedQuicHost); return; }
 if (args is [var hostWithoutUdp, "--quic-host-unavailable"]) { await ProductionQuicSmoke.VerifyUnavailableHost(hostWithoutUdp); return; }
 if (args is ["--quic-datagram-probe", var quicNative]) { await QuicDatagramSmoke.Run(quicNative); return; }

@@ -11,7 +11,7 @@ internal static class QuicAdaptiveQualitySmoke
     static readonly TimeSpan[] Durations = [TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(42)];
     static readonly string[] Phases = ["baseline", "impaired", "recovery"];
 
-    public static async Task Run(string application, string profile, string mode)
+    public static async Task Run(string application, string profile, string mode, bool useHostRtt)
     {
         var (bitsPerSecond, delayMs, lossProbability) = profile switch
         {
@@ -68,8 +68,9 @@ internal static class QuicAdaptiveQualitySmoke
 
             var settings = new ViewerVideoSettings(client.VideoSettings, initialLimits: client.VideoLimits, allowScaling: true);
             var quality = new AutomaticVideoQuality(preference);
-            Console.WriteLine(JsonSerializer.Serialize(new { profile, mode, bitsPerSecond, delayMs, lossProbability, initial = settings.Current }));
-            await Measure(client, relay, budget, settings, quality, adaptive, TimeSpan.FromMilliseconds(delayMs), lossProbability, ct);
+            Console.WriteLine(JsonSerializer.Serialize(new { profile, mode, rttSource = useHostRtt ? "host-quic" : "control",
+                bitsPerSecond, delayMs, lossProbability, initial = settings.Current }));
+            await Measure(client, relay, budget, settings, quality, adaptive, useHostRtt, TimeSpan.FromMilliseconds(delayMs), lossProbability, ct);
             client.Dispose();
             await host.WaitForExitAsync(ct);
             var log = await hostLog;
@@ -86,7 +87,8 @@ internal static class QuicAdaptiveQualitySmoke
     }
 
     static async Task Measure(SessionClient client, UdpLossRelay relay, NetworkImpairmentRelay.SharedBudget budget,
-        ViewerVideoSettings settings, AutomaticVideoQuality quality, bool adaptive, TimeSpan delay, double lossProbability, CancellationToken ct)
+        ViewerVideoSettings settings, AutomaticVideoQuality quality, bool adaptive, bool useHostRtt, TimeSpan delay,
+        double lossProbability, CancellationToken ct)
     {
         var total = Stopwatch.StartNew();
         var phaseClock = Stopwatch.StartNew();
@@ -123,7 +125,10 @@ internal static class QuicAdaptiveQualitySmoke
                     var network = client.ReadVideoNetworkStatistics();
                     if (network?.Quic is { RttMicroseconds: > 0 } path)
                         metrics.Add("quic_rtt", path.RttMicroseconds / 1000d);
-                    if (adaptive && settings.Ready && quality.Observe(new(total.Elapsed.TotalSeconds, rtt, frames, bytes, 0,
+                    double? hostRtt = network?.HostSend?.RttMicroseconds / 1000d;
+                    if (hostRtt is double measured) metrics.Add("host_quic_rtt", measured);
+                    double qualityRtt = useHostRtt ? hostRtt ?? rtt : rtt;
+                    if (adaptive && settings.Ready && quality.Observe(new(total.Elapsed.TotalSeconds, qualityRtt, frames, bytes, 0,
                             client.VideoTransportRevision, client.HostVideoQueue, network?.HostSend),
                             settings.Current, FpsCeiling, BitrateCeiling, allowScaling: true) is { } target)
                     {
