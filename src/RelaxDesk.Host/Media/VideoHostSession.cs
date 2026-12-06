@@ -1419,6 +1419,16 @@ internal static class VideoHostSession
             }
             catch (ChannelClosedException) when (session.IsCancellationRequested) { }
         }, session.Token);
+        var encoderStatusQueue = hello.RequestEncoderStatus ? new LatestQueue<Packet>(4) : null;
+        var encoderStatusSender = encoderStatusQueue is null ? Task.Delay(Timeout.Infinite, session.Token) : Task.Run(async () =>
+        {
+            try
+            {
+                while (!session.IsCancellationRequested)
+                    await WriteControl(await encoderStatusQueue.Read(session.Token));
+            }
+            catch (ChannelClosedException) when (session.IsCancellationRequested) { }
+        }, session.Token);
         var producer = Task.Factory.StartNew(() => Produce(queue, backend, capabilities, () => Interlocked.Exchange(ref forceKeyFrame, 0) != 0,
             (stage, frames, error) => { if (!session.IsCancellationRequested) failures.Record("capture-encode", stage, frames, error); }, session.Token,displaySelection,displays,(state,topology)=>WriteControl(new(topology?"display-topology-v2":"display-state-v2",DisplayState:state)).GetAwaiter().GetResult(),ReleaseDisplayInput,audioTicket is not null,video,state=>WriteControl(state).GetAwaiter().GetResult(),
                 ceiling => (Volatile.Read(ref activeRecovered)?.Adaptation ??
@@ -1430,7 +1440,8 @@ internal static class VideoHostSession
                         HostSessionLog.Write($"cursor_stage=capture session_id={diagnosticSessionId} source={source} {CursorDiagnostics.Describe(update)}");
                     pointerQueue.Write(PointerProtocol.Encode(update, displayVersion != 0));
                 }, highChroma, requireBitrateTarget: videoPolicy.MaximumBitrate is not null,
-                encoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto),
+                encoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto,
+                reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet)),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
@@ -1565,6 +1576,7 @@ internal static class VideoHostSession
         Task observedSender = Observe(sender, "media-send", failures, session.Token);
         Task observedProducer = Observe(producer, "capture-encode", failures, session.Token);
         Task observedPointer = Observe(pointerSender, "pointer-send", failures, session.Token);
+        Task observedEncoderStatus = Observe(encoderStatusSender, "encoder-status-send", failures, session.Token);
         Task observedClipboard = Observe(clipboardSender, "clipboard-send", failures, session.Token);
         var sessionClock=Stopwatch.StartNew();
         WindowsSessionSnapshot TransitionSnapshot()
@@ -1611,7 +1623,7 @@ internal static class VideoHostSession
         Task quicRecovery = Observe(WatchQuicRecovery(), "udp-recovery", failures, session.Token);
         Task simulatedTransition = Observe(SimulateLocalElevation(), "local-desktop-transition", failures, session.Token);
         if (lease is not null) admission!.MarkReady(lease);
-        Task first = await Task.WhenAny(observedInput, observedSender, observedProducer, observedPointer, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition);
+        Task first = await Task.WhenAny(observedInput, observedSender, observedProducer, observedPointer, observedEncoderStatus, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition);
         if (lease is not null) admission!.MarkStopping(lease);
         string worker = failures.First?.Worker ?? (first == observedInput ? "control-read" : first == observedSender ? "media-send" : "capture-encode");
         var failure = failures.First;
@@ -1698,7 +1710,7 @@ internal static class VideoHostSession
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
         session.Cancel(); quicControl?.Dispose(); controlSocket.Close(); mediaConnection?.Dispose(); dataConnection?.Dispose();
-        clipboardConnection?.Dispose(); audioConnection?.Dispose(); richClipboard?.Stop(); pointerQueue?.Complete(); queue.Complete();
+        clipboardConnection?.Dispose(); audioConnection?.Dispose(); richClipboard?.Stop(); pointerQueue?.Complete(); encoderStatusQueue?.Complete(); queue.Complete();
         try
         {
             if (desktopEnd is not null && failure?.Error is not WindowsSessionUnavailableException)
@@ -1708,7 +1720,7 @@ internal static class VideoHostSession
         }
         finally
         {
-            try { await Task.WhenAll(observedInput, observedSender, observedProducer, observedPointer, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition); } catch (Exception) { /* Causal failure is reported above; join all workers. */ }
+            try { await Task.WhenAll(observedInput, observedSender, observedProducer, observedPointer, observedEncoderStatus, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition); } catch (Exception) { /* Causal failure is reported above; join all workers. */ }
             try { await fileWorker; } catch (Exception error) { HostSessionLog.Write($"file_worker_shutdown error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
             await audioWorker;
             try { await Task.WhenAll(fixtureMicrophoneWorker, fixtureMicrophoneRouting); }
@@ -1754,7 +1766,14 @@ internal static class VideoHostSession
         catch (Exception error) { if (!ct.IsCancellationRequested) failures.Record(worker, worker, 0, error); throw; }
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto)
+    static string? SanitizeEncoderName(string? name)
+    {
+        if (name is null) return null;
+        string safe = new string(name.Where(c => !char.IsControl(c)).Take(VideoEncoderStatusProtocol.NameLimit).ToArray()).Trim();
+        return safe.Length == 0 ? "H.264 MFT" : safe;
+    }
+
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, Action<Packet>? reportEncoder=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -1806,6 +1825,10 @@ internal static class VideoHostSession
         CapturedFrame? staticFrame=null;
         byte[]? readbackBuffer = null;
         string? lastColor = null; long colorPoll = 0;
+        VideoEncoderStatus? lastEncoderStatus = null;
+        H264Encoder? reportedEncoder = null;
+        string? reportedEncoderName = null;
+        var encoderFallback = EncoderFallbackReason.None;
         try
         {
             while (!ct.IsCancellationRequested)
@@ -2063,11 +2086,16 @@ internal static class VideoHostSession
                                 fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate); }
                             catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
                             {
+                                encoderFallback = EncoderFallbackReason.HardwareUnavailable;
                                 Console.WriteLine($"hardware_encoder_unavailable={error.Message}; trying explicit software H264 fallback");
                             }
                         }
+                        if (encoder?.Hardware == true && encoderFallback == EncoderFallbackReason.HardwareUnavailable)
+                            encoderFallback = EncoderFallbackReason.None;
                         if (encoder is null)
                         {
+                            if (encoderPreference == VideoEncoderPreference.HardwarePreferred && backend == "test-software")
+                                encoderFallback = EncoderFallbackReason.HardwareUnavailable;
                             try { encoder = new(null, encodedWidth, encodedHeight, hardware: false,
                                 fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate); }
                             catch (Exception error) when (!forceSoftware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
@@ -2075,6 +2103,7 @@ internal static class VideoHostSession
                                 if (requireBitrateTarget || !capabilities.Contains("deflate")) throw;
                                 Console.WriteLine($"software_encoder_unavailable={error.Message}; codec=deflate");
                                 codec = MediaCodec.DeflateBgra;
+                                encoderFallback = EncoderFallbackReason.SoftwareUnavailable;
                             }
                         }
                         encoderSourceWidth = frame.Width; encoderSourceHeight = frame.Height;
@@ -2140,6 +2169,7 @@ internal static class VideoHostSession
                         {
                             HostSessionLog.Write($"h264_444_fallback type={error.GetType().Name}");
                             highChroma = null;
+                            encoderFallback = EncoderFallbackReason.HighChromaFailed;
                             codec = MediaCodec.H264;
                             forceNextKeyFrame = true;
                             continue;
@@ -2230,6 +2260,28 @@ internal static class VideoHostSession
                         dxgiWirePointerBytes += BinaryPrimitives.ReadInt32LittleEndian(wireMetadata.AsSpan(12));
                     var packet = new MediaFrame(tiledRgb ? MediaCodec.DeflateBgraTiles : codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight, encoded.KeyFrame, codec == MediaCodec.H264 && encoder?.Hardware == true,
                         (long)(captureMs * 1000), (long)(encodeMs * 1000), wireMetadata, encoded.Data,displays?.Switch.Generation??0,video is null?0:activeVideo.Generation);
+                    if (reportEncoder is not null && packet.VideoGeneration > 0)
+                    {
+                        if (!ReferenceEquals(reportedEncoder, encoder))
+                        {
+                            reportedEncoder = encoder;
+                            reportedEncoderName = SanitizeEncoderName(encoder?.Name);
+                        }
+                        var rateMode = codec == MediaCodec.H264444 ? EncoderRateMode.ConstantQuality :
+                            encoder is not null && (accepted & 4) != 0 ? EncoderRateMode.ConstantBitrate : EncoderRateMode.Unknown;
+                        var status = new VideoEncoderStatus(VideoEncoderStatusProtocol.BaseCodec(packet.Codec), packet.HardwareEncoded,
+                            codec == MediaCodec.H264444 ? "FFmpeg libx264rgb" : reportedEncoderName ?? "Deflate",
+                            packet.Width, packet.Height, packet.VideoGeneration, effectiveFps,
+                            codec == MediaCodec.H264 && encoder is not null ? configuredBitrate : null, rateMode,
+                            codec == MediaCodec.H264444 ? 1 : encoder is not null && (accepted & 8) != 0
+                                ? Math.Min(activeVideo.FramesPerSecond * 3, 300) : null,
+                            codec == MediaCodec.H264444 ? EncoderFallbackReason.None : encoderFallback);
+                        if (status != lastEncoderStatus)
+                        {
+                            lastEncoderStatus = status;
+                            reportEncoder(new(VideoEncoderStatusProtocol.Kind, packet.Sequence, EncoderStatus: status));
+                        }
+                    }
                     stage = "queue-publish"; queue.Write(new(packet, Stopwatch.GetTimestamp(), deltaSource));
                     if (recovery.FramePublished())
                         HostSessionLog.Write($"pipeline_recovery state=Recovered attempt={recovery.Attempts} completed_frames={sequence} keyframe={encoded.KeyFrame}");
@@ -2269,6 +2321,7 @@ internal static class VideoHostSession
                 catch (ExternalException error) when (stage == "encode-submit" && encoder?.Hardware == true && !forceSoftware && !ct.IsCancellationRequested && error.HResult is not (unchecked((int)0x887A0026) or unchecked((int)0x887A0005) or unchecked((int)0x887A0007)))
                 {
                     HostSessionLog.Write($"recoverable_encoder_error stage={stage} completed_frames={sequence} accepted_setting_mask={accepted} error_type={error.GetType().Name} hresult=0x{error.HResult:X8} reason={error.Message} fallback=software-h264");
+                    encoderFallback = EncoderFallbackReason.HardwareFailed;
                     forceSoftware = true; forceNextKeyFrame = true; stage = "encoder-runtime-dispose";
                     encoder.Dispose(); encoder = null;
                     // Keep DXGI capture and authenticated transport; reinitialize

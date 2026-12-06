@@ -114,6 +114,8 @@
     "Viewer.TabAdvanced": "Avanzado",
     "Viewer.StartFullScreen": "Iniciar en pantalla completa",
     "Viewer.EncoderPreference": "Codificador H.264 4:2:0",
+    "Viewer.HardwareEncoderFailed": "El codificador por hardware falló durante la sesión. Se usa el codificador por software.",
+    "Viewer.SoftwareEncoderUnavailable": "El codificador H.264 por software no está disponible. Se usa la codificación RGB.",
     "Viewer.HardwareEncoderUnavailable": "La codificación H.264 por hardware no está disponible. Se usa el codificador por software.",
     "Viewer.DecodeMode": "Decodificación de vídeo",
     "Viewer.DecodeAuto": "Automática",

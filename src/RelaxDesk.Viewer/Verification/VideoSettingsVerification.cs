@@ -13,10 +13,10 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "software-encode" or "hardware-encode-fallback" or "video-policy" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "video-policy" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":mode=="video-policy"?"test-video-policy":mode=="hardware-encode-fallback"?"test-software":"test-hardware"})info.ArgumentList.Add(value);
+        if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":mode=="video-policy"?"test-video-policy":mode=="hardware-encode-fallback"?"test-software":mode=="encoder-runtime-fallback"?"test-runtime-fallback":"test-hardware"})info.ArgumentList.Add(value);
         if (mode == "h264-444-host-fallback") info.Environment.Remove(RelaxDesk.Windows.H264444Codec.PathVariable);
         using var host=Process.Start(info)??throw new IOException("Settings Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host closed");string pin=Read().Split(": ")[1],token=Read().Split(": ")[1];_=Read();
@@ -68,8 +68,19 @@ public sealed partial class ViewerWindow
             try
             {
                 running=window.ConnectVideo();await Until(()=>window.videoSettingsSession?.Ready==true);
+                if (mode == "encoder-runtime-fallback")
+                {
+                    await Until(() => window.sessionToolbar?.MediaPathText.Contains(
+                        RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal) == true);
+                    if (!window.sessionToolbar!.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal))
+                        throw new IOException("Runtime fallback name did not match the software encoder");
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS runtime hardware failure reported the new software MFT after a software frame was presented");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode is "software-encode" or "hardware-encode-fallback")
                 {
+                    await Until(() => window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
                     bool fallbackExpected = mode == "hardware-encode-fallback";
                     string media = window.sessionToolbar?.MediaPathText ?? "";
                     if (window.settingsCodec != MediaCodec.H264 ||

@@ -114,6 +114,21 @@ internal static class ToolbarVerification
                     if (testBar.MediaPathText != "等待首帧") throw new Exception("New session retained an old media path");
                     testBar.SetMediaPath(media, true);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 硬件编码 · GPU 显示") throw new Exception("Hardware path label missing");
+                    var hardware = new RelaxDesk.Core.VideoEncoderStatus(RelaxDesk.Core.MediaCodec.H264, true,
+                        "Hardware test MFT", 64, 64, 1, 30, 8_000_000,
+                        RelaxDesk.Core.EncoderRateMode.ConstantBitrate, 90, RelaxDesk.Core.EncoderFallbackReason.None);
+                    var software = hardware with { Hardware = false, Name = "Software test MFT",
+                        Fallback = RelaxDesk.Core.EncoderFallbackReason.HardwareFailed };
+                    testBar.SetMediaPath(media with { VideoGeneration = 1 }, true);
+                    testBar.SetEncoderStatus(1, hardware);
+                    testBar.SetEncoderStatus(4, software);
+                    if (!testBar.MediaPathText.Contains(hardware.Name, StringComparison.Ordinal) ||
+                        testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal))
+                        throw new Exception("Future encoder status overrode the presented frame");
+                    testBar.SetMediaPath(media with { Sequence = 4, VideoGeneration = 1, HardwareEncoded = false }, false);
+                    if (!testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal) ||
+                        testBar.MediaPathText.Contains(hardware.Name, StringComparison.Ordinal))
+                        throw new Exception("Software encoder status did not follow the presented frame");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, true);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · GPU 显示") throw new Exception("Host software fallback not visible");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, false);

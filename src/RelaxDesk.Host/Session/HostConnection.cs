@@ -100,6 +100,7 @@ internal static class HostConnection
         if(!DisplayProtocol.Supported(hello.DisplayVersion)||hello.DisplayVersion!=0&&hello.InputVersion!=InputProtocol.Version||hello.DisplayState is not null||hello.DisplayId is not null||hello.DisplayGeneration!=0)throw new AuthenticationException("Invalid display negotiation request");
         var requestedFeatures = SessionCapabilities.Validate(hello.Features);
         if(!VideoSettingsProtocol.Supported(hello.VideoVersion)||hello.VideoSettings is not null||hello.VideoLimits!=VideoPolicyLimits.None)throw new AuthenticationException("Invalid video configuration request");
+        if (hello.EncoderStatus is not null) throw new AuthenticationException("Unexpected video encoder status");
         if (hello.VideoProfile is { } videoProfile && (!videoProfile.IsValid || hello.Capabilities?.Contains("h264") != true))
             throw new AuthenticationException("Invalid video profile request");
         if(hello.FileScope is not null||hello.FileResume&&!requestedFeatures.Contains(SessionCapabilities.FileTransfer))throw new AuthenticationException("Invalid file resume request");

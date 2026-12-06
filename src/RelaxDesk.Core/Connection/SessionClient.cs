@@ -496,6 +496,7 @@ public sealed class SessionClient : IDisposable
     public VideoSettings? VideoSettings{get;private set;}
     public VideoPolicyLimits VideoLimits { get; private set; }
     public VideoProfile? RequestedVideoProfile { get; init; }
+    public bool RequestEncoderStatus { get; init; }
     public DisplaySessionInfo? DisplayState {get;private set;}
     public bool RequestFileResume {get;init;}=true;
     public bool SupportsFileResume {get;private set;}
@@ -786,6 +787,7 @@ public sealed class SessionClient : IDisposable
                 PointerBrotli: RequestPointerCompression ? true : null, PointerSync: RequestPointerSync ? true : null,
                 Features: requestedFeatures.Length == 0 ? null : requestedFeatures, FileResume:requestResume,InputVersion:RequestedInputVersion,
                 DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoScaling:RequestVideoScaling ? true : null, VideoProfile: RequestedVideoProfile,
+                RequestEncoderStatus: RequestEncoderStatus,
                 Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
@@ -1000,7 +1002,8 @@ public sealed class SessionClient : IDisposable
         SupportsVideoScaling = approval.VideoScaling == true;
         VideoVersion=approval.VideoVersion;VideoSettings=approval.VideoSettings is{} settings?VideoSettingsProtocol.Validate(settings):null;
         if (VideoSettings is not null && VideoSettings.Generation != 1 ||
-            !VideoPolicy.ValidLimits(approval.VideoLimits, VideoSettings) || approval.VideoProfile is not null)
+            !VideoPolicy.ValidLimits(approval.VideoLimits, VideoSettings) || approval.VideoProfile is not null ||
+            approval.RequestEncoderStatus || approval.EncoderStatus is not null)
             throw new AuthenticationException("Invalid initial video settings");
         VideoLimits = approval.VideoLimits;
         if(approval.FileResume&&(!requestResume||!Features.Contains(SessionCapabilities.FileTransfer)||approval.FileScope is not {Length:32}||!Guid.TryParseExact(approval.FileScope,"N",out _))||!approval.FileResume&&approval.FileScope is not null)throw new AuthenticationException("Unrequested/invalid file resume scope");

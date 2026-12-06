@@ -28,18 +28,65 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     readonly Window owner;
     readonly Action? releaseInput;
     string mediaPath = "";
-    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, string? EncoderFallback)? lastMediaPath;
+    readonly record struct PresentedEncoderFrame(long Sequence, int Generation, MediaCodec Codec, bool Hardware,
+        int Width, int Height, bool Gpu, string? Fallback, string? EncoderFallback);
+    readonly List<(long Sequence, VideoEncoderStatus Status)> encoderHistory = new(8);
+    PresentedEncoderFrame? lastEncoderFrame;
+    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, string? EncoderFallback, VideoEncoderStatus? Status)? lastMediaPath;
     internal string MediaPathText => mediaPath;
     public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null, string? encoderFallback = null)
     {
-        var current = (frame.Codec, frame.HardwareEncoded, gpu, fallback, encoderFallback);
+        lastEncoderFrame = new(frame.Sequence, frame.VideoGeneration, VideoEncoderStatusProtocol.BaseCodec(frame.Codec),
+            frame.HardwareEncoded, frame.Width, frame.Height, gpu, fallback, encoderFallback);
+        RefreshMediaPath(lastEncoderFrame.Value);
+    }
+
+    public void SetEncoderStatus(long frameSequence, VideoEncoderStatus status)
+    {
+        if (encoderHistory.Count > 0 && frameSequence <= encoderHistory[^1].Sequence) return;
+        if (encoderHistory.Count == 8) encoderHistory.RemoveAt(0);
+        encoderHistory.Add((frameSequence, status));
+        if (lastEncoderFrame is { } presented) RefreshMediaPath(presented);
+    }
+
+    void RefreshMediaPath(PresentedEncoderFrame frame)
+    {
+        VideoEncoderStatus? details = null;
+        for (int i = encoderHistory.Count - 1; i >= 0; i--)
+        {
+            var entry = encoderHistory[i];
+            if (entry.Sequence > frame.Sequence) continue;
+            var status = entry.Status;
+            if (status.VideoGeneration == frame.Generation && status.Codec == frame.Codec && status.Hardware == frame.Hardware &&
+                status.Width == frame.Width && status.Height == frame.Height)
+                details = status;
+            break;
+        }
+        var current = (frame.Codec, frame.Hardware, frame.Gpu, frame.Fallback, frame.EncoderFallback, details);
         if (lastMediaPath == current) return;
         lastMediaPath = current;
         string encoding = frame.Codec == MediaCodec.DeflateBgra
             ? Strings.Get("Viewer.PictureLossless")
-            : (frame.Codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.HardwareEncoded ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
-        mediaPath = encoding + " · " + (gpu ? Strings.Get("Viewer.DisplayModeGpu") : Strings.Get("Ui.SessionToolbar.Text022"));
-        if (fallback is not null) mediaPath += Environment.NewLine + Strings.Get(fallback);
+            : (frame.Codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.Hardware ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
+        mediaPath = encoding + " · " + (frame.Gpu ? Strings.Get("Viewer.DisplayModeGpu") : Strings.Get("Ui.SessionToolbar.Text022"));
+        string? encoderFallback = frame.EncoderFallback;
+        if (details is { } info)
+        {
+            var items = new List<string> { info.Name, $"{info.Width}×{info.Height}", $"{info.FrameRateLimit} FPS" };
+            if (info.TargetBitrate is int target) items.Add($"{Strings.Get("Viewer.VideoBitrate")}: {target / 1_000_000d:0.##} Mbps");
+            if (info.RateMode != EncoderRateMode.Unknown) items.Add(info.RateMode == EncoderRateMode.ConstantBitrate ? "CBR" : "CRF");
+            if (info.GopFrames is int gop) items.Add($"GOP {gop}");
+            mediaPath += Environment.NewLine + string.Join(" · ", items);
+            encoderFallback = info.Fallback switch
+            {
+                EncoderFallbackReason.HardwareUnavailable => "Viewer.HardwareEncoderUnavailable",
+                EncoderFallbackReason.HardwareFailed => "Viewer.HardwareEncoderFailed",
+                EncoderFallbackReason.SoftwareUnavailable => "Viewer.SoftwareEncoderUnavailable",
+                EncoderFallbackReason.HighChromaFailed when frame.Fallback is null => "Viewer.Picture444RuntimeFallback",
+                _ => encoderFallback
+            };
+        }
+        if (frame.Fallback is not null) mediaPath += Environment.NewLine + Strings.Get(frame.Fallback);
         if (encoderFallback is not null) mediaPath += Environment.NewLine + Strings.Get(encoderFallback);
         this.ToolTip = mediaPath;
     }
@@ -410,7 +457,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
 
     public void SetSession(string address, bool fullScreen)
     {
-        lastMediaPath = null; mediaPath = Strings.Get("Ui.SessionToolbar.Text410"); ToolTip = null;
+        encoderHistory.Clear(); lastEncoderFrame = null; lastMediaPath = null; mediaPath = Strings.Get("Ui.SessionToolbar.Text410"); ToolTip = null;
         SetEndpoint(address);
         SetFullScreen(fullScreen);
         timer.Start();

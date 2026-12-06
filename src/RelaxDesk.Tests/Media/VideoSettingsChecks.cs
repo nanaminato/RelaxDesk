@@ -7,6 +7,14 @@ internal static class VideoSettingsChecks
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}
         void Reject(Action action){bool failed=false;try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or ArgumentOutOfRangeException){failed=true;}Check(failed);}
         var initial=VideoSettingsProtocol.Default;
+        var encoder = new VideoEncoderStatus(MediaCodec.H264, false, "Software MFT", 1280, 720, 1,
+            30, 8_000_000, EncoderRateMode.ConstantBitrate, 90, EncoderFallbackReason.HardwareFailed);
+        var encoderPacket = new Packet(VideoEncoderStatusProtocol.Kind, 8, EncoderStatus: encoder);
+        Check(VideoEncoderStatusProtocol.Valid(encoderPacket));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { Sequence = 0 }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Name = "wrong\nname" } }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Codec = MediaCodec.H264444 } }));
+        Check(!VideoSettingsProtocol.Empty(encoderPacket));
         Check(new VideoProfile(VideoEncoderPreference.SoftwareOnly).IsValid);
         Check(!new VideoProfile((VideoEncoderPreference)(-1)).IsValid);
         var profileOffer = new Packet(FullControlProtocol.Request, VideoProfile: new(VideoEncoderPreference.HardwarePreferred));

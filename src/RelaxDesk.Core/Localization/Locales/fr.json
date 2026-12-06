@@ -114,6 +114,8 @@
     "Viewer.TabAdvanced": "Avancé",
     "Viewer.StartFullScreen": "Démarrer en plein écran",
     "Viewer.EncoderPreference": "Encodeur H.264 4:2:0",
+    "Viewer.HardwareEncoderFailed": "L’encodeur matériel a échoué pendant la session. L’encodeur logiciel est utilisé.",
+    "Viewer.SoftwareEncoderUnavailable": "L’encodeur logiciel H.264 est indisponible. L’encodage RVB est utilisé.",
     "Viewer.HardwareEncoderUnavailable": "L’encodage matériel H.264 est indisponible. L’encodeur logiciel est utilisé.",
     "Viewer.DecodeMode": "Décodage vidéo",
     "Viewer.DecodeAuto": "Automatique",
