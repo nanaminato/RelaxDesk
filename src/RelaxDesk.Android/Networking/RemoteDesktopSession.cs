@@ -78,6 +78,7 @@ internal sealed class RemoteDesktopSession : IDisposable
     AndroidVideoSettings? videoSettings;
     AndroidVideoPreferences videoPreferences = new();
     public bool SupportsVideoScaling { get; private set; }
+    public SystemAudioQuality AudioQuality { get; init; }
     public bool OriginalPicture { get; init; }
     long mediaBytes;
     readonly Stopwatch qualityClock = Stopwatch.StartNew();
@@ -224,6 +225,9 @@ internal sealed class RemoteDesktopSession : IDisposable
             RequestPointerCompression = true,
             RequestFileResume = false,
             RequestAudioRecovery = true,
+            SupportsSystemOpus = SystemAudioOpus.IsPackaged,
+            AudioQuality = AudioQuality,
+            RequestAudioDatagrams = true,
             RequestDirectTcp = allowLocalCandidates,
             OpenDeviceKey = openKey,
             RequestTotp = requestTotp
@@ -458,8 +462,11 @@ internal sealed class RemoteDesktopSession : IDisposable
                 using var player = new AndroidAudioPlayer();
                 var path = client.AudioPath;
                 long attempt = recoveryAttempt;
+                string codec = client.SystemAudioOpusBitrate != 0 ? "Opus" : "PCM";
+                var datagramPath = attempt == 0 ? client.AudioDatagrams : null;
+                string audioTransport = datagramPath is not null ? "QUIC-Datagram" : attempt == 0 && client.AudioUsesQuic ? "QUIC-Stream" : "TCP-TLS";
                 Action? onFirstWrite = DiagnosticLogPreference.Enabled ? () =>
-                    global::Android.Util.Log.Info("RelaxDesk", $"audio_first_write correlation_id={diagnosticId} recovery_attempt={attempt} path={path}") : null;
+                    global::Android.Util.Log.Info("RelaxDesk", $"audio_first_write correlation_id={diagnosticId} recovery_attempt={attempt} path={path} codec={codec} transport={audioTransport}") : null;
                 lock (audioLock)
                 {
                     player.Muted = audioMuted;
@@ -469,7 +476,8 @@ internal sealed class RemoteDesktopSession : IDisposable
                 }
                 var playback = Task.Run(async () =>
                 {
-                    try { await player.RunAsync(current, cancellation, onFirstWrite).ConfigureAwait(false); }
+                    try { await player.RunAsync(current, cancellation, onFirstWrite, client.SystemAudioOpusBitrate,
+                        datagramPath).ConfigureAwait(false); }
                     finally
                     {
                         current.Dispose();

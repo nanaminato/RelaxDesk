@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install and exercise the actual Android UI on a disposable emulator."""
 import argparse
+from collections import deque
 import base64
 import hashlib
 import json
@@ -25,7 +26,8 @@ def run(*args: str, timeout: int = 30) -> str:
 
 def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None,
           api: int = 37, quic_host: str | None = None, switch_network: bool = False,
-          require_quic_rtt: bool = False, require_ice_runtime: bool = False) -> None:
+          require_quic_rtt: bool = False, require_ice_runtime: bool = False,
+          require_opus_audio: bool = False) -> None:
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -104,6 +106,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             tap(toggle)
         else:
             device("shell", "input", "keyevent", "KEYCODE_BACK")
+        device("shell", "input", "keyevent", "KEYCODE_BACK")
         user = "emulator-fixture"
         password = secrets.token_hex(16)
         salt = secrets.token_bytes(32)
@@ -117,14 +120,17 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 reservation.bind(("127.0.0.1", 0))
                 port = str(reservation.getsockname()[1])
             process = subprocess.Popen(
-                ["dotnet", quic_host, "--shell", "--file-root", root, "127.0.0.1", port, "test-software"],
+                ["dotnet", quic_host, "--shell", "--file-root", root, "127.0.0.1", port, "test-audio" if require_opus_audio else "test-software"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
                 env={**os.environ, "RELAXDESK_TEST_PASSWORD_VERIFIER": verifier})
             events = queue.Queue()
+            host_tail = deque(maxlen=24)
 
             def read_host() -> None:
                 for line in process.stdout:
+                    if not line.startswith("RD_EVENT "):
+                        host_tail.append(line.rstrip())
                     if line.startswith("RD_EVENT "):
                         events.put(json.loads(line[9:]))
 
@@ -140,7 +146,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                         break
                     if event["type"] == kind:
                         return event
-                raise TimeoutError(f"Missing host event {kind}")
+                raise TimeoutError(f"Missing host event {kind}. Host: " + "\n".join(host_tail))
 
             def approve(request: dict) -> None:
                 process.stdin.write(f"APPROVE {request['sessionId']}\n")
@@ -167,21 +173,27 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             try:
                 pin = host_event("listening")["serverFingerprint"]
                 tap(by_id("btn_add_pc"))
+                tap(node(labels["Directory.UseDirect"]))
                 name = "PhaseE" + port
                 fields = [("hint_name", name), ("hint_host", "10.0.2.2"), ("hint_port", port), ("hint_user", user)]
                 for key, value in fields:
-                    view = wait_node(lambda n: n.get("class") == "android.widget.EditText" and n.get("hint") == labels[key],
-                                     labels[key])
+                    view = wait_node(lambda n: n.get("class") == "android.widget.EditText" and
+                                     (labels[key] in (n.get("hint"), n.get("text")) or
+                                      key == "hint_port" and n.get("text") == "48200"), labels[key])
                     tap(view)
                     if key == "hint_port":
                         device("shell", "input", "keyevent", "KEYCODE_MOVE_END")
                         device("shell", "input", "keyevent", *["KEYCODE_DEL"] * 5)
                     device("shell", "input", "text", value)
+                device("shell", "input", "keyevent", "KEYCODE_BACK")
                 tap(node(labels["save"]))
                 tap(node(name))
                 tap(by_id("input_password"))
                 device("shell", "input", "text", password)
+                wait_node(lambda n: (n.get("resource-id") or "").endswith("/input_password") and
+                          len(n.get("text") or "") == len(password), "complete password entry")
                 device("logcat", "-c")
+                device("shell", "input", "keyevent", "KEYCODE_BACK")
                 tap(by_id("btn_connect"))
                 wait_node(lambda n: pin in (n.get("text") or "").replace(":", "").upper(), "Host fingerprint")
                 tap(node(labels["cert_trust"]))
@@ -189,9 +201,16 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 if initial.get("reconnectOnly") or not initial.get("deviceFingerprint"):
                     raise RuntimeError("Initial App connection did not prove a device identity")
                 approve(initial)
-                wait_log(lambda log: "transport=UDP, control_transport=QUIC" in log and
-                         "first_frame_presented transport=UDP" in log, "QUIC session and first frame")
-                print("PASS emulator App negotiated QUIC video and control and presented the first frame", flush=True)
+                if require_opus_audio:
+                    logs = wait_log(lambda log: "first_frame_presented transport=" in log and
+                                    re.search(r"audio_first_write [^\n]*codec=Opus transport=", log) is not None,
+                                    "Opus AudioTrack write and first frame")
+                    carrier = re.search(r"audio_first_write [^\n]*codec=Opus transport=(\S+)", logs).group(1)
+                    print(f"PASS emulator App decoded Opus and wrote AudioTrack samples over {carrier}", flush=True)
+                else:
+                    wait_log(lambda log: "transport=UDP, control_transport=QUIC" in log and
+                             "first_frame_presented transport=UDP" in log, "QUIC session and first frame")
+                    print("PASS emulator App negotiated QUIC video and control and presented the first frame", flush=True)
                 if require_quic_rtt:
                     pattern = r"first_frame_presented transport=UDP quic_rtt_us=([1-9][0-9]*)"
                     logs = wait_log(lambda log: re.search(pattern, log) is not None, "nonzero native QUIC RTT")
@@ -336,7 +355,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
     device("shell", "input", "keyevent", "82")
     launch()
     more = wait_node(lambda n: (n.get("resource-id") or "").endswith("/btn_more_menu"), "More options")
-    language = "zh-CN" if more.get("content-desc") == "更多选项" else "en"
+    language = "zh-CN" if more.get("content-desc") in ("更多选项", "设置") else "en"
     locale = Path(__file__).resolve().parent.parent / "src/RelaxDesk.Android/Assets/Locales" / f"{language}.json"
     labels = json.loads(locale.read_text(encoding="utf-8"))
     if require_ice_runtime:
@@ -380,8 +399,9 @@ if __name__ == "__main__":
     parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
     parser.add_argument("--require-quic-rtt", action="store_true", help="Require a nonzero RTT from the packaged native QUIC library")
     parser.add_argument("--require-ice-runtime", action="store_true", help="Require the installed APK to pass the native ICE and QUIC self-test")
+    parser.add_argument("--require-opus-audio", action="store_true", help="Require decoded Opus samples written to AudioTrack")
     args = parser.parse_args()
-    if (args.switch_network or args.require_quic_rtt) and not args.quic_host:
-        parser.error("--switch-network and --require-quic-rtt require --quic-host")
+    if (args.switch_network or args.require_quic_rtt or args.require_opus_audio) and not args.quic_host:
+        parser.error("--switch-network, --require-quic-rtt and --require-opus-audio require --quic-host")
     smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network,
-          args.require_quic_rtt, args.require_ice_runtime)
+          args.require_quic_rtt, args.require_ice_runtime, args.require_opus_audio)

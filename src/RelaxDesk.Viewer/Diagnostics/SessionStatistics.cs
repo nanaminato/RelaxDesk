@@ -1,6 +1,8 @@
 using RelaxDesk.SharedUI;
+using RelaxDesk.Windows;
 using RelaxDesk.Core.Localization;
 using System.IO;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Runtime.InteropServices;
@@ -8,7 +10,11 @@ using Microsoft.Win32;
 using RelaxDesk.Core;
 namespace RelaxDesk.Viewer;
 
-internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null);
+internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null);
+internal sealed record ViewerAudioStatistics(AudioStreamSession Stream, string Codec, string Transport, long PayloadBytes,
+    long Packets, long Plc, long Fec, long Late, double BufferedMs, int DeviceRecoveries, int TransportRecoveries,
+    OpusAudioDatagrams.Statistics? Datagrams, AudioSendQueueStatistics? SendQueue);
+
 internal readonly record struct ToolbarStatistics(PipelineCounters Counters, string Transport, int TransportRevision, double ControlRtt,
     SessionPaths? Paths = null, string? AttachmentPaths = null);
 internal sealed record ViewerConnectionDetails(string Endpoint, DateTimeOffset ConnectedAt, string ActivityId,
@@ -89,15 +95,18 @@ internal sealed partial class SessionStatisticsWindow:Window
     async Task Refresh()
     {
         ViewerStatistics? previous=null;
+        long previousSampleTime = 0;
         try
         {
             while(!lifetime.IsCancellationRequested)
             {
-                var sample=await Task.Run(source,lifetime.Token);lifetime.Token.ThrowIfCancellationRequested();var pipeline=sample.Pipeline;
+                var sample=await Task.Run(source,lifetime.Token);
+                long sampleTime = Stopwatch.GetTimestamp();lifetime.Token.ThrowIfCancellationRequested();var pipeline=sample.Pipeline;
                 // A sampling interval spanning a path switch includes traffic
                 // from both paths and cannot be attributed to the displayed one.
                 var rate = previous?.Transport == sample.Transport && previous.TransportRevision == sample.TransportRevision
                     ? PipelineRate.Between(previous.Pipeline, pipeline) : null;
+                var previousAudio = previous?.Audio;
                 previous = sample;
                 string Format(string name)
                 {
@@ -139,6 +148,28 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string transport = sample.Transport + FallbackDescription(sample.Transport == "TCP/TLS" ? sample.Fallback : null);
                 string mediaSummary = route + "\n" + (sample.AttachmentPaths is { } attachments ? attachments + "\n" : "") +
                     Strings.Format("Ui.SessionStatistics.Text429",transport,rtt,traffic,fps);
+                if (sample.Audio is { } audio)
+                {
+                    string unavailable = Strings.Get("Ui.SessionStatistics.Text328");
+                    string audioRate = previousAudio is not null && ReferenceEquals(audio.Stream, previousAudio.Stream)
+                        ? string.Format(System.Globalization.CultureInfo.CurrentCulture, "{0:F1} kbit/s",
+                            (audio.PayloadBytes - previousAudio.PayloadBytes) * 8d /
+                            (1000 * Stopwatch.GetElapsedTime(previousSampleTime, sampleTime).TotalSeconds))
+                        : unavailable;
+                    mediaSummary += "\n" + Strings.Format("Viewer.AudioStatistics", audio.Codec, audio.Transport, audioRate,
+                        audio.BufferedMs, audio.Late, audio.DeviceRecoveries, audio.TransportRecoveries,
+                        Format("audio_video_submit_skew"));
+                    if (audio.SendQueue is { } sendQueue)
+                        mediaSummary += "\n" + Strings.Format("Viewer.AudioSendQueue", sendQueue.Packets, sendQueue.Dropped);
+                    if (audio.Datagrams is { } udpAudio)
+                    {
+                        long observed = audio.Packets - audio.Plc - audio.Fec + udpAudio.Lost;
+                        string loss = observed > 0 ? $"{100d * udpAudio.Lost / observed:F1}%" : unavailable;
+                        mediaSummary += "\n" + Strings.Format("Viewer.AudioDatagramStatistics", loss, udpAudio.Reordered,
+                            udpAudio.Expired, udpAudio.Duplicate, audio.Plc, audio.Fec, udpAudio.TargetMs);
+                    }
+                }
+                previousSampleTime = sampleTime;
                 string videoDetails = Strings.Format("Ui.SessionStatistics.Text384",size,connection.InputVersion,connection.DisplayVersion,connection.VideoVersion) +
                     Strings.Format("Ui.SessionStatistics.Text130",features) + "\n" + mediaFormat() + "\n";
                 string header =

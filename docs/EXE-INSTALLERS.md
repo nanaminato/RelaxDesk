@@ -33,7 +33,9 @@ git clone https://github.com/nanaminato/RelaxPack.git build/RelaxPack
 $relaxPackRevision = (Get-Content packaging/relaxpack/SOURCE-REVISION.txt -Raw).Trim()
 git -C build/RelaxPack checkout --detach $relaxPackRevision
 $roles = 'build/release-roles'
-./scripts/package-roles.ps1 -OutputDirectory $roles -SelfContained
+git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/source
+./scripts/build-microphone-opus.ps1
+./scripts/package-roles.ps1 -OutputDirectory $roles -SelfContained -OpusDirectory build/opus/codec
 ./scripts/package-installers.ps1 -RoleDirectory $roles -OutputDirectory build/release-installers -RelaxPackSourceDirectory build/RelaxPack
 ```
 

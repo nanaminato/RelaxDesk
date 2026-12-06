@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Otp.NET" Version="1.4.1" GeneratePathProperty="true" />
     <None Include="$(PkgOtp_NET)/LICENSE.txt" Link="ThirdParty/Otp.NET/LICENSE.txt"

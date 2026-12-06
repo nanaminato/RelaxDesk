@@ -44,11 +44,31 @@ public static class AudioProtocol
     }
     public static byte[] Gain(ReadOnlySpan<byte> data,double volume,bool muted)
     {
-        if(!double.IsFinite(volume)||volume is <0 or >1||data.Length%FrameBytes!=0||data.Length>MaximumFrames*FrameBytes)throw new ArgumentException("Invalid audio gain");
-        byte[] result=new byte[data.Length];if(muted||volume==0)return result;
-        for(int i=0;i<data.Length;i+=2)BinaryPrimitives.WriteInt16LittleEndian(result.AsSpan(i),(short)Math.Clamp(Math.Round(BinaryPrimitives.ReadInt16LittleEndian(data[i..])*volume),short.MinValue,short.MaxValue));
+        if (data.Length > MaximumFrames * FrameBytes) throw new ArgumentException("Invalid audio gain");
+        byte[] result = new byte[data.Length];
+        ApplyGain(data, result, volume, muted);
         return result;
     }
+
+    public static void ApplyGain(ReadOnlySpan<byte> data, Span<byte> output, double volume, bool muted)
+    {
+        if (!double.IsFinite(volume) || volume is < 0 or > 1 || data.Length % FrameBytes != 0 ||
+            data.Length > MaximumFrames * FrameBytes || output.Length != data.Length)
+            throw new ArgumentException("Invalid audio gain");
+        if (muted || volume == 0)
+            output.Clear();
+        else if (volume == 1)
+            data.CopyTo(output);
+        else
+        {
+            for (int i = 0; i < data.Length; i += sizeof(short))
+            {
+                short sample = BinaryPrimitives.ReadInt16LittleEndian(data[i..]);
+                BinaryPrimitives.WriteInt16LittleEndian(output[i..], (short)Math.Round(sample * volume));
+            }
+        }
+    }
+
     public static bool IsSilent(ReadOnlySpan<byte> data) =>
         !data.ContainsAnyExcept((byte)0);
 }

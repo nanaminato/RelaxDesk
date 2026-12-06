@@ -62,6 +62,7 @@ public sealed class SettingsActivity : Activity
         AddOption("select_language", ShowLanguageDialog);
         AddOption("select_theme", ShowThemeDialog);
         AddOption("video_picture_mode", ShowPictureModeDialog);
+        AddOption("audio_quality", ShowAudioQualityDialog);
         AddOption("diag_title", ShowDiagnosticsMenu);
         SetContentView(page);
         AndroidTheme.ApplyWindowChrome(this);
@@ -88,6 +89,21 @@ public sealed class SettingsActivity : Activity
             .SetSingleChoiceItems(modes, OriginalPicturePreference.Read(this) ? 1 : 0, (sender, e) =>
             {
                 OriginalPicturePreference.Write(this, e.Which == 1);
+                (sender as Dialog)?.Dismiss();
+            })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowAudioQualityDialog()
+    {
+        string[] modes = ["audio_quality_auto", "audio_quality_saver", "audio_quality_standard",
+            "audio_quality_high", "audio_quality_lossless"];
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("audio_quality"))!
+            .SetSingleChoiceItems(modes.Select(AndroidStrings.Get).ToArray(), (int)AudioQualityPreference.Read(this), (sender, e) =>
+            {
+                AudioQualityPreference.Write(this, (SystemAudioQuality)e.Which);
                 (sender as Dialog)?.Dismiss();
             })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!

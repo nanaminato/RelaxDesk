@@ -22,6 +22,8 @@ public sealed class QuicBitrateController
     QuicSendStatistics? previous;
     int badWindows, healthyWindows, severeWindows, samplesInWindow;
     int scale = FullScale;
+    public int AudioBitrate { get; private set; } = 128_000;
+    public int AudioLossPercent { get; private set; }
     uint minimumRtt = uint.MaxValue;
     bool windowDelayed;
 

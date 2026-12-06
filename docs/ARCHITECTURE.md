@@ -48,6 +48,8 @@ Windows Viewer 的设备库复用 `ViewerPreferences`、直连地址及 Relay �
 
 当前连接使用密码与设备私钥证明、证书固定和首次设备本机批准。受信任设备仍需有效密码；设备可撤销。Host 同时只允许一个控制会话。详见[连接安全](SESSION-ADMISSION.md)。
 
+系统音频支持会话审批后协商 PCM 或 Opus，并在可用时优先使用与视频共用的 QUIC Datagram。协议、缓冲、路径和打包细节见[系统音频传输与播放](SYSTEM-AUDIO.md)。
+
 独立的麦克风采集与 Opus 回环验证见 [麦克风重定向](MICROPHONE-REDIRECTION.md)。虚拟设备的读端隔离与驱动签名仍需验收。
 
 ## 服务与 Windows 权限

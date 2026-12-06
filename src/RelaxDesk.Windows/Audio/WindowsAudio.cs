@@ -195,7 +195,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
     }
     public Action<double>? PlaybackQueueMeasured { get; init; }
 
-    public int Write(ReadOnlySpan<byte> samples)
+    public unsafe int Write(ReadOnlySpan<byte> samples)
     {
         Guard();if(capture||samples.Length%AudioProtocol.FrameBytes!=0||samples.Length>AudioProtocol.MaximumFrames*AudioProtocol.FrameBytes)throw new ArgumentException("Invalid render data");
         Check(client!.GetCurrentPadding(out uint padding));if(padding>capacity)throw new IOException("Audio padding exceeds capacity");
@@ -203,10 +203,16 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         uint frames=Math.Min(padding>=targetPadding?0:targetPadding-padding,(uint)(samples.Length/AudioProtocol.FrameBytes));if(frames==0)return 0;
         var sink=(IAudioRenderClient)service!;Check(sink.GetBuffer(frames,out nint target));
         bool copied=false;
-        try{byte[] copy=samples[..checked((int)frames*AudioProtocol.FrameBytes)].ToArray();Marshal.Copy(copy,0,target,copy.Length);copied=true;}
+        int bytes = checked((int)frames * AudioProtocol.FrameBytes);
+        try
+        {
+            if (target == 0) throw new IOException("Audio render buffer is null");
+            samples[..bytes].CopyTo(new Span<byte>((void*)target, bytes));
+            copied = true;
+        }
         finally{Check(sink.ReleaseBuffer(frames,copied?0u:2u));}
         PlaybackQueueMeasured?.Invoke(padding * 1000d / AudioProtocol.Rate);
-        return checked((int)frames*AudioProtocol.FrameBytes);
+        return bytes;
     }
     public void Flush(){Guard();if(capture)throw new InvalidOperationException("Only playback can flush");Check(client!.Stop());Check(client.Reset());Check(client.Start());}
     public void Dispose()

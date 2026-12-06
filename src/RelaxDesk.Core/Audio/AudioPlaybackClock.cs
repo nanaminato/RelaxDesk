@@ -12,13 +12,17 @@ public sealed class AudioPlaybackClock
         if(host100ns<0||local100ns<0)throw new ArgumentOutOfRangeException();
         lock(sync){if(anchored&&host100ns<=video)return;video=host100ns;local=local100ns;anchored=true;}
     }
-    public AudioTiming Decide(long audio100ns,long local100ns)
+    public AudioTiming Decide(long audio100ns, long local100ns) => Decide(audio100ns, local100ns, out _);
+
+    public AudioTiming Decide(long audio100ns, long local100ns, out double skewMs)
     {
+        skewMs = double.NaN;
         if(audio100ns<0||local100ns<0)throw new ArgumentOutOfRangeException();
         lock(sync)
         {
             if(!anchored)return AudioTiming.Wait;
             double difference=(double)audio100ns-video-((double)local100ns-local);
+            skewMs = difference / 10_000d;
             if(difference>50_000_000)throw new InvalidDataException("Audio timeline outside video session");
             return difference< -1_500_000?AudioTiming.Drop:difference>500_000?AudioTiming.Wait:AudioTiming.Play;
         }

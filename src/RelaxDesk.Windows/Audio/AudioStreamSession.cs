@@ -20,19 +20,37 @@ public sealed class AudioStreamSession:IAsyncDisposable
     readonly Task transport;
     readonly AudioFrameWindows? captured, sent, received, written, suppressed, late, sendQueueDropped;
     readonly AudioWriteWindows? transportWrites;
+    readonly bool useOpus;
+    readonly OpusAudioDatagrams? datagrams;
+    int targetBitrate, opusLossPercent;
     double volume=1;int muted,flush;
-    readonly bool synchronizeVideo;readonly AudioPlaybackClock clock=new();
+    readonly Action<double>? estimatedSkewMeasured;
+    readonly bool synchronizeVideo;readonly AudioPlaybackClock clock;
     public Task Completion{get;}
     public string? Failure{get;private set;}
     public bool TransportInterrupted { get; private set; }
-    public long Packets{get;private set;}
-    public long PayloadBytes{get;private set;}
+    long packets;
+    public long Packets => Interlocked.Read(ref packets);
+    long payloadBytes, plcFrames, fecFrames, outgoingDrops;
+    public AudioSendQueueStatistics ReadSendQueue() => new(outgoing.Reader.Count, Interlocked.Read(ref outgoingDrops));
+    public bool UsesDatagrams => datagrams is not null;
+    public long PayloadBytes => Interlocked.Read(ref payloadBytes);
+    public long PlcFrames => Interlocked.Read(ref plcFrames);
+    public long FecFrames => Interlocked.Read(ref fecFrames);
+    public long LateFrames => Interlocked.Read(ref lateDrops);
+    public int BufferedFrames => incoming.BufferedFrames;
+    public int DeviceRecoveries => Volatile.Read(ref deviceRestarts);
     public long SuppressedSilentFrames => Interlocked.Read(ref suppressedSilent);
     long lateDrops,suppressedSilent;int deviceRestarts;
     int stopped,disposed;
     void Log(string value){try{log?.Invoke(value);}catch{/* Optional diagnostics cannot terminate the screen session. */}}
-    public AudioStreamSession(Stream stream,bool sending,Func<IAudioEndpoint> factory,CancellationToken parent,Action<string>? log=null,bool synchronizeVideo=false,Action<string>? frameDiagnostic=null)
+    public AudioStreamSession(Stream stream,bool sending,Func<IAudioEndpoint> factory,CancellationToken parent,Action<string>? log=null,bool synchronizeVideo=false,Action<string>? frameDiagnostic=null,int opusBitrate=0,OpusAudioDatagrams? datagrams=null,Action<double>? estimatedSkewMeasured=null,AudioPlaybackClock? playbackClock=null)
     {
+        useOpus = opusBitrate != 0;
+        this.datagrams = datagrams;
+        this.estimatedSkewMeasured = estimatedSkewMeasured;
+        clock = playbackClock ?? new();
+        targetBitrate = opusBitrate;
         this.stream=stream;this.sending=sending;this.factory=factory;this.log=log;this.synchronizeVideo=synchronizeVideo;lifetime=CancellationTokenSource.CreateLinkedTokenSource(parent);
         if (frameDiagnostic is not null)
         {
@@ -58,16 +76,34 @@ public sealed class AudioStreamSession:IAsyncDisposable
         }
         // DropOldest invokes the callback on the capture producer, so the
         // queue-drop window has the same owner as the capture window.
-        outgoing = Channel.CreateBounded<AudioFrame>(new BoundedChannelOptions(2)
+        outgoing = Channel.CreateBounded<AudioFrame>(new BoundedChannelOptions(AudioSendQueueStatistics.Capacity)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
             SingleWriter = true
-        }, sendQueueDropped is { } drops ? frame => drops.Add(frame.Timestamp100ns, 0, frame.Frames) : null);
+        }, sending ? frame =>
+        {
+            Interlocked.Increment(ref outgoingDrops);
+            sendQueueDropped?.Add(frame.Timestamp100ns, 0, frame.Frames);
+        } : null);
         transport=Task.Run(Transport);
         var thread=new Thread(Device){IsBackground=true,Name=sending?"RelaxDesk audio capture":"RelaxDesk audio playback"};thread.SetApartmentState(ApartmentState.STA);thread.Start();
         Completion=Join();
     }
+    public void SetOpusBitrate(int bitrate)
+    {
+        if (!sending || !useOpus) throw new InvalidOperationException("Opus capture is not active");
+        if (bitrate is < 64000 or > 256000) throw new ArgumentOutOfRangeException(nameof(bitrate));
+        Volatile.Write(ref targetBitrate, bitrate);
+    }
+
+    public void SetOpusLossPercent(int percent)
+    {
+        if (datagrams is null || !sending || !useOpus) throw new InvalidOperationException("Opus datagram capture is not active");
+        if (percent is < 0 or > 20) throw new ArgumentOutOfRangeException(nameof(percent));
+        Volatile.Write(ref opusLossPercent, percent);
+    }
+
     public void SetVolume(double value,bool mute)
     {
         if(!double.IsFinite(value)||value is <0 or >1)throw new ArgumentOutOfRangeException(nameof(value));
@@ -87,15 +123,34 @@ public sealed class AudioStreamSession:IAsyncDisposable
     }
     async Task Transport()
     {
+        Task standbyWatch = datagrams is null ? Task.CompletedTask : WatchDatagramStandby();
+        Task heartbeats = datagrams is not null && sending ? SendAudioHeartbeats(datagrams) : Task.CompletedTask;
         try
         {
             if(sending)
             {
+                using var opus = useOpus ? new SystemAudioOpusSender() : null;
+                void RecordOpusPacket(long timestamp, int bytes)
+                {
+                    Interlocked.Increment(ref packets);
+                    Interlocked.Add(ref payloadBytes, bytes);
+                    sent?.Add(timestamp, 0, SystemAudioFormat.FrameSamples);
+                }
+                Action<long, int> recordOpusPacket = RecordOpusPacket;
+                Action<long, TimeSpan, bool>? reportOpusWrite = transportWrites is { } writes ? writes.Add : null;
                 long lastSent=0;
                 await foreach(var frame in outgoing.Reader.ReadAllAsync(lifetime.Token))
                 {
                     using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);deadline.CancelAfter(TimeSpan.FromMilliseconds(500));
                     var outgoingFrame = frame with { Discontinuity = frame.Discontinuity || frame.Sequence != lastSent + 1 };
+                    lastSent = frame.Sequence;
+                    if (opus is not null)
+                    {
+                        await opus.Send(stream, frame, outgoingFrame.Discontinuity, Volatile.Read(ref targetBitrate),
+                            recordOpusPacket, deadline.Token, datagrams, Volatile.Read(ref opusLossPercent), reportOpusWrite);
+                        continue;
+                    }
+
                     long started = transportWrites is null ? 0 : Stopwatch.GetTimestamp();
                     bool completed = false;
                     try
@@ -107,27 +162,89 @@ public sealed class AudioStreamSession:IAsyncDisposable
                     {
                         transportWrites?.Add(frame.Timestamp100ns, Stopwatch.GetElapsedTime(started), completed);
                     }
-                    lastSent=frame.Sequence;Packets++;PayloadBytes+=frame.Data.Length;
+                    Interlocked.Increment(ref packets);Interlocked.Add(ref payloadBytes, frame.Data.Length);
                     sent?.Add(frame.Timestamp100ns, 0, frame.Frames);
                 }
             }
-            else while(!lifetime.IsCancellationRequested)
+            else
             {
-                var frame=await AudioProtocol.Read(stream,lifetime.Token);incoming.Push(frame);
-                Packets++;PayloadBytes+=frame.Data.Length;
-                received?.Add(frame.Timestamp100ns, 0, frame.Frames);
+                using var opus = useOpus ? new SystemAudioOpusReceiver() : null;
+                while (!lifetime.IsCancellationRequested)
+                {
+                    AudioFrame frame;
+                    int bytes;
+                    if (opus is null)
+                    {
+                        frame = await AudioProtocol.Read(stream, lifetime.Token);
+                        bytes = frame.Data.Length;
+                    }
+                    else
+                    {
+                        var decoded = await opus.Read(stream, lifetime.Token, datagrams);
+                        frame = decoded.Frame;
+                        bytes = decoded.Bytes;
+                        if (decoded.Fec) Interlocked.Increment(ref fecFrames);
+                        else if (bytes == 0) Interlocked.Increment(ref plcFrames);
+                    }
+                    incoming.Push(frame);
+                    Interlocked.Increment(ref packets);
+                    Interlocked.Add(ref payloadBytes, bytes);
+                    if (bytes != 0) received?.Add(frame.Timestamp100ns, 0, frame.Frames);
+                }
             }
         }
         catch(Exception e)
         {
-            TransportInterrupted = !lifetime.IsCancellationRequested &&
-                e is IOException or System.Net.Sockets.SocketException or OperationCanceledException;
+            if (!lifetime.IsCancellationRequested &&
+                e is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+                TransportInterrupted = true;
             Fail(e);
         }
-        finally{sent?.Flush();transportWrites?.Flush();received?.Flush();Stop();}
+        finally
+        {
+            Stop();
+            datagrams?.Retire();
+            await Task.WhenAll(standbyWatch, heartbeats);
+            sent?.Flush();
+            transportWrites?.Flush();
+            received?.Flush();
+        }
     }
+    async Task WatchDatagramStandby()
+    {
+        try
+        {
+            await stream.ReadExactlyAsync(new byte[1], lifetime.Token);
+            throw new IOException("Unexpected data on the audio datagram standby attachment");
+        }
+        catch (Exception error) { DatagramInterrupted(error); }
+    }
+
+    async Task SendAudioHeartbeats(OpusAudioDatagrams path)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(lifetime.Token))
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                deadline.CancelAfter(TimeSpan.FromMilliseconds(500));
+                await path.SendHeartbeat(deadline.Token);
+            }
+        }
+        catch (Exception error) { DatagramInterrupted(error); }
+    }
+
+    void DatagramInterrupted(Exception error)
+    {
+        if (lifetime.IsCancellationRequested) return;
+        TransportInterrupted = true;
+        Fail(error);
+    }
+
     void Device()
     {
+        byte[]? gainBuffer = null;
         IAudioEndpoint? endpoint=null;int retries=0,seenFlush=0,silentStreak=0;long sequence=0,lastTimestamp=0;
         AudioFrame? pending=null;int offset=0;long lastCheck=0,seenDiscontinuity=0;bool discontinuity=true,invalidated=false;
         try
@@ -211,10 +328,14 @@ public sealed class AudioStreamSession:IAsyncDisposable
                         if(pending is null&&incoming.TryTake(out pending))offset=0;
                         if(pending is not null)
                         {
-                            var timing=synchronizeVideo?clock.Decide(pending.Timestamp100ns+(long)offset/4*10_000_000/AudioProtocol.Rate,(long)(now*(10_000_000d/Stopwatch.Frequency))):AudioTiming.Play;
+                            double skew = double.NaN;
+                            var timing = synchronizeVideo
+                                ? clock.Decide(pending.Timestamp100ns + (long)offset / AudioProtocol.FrameBytes * 10_000_000 / AudioProtocol.Rate,
+                                    (long)(now * (10_000_000d / Stopwatch.Frequency)), out skew)
+                                : AudioTiming.Play;
                             if(timing==AudioTiming.Drop)
                             {
-                                lateDrops++;
+                                Interlocked.Increment(ref lateDrops);
                                 late?.Add(pending.Timestamp100ns, offset / AudioProtocol.FrameBytes,
                                     (pending.Data.Length - offset) / AudioProtocol.FrameBytes);
                                 pending=null;
@@ -222,7 +343,15 @@ public sealed class AudioStreamSession:IAsyncDisposable
                             }
                             if(timing==AudioTiming.Wait){if(lifetime.Token.WaitHandle.WaitOne(5))break;continue;}
                             late?.Advance(pending.Timestamp100ns);
-                            byte[] samples=AudioProtocol.Gain(pending.Data.AsSpan(offset),Volatile.Read(ref volume),false);
+                            ReadOnlySpan<byte> samples = pending.Data.AsSpan(offset);
+                            double gain = Volatile.Read(ref volume);
+                            if (gain != 1)
+                            {
+                                gainBuffer ??= new byte[AudioProtocol.MaximumFrames * AudioProtocol.FrameBytes];
+                                Span<byte> output = gainBuffer.AsSpan(0, samples.Length);
+                                AudioProtocol.ApplyGain(samples, output, gain, muted: false);
+                                samples = output;
+                            }
                             int written;
                             try{written=endpoint.Write(samples);}catch(System.Runtime.InteropServices.COMException e)when(unchecked((uint)e.HResult)==0x88890004){invalidated=true;lastCheck=0;continue;}
                             if(written<0||written>samples.Length||written%4!=0)throw new IOException("Invalid audio render progress");
@@ -233,7 +362,11 @@ public sealed class AudioStreamSession:IAsyncDisposable
                             // across packet/partial-write boundaries. A 5ms wait
                             // can last a full Windows timer tick (~15.6ms), slower
                             // than the 10ms packets supplied by many endpoints.
-                            if(written>0)continue;
+                            if (written > 0)
+                            {
+                                if (double.IsFinite(skew)) estimatedSkewMeasured?.Invoke(Math.Abs(skew));
+                                continue;
+                            }
                         }
                     }
                 }
@@ -248,6 +381,6 @@ public sealed class AudioStreamSession:IAsyncDisposable
             outgoing.Writer.TryComplete();incoming.Flush();deviceDone.TrySetResult();
         }
     }
-    async Task Join(){await Task.WhenAll(transport,deviceDone.Task);Log($"audio_session role={(sending?"capture":"playback")} packets={Packets} application_pcm_bytes={PayloadBytes} suppressed_silent_frames={SuppressedSilentFrames} device_retries={deviceRestarts} late_drops={lateDrops} buffered_frames={incoming.BufferedFrames}");}
+    async Task Join(){await Task.WhenAll(transport,deviceDone.Task);Log($"audio_session role={(sending?"capture":"playback")} packets={Packets} codec={(useOpus?"opus":"pcm")} transport={(datagrams is null ? "reliable" : "quic-datagram")} application_payload_bytes={PayloadBytes} plc={PlcFrames} fec={FecFrames} suppressed_silent_frames={SuppressedSilentFrames} send_queue_depth={outgoing.Reader.Count} device_retries={deviceRestarts} late_drops={lateDrops} buffered_frames={incoming.BufferedFrames}");}
     public async ValueTask DisposeAsync(){if(Interlocked.Exchange(ref disposed,1)!=0){await Completion;return;}Stop();await Completion;lifetime.Dispose();}
 }

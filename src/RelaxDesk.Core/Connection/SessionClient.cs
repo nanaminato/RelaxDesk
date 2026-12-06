@@ -53,19 +53,23 @@ public sealed class SessionClient : IDisposable
     DatagramVideoChannel? datagramVideo;
     QuicSendStatistics? hostSend;
     VideoQueueStatistics? hostVideoQueue;
+    AudioSendQueueStatistics? hostAudioQueue;
+    public AudioSendQueueStatistics? HostAudioQueue => Volatile.Read(ref hostAudioQueue);
     public VideoQueueStatistics? HostVideoQueue => Volatile.Read(ref hostVideoQueue);
 
     public void ObserveControlPong(Packet pong)
     {
-        if (pong.QuicSend is null && pong.VideoQueue is null && pong.VideoFallbackReason is null) return;
+        if (pong.QuicSend is null && pong.VideoQueue is null && pong.VideoFallbackReason is null && pong.AudioSendQueue is null) return;
         if (pong.Sequence <= 0 || pong.QuicSend is { } sample && (datagramVideo is null || !sample.IsValid) ||
             pong.VideoQueue is { IsValid: false } ||
+            pong.AudioSendQueue is { } audioQueue && (SystemAudioOpusBitrate == 0 || !audioQueue.IsValid) ||
             pong.VideoFallbackReason is not (null or "udp-persistent-loss" or "udp-recovered-persistent-loss" or "udp-frame-too-large" or "udp-host-send-interrupted" or TcpVideoFallbackProtocol.Reason) ||
-            pong != new Packet("pong-v2", pong.Sequence, QuicSend: pong.QuicSend, VideoQueue: pong.VideoQueue, VideoFallbackReason: pong.VideoFallbackReason))
-            throw new InvalidDataException("Invalid Host video statistics");
+            pong != new Packet("pong-v2", pong.Sequence, QuicSend: pong.QuicSend, VideoQueue: pong.VideoQueue, VideoFallbackReason: pong.VideoFallbackReason, AudioSendQueue: pong.AudioSendQueue))
+            throw new InvalidDataException("Invalid Host media statistics");
         if (pong.QuicSend is not null && Video.TransportName == "UDP")
             Volatile.Write(ref hostSend, pong.QuicSend);
         if (pong.VideoQueue is not null) Volatile.Write(ref hostVideoQueue, pong.VideoQueue);
+        Volatile.Write(ref hostAudioQueue, pong.AudioSendQueue);
         if (pong.VideoFallbackReason is { } fallback && Video.TransportName == "TCP/TLS")
         {
             if (Interlocked.CompareExchange(ref videoFallback, fallback, "udp-host-fallback") != "udp-host-fallback" &&
@@ -102,7 +106,7 @@ public sealed class SessionClient : IDisposable
     public SessionPath FilePath => DescribeAttachment(FileUsesQuic, FileUsesDirectTcp);
     public SessionPath ClipboardPath => DescribeAttachment(Volatile.Read(ref clipboardRecovered) == 0 && ClipboardUsesQuic,
         Volatile.Read(ref clipboardOnDirectTcp) != 0);
-    public SessionPath AudioPath => DescribeAttachment(Volatile.Read(ref audioRecovered) == 0 && AudioUsesQuic,
+    public SessionPath AudioPath => DescribeAttachment(Volatile.Read(ref audioRecovered) == 0 && (AudioUsesQuic || AudioUsesDatagrams),
         Volatile.Read(ref audioRecovered) == 0 && AudioUsesDirectTcp);
 
     SessionPath DescribeAttachment(bool quic, bool directTcp) => ActiveTransport is DeviceRelayTransport
@@ -175,6 +179,15 @@ public sealed class SessionClient : IDisposable
     public bool SupportsClipboardImagePull { get; private set; }
     public SslStream? ClipboardPullData { get; private set; }
     public bool RequestClipboardRecovery { get; init; }
+    public SystemAudioQuality AudioQuality { get; init; } = SystemAudioQuality.Automatic;
+    public bool RequestAudioDatagrams { get; init; }
+    public OpusAudioDatagrams? AudioDatagrams { get; private set; }
+    int audioDatagramDrainStarted;
+    public bool AudioUsesDatagrams => AudioDatagrams is not null && Volatile.Read(ref audioRecovered) == 0;
+
+    public bool SupportsSystemOpus { get; init; }
+    public int SystemAudioOpusBitrate { get; private set; }
+
     public bool RequestAudioRecovery { get; init; }
     public bool RequestFileRecovery { get; init; }
     public bool SupportsFileRecovery { get; private set; }
@@ -202,6 +215,8 @@ public sealed class SessionClient : IDisposable
         catch { stream.Dispose(); throw; }
     }
 
+    public int AudioRecoveryCount => Volatile.Read(ref audioRecovered);
+
     public bool SupportsAudioRecovery { get; private set; }
     long lastAudioOffer;
     int audioRecovered;
@@ -221,7 +236,8 @@ public sealed class SessionClient : IDisposable
             await Wire.Write(stream, new(AudioRecoveryProtocol.BindKind, offer.Sequence, Text: offer.Text), deadline.Token);
             if (await Wire.Read(stream, deadline.Token, 8192) != new Packet(AudioRecoveryProtocol.ApprovedKind, offer.Sequence))
                 throw new AuthenticationException("Audio recovery binding rejected");
-            Volatile.Write(ref audioRecovered, 1);
+            AudioDatagrams?.Retire();
+            Interlocked.Increment(ref audioRecovered);
             return stream;
         }
         catch { stream.Dispose(); throw; }
@@ -708,6 +724,11 @@ public sealed class SessionClient : IDisposable
         if (requestDirectAfterTcpReconnect) offeredCodecs = [.. offeredCodecs, QuicRecoveryProtocol.DirectAfterTcpReconnectCapability];
         bool requestAudioRecovery = userName is not null && RequestAudioRecovery &&
             requestedFeatures.Contains(SessionCapabilities.SystemAudio);
+        string? opusOffer = userName is not null && SupportsSystemOpus &&
+            requestedFeatures.Contains(SessionCapabilities.SystemAudio) ? SystemAudioFormat.Offer(AudioQuality) : null;
+        if (opusOffer is not null) offeredCodecs = [.. offeredCodecs, opusOffer];
+        bool requestAudioDatagrams = RequestAudioDatagrams && requestAudioRecovery && opusOffer is not null;
+        if (requestAudioDatagrams) offeredCodecs = [.. offeredCodecs, OpusAudioDatagrams.Capability];
         if (requestAudioRecovery) offeredCodecs = [.. offeredCodecs, AudioRecoveryProtocol.Capability];
         if (requestFileRecovery) offeredCodecs = [.. offeredCodecs, FileRecoveryProtocol.Capability];
         try
@@ -845,10 +866,20 @@ public sealed class SessionClient : IDisposable
         if (recoveryMarkers > 1 || supportsIceRecovery && (!(requestIceRecovery || requestIceAfterTcpReconnect) || approval.QuicPort != 0 ||
             approval.IceVideo is not null || approval.QuicRecovery is not null))
             throw new AuthenticationException("Invalid ICE recovery negotiation");
+        string[] audioFormatMarkers = approval.Capabilities.Where(SystemAudioFormat.IsOpusOffer).ToArray();
+        if (audioFormatMarkers.Length > 1 || audioFormatMarkers.Length == 1 &&
+            (audioFormatMarkers[0] != opusOffer || approval.AudioTicket is null ||
+             approval.Features?.Contains(SessionCapabilities.SystemAudio) != true))
+            throw new AuthenticationException("Invalid system audio format negotiation");
+        SystemAudioOpusBitrate = SystemAudioFormat.ParseBitrate(audioFormatMarkers.SingleOrDefault());
         int audioRecoveryMarkers = approval.Capabilities.Count(value => value == AudioRecoveryProtocol.Capability);
         if (audioRecoveryMarkers > 1 || audioRecoveryMarkers != 0 && (!requestAudioRecovery || approval.AudioTicket is null))
             throw new AuthenticationException("Invalid audio recovery negotiation");
         SupportsAudioRecovery = audioRecoveryMarkers == 1;
+        int datagramAudioMarkers = approval.Capabilities.Count(value => value == OpusAudioDatagrams.Capability);
+        if (datagramAudioMarkers > 1 || datagramAudioMarkers == 1 &&
+            (!requestAudioDatagrams || !SupportsAudioRecovery || SystemAudioOpusBitrate == 0 || approval.QuicPort == 0))
+            throw new AuthenticationException("Invalid audio datagram negotiation");
         int fileRecoveryMarkers = approval.Capabilities.Count(value => value == FileRecoveryProtocol.Capability);
         if (fileRecoveryMarkers > 1 || fileRecoveryMarkers == 1 && (!requestFileRecovery || !approval.FileResume || approval.DataTicket is null))
             throw new AuthenticationException("Invalid file recovery negotiation");
@@ -880,7 +911,7 @@ public sealed class SessionClient : IDisposable
         SupportsLosslessRgbDelta = rgbDeltaMarkers == 1;
         string[] acceptedCodecs = approval.Capabilities.Where(value =>
             value != IceVideoProtocol.RefreshCapability && value != QuicRecoveryProtocol.IceCapability &&
-            value != AudioRecoveryProtocol.Capability && value != TcpVideoFallbackProtocol.Capability &&
+            value != OpusAudioDatagrams.Capability && !SystemAudioFormat.IsOpusOffer(value) && value != AudioRecoveryProtocol.Capability && value != TcpVideoFallbackProtocol.Capability &&
             value != TcpVideoFallbackProtocol.KeepAliveCapability && value != FileRecoveryProtocol.Capability &&
             value != ControlFallbackChannel.Capability && value != ControlFallbackChannel.KeepAliveCapability &&
             value != DirectControlMigration.Capability && value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability).ToArray();
@@ -1027,7 +1058,11 @@ public sealed class SessionClient : IDisposable
                 if (candidate is not null)
                 {
                     quic = candidate;
-                    Video = datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, candidate.ReceiveAsync, DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke());
+                    if (datagramAudioMarkers == 1 && OpusAudioDatagrams.CanCarry(budget, SystemAudioOpusBitrate))
+                        AudioDatagrams = new(candidate, budget, approval.AudioTicket!);
+                    var receiveVideo = AudioDatagrams is { } datagramAudio
+                        ? datagramAudio.ReceiveVideo : (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
+                    Video = datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo, DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke());
                     candidate = null;
                 }
             }
@@ -1057,13 +1092,20 @@ public sealed class SessionClient : IDisposable
             var tcpVideo = new TcpTlsVideoChannel(Media, DisplayVersion != 0, VideoVersion != 0);
             var standbyWriter = tcpKeepAliveMarkers == 1 && !initialDirectTcpVideo && (standby || SupportsQuicRecovery)
                 ? new TcpVideoStandbyWriter(Media) : null;
+            CancellationToken audioDrainToken = lifetime.Token;
             Video = standby || SupportsQuicRecovery
                 ? new AutoFallbackVideoChannel(standby ? Video : null, tcpVideo, Media, () =>
                 {
                     CloseRecoveredVideo();
-                    if (!ControlUsesQuic && !FileUsesQuic && !ClipboardUsesQuic && !clipboardPullUsesQuic && !AudioUsesQuic)
+                    if (!ControlUsesQuic && !FileUsesQuic && !ClipboardUsesQuic && !clipboardPullUsesQuic && !AudioUsesQuic && !AudioUsesDatagrams)
                         CloseQuic();
-                }, reason => VideoFallback = reason, SupportsQuicRecovery, standbyWriter: standbyWriter)
+                }, reason => VideoFallback = reason, SupportsQuicRecovery, standbyWriter: standbyWriter,
+                    udpReadStopped: () =>
+                    {
+                        if (AudioUsesDatagrams && AudioDatagrams is { } audio &&
+                            Interlocked.Exchange(ref audioDatagramDrainStarted, 1) == 0)
+                            _ = audio.DrainAfterVideoFallback(audioDrainToken);
+                    })
                 : tcpVideo;
             if (standbyWriter is not null) StartStandbyKeepAlive(standbyWriter);
             if (tcpFallbackMarkers == 1)
@@ -1123,6 +1165,7 @@ public sealed class SessionClient : IDisposable
                 ushort? priority = kind switch
                 {
                     SessionStreamKind.Control => QuicAttachment.ControlPriority,
+                    SessionStreamKind.Audio when SystemAudioOpusBitrate != 0 => QuicAttachment.AudioPriority,
                     SessionStreamKind.File or SessionStreamKind.ClipboardPull => QuicAttachment.FilePriority,
                     _ => null
                 };
@@ -1171,7 +1214,7 @@ public sealed class SessionClient : IDisposable
                 if(await Wire.Read(AudioData,audioAttach.Token,8*1024)!=new Packet("audio-approved-v2"))throw new AuthenticationException("Audio binding rejected");
             }
             catch(Exception e)when(!ct.IsCancellationRequested&&e is IOException or AuthenticationException or OperationCanceledException or SocketException)
-            {AudioData?.Dispose();AudioData=null;AudioUsesQuic=false;AudioFailure=e.GetType().Name;}
+            {AudioData?.Dispose();AudioData=null;AudioUsesQuic=false;AudioDatagrams?.Retire();AudioDatagrams=null;AudioFailure=e.GetType().Name;}
         }
         if (tryQuicControl && await SelectQuicAttachment(SessionStreamKind.Control, "session-control", "control") is { } quicControl)
         {

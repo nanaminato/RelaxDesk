@@ -13,6 +13,11 @@ if (args is ["--clipboard-recovery-tls"])
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
     return;
 }
+if (args is ["--audio-core-contracts"])
+{
+    Console.WriteLine($"PASS {await AudioChecks.Run() + await AudioDatagramChecks.Run()} audio protocol and playout checks");
+    return;
+}
 if (args is ["--audio-recovery-tls"])
 {
     Console.WriteLine($"PASS {await UnifiedSessionChecks.Run(audioRecoveryOnly: true)} TLS audio recovery and session profile checks");
@@ -424,6 +429,7 @@ count += await ServiceDesktopChecks.Run();
 count += RecoveryChecks.Run();
 count += WorkerRestartChecks.Run();
 count += await AudioChecks.Run();
+count += await AudioDatagramChecks.Run();
 count += await MicrophoneChecks.Run();
 count += AudioSessionChecks.Policies();
 count += ConnectionHistoryChecks.Run();

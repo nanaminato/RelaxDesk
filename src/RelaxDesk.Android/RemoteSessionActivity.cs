@@ -694,7 +694,11 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
         RemoteDesktopSession PrepareSession()
         {
-            var prepared = new RemoteDesktopSession { OriginalPicture = originalPicture };
+            var prepared = new RemoteDesktopSession
+            {
+                OriginalPicture = originalPicture,
+                AudioQuality = AudioQualityPreference.Read(this)
+            };
             prepared.ConfigureVideo(videoPreferences);
             session = prepared;
             viewport.ResetPointer();

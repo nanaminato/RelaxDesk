@@ -48,13 +48,19 @@ jobs:
         if: matrix.deployment == 'framework-dependent'
         shell: pwsh
         run: dotnet run --project src/RelaxDesk.Smoke -c Release -- --virtual-microphone-authorization
+      - name: Build the pinned Opus library
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/source
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/build-microphone-opus.ps1
       - name: Publish role ZIPs and compile standard installers
         shell: pwsh
         env:
           ROLE_DEPLOYMENT: ${{ matrix.deployment }}
         run: |
           $selfContained = $env:ROLE_DEPLOYMENT -eq 'self-contained'
-          ./scripts/package-roles.ps1 -OutputDirectory build/standard-roles -SelfContained:$selfContained
+          ./scripts/package-roles.ps1 -OutputDirectory build/standard-roles -SelfContained:$selfContained -OpusDirectory build/opus/codec
           ./scripts/package-installers.ps1 -RoleDirectory build/standard-roles -OutputDirectory build/standard-installers -RelaxPackSourceDirectory build/RelaxPack
       - name: Verify the two standard installers
         shell: pwsh

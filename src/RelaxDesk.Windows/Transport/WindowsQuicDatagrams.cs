@@ -124,7 +124,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         }
     }
 
-    // Send is single-producer. The native API owns a copy before returning.
+    // Each producer owns its input buffer. The native API copies it before returning.
     public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
         SendAsync(data, cancellation, null);
 

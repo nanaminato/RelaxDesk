@@ -9,6 +9,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     AudioStreamSession? audioSession;
+    AudioPlaybackClock? audioPlaybackClock;
     bool sessionSupportsMicrophone;
     internal Func<IAudioEndpoint>? AudioSinkForVerification{get;set;}
     double audioVolume=1;bool audioMuted;
@@ -16,13 +17,15 @@ public sealed partial class ViewerWindow
     {
         if(!gate.Allows(SessionCapabilities.SystemAudio))return;
         if(connection.AudioData is null){gate.RevokeFeature(SessionCapabilities.SystemAudio);if(connection.AudioFailure is{} reason)ViewerSessionLog.Record("audio-attach-disabled",new IOException(reason));return;}
-        StartAudioStream(traffic!, connection.SupportsAudioRecovery, metrics, ct, connection.DiagnosticSessionId);
+        audioPlaybackClock = new();
+        StartAudioStream(traffic!, connection.SupportsAudioRecovery, metrics, ct, connection.DiagnosticSessionId, connection.SystemAudioOpusBitrate, connection.AudioDatagrams);
     }
-    void StartAudioStream(Stream traffic, bool recoverable, PipelineMetrics metrics, CancellationToken ct, string? diagnosticSessionId)
+    void StartAudioStream(Stream traffic, bool recoverable, PipelineMetrics metrics, CancellationToken ct, string? diagnosticSessionId, int opusBitrate, OpusAudioDatagrams? datagrams = null)
     {
         var sound=new AudioStreamSession(traffic,false,AudioSinkForVerification??(()=>new WindowsAudio(false) { PlaybackQueueMeasured = ms => metrics.Add("audio_output_queue", ms) }),ct,message=>ViewerSessionLog.Record("audio-disabled",new IOException(message)),synchronizeVideo:true,
             frameDiagnostic: diagnosticSessionId is not null && DiagnosticLogSetting.Viewer.Enabled
-                ? line => ViewerSessionLog.Record($"{line} session_id={diagnosticSessionId}") : null);
+                ? line => ViewerSessionLog.Record($"{line} session_id={diagnosticSessionId}") : null, opusBitrate: opusBitrate, datagrams: datagrams,
+            estimatedSkewMeasured: ms => metrics.Add("audio_video_submit_skew", ms), playbackClock: audioPlaybackClock);
         audioSession=sound;sound.SetVolume(audioVolume,audioMuted);
         _=sound.Completion.ContinueWith(_=>Dispatcher.BeginInvoke(()=>
         {
@@ -42,7 +45,7 @@ public sealed partial class ViewerWindow
                 if (!ReferenceEquals(sessionPermissions, gate) || ct.IsCancellationRequested || !gate.Allows(SessionCapabilities.SystemAudio)) return;
                 await EndAudio();
                 if (ct.IsCancellationRequested || !gate.Allows(SessionCapabilities.SystemAudio)) return;
-                StartAudioStream(new TrafficAccountingStream(replacement!, sharedCounters: counters), recoverable: true, metrics, ct, connection.DiagnosticSessionId);
+                StartAudioStream(new TrafficAccountingStream(replacement!, sharedCounters: counters), recoverable: true, metrics, ct, connection.DiagnosticSessionId, connection.SystemAudioOpusBitrate);
                 replacement = null;
                 RefreshAudioToolbar();
             }).Task.Unwrap();

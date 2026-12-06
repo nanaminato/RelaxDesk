@@ -43,4 +43,13 @@
     <Error Condition="!Exists('$(RelaxDeskMobileNativeDir)/$(_IceAbi)/%(_IceAsset.Identity)')"
            Text="Missing ICE package asset: $(_IceAbi)/%(_IceAsset.Identity). Build native Android QUIC components first." />
   </Target>
+  <Target Name="RequireOpusRuntime" BeforeTargets="PrepareForBuild" Condition="'$(RelaxDeskRequireOpus)' == 'true'">
+    <PropertyGroup>
+      <_OpusAbi Condition="'$(RuntimeIdentifier)' == 'android-arm64'">arm64-v8a</_OpusAbi>
+      <_OpusAbi Condition="'$(RuntimeIdentifier)' == 'android-x64'">x86_64</_OpusAbi>
+      <_OpusAssets>$(RelaxDeskMobileNativeDir)/$(_OpusAbi)</_OpusAssets>
+    </PropertyGroup>
+    <Error Condition="'$(_OpusAbi)' == '' or '$(RelaxDeskMobileNativeDir)' == '' or !Exists('$(_OpusAssets)/libopus.so') or !Exists('$(_OpusAssets)/notices/OPUS-COPYING.txt')"
+           Text="Build the Android Opus library and notice for the selected ABI with scripts/build-android-opus.ps1." />
+  </Target>
 </Project>

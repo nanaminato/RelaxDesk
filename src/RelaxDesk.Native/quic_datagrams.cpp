@@ -273,7 +273,11 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_send(Endpoint* self, const uint
     HRESULT status = rd_quic_ready(self, &budget);
     if (FAILED(status)) return status;
     if (length > budget) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
-    if (self->sending.fetch_add(1) >= QueueCap) {
+    // RDB1 is the system audio datagram type. Reserve room for short audio packets
+    // when video is producing a burst of fragments on the same connection.
+    const bool audio = length >= 32 && std::memcmp(data, "RDB1", 4) == 0;
+    const size_t limit = audio ? QueueCap : QueueCap - 8;
+    if (self->sending.fetch_add(1) >= limit) {
         --self->sending;
         return Retry;
     }
@@ -281,7 +285,8 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_send(Endpoint* self, const uint
     if (!packet) { --self->sending; return E_OUTOFMEMORY; }
     std::memcpy(packet->data.bytes.data(), data, length);
     packet->buffer = { length, packet->data.bytes.data() };
-    status = self->api->DatagramSend(self->connection.load(), &packet->buffer, 1, QUIC_SEND_FLAG_NONE, packet);
+    const auto flags = audio ? QUIC_SEND_FLAG_DGRAM_PRIORITY : QUIC_SEND_FLAG_NONE;
+    status = self->api->DatagramSend(self->connection.load(), &packet->buffer, 1, flags, packet);
     if (FAILED(status)) {
         delete packet;
         --self->sending;

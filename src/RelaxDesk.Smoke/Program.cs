@@ -28,6 +28,11 @@ if(args is ["--capture-refresh-contracts"]){try{RelaxDesk.Windows.CaptureRefresh
 if(args is [var videoHost,"--video-settings",var videoMode]){try{if(videoMode is not ("h264" or "deflate" or "static"))throw new ArgumentException("Video test codec");await VideoSettingsSmoke.Run(videoHost,videoMode=="deflate",videoMode=="static");}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
 if(args is ["--history-store-contracts",var historyFixtures]){try{await RelaxDesk.Windows.ConnectionHistoryContracts.Run(historyFixtures);}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
 if(args is ["--audio-device-contracts"]){try{await RelaxDesk.Windows.AudioDeviceContracts.Run().WaitAsync(TimeSpan.FromSeconds(15));}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
+if (args is [var streamAudioHost, "--quic-stream-audio-recovery-smoke"]) { await AudioRecoverySmoke.Run(streamAudioHost, opus: true, quicStream: true); return; }
+if (args is [var noUdpAudioHost, "--udp-unavailable-audio-smoke"]) { await AudioRecoverySmoke.Run(noUdpAudioHost, opus: true, udpUnavailable: true); return; }
+if (args is [var udpAudioHost, "--datagram-audio-recovery-smoke"]) { await AudioRecoverySmoke.Run(udpAudioHost, opus: true, datagrams: true); return; }
+if (args is [var opusRecoveryHost, "--opus-audio-recovery-smoke"]) { await AudioRecoverySmoke.Run(opusRecoveryHost, opus: true); return; }
+if (args is ["--system-audio-codec-benchmark"]) { await RelaxDesk.Windows.SystemAudioCodecBenchmark.Run(); return; }
 if (args is [var audioRecoveryHost, "--audio-recovery-smoke"]) { await AudioRecoverySmoke.Run(audioRecoveryHost); return; }
 if (args is [var reconnectHost, "--direct-quic-reconnect", "upgrade" or "legacy" or "tcp" or "cancel" or "probe-failure"])
 {

@@ -40,12 +40,14 @@ jobs:
           : "${ANDROID_NDK_LATEST_HOME:?Runner Android NDK is required}"
           cat "$ANDROID_NDK_LATEST_HOME/source.properties"
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" bash scripts/build-android-quic.sh arm64-v8a
+          git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/source
+          pwsh -NoProfile -File scripts/build-android-opus.ps1 -NdkDirectory "$ANDROID_NDK_LATEST_HOME" -Abi arm64-v8a
       - name: Package and verify ARM64 APK
         run: |
           set -euo pipefail
           dotnet workload install android --skip-manifest-update --source https://api.nuget.org/v3/index.json
           dotnet build src/RelaxDesk.Android -c Release -r android-arm64 --artifacts-path build/arm64-ice-package \
-            -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true \
+            -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true -p:RelaxDeskRequireOpus=true \
             -p:RelaxDeskMobileNativeDir="$PWD/build/android-native" \
             -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
           apk="$PWD/build/arm64-ice-package/bin/RelaxDesk.Android/release_android-arm64/com.relaxdesk.viewer.probe-Signed.apk"

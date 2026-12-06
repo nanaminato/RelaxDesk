@@ -1,3 +1,4 @@
+using RelaxDesk.Core;
 using RelaxDesk.SharedUI;
 using System.IO;
 using System.Windows.Controls;
@@ -29,6 +30,7 @@ public sealed partial class ViewerWindow
             check.Checked += (_, _) => SavePreferences();
             check.Unchecked += (_, _) => SavePreferences();
         }
+        audioQuality.SelectionChanged += (_, _) => SavePreferences();
         pictureMode.SelectionChanged += (_, _) => SavePreferences();
         networkMode.SelectionChanged += (_, _) => SavePreferences();
         fileRateLimit.SelectionChanged += (_, _) => SavePreferences();
@@ -46,6 +48,7 @@ public sealed partial class ViewerWindow
             var controls = PreferenceChecks();
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
             networkMode.SelectedIndex = preferences.Network; fileRateLimit.SelectedIndex = preferences.FileRate;
+            audioQuality.SelectedIndex = (int)preferences.AudioQuality;
             pictureMode.SelectedIndex = preferences.H264444 ? 2 : preferences.RgbLossless ? 1 : 0;
             ApplyVideoPreferenceValues();
             viewport = new(preferences.Zoom, 0, 0);
@@ -90,6 +93,7 @@ public sealed partial class ViewerWindow
             FileRate = Math.Max(0, fileRateLimit.SelectedIndex), Zoom = CurrentViewport.Zoom,
             FramesPerSecond = videoFrameRate.SelectedValue is int fps ? fps : preferences.FramesPerSecond,
             Bitrate = videoBitrate.SelectedValue is int bitrate ? bitrate : preferences.Bitrate,
+            AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : preferences.AudioQuality,
             RgbLossless = pictureMode.SelectedIndex == 1,
             H264444 = pictureMode.SelectedIndex == 2,
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,

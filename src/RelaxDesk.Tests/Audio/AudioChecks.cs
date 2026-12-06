@@ -32,6 +32,64 @@ internal static class AudioChecks
         try{buffer.Push(sample with{Sequence=101});throw new Exception("Flush reset replay state");}catch(InvalidDataException){count++;}
         Check(new AudioJitterBuffer().BufferedFrames==0);
         Check(new AudioJitterBuffer().DiscontinuitySequence==0);
+        count += await CheckOpusStream();
         return count;
+    }
+
+    static async Task<int> CheckOpusStream()
+    {
+        int assertions = 0;
+        void Check(bool valid)
+        {
+            if (!valid) throw new InvalidDataException("Opus audio stream contract failed");
+            assertions++;
+        }
+
+        var writer = new OpusAudioStream();
+        writer.Payload.Span[..3].Fill(0x42);
+        using var stream = new MemoryStream();
+        await writer.Write(stream, 3, 1, 100, true, default);
+        byte[] packet = stream.ToArray();
+        var reader = new OpusAudioStream();
+        stream.Position = 0;
+        var header = await reader.Read(stream, default);
+        Check(header == (3, 1L, 100L, true));
+        Check(reader.Payload.Span[..3].SequenceEqual(new byte[] { 0x42, 0x42, 0x42 }));
+
+        async Task Reject(OpusAudioStream protocol, byte[] input)
+        {
+            try
+            {
+                await protocol.Read(new MemoryStream(input), default);
+                throw new Exception("Invalid Opus stream packet accepted");
+            }
+            catch (Exception error) when (error is InvalidDataException or EndOfStreamException)
+            {
+                assertions++;
+            }
+        }
+
+        await Reject(reader, packet); // Replay across a discontinuity.
+        await Reject(new(), packet[..^1]);
+        foreach (int index in new[] { 0, 11, 19, 21, 22 })
+        {
+            byte[] invalid = (byte[])packet.Clone();
+            invalid[index] = 0xff;
+            await Reject(new(), invalid);
+        }
+        byte[] skipped = (byte[])packet.Clone();
+        skipped[4] = 3;
+        skipped[22] = 0;
+        await Reject(reader, skipped);
+        byte[] regressed = (byte[])packet.Clone();
+        regressed[4] = 2;
+        regressed[12] = 99;
+        regressed[22] = 0;
+        await Reject(reader, regressed);
+        Check(SystemAudioFormat.ParseBitrate(SystemAudioFormat.Offer(SystemAudioQuality.Automatic)) == 128_000);
+        Check(SystemAudioFormat.ParseBitrate(SystemAudioFormat.Offer(SystemAudioQuality.DataSaver)) == 64_000);
+        Check(SystemAudioFormat.ParseBitrate(SystemAudioFormat.Offer(SystemAudioQuality.High)) == 256_000);
+        Check(SystemAudioFormat.Offer(SystemAudioQuality.Lossless) is null);
+        return assertions;
     }
 }

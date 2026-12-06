@@ -19,6 +19,7 @@ public sealed record ViewerPreferences
     public int Bitrate { get; init; } = 8_000_000;
     public int? VideoMaximumHeight { get; init; }
     public bool AutomaticVideoQuality { get; init; }
+    public SystemAudioQuality AudioQuality { get; init; }
     public bool RgbLossless { get; init; }
     public bool H264444 { get; init; }
     public string? MicrophoneDeviceId { get; init; }
@@ -28,7 +29,7 @@ public sealed record ViewerPreferences
 
     public void Validate()
     {
-        if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !new ViewportOptions(Zoom).Valid)
+        if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));
         if (!double.IsFinite(MicrophoneGain) || MicrophoneGain is < 0 or > 1 ||

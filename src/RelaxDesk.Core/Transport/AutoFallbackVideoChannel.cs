@@ -5,7 +5,7 @@ namespace RelaxDesk.Core;
 internal sealed class AutoFallbackVideoChannel(
     IVideoFrameChannel? initialUdp, IVideoFrameChannel tcp, Stream standby,
     Action closeUdp, Action<string?> reportFallback, bool allowRecovery = false, bool directTcpInitial = false,
-    TcpVideoStandbyWriter? standbyWriter = null) : IVideoFrameChannel
+    TcpVideoStandbyWriter? standbyWriter = null, Action? udpReadStopped = null) : IVideoFrameChannel
 {
     Task<MediaFrame>? standbyFrame;
     IVideoFrameChannel? udp = initialUdp;
@@ -37,6 +37,7 @@ internal sealed class AutoFallbackVideoChannel(
         var datagram = udp.Read(stopUdpRead.Token);
         string reason = "udp-host-fallback";
         bool viewerRequestedFallback = false;
+        bool committedFallback = false;
         try
         {
             while (await Task.WhenAny(pendingStandby, datagram).WaitAsync(cancellation) == pendingStandby || pendingStandby.IsCompleted)
@@ -93,6 +94,7 @@ internal sealed class AutoFallbackVideoChannel(
             standbyFrame = null;
             lastTcpSequence = recovered.Sequence;
             Volatile.Write(ref udp, null);
+            committedFallback = true;
             Interlocked.Increment(ref transportRevision);
             return recovered;
         }
@@ -101,6 +103,7 @@ internal sealed class AutoFallbackVideoChannel(
             stopUdpRead.Cancel();
             try { await datagram; }
             catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException) { }
+            if (committedFallback) udpReadStopped?.Invoke();
         }
     }
 

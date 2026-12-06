@@ -16,6 +16,7 @@ public interface IQuicReliableStreams
 public static class QuicAttachment
 {
     public const ushort ControlPriority = ushort.MaxValue;
+    public const ushort AudioPriority = 32768;
     public const ushort FilePriority = 0;
 
     const string Choice = "quic-file-choice-v1";
