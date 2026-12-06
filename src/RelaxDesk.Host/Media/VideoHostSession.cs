@@ -2469,7 +2469,10 @@ internal static class VideoHostSession
                         ct.WaitHandle.WaitOne(60)) break;
                     if(video?.Pending==activeVideo&&++videoKeyAttempts>60)throw new InvalidDataException("Video settings keyframe boundary unavailable");
                     if (backend == "test-producer-failure" && sequence >= 4) throw new InvalidDataException("Injected producer failure after four frames");
-                    if (backend == "test-runtime-fallback" && encoder?.Hardware == true && sequence >= 4) throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
+                    if (encoder?.Hardware == true &&
+                        (backend == "test-runtime-fallback" && sequence >= 4 ||
+                         backend == "test-pending-encoder-fallback" && video?.Pending == activeVideo))
+                        throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
                     if (highChroma is not null && !serviceSecure)
                     {
                         byte[] chromaPixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);

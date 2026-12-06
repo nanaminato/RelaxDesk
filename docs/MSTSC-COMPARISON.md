@@ -295,7 +295,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| PR1 | `VideoProfile` 协议、Host 夹取、默认等价现有行为（全 Auto） | `RelaxDesk.Tests --video-settings` 覆盖协议、策略与自动画质；`--video-settings-contracts <Host.dll> h264` 验证默认连接与配置切换；`encoder-runtime-fallback` 验证 Host 主动回退 |
+| PR1 | `VideoProfile` 协议、Host 夹取、默认等价现有行为（全 Auto） | `RelaxDesk.Tests --video-settings` 覆盖协议、策略与自动画质；`--video-settings-contracts <Host.dll> h264` 验证默认连接与配置切换；`encoder-runtime-fallback` 验证 Host 主动回退；`encoder-pending-fallback` 注入待确认期间的硬件编码故障，验证请求码率在软件关键帧呈现后生效，且 Viewer 显示回退原因 |
 | PR2 | Viewer 档位 + 编码器/解码选择 + 实际路径显示 | 契约测试覆盖档位映射与持久化；手工验证菜单同步 |
 | PR3 | Host 策略页 + 编码器能力探测 + 原因码展示 | `test-software` 端到端；双机 A/B（软/硬编）记录文字清晰度与 CPU/GPU |
 | PR4 | 码控/GOP/质量高级项 + 解码/渲染策略 | 基准对比（同负载、同码率），确认无回归 |

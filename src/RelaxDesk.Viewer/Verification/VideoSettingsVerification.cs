@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -29,6 +29,7 @@ public sealed partial class ViewerWindow
             "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
             "hardware-encode-fallback" => "test-software",
             "encoder-runtime-fallback" => "test-runtime-fallback",
+            "encoder-pending-fallback" => "test-pending-encoder-fallback",
             _ => "test-hardware"
         };
         if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add(path);
@@ -247,6 +248,23 @@ public sealed partial class ViewerWindow
                         throw new IOException("Switching to Custom modified the live parameters");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS experience presets: connection defaults, live settings, labeled deferred media changes and Custom");
+                    window.Close(); app.Shutdown(); return;
+                }
+                if (mode == "encoder-pending-fallback")
+                {
+                    var model = window.videoSettingsSession!;
+                    var initial = model.Current;
+                    const int requestedBitrate = 6_000_000;
+                    window.RequestVideoSettings(initial.FramesPerSecond, requestedBitrate);
+                    if (!model.Pending)
+                        throw new IOException("Expected a settings request in flight before the injected failure");
+                    await Until(() => model.Ready && model.Current.Generation == initial.Generation + 1 &&
+                        model.Current.Bitrate == requestedBitrate &&
+                        window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true &&
+                        window.sessionToolbar.MediaPathText.Contains(
+                            RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal));
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS pending video settings settled at a software keyframe after hardware encoder failure");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "encoder-runtime-fallback")
