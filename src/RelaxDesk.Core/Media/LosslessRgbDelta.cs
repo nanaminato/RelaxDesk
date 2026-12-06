@@ -66,6 +66,13 @@ public static class LosslessRgbDelta
     {
         var offsets = new List<(int, int)> { (0, 0) };
         if (width < 32 || height < 16) return offsets;
+        // Office scrolling keeps the columns fixed. Search near the same rows before scanning the frame.
+        var vertical = FindVerticalOffsets(current, previous, width, height);
+        if (vertical.Count > 0)
+        {
+            offsets.AddRange(vertical);
+            return offsets;
+        }
         var votes = new Dictionary<(int X, int Y), int>();
         for (int anchor = 1; anchor <= 5; anchor++)
         {
@@ -90,6 +97,45 @@ public static class LosslessRgbDelta
         offsets.AddRange(votes.Where(item => item.Key != (0, 0))
             .OrderByDescending(item => item.Value).ThenBy(item => Math.Abs(item.Key.X) + Math.Abs(item.Key.Y))
             .Take(4).Select(item => item.Key));
+        return offsets;
+    }
+
+    static List<(int X, int Y)> FindVerticalOffsets(ReadOnlySpan<uint> current, ReadOnlySpan<uint> previous, int width, int height)
+    {
+        const int sampleWidth = 8, rowSpacing = 7;
+        int range = Math.Min(256, height / 4);
+        Span<int> votes = stackalloc int[2 * range + 1];
+        votes.Clear();
+        for (int row = 1; row <= 7; row++)
+        for (int column = 1; column <= 5; column++)
+        {
+            int x = Math.Min(width - sampleWidth, width * column / 6);
+            int y = Math.Min(height - rowSpacing - 1, height * row / 8);
+            var upper = current.Slice(y * width + x, sampleWidth);
+            var lower = current.Slice((y + rowSpacing) * width + x, sampleWidth);
+            if (upper[0] == lower[0] && upper[1..].IndexOfAnyExcept(upper[0]) < 0 && lower[1..].IndexOfAnyExcept(upper[0]) < 0)
+                continue;
+            for (int dy = Math.Max(-range, -y); dy <= Math.Min(range, height - rowSpacing - 1 - y); dy++)
+            {
+                if (dy == 0) continue;
+                int index = (y + dy) * width + x;
+                if (previous.Slice(index, sampleWidth).SequenceEqual(upper) &&
+                    previous.Slice(index + rowSpacing * width, sampleWidth).SequenceEqual(lower))
+                    votes[range + dy]++;
+            }
+        }
+
+        var offsets = new List<(int, int)>();
+        for (int i = 0; i < 4; i++)
+        {
+            int best = range;
+            for (int j = 0; j < votes.Length; j++)
+                if (votes[j] > votes[best] || votes[j] == votes[best] && Math.Abs(j - range) < Math.Abs(best - range))
+                    best = j;
+            if (votes[best] < 2) break;
+            offsets.Add((0, best - range));
+            votes[best] = 0;
+        }
         return offsets;
     }
 
