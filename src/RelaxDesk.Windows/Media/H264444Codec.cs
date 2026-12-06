@@ -6,7 +6,7 @@ using RelaxDesk.Core;
 namespace RelaxDesk.Windows;
 
 // Optional independently installed FFmpeg executable. All frames and probes use bounded pipes.
-public sealed class H264444Codec
+public sealed partial class H264444Codec
 {
 
 
@@ -31,11 +31,17 @@ public sealed class H264444Codec
             }
             using var encoder = codec.CreateEncoder();
             byte[] encoded = encoder.Encode(probe, 32, 32, cancellation);
-            _ = encoder.Encode(probe, 32, 32, cancellation);
+            for (int i = 0; i < probe.Length; i += 4)
+                (probe[i], probe[i + 2]) = (probe[i + 2], probe[i]);
+            byte[] next = encoder.Encode(probe, 32, 32, cancellation);
             if (decode)
             {
-                byte[] decoded = codec.Decode(encoded, 32, 32, cancellation);
+                using var decoder = codec.CreateDecoder();
+                var decoded = new byte[probe.Length];
+                decoder.DecodeInto(encoded, 32, 32, decoded, cancellation);
                 if (decoded[0] < 220 || decoded[2] > 35 || decoded[4] > 35 || decoded[6] < 220) return null;
+                decoder.DecodeInto(next, 32, 32, decoded, cancellation);
+                if (decoded[0] > 35 || decoded[2] < 220 || decoded[4] < 220 || decoded[6] > 35) return null;
             }
             return codec;
         }
@@ -150,15 +156,13 @@ public sealed class H264444Codec
     public byte[] Decode(byte[] data, int width, int height, CancellationToken cancellation)
     {
         byte[] pixels = new byte[PixelBytes(width, height)];
-        DecodeInto(data, width, height, pixels, cancellation);
+        using var decoder = CreateDecoder();
+        decoder.DecodeInto(data, width, height, pixels, cancellation);
         return pixels;
     }
 
-    internal void DecodeInto(byte[] data, int width, int height, byte[] pixels, CancellationToken cancellation)
+    void DecodeSingleFrame(byte[] data, byte[] pixels, CancellationToken cancellation)
     {
-        int size = PixelBytes(width, height);
-        if (pixels.Length != size) throw new ArgumentException("Unexpected BGRA buffer size", nameof(pixels));
-        if (!Has444Sps(data)) throw new InvalidDataException("Missing H.264 4:4:4 SPS");
         DecodeAsync(["-threads", "2", "-max_pixels", "8294400",
             "-f", "h264", "-i", "pipe:0", "-frames:v", "1", "-threads", "2", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"],
             data, pixels, cancellation).GetAwaiter().GetResult();

@@ -54,7 +54,7 @@ public sealed class MediaDecoder : IDisposable
     readonly Action requestKeyFrame;
     readonly Action<string> diagnostic;
     H264Decoder? decoder;
-    readonly H264444Codec? chroma444;
+    readonly H264444Codec.Decoder? chroma444;
     readonly CancellationToken cancellation;
     int width, height;
     MediaCodec codec;
@@ -64,7 +64,7 @@ public sealed class MediaDecoder : IDisposable
     int videoGeneration;
     public int Generation { get; private set; }
     public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true, H264444Codec? highChroma = null, CancellationToken cancellation = default)
-    { this.requestKeyFrame = requestKeyFrame; this.diagnostic = diagnostic ?? (_ => { }); disableHardware = !preferHardware; chroma444 = highChroma; this.cancellation = cancellation; }
+    { this.requestKeyFrame = requestKeyFrame; this.diagnostic = diagnostic ?? (_ => { }); disableHardware = !preferHardware; chroma444 = highChroma?.CreateDecoder(); this.cancellation = cancellation; }
     bool Prepare(MediaFrame frame)
     {
         bool reset = continuity.NeedsKeyFrame;
@@ -76,6 +76,7 @@ public sealed class MediaDecoder : IDisposable
         if (frame.Width != width || frame.Height != height || frame.Codec != codec ||frame.DisplayGeneration!=displayGeneration||frame.VideoGeneration!=videoGeneration|| (previousHardwareEncoder is not null && previousHardwareEncoder != frame.HardwareEncoded))
         {
             if (!frame.KeyFrame) { continuity.RequireKeyFrame(); requestKeyFrame(); return false; }
+            if (codec == MediaCodec.H264444 && frame.Codec != codec) chroma444?.Reset();
             reset = true; width = frame.Width; height = frame.Height; codec = frame.Codec;displayGeneration=frame.DisplayGeneration;videoGeneration=frame.VideoGeneration;
         }
         previousHardwareEncoder = frame.HardwareEncoded;
@@ -158,5 +159,6 @@ public sealed class MediaDecoder : IDisposable
             availablePixels.Clear();
         }
         decoder?.Dispose();
+        chroma444?.Dispose();
     }
 }
