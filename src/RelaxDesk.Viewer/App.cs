@@ -85,6 +85,7 @@ public sealed class App : Application
             else if(args is ["--pipeline-failure-contracts",var pipelineHost,var pipelineStage])ViewerWindow.VerifyPipelineFailure(app,pipelineHost,pipelineStage);
             else if(args is ["--diagnostic-log-contracts",var diagnosticFixtures])DiagnosticLogVerification.Run(app,diagnosticFixtures);
             else if(args is ["--viewport-contracts"])ViewerWindow.VerifyViewport(app);
+            else if (args is ["--physical-444-bitmap-contracts"]) PhysicalChromaVerification.Run(app);
             else if(args is ["--unified-session-contracts",var unifiedHost,var unifiedOutput])ViewerWindow.VerifyUnifiedSession(app,unifiedHost,unifiedOutput);
             else if (args is ["--file-reattach-contracts", var fileReattachHost, var fileReattachOutput])
                 ViewerWindow.VerifyFileReattach(app, fileReattachHost, fileReattachOutput);
