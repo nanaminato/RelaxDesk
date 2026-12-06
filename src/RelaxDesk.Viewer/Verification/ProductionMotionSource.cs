@@ -11,7 +11,7 @@ namespace RelaxDesk.Viewer;
 internal sealed class ProductionMotionSource : IDisposable
 {
     const int SequenceBits = 12;
-    readonly OfficeMotionCaptureFixture fixture = new(SequenceBits);
+    readonly OfficeMotionCaptureFixture fixture;
     readonly long[] requestedAt = new long[1 << SequenceBits];
     readonly DispatcherTimer timer = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1d / 30) };
     readonly Window source;
@@ -20,9 +20,10 @@ internal sealed class ProductionMotionSource : IDisposable
     (int X, int Y)[] markers = [];
     int painted, firstMatched, lastMatched, matched, repeated, beforeSource;
 
-    public ProductionMotionSource()
+    public ProductionMotionSource(bool integerScroll = false)
     {
         WindowsSessionAccess.EnsureAllowed();
+        fixture = new(SequenceBits, integerScroll);
         source = fixture.CreateWindow();
         timer.Tick += (_, _) => Paint();
         source.Closed += (_, _) => timer.Stop();

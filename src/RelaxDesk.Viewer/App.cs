@@ -20,6 +20,7 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
 {
     internal string? SavedUserName { get; init; }
     internal MediaCodec? BitmapProbeCodec { get; init; }
+    internal bool BitmapProbeRgbFullFrames { get; init; }
     internal ProductionMotionSource? BitmapProbeMotion { get; init; }
     internal ISessionTransport? BitmapProbeTransport { get; init; }
     public bool VideoSettingsTest { get; init; }
@@ -147,14 +148,14 @@ public sealed class App : Application
                 ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1]);
             else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
             {
-                if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-444"])
+                if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-444" or "rgb" or "rgb-full"])
                     ViewerWindow.VerifyBitmapProbe(app, motionHost, args[^1], physicalMotion: true);
-                else if (args is ["--physical-host-bitmap-motion-tls", var shapedHost, "h264" or "h264-444", "--downstream-mbps", var rate] &&
+                else if (args is ["--physical-host-bitmap-motion-tls", var shapedHost, "h264" or "h264-444" or "rgb" or "rgb-full", "--downstream-mbps", var rate] &&
                     int.TryParse(rate, out int mbps) && mbps is > 0 and <= 1000)
                     ViewerWindow.VerifyBitmapProbe(app, shapedHost, args[2], physicalMotion: true, downstreamMbps: mbps);
                 else
                 {
-                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-444> [--downstream-mbps <1-1000>]");
+                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>]");
                     Environment.ExitCode = 2;
                 }
             }
@@ -296,7 +297,7 @@ public sealed partial class ViewerWindow : Window
             if (smoke.VideoSettingsTest) pictureMode.SelectedIndex = 0;
             if (smoke.BitmapProbeCodec is { } probeCodec)
             {
-                pictureMode.SelectedIndex = probeCodec == MediaCodec.H264444 ? 2 : 0;
+                pictureMode.SelectedIndex = probeCodec switch { MediaCodec.DeflateBgra => 1, MediaCodec.H264444 => 2, _ => 0 };
                 autoConnectionQuality.IsChecked = false;
                 startFullScreen.IsChecked = false;
             }
@@ -391,7 +392,8 @@ public sealed partial class ViewerWindow : Window
         double? recoveryFrameIntervalMs = null;
         bool autoRecoveryTest = smoke?.AutoRecoveryTest == true;
         bool videoSettingsTest = smoke?.VideoSettingsTest == true;
-        var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion) : null;
+        var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec
+            ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion, smoke.BitmapProbeRgbFullFrames) : null;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
             (smoke is null || smoke.RequireUdp || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;
@@ -422,7 +424,7 @@ public sealed partial class ViewerWindow : Window
         bool requestVideoScaling = !target.RgbLossless && highChroma is null && requestPointerSyncForVerification &&
             (!App.VerificationMode || allowVideoScalingForVerification);
         var initialVideo = PreferredVideoSettings(connectionPreferences, 1, requestVideoScaling);
-        using var connection = new SessionClient { RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferH264444 = highChroma is not null, Transport = smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var connection = new SessionClient { RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, Transport = smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: diagnosticId);
@@ -1087,7 +1089,9 @@ public sealed partial class ViewerWindow : Window
                 void KeyFrame() => Dispatcher.BeginInvoke((Action)RequestKeyFrame);
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
-                MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? !softwareDecode, highChroma, cancellation.Token); D3D11Renderer? renderer = null;
+                MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? !softwareDecode, highChroma,
+                    cancellation.Token, losslessRgbDelta: connection.SupportsLosslessRgbDelta);
+                D3D11Renderer? renderer = null;
                 bool detailedMetrics = DiagnosticLogSetting.Viewer.Detailed;
                 if (chromaStageTimingForVerification || detailedMetrics)
                     decoder.EnableChromaStageTiming();
@@ -1198,7 +1202,10 @@ public sealed partial class ViewerWindow : Window
                         metrics.Add("capture",frame.CaptureMicroseconds/1000d);metrics.Add("encode",frame.EncodeMicroseconds/1000d);
                         if(!AcceptVideoFrame(frame)){Interlocked.Increment(ref skipped);continue;}
                         string capability = frame.Codec switch { MediaCodec.H264 => "h264", MediaCodec.H264444 => "h264-444", _ => "deflate" };
-                        if (!connection.Capabilities.Contains(capability)) throw new InvalidDataException("Unnegotiated codec");
+                        if (!connection.Capabilities.Contains(capability) ||
+                            (frame.Codec == MediaCodec.DeflateBgraTiles && !connection.SupportsLosslessRgbTiles) ||
+                            (frame.Codec == MediaCodec.DeflateBgraDelta && !connection.SupportsLosslessRgbDelta))
+                            throw new InvalidDataException("Unnegotiated codec");
                         if (smoke?.SimulateGap == true && !simulatedGap && receivedFrames == 15) { simulatedGap = true; continue; }
                         if (gpu)
                         {

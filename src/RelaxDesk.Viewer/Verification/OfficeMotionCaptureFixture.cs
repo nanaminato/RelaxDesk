@@ -4,7 +4,7 @@ using System.Windows.Media;
 
 namespace RelaxDesk.Viewer;
 
-internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6) : FrameworkElement
+internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool integerScroll = false) : FrameworkElement
 {
     const double CellSize = 0.055, MarkerX = 0.08, MarkerY = 0.08, MarkerHeight = 0.10;
     readonly ImageSource officeScene = OfficeTextQuality.RenderReferenceBitmap();
@@ -25,6 +25,11 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6) : Framewo
     protected override void OnRender(DrawingContext drawing)
     {
         double scroll = ActualHeight * (sequence * 0.018 % 1);
+        if (integerScroll)
+        {
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
+            scroll = Math.Round(scroll * scale) / scale;
+        }
         drawing.DrawImage(officeScene, new Rect(0, -scroll, ActualWidth, ActualHeight));
         drawing.DrawImage(officeScene, new Rect(0, ActualHeight - scroll, ActualWidth, ActualHeight));
         for (int cell = 0; cell < sequenceBits + 2; cell++)

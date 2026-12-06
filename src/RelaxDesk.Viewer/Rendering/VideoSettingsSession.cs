@@ -45,7 +45,7 @@ public sealed partial class ViewerWindow
     }
     void VideoSettingsPresented(MediaFrame frame)
     {
-        videoSettingsSession?.Presented(frame);settingsCodec=frame.Codec;
+        videoSettingsSession?.Presented(frame);settingsCodec=VideoEncoderStatusProtocol.BaseCodec(frame.Codec);
         RefreshIndependentDisplaySettings(frame.VideoGeneration);
         TryRestoreVideoPreferences();
         ApplyPendingWindowResolution();

@@ -6,7 +6,7 @@ using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
-internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null)
+internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null, bool rgbFullFrames = false)
 {
     const int WarmupFrames = 5;
     const int SampleFrames = 60;
@@ -15,6 +15,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     PipelineMetrics? metrics;
     int submitted;
     int hardwareDecodeFrames;
+    int rgbTiles, rgbDeltas;
     long sampleStart;
     long lastSubmit;
 
@@ -25,7 +26,8 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         var frame = decoded.Frame;
         var current = (frame.Width, frame.Height, frame.DisplayGeneration, frame.VideoGeneration);
         format ??= current;
-        if (frame.Codec != expectedCodec || transport != "TCP/TLS" || format != current)
+        if (VideoEncoderStatusProtocol.BaseCodec(frame.Codec) != expectedCodec || (rgbFullFrames && frame.Codec != expectedCodec) ||
+            transport != "TCP/TLS" || format != current)
         {
             string message = $"Bitmap probe expected {expectedCodec} over TCP/TLS at a fixed size and generation, got {frame.Codec} over {transport} at {frame.Width}x{frame.Height}";
             Console.Error.WriteLine(message);
@@ -43,6 +45,8 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         if (submitted > WarmupFrames)
         {
             if (decoded.HardwareDecoded) hardwareDecodeFrames++;
+            if (frame.Codec == MediaCodec.DeflateBgraTiles) rgbTiles++;
+            if (frame.Codec == MediaCodec.DeflateBgraDelta) rgbDeltas++;
             metrics!.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
             metrics.Add("decode", decoded.DecodeMilliseconds);
             metrics.Add("bitmap_submit", submitMilliseconds);
@@ -77,10 +81,17 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             Console.Error.WriteLine($"Bitmap probe collected {submitted} of {RequiredFrames} frames including warmup");
             return false;
         }
+        if (expectedCodec == MediaCodec.DeflateBgra && !rgbFullFrames && rgbDeltas == 0)
+        {
+            Console.Error.WriteLine("RGB bitmap probe did not present a negotiated delta frame");
+            return false;
+        }
         var snapshot = metrics.Snapshot(0, 0);
         double elapsed = Stopwatch.GetElapsedTime(sampleStart, lastSubmit).TotalSeconds;
         Console.WriteLine(FormattableString.Invariant(
             $"bitmap_probe codec={expectedCodec} transport=TCP/TLS size={sample.Width}x{sample.Height} frames={snapshot.Frames} fps={snapshot.Frames / elapsed:F2} hardware_decode_frames={hardwareDecodeFrames} display_generation={sample.Display} video_generation={sample.Video} submitted_application_bytes={snapshot.ApplicationBytes}"));
+        if (expectedCodec == MediaCodec.DeflateBgra)
+            Console.WriteLine($"bitmap_probe_rgb full={snapshot.Frames - rgbTiles - rgbDeltas} tiles={rgbTiles} delta={rgbDeltas}");
         foreach (var stage in snapshot.Stages)
             Console.WriteLine(FormattableString.Invariant(
                 $"bitmap_probe_stage stage={stage.Name} samples={stage.Samples} p50_ms={stage.P50Milliseconds:F2} p95_ms={stage.P95Milliseconds:F2}"));

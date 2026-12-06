@@ -1029,6 +1029,7 @@ internal static class VideoHostSession
             await Task.Delay(Timeout.Infinite,session.Token);
         }, session.Token);
         int forceKeyFrame = 1;
+        int forceIndependentRgb = 0;
         int fallbackRequested = 0;
         string? hostFallbackReason = null;
         RecoveryProbe? currentProbe = null;
@@ -1730,7 +1731,11 @@ internal static class VideoHostSession
                         binding.Epoch == serviceDesktop.Epoch)
                         serviceDesktop.TryConfirmDisplayed(binding.Epoch);
                 }
-                else if (packet.Kind == "keyframe-v2") Interlocked.Exchange(ref forceKeyFrame, 1);
+                else if (packet.Kind == "keyframe-v2")
+                {
+                    Interlocked.Exchange(ref forceIndependentRgb, 1);
+                    Interlocked.Exchange(ref forceKeyFrame, 1);
+                }
                 else if (packet.Kind == "ping-v2")
                 {
                     var source = Volatile.Read(ref activeRecovered)?.Datagrams ??
@@ -1863,14 +1868,17 @@ internal static class VideoHostSession
                     var output = usingRecoveredUdp ? candidate!.Video : usingStandby ? standbyVideo! : videoChannel;
                     bool losslessTcp = (frame.Codec is MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles) && output is TcpTlsVideoChannel;
                     bool delta = false;
+                    // Consume refresh requests at the sender, where dropping an unsent capture cannot erase them.
                     if (losslessTcp && ReferenceEquals(output, videoChannel) &&
-                        queued.Rgb is { } current && rgbDeltaCount < 30 &&
+                        queued.Rgb is { } current && Interlocked.Exchange(ref forceIndependentRgb, 0) == 0 && rgbDeltaCount < 30 &&
                         rgbReference is { Rgb: { } previous } reference &&
                         reference.Frame.Width == frame.Width && reference.Frame.Height == frame.Height &&
                         reference.Frame.DisplayGeneration == frame.DisplayGeneration &&
                         reference.Frame.VideoGeneration == frame.VideoGeneration)
                     {
+                        long deltaStarted = Stopwatch.GetTimestamp();
                         byte[]? candidateBytes = LosslessRgbDelta.TryEncode(current, previous, frame.Width, frame.Height, reference.Frame.Sequence);
+                        frame = frame with { EncodeMicroseconds = frame.EncodeMicroseconds + (long)Stopwatch.GetElapsedTime(deltaStarted).TotalMicroseconds };
                         if (candidateBytes is not null && candidateBytes.Length < frame.Data.Length)
                         {
                             delta = true;
