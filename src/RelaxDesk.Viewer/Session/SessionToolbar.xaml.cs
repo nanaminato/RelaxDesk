@@ -254,6 +254,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         }
     }
     internal MenuItem StatisticsAction=>statistics;
+    internal MenuItem StatisticsHudAction => showStatisticsHud;
+    internal TextBlock StatisticsHud => statisticsHud;
     string mediaRate = "";
     string connectionTiming = "";
     internal string MediaRateText => mediaRate;
@@ -269,6 +271,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         openStatistics = open;
         statistics.IsEnabled = open is not null;
         statisticsSource = source;
+        showStatisticsHud.IsEnabled = source is not null;
+        if (source is null) showStatisticsHud.IsChecked = false;
         pathsChanged = onPathsChanged;
         previousStatistics = null;
         if (source is null) SetPaths(null);
@@ -291,6 +295,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         mediaRate = rate is null ? "— FPS   ·   — Mbit/s" : $"{rate.FramesPerSecond:F1} FPS   ·   {rate.ApplicationMegabitsPerSecond:F2} Mbit/s";
         string rtt = sample.ControlRtt < 0 ? "—" : $"{sample.ControlRtt:F1} ms";
         connectionTiming = $"{sample.Transport}   ·   RTT {rtt}";
+        statisticsHud.Text = $"{mediaRate}   ·   {connectionTiming}";
         statistics.ToolTip = (sample.Paths is { } paths ? paths.Describe(includeTransport: true) + "\n" : "") +
             (sample.AttachmentPaths is { } attachments ? attachments + "\n" : "") +
             mediaRate + "\n" + connectionTiming;
@@ -463,6 +468,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         };
         ShortcutMenu.Opened += (_, _) => releaseInput?.Invoke();
         statistics.Click += (_, _) => { ShortcutMenu.IsOpen = false; openStatistics?.Invoke(); };
+        showStatisticsHud.Checked += (_, _) => { statisticsHud.Visibility = Visibility.Visible; Reveal(); };
+        showStatisticsHud.Unchecked += (_, _) => { statisticsHud.Visibility = Visibility.Collapsed; UpdatePosition(); };
         ShortcutsButton.Click += (_, _) => OpenSessionMenu();
         ShortcutMenu.Closed += (_, _) => { keepUntil = DateTime.UtcNow.AddSeconds(1); MenuClosed?.Invoke(); };
         dragRegion.MouseLeftButtonDown += (_, e) =>
@@ -616,7 +623,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         else
         {
             edgeSince = null;
-            if (expanded && pin.IsChecked != true && now >= keepUntil) expanded = false;
+            if (expanded && pin.IsChecked != true && showStatisticsHud.IsChecked != true && now >= keepUntil) expanded = false;
         }
         pointerInside = inside;
         UpdatePosition();
@@ -639,7 +646,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         anchorLeft = (int)Math.Round(origin.X);
         anchorWidth = (int)Math.Round(content.ActualWidth * dpi.DpiScaleX);
         int nextWidth = Math.Min((int)Math.Round(MaximumWidth * dpi.DpiScaleX), anchorWidth);
-        int nextHeight = expanded ? (int)Math.Round(ExpandedHeight * dpi.DpiScaleY) : 2;
+        double expandedHeight = ExpandedHeight + (showStatisticsHud.IsChecked == true ? statisticsHud.Height : 0);
+        int nextHeight = expanded ? (int)Math.Round(expandedHeight * dpi.DpiScaleY) : 2;
         int nextLeft = anchorLeft + (int)Math.Round(Math.Max(0, anchorWidth - nextWidth) * preferences.HorizontalPosition);
         int nextTop = (int)Math.Round(origin.Y);
         if (!force && (left, top, width, height) == (nextLeft, nextTop, nextWidth, nextHeight)) return;

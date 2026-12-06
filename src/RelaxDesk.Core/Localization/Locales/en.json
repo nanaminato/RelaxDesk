@@ -166,6 +166,7 @@
     "Viewer.DiagnosticBundleFilter": "ZIP archive",
     "Viewer.DiagnosticBundleSaved": "Diagnostic bundle saved.",
     "Viewer.DiagnosticBundleFailed": "Could not save the diagnostic bundle.",
+    "Viewer.ShowStatisticsHud": "Show live connection statistics",
     "Viewer.StatisticsShareCopy": "Copy redacted report",
     "Viewer.StatisticsShareCopied": "Redacted report copied",
     "Viewer.HostVideoLimits": "Host video limits: {0}",

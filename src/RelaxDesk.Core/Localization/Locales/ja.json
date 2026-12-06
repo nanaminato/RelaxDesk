@@ -166,6 +166,7 @@
     "Viewer.DiagnosticBundleFilter": "ZIP アーカイブ",
     "Viewer.DiagnosticBundleSaved": "診断情報を保存しました。",
     "Viewer.DiagnosticBundleFailed": "診断情報を保存できませんでした。",
+    "Viewer.ShowStatisticsHud": "接続統計をリアルタイム表示",
     "Viewer.StatisticsShareCopy": "匿名化したレポートをコピー",
     "Viewer.StatisticsShareCopied": "匿名化したレポートをコピーしました",
     "Viewer.HostVideoLimits": "ホストの映像制限：{0}",

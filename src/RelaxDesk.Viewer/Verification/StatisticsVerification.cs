@@ -97,6 +97,21 @@ public sealed partial class ViewerWindow
                 var bar = window.sessionToolbar;
                 await Until(() => bar.StatisticsAction.IsEnabled &&
                     !bar.MediaRateText.Contains('—') && bar.ConnectionTimingText.Contains(" ms"));
+                if (!bar.StatisticsHudAction.IsEnabled || bar.StatisticsHud.Visibility != Visibility.Collapsed)
+                    throw new IOException("Live connection statistics must be available and off by default");
+                bool wasFullScreen = window.fullScreen;
+                if (!wasFullScreen) window.ToggleFullScreen();
+                double regularHeight = bar.Height;
+                bar.StatisticsHudAction.IsChecked = true;
+                if (bar.StatisticsHud.Visibility != Visibility.Visible || bar.Height <= regularHeight)
+                    throw new IOException($"Enabling live statistics did not expand the fullscreen toolbar ({bar.StatisticsHud.Visibility}, {regularHeight} → {bar.Height})");
+                if (!bar.StatisticsHud.Text.Contains(bar.MediaRateText) ||
+                    !bar.StatisticsHud.Text.Contains(bar.ConnectionTimingText))
+                    throw new IOException("Live connection statistics did not show the current rate and RTT");
+                bar.StatisticsHudAction.IsChecked = false;
+                if (bar.StatisticsHud.Visibility != Visibility.Collapsed || bar.Height != regularHeight)
+                    throw new IOException("Turning off live statistics did not restore the normal toolbar");
+                if (!wasFullScreen) window.ToggleFullScreen();
                 if (!bar.EndpointText.Contains("视频 直连 · 控制 直连") ||
                     !window.Title.Contains("视频 直连 · 控制 直连"))
                     throw new IOException("Active route missing from the connection bar or window title");

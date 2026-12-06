@@ -166,6 +166,7 @@
     "Viewer.DiagnosticBundleFilter": "Archivo ZIP",
     "Viewer.DiagnosticBundleSaved": "Diagnóstico guardado.",
     "Viewer.DiagnosticBundleFailed": "No se pudo guardar el diagnóstico.",
+    "Viewer.ShowStatisticsHud": "Mostrar estadísticas de conexión en directo",
     "Viewer.StatisticsShareCopy": "Copiar informe anonimizado",
     "Viewer.StatisticsShareCopied": "Informe anonimizado copiado",
     "Viewer.HostVideoLimits": "Límites de vídeo del anfitrión: {0}",

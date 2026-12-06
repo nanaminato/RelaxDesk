@@ -166,6 +166,7 @@
     "Viewer.DiagnosticBundleFilter": "ZIP 压缩包",
     "Viewer.DiagnosticBundleSaved": "诊断包已保存。",
     "Viewer.DiagnosticBundleFailed": "无法保存诊断包。",
+    "Viewer.ShowStatisticsHud": "显示实时连接统计",
     "Viewer.StatisticsShareCopy": "复制脱敏报告",
     "Viewer.StatisticsShareCopied": "已复制脱敏报告",
     "Viewer.HostVideoLimits": "Host 画质上限：{0}",
