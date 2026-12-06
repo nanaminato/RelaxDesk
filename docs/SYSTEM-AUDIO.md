@@ -37,3 +37,5 @@ Windows 会话统计显示音频格式、协议、路径、采样周期内的已
 Windows 角色使用已有 `scripts/build-microphone-opus.ps1` 生成 DLL，并用角色打包参数 `-OpusDirectory build/opus/codec` 随对应许可分发。系统音频没有虚拟麦克风驱动前置条件。Android 使用同一份已固定的 Opus 源码，可以分别为 `arm64-v8a` 和 `x86_64` 运行 `scripts/build-android-opus.ps1 -NdkDirectory <NDK> -Abi <ABI>`，随后传入 `-p:RelaxDeskMobileNativeDir=<仓库>/build/android-native`。工具在 PATH 外时传入 `-CMake` 和 `-Ninja`。
 
 复现命令、已测数据及实机验收见[系统音频性能记录](../benchmarks/2026-12-06-system-audio.md)。
+
+Android 真机切网、60 分钟漂移采集及外部音画测量见[Android 音频验收](ANDROID-AUDIO-ACCEPTANCE.md)。

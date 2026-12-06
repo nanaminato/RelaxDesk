@@ -12,6 +12,13 @@ public sealed class AudioPlaybackClock
         if(host100ns<0||local100ns<0)throw new ArgumentOutOfRangeException();
         lock(sync){if(anchored&&host100ns<=video)return;video=host100ns;local=local100ns;anchored=true;}
     }
+    // Positive values mean the audio source timeline is ahead at submission.
+    public double? EstimateSubmissionSkewMs(long audio100ns, long local100ns)
+    {
+        lock (sync)
+            return anchored ? ((double)audio100ns - video - ((double)local100ns - local)) / 10_000d : null;
+    }
+
     public AudioTiming Decide(long audio100ns, long local100ns) => Decide(audio100ns, local100ns, out _);
 
     public AudioTiming Decide(long audio100ns, long local100ns, out double skewMs)

@@ -306,8 +306,23 @@ internal sealed class RemoteDesktopSession : IDisposable
             ? new AndroidVideoSettings(initialVideo, videoPreferences,
                 packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); }, allowScaling: client.SupportsVideoScaling)
             : throw new InvalidDataException("Host does not support video settings");
+        var audioVideoClock = new AudioPlaybackClock();
+        long lastVideoSubmit = 0, videoSubmissions = 0, maxVideoGap = 0, lastPong = 0, matchedPongs = 0;
         void Presented(MediaFrame frame)
         {
+            if (DiagnosticLogPreference.Enabled)
+            {
+                long now = Stopwatch.GetTimestamp();
+                audioVideoClock.Presented(frame.Timestamp100ns, (long)(now * (10_000_000d / Stopwatch.Frequency)));
+                long previous = Interlocked.Exchange(ref lastVideoSubmit, now);
+                if (previous > 0)
+                {
+                    long gap = now - previous, prior;
+                    do { prior = Interlocked.Read(ref maxVideoGap); }
+                    while (gap > prior && Interlocked.CompareExchange(ref maxVideoGap, gap, prior) != prior);
+                }
+                Interlocked.Increment(ref videoSubmissions);
+            }
             videoSettings.Presented(frame);
             displaySession.Presented(frame.DisplayGeneration);
             Volatile.Write(ref activeDisplayGeneration, displaySession.InputGeneration);
@@ -354,10 +369,14 @@ internal sealed class RemoteDesktopSession : IDisposable
         var audioOffers = Channel.CreateBounded<Packet>(new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true });
         using var audioLifetime = CancellationTokenSource.CreateLinkedTokenSource(activeCts.Token);
         var controlReadTask = RunControlReaderAsync(client, displaySession, client.SupportsPointerSync,
-            audioOffers.Writer, audioLifetime.Cancel, activeCts.Token);
+            audioOffers.Writer, audioLifetime.Cancel, () =>
+            {
+                Interlocked.Increment(ref matchedPongs);
+                Interlocked.Exchange(ref lastPong, Stopwatch.GetTimestamp());
+            }, activeCts.Token);
         var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, lossless, Presented, activeCts.Token);
         var decodeTask = OriginalPicture ? Task.CompletedTask : Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
-        var audioTask = RunAudioAsync(client, audioOffers.Reader, diagnosticId, audioLifetime.Token);
+        var audioTask = RunAudioAsync(client, audioOffers.Reader, diagnosticId, audioVideoClock, audioLifetime.Token);
         var telemetryTask = Task.Run(async () =>
         {
             int ticks = 0;
@@ -378,6 +397,17 @@ internal sealed class RemoteDesktopSession : IDisposable
                     var sample = telemetry.Sample();
                     if (DiagnosticLogPreference.Enabled)
                     {
+                        long now = Stopwatch.GetTimestamp();
+                        static double? Age(long timestamp, long now) => timestamp > 0 ? Stopwatch.GetElapsedTime(timestamp, now).TotalMilliseconds : null;
+                        global::Android.Util.Log.Info("RelaxDeskContinuity", System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            correlation_id = diagnosticId, video_path = paths.Video.ToString(), control_path = paths.Control.ToString(),
+                            video_revision = client.VideoTransportRevision, video_submissions = Interlocked.Read(ref videoSubmissions),
+                            matched_pongs = Interlocked.Read(ref matchedPongs),
+                            video_age_ms = Age(Interlocked.Read(ref lastVideoSubmit), now),
+                            pong_age_ms = Age(Interlocked.Read(ref lastPong), now),
+                            max_video_gap_ms = Stopwatch.GetElapsedTime(0, Interlocked.Exchange(ref maxVideoGap, 0)).TotalMilliseconds
+                        }));
                         global::Android.Util.Log.Info("RelaxDeskPerf", System.Text.Json.JsonSerializer.Serialize(sample));
                         global::Android.Util.Log.Info("RelaxDeskPipeline", System.Text.Json.JsonSerializer.Serialize(diagnostics.Snapshot()));
                     }
@@ -450,7 +480,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         }
     }
 
-    async Task RunAudioAsync(SessionClient client, ChannelReader<Packet> offers, string diagnosticId, CancellationToken cancellation)
+    async Task RunAudioAsync(SessionClient client, ChannelReader<Packet> offers, string diagnosticId, AudioPlaybackClock audioVideoClock, CancellationToken cancellation)
     {
         Stream? stream = client.AudioData;
         long recoveryAttempt = 0;
@@ -467,6 +497,15 @@ internal sealed class RemoteDesktopSession : IDisposable
                 string audioTransport = datagramPath is not null ? "QUIC-Datagram" : attempt == 0 && client.AudioUsesQuic ? "QUIC-Stream" : "TCP-TLS";
                 Action? onFirstWrite = DiagnosticLogPreference.Enabled ? () =>
                     global::Android.Util.Log.Info("RelaxDesk", $"audio_first_write correlation_id={diagnosticId} recovery_attempt={attempt} path={path} codec={codec} transport={audioTransport}") : null;
+                Action<AndroidAudioPlayer.PlaybackSample>? report = DiagnosticLogPreference.Enabled ? sample =>
+                    global::Android.Util.Log.Info("RelaxDeskAudioSample", System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        correlation_id = diagnosticId, recovery_attempt = attempt, transport = audioTransport,
+                        source_frames = sample.SourceFrames, written_frames = sample.WrittenFrames,
+                        correction_ppm = sample.CorrectionPpm, device_timestamp_samples = sample.DeviceTimestampSamples,
+                        device_recoveries = sample.DeviceRecoveries,
+                        estimated_submit_skew_ms = audioVideoClock.EstimateSubmissionSkewMs(sample.Timestamp100ns, sample.LocalTimestamp100ns)
+                    })) : null;
                 lock (audioLock)
                 {
                     player.Muted = audioMuted;
@@ -477,7 +516,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                 var playback = Task.Run(async () =>
                 {
                     try { await player.RunAsync(current, cancellation, onFirstWrite, client.SystemAudioOpusBitrate,
-                        datagramPath).ConfigureAwait(false); }
+                        datagramPath, report).ConfigureAwait(false); }
                     finally
                     {
                         current.Dispose();
@@ -520,7 +559,7 @@ internal sealed class RemoteDesktopSession : IDisposable
     }
 
     async Task RunControlReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync,
-        ChannelWriter<Packet> audioOffers, Action stopAudio, CancellationToken ct)
+        ChannelWriter<Packet> audioOffers, Action stopAudio, Action onPong, CancellationToken ct)
     {
         using var recoveryLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task recovery = Task.CompletedTask;
@@ -585,6 +624,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                         if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend))
                             networkProbe.Acknowledge(packet.Sequence);
                         double rtt = Stopwatch.GetElapsedTime(sentTs).TotalMilliseconds;
+                        onPong();
                         telemetry.RecordRtt(rtt);
                         var sample = telemetry.Sample();
                         if (!OriginalPicture) videoSettings?.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,

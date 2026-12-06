@@ -27,8 +27,9 @@ def run(*args: str, timeout: int = 30) -> str:
 def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] | None,
           api: int = 37, quic_host: str | None = None, switch_network: bool = False,
           require_quic_rtt: bool = False, require_ice_runtime: bool = False,
-          require_opus_audio: bool = False) -> None:
-    if not re.fullmatch(r"emulator-\d+", serial):
+          require_opus_audio: bool = False, usb_audio_device: bool = False,
+          audio_hold_seconds: int = 0) -> None:
+    if not usb_audio_device and not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
     def device(*args: str, timeout: int = 30) -> str:
@@ -40,10 +41,11 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
         if time.monotonic() > deadline:
             raise TimeoutError("Android did not finish its normal boot")
         time.sleep(2)
-    assert device("shell", "getprop", "ro.kernel.qemu") == "1", "Not an emulator"
+    assert (device("shell", "getprop", "ro.kernel.qemu") == "1") != usb_audio_device, "Wrong device type"
     assert device("shell", "getprop", "ro.build.version.sdk") == str(api), "Wrong Android API"
-    assert device("shell", "getprop", "ro.product.cpu.abi") == "x86_64", "Wrong ABI"
-    print(f"PASS Android API {api} x86_64 emulator boot", flush=True)
+    abi = "arm64-v8a" if usb_audio_device else "x86_64"
+    assert device("shell", "getprop", "ro.product.cpu.abi") == abi, "Wrong ABI"
+    print(f"PASS Android API {api} {abi} device ready", flush=True)
 
     badging = run(aapt, "dump", "badging", apk)
     start = re.search(r"^launchable-activity: name='([^']+)'", badging, re.MULTILINE)
@@ -156,7 +158,8 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             def wait_log(predicate, label: str) -> str:
                 end = time.monotonic() + 30
                 while time.monotonic() < end:
-                    logs = device("logcat", "-d", "-s", "RelaxDesk:I")
+                    pid_filter = ["--pid", device("shell", "pidof", PACKAGE)] if usb_audio_device else []
+                    logs = device("logcat", "-d", *pid_filter, "-s", "RelaxDesk:I")
                     if predicate(logs):
                         return logs
                     time.sleep(1)
@@ -168,12 +171,17 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 return match[1] if match else None
 
             wifi_disabled = False
+            reverse = None
             try:
+                if usb_audio_device:
+                    endpoint = f"tcp:{port}"
+                    device("reverse", "--no-rebind", endpoint, endpoint)
+                    reverse = endpoint
                 pin = host_event("listening")["serverFingerprint"]
                 tap(by_id("btn_add_pc"))
                 tap(node(labels["Directory.UseDirect"]))
                 name = "PhaseE" + port
-                fields = [("hint_name", name), ("hint_host", "10.0.2.2"), ("hint_port", port), ("hint_user", user)]
+                fields = [("hint_name", name), ("hint_host", "127.0.0.1" if usb_audio_device else "10.0.2.2"), ("hint_port", port), ("hint_user", user)]
                 for key, value in fields:
                     view = wait_node(lambda n: n.get("class") == "android.widget.EditText" and
                                      (labels[key] in (n.get("hint"), n.get("text")) or
@@ -190,7 +198,8 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 device("shell", "input", "text", password)
                 wait_node(lambda n: (n.get("resource-id") or "").endswith("/input_password") and
                           len(n.get("text") or "") == len(password), "complete password entry")
-                device("logcat", "-c")
+                if not usb_audio_device:
+                    device("logcat", "-c")
                 device("shell", "input", "keyevent", "KEYCODE_BACK")
                 tap(by_id("btn_connect"))
                 wait_node(lambda n: pin in (n.get("text") or "").replace(":", "").upper(), "Host fingerprint")
@@ -204,7 +213,11 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                                     re.search(r"audio_first_write [^\n]*codec=Opus transport=", log) is not None,
                                     "Opus AudioTrack write and first frame")
                     carrier = re.search(r"audio_first_write [^\n]*codec=Opus transport=(\S+)", logs).group(1)
-                    print(f"PASS emulator App decoded Opus and wrote AudioTrack samples over {carrier}", flush=True)
+                    print(f"PASS Android App decoded Opus and wrote AudioTrack samples over {carrier}", flush=True)
+                    if audio_hold_seconds:
+                        device("shell", "log", "-t", "RelaxDeskAcceptance", "run=usb-audio event=steady-start")
+                        time.sleep(audio_hold_seconds)
+                        device("shell", "log", "-t", "RelaxDeskAcceptance", "run=usb-audio event=steady-end")
                 else:
                     wait_log(lambda log: "transport=UDP, control_transport=QUIC" in log and
                              "first_frame_presented transport=UDP" in log, "QUIC session and first frame")
@@ -237,6 +250,8 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 device("shell", "am", "force-stop", PACKAGE)
                 if wifi_disabled:
                     device("shell", "svc", "wifi", "enable")
+                if reverse is not None:
+                    device("reverse", "--remove", reverse)
                 if process.poll() is None:
                     process.stdin.write("STOP\n")
                     process.stdin.flush()
@@ -350,7 +365,8 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                     host.kill()
                     host.wait(timeout=5)
 
-    device("shell", "input", "keyevent", "82")
+    if not usb_audio_device:
+        device("shell", "input", "keyevent", "82")
     launch()
     more = wait_node(lambda n: (n.get("resource-id") or "").endswith("/btn_more_menu"), "More options")
     language = "zh-CN" if more.get("content-desc") in ("更多选项", "设置") else "en"
@@ -398,8 +414,14 @@ if __name__ == "__main__":
     parser.add_argument("--require-quic-rtt", action="store_true", help="Require a nonzero RTT from the packaged native QUIC library")
     parser.add_argument("--require-ice-runtime", action="store_true", help="Require the installed APK to pass the native ICE and QUIC self-test")
     parser.add_argument("--require-opus-audio", action="store_true", help="Require decoded Opus samples written to AudioTrack")
+    parser.add_argument("--usb-audio-device", action="store_true", help="Run the loopback audio fixture over USB ADB reverse on an ARM64 device")
+    parser.add_argument("--audio-hold-seconds", type=int, default=0)
     args = parser.parse_args()
+    if args.usb_audio_device and (not args.require_opus_audio or not args.quic_host or args.switch_network or args.require_quic_rtt):
+        parser.error("--usb-audio-device requires the Opus Host fixture and does not support network switching")
+    if args.audio_hold_seconds < 0:
+        parser.error("--audio-hold-seconds must be nonnegative")
     if (args.switch_network or args.require_quic_rtt or args.require_opus_audio) and not args.quic_host:
         parser.error("--switch-network, --require-quic-rtt and --require-opus-audio require --quic-host")
     smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network,
-          args.require_quic_rtt, args.require_ice_runtime, args.require_opus_audio)
+          args.require_quic_rtt, args.require_ice_runtime, args.require_opus_audio, args.usb_audio_device, args.audio_hold_seconds)

@@ -15,6 +15,8 @@ public sealed class AudioDriftCorrector
     long outputStart = -1;
     double outputStartFrames;
     double phase;
+
+    public double CorrectionPpm => (outputRate / sourceRate - 1) * 1_000_000;
     short left, right;
 
     public void Reset()

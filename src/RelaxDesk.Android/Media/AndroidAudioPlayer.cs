@@ -27,8 +27,11 @@ internal sealed class AndroidAudioPlayer : IDisposable
         }
     }
 
+    internal readonly record struct PlaybackSample(long SourceFrames, long WrittenFrames, long Timestamp100ns,
+        long LocalTimestamp100ns, double CorrectionPpm, int DeviceTimestampSamples, int DeviceRecoveries);
+
     public async Task RunAsync(System.IO.Stream audioStream, CancellationToken ct, Action? onFirstWrite = null,
-        int opusBitrate = 0, OpusAudioDatagrams? datagrams = null)
+        int opusBitrate = 0, OpusAudioDatagrams? datagrams = null, Action<PlaybackSample>? report = null)
     {
         try
         {
@@ -42,6 +45,8 @@ internal sealed class AndroidAudioPlayer : IDisposable
             long extendedPosition = 0;
             int deviceRecoveries = 0;
             long sequence = 0, timestamp = 0;
+            long sourceFrames = 0, writtenFrames = 0, lastReport = Stopwatch.GetTimestamp();
+            int deviceTimestampSamples = 0;
             while (!ct.IsCancellationRequested && !disposed)
             {
                 var frame = decoder is null
@@ -71,13 +76,17 @@ internal sealed class AndroidAudioPlayer : IDisposable
                         extendedPosition += unchecked(position - previousPosition);
                         previousPosition = position;
                         drift.ObserveOutput(extendedPosition, deviceTime.NanoTime / 100);
+                        deviceTimestampSamples++;
                     }
                 }
                 int correctedBytes = drift.Correct(frame, scratch);
                 byte[] samples = correctedBytes < 0 ? frame.Data : scratch;
                 int length = correctedBytes < 0 ? frame.Data.Length : correctedBytes;
+                sourceFrames += frame.Frames;
+                long firstWrite = 0;
                 for (int offset = 0; offset < length && !muted && !disposed && !ct.IsCancellationRequested;)
                 {
+                    long submission = report is not null && offset == 0 ? Stopwatch.GetTimestamp() : 0;
                     int written = output.Write(samples, offset, length - offset, WriteMode.Blocking);
                     const int deadObject = -6; // AudioTrack.ERROR_DEAD_OBJECT
                     if (written == deadObject && deviceRecoveries < 3)
@@ -92,9 +101,17 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     }
                     if (written <= 0 || written % AudioProtocol.FrameBytes != 0)
                         throw new IOException("AudioTrack write failed");
+                    if (offset == 0) firstWrite = submission;
+                    writtenFrames += written / AudioProtocol.FrameBytes;
                     offset += written;
                     onFirstWrite?.Invoke();
                     onFirstWrite = null;
+                }
+                if (report is not null && firstWrite != 0 && Stopwatch.GetElapsedTime(lastReport, firstWrite) >= TimeSpan.FromSeconds(5))
+                {
+                    lastReport = firstWrite;
+                    report(new(sourceFrames, writtenFrames, frame.Timestamp100ns,
+                        (long)(firstWrite * (10_000_000d / Stopwatch.Frequency)), drift.CorrectionPpm, deviceTimestampSamples, deviceRecoveries));
                 }
             }
         }
