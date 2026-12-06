@@ -580,16 +580,28 @@ public sealed partial class ViewerWindow : Window
             }
             if (Dispatcher.CheckAccess()) Update(); else Dispatcher.BeginInvoke(Update);
         }
-        int chromaSubmitPending = 0;
-        Action submitChroma = () =>
+        int bitmapSubmitPending = 0;
+        Action submitBitmap = () =>
         {
-            Interlocked.Exchange(ref chromaSubmitPending, 0);
-            SubmitDecodedFrame(requireVisible: true);
+            Interlocked.Exchange(ref bitmapSubmitPending, 0);
+            SubmitDecodedFrame();
         };
-        void Rendering(object? sender, EventArgs args) => SubmitDecodedFrame(requireVisible: settingsCodec == MediaCodec.H264444);
-        void SubmitDecodedFrame(bool requireVisible)
+        void QueueBitmapSubmit()
         {
-            if (cancellation.IsCancellationRequested || (requireVisible && (!IsVisible || WindowState == WindowState.Minimized))) return;
+            // Keep at most one queued notification. The dispatcher takes the newest decoded frame.
+            if (Interlocked.Exchange(ref bitmapSubmitPending, 1) == 0)
+                _ = Dispatcher.InvokeAsync(submitBitmap, System.Windows.Threading.DispatcherPriority.Render, cancellation.Token);
+        }
+        void RestorePendingBitmap()
+        {
+            if (image.IsVisible && WindowState != WindowState.Minimized && decoded.Depth != 0) QueueBitmapSubmit();
+        }
+        void BitmapWindowStateChanged(object? sender, EventArgs args) => RestorePendingBitmap();
+        void BitmapVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => RestorePendingBitmap();
+        void RenderPendingBitmap(object? sender, EventArgs args) => SubmitDecodedFrame();
+        void SubmitDecodedFrame()
+        {
+            if (cancellation.IsCancellationRequested || !image.IsVisible || WindowState == WindowState.Minimized) return;
             try
             {
             if (!decoded.TryRead(out var submission)) return;
@@ -619,7 +631,9 @@ public sealed partial class ViewerWindow : Window
             }
             catch (Exception error) { Failed("cpu-render", "cpu-submit", error); cancellation.Cancel(); }
         }
-        CompositionTarget.Rendering += Rendering;
+        StateChanged += BitmapWindowStateChanged;
+        image.IsVisibleChanged += BitmapVisibilityChanged;
+        CompositionTarget.Rendering += RenderPendingBitmap;
         try
         {
             LocalizedText.Bind(status,"Text","Viewer.StatusConnecting");
@@ -1217,10 +1231,7 @@ public sealed partial class ViewerWindow : Window
                             }
                             Interlocked.Add(ref readbackBytes, checked((long)pixels.Timing.ReadbackBytes));
                             if (!decoded.Write((pixels, transport, receivedAt))) pixels.Dispose();
-                            // A visible window can receive composition callbacks less often than decoded frames.
-                            // Post at most one wake-up and always read the newest frame from the bounded queue.
-                            else if (frame.Codec == MediaCodec.H264444 && Interlocked.Exchange(ref chromaSubmitPending, 1) == 0)
-                                _ = Dispatcher.InvokeAsync(submitChroma, System.Windows.Threading.DispatcherPriority.Render, cancellation.Token);
+                            else QueueBitmapSubmit();
                         }
                         BudgetReached();
                     }
@@ -1284,7 +1295,10 @@ public sealed partial class ViewerWindow : Window
             displayGpuRepaint = null;
             independentDisplayClient = null;
             gpuMediaNotice?.Close();
-            heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
+            StateChanged -= BitmapWindowStateChanged;
+            image.IsVisibleChanged -= BitmapVisibilityChanged;
+            CompositionTarget.Rendering -= RenderPendingBitmap;
+            heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
             try { await fileRecovery; } catch (Exception) { }
             await fileFailureWatch;
             restoreFullScreen=fullScreen;

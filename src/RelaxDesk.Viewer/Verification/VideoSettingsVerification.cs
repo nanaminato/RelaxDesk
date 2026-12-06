@@ -766,9 +766,20 @@ public sealed partial class ViewerWindow
                         throw new IOException("Remote refresh should present one new static frame without changing settings");
 
                     await Task.Delay(1_000, timeout.Token);
+                    var beforeMinimize = window.statisticsSource!.Invoke();
+                    window.WindowState = WindowState.Minimized;
                     toolbar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    await Until(() => window.smokeFrames > baseline + 1);
+                    await Until(() => window.statisticsSource!.Invoke().Received > beforeMinimize.Received);
+                    await Task.Delay(150, timeout.Token);
+                    var paused = window.statisticsSource!.Invoke();
+                    if (paused.Received != beforeMinimize.Received + 1 || paused.CpuFrames != beforeMinimize.CpuFrames)
+                        throw new IOException("Minimized bitmap window did not hold the single refreshed frame");
+                    window.WindowState = WindowState.Normal;
+                    await Until(() => window.statisticsSource!.Invoke().CpuFrames > paused.CpuFrames);
+                    if (window.statisticsSource!.Invoke().Received != paused.Received)
+                        throw new IOException("Restored bitmap window received another frame instead of presenting the queued refresh");
                     Console.WriteLine("PASS manual remote refresh through the session menu on a static TLS connection");
+                    Console.WriteLine("PASS restored bitmap window presented the queued static frame without new media");
                 }
                 if(mode=="audio")await Until(()=>audio?.Writes>0);
                 if((mode is "deflate" or "lossless")&&((MenuItem)window.sessionToolbar.VideoSettingsAction.Items[1]).IsEnabled)throw new IOException("Deflate advertised bitrate effect");
