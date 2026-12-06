@@ -13,7 +13,7 @@ namespace RelaxDesk.Host;
 
 internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shell, PasswordVerifier password,
     string backend, string? fileRoot, FileTransferResumeStore? resumes, string? display, CancellationToken stop,
-    DeviceTrustStore? trustStore = null)
+    DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null)
 {
     readonly AttachmentRouter attachments = new();
     readonly SingleSessionAdmission sessions = new();
@@ -467,6 +467,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     }
                     ShellBridge.Emit(lockedWorker is null ? "approved" : "locked-console-approved", sourceAddress, clientPlatform: platform,
                         sessionId: scope.Id, deviceFingerprint: device);
+                    HostSessionDuration.Start(lifetime, maximumSessionDuration);
                     return credential;
                 }
                 if (locked is { } authorized)

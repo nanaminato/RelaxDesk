@@ -20,6 +20,7 @@ while(args is [var option,var value,.. var remaining]&&option is "--file-root" o
 {if(option=="--file-root")selectedFileRoot=Path.GetFullPath(value);else selectedDisplay=value;args=remaining;}
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
 if (args is ["--status-fixture"]) { await HostStatusFixture.Run(); return; }
+if (args is ["--session-duration-contract"]) { await HostSessionDuration.Verify(); return; }
 if (args is ["--candidate-relay-fixture", var candidateFixtureDevice]) { await HostStatusFixture.Run(candidateFixtureDevice); return; }
 if (args is ["--candidate-query-check"]) { await HostStatusFixture.CheckCandidateQuery(); return; }
 if (args is ["--direct-control-ticket-contract"]) { await DirectControlTicketContract.Run(); return; }
@@ -389,9 +390,12 @@ try
 {
     if (!syntheticBackend)
     {
+        var maximumSessionDuration = HostSessionDuration.Parse(
+            Environment.GetEnvironmentVariable(HostSessionDuration.Variable));
         using var admissionStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         await new HostAdmission(mediaIdentity, shell!, verifier!, backend, selectedFileRoot,
-            fileResumes, selectedDisplay, admissionStop.Token).Run(address, port, automatic, admissionStop);
+            fileResumes, selectedDisplay, admissionStop.Token, maximumSessionDuration: maximumSessionDuration)
+            .Run(address, port, automatic, admissionStop);
         return;
     }
     do
