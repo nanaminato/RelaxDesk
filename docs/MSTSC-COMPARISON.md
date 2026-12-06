@@ -271,7 +271,7 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 | 质量等级 | H.264 QP | 恒定质量模式应用并回读 QP |
 | 目标码率 | `CODECAPI_AVEncCommonMeanBitRate` | 运行时通过 `rd_encoder_set_bitrate` 调整 |
 | 峰值码率 | `CODECAPI_AVEncCommonMaxBitRate` | 峰值受限 VBR 设置并回读上限 |
-| GOP | `CODECAPI_AVEncMPVGOPSize` | 默认 3 秒且不超过 300 帧，自定义被拒绝时尝试默认值 |
+| GOP | `CODECAPI_AVEncMPVGOPSize` | 默认 3 秒且不超过 300 帧。自定义设置被拒绝或格式协商后的回读不匹配时，尝试默认值，并上报实际回读 |
 | B 帧 | `CODECAPI_AVEncMPVDefaultBPictureCount` | 现在固定 0 |
 | 低延迟 | `CODECAPI_AVLowLatencyMode` | 现在固定开启 |
 | profile | `MF_MT_MPEG2_PROFILE`（High/Main） | 现在 High 优先、失败回落 Main |

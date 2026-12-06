@@ -373,7 +373,6 @@ struct encoder_context {
         HRESULT gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop);
         if (FAILED(gop_status) && requested_gop != default_gop)
             gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
-        if (SUCCEEDED(gop_status)) settings |= 8;
         auto output=video_type(MFVideoFormat_H264,width,height,fps);check(output->SetUINT32(MF_MT_AVG_BITRATE,bitrate),"bitrate");
         // Prefer High Profile (8x8 transform improves sharp text stroke energy compaction); fall back to Main if rejected.
         check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH264VProfile_High),"H264 High profile");
@@ -382,6 +381,13 @@ struct encoder_context {
             check(transform->SetOutputType(0,output.Get(),0),"encoder output H264");
         }
         auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");
+        auto active_gop = codec_read_uint(transform.Get(), CODECAPI_AVEncMPVGOPSize);
+        if (requested_gop != default_gop && active_gop != requested_gop && active_gop != default_gop) {
+            gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
+            active_gop = codec_read_uint(transform.Get(), CODECAPI_AVEncMPVGOPSize);
+        }
+        if (SUCCEEDED(gop_status) && (active_gop == requested_gop || active_gop == default_gop))
+            settings |= 8;
         if (verify_lost_rate_control && !quality_mode)
             check(MF_E_INVALIDMEDIATYPE, "probe requires initially confirmed quality mode");
         if ((peak_vbr && !confirms_peak_vbr(bitrate)) ||
