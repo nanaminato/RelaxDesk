@@ -261,6 +261,22 @@ public sealed partial class ViewerWindow
                         !media.Contains(expected444 ? "4:4:4" : "4:2:0", StringComparison.Ordinal) ||
                         window.chromaNotice.IsVisible == expected444)
                         throw new IOException("4:4:4 mode, fallback notice or actual format was incorrect: " + media);
+                    if (expected444)
+                    {
+                        int initialFrames = Volatile.Read(ref window.smokeFrames);
+                        var clock = Stopwatch.StartNew();
+                        await Until(() => Volatile.Read(ref window.smokeFrames) - initialFrames >= 60 ||
+                            window.settingsCodec != MediaCodec.H264444);
+                        var pipeline = window.statisticsSource?.Invoke().Pipeline ??
+                            throw new IOException("Expected 4:4:4 pipeline statistics");
+                        var decode = pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode");
+                        if (window.settingsCodec != MediaCodec.H264444 || decode is not { Samples: >= 60 } ||
+                            pipeline.ApplicationBytes <= 0 || window.gpuViewportActive)
+                            throw new IOException("Sustained 4:4:4 playback fell back or did not use the bitmap decoder");
+                        int displayed = Volatile.Read(ref window.smokeFrames) - initialFrames;
+                        Console.WriteLine(FormattableString.Invariant(
+                            $"PASS sustained WPF 4:4:4 frames={displayed} fps={displayed / clock.Elapsed.TotalSeconds:F2} decode_p50_ms={decode.P50Milliseconds:F2} decode_p95_ms={decode.P95Milliseconds:F2}"));
+                    }
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode} negotiated and rendered: {media}");
                     window.Close(); app.Shutdown(); return;
