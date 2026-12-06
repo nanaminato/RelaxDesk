@@ -44,6 +44,7 @@ public sealed partial class ViewerWindow
         videoQualityQp.SelectionChanged += (_, _) => SavePreferences();
         videoGopSeconds.SelectionChanged += (_, _) => SavePreferences();
         videoEncoderPreference.SelectionChanged += (_, _) => SavePreferences();
+        windowsShortcuts.SelectionChanged += (_, _) => SavePreferences();
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
         audioQuality.SelectionChanged += (_, _) => SavePreferences();
         pictureMode.SelectionChanged += (_, _) => SavePreferences();
@@ -75,6 +76,7 @@ public sealed partial class ViewerWindow
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
             networkMode.SelectedIndex = preferences.Network; fileRateLimit.SelectedIndex = preferences.FileRate;
             videoEncoderPreference.SelectedIndex = (int)preferences.EncoderPreference;
+            windowsShortcuts.SelectedIndex = (int)preferences.WindowsShortcuts;
             videoDecodeMode.SelectedIndex = (int)preferences.DecodeMode;
             audioQuality.SelectedIndex = (int)preferences.AudioQuality;
             pictureMode.SelectedIndex = preferences.H264444 ? 2 : preferences.RgbLossless ? 1 : 0;
@@ -129,6 +131,7 @@ public sealed partial class ViewerWindow
     void SavePreferences()
     {
         if (loadingPreferences) return;
+        var previousShortcuts = preferences.WindowsShortcuts;
         bool previousAutomatic = preferences.AutomaticVideoQuality;
         var rateControl = videoRateControl.SelectedIndex >= 0
             ? (VideoRateControlPreference)videoRateControl.SelectedIndex : preferences.VideoRateControl;
@@ -144,6 +147,7 @@ public sealed partial class ViewerWindow
             VideoRateControl = rateControl,
             VideoQualityQp = rateControl == VideoRateControlPreference.ConstantQuality && videoQualityQp.SelectedValue is int qp ? qp : 0,
             VideoGopSeconds = videoGopSeconds.SelectedValue is int gop ? gop : preferences.VideoGopSeconds,
+            WindowsShortcuts = windowsShortcuts.SelectedIndex >= 0 ? (WindowsShortcutMode)windowsShortcuts.SelectedIndex : previousShortcuts,
             DecodeMode = videoDecodeMode.SelectedIndex >= 0 ? (VideoDecodeMode)videoDecodeMode.SelectedIndex : preferences.DecodeMode,
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : preferences.AudioQuality,
             RgbLossless = pictureMode.SelectedIndex == 1,
@@ -158,6 +162,7 @@ public sealed partial class ViewerWindow
             try { experiencePreset.SelectedValue = preferences.ExperiencePreset; }
             finally { loadingPreferences = false; }
         }
+        if (previousShortcuts != preferences.WindowsShortcuts) ReleaseHeldInputs();
         if (previousAutomatic != preferences.AutomaticVideoQuality) AutomaticVideoModeChanged();
         if (appliedDevicePreferences is { } applied && applied != preferences)
         {

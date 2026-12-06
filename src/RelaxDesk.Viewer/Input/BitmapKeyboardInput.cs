@@ -47,6 +47,7 @@ public sealed partial class ViewerWindow
         if (message.message is 0x100 or 0x101 or 0x104 or 0x105)
         {
             int code = (int)message.wParam;
+            if (LetWindowsHandleKey(code, message.lParam, message.message is 0x101 or 0x105)) return;
             if (code == 0xE5) code = (int)ImmGetVirtualKey(message.hwnd);
             if (code is > 0 and < 255 && code != 0xE5) SendRawKey(code,message.lParam,message.message is 0x101 or 0x105);
             handled = true;
@@ -86,6 +87,8 @@ public sealed partial class ViewerWindow
     {
         if (!image.IsKeyboardFocusWithin || session is null || session.IsCancellationRequested) return;
         int code = KeyInterop.VirtualKeyFromKey(args.Key == Key.System ? args.SystemKey : args.Key);
+        nint flags = (args.Key == Key.System ? 1 << 29 : 0) | (args.IsRepeat ? 1 << 30 : 0);
+        if (LetWindowsHandleKey(code, flags, up)) return;
         if (code is > 0 and < 256 && code != 0xE5) Send(code, up);
         args.Handled = true;
     }

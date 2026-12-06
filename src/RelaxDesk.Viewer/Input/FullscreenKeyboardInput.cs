@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using RelaxDesk.Windows;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -52,13 +53,33 @@ public sealed partial class ViewerWindow
         fullscreenKeyboardCallback = null;
     }
 
+    bool RoutesWindowsShortcutsToRemote => RedirectWindowsShortcuts(preferences.WindowsShortcuts, fullScreen);
+
+    readonly HashSet<int> windowsHandledKeys = [];
+
+    bool LetWindowsHandleKey(int key, nint flags, bool up)
+    {
+        // Keep both halves of a press on the same desktop even if the
+        // modifier is released first. WPF and the child HWND can see the same message.
+        if (up || ((long)flags & (1L << 30)) != 0)
+            return windowsHandledKeys.Contains(key);
+
+        bool local = !RoutesWindowsShortcutsToRemote && RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
+        if (local) windowsHandledKeys.Add(key);
+        else windowsHandledKeys.Remove(key);
+        return local;
+    }
+
     bool CanRedirectFullscreenKeyboard() =>
-        fullScreen && !fullscreenShortcutPending && IsActive && WindowState != WindowState.Minimized &&
+        RoutesWindowsShortcutsToRemote && !fullscreenShortcutPending && IsActive && WindowState != WindowState.Minimized &&
         GetForegroundWindow() == fullscreenKeyboardOwner &&
         smoke is null && inputAuthorized && viewportInputReady &&
         session is { IsCancellationRequested: false } &&
         (displaySession is null || displaySession.Ready) &&
         (nativeView is { Visibility: Visibility.Visible } ? nativeView.OwnsKeyboard : image.IsVisible && image.IsKeyboardFocusWithin);
+
+    internal static bool RedirectWindowsShortcuts(WindowsShortcutMode mode, bool isFullScreen) =>
+        mode == WindowsShortcutMode.Remote || mode == WindowsShortcutMode.FullScreenOnly && isFullScreen;
 
     nint RouteFullscreenKeyboard(int code, nint message, nint data)
     {

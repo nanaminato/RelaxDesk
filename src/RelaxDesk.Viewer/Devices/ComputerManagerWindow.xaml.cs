@@ -388,6 +388,7 @@ public sealed partial class ComputerManagerWindow : Window
             VideoRateControl = before.VideoRateControl != after.VideoRateControl ? after.VideoRateControl : saved.VideoRateControl,
             VideoQualityQp = before.VideoQualityQp != after.VideoQualityQp ? after.VideoQualityQp : saved.VideoQualityQp,
             VideoGopSeconds = before.VideoGopSeconds != after.VideoGopSeconds ? after.VideoGopSeconds : saved.VideoGopSeconds,
+            WindowsShortcuts = before.WindowsShortcuts != after.WindowsShortcuts ? after.WindowsShortcuts : saved.WindowsShortcuts,
             DecodeMode = before.DecodeMode != after.DecodeMode ? after.DecodeMode : saved.DecodeMode,
             RgbLossless = before.RgbLossless != after.RgbLossless ? after.RgbLossless : saved.RgbLossless,
             H264444 = before.H264444 != after.H264444 ? after.H264444 : saved.H264444,

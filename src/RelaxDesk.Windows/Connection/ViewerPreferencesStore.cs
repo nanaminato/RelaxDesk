@@ -5,6 +5,8 @@ namespace RelaxDesk.Windows;
 
 public enum VideoDecodeMode { Auto, HardwarePreferred, Software }
 
+public enum WindowsShortcutMode { FullScreenOnly, Local, Remote }
+
 public sealed record ViewerLoginName(string Endpoint, string UserName);
 
 // Local preferences and login names only; never passwords or Host grants.
@@ -13,6 +15,7 @@ public sealed record ViewerPreferences
     public static ViewerPreferences OfficeDefaults => VideoExperiencePresets.Apply(new(), VideoExperiencePreset.Office);
     public int Format { get; init; } = 2;
     public bool FullScreen { get; init; } = true;
+    public WindowsShortcutMode WindowsShortcuts { get; init; }
     public bool Gpu { get; init; } = true;
     public VideoDecodeMode DecodeMode { get; init; }
     public VideoEncoderPreference EncoderPreference { get; init; }
@@ -39,7 +42,7 @@ public sealed record ViewerPreferences
     public void Validate()
     {
         if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) ||
-            !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
+            !Enum.IsDefined(WindowsShortcuts) || !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));
         if (!double.IsFinite(MicrophoneGain) || MicrophoneGain is < 0 or > 1 ||

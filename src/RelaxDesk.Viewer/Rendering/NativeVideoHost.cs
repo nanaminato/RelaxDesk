@@ -14,6 +14,7 @@ public sealed class NativeVideoHost : HwndHost
     public Action? InputFocusLost;
     public Action? InputCaptureLost;
     public Func<bool, Action?>? PreparePointerAction;
+    public Func<int, nint, bool, bool>? LetWindowsHandleKey;
     public Func<int, int, bool>? LocalPointerOverlay;
     public Action? RenderInvalidated;
     public Action? PointerRegionChanged;
@@ -270,6 +271,7 @@ public sealed class NativeVideoHost : HwndHost
         if (message.message is 0x100 or 0x101 or 0x104 or 0x105)
         {
             int key = (int)message.wParam;
+            if (LetWindowsHandleKey?.Invoke(key, message.lParam, message.message is 0x101 or 0x105) == true) return false;
             if (key == 0xE5) key = (int)ImmGetVirtualKey(Handle);
             if(RichInput is not null)
             {

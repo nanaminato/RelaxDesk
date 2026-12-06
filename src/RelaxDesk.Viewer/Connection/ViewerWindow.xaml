@@ -198,6 +198,12 @@
                                            Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="videoMaximumHeight" SelectedValuePath="Tag" Margin="0,0,0,12" />
                                     <CheckBox x:Name="startFullScreen" Content="{ui:Loc Viewer.StartFullScreen}" IsChecked="True" />
+                                    <Label Content="{ui:Loc Viewer.WindowsShortcuts}" Target="{Binding ElementName=windowsShortcuts}" />
+                                    <ComboBox x:Name="windowsShortcuts" Margin="0,0,0,12">
+                                        <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsFullScreen}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsLocal}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsRemote}" />
+                                    </ComboBox>
                                     <TextBlock Text="{ui:Loc Viewer.EncoderPreference}" />
                                     <ComboBox x:Name="videoEncoderPreference" Margin="0,0,0,12"
                                               AutomationProperties.Name="{ui:Loc Viewer.EncoderPreference}">

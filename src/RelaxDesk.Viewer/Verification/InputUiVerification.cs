@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
@@ -18,6 +19,17 @@ public sealed partial class ViewerWindow
             TextInputWindow? dialog=null;
             try
             {
+                foreach (var mode in Enum.GetValues<WindowsShortcutMode>())
+                {
+                    Check(RedirectWindowsShortcuts(mode, false) == (mode == WindowsShortcutMode.Remote));
+                    Check(RedirectWindowsShortcuts(mode, true) == (mode != WindowsShortcutMode.Local));
+                }
+                Check(new ViewerPreferences().WindowsShortcuts == WindowsShortcutMode.FullScreenOnly);
+                Check(RemoteKeyboardKeys.IsWindowsShortcut(0x5B, false, false, false));
+                Check(RemoteKeyboardKeys.IsWindowsShortcut(0x45, true, false, false));
+                Check(RemoteKeyboardKeys.IsWindowsShortcut(0x09, false, true, false));
+                Check(RemoteKeyboardKeys.IsWindowsShortcut(0x73, false, true, false));
+                Check(!RemoteKeyboardKeys.IsWindowsShortcut(0x43, false, false, true));
                 Check(window.RequestedFeatures().SequenceEqual(SessionCapabilities.All));
                 using var lifetime=new CancellationTokenSource();window.session=lifetime;window.inputVersion=2;
                 window.SendRawKey(65,(nint)((30L<<16)|1),false);Check(window.outgoing.Depth==0);
