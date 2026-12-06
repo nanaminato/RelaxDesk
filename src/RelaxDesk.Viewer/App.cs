@@ -676,6 +676,7 @@ public sealed partial class ViewerWindow : Window
                 if (!cpu.IsRetaining(frame)) frame.Dispose();
             }
             if(!viewportInputReady)ApplyViewport(); metrics.Add("decode", frame.DecodeMilliseconds);
+            if (frame.Timing.ConversionMs > 0) metrics.Add("decode_color_conversion", frame.Timing.ConversionMs);
             metrics.Add("readback", frame.Timing.ReadbackMs); metrics.Add("decode_to_render_submit", Stopwatch.GetElapsedTime(frame.DecodedAt).TotalMilliseconds);
             metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(submission.ReceivedAt).TotalMilliseconds);
             Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport, hardwareDecoded: frame.HardwareDecoded);

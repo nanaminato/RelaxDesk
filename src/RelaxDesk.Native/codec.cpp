@@ -123,45 +123,55 @@ void bgra_nv12(const uint8_t* src,uint8_t* dst,UINT w,UINT h) {
     }
 }
 
-// CPU NV12 -> BGRA with Luma-Guided Bilateral Chroma Reconstruction.
-void nv12_bgra(const uint8_t* src,LONG stride,uint8_t* dst,UINT w,UINT h,UINT coded_height) {
+// Each decoded luma is a byte and a chroma block covers four luma bytes.
+// Their difference is therefore an exact multiple of a quarter of a luma step.
+constexpr auto chroma_range_weights=[] {
+    std::array<float,1021> weights{};
+    for(size_t i=0;i<weights.size();++i){
+        const float dy=static_cast<float>(i)*0.25f;
+        weights[i]=1.0f/(1.0f+(dy*dy)*(1.0f/(14.0f*14.0f)));
+    }
+    return weights;
+}();
+
+// CPU NV12 -> BGRA with luma-guided bilateral chroma reconstruction.
+void nv12_bgra(const uint8_t* src,LONG stride,uint8_t* dst,UINT w,UINT h,UINT coded_height,std::vector<uint16_t>& luma_sums) {
     if(stride<static_cast<LONG>(w))check(MF_E_INVALIDMEDIATYPE,"unsupported NV12 stride");
     auto uv=src+static_cast<size_t>(stride)*coded_height;
     const int uv_w=static_cast<int>(w/2),uv_h=static_cast<int>(h/2);
-    std::vector<float> y_block(static_cast<size_t>(uv_w)*uv_h);
+    luma_sums.resize(static_cast<size_t>(uv_w)*uv_h);
     for(int cy=0;cy<uv_h;++cy){
         const uint8_t* r0=src+static_cast<size_t>(cy*2)*stride;
         const uint8_t* r1=src+static_cast<size_t>(cy*2+1)*stride;
         for(int cx=0;cx<uv_w;++cx){
-            y_block[static_cast<size_t>(cy)*uv_w+cx]=0.25f*(r0[cx*2]+r0[cx*2+1]+r1[cx*2]+r1[cx*2+1]);
+            luma_sums[static_cast<size_t>(cy)*uv_w+cx]=static_cast<uint16_t>(r0[cx*2]+r0[cx*2+1]+r1[cx*2]+r1[cx*2+1]);
         }
     }
     for(int y=0;y<static_cast<int>(h);++y){
-        float uy=(y+0.5f)*0.5f-0.5f;
-        int cy0=static_cast<int>(std::floor(uy));
-        float fy=uy-cy0;
-        int py0=std::clamp(cy0,0,uv_h-1),py1=std::clamp(cy0+1,0,uv_h-1);
+        // Center-sited 4:2:0 falls on the 1/4 or 3/4 position according to pixel parity.
+        const int cy0=y/2-(y%2==0);
+        const float fy=y%2==0?0.75f:0.25f;
+        const int py0=std::max(cy0,0),py1=std::min(cy0+1,uv_h-1);
+        const uint16_t* luma_rows[2]={luma_sums.data()+static_cast<size_t>(py0)*uv_w,luma_sums.data()+static_cast<size_t>(py1)*uv_w};
+        const uint8_t* uv_rows[2]={uv+static_cast<size_t>(py0)*stride,uv+static_cast<size_t>(py1)*stride};
+        const auto* y_row=src+static_cast<size_t>(y)*stride;
         for(int x=0;x<static_cast<int>(w);++x){
-            float cur_y=static_cast<float>(src[static_cast<size_t>(y)*stride+x]);
-            float ux=(x+0.5f)*0.5f-0.5f;
-            int cx0=static_cast<int>(std::floor(ux));
-            float fx=ux-cx0;
-            int px0=std::clamp(cx0,0,uv_w-1),px1=std::clamp(cx0+1,0,uv_w-1);
-            const int pts_x[4]={px0,px1,px0,px1};
-            const int pts_y[4]={py0,py0,py1,py1};
+            const int cur_y=y_row[x];
+            const int cx0=x/2-(x%2==0);
+            const float fx=x%2==0?0.75f:0.25f;
+            const int pts_x[2]={std::max(cx0,0),std::min(cx0+1,uv_w-1)};
             const float sw[4]={(1.0f-fx)*(1.0f-fy),fx*(1.0f-fy),(1.0f-fx)*fy,fx*fy};
             float u_sum=0.0f,v_sum=0.0f,w_sum=0.0f;
             for(int k=0;k<4;++k){
-                float yb=y_block[static_cast<size_t>(pts_y[k])*uv_w+pts_x[k]];
-                float dy=cur_y-yb;
-                float rw=1.0f/(1.0f+(dy*dy)*(1.0f/(14.0f*14.0f)));
-                float wk=sw[k]*rw+1e-5f;
-                const uint8_t* uvp=uv+static_cast<size_t>(pts_y[k])*stride+pts_x[k]*2;
+                const int column=pts_x[k%2],row=k/2;
+                const int delta=std::abs(cur_y*4-luma_rows[row][column]);
+                const float wk=sw[k]*chroma_range_weights[delta]+1e-5f;
+                const uint8_t* uvp=uv_rows[row]+column*2;
                 u_sum+=uvp[0]*wk;
                 v_sum+=uvp[1]*wk;
                 w_sum+=wk;
             }
-            float y_lin=(cur_y-16.0f)*(255.0f/219.0f);
+            float y_lin=(static_cast<float>(cur_y)-16.0f)*(255.0f/219.0f);
             float cb=(u_sum/w_sum-128.0f)*(255.0f/224.0f);
             float cr=(v_sum/w_sum-128.0f)*(255.0f/224.0f);
             auto p=dst+(static_cast<size_t>(y)*w+x)*4;
@@ -566,6 +576,7 @@ struct decoder_context {
     ComPtr<ID3D11ShaderResourceView> nv12_copy_y,nv12_copy_uv;
     ComPtr<ID3D11VertexShader> decode_vs;ComPtr<ID3D11PixelShader> decode_ps;
     ComPtr<ID3D11Buffer> decode_cb;ComPtr<ID3D11RasterizerState> decode_rs;
+    std::vector<uint16_t> luma_sums;
     UINT copy_w=0,copy_h=0;
     decoder_context(UINT w,UINT h,bool gpu_decode):width(w),height(h),hardware(gpu_decode){
         check(CoCreateInstance(CLSID_CMSH264DecoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"H264 decoder");
@@ -695,8 +706,27 @@ struct decoder_context {
         if(!output)return S_FALSE;BYTE* p=nullptr;ComPtr<IMFMediaBuffer> pixels;
         if(hardware){check(output->GetBufferByIndex(0,&pixels),"GPU decoder buffer");gpu_pixels(pixels.Get(),bgra);timing.total_ms=elapsed_ms(total_start);return S_OK;}
         check(output->ConvertToContiguousBuffer(&pixels),"decoder contiguous buffer");
-        ComPtr<IMF2DBuffer> plane;if(SUCCEEDED(pixels.As(&plane))){LONG pitch;check(plane->Lock2D(&p,&pitch),"Lock2D");try{nv12_bgra(p,pitch,bgra,width,height,coded_height);}catch(...){plane->Unlock2D();throw;}plane->Unlock2D();}
-        else {DWORD length=0;check(pixels->Lock(&p,nullptr,&length),"decoder Lock");if(stride<0||length<static_cast<uint64_t>(stride)*coded_height*3/2){pixels->Unlock();check(E_FAIL,"short NV12 output");}nv12_bgra(p,stride,bgra,width,height,coded_height);pixels->Unlock();}timing.total_ms=elapsed_ms(total_start);return S_OK;
+        const auto convert=[&](LONG pitch){
+            const auto conversion_start=ticks();
+            nv12_bgra(p,pitch,bgra,width,height,coded_height,luma_sums);
+            timing.conversion_ms=elapsed_ms(conversion_start);
+        };
+        ComPtr<IMF2DBuffer> plane;
+        if(SUCCEEDED(pixels.As(&plane))){
+            LONG pitch;
+            check(plane->Lock2D(&p,&pitch),"Lock2D");
+            try{convert(pitch);}catch(...){plane->Unlock2D();throw;}
+            plane->Unlock2D();
+        }else{
+            DWORD length=0;
+            check(pixels->Lock(&p,nullptr,&length),"decoder Lock");
+            try{
+                if(stride<0||length<static_cast<uint64_t>(stride)*coded_height*3/2)check(E_FAIL,"short NV12 output");
+                convert(stride);
+            }catch(...){pixels->Unlock();throw;}
+            pixels->Unlock();
+        }
+        timing.total_ms=elapsed_ms(total_start);return S_OK;
     }
     HRESULT decode_gpu(const uint8_t* data,UINT bytes,int64_t time,void** frame){
         if(!hardware)check(MF_E_UNSUPPORTED_D3D_TYPE,"GPU surface decode requires D3D11 decoder");auto total_start=ticks();auto sample=decode_sample(data,bytes,time);if(!sample)return S_FALSE;
@@ -882,7 +912,11 @@ RD int32_t rd_color_convert_nv12_roundtrip(const uint8_t* src_bgra,uint32_t widt
     return guarded([&]{
         runtime rt;
         if(!hardware){
-            if(optimized){bgra_nv12(src_bgra,nv12_out,width,height);nv12_bgra(nv12_out,static_cast<LONG>(width),recon_bgra_out,width,height,height);}
+            if(optimized){
+                std::vector<uint16_t> luma_sums;
+                bgra_nv12(src_bgra,nv12_out,width,height);
+                nv12_bgra(nv12_out,static_cast<LONG>(width),recon_bgra_out,width,height,height,luma_sums);
+            }
             else{bgra_nv12_legacy(src_bgra,nv12_out,width,height);nv12_bgra_legacy(nv12_out,static_cast<LONG>(width),recon_bgra_out,width,height,height);}
             return;
         }

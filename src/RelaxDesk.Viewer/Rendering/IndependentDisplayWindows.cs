@@ -37,7 +37,9 @@ public sealed partial class ViewerWindow
             Pipeline.Add("decode", milliseconds);
             if (!decoded) return;
             DecodedFrames++;
-            DecodeReadbackBytes += decoder.Timing.ReadbackBytes;
+            var timing = decoder.Timing;
+            DecodeReadbackBytes += timing.ReadbackBytes;
+            if (timing.ConversionMs > 0) Pipeline.Add("decode_color_conversion", timing.ConversionMs);
         }
     }
 
