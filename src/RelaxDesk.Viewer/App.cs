@@ -651,6 +651,7 @@ public sealed partial class ViewerWindow : Window
             }, "control-write", "control-write"));
             Task recoveryProbe = Task.CompletedTask;
             Task audioRecovery = Task.CompletedTask;
+            independentDisplayClient = connection;
             var control = Task.Run(() => Observe(async () =>
             {
                 while (true)
@@ -658,6 +659,11 @@ public sealed partial class ViewerWindow : Window
                     var packet = await (connection.SupportsControlFallback
                         ? connection.ReadControl(cancellation.Token) : SessionControl.Read(controlTraffic, cancellation.Token));
                     if(ConnectionRecovery.IsExplicitEnd(packet))throw new RemoteSessionEndedException(packet.EndReason);
+                    if (packet.Kind is DisplayVideoChannel.OfferKind or DisplayVideoChannel.UnavailableKind)
+                    {
+                        _ = Dispatcher.InvokeAsync(() => ReceiveIndependentDisplay(connection, packet, cancellation.Token));
+                        continue;
+                    }
                     if (packet.Kind is MicrophoneControl.Offer or MicrophoneControl.Status)
                     {
                         long request = Interlocked.Read(ref microphoneReplySequence);
@@ -1036,6 +1042,7 @@ public sealed partial class ViewerWindow : Window
             while (decoded.TryRead(out var abandoned)) abandoned.Frame.Dispose();
             sessionToolbar?.SetScreenRefresh(null);
             displayGpuRepaint = null;
+            independentDisplayClient = null;
             heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
             try { await fileRecovery; } catch (Exception) { }
             await fileFailureWatch;

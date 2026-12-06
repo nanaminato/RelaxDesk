@@ -1260,7 +1260,8 @@ internal static class VideoHostSession
 
             var layout = displays?.Switch.Snapshot;
             var originalSelection = displays?.Active;
-            var region = layout is null ? null : DisplayWindowLayout.CalculateIndependent(layout, videoPolicy.MaximumHeight)
+            int? maximumHeight = video?.Current.MaximumHeight ?? videoPolicy.MaximumHeight;
+            var region = layout is null ? null : DisplayWindowLayout.CalculateIndependent(layout, maximumHeight)
                 .FirstOrDefault(item => item.DisplayId == id);
             if (attachments is null || originalSelection is null || elevated is not null ||
                 videoPolicy.MaximumBitrate is not null || layout?.Selected != "all" || region is null ||
@@ -1291,7 +1292,7 @@ internal static class VideoHostSession
                     attachLimit.CancelAfter(TimeSpan.FromSeconds(5));
                     var connection = await slot.Read(attachLimit.Token);
                     if (!Current()) return;
-                    using var scope = new DisplayVideoSession(layout, videoPolicy.MaximumHeight);
+                    using var scope = new DisplayVideoSession(layout, maximumHeight);
                     using var stream = await scope.Open(connection.Stream, id, attachLimit.Token);
                     var selected = originalSelection.Select(id);
                     WindowsSessionAccess.EnsureAllowed();

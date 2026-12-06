@@ -22,6 +22,10 @@ public sealed partial class ViewerWindow
         public NativeVideoHost? Native { get; set; }
         public bool Closing { get; set; }
         public Action? FinishClose { get; set; }
+        public Packet? IndependentRequest { get; set; }
+        public CancellationTokenSource? IndependentStop { get; set; }
+        public bool IndependentFrame { get; set; }
+        public bool IndependentUnavailable { get; set; }
     }
 
     readonly List<DisplayWindow> displayWindows = [];
@@ -70,7 +74,7 @@ public sealed partial class ViewerWindow
                     break;
                 }
                 window.Region = region;
-                if (bitmap is not null) SetDisplayWindowBrush(window, bitmap);
+                if (bitmap is not null && !window.IndependentFrame) SetDisplayWindowBrush(window, bitmap);
                 else window.Native!.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
             }
             PublishDisplayGpuTargets();
@@ -144,6 +148,7 @@ public sealed partial class ViewerWindow
         window.Deactivated += (_, _) => ReleaseDisplayWindowInputs(view);
         window.Closed += (_, _) =>
         {
+            view.IndependentStop?.Cancel();
             if (Mouse.Captured == view.Surface) Mouse.Capture(null);
             displayWindows.Remove(view);
             view.Native?.Dispose();
@@ -183,6 +188,12 @@ public sealed partial class ViewerWindow
         window.Show();
         view.Handle = new WindowInteropHelper(window).Handle;
         PublishDisplayGpuTargets();
+        if (bitmap is not null && independentDisplayClient?.DirectControlEndpoint is not null)
+        {
+            var request = new Packet(DisplayVideoChannel.RequestKind, ++sequence,
+                DisplayId: region.DisplayId, DisplayGeneration: region.Generation);
+            if (outgoing.TryWrite(request)) view.IndependentRequest = request;
+        }
 
         void FinishClose()
         {

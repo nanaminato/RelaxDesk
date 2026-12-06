@@ -139,6 +139,10 @@ public sealed partial class ViewerWindow
                             view.Brush.Viewbox.X != view.Region.VideoRegion.X || view.Brush.Viewbox.Y != view.Region.VideoRegion.Y ||
                             !TryMapDisplayWindowInput(view, new System.Windows.Point(0, 0), false, out _, out _)))
                             throw new IOException("Separate windows did not share the presented frame and authorized display regions");
+                        await Until(() => window.displayWindows.All(view => view.IndependentRequest is null));
+                        if (window.independentDisplayClient?.DirectControlEndpoint is not null &&
+                            window.displayWindows.Any(view => !view.IndependentUnavailable || view.IndependentFrame))
+                            throw new IOException("Unavailable independent media replaced the canvas fallback");
                         foreach (var view in window.displayWindows)
                         {
                             var container = (FrameworkElement)view.Window.Content;
