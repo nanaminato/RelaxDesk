@@ -316,6 +316,23 @@ public sealed partial class ViewerWindow
                             "gpu_generation_first_present" or "gpu_renderer_init"))
                         Console.WriteLine(FormattableString.Invariant(
                             $"window_resolution stage={timing.Name} samples={timing.Samples} p50_ms={timing.P50Milliseconds:F2} p95_ms={timing.P95Milliseconds:F2}"));
+                    if (gpuMode)
+                    {
+                        await Until(() => model.Ready);
+                        int hiddenGeneration = model.Current.Generation + 1;
+                        window.WindowState = WindowState.Minimized;
+                        window.RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, 2160);
+                        await Until(() => model.Current.Generation == hiddenGeneration && firstFrameTimes.ContainsKey(hiddenGeneration));
+                        await Task.Delay(150, timeout.Token);
+                        if (!window.IsLoaded || window.WindowState != WindowState.Minimized || !model.Pending)
+                            throw new IOException("A hidden GPU window confirmed a frame before it could present");
+
+                        var restore = Stopwatch.StartNew();
+                        window.WindowState = WindowState.Normal;
+                        await Until(() => !model.Pending && window.viewportInputReady && PresentedSize(2560, 1440));
+                        Console.WriteLine(FormattableString.Invariant(
+                            $"PASS minimized GPU window retained its pending configuration until restore, restore_to_presentation_ms={restore.Elapsed.TotalMilliseconds:F1}"));
+                    }
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation");
                     window.Close(); app.Shutdown(); return;
@@ -525,7 +542,8 @@ public sealed partial class ViewerWindow
             {
                 var timings = output.Split('\n').Where(line => line.StartsWith("video_settings generation=", StringComparison.Ordinal) &&
                     line.Contains("apply_to_keyframe_ms=", StringComparison.Ordinal)).ToArray();
-                if (timings.Length < (mode == "video-policy" ? 1 : 4))
+                int expectedChanges = mode switch { "video-policy" => 1, "window-resolution-gpu" => 5, _ => 4 };
+                if (timings.Length < expectedChanges)
                     throw new IOException("Host did not report configuration transition timings");
                 if (mode == "video-policy" && timings.Any(line => !line.Contains("codec=H264 ", StringComparison.Ordinal) ||
                     !line.Contains("mft_init_ms=0.00 ", StringComparison.Ordinal)))
