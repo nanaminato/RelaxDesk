@@ -286,3 +286,21 @@ The Windows loopback probe reads connection settings after the pinned QUIC hands
 These readings describe the configuration at connection setup. Compare frame delivery and media latency under a bottleneck and burst loss before tuning. Physical path MTU and frame arrival deadlines remain to be measured. Windows Host detailed logging records the settings when the initial QUIC media attachment succeeds.
 
 The same native probe sets DSCP 34 on the Host connection, reads back 34 from MsQuic, then exchanges encrypted datagrams. The WPF UDP statistics contract also checks that the active Host media connection reports the requested value when run with `RELAXDESK_QUIC_DSCP=34`. This verifies the runtime setting. Packet markings on a physical interface and QoS behavior on network equipment require a separate capture and congestion test. [MsQuic connection parameters](https://github.com/microsoft/msquic/blob/main/docs/Settings.md#connection-parameters)
+
+### Concurrent 4K H.264 encoding
+
+```powershell
+dotnet run --project src/RelaxDesk.Viewer -c Release -- --multi-display-encoding-probe software
+dotnet run --project src/RelaxDesk.Viewer -c Release -- --multi-display-encoding-probe hardware
+```
+
+On the Intel Core Ultra 7 265K test system, one or two independent native H.264 encoders consumed synthetic 3840×2160 BGRA. Each used a 30 FPS time base and an 8 Mbit/s target. After 15 warm-up frames per stream, the encoders started together and each submitted 60 frames as fast as possible. Throughput is per stream. P95 covers BGRA conversion and encoding as observed by the caller.
+
+| Encoder | Concurrent streams | Throughput per stream | P95 per stream |
+| --- | ---: | ---: | ---: |
+| Software | 1 | 8.73 FPS | 115.32 ms |
+| Software | 2 | 8.65–8.69 FPS | 116.14–116.26 ms |
+| Hardware | 1 | 91.35 FPS | 11.30 ms |
+| Hardware | 2 | 88.04–88.61 FPS | 11.95–12.11 ms |
+
+This probe verifies concurrent encoder capacity on one machine and returned all native resource counters to zero. The system exposed one physical 2560×1440 display. Dual 4K capture, transport, independent decode and presentation still need verification. The measured software path is below 30 FPS even with one 4K stream, which gives a concrete budget for a lower-resolution software fallback.
