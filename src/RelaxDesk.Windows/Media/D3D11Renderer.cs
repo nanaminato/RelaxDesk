@@ -35,6 +35,8 @@ public sealed class GpuVideoFrame : IDisposable
     public void Dispose() => context.Dispose();
 }
 
+public enum VideoScalingFilter { Automatic, Linear, NearestNeighbor }
+
 // All D3D/DXGI work runs on the decoder's MTA worker, using the exact decoder Device.
 // HWND creation/destruction stays on the WPF thread and brackets this object's lifetime.
 public sealed class D3D11Renderer : IDisposable
@@ -51,6 +53,9 @@ public sealed class D3D11Renderer : IDisposable
     public bool OutputBlocked { get; private set; }
     public string Diagnostics() {NativeMethods.Check(NativeMethods.rd_renderer_diagnostics(context.Value,out var json));return Marshal.PtrToStringUTF8(json)??"{}";}
     public D3D11Renderer(GpuVideoFrame frame, nint hwnd) => context = new(frame, hwnd);
+    public void SetOptions(bool verticalSync, VideoScalingFilter scalingFilter) =>
+        NativeMethods.Check(NativeMethods.rd_renderer_set_options(context.Value, verticalSync ? 1 : 0, (int)scalingFilter));
+
     public bool Present(GpuVideoFrame frame, byte[] metadata,ViewportOptions? viewport=null, bool showPointer=true, bool systemPointer=false)
     {
         if (!showPointer || systemPointer) metadata = hiddenPointerMetadata;

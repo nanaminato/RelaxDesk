@@ -5,7 +5,7 @@
 #else
 #define RD extern "C" __declspec(dllimport)
 #endif
-// ABI v2: operations return HRESULT (queries/destruction are explicitly typed).
+// ABI v3: operations return HRESULT (queries/destruction are explicitly typed).
 // S_FALSE means timeout/no output/not presented. Rebuild managed/native outputs together.
 // Contexts are thread-affine; destroy on their creating thread. No C++ exceptions cross the ABI.
 struct rd_frame {
@@ -68,6 +68,7 @@ RD int32_t rd_renderer_create(void* frame, void* hwnd, void** renderer);
 RD int32_t rd_renderer_draw(void* renderer, void* frame, const uint8_t* metadata, uint32_t bytes);
 struct rd_viewport { int32_t source_x,source_y,source_width,source_height,destination_x,destination_y,destination_width,destination_height; };
 RD int32_t rd_viewport_calculate(int32_t width,int32_t height,int32_t video_width,int32_t video_height,int32_t zoom,double pan_x,double pan_y,rd_viewport* layout);
+RD int32_t rd_renderer_set_options(void* renderer,int32_t vertical_sync,int32_t scaling_filter);
 RD int32_t rd_renderer_set_view(void* renderer,int32_t zoom,double pan_x,double pan_y);
 RD int32_t rd_renderer_present(void* renderer, rd_render_timing* timing);
 RD int32_t rd_renderer_diagnostics(void* renderer, const char** json);

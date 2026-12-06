@@ -31,9 +31,43 @@ int viewport_render_contracts(){
         draw(25,.5,.5);pixel(10,10,0,0,0,0);pixel(100,60,40,30,160,15);
         // Retained-frame redraw changes the crop without receiving/decoding a new frame.
         draw(100,0,1);pixel(20,20,40,160,160,15);
+        require(rd_renderer_set_options(renderer,1,1));
+        const char* diagnostics=nullptr;
+        require(rd_renderer_diagnostics(renderer,&diagnostics));
+        if(!strstr(diagnostics,"\"sync_interval\":1")||!strstr(diagnostics,"\"scaling_filter\":1"))
+            throw std::runtime_error("renderer options missing from diagnostics");
+        bool shader_active=strstr(diagnostics,"\"hlsl_video_active\":true")!=nullptr;
+        ++checks;
+        draw(200,.5,.5);
+        uint32_t linear=0,nearest=0;
+        require(rd_renderer_probe_pixel(renderer,159,30,&linear));
+        require(rd_renderer_set_options(renderer,0,2));
+        draw(200,.5,.5);
+        require(rd_renderer_probe_pixel(renderer,159,30,&nearest));
+        if(shader_active){
+            if(linear==nearest)throw std::runtime_error("linear and nearest edge samples unexpectedly match");
+            ++checks;
+        }else printf("SKIP shader filter pixel comparison: driver video processor fallback\n");
+        if(rd_renderer_set_options(renderer,2,0)>=0||rd_renderer_set_options(renderer,0,3)>=0)
+            throw std::runtime_error("invalid renderer options accepted");
+        ++checks;
+        for(int sync=0;sync<=1;++sync){
+            require(rd_renderer_set_options(renderer,sync,0));
+            bool presented=false;
+            for(int attempt=0;attempt<8&&!presented;++attempt){
+                draw(100,0,0);
+                rd_render_timing timing{};
+                HRESULT hr=rd_renderer_present(renderer,&timing);
+                require(hr);
+                presented=hr==S_OK;
+                if(!presented)Sleep(20);
+            }
+            if(!presented)throw std::runtime_error("no accepted swap chain present for selected sync interval");
+            ++checks;
+        }
         if(rd_renderer_set_view(renderer,401,0,0)>=0)throw std::runtime_error("invalid renderer zoom accepted");++checks;
         rd_renderer_destroy(renderer);renderer=nullptr;rd_gpu_frame_destroy(frame);frame=nullptr;rd_decoder_destroy(decoder);decoder=nullptr;rd_encoder_destroy(encoder);encoder=nullptr;require(rd_window_destroy(child));child=nullptr;DestroyWindow(parent);parent=nullptr;
         rd_live_resources live{};rd_get_live_resources(&live);if(live.captures||live.encoders||live.decoders||live.frames||live.renderers||live.windows||live.callbacks)throw std::runtime_error("viewport resource leak");++checks;
-        printf("PASS %d actual GPU viewport draw/crop/1:1/zoom/pan/cursor/retained-redraw/resource contracts; real H264 GPU decode and explicit test-only pixel probes; no Present/physical visibility/capture/input claim\n",checks);return 0;
+        printf("PASS %d actual GPU viewport/filter/crop/1:1/zoom/pan/cursor/sync-interval/resource contracts; real H264 GPU decode and accepted swap chain presents; no physical visibility/capture/input claim\n",checks);return 0;
     }catch(const std::exception& error){printf("FAIL viewport draw contracts: %s\n",error.what());if(renderer)rd_renderer_destroy(renderer);if(frame)rd_gpu_frame_destroy(frame);if(decoder)rd_decoder_destroy(decoder);if(encoder)rd_encoder_destroy(encoder);if(child)rd_window_destroy(child);if(parent)DestroyWindow(parent);return 1;}
 }

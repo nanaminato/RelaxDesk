@@ -44,7 +44,8 @@ float4 ps(float4 position : SV_Position) : SV_Target {
 const char* video_render_shader=R"(
 cbuffer VideoParams : register(b0) {
     int2 srcSize;
-    int2 exactOneToOne;
+    int exactOneToOne;
+    int scalingFilter;
     float4 viewMap; // xy = source offset, zw = source pixels per destination pixel
     int4 destRect;  // left, top, right, bottom
 };
@@ -109,7 +110,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
         return float4(0.0, 0.0, 0.0, 1.0);
 
     // Exact 1:1 physical pixel path: zero spatial interpolation blur.
-    if (exactOneToOne.x != 0) {
+    if (exactOneToOne != 0) {
         int2 sp = int2(round(viewMap.xy)) + (dp - destRect.xy);
         return float4(sample_nv12_bilateral(sp), 1.0);
     }
@@ -118,6 +119,13 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     float2 srcPos = viewMap.xy + (float2(dp - destRect.xy) + 0.5) * viewMap.zw - 0.5;
     int2 baseP = int2(floor(srcPos));
     float2 fracP = srcPos - float2(baseP);
+    if (scalingFilter == 2)
+        return float4(sample_nv12_bilateral(int2(floor(srcPos + 0.5))), 1.0);
+    if (scalingFilter == 1) {
+        float3 top = lerp(sample_nv12_bilateral(baseP), sample_nv12_bilateral(baseP + int2(1, 0)), fracP.x);
+        float3 bottom = lerp(sample_nv12_bilateral(baseP + int2(0, 1)), sample_nv12_bilateral(baseP + int2(1, 1)), fracP.x);
+        return float4(lerp(top, bottom, fracP.y), 1.0);
+    }
     float3 sum = 0.0;
     float wTotal = 0.0;
     float3 minNbr = 1.0, maxNbr = 0.0;
@@ -163,6 +171,8 @@ struct renderer_context {
     std::vector<uint8_t> shape_bytes;
     rd_render_timing timing{};
     bool drawn=false,hlsl_video_checked=false,hlsl_video_ready=false;
+    UINT sync_interval=0;
+    int scaling_filter=0;
     int zoom=0;double pan_x=.5,pan_y=.5;
     HRESULT last_present=S_OK;
     present_state visibility;
@@ -333,12 +343,13 @@ struct renderer_context {
             int exact=(view.source_width==view.destination_width&&view.source_height==view.destination_height)?1:0;
             struct video_cb {
                 int src_size[2];
-                int exact_one_to_one[2];
+                int exact_one_to_one;
+                int scaling_filter;
                 float view_map[4];
                 int dest_rect[4];
             } cb_values{
                 {static_cast<int>(frame.width),static_cast<int>(frame.height)},
-                {exact,0},
+                exact,scaling_filter,
                 {static_cast<float>(view.source_x),static_cast<float>(view.source_y),
                  static_cast<float>(view.source_width)/view.destination_width,
                  static_cast<float>(view.source_height)/view.destination_height},
@@ -376,7 +387,7 @@ struct renderer_context {
         pointer(metadata,bytes,sx,sy,ox,oy,destination);timing.draw_ms=elapsed_ms(start);drawn=true;return true;
     }
     HRESULT present(){
-        lifetime.verify();if(!drawn)return S_FALSE;auto start=ticks();HRESULT hr=swap->Present(0,DXGI_PRESENT_DO_NOT_WAIT);last_present=hr;timing.present_ms=elapsed_ms(start);drawn=false;
+        lifetime.verify();if(!drawn)return S_FALSE;auto start=ticks();HRESULT hr=swap->Present(sync_interval,DXGI_PRESENT_DO_NOT_WAIT);last_present=hr;timing.present_ms=elapsed_ms(start);drawn=false;
         // D3D11 rotates buffer zero automatically. Each draw binds the cached RTV again.
         graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
         if(hr==DXGI_STATUS_OCCLUDED){visibility.presented(hr,GetTickCount64());++timing.skipped;++timing.occluded;return S_FALSE;}
@@ -395,6 +406,11 @@ RD int32_t rd_window_create(void* parent,void** child){if(!parent||!child)return
 RD int32_t rd_window_destroy(void* child){if(!child)return E_INVALIDARG;return guarded([&]{check(DestroyWindow(static_cast<HWND>(child))?S_OK:HRESULT_FROM_WIN32(GetLastError()),"destroy render child HWND");--live_resources[5];});}
 RD int32_t rd_renderer_create(void* frame,void* hwnd,void** renderer){if(!frame||!hwnd||!renderer)return E_INVALIDARG;*renderer=nullptr;return guarded([&]{*renderer=new renderer_context(*static_cast<gpu_frame*>(frame),static_cast<HWND>(hwnd));});}
 RD int32_t rd_viewport_calculate(int32_t width,int32_t height,int32_t video_width,int32_t video_height,int32_t zoom,double pan_x,double pan_y,rd_viewport* layout){if(!layout)return E_POINTER;return guarded([&]{*layout=viewport_layout(width,height,video_width,video_height,zoom,pan_x,pan_y);});}
+RD int32_t rd_renderer_set_options(void* renderer,int32_t vertical_sync,int32_t scaling_filter){
+    if(!renderer||(vertical_sync!=0&&vertical_sync!=1)||scaling_filter<0||scaling_filter>2)return E_INVALIDARG;
+    return guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);r.lifetime.verify();
+        r.sync_interval=static_cast<UINT>(vertical_sync);r.scaling_filter=scaling_filter;});
+}
 RD int32_t rd_renderer_set_view(void* renderer,int32_t zoom,double pan_x,double pan_y){if(!renderer)return E_POINTER;return guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);r.lifetime.verify();viewport_layout(1,1,1,1,zoom,pan_x,pan_y);r.zoom=zoom;r.pan_x=pan_x;r.pan_y=pan_y;});}
 RD int32_t rd_renderer_draw(void* renderer,void* frame,const uint8_t* metadata,uint32_t bytes){if(!renderer||!frame||!metadata)return E_INVALIDARG;bool rendered=false;HRESULT hr=guarded([&]{rendered=static_cast<renderer_context*>(renderer)->draw(*static_cast<gpu_frame*>(frame),metadata,bytes);});return FAILED(hr)?hr:rendered?S_OK:S_FALSE;}
 RD int32_t rd_renderer_present(void* renderer,rd_render_timing* timing){if(!renderer||!timing)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);result=r.present();*timing=r.timing;});return FAILED(hr)?hr:result;}
@@ -407,7 +423,7 @@ RD int32_t rd_renderer_diagnostics(void* renderer,const char** json){if(!rendere
         for(UINT o=0;o<64;++o){ComPtr<IDXGIOutput> output;if(candidate->EnumOutputs(o,&output)==DXGI_ERROR_NOT_FOUND)break;DXGI_OUTPUT_DESC od{};output->GetDesc(&od);if(od.Monitor==target){found=true;match=d.AdapterLuid.HighPart==desc.AdapterLuid.HighPart&&d.AdapterLuid.LowPart==desc.AdapterLuid.LowPart;break;}}}
     DXGI_SWAP_CHAIN_DESC1 chain{};check(r.swap->GetDesc1(&chain),"render diagnostic swap desc");
     auto rect=[](RECT v){std::ostringstream s;s<<'['<<v.left<<','<<v.top<<','<<v.right<<','<<v.bottom<<']';return s.str();};std::ostringstream s;
-    s<<"{\"device_luid_high\":"<<desc.AdapterLuid.HighPart<<",\"device_luid_low\":"<<desc.AdapterLuid.LowPart<<",\"window_output_found\":"<<found<<",\"device_window_adapter_match\":"<<match<<",\"window_rect\":"<<rect(window)<<",\"child_rect\":"<<rect(child)<<",\"monitor_rect\":"<<rect(monitor)<<",\"visible\":"<<IsWindowVisible(root)<<",\"iconic\":"<<IsIconic(root)<<",\"cloaked\":"<<cloaked<<",\"dpi\":"<<GetDpiForWindow(root)<<",\"dwm_enabled\":"<<composition<<",\"last_present_hr\":"<<static_cast<uint32_t>(r.last_present)<<",\"last_test_hr\":"<<static_cast<uint32_t>(r.last_test)<<",\"test_calls\":"<<r.test_calls<<",\"occlusion_idle\":"<<r.visibility.idle<<",\"hwnd_thread\":"<<r.window_thread<<",\"render_thread\":"<<GetCurrentThreadId()<<",\"swap_effect\":"<<chain.SwapEffect<<",\"swap_width\":"<<chain.Width<<",\"swap_height\":"<<chain.Height<<",\"buffer_count\":"<<chain.BufferCount<<",\"factory_current\":"<<factory->IsCurrent()<<",\"device_removed_hr\":"<<static_cast<uint32_t>(r.graphics.device->GetDeviceRemovedReason())<<",\"hlsl_video_active\":"<<(r.hlsl_video_ready?"true":"false")<<'}';text=s.str();*json=text.c_str();});}
+    s<<"{\"device_luid_high\":"<<desc.AdapterLuid.HighPart<<",\"device_luid_low\":"<<desc.AdapterLuid.LowPart<<",\"window_output_found\":"<<found<<",\"device_window_adapter_match\":"<<match<<",\"window_rect\":"<<rect(window)<<",\"child_rect\":"<<rect(child)<<",\"monitor_rect\":"<<rect(monitor)<<",\"visible\":"<<IsWindowVisible(root)<<",\"iconic\":"<<IsIconic(root)<<",\"cloaked\":"<<cloaked<<",\"dpi\":"<<GetDpiForWindow(root)<<",\"dwm_enabled\":"<<composition<<",\"last_present_hr\":"<<static_cast<uint32_t>(r.last_present)<<",\"last_test_hr\":"<<static_cast<uint32_t>(r.last_test)<<",\"test_calls\":"<<r.test_calls<<",\"occlusion_idle\":"<<r.visibility.idle<<",\"hwnd_thread\":"<<r.window_thread<<",\"render_thread\":"<<GetCurrentThreadId()<<",\"swap_effect\":"<<chain.SwapEffect<<",\"swap_width\":"<<chain.Width<<",\"swap_height\":"<<chain.Height<<",\"buffer_count\":"<<chain.BufferCount<<",\"factory_current\":"<<factory->IsCurrent()<<",\"device_removed_hr\":"<<static_cast<uint32_t>(r.graphics.device->GetDeviceRemovedReason())<<",\"sync_interval\":"<<r.sync_interval<<",\"scaling_filter\":"<<r.scaling_filter<<",\"hlsl_video_active\":"<<(r.hlsl_video_ready?"true":"false")<<'}';text=s.str();*json=text.c_str();});}
 RD int32_t rd_renderer_probe_pixel(void* renderer,uint32_t x,uint32_t y,uint32_t* bgra){if(!renderer||!bgra)return E_INVALIDARG;return guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);r.lifetime.verify();if(!r.drawn||x>=r.width||y>=r.height)check(E_INVALIDARG,"probe requires a drawn, unpresented frame");
     D3D11_TEXTURE2D_DESC desc{};desc.Width=desc.Height=desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> pixel;check(r.graphics.device->CreateTexture2D(&desc,nullptr,&pixel),"explicit test pixel probe");D3D11_BOX box{x,y,0,x+1,y+1,1};r.graphics.commands->CopySubresourceRegion(pixel.Get(),0,0,0,0,r.backbuffer.Get(),0,&box);D3D11_MAPPED_SUBRESOURCE mapped{};check(r.graphics.commands->Map(pixel.Get(),0,D3D11_MAP_READ,0,&mapped),"test pixel Map");memcpy(bgra,mapped.pData,4);r.graphics.commands->Unmap(pixel.Get(),0);});}
