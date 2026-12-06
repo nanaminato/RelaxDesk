@@ -7,10 +7,10 @@
 #include "api.h"
 
 int viewport_render_contracts(){
-    HWND parent=nullptr;void *child=nullptr,*encoder=nullptr,*decoder=nullptr,*frame=nullptr,*renderer=nullptr;int checks=0;
+    HWND parent=nullptr;void *child=nullptr,*second_child=nullptr,*encoder=nullptr,*decoder=nullptr,*frame=nullptr,*renderer=nullptr,*second_renderer=nullptr;int checks=0;
     auto require=[](HRESULT hr){if(FAILED(hr)){printf("viewport_hr=0x%08lx operation=%s\n",hr,rd_last_error());throw std::runtime_error("viewport graphics call failed");}};
     try{
-        parent=CreateWindowExW(0,L"STATIC",L"RelaxDesk viewport draw contracts",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,100,100,360,240,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        parent=CreateWindowExW(0,L"STATIC",L"RelaxDesk viewport draw contracts",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,100,100,360,440,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         if(!parent)throw std::runtime_error("viewport root creation failed");ShowWindow(parent,SW_SHOWNOACTIVATE);
         require(rd_window_create(parent,&child));MoveWindow(static_cast<HWND>(child),0,0,320,180,TRUE);
         require(rd_encoder_create(nullptr,640,360,30,4000000,1,&encoder));require(rd_decoder_create(640,360,1,&decoder));
@@ -66,8 +66,47 @@ int viewport_render_contracts(){
             ++checks;
         }
         if(rd_renderer_set_view(renderer,401,0,0)>=0)throw std::runtime_error("invalid renderer zoom accepted");++checks;
+        require(rd_window_create(parent,&second_child));
+        MoveWindow(static_cast<HWND>(second_child),0,185,320,180,TRUE);
+        require(rd_renderer_create(frame,second_child,&second_renderer));
+        if(rd_renderer_set_source(renderer,-1,0,320,180)>=0||
+            rd_renderer_set_source(renderer,0,0,0,180)>=0||
+            rd_renderer_set_source(renderer,65535,0,2,180)>=0)
+            throw std::runtime_error("invalid source region accepted");
+        ++checks;
+        require(rd_renderer_set_source(renderer,400,0,320,180));
+        if(rd_renderer_draw(renderer,frame,metadata.data(),static_cast<uint32_t>(metadata.size()))>=0)
+            throw std::runtime_error("decoded frame bounds were not enforced");
+        ++checks;
+        require(rd_renderer_set_source(renderer,0,0,320,180));
+        require(rd_renderer_set_source(second_renderer,320,180,320,180));
+        draw(0,.5,.5);pixel(20,20,40,30,160,15);
+        if(rd_renderer_draw(second_renderer,frame,metadata.data(),static_cast<uint32_t>(metadata.size()))!=S_OK)
+            throw std::runtime_error("second viewport draw failed");
+        uint32_t second_pixel=0;
+        require(rd_renderer_probe_pixel(second_renderer,20,20,&second_pixel));
+        if(abs(static_cast<int>(second_pixel&255)-180)>15||abs(static_cast<int>((second_pixel>>8)&255)-160)>15)
+            throw std::runtime_error("second renderer used the wrong frame region");
+        ++checks;
+        for(auto render : {renderer,second_renderer}){
+            bool accepted=false;
+            for(int attempt=0;attempt<8&&!accepted;++attempt){
+                require(rd_renderer_draw(render,frame,metadata.data(),static_cast<uint32_t>(metadata.size())));
+                rd_render_timing timing{};
+                HRESULT hr=rd_renderer_present(render,&timing);require(hr);
+                if(timing.full_frame_readback_bytes!=0)throw std::runtime_error("unexpected whole-frame readback");
+                accepted=hr==S_OK;
+                if(!accepted)Sleep(20);
+            }
+            if(!accepted)throw std::runtime_error("cropped renderer did not present");
+            ++checks;
+        }
+        require(rd_renderer_set_source(renderer,0,0,0,0));
+        draw(0,.5,.5);pixel(300,160,180,160,40,15);
+        rd_renderer_destroy(second_renderer);second_renderer=nullptr;
+        require(rd_window_destroy(second_child));second_child=nullptr;
         rd_renderer_destroy(renderer);renderer=nullptr;rd_gpu_frame_destroy(frame);frame=nullptr;rd_decoder_destroy(decoder);decoder=nullptr;rd_encoder_destroy(encoder);encoder=nullptr;require(rd_window_destroy(child));child=nullptr;DestroyWindow(parent);parent=nullptr;
         rd_live_resources live{};rd_get_live_resources(&live);if(live.captures||live.encoders||live.decoders||live.frames||live.renderers||live.windows||live.callbacks)throw std::runtime_error("viewport resource leak");++checks;
         printf("PASS %d actual GPU viewport/filter/crop/1:1/zoom/pan/cursor/sync-interval/resource contracts; real H264 GPU decode and accepted swap chain presents; no physical visibility/capture/input claim\n",checks);return 0;
-    }catch(const std::exception& error){printf("FAIL viewport draw contracts: %s\n",error.what());if(renderer)rd_renderer_destroy(renderer);if(frame)rd_gpu_frame_destroy(frame);if(decoder)rd_decoder_destroy(decoder);if(encoder)rd_encoder_destroy(encoder);if(child)rd_window_destroy(child);if(parent)DestroyWindow(parent);return 1;}
+    }catch(const std::exception& error){printf("FAIL viewport draw contracts: %s\n",error.what());if(second_renderer)rd_renderer_destroy(second_renderer);if(renderer)rd_renderer_destroy(renderer);if(frame)rd_gpu_frame_destroy(frame);if(decoder)rd_decoder_destroy(decoder);if(encoder)rd_encoder_destroy(encoder);if(second_child)rd_window_destroy(second_child);if(child)rd_window_destroy(child);if(parent)DestroyWindow(parent);return 1;}
 }

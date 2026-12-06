@@ -56,6 +56,10 @@ public sealed class D3D11Renderer : IDisposable
     public void SetOptions(bool verticalSync, VideoScalingFilter scalingFilter) =>
         NativeMethods.Check(NativeMethods.rd_renderer_set_options(context.Value, verticalSync ? 1 : 0, (int)scalingFilter));
 
+    public void SetSourceRegion(DisplayBounds? region) =>
+        NativeMethods.Check(NativeMethods.rd_renderer_set_source(context.Value,
+            region?.X ?? 0, region?.Y ?? 0, region?.Width ?? 0, region?.Height ?? 0));
+
     public bool Present(GpuVideoFrame frame, byte[] metadata,ViewportOptions? viewport=null, bool showPointer=true, bool systemPointer=false)
     {
         if (!showPointer || systemPointer) metadata = hiddenPointerMetadata;

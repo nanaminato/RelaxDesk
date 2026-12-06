@@ -48,6 +48,7 @@ cbuffer VideoParams : register(b0) {
     int scalingFilter;
     float4 viewMap; // xy = source offset, zw = source pixels per destination pixel
     int4 destRect;  // left, top, right, bottom
+    int4 sourceRect; // bounds of the display region in the shared frame
 };
 Texture2D<float>  texY  : register(t0);
 Texture2D<float2> texUV : register(t1);
@@ -58,7 +59,7 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 }
 
 float3 sample_nv12_bilateral(int2 sp) {
-    sp = clamp(sp, int2(0, 0), srcSize - 1);
+    sp = clamp(sp, sourceRect.xy, sourceRect.zw - 1);
     float curY = texY.Load(int3(sp, 0)) * 255.0;
     float2 uvCoord = (float2(sp) + 0.5) * 0.5 - 0.5;
     int2 c0 = int2(floor(uvCoord));
@@ -148,6 +149,16 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     return float4(clamp(sum / wTotal, minNbr, maxNbr), 1.0);
 })";
 
+struct video_constants_data {
+    int source_size[2];
+    int exact_one_to_one;
+    int scaling_filter;
+    float view_map[4];
+    int destination_rect[4];
+    int source_rect[4];
+};
+static_assert(sizeof(video_constants_data)==64);
+
 struct renderer_context {
     resource_counter tracked{4};
     runtime lifetime;
@@ -174,6 +185,7 @@ struct renderer_context {
     UINT sync_interval=0;
     int scaling_filter=0;
     int zoom=0;double pan_x=.5,pan_y=.5;
+    RECT source_region{};
     HRESULT last_present=S_OK;
     present_state visibility;
     HRESULT last_test=S_OK;
@@ -253,7 +265,7 @@ struct renderer_context {
                SUCCEEDED(D3DCompile(video_render_shader,strlen(video_render_shader),nullptr,nullptr,nullptr,"ps","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&ps,&errors))&&
                SUCCEEDED(graphics.device->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&video_vs))&&
                SUCCEEDED(graphics.device->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&video_ps))){
-                D3D11_BUFFER_DESC bd{};bd.ByteWidth=48;bd.Usage=D3D11_USAGE_DEFAULT;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+                D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(video_constants_data);bd.Usage=D3D11_USAGE_DEFAULT;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
                 hlsl_video_ready=SUCCEEDED(graphics.device->CreateBuffer(&bd,nullptr,&video_constants));
             }
         }
@@ -312,7 +324,13 @@ struct renderer_context {
     bool draw(gpu_frame& frame,const uint8_t* metadata,UINT bytes){
         auto start=ticks();drawn=false;timing.draw_ms=timing.present_ms=0;if(!resize())return false;
         ComPtr<ID3D11Device> source;frame.texture->GetDevice(&source);if(source.Get()!=graphics.device.Get())check(DXGI_ERROR_INVALID_CALL,"decoded frame uses another D3D11 device; recreate renderer");
-        auto view=viewport_layout(width,height,frame.width,frame.height,zoom,pan_x,pan_y);
+        RECT region=source_region;
+        if(IsRectEmpty(&region))region={0,0,static_cast<LONG>(frame.width),static_cast<LONG>(frame.height)};
+        if(region.right>static_cast<LONG>(frame.width)||region.bottom>static_cast<LONG>(frame.height))
+            check(E_INVALIDARG,"renderer source region exceeds decoded frame");
+        auto view=viewport_layout(width,height,region.right-region.left,region.bottom-region.top,zoom,pan_x,pan_y);
+        view.source_x+=region.left;
+        view.source_y+=region.top;
         float sx=static_cast<float>(view.destination_width)/view.source_width,sy=static_cast<float>(view.destination_height)/view.source_height;
         float ox=view.destination_x-view.source_x*sx,oy=view.destination_y-view.source_y*sy;
         RECT destination{view.destination_x,view.destination_y,view.destination_x+view.destination_width,view.destination_y+view.destination_height};
@@ -341,19 +359,14 @@ struct renderer_context {
                 y_srv=nv12_copy_y;uv_srv=nv12_copy_uv;
             }
             int exact=(view.source_width==view.destination_width&&view.source_height==view.destination_height)?1:0;
-            struct video_cb {
-                int src_size[2];
-                int exact_one_to_one;
-                int scaling_filter;
-                float view_map[4];
-                int dest_rect[4];
-            } cb_values{
+            video_constants_data cb_values{
                 {static_cast<int>(frame.width),static_cast<int>(frame.height)},
                 exact,scaling_filter,
                 {static_cast<float>(view.source_x),static_cast<float>(view.source_y),
                  static_cast<float>(view.source_width)/view.destination_width,
                  static_cast<float>(view.source_height)/view.destination_height},
-                {destination.left,destination.top,destination.right,destination.bottom}
+                {destination.left,destination.top,destination.right,destination.bottom},
+                {region.left,region.top,region.right,region.bottom}
             };
             graphics.commands->UpdateSubresource(video_constants.Get(),0,nullptr,&cb_values,0,0);
             ID3D11RenderTargetView* target_rtv=render_target.Get();
@@ -412,6 +425,14 @@ RD int32_t rd_renderer_set_options(void* renderer,int32_t vertical_sync,int32_t 
         r.sync_interval=static_cast<UINT>(vertical_sync);r.scaling_filter=scaling_filter;});
 }
 RD int32_t rd_renderer_set_view(void* renderer,int32_t zoom,double pan_x,double pan_y){if(!renderer)return E_POINTER;return guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);r.lifetime.verify();viewport_layout(1,1,1,1,zoom,pan_x,pan_y);r.zoom=zoom;r.pan_x=pan_x;r.pan_y=pan_y;});}
+RD int32_t rd_renderer_set_source(void* renderer,int32_t x,int32_t y,int32_t width,int32_t height){
+    if(!renderer||x<0||y<0||width<0||height<0)return E_INVALIDARG;
+    bool full_frame=x==0&&y==0&&width==0&&height==0;
+    if(!full_frame&&(width==0||height==0||static_cast<int64_t>(x)+width>65536||
+        static_cast<int64_t>(y)+height>65536))return E_INVALIDARG;
+    return guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);r.lifetime.verify();
+        r.source_region={x,y,x+width,y+height};});
+}
 RD int32_t rd_renderer_draw(void* renderer,void* frame,const uint8_t* metadata,uint32_t bytes){if(!renderer||!frame||!metadata)return E_INVALIDARG;bool rendered=false;HRESULT hr=guarded([&]{rendered=static_cast<renderer_context*>(renderer)->draw(*static_cast<gpu_frame*>(frame),metadata,bytes);});return FAILED(hr)?hr:rendered?S_OK:S_FALSE;}
 RD int32_t rd_renderer_present(void* renderer,rd_render_timing* timing){if(!renderer||!timing)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);result=r.present();*timing=r.timing;});return FAILED(hr)?hr:result;}
 RD int32_t rd_renderer_diagnostics(void* renderer,const char** json){if(!renderer||!json)return E_INVALIDARG;static thread_local std::string text;return guarded([&]{

@@ -4,7 +4,7 @@
 #include <dxgi1_5.h>
 #include <sstream>
 thread_local std::string rd_error;
-RD uint32_t rd_abi_version(){return 3;}
+RD uint32_t rd_abi_version(){return 4;}
 RD void rd_get_live_resources(rd_live_resources* resources){if(resources)*resources={live_resources[0].load(),live_resources[1].load(),live_resources[2].load(),live_resources[3].load(),live_resources[4].load(),live_resources[5].load(),live_resources[6].load()};}
 RD const char* rd_last_error(){return rd_error.c_str();}
 void gpu::create(IDXGIAdapter* adapter) {
