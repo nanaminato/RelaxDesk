@@ -113,6 +113,8 @@ public sealed class App : Application
                     _ => 2
                 };
             }
+            else if (args is ["--input-latency-target"])
+                app.Run(new InputLatencyTarget());
             else if(args is ["--error-details-contracts",var errorFixtures])ViewerWindow.VerifyErrorDetails(app,errorFixtures);
             else if (args is ["--directory-ui-contracts"]) DeviceDirectoryWindow.Verify(app, new ViewerWindow(), "openDirectory", viewer: true);
             else if(args is ["--office-text-quality", "software" or "hardware"])OfficeTextQuality.Run(args[1] == "hardware");

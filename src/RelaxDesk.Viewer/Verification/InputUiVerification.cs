@@ -2,6 +2,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
@@ -145,6 +147,40 @@ public sealed partial class ViewerWindow
                     Check(probe.Result == new DesktopInputProbeResult(false, 0x2000, 1, 1, 1, 1));
                 }
                 finally { probe.Close(); }
+                var latencyTarget = new InputLatencyTarget { Owner = window, ShowActivated = false };
+                try
+                {
+                    latencyTarget.Show();
+                    var source = PresentationSource.FromVisual(latencyTarget) ?? throw new IOException("Latency target did not create an HWND");
+                    void Press(Key key) => latencyTarget.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key)
+                    { RoutedEvent = PreviewKeyDownEvent });
+                    void Click() => latencyTarget.Marker.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                    { RoutedEvent = PreviewMouseLeftButtonDownEvent });
+                    bool IsMarker(byte luminance)
+                    {
+                        latencyTarget.UpdateLayout();
+                        var sample = new DrawingVisual();
+                        using (var drawing = sample.RenderOpen())
+                            drawing.DrawRectangle(new VisualBrush(latencyTarget.Marker), null, new Rect(0, 0, 1, 1));
+                        var pixels = new RenderTargetBitmap(1, 1, 96, 96, PixelFormats.Pbgra32);
+                        pixels.Render(sample);
+                        var bgra = new byte[4];
+                        pixels.CopyPixels(bgra, 4, 0);
+                        return bgra.AsSpan().SequenceEqual(new byte[] { luminance, luminance, luminance, 255 });
+                    }
+                    Check(IsMarker(0));
+                    Press(Key.F6);
+                    Check(IsMarker(0));
+                    Press(Key.F8);
+                    Check(IsMarker(255) && latencyTarget.Responses == 1);
+                    Press(Key.F8);
+                    Check(IsMarker(255) && latencyTarget.Responses == 1);
+                    Press(Key.F7);
+                    Check(IsMarker(0));
+                    Click();
+                    Check(IsMarker(255) && latencyTarget.Responses == 2);
+                }
+                finally { latencyTarget.Close(); }
                 foreach (int version in new[] { 0, InputProtocol.Version })
                 {
                     using var overflowLifetime = new CancellationTokenSource();
