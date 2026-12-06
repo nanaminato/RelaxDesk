@@ -779,7 +779,7 @@ public sealed partial class ViewerWindow : Window
                         }, "media", "quic-recovery"));
                         continue;
                     }
-                    if (packet.Kind == VideoSettingsProtocol.StateKind)
+                    if (VideoSettingsProtocol.IsState(packet.Kind))
                     {
                         if (ReceiveVideoSettings(packet, cancellation.Token))
                             _ = Dispatcher.BeginInvoke((Action)RequestKeyFrame);

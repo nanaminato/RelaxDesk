@@ -269,7 +269,8 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "encoder-runtime-fallback")
                 {
-                    await Until(() => window.sessionToolbar?.MediaPathText.Contains(
+                    await Until(() => window.videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
+                        window.sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal) == true);
                     if (!window.sessionToolbar!.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal))
                         throw new IOException("Runtime fallback name did not match the software encoder");

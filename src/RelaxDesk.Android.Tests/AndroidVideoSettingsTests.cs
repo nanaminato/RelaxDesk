@@ -36,7 +36,12 @@ internal static class AndroidVideoSettingsTests
         Check(!settings.Accept(Frame(1)));
         Ack(24,4_000_000,3);clock.Seconds++;settings.Pump();Check(settings.Pending);
         settings.Presented(Frame(3));settings.Pump();Check(!settings.Pending);
-        Reject(()=>Ack(24,4_000_000,3));Reject(()=>settings.Accept(Frame(8)));
+        Reject(()=>Ack(24,4_000_000,3));Reject(()=>settings.Accept(Frame(1_000_001)));
+        Check(!settings.Accept(Frame(4)));
+        Check(settings.Receive(new(VideoSettingsProtocol.FallbackKind, Code: (int)EncoderFallbackReason.HardwareFailed,
+            VideoVersion: VideoSettingsProtocol.Version, VideoSettings: new(24,4_000_000,4))));
+        Check(!settings.Accept(Frame(3)) && settings.Accept(Frame(4)));
+        settings.Presented(Frame(4));
         Reject(()=>settings.Configure(new(0,8_000_000)));Reject(()=>settings.Configure(new(30,100_000_001)));
         sent.Clear();clock.Seconds=0;
         settings=new(VideoSettingsProtocol.Default,new(60,16_000_000,true),Send,clock);

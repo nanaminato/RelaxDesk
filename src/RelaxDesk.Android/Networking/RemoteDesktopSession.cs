@@ -644,7 +644,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                     continue;
                 }
 
-                if (packet.Kind == VideoSettingsProtocol.StateKind)
+                if (VideoSettingsProtocol.IsState(packet.Kind))
                 {
                     if (videoSettings!.Receive(packet)) RequestKeyFrame();
                     continue;

@@ -2123,6 +2123,7 @@ internal static class VideoHostSession
         bool enforceQualityBudget = false, qualityBudgetExceeded = false, qualitySwitchPending = false;
         int qualitySwitchAttempts = 0;
         var encoderFallback = EncoderFallbackReason.None;
+        var unreportedRuntimeFallback = EncoderFallbackReason.None;
         bool policyRequiresSoftware = encoderPolicy.HasFlag(EncoderPolicyApplied.SoftwareOnly);
         try
         {
@@ -2487,6 +2488,7 @@ internal static class VideoHostSession
                             HostSessionLog.Write($"h264_444_fallback type={error.GetType().Name}");
                             highChroma = null;
                             encoderFallback = EncoderFallbackReason.HighChromaFailed;
+                            unreportedRuntimeFallback = encoderFallback;
                             codec = MediaCodec.H264;
                             forceNextKeyFrame = true;
                             continue;
@@ -2576,7 +2578,18 @@ internal static class VideoHostSession
                         }
                     }
                     double encodeMs=Stopwatch.GetElapsedTime(encodeStarted).TotalMilliseconds; // Exclude settings ACK IO/diagnostics from source encode timing.
-                    if(video?.Pending==activeVideo)
+                    if (video is not null && unreportedRuntimeFallback != EncoderFallbackReason.None)
+                    {
+                        if (!encoded.KeyFrame) { forceNextKeyFrame = true; continue; }
+                        var state = video.CommitFallback(activeVideo, unreportedRuntimeFallback);
+                        activeVideo = state.VideoSettings!;
+                        bitrateOnlySettingsChange = false;
+                        videoSettingsApplyStarted = 0;
+                        unreportedRuntimeFallback = EncoderFallbackReason.None;
+                        videoChanged!(state);
+                        HostSessionLog.Write($"video_settings_fallback generation={activeVideo.Generation} request_sequence={state.Sequence} reason={encoderFallback}");
+                    }
+                    else if(video?.Pending==activeVideo)
                     {
                         if(!encoded.KeyFrame){forceNextKeyFrame=true;continue;}
                         double applyMs = videoSettingsApplyStarted == 0 ? 0 :
@@ -2688,6 +2701,7 @@ internal static class VideoHostSession
                 {
                     HostSessionLog.Write($"recoverable_encoder_error stage={stage} completed_frames={sequence} accepted_setting_mask={accepted} error_type={error.GetType().Name} hresult=0x{error.HResult:X8} reason={error.Message} fallback=software-h264");
                     encoderFallback = EncoderFallbackReason.HardwareFailed;
+                    unreportedRuntimeFallback = encoderFallback;
                     forceSoftware = true; forceNextKeyFrame = true; stage = "encoder-runtime-dispose";
                     encoder.Dispose(); encoder = null;
                     // Keep DXGI capture and authenticated transport; reinitialize
