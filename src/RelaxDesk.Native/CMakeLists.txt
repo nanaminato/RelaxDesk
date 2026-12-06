@@ -9,17 +9,19 @@ file(GLOB sdk_bin_dirs LIST_DIRECTORIES true "${windows_sdk}/bin/10.*")
 list(SORT sdk_bin_dirs COMPARE NATURAL ORDER DESCENDING)
 list(TRANSFORM sdk_bin_dirs APPEND "/x64")
 find_program(FXC_EXECUTABLE NAMES fxc HINTS ${sdk_bin_dirs} REQUIRED)
-set(video_shader_headers)
-foreach(stage IN ITEMS vs ps)
-    set(header "${CMAKE_CURRENT_BINARY_DIR}/video_${stage}.h")
+function(compile_shader source entry profile name flags)
+    set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}.h")
     add_custom_command(OUTPUT "${header}"
-        COMMAND "${FXC_EXECUTABLE}" /nologo /O3 /T "${stage}_5_0" /E "${stage}"
-                /Fh "${header}" /Vn "video_${stage}_bytecode" "${CMAKE_CURRENT_SOURCE_DIR}/video_render.hlsl"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/video_render.hlsl" "${FXC_EXECUTABLE}"
+        COMMAND "${FXC_EXECUTABLE}" /nologo "${flags}" /T "${profile}" /E "${entry}"
+                /Fh "${header}" /Vn "${name}_bytecode" "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${source}" "${FXC_EXECUTABLE}"
         VERBATIM)
-    list(APPEND video_shader_headers "${header}")
+    target_sources(RelaxDesk.Native PRIVATE "${header}")
+endfunction()
+foreach(stage IN ITEMS vs ps)
+    compile_shader(video_render.hlsl "${stage}" "${stage}_5_0" "video_${stage}" /O3)
+    compile_shader(cursor_render.hlsl "${stage}" "${stage}_4_0" "cursor_${stage}" /Ges)
 endforeach()
-target_sources(RelaxDesk.Native PRIVATE ${video_shader_headers})
 target_include_directories(RelaxDesk.Native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(RelaxDesk.Native PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(RelaxDesk.Native PRIVATE /W4 /EHsc)

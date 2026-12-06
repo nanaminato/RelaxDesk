@@ -1,7 +1,6 @@
 #include "internal.h"
 #include <dxgi1_3.h>
 #include <dxgi1_4.h>
-#include <d3dcompiler.h>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -11,6 +10,8 @@
 #include "viewport.h"
 
 namespace {
+#include "cursor_vs.h"
+#include "cursor_ps.h"
 #include "video_vs.h"
 #include "video_ps.h"
 struct window_dpi_scope {
@@ -18,30 +19,6 @@ struct window_dpi_scope {
     explicit window_dpi_scope(HWND hwnd):previous(SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd))){}
     ~window_dpi_scope(){if(previous)SetThreadDpiAwarenessContext(previous);}
 };
-const char* cursor_shader=R"(
-cbuffer Pointer : register(b0) { float4 pointerRect; int4 clipRect; uint4 details; };
-Texture2D<float4> shape : register(t0);
-Texture2D<float4> background : register(t1);
-float4 vs(uint id : SV_VertexID) : SV_Position {
-    float2 p = id==0 ? float2(-1,-1) : id==1 ? float2(-1,3) : float2(3,-1);
-    return float4(p,0,1);
-}
-float4 ps(float4 position : SV_Position) : SV_Target {
-    int2 local = int2(position.xy)-clipRect.xy;
-    int2 source = clamp(int2((position.xy-pointerRect.xy)*float2(details.yz)/pointerRect.zw),int2(0,0),int2(details.yz)-1);
-    uint3 b = (uint3)round(saturate(background.Load(int3(local,0)).rgb)*255);
-    uint4 s = (uint4)round(saturate(shape.Load(int3(source,0)))*255);
-    uint3 rgb;
-    // Match the CPU compositor's neutral reverse-video cursor over colored text edges.
-    if((details.x==1 && s.r==255 && s.g==255) || (details.x==4 && s.a==255 && all(s.rgb==255))) {
-        uint gray=255-((54*b.r+183*b.g+19*b.b+128)>>8);
-        rgb=uint3(gray,gray,gray);
-    }
-    else if(details.x==1) rgb=(b & s.r)^s.g;
-    else if(details.x==4) rgb=s.a==0?s.rgb:(b^s.rgb);
-    else rgb=(s.rgb*s.a+b*(255-s.a)+127)/255;
-    return float4(float3(rgb)/255,1);
-})";
 
 
 struct video_constants_data {
@@ -144,10 +121,8 @@ struct renderer_context {
     }
     void shaders(){
         if(vertex)return;
-        ComPtr<ID3DBlob> vs,ps,errors;
-        check(D3DCompile(cursor_shader,strlen(cursor_shader),nullptr,nullptr,nullptr,"vs","vs_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&vs,&errors),"cursor vertex compile");
-        check(D3DCompile(cursor_shader,strlen(cursor_shader),nullptr,nullptr,nullptr,"ps","ps_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&ps,&errors),"cursor pixel compile");
-        check(graphics.device->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&vertex),"cursor VS");check(graphics.device->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&pixel),"cursor PS");
+        check(graphics.device->CreateVertexShader(cursor_vs_bytecode,sizeof(cursor_vs_bytecode),nullptr,&vertex),"cursor VS");
+        check(graphics.device->CreatePixelShader(cursor_ps_bytecode,sizeof(cursor_ps_bytecode),nullptr,&pixel),"cursor PS");
         D3D11_BUFFER_DESC buffer{};buffer.ByteWidth=48;buffer.Usage=D3D11_USAGE_DEFAULT;buffer.BindFlags=D3D11_BIND_CONSTANT_BUFFER;check(graphics.device->CreateBuffer(&buffer,nullptr,&constants),"cursor constants");
         D3D11_RASTERIZER_DESC state{};state.FillMode=D3D11_FILL_SOLID;state.CullMode=D3D11_CULL_NONE;state.DepthClipEnable=TRUE;check(graphics.device->CreateRasterizerState(&state,&rasterizer),"cursor rasterizer");
     }

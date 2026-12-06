@@ -317,6 +317,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 后续分段复测中，五个代次的首次 GPU 绘制 P50 为 988.28 ms，交换链初始化 P50 为 1.54 ms，Present 调用 P50 为 0.87 ms。第一张关键帧已在确认前后到达。首次绘制包含缓冲区调整、着色器准备和实际绘制，仍需对照隔离其中各项成本。
 - NV12 视频顶点和像素着色器字节码改为进程内编译一次。对照复测中，五个代次的首次绘制 P50 降至 11.02 ms，首次冷编译仍用 965.70 ms。四次配置确认至呈现为 81.1–101.6 ms，原生视口像素和双 4K GPU 窗口回归均通过。
 - 原生构建现在用 Windows SDK 的 `fxc` 预编译并嵌入 NV12 视频着色器。新版进程的五个代次首次绘制 P50 为 11.18 ms、最大值为 11.64 ms，最大值从进程内缓存版的 965.70 ms 降低。原生视口像素和 GPU 窗口分辨率切换回归均通过。
+- 光标合成的着色器也改为构建时编译。本机复测五个代次的首次绘制 P50 为 5.87 ms、最大值为 6.04 ms。39 项原生 GPU 视口契约覆盖光标取样像素，GPU 窗口分辨率切换仍保持零整帧 CPU 读回。
 - 媒体版本拒绝：`dotnet run --project src/RelaxDesk.Smoke -c Release -- <Host.dll> --reject-video-version` 通过固定证书的 TLS 回环向合成 Host 发出上一版请求，要求返回无附加载荷的升级提示，并在审批前关闭。核心套件另验证 Viewer 收到上一版审批后按升级原因终止，文件、剪贴板和音频附件均未建立。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。
