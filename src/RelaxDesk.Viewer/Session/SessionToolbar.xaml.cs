@@ -178,7 +178,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
                 LocalizedText.Bind(item, "ToolTip", "Viewer.MixedDisplayLayout");
             item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;select?.Invoke(id);};displays.Items.Add(item);
         }
-        if (state.Selected == "all" && state.Displays.Length > 1)
+        if (toggleWindows is not null || (state.Selected == "all" && state.Displays.Length > 1))
         {
             var split = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = windowsOpen, IsEnabled = toggleWindows is not null },
                 "Header", "Viewer.SeparateDisplayWindows");

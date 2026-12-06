@@ -121,6 +121,8 @@ public sealed class App : Application
             else if(args is ["--display-session-contracts",var displayHost])ViewerWindow.VerifyDisplaySession(app,displayHost);
             else if (args is ["--independent-display-window-contracts", var independentDisplayHost])
                 ViewerWindow.VerifyDisplaySession(app, independentDisplayHost, independent: true);
+            else if (args is ["--dual-4k-display-window-contracts", var dual4kDisplayHost])
+                ViewerWindow.VerifyDisplaySession(app, dual4kDisplayHost, independent: true, oversized: true);
             else if(args is ["--gpu-display-session-contracts",var gpuDisplayHost])ViewerWindow.VerifyDisplaySession(app,gpuDisplayHost,gpu:true);
             else if(args is ["--input-ui-contracts"])ViewerWindow.VerifyInputUi(app);
             else if (args is ["--hwnd-contracts"]) HwndLifecycleVerification.Run(app);

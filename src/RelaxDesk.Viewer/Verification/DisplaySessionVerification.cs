@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
@@ -13,11 +14,11 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false,
-        bool independent=false)
+        bool independent=false, bool oversized=false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "1";
+        if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = oversized ? "4k" : "1";
         if(!hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))start.ArgumentList.Add(hostPath);foreach(string arg in new[]{"127.0.0.1",port.ToString(),initializationRace?"test-topology-init-race":topology?"test-topology":"test-displays"})start.ArgumentList.Add(arg);
         using var host=Process.Start(start)??throw new IOException("Display test Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host bootstrap missing");
@@ -36,7 +37,7 @@ public sealed partial class ViewerWindow
             else gpuRetired[hwnd] = 0;
         };
         var remembered = new List<string>();
-        if (!topology && !initializationRace)
+        if (!topology && !initializationRace && !oversized)
         {
             window.rememberedDisplay = new string('B', 64);
             window.managedSessionFingerprint = pin;
@@ -49,6 +50,35 @@ public sealed partial class ViewerWindow
             try
             {
                 running=window.ConnectVideo();await Until(()=>window.displaySession?.Ready==true);
+                if (oversized)
+                {
+                    var layout = window.displaySession!.Snapshot;
+                    if (layout.Selected != "test-primary" || layout.Allowed is not ["test-primary", "test-left"] ||
+                        window.image.Source is not BitmapSource { PixelWidth: 3840, PixelHeight: 2160 })
+                        throw new IOException("Oversized layout did not share both displays with a primary preview");
+                    window.sessionToolbar!.DisplaysAction.Items.OfType<MenuItem>()
+                        .Single(item => Equals(item.Header, Strings.Get("Viewer.SeparateDisplayWindows")))
+                        .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    await Until(() => window.displayWindows.Count(view => view.IndependentFrame) == 2)
+                        .WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
+                    foreach (var view in window.displayWindows)
+                    {
+                        if (!view.IndependentOnly || view.Brush.ImageSource is not BitmapSource { PixelWidth: 3840, PixelHeight: 2160 } bitmap)
+                            throw new IOException("Oversized layout did not show full-resolution independent media");
+                        byte[] pixel = new byte[4];
+                        bitmap.CopyPixels(new Int32Rect(1920, 1080, 1, 1), pixel, 4, 0);
+                        bool red = view.Region.DisplayId == "test-primary";
+                        if (pixel[red ? 2 : 0] <= 160 || pixel[red ? 0 : 2] >= 60)
+                            throw new IOException("Oversized independent display received the wrong pixels");
+                    }
+                    window.StopConnection();
+                    await running;
+                    await UntilWindowsClosed();
+                    window.Close();
+                    Console.WriteLine("PASS WPF dual 4K primary preview, two independent full-resolution windows, and disconnect cleanup");
+                    app.Shutdown();
+                    return;
+                }
                 string initialDisplay = topology || initializationRace ? "all" : "test-left";
                 if(window.sessionToolbar?.DisplaysAction.Items.OfType<MenuItem>().Count(item => item.Tag is string)!=4||
                     window.displaySession!.Snapshot.Selected!=initialDisplay)throw new IOException("Negotiated display selection missing");
@@ -195,10 +225,18 @@ public sealed partial class ViewerWindow
             }
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;window.StopConnection();if(running is not null)try{await running;}catch(Exception){}window.Close();app.Shutdown(1);}
         };
+        async Task UntilWindowsClosed()
+        {
+            while (window.displayWindows.Count != 0 || !GraphicsDiagnostics.Resources().Empty)
+                await Task.Delay(20, timeout.Token);
+        }
         try
         {
             app.Run(window);host.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();string text=logs.GetAwaiter().GetResult();
-            if(host.ExitCode!=0||(initializationRace?!text.Contains("topology_capture_retry attempt=1"):topology?text.Split("display_topology generation=").Length!=7:text.Split("display_switch generation=").Length!=7)||!text.Contains("native_live_resources=0"))throw new IOException("Display switch Host lifecycle/cleanup failed");
+            bool displayEvents = oversized || (initializationRace ? text.Contains("topology_capture_retry attempt=1") :
+                topology ? text.Split("display_topology generation=").Length == 7 : text.Split("display_switch generation=").Length == 7);
+            if (host.ExitCode != 0 || !displayEvents || !text.Contains("native_live_resources=0"))
+                throw new IOException("Display switch Host lifecycle/cleanup failed");
             Console.WriteLine("PASS display-switch Host worker join and zero native resources; loopback synthetic source only");
         }
         catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}

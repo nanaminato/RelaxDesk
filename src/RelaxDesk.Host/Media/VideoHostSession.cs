@@ -130,11 +130,19 @@ internal static class VideoHostSession
         else originalDesktop?.EnsureAllowed();
         bool independentOnly = false;
         var displaySelection=synthetic?testDisplay:lockedDisplay??WindowsDisplaySelection.ForSharing(selectedDisplay, out independentOnly);
+        string? fixtureDisplayMode = synthetic && backend == "test-displays"
+            ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") : null;
+        bool fixtureDisplays = fixtureDisplayMode is "1" or "4k";
+        bool fixtureOversizedDisplays = fixtureDisplayMode == "4k";
         // Oversized UDP fixtures must negotiate the geometry they actually send.
         // The Viewer must continue rejecting frames outside its authorized display.
-        DisplayInfo[]? syntheticTopology = backend is "test-oversized-udp" or "test-video-policy"
+        DisplayInfo[]? syntheticTopology = fixtureOversizedDisplays
+            ? [new("test-primary", new(0, 0, 3840, 2160), 0, 96, 96, true, false, new string('A', 64)),
+               new("test-left", new(-3840, 0, 3840, 2160), 0, 96, 96, false, false, new string('B', 64))]
+            : backend is "test-oversized-udp" or "test-video-policy"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
-        var displays=new HostDisplaySession(displaySelection,synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology,
+        independentOnly |= fixtureOversizedDisplays;
+        var displays=new HostDisplaySession(displaySelection,fixtureOversizedDisplays ? "test-primary" : synthetic?selectedDisplay:null,hello.DisplayVersion,backend=="test-topology",syntheticTopology,
             fixedTopology:testDisplay is not null, independentOnly: independentOnly);
         int displayVersion=displays?.Version??0;
         var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
@@ -565,8 +573,6 @@ internal static class VideoHostSession
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
         bool prepareDirectControl = offerDirectControl && quicControl is null;
-        bool fixtureDisplays = synthetic && backend == "test-displays" &&
-            Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") == "1";
         bool stopAttachmentListener = attachments is null && !fixtureDisplays && !microphoneFixture && !fileRecovery && !audioRecovery;
         if (stopAttachmentListener && !prepareDirectControl) listener.Stop();
         async Task<IncomingConnection?> PrepareDirectControl()
