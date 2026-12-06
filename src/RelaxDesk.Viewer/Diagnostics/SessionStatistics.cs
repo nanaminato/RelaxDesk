@@ -31,7 +31,10 @@ internal sealed partial class SessionStatisticsWindow:Window
     internal string DisplayText => ReportText.Text;
     internal string DiagnosticReport { get; private set; } = "";
     string? shareReportText;
+    SessionDiagnosticSample? bundleSample;
+    bool exportingBundle;
     internal Action<string> WriteToClipboard { get; set; } = Clipboard.SetText;
+    internal Func<string?>? ChooseBundlePathForVerification { get; set; }
     internal bool DetailsExpanded { get => Details.IsExpanded; set => Details.IsExpanded = value; }
     internal int Updates{get;private set;}
     internal static string FallbackDescription(string? reason) => reason switch
@@ -66,6 +69,42 @@ internal sealed partial class SessionStatisticsWindow:Window
         if (shareReportText is { } report) CopyReportText(report, "Viewer.StatisticsShareCopied");
     }
     void CloseDetails(object sender, RoutedEventArgs e) => Close();
+
+    async void ExportDiagnosticBundle(object sender, RoutedEventArgs e)
+    {
+        if (exportingBundle || bundleSample is not { } snapshot) return;
+        string? destination = ChooseBundlePathForVerification is { } choose ? choose() : ChooseBundlePath();
+        if (destination is null) return;
+        exportingBundle = true;
+        ExportBundleButton.IsEnabled = false;
+        try
+        {
+            await Task.Run(() => SessionDiagnosticBundle.Write(destination, snapshot, connection.ActivityId,
+                ViewerSessionLog.LogPath, GraphicsDiagnostics.CodecCapabilitiesJson));
+            LocalizedText.Bind(CopyStatus, "Text", "Viewer.DiagnosticBundleSaved");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            ViewerSessionLog.Record("diagnostic-bundle-failed", error);
+            LocalizedText.Bind(CopyStatus, "Text", "Viewer.DiagnosticBundleFailed");
+        }
+        finally
+        {
+            exportingBundle = false;
+            ExportBundleButton.IsEnabled = bundleSample is not null;
+        }
+    }
+
+    string? ChooseBundlePath()
+    {
+        var picker = new SaveFileDialog
+        {
+            Title = Strings.Get("Viewer.ExportDiagnosticBundle"),
+            Filter = Strings.Get("Viewer.DiagnosticBundleFilter") + "|*.zip",
+            DefaultExt = ".zip", FileName = "RelaxDesk-diagnostics.zip"
+        };
+        return picker.ShowDialog(this) == true ? picker.FileName : null;
+    }
 
     void CopyReport() => CopyReportText(DiagnosticReport.Length == 0 ? DisplayText : DiagnosticReport, "Ui.SessionStatistics.Text216");
 
@@ -189,11 +228,15 @@ internal sealed partial class SessionStatisticsWindow:Window
                 // No endpoint, login, activity ID, local system description or timestamps.
                 shareReportText = mediaSummary + videoDetails + FormatMetrics();
                 ShareReportButton.IsEnabled = true;
+                bundleSample = new(pipeline, sample.Received, sample.GpuFrames, sample.CpuFrames,
+                    sample.ReadbackBytes, sample.VideoWidth, sample.VideoHeight, sample.Paths, sample.HostQueue,
+                    sample.Network, double.IsFinite(currentRtt) && currentRtt >= 0 ? currentRtt : null);
+                ExportBundleButton.IsEnabled = !exportingBundle;
                 Updates++;await Task.Delay(1000,lifetime.Token);
             }
         }
         catch(OperationCanceledException){}
-        catch(Exception e){DiagnosticReport="";LatencySummary.Text="";shareReportText=null;ShareReportButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
+        catch(Exception e){DiagnosticReport="";LatencySummary.Text="";shareReportText=null;bundleSample=null;ShareReportButton.IsEnabled=ExportBundleButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
     }
 }
 

@@ -1,4 +1,7 @@
 using System.IO;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using RelaxDesk.Windows;
@@ -36,7 +39,33 @@ internal static class DiagnosticLogVerification
                 }
                 ViewerSessionLog.Record("disconnect");
                 if (!await log.Flush() || !File.ReadAllText(log.FilePath).Contains("operation=disconnect")) throw new IOException("Viewer logging did not recover");
-                Console.WriteLine("PASS actual WPF Viewer diagnostic wrapper: async dispatcher progress, credential-bearing exception message excluded, error type/code and local correlation retained, locked-file isolation/recovery; isolated log fixture only");
+                ViewerSessionLog.Record($"pipeline-failure path={secret}", new IOException(secret));
+                using (DiagnosticCorrelation.Begin()) ViewerSessionLog.Record("gpu-occluded");
+                if (!await log.Flush()) throw new IOException("Bundle log fixture did not flush");
+                string zipPath = Path.Combine(root, "diagnostics.zip");
+                var sample = new SessionDiagnosticSample(new(3, 6, 1, 0, 0, null, null, 0, []), 3, 2, 1, 0, 640, 360, null, null);
+                await Task.Run(() => SessionDiagnosticBundle.Write(zipPath, sample, id, log.FilePath,
+                    () => throw new ExternalException(secret)));
+                using (var zip = ZipFile.OpenRead(zipPath))
+                {
+                    var entries = zip.Entries.ToDictionary(entry => entry.Name, entry =>
+                    {
+                        using var reader = new StreamReader(entry.Open());
+                        return reader.ReadToEnd();
+                    });
+                    if (!entries.Keys.ToHashSet().SetEquals(["system.json", "session.json", "viewer-events.json", "codec-capabilities.json"]) ||
+                        entries.Values.Any(content => content.Contains(secret) || content.Contains(id)))
+                        throw new IOException("Bundle exposed private fields or unexpected files");
+                    using var events = JsonDocument.Parse(entries["viewer-events.json"]);
+                    string?[] eventNames = events.RootElement.GetProperty("records").EnumerateArray()
+                        .Select(item => item.GetProperty("eventName").GetString()).ToArray();
+                    if (!eventNames.Contains("pipeline-failure") || eventNames.Contains("gpu-occluded") || eventNames.Contains("disconnect"))
+                        throw new IOException("Bundle accepted unapproved events or events from another session");
+                    using var codec = JsonDocument.Parse(entries["codec-capabilities.json"]);
+                    if (codec.RootElement.GetProperty("status").GetString() != "unavailable")
+                        throw new IOException("Bundle did not preserve data when codec detection failed");
+                }
+                Console.WriteLine("PASS WPF diagnostic logging and ZIP contracts: dispatcher progress, locked-file recovery, session-scoped safe events, credential exclusion and codec-probe degradation");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally { window.Close(); }

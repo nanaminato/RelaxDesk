@@ -20,6 +20,8 @@ RelaxDesk 共享 Windows 当前物理桌面。Windows 连接端使用 WPF，Andr
 
 Windows Viewer 只在手动选择的显示器成功呈现后记住它。重连收到首帧后，Viewer 在 Host 本次授权范围内按物理显示器标识查找并请求恢复。显示器编号可变，实体显示器缺失时沿用 Host 的初始选择。该偏好保存在本地设备库。
 
+Windows Viewer 的「连接信息 → 导出诊断包」把当前会话的数值统计、本机系统版本、编解码器能力和允许导出的 Viewer 事件写入本地 ZIP。事件最多从当前日志末尾读取 128 KiB，只保留当前会话的白名单事件名称和 HRESULT。端点、活动 ID、异常原文、凭据及原始日志留在本机。日志或能力探测不可用时，ZIP 中会记录对应状态并保留其他数据。
+
 ## 画面与输入
 
 Windows 使用 Desktop Duplication / Windows Graphics Capture 与硬件 H.264；另有明确的兼容回退。视频使用有界队列，并携带帧、显示与视频设置代次。硬件支持、HDR、驱动和桌面状态影响实际可用路径。

@@ -5,9 +5,10 @@ namespace RelaxDesk.Viewer;
 internal static class ViewerSessionLog
 {
     static readonly Lazy<RelaxDesk.Windows.DiagnosticFileLog> normal = new(() =>
-        new(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "viewer.log")));
+        new(LogPath));
     static RelaxDesk.Windows.DiagnosticFileLog? verification;
+    internal static string LogPath => verification?.FilePath ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "viewer.log");
     internal static void VerifyAt(RelaxDesk.Windows.DiagnosticFileLog fixture)
     { if (!App.VerificationMode || normal.IsValueCreated || verification is not null) throw new InvalidOperationException("Diagnostic fixture must precede normal logging"); verification = fixture; }
     public static void Close()

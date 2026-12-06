@@ -1,6 +1,7 @@
 using RelaxDesk.Core.Localization;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Windows;
@@ -125,6 +126,24 @@ public sealed partial class ViewerWindow
                     copied is not { } shared || !shared.Contains("媒体传输") || !shared.Contains("控制往返") ||
                     new[] { "127.0.0.1", "地址：", "登录方式：", "活动 ID", "本地系统", "采样时间", "连接建立" }.Any(privateField => shared.Contains(privateField)))
                     throw new IOException("The redacted report must retain metrics without connection identifiers");
+                if (!udp && !oversized && !hostWithoutUdp && !viewerWithoutUdp)
+                {
+                    string zipPath = Path.Combine(root, "diagnostics.zip");
+                    panel.ChooseBundlePathForVerification = () => zipPath;
+                    if (!panel.ExportBundleButton.IsEnabled) throw new IOException("Diagnostic bundle button is unavailable");
+                    panel.ExportBundleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Until(() => File.Exists(zipPath) && panel.ExportBundleButton.IsEnabled);
+                    using var zip = ZipFile.OpenRead(zipPath);
+                    if (zip.Entries.Count != 4) throw new IOException("Diagnostic bundle entries missing");
+                    foreach (var entry in zip.Entries)
+                    {
+                        using var reader = new StreamReader(entry.Open());
+                        string text = reader.ReadToEnd();
+                        if (text.Contains("127.0.0.1") || text.Contains(pin) || text.Contains(token))
+                            throw new IOException("Connection secrets exported in diagnostic bundle");
+                    }
+                    Console.WriteLine("PASS statistics dialog exported a local diagnostic ZIP without connection credentials");
+                }
                 panel.DetailsExpanded = false;
                 if (!panel.IsVisible) throw new IOException("Collapsing details closed the connection dialog");
                 panel.DetailsExpanded = true;

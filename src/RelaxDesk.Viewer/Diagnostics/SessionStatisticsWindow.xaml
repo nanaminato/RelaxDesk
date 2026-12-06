@@ -32,6 +32,7 @@
         <WrapPanel Margin="0,12,0,0" HorizontalAlignment="Right">
             <Button Content="{ui:Loc Ui.SessionStatisticsWindow.Text169}" Click="CopyDetails" />
             <Button x:Name="ShareReportButton" Content="{ui:Loc Viewer.StatisticsShareCopy}" IsEnabled="False" Click="CopyShareDetails" />
+            <Button x:Name="ExportBundleButton" Content="{ui:Loc Viewer.ExportDiagnosticBundle}" IsEnabled="False" Click="ExportDiagnosticBundle" />
             <Button Content="{ui:Loc Ui.SessionStatisticsWindow.Text394}" MinWidth="86" IsDefault="True" IsCancel="True" Click="CloseDetails"
                     Style="{DynamicResource PrimaryButton}" />
         </WrapPanel>
