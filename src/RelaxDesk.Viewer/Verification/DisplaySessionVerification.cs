@@ -319,9 +319,10 @@ public sealed partial class ViewerWindow
                             await Until(() => GraphicsDiagnostics.Resources().Renderers == state.Displays.Length);
                             continue;
                         }
-                        if (window.displayWindows.Count != state.Displays.Length || window.displayWindows.Any(view =>
-                            !view.Window.IsVisible || !ReferenceEquals(view.Brush.ImageSource, bitmap) ||
-                            view.Brush.Viewbox.X != view.Region.VideoRegion.X || view.Brush.Viewbox.Y != view.Region.VideoRegion.Y ||
+                        bitmap = window.image.Source as BitmapSource;
+                        if (bitmap is null || window.displayWindows.Count != state.Displays.Length || window.displayWindows.Any(view =>
+                            !view.Window.IsVisible || !view.IndependentFrame && (!ReferenceEquals(view.Brush.ImageSource, bitmap) ||
+                                view.Brush.Viewbox.X != view.Region.VideoRegion.X || view.Brush.Viewbox.Y != view.Region.VideoRegion.Y) ||
                             !TryMapDisplayWindowInput(view, new System.Windows.Point(0, 0), false, out _, out _)))
                             throw new IOException("Separate windows did not share the presented frame and authorized display regions");
                         await Until(() => window.displayWindows.All(view => view.IndependentRequest is null));
@@ -339,7 +340,26 @@ public sealed partial class ViewerWindow
                                 if (pixel[red ? 2 : 0] <= 160 || pixel[red ? 0 : 2] >= 60)
                                     throw new IOException("An independent display window received the wrong pixels");
                             }
+                            var independentSources = window.displayWindows.Where(view => view.IndependentFrame)
+                                .ToDictionary(view => view, view => view.Brush.ImageSource);
+                            var canvas = (BitmapSource)window.image.Source;
+                            var replacement = new WriteableBitmap(canvas.PixelWidth, canvas.PixelHeight,
+                                canvas.DpiX, canvas.DpiY, canvas.Format, canvas.Palette);
+                            var canvasFrame = new MediaFrame(MediaCodec.H264, 1, 0, canvas.PixelWidth, canvas.PixelHeight,
+                                true, false, 0, 0, [], [], state.Generation);
+                            // A busy WPF buffer can change the primary BitmapSource without changing the layout.
+                            window.image.Source = replacement;
+                            window.UpdateDisplayWindows(canvasFrame, gpu: false);
+                            if (independentSources.Any(entry => !entry.Key.IndependentFrame ||
+                                    !ReferenceEquals(entry.Key.Brush.ImageSource, entry.Value)) ||
+                                window.displayWindows.Where(view => !view.IndependentFrame).Any(view =>
+                                    !ReferenceEquals(view.Brush.ImageSource, replacement)))
+                                throw new IOException("Changing the canvas bitmap did not preserve independent streams and refresh shared crops");
+                            window.image.Source = canvas;
+                            window.UpdateDisplayWindows(canvasFrame, gpu: false);
+                            bitmap = canvas;
                             Console.WriteLine("PASS WPF displayed two independent TLS media streams in their bound windows");
+                            Console.WriteLine("PASS canvas bitmap replacement refreshes shared crops and preserves independent bitmap windows");
                         }
                         else if (window.independentDisplayClient?.DirectControlEndpoint is not null &&
                             window.displayWindows.Any(view => !view.IndependentUnavailable || view.IndependentFrame))

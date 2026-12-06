@@ -102,8 +102,8 @@ public sealed partial class ViewerWindow
                     break;
                 }
                 window.Region = region;
-                if (bitmap is not null && !window.IndependentFrame) SetDisplayWindowBrush(window, bitmap);
-                else window.Native!.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
+                if (window.Native is { } native) native.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
+                else if (bitmap is not null && !window.IndependentFrame) SetDisplayWindowBrush(window, bitmap);
             }
             PublishDisplayGpuTargets();
         }
