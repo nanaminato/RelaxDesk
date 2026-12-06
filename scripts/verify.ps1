@@ -241,6 +241,10 @@ try {
         if ($LASTEXITCODE) { throw 'Capture diagnostics failed' }
         & $probe
         if ($LASTEXITCODE) { throw 'Real capture unavailable; inspect diagnostics and run on authorized local console' }
+        foreach ($mode in @('scaled', 'hardware-fallback', 'runtime-fallback', 'scaled-runtime-fallback')) {
+            Run-App $smokeDll "--independent-display-capture-$mode"
+            if ($LASTEXITCODE) { throw "Real independent desktop capture failed: $mode" }
+        }
         Run-App $smokeDll $hostDll --wpf $viewer desktop-gpu
         if ($LASTEXITCODE) { throw 'Real desktop-to-GPU-display proof failed' }
         if ($Quic) {
