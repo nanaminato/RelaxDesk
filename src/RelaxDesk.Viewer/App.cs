@@ -558,9 +558,16 @@ public sealed partial class ViewerWindow : Window
             }
             if (Dispatcher.CheckAccess()) Update(); else Dispatcher.BeginInvoke(Update);
         }
-        void Rendering(object? sender, EventArgs args)
+        int chromaSubmitPending = 0;
+        Action submitChroma = () =>
         {
-            if (cancellation.IsCancellationRequested) return;
+            Interlocked.Exchange(ref chromaSubmitPending, 0);
+            SubmitDecodedFrame(requireVisible: true);
+        };
+        void Rendering(object? sender, EventArgs args) => SubmitDecodedFrame(requireVisible: settingsCodec == MediaCodec.H264444);
+        void SubmitDecodedFrame(bool requireVisible)
+        {
+            if (cancellation.IsCancellationRequested || (requireVisible && (!IsVisible || WindowState == WindowState.Minimized))) return;
             try
             {
             if (!decoded.TryRead(out var submission)) return;
@@ -1180,6 +1187,10 @@ public sealed partial class ViewerWindow : Window
                             }
                             Interlocked.Add(ref readbackBytes, checked((long)pixels.Timing.ReadbackBytes));
                             if (!decoded.Write((pixels, transport, receivedAt))) pixels.Dispose();
+                            // A visible window can receive composition callbacks less often than decoded frames.
+                            // Post at most one wake-up and always read the newest frame from the bounded queue.
+                            else if (frame.Codec == MediaCodec.H264444 && Interlocked.Exchange(ref chromaSubmitPending, 1) == 0)
+                                _ = Dispatcher.InvokeAsync(submitChroma, System.Windows.Threading.DispatcherPriority.Render, cancellation.Token);
                         }
                         BudgetReached();
                     }

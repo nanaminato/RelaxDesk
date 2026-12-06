@@ -649,12 +649,23 @@ public sealed partial class ViewerWindow
                         throw new IOException("4:4:4 mode, fallback notice or actual format was incorrect: " + media);
                     if (expected444)
                     {
-                        int initialFrames = Volatile.Read(ref window.smokeFrames);
-                        var clock = Stopwatch.StartNew();
-                        await Until(() => Volatile.Read(ref window.smokeFrames) - initialFrames >= 60 ||
-                            window.settingsCodec != MediaCodec.H264444);
-                        var pipeline = window.statisticsSource?.Invoke().Pipeline ??
+                        var initialStatistics = window.statisticsSource?.Invoke() ??
                             throw new IOException("Expected 4:4:4 pipeline statistics");
+                        int initialFrames = Volatile.Read(ref window.smokeFrames);
+                        int compositionCallbacks = 0;
+                        void CountComposition(object? sender, EventArgs args) => compositionCallbacks++;
+                        var clock = Stopwatch.StartNew();
+                        System.Windows.Media.CompositionTarget.Rendering += CountComposition;
+                        try
+                        {
+                            await Until(() => Volatile.Read(ref window.smokeFrames) - initialFrames >= 60 ||
+                                window.settingsCodec != MediaCodec.H264444);
+                        }
+                        finally { System.Windows.Media.CompositionTarget.Rendering -= CountComposition; }
+                        clock.Stop();
+                        var statistics = window.statisticsSource?.Invoke() ??
+                            throw new IOException("Expected 4:4:4 pipeline statistics");
+                        var pipeline = statistics.Pipeline;
                         var decode = pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode_h264_444");
                         if (window.settingsCodec != MediaCodec.H264444 || decode is not { Samples: >= 60 } ||
                             pipeline.ApplicationBytes <= 0 || window.gpuViewportActive)
@@ -662,6 +673,11 @@ public sealed partial class ViewerWindow
                         int displayed = Volatile.Read(ref window.smokeFrames) - initialFrames;
                         Console.WriteLine(FormattableString.Invariant(
                             $"PASS sustained WPF 4:4:4 frames={displayed} fps={displayed / clock.Elapsed.TotalSeconds:F2} decode_p50_ms={decode.P50Milliseconds:F2} decode_p95_ms={decode.P95Milliseconds:F2}"));
+                        Console.WriteLine(FormattableString.Invariant(
+                            $"chroma_loopback elapsed_s={clock.Elapsed.TotalSeconds:F3} received={statistics.Received - initialStatistics.Received} submitted={displayed} dropped={pipeline.Dropped - initialStatistics.Pipeline.Dropped} composition_callbacks={compositionCallbacks}"));
+                        foreach (var stage in pipeline.Stages.Where(stage => stage.Name is "render_submit" or "decode_to_render_submit" or "frame_interval"))
+                            Console.WriteLine(FormattableString.Invariant(
+                                $"chroma_loopback_stage stage={stage.Name} samples={stage.Samples} p50_ms={stage.P50Milliseconds:F2} p95_ms={stage.P95Milliseconds:F2}"));
                         window.OpenStatistics();
                         var panel = window.statisticsWindow ?? throw new IOException("Statistics dialog did not open");
                         string bundlePath = Path.Combine(Path.GetTempPath(), $"relaxdesk-444-{Guid.NewGuid():N}.zip");
@@ -699,6 +715,16 @@ public sealed partial class ViewerWindow
                             panel.Close();
                             File.Delete(bundlePath);
                         }
+                        window.WindowState = WindowState.Minimized;
+                        var paused = window.statisticsSource!.Invoke();
+                        await Until(() => window.statisticsSource!.Invoke().Received >= paused.Received + 5);
+                        if (window.statisticsSource!.Invoke().CpuFrames != paused.CpuFrames)
+                            throw new IOException("4:4:4 submitted bitmaps while minimized");
+                        window.WindowState = WindowState.Normal;
+                        await Until(() => window.statisticsSource!.Invoke().CpuFrames >= paused.CpuFrames + 5);
+                        if (window.settingsCodec != MediaCodec.H264444)
+                            throw new IOException("4:4:4 did not resume in the same codec after restoring the window");
+                        Console.WriteLine("PASS 4:4:4 bitmap submission pauses while minimized and resumes on restore");
                     }
                     else if (window.statisticsSource?.Invoke().Pipeline.Stages.Any(stage => stage.Name.StartsWith("decode_h264_444", StringComparison.Ordinal)) != false)
                         throw new IOException("4:2:0 fallback reported a 4:4:4 decode sample");
@@ -809,6 +835,9 @@ public sealed partial class ViewerWindow
             if (mode == "h264-444-runtime-fallback" &&
                 !output.Contains("h264_444_fallback type=", StringComparison.Ordinal))
                 throw new IOException("Host did not report the interrupted FFmpeg encoder");
+            if (mode == "h264-444")
+                foreach (string line in output.Split('\n').Where(line => line.StartsWith("media frames=", StringComparison.Ordinal) ||
+                    line.StartsWith("encode_stages ", StringComparison.Ordinal))) Console.WriteLine(line.TrimEnd());
             if (mode == "h264-444-backpressure")
             {
                 foreach (string line in output.Split('\n').Where(line => line.StartsWith("media frames=", StringComparison.Ordinal) ||
