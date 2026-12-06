@@ -480,3 +480,4 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 4. `--display-contracts` 已在合成布局中验证 `all` 并集的输入映射。Host 布局含负原点的 144 DPI 竖屏及 96 DPI 横屏，Viewer 按 100%、125%、150% 和 200% 缩放模拟坐标转换，覆盖适应窗口、降分辨率及 1:1 平移。物理混合 DPI 双屏的画面与指针仍待同场验证。
 5. A/B/C 闭环模型已对比固定时延和丢包基线修正前后的策略：B/C 提前停止降档，恢复码率提高。双机链路验收待测。[弱网模型结果](../benchmarks/2026-12-06-adaptive-network-model.md)
 6. Host 策略界面、包内裁决及安装载荷默认值已验证。干净账户安装后的物理桌面会话待复测。[Host 策略交付验证](../benchmarks/2026-12-06-host-video-policy-delivery.md)
+7. MSTSC 和 RelaxDesk 共用的输入响应靶面可由 `--input-latency-target` 启动。本机 Release 构建通过 92 项 WPF 输入契约，覆盖靶面黑白像素、F8、鼠标左键、重复输入和 F7 重置。相机帧汇总通过 6 项生成数据测试，涵盖等量试次、响应 P50/P95 和超时计数。实机同场拍摄仍待执行。[输入到发光采样](PHYSICAL-ACCEPTANCE.md#mstsc-输入到发光采样)

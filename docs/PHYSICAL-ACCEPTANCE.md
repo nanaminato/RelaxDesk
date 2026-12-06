@@ -36,11 +36,27 @@
 | Windows 组合键归属 | 分别选择本机、远端和仅全屏时远端，验证窗口及全屏情况下的归属。分别在组合键按住期间失焦、退出全屏和断开，确认两端均无卡键 |
 | 软件编码负载 | 固定输入任务和 Host 分辨率，分别使用硬件优先和仅软件。记录 CPU/GPU、实际 FPS 和帧间隔。软件限帧出现时检查提示；允许自动降分辨率的会话另记新尺寸和降档耗时 |
 | 物理连接寿命 | 在 Host 本地设置短时长或空闲超时，分别验证持续输入、仅心跳与停止输入的行为。确认到期时控制关闭，且没有卡键和旧输入重放 |
-| MSTSC 响应对照 | 在支持 RDP Host 的测试机上按同一网络与固定任务做 A/B。用同一相机拍下触发和屏幕反馈，各项记录至少 30 个样本及超时。Windows Home 上验证 RelaxDesk 物理桌面 |
+| MSTSC 响应对照 | 在支持 RDP Host 的测试机上按同一网络与固定任务做 A/B。[输入到发光采样](#mstsc-输入到发光采样)提供共同靶面和相机逐帧记录方式。Windows Home 上验证 RelaxDesk 物理桌面 |
 
 超限双屏使用独立媒体流时，连接前将 Viewer 的日志设为「详细文件日志」。完成测试后关闭两个独立窗口，在 `%LOCALAPPDATA%\RelaxDesk\logs\viewer.log` 中按同一 `correlation_id` 收集 `display_media_receive` 行。按显示器和视频代次记录 `frames`、`decoded_frames`、`decode_p95_ms`、`bitmap_submit_p95_ms` 或 `gpu_present_p95_ms`。按绑定记录 `decode_readback_bytes`，除以 `decoded_frames` 可得到每个成功解码帧的 GPU 读回字节数。GPU 行还提供 `render_readback_bytes` 和包含重绘的 `gpu_presents`。位图行的 `bitmap_decoder` 给出实际解码路径。同一轮打开的两个窗口可用各自的 `first_submit_session_ms` 求首次提交时间差。用外部测量记录实际屏幕显示时间差。
 
 当前包的本机回环记录见 [MSTSC 对齐验收](MSTSC-COMPARISON.md#9-实施顺序与验收)。解包后的服务载荷返回正确版本。上一版的 143 项隔离文件、ACL 和模拟 SCM 事务检查已通过。机器级 `--what-if` 会读取已安装服务的受保护状态与注册信息，当前普通账户尝试时返回 `UnauthorizedAccessException`。系统服务操作与上表的双机用例仍待现场验证。
+
+### MSTSC 输入到发光采样
+
+在已配置 RDP Host 的 Windows Pro 或 Server 上，分别通过 RelaxDesk 和 MSTSC 连接同一台 Host，在各自的目标桌面运行同一个靶面程序。保持 Viewer 机器、链路、显示器刷新率、缩放和靶面在屏幕上的位置一致，记录两种会话的实际分辨率及已知编码路径。使用含本靶面入口的 Release Viewer 运行 `RelaxDesk.Viewer.exe --input-latency-target`。源码构建可用 `dotnet run --project src/RelaxDesk.Viewer -c Release -- --input-latency-target`。
+
+初始靶面为黑色。F8 或靶面内鼠标左键按下会把它切为白色并增加响应计数。F7 重置为黑色，等 Viewer 上再次看到黑色后再触发下一次。键盘和鼠标各用独立的记录文件，两种连接采用相同输入设备及同样的尝试数，每种至少尝试 30 次并记录超时。可交替运行两种连接，再按各自的顺序为试次编号。
+
+用同一台高速相机在同一画面记录输入开关的同步触发光与 Viewer 屏幕上固定区域。`trigger_frame` 是触发光首次出现的原始帧，`response_frame` 是该区域首次出现白色响应的原始帧。固定相机、曝光和所选区域，保留源素材。使用实际恒定采集帧率，勿用慢动作播放帧率或插帧后的素材。超过统一等待时限仍无可辨识响应时，保留试次并将 `response_frame` 留空。[高速相机与触发光测量方法](https://sid.onlinelibrary.wiley.com/doi/full/10.1002/jsid.1104)
+
+CSV 列为 `mode,trial,trigger_frame,response_frame`。`mode` 填 `relaxdesk` 或 `mstsc`，各模式的 `trial` 按触发尝试从 1 开始连续编号，包含靶面未响应的试次。以下命令以实际恒定采集速率为 240 FPS、等待时限为 1000 ms 的录像为例。
+
+```powershell
+python scripts/summarize-input-latency.py path/to/annotations.csv --fps 240 --timeout-ms 1000
+```
+
+汇总使用两帧编号之差和采集帧间隔，分别报告响应 P50、最近秩 P95、成功样本数及超时数。P50/P95 只用于已看到响应的试次，结果应连同超时数和相机采样间隔解读。靶面测量的是单次输入反馈，连续滚动、文字清晰度和办公工作负载仍按各自的基准记录。
 
 ## 自适应选路证据
 
