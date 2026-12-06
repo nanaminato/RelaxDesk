@@ -27,7 +27,8 @@ public sealed class OutgoingControlQueue(int capacity = 256, TimeProvider? clock
             {
                 int previousIndex = tail == 0 ? packets.Length - 1 : tail - 1;
                 var previous = packets[previousIndex].Packet;
-                if (IsMove(previous) && previous.Kind == packet.Kind && previous.DisplayGeneration == packet.DisplayGeneration)
+                if (IsMove(previous) && previous.Kind == packet.Kind && previous.DisplayGeneration == packet.DisplayGeneration &&
+                    previous.DisplayId == packet.DisplayId)
                 {
                     packets[previousIndex] = new(packet, time.GetTimestamp());
                     Interlocked.Increment(ref coalescedMoves);

@@ -94,7 +94,14 @@ public sealed partial class ViewerWindow
         if(displaySession is not null&&!displaySession.Ready)return;
         if(!viewportInputReady)return;
         if(!InputProtocol.Valid(input)){session.Cancel();return;}
-        if(!outgoing.TryWrite(InputProtocol.Encode(input,++sequence,displaySession?.Generation??0)))
+        string? displayId = null;
+        if (input.Kind is not ("release" or "sas") && displayWindows.FirstOrDefault(view =>
+            view.IndependentOnly && view.Window.IsActive) is { } independent)
+        {
+            if (!DisplayWindowInputReady(independent)) return;
+            displayId = independent.Region.DisplayId;
+        }
+        if(!outgoing.TryWrite(InputProtocol.Encode(input,++sequence,displaySession?.Generation??0,displayId)))
         {
             if (discardOnBacklog) Interlocked.Increment(ref droppedPointerMoves);
             else session.Cancel();

@@ -70,7 +70,16 @@ public sealed partial class ViewerWindow
                         bool red = view.Region.DisplayId == "test-primary";
                         if (pixel[red ? 2 : 0] <= 160 || pixel[red ? 0 : 2] >= 60)
                             throw new IOException("Oversized independent display received the wrong pixels");
+                        if (!TryMapDisplayWindowInput(view, new System.Windows.Point(0, 0), false, out int x, out int y) ||
+                            x != 0 || y != 0)
+                            throw new IOException("Independent window did not report display-local input coordinates");
                     }
+                    foreach (string id in new[] { "test-primary", "test-left", "unauthorized" })
+                        if (!window.outgoing.TryWrite(InputProtocol.Encode(new("move", X: 32000, Y: 32000),
+                            ++window.sequence, layout.Generation, id)))
+                            throw new IOException("Tagged input could not be queued");
+                    await Until(() => window.outgoing.Depth == 0);
+                    await Task.Delay(250, timeout.Token);
                     window.StopConnection();
                     await running;
                     await UntilWindowsClosed();
@@ -237,6 +246,11 @@ public sealed partial class ViewerWindow
                 topology ? text.Split("display_topology generation=").Length == 7 : text.Split("display_switch generation=").Length == 7);
             if (host.ExitCode != 0 || !displayEvents || !text.Contains("native_live_resources=0"))
                 throw new IOException("Display switch Host lifecycle/cleanup failed");
+            if (oversized &&
+                (!text.Contains("test_independent_display_input display=test-primary") ||
+                 !text.Contains("test_independent_display_input display=test-left") ||
+                 text.Contains("test_independent_display_input display=unauthorized")))
+                throw new IOException("The Host did not enforce independent display input routing");
             Console.WriteLine("PASS display-switch Host worker join and zero native resources; loopback synthetic source only");
         }
         catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}

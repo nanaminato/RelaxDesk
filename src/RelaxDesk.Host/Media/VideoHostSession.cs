@@ -1244,8 +1244,11 @@ internal static class VideoHostSession
         }
         var failures = new FirstSessionFailure();
         if(displaySelection is not null)HostSessionLog.Write($"capture_display device={displaySelection.Device} x={displaySelection.Bounds.X} y={displaySelection.Bounds.Y} width={displaySelection.Bounds.Width} height={displaySelection.Bounds.Height} compatibility_gdi={displaySelection.RequiresGdi}");
+        WindowsDisplaySelection? inputTarget = null;
+        var independentInputSync = new object();
+        var independentInputTargets = new System.Collections.Concurrent.ConcurrentDictionary<string, (long Generation, WindowsDisplaySelection? Selection)>();
         using var inputDesktop = elevated is not null ? null :
-            synthetic ? InputContracts.CreateLoopbackSession() : new WindowsInputSession(() => displays?.Active ?? displaySelection!, cachePointerGeometry: true);
+            synthetic ? InputContracts.CreateLoopbackSession() : new WindowsInputSession(() => inputTarget ?? displays?.Active ?? displaySelection!, cachePointerGeometry: true);
         void ReleaseDisplayInput()
         {
             if (elevated is not null) elevated.Release(session.Token).GetAwaiter().GetResult();
@@ -1335,6 +1338,7 @@ internal static class VideoHostSession
                             await stream.Channel.Write(new(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
                                 false, 0, 0, [], key.Data, layout.Generation, 1), attachLimit.Token);
                         }
+                        independentInputTargets[id] = (layout.Generation, null);
                         while (Current() && !session.IsCancellationRequested)
                             await Task.Delay(50, session.Token);
                         return;
@@ -1355,6 +1359,7 @@ internal static class VideoHostSession
                             using var writeLimit = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
                             writeLimit.CancelAfter(TimeSpan.FromSeconds(2));
                             stream.Channel.Write(frame, writeLimit.Token).GetAwaiter().GetResult();
+                            independentInputTargets[id] = (layout.Generation, selected);
                         }
                         var wait = TimeSpan.FromSeconds(1d / fps) - Stopwatch.GetElapsedTime(began);
                         if (wait > TimeSpan.Zero) session.Token.WaitHandle.WaitOne(wait);
@@ -1363,6 +1368,12 @@ internal static class VideoHostSession
                 catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException or
                     InvalidDataException or ExternalException or ArgumentException)
                 { HostSessionLog.Write($"display_media_ended type={error.GetType().Name}"); }
+                finally
+                {
+                    lock (independentInputSync)
+                        if (independentInputTargets.TryRemove(id, out _) && independentOnly)
+                            inputDesktop?.ReleaseAll();
+                }
             }
 
             bool Current()
@@ -1423,6 +1434,26 @@ internal static class VideoHostSession
                         if (desktopPause.IsPaused) return;
                         void Inject()
                         {
+                            if (packet.DisplayId is { } targetId)
+                            {
+                                lock (independentInputSync)
+                                {
+                                    if (!independentOnly || elevated is not null ||
+                                        !independentInputTargets.TryGetValue(targetId, out var target) ||
+                                        target.Generation != packet.DisplayGeneration) return;
+                                    inputTarget = target.Selection;
+                                    try
+                                    {
+                                        if (inputDesktop!.TryInjectOrdinary(packet.Input!))
+                                        {
+                                            recordInputActivity?.Invoke();
+                                            if (synthetic) HostSessionLog.Write($"test_independent_display_input display={targetId}");
+                                        }
+                                    }
+                                    finally { inputTarget = null; }
+                                }
+                                return;
+                            }
                             if (packet.Input?.Kind == "sas")
                             {
                                 if (elevated?.LockedConsole == true &&

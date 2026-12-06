@@ -245,7 +245,7 @@ public sealed partial class ViewerWindow
     }
 
     bool DisplayWindowInputReady(DisplayWindow window) =>
-        !window.Closing && !window.IndependentOnly && window.Handle != 0 && GetForegroundWindow() == window.Handle &&
+        !window.Closing && (!window.IndependentOnly || window.IndependentFrame) && window.Handle != 0 && GetForegroundWindow() == window.Handle &&
         inputVersion == InputProtocol.Version && inputAuthorized && viewportInputReady &&
         displaySession is { Ready: true } display && display.Generation == window.Region.Generation &&
         session is { IsCancellationRequested: false };
@@ -260,6 +260,8 @@ public sealed partial class ViewerWindow
         {
             VideoWidth = bounds.Width, VideoHeight = bounds.Height
         };
+        if (view.IndependentOnly)
+            return layout.TryNormalize(point.X * dpi.DpiScaleX, point.Y * dpi.DpiScaleY, dragging, out x, out y);
         return view.Region.TryMapInput(view.Region.Generation, layout, point.X * dpi.DpiScaleX, point.Y * dpi.DpiScaleY,
             dragging, out x, out y);
     }
