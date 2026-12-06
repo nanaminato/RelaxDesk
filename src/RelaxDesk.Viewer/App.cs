@@ -124,6 +124,9 @@ public sealed class App : Application
             else if(args is ["--office-codec-reference", var codecReference])OfficeTextQuality.ExportReference(codecReference);
             else if(args is ["--text-quality-suite", var textQualityDir])OfficeTextQuality.RunSuite(textQualityDir);
             else if (args is ["--quic-recovery-lifecycle"]) ViewerWindow.VerifyQuicRecoveryLifecycle(app);
+            else if (args is ["--quic-recovery-lifecycle", "maximum-duration" or "input-idle"])
+                ViewerWindow.VerifyQuicRecoveryLifecycle(app, endReason: args[1] == "maximum-duration"
+                    ? SessionEndReason.MaximumDuration : SessionEndReason.InputIdleTimeout);
             else if (args is ["--network-change-recovery-lifecycle"]) ViewerWindow.VerifyQuicRecoveryLifecycle(app, routeChanged: true);
             else if(args is ["--pipeline-failure-contracts",var pipelineHost,var pipelineStage])ViewerWindow.VerifyPipelineFailure(app,pipelineHost,pipelineStage);
             else if(args is ["--diagnostic-log-contracts",var diagnosticFixtures])DiagnosticLogVerification.Run(app,diagnosticFixtures);

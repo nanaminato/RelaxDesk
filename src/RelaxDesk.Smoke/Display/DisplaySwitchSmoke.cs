@@ -60,11 +60,18 @@ internal static class DisplaySwitchSmoke
                             { SocketErrorCode: SocketError.ConnectionAborted or SocketError.ConnectionReset }) { }
                     }
                     var videoDrain = DrainVideo();
+                    var expectedEnd = sessionDeadline == "maximum" ? SessionEndReason.MaximumDuration : SessionEndReason.InputIdleTimeout;
                     async Task Ping(CancellationToken cancellation)
                     {
                         long ping = ++sequence;
                         await Wire.Write(client.Control, new("ping-v2", ping), cancellation);
-                        while ((await SessionControl.Read(client.Control, cancellation)).Kind != "pong-v2") { }
+                        while (true)
+                        {
+                            var reply = await SessionControl.Read(client.Control, cancellation);
+                            if (reply.Kind == "pong-v2" && reply.Sequence == ping) return;
+                            if (ConnectionRecovery.IsExplicitEnd(reply))
+                                throw new IOException("Session limit fired before the fixture finished its initial input");
+                        }
                     }
 
                     for (int sample = 0; sample < 6; sample++)
@@ -76,19 +83,30 @@ internal static class DisplaySwitchSmoke
 
                     using var expiry = new CancellationTokenSource(TimeSpan.FromSeconds(6));
                     bool maximum = sessionDeadline == "maximum";
+                    async Task ContinueTraffic()
+                    {
+                        try
+                        {
+                            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+                            while (await timer.WaitForNextTickAsync(expiry.Token))
+                            {
+                                if (maximum)
+                                    await Wire.Write(client.Control, InputProtocol.Encode(new("move"), ++sequence, 1), expiry.Token);
+                                await Wire.Write(client.Control, new("ping-v2", ++sequence), expiry.Token);
+                            }
+                        }
+                        catch (Exception error) when (error is IOException or SocketException or OperationCanceledException) { }
+                    }
+                    var traffic = ContinueTraffic();
                     try
                     {
-                        while (true)
-                        {
-                            if (maximum)
-                                await Wire.Write(client.Control, InputProtocol.Encode(new("move"), ++sequence, 1), expiry.Token);
-                            await Ping(expiry.Token);
-                            await Task.Delay(250, expiry.Token);
-                        }
+                        Packet terminal;
+                        do { terminal = await SessionControl.Read(client.Control, expiry.Token); }
+                        while (!ConnectionRecovery.IsExplicitEnd(terminal));
+                        if (terminal.EndReason != expectedEnd || ConnectionRecovery.IsTransient(new RemoteSessionEndedException(terminal.EndReason)))
+                            throw new IOException($"Expected a terminal session limit reason of {expectedEnd}, received {terminal.EndReason}");
                     }
-                    catch (EndOfStreamException) { }
-                    catch (IOException error) when (error.InnerException is SocketException
-                        { SocketErrorCode: SocketError.ConnectionAborted or SocketError.ConnectionReset }) { }
+                    finally { await expiry.CancelAsync(); await traffic; }
                     await host.WaitForExitAsync(timeout.Token);
                     await drainStop.CancelAsync();
                     await videoDrain;

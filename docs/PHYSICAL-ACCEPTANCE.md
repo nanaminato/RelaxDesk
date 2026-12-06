@@ -1,6 +1,6 @@
 # 目标设备测试清单
 
-本页供用户在空闲测试设备复测，不是已经通过的验收记录。准备本机操作者，使用测试文件和空白编辑器，出现卡键或失控时可从 Host 停止共享。
+请在空闲测试设备上按本页复测。准备本机操作者，使用测试文件和空白编辑器，出现卡键或失控时可从 Host 停止共享。
 
 ## 环境记录
 
@@ -41,6 +41,19 @@
 超限双屏使用独立媒体流时，连接前将 Viewer 的日志设为「详细文件日志」。完成测试后关闭两个独立窗口，在 `%LOCALAPPDATA%\RelaxDesk\logs\viewer.log` 中按同一 `correlation_id` 收集 `display_media_receive` 行。按显示器和视频代次记录 `frames`、`decoded_frames`、`decode_p95_ms`、`bitmap_submit_p95_ms` 或 `gpu_present_p95_ms`。按绑定记录 `decode_readback_bytes`，除以 `decoded_frames` 可得到每个成功解码帧的 GPU 读回字节数。GPU 行还提供 `render_readback_bytes` 和包含重绘的 `gpu_presents`。位图行的 `bitmap_decoder` 给出实际解码路径。同一轮打开的两个窗口可用各自的 `first_submit_session_ms` 求首次提交时间差。用外部测量记录实际屏幕显示时间差。
 
 当前包的本机回环记录见 [MSTSC 对齐验收](MSTSC-COMPARISON.md#9-实施顺序与验收)。解包后的服务载荷返回正确版本。上一版的 143 项隔离文件、ACL 和模拟 SCM 事务检查已通过。机器级 `--what-if` 会读取已安装服务的受保护状态与注册信息，当前普通账户尝试时返回 `UnauthorizedAccessException`。系统服务操作与上表的双机用例仍待现场验证。
+
+### 本机实屏会话期限
+
+在已解锁的普通 Windows 桌面，用同次 Release 构建的 Smoke 和 Host 分别运行两种策略。夹具仅监听本机回环，使用临时密码、固定证书指纹、设备证明和单次审批。每次仅启用一种 1 分钟期限，使用生产采集与 TCP/TLS 路径，定期发送心跳和关键帧请求。
+
+```powershell
+RelaxDesk.Smoke.exe <Host.exe> --physical-session-limit idle
+RelaxDesk.Smoke.exe <Host.exe> --physical-session-limit maximum
+```
+
+2026-12-07 在同一台 2560×1440 Windows 机器上，各运行一次。从本地批准到 Smoke 收到明确的结束消息，两轮均为 60.00 秒。空闲超时轮收到 106 帧，到期前最后一帧距结束 2.56 秒。时长上限轮收到 31 帧，到期前最后一帧距结束 2.57 秒。两轮各收到 59 次心跳回复，均确认结束原因不可重试，Host 均记录原生资源归零并尝试释放输入状态。原始日志位于 `build/mstsc-session-limit-reasons/physical-{idle,maximum}.txt`。
+
+Smoke 的 `--session-idle` 和 `--session-maximum` 合成用例使用测试输入回调，分别验证获接受的输入重置空闲计时、连续输入无法延长时长上限。Windows Viewer 的 `--quic-recovery-lifecycle input-idle` 和 `--quic-recovery-lifecycle maximum-duration` 验证对应状态文案和停止重连。实屏用例未注入输入。实际键鼠释放和双机 Viewer 到期提示仍需按上表复测。
 
 ### MSTSC 输入到发光采样
 

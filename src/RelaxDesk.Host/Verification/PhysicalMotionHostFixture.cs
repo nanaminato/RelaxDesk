@@ -7,14 +7,14 @@ namespace RelaxDesk.Host;
 
 internal static class PhysicalMotionHostFixture
 {
-    public static async Task Run()
+    public static async Task Run(bool verifySessionLimits = false)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         WindowsSessionAccess.EnsureAllowed();
         if (new WindowsTotpPolicyStore().ReadPolicy().Policy != DeviceAdmissionPolicy.LocalApproval)
             throw new IOException("The motion fixture requires the Host's local approval policy");
 
-        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(verifySessionLimits ? 90 : 55));
         string? configuration = await Console.In.ReadLineAsync(lifetime.Token);
         if (configuration is not { Length: > 0 and <= 1024 } ||
             JsonSerializer.Deserialize<PasswordVerifier>(configuration) is not { IsValid: true } verifier)
@@ -29,7 +29,9 @@ internal static class PhysicalMotionHostFixture
         {
             var trust = new DeviceTrustStore(Path.Combine(folder.FullName, "trust.json"));
             var display = new WindowsDisplaySelection((string?)null);
-            var host = new HostAdmission(identity, shell, verifier, "dxgi", null, null, display.Device, lifetime.Token, trust);
+            var host = new HostAdmission(identity, shell, verifier, "dxgi", null, null, display.Device, lifetime.Token, trust,
+                maximumSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.Variable, 0) : null,
+                idleSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.IdleVariable, 0) : null);
             await host.Run(IPAddress.Loopback, 0, automatic: false, lifetime);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
