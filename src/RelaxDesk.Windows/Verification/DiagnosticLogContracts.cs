@@ -11,10 +11,19 @@ public static class DiagnosticLogContracts
         var settingsUi = new DiagnosticLogSetting(settingPath);
         var host = new DiagnosticLogSetting(settingPath);
         Check(!host.Enabled, "File logging must be disabled by default");
-        settingsUi.SetEnabled(true);
-        Check(host.Enabled && new DiagnosticLogSetting(settingPath).Enabled, "Enabled setting must persist and be visible to the host");
-        settingsUi.SetEnabled(false);
+        settingsUi.SetLevel(DiagnosticLogLevel.Standard);
+        Check(host.Enabled && !host.Detailed, "Standard setting must persist and be visible to the host");
+        settingsUi.SetLevel(DiagnosticLogLevel.Detailed);
+        Check(host.Detailed && new DiagnosticLogSetting(settingPath).Detailed, "Detailed setting must persist across readers");
+        settingsUi.SetLevel(DiagnosticLogLevel.Standard);
+        Check(host.Enabled && !host.Detailed, "Returning to standard must disable detailed sampling");
+        settingsUi.SetLevel(DiagnosticLogLevel.Off);
         Check(!host.Enabled && !new DiagnosticLogSetting(settingPath).Enabled, "Disabled setting must persist and be visible to the host");
+        var defaultOn = new DiagnosticLogSetting(Path.Combine(root, "default-on"), defaultEnabled: true);
+        Check(defaultOn.Level == DiagnosticLogLevel.Standard, "Default-enabled roles must start at standard");
+        defaultOn.SetLevel(DiagnosticLogLevel.Detailed);
+        defaultOn.SetLevel(DiagnosticLogLevel.Off);
+        Check(defaultOn.Level == DiagnosticLogLevel.Off, "Default-enabled roles must honor explicit off");
         string path = Path.Combine(root, "rolling.log");
         await using (var log = new DiagnosticFileLog(path, 8192, 2, 4))
         {

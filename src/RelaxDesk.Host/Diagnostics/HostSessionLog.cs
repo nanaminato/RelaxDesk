@@ -16,13 +16,17 @@ internal static class HostSessionLog
     {
         string line = RelaxDesk.Windows.DiagnosticFileLog.Normalize(diagnostic) + $" correlation_id={RelaxDesk.Windows.DiagnosticCorrelation.Current}";
         Console.WriteLine(line);
-        WriteSample(diagnostic);
+        if (RelaxDesk.Windows.DiagnosticLogSetting.Host.Enabled)
+            WriteToFile(diagnostic);
     }
 
     // Packet sampling can fill an unread child-process stdout pipe during recovery.
     public static void WriteSample(string diagnostic)
     {
-        if (RelaxDesk.Windows.DiagnosticLogSetting.Host.Enabled)
-            log.Value.TryWrite($"correlation_id={RelaxDesk.Windows.DiagnosticCorrelation.Current} " + diagnostic);
+        if (RelaxDesk.Windows.DiagnosticLogSetting.Host.Detailed)
+            WriteToFile(diagnostic);
     }
+
+    static void WriteToFile(string diagnostic) =>
+        log.Value.TryWrite($"correlation_id={RelaxDesk.Windows.DiagnosticCorrelation.Current} " + diagnostic);
 }

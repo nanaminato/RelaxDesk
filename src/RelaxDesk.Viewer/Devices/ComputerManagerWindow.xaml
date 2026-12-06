@@ -251,7 +251,7 @@
                 <StackPanel x:Name="settingsPanel" Visibility="Collapsed" MaxWidth="510" HorizontalAlignment="Left">
                     <Label Content="{ui:Loc Common.Language}" Target="{Binding ElementName=languages}" Padding="0"/>
                     <ComboBox x:Name="languages" DisplayMemberPath="DisplayName" SelectedValuePath="Code" Margin="0,6,0,15" SelectionChanged="LanguageChanged"/>
-                    <CheckBox x:Name="diagnostics" Content="{ui:Loc Diagnostics.EnableLogging}" Margin="0,0,0,16"/>
+                    <ComboBox x:Name="diagnostics" Margin="0,0,0,16"/>
                     <CheckBox x:Name="saveThumbnails" Content="{ui:Loc Devices.Thumbnails}" Margin="0,0,0,6" Click="ThumbnailSettingClick"/>
                     <TextBlock Text="{ui:Loc Devices.ThumbnailNote}" Foreground="#52647E" TextWrapping="Wrap" Margin="0,0,0,10"/>
                     <Button Content="{ui:Loc Devices.ClearThumbnails}" Click="ClearThumbnailsClick" HorizontalAlignment="Left" />

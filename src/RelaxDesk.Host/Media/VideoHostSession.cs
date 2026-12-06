@@ -661,7 +661,7 @@ internal static class VideoHostSession
                     await using var sound = new AudioStreamSession(current, true,
                         () => synthetic ? new TestAudioEndpoint(backend == "test-audio-failure") : new WindowsAudio(true),
                         audioLifetime.Token, HostSessionLog.Write,
-                        frameDiagnostic: DiagnosticLogSetting.Host.Enabled
+                        frameDiagnostic: DiagnosticLogSetting.Host.Detailed
                             ? line => HostSessionLog.WriteSample($"{line} session_id={diagnosticSessionId}") : null,
                         opusBitrate: SystemAudioFormat.ParseBitrate(opusFormat), datagrams: path);
                     Volatile.Write(ref activeAudio, sound);
@@ -998,7 +998,7 @@ internal static class VideoHostSession
                     if (candidate is null) continue;
                     using var recoveryIce = iceRecovery
                         ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1,
-                            outboundProbe: RelaxDesk.Windows.DiagnosticLogSetting.Host.Enabled
+                            outboundProbe: RelaxDesk.Windows.DiagnosticLogSetting.Host.Detailed
                                 ? message => HostSessionLog.WriteSample($"{message} attempt={attempt}") : null)
                         : null;
                     try
@@ -1431,8 +1431,8 @@ internal static class VideoHostSession
                 {
                     var packet = await pointerQueue.Read(session.Token);
                     await WriteControl(packet);
-                    if (DiagnosticLogSetting.Host.Enabled)
-                        HostSessionLog.Write($"cursor_stage=send session_id={diagnosticSessionId} queue_dropped={pointerQueue.Dropped} {CursorDiagnostics.Describe(packet.Pointer!)}");
+                    if (DiagnosticLogSetting.Host.Detailed)
+                        HostSessionLog.WriteSample($"cursor_stage=send session_id={diagnosticSessionId} queue_dropped={pointerQueue.Dropped} {CursorDiagnostics.Describe(packet.Pointer!)}");
                 }
             }
             catch (ChannelClosedException) when (session.IsCancellationRequested) { }
@@ -1454,8 +1454,8 @@ internal static class VideoHostSession
                 (epoch,generation)=>Volatile.Write(ref desktopBinding,new(epoch,generation)),
                 pointerQueue is null ? null : (update, source) =>
                 {
-                    if (DiagnosticLogSetting.Host.Enabled)
-                        HostSessionLog.Write($"cursor_stage=capture session_id={diagnosticSessionId} source={source} {CursorDiagnostics.Describe(update)}");
+                    if (DiagnosticLogSetting.Host.Detailed)
+                        HostSessionLog.WriteSample($"cursor_stage=capture session_id={diagnosticSessionId} source={source} {CursorDiagnostics.Describe(update)}");
                     pointerQueue.Write(PointerProtocol.Encode(update, displayVersion != 0));
                 }, highChroma, requireBitrateTarget: videoPolicy.MaximumBitrate is not null,
                 encoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto, gopSeconds: hello.VideoProfile?.GopSeconds ?? 0,
@@ -1803,7 +1803,7 @@ internal static class VideoHostSession
         long bitrateSampleKeyBytes = 0;
         int bitrateSampleViewerRequests = 0, bitrateSampleQueueForces = 0;
         bool awaitBitrateKeyFrame = false;
-        bool measureEncodedBitrate = RelaxDesk.Windows.DiagnosticLogSetting.Host.Enabled;
+        bool measureEncodedBitrate = RelaxDesk.Windows.DiagnosticLogSetting.Host.Detailed;
         void ReportRateControl(H264Encoder? current, int target)
         {
             if (measureEncodedBitrate && current?.ReadRateControl() is { } control)

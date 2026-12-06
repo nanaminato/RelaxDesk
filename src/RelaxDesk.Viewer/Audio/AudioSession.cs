@@ -23,7 +23,7 @@ public sealed partial class ViewerWindow
     void StartAudioStream(Stream traffic, bool recoverable, PipelineMetrics metrics, CancellationToken ct, string? diagnosticSessionId, int opusBitrate, OpusAudioDatagrams? datagrams = null)
     {
         var sound=new AudioStreamSession(traffic,false,AudioSinkForVerification??(()=>new WindowsAudio(false) { PlaybackQueueMeasured = ms => metrics.Add("audio_output_queue", ms) }),ct,message=>ViewerSessionLog.Record("audio-disabled",new IOException(message)),synchronizeVideo:true,
-            frameDiagnostic: diagnosticSessionId is not null && DiagnosticLogSetting.Viewer.Enabled
+            frameDiagnostic: diagnosticSessionId is not null && DiagnosticLogSetting.Viewer.Detailed
                 ? line => ViewerSessionLog.Record($"{line} session_id={diagnosticSessionId}") : null, opusBitrate: opusBitrate, datagrams: datagrams,
             estimatedSkewMeasured: ms => metrics.Add("audio_video_submit_skew", ms), playbackClock: audioPlaybackClock);
         audioSession=sound;sound.SetVolume(audioVolume,audioMuted);

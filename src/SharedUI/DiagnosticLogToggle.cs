@@ -8,21 +8,31 @@ namespace RelaxDesk.SharedUI;
 
 internal static class DiagnosticLogToggle
 {
-    internal static void Bind(CheckBox check, DiagnosticLogSetting setting)
+    internal static void Bind(ComboBox selector, DiagnosticLogSetting setting)
     {
-        bool saved = setting.Enabled;
-        check.IsChecked = saved;
-        check.Click += (_, _) =>
+        System.Windows.Automation.AutomationProperties.SetName(selector, Strings.Get("Diagnostics.EnableLogging"));
+        foreach (var level in Enum.GetValues<DiagnosticLogLevel>())
+            selector.Items.Add(LocalizedText.Bind(new ComboBoxItem(), "Content", $"Diagnostics.Level{level}"));
+        var saved = setting.Level;
+        selector.SelectedIndex = (int)saved;
+        selector.DropDownOpened += (_, _) =>
         {
+            saved = setting.Level;
+            selector.SelectedIndex = (int)saved;
+        };
+        selector.SelectionChanged += (_, _) =>
+        {
+            var level = (DiagnosticLogLevel)selector.SelectedIndex;
+            if (level == saved || selector.SelectedIndex < 0) return;
             try
             {
-                setting.SetEnabled(check.IsChecked == true);
-                saved = check.IsChecked == true;
+                setting.SetLevel(level);
+                saved = level;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
-                check.IsChecked = saved;
-                MessageBox.Show(Window.GetWindow(check), Strings.Get("Diagnostics.LoggingSaveFailed"),
+                selector.SelectedIndex = (int)saved;
+                MessageBox.Show(Window.GetWindow(selector), Strings.Get("Diagnostics.LoggingSaveFailed"),
                     Strings.Get("Host.DiagnosticsAndLogs"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         };

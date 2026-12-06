@@ -170,8 +170,7 @@ internal sealed partial class HostWindow:Window
         },"Text","Ui.HostWindow.Text178"));
         header.Children.Add(titles);
         panel.Children.Add(header);
-        var fileLogging = LocalizedText.Bind(new CheckBox { Margin = new Thickness(0, 0, 0, 12) },
-            "Content", "Diagnostics.EnableLogging");
+        var fileLogging = new ComboBox { Margin = new Thickness(0, 0, 0, 12) };
         DiagnosticLogToggle.Bind(fileLogging, DiagnosticLogSetting.Host);
         panel.Children.Add(fileLogging);
         panel.Children.Add(logs);

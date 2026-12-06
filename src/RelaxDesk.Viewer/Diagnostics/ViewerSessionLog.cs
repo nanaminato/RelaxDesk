@@ -28,7 +28,8 @@ internal static class ViewerSessionLog
     public static void Cursor(string? sessionId, string stage, RemotePointerUpdate? update = null,
         string? detail = null, Exception? error = null)
     {
-        if (sessionId is null || (verification is null && !RelaxDesk.Windows.DiagnosticLogSetting.Viewer.Enabled)) return;
+        if (sessionId is null || (verification is null && error is null && stage is ("receive" or "apply") &&
+            !RelaxDesk.Windows.DiagnosticLogSetting.Viewer.Detailed)) return;
         Record($"cursor_stage={stage} session_id={sessionId} {detail} {(update is null ? "" : CursorDiagnostics.Describe(update))}", error);
     }
 }
