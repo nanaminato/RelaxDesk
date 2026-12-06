@@ -14,12 +14,13 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     internal static void VerifyDisplaySession(Application app,string hostPath,bool topology=false,bool initializationRace=false,bool gpu=false,
-        bool independent=false, bool oversized=false, bool gpuFallback=false, bool capped=false, bool recoverStream=false)
+        bool independent=false, bool oversized=false, bool gpuFallback=false, bool capped=false, bool recoverStream=false,
+        bool stallFirstFrame=false)
     {
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();
         var start=new ProcessStartInfo(hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?hostPath:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         if (independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] =
-            recoverStream ? "4k-recovery" : capped ? "4k-capped" : oversized ? "4k" : "1";
+            stallFirstFrame ? "4k-first-frame-stall" : recoverStream ? "4k-recovery" : capped ? "4k-capped" : oversized ? "4k" : "1";
         if(!hostPath.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))start.ArgumentList.Add(hostPath);foreach(string arg in new[]{"127.0.0.1",port.ToString(),initializationRace?"test-topology-init-race":topology?"test-topology":"test-displays"})start.ArgumentList.Add(arg);
         using var host=Process.Start(start)??throw new IOException("Display test Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host bootstrap missing");
@@ -78,6 +79,24 @@ public sealed partial class ViewerWindow
                     window.sessionToolbar!.DisplaysAction.Items.OfType<MenuItem>()
                         .Single(item => Equals(item.Header, Strings.Get("Viewer.SeparateDisplayWindows")))
                         .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    if (stallFirstFrame)
+                    {
+                        var stalled = window.displayWindows.Single(view => view.Region.DisplayId == "test-left");
+                        var unaffected = window.displayWindows.Single(view => view.Region.DisplayId == "test-primary");
+                        await Until(() => stalled.IndependentStop is not null && unaffected.IndependentFrame)
+                            .WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
+                        var stalledStream = stalled.IndependentStop;
+                        var activeStream = unaffected.IndependentStop;
+                        if (stalled.IndependentFrame || window.DisplayWindowInputReady(stalled))
+                            throw new IOException("Stalled independent display was enabled before its first frame");
+                        await Until(() => stalled.IndependentFrame).WaitAsync(TimeSpan.FromSeconds(10), timeout.Token);
+                        if (!window.displayWindows.Contains(stalled) || stalled.IndependentStop is null ||
+                            ReferenceEquals(stalled.IndependentStop, stalledStream) ||
+                            stalled.IndependentVideoGeneration != initialVideoGeneration ||
+                            !unaffected.IndependentFrame || !ReferenceEquals(unaffected.IndependentStop, activeStream))
+                            throw new IOException("First-frame timeout did not isolate and recover the stalled stream");
+                        Console.WriteLine("PASS stalled independent first frame times out and rebinds without disturbing the other stream");
+                    }
                     await Until(() => window.displayWindows.Count(view => view.IndependentFrame) == 2)
                         .WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
                     foreach (var view in window.displayWindows)
@@ -373,6 +392,8 @@ public sealed partial class ViewerWindow
                 throw new IOException("Display switch Host lifecycle/cleanup failed");
             if (recoverStream && !text.Contains("test_display_stream_dropped display=test-left", StringComparison.Ordinal))
                 throw new IOException("The independent display transport was not interrupted by the Host");
+            if (stallFirstFrame && !text.Contains("test_display_first_frame_stalled display=test-left", StringComparison.Ordinal))
+                throw new IOException("The Host did not stall the first independent display frame");
             if (oversized &&
                 (!text.Contains("test_independent_display_input display=test-primary") ||
                  !text.Contains("test_independent_display_input display=test-left") ||

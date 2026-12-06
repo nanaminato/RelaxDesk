@@ -12,6 +12,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     static readonly TimeSpan IndependentRecoveryWindow = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan IndependentFirstFrameTimeout = TimeSpan.FromSeconds(5);
     SessionClient? independentDisplayClient;
     long independentDisplayClock;
     Action<string>? independentGpuStartForVerification;
@@ -98,12 +99,14 @@ public sealed partial class ViewerWindow
         window.Native?.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+        using var firstFrameDeadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        var frameToken = firstFrameDeadline.Token;
         window.IndependentStop = stop;
         nint nativeHandle = window.Native?.Handle ?? 0;
         var renderPreferences = sessionVideoPreferences ?? preferences;
         bool fallbackToBitmap = false;
         bool transportLost = false;
-        long attachedAt = 0;
+        long firstDecodedAt = 0;
         PipelineMetrics? metrics = null;
         long timeline = independentDisplayClock;
         double? firstSubmitMilliseconds = null;
@@ -111,7 +114,7 @@ public sealed partial class ViewerWindow
         {
             using var scope = new DisplayVideoSession(layout, maximumHeight);
             using var attachment = await connection.AttachDisplayVideo(pending, offer, region, scope, stop.Token);
-            attachedAt = Stopwatch.GetTimestamp();
+            firstFrameDeadline.CancelAfter(IndependentFirstFrameTimeout);
             if (independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed) metrics = new();
             await Task.Run(() =>
             {
@@ -119,13 +122,13 @@ public sealed partial class ViewerWindow
                 {
                     independentGpuStartForVerification?.Invoke(region.DisplayId);
                     PresentIndependentGpu(window, nativeHandle, region.VideoRegion, attachment.Channel, renderPreferences,
-                        settings.Generation, metrics, MarkFirstSubmit, stop.Token);
+                        settings.Generation, metrics, MarkFirstDecoded, MarkFirstSubmit, frameToken);
                     return;
                 }
                 using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: false);
                 while (true)
                 {
-                    var frame = attachment.Channel.Read(stop.Token).GetAwaiter().GetResult();
+                    var frame = attachment.Channel.Read(frameToken).GetAwaiter().GetResult();
                     if (frame.VideoGeneration != settings.Generation)
                         throw new InvalidDataException("Independent frame has an unexpected video generation");
                     metrics?.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
@@ -133,6 +136,7 @@ public sealed partial class ViewerWindow
                     var pixels = decoder.Decode(frame.Data, frame.Timestamp100ns);
                     metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                     if (pixels is null) continue;
+                    MarkFirstDecoded();
                     started = Stopwatch.GetTimestamp();
                     var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32,
                         null, pixels, frame.Width * 4);
@@ -144,10 +148,10 @@ public sealed partial class ViewerWindow
                         window.Brush.ImageSource = bitmap;
                         window.Brush.Viewbox = new(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
                         MarkFirstSubmit();
-                    }, System.Windows.Threading.DispatcherPriority.Render, stop.Token).Task.GetAwaiter().GetResult();
+                    }, System.Windows.Threading.DispatcherPriority.Render, frameToken).Task.GetAwaiter().GetResult();
                     metrics?.Add("bitmap_submit", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 }
-            }, stop.Token);
+            }, frameToken);
         }
         catch (Exception error) when (nativeHandle != 0 && !stop.IsCancellationRequested &&
             error is NotSupportedException or DllNotFoundException or EntryPointNotFoundException or
@@ -161,8 +165,9 @@ public sealed partial class ViewerWindow
         {
             if (!stop.IsCancellationRequested)
             {
-                ViewerSessionLog.Record("independent-display-ended", error);
-                transportLost = error is (IOException or SocketException) and not InvalidDataException;
+                bool firstFrameTimedOut = error is OperationCanceledException && frameToken.IsCancellationRequested;
+                ViewerSessionLog.Record(firstFrameTimedOut ? "independent-display-first-frame-timeout" : "independent-display-ended", error);
+                transportLost = firstFrameTimedOut || error is (IOException or SocketException) and not InvalidDataException;
             }
         }
         finally
@@ -204,13 +209,20 @@ public sealed partial class ViewerWindow
         {
             if (!transportLost || !window.IndependentOnly ||
                 (window.IndependentRecoveryGeneration == settings.Generation &&
-                 (attachedAt == 0 || Stopwatch.GetElapsedTime(attachedAt) < IndependentRecoveryWindow)))
+                 (firstDecodedAt == 0 || Stopwatch.GetElapsedTime(firstDecodedAt) < IndependentRecoveryWindow)))
                 return;
             window.IndependentRecoveryGeneration = settings.Generation;
             window.Brush.ImageSource = null;
         }
         window.DesiredIndependentGeneration = settings.Generation;
         await RebindIndependentDisplay(window, settings.Generation, sessionToken);
+
+        void MarkFirstDecoded()
+        {
+            if (firstDecodedAt != 0) return;
+            firstDecodedAt = Stopwatch.GetTimestamp();
+            firstFrameDeadline.CancelAfter(Timeout.InfiniteTimeSpan);
+        }
 
         void MarkFirstSubmit()
         {
@@ -221,7 +233,7 @@ public sealed partial class ViewerWindow
 
     void PresentIndependentGpu(DisplayWindow window, nint hwnd, DisplayBounds size, IVideoFrameChannel channel,
         ViewerPreferences renderPreferences, int videoGeneration, PipelineMetrics? metrics,
-        Action markFirstSubmit, CancellationToken cancellation)
+        Action markFirstDecoded, Action markFirstSubmit, CancellationToken cancellation)
     {
         using var decoder = new H264Decoder(size.Width, size.Height, hardware: true);
         D3D11Renderer? renderer = null;
@@ -248,6 +260,7 @@ public sealed partial class ViewerWindow
                     metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                     read = channel.Read(lifetime.Token);
                     if (decoded is null) continue;
+                    markFirstDecoded();
                     retained?.Dispose();
                     retained = decoded;
                 }

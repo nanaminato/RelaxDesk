@@ -132,7 +132,7 @@ internal static class VideoHostSession
         var displaySelection=synthetic?testDisplay:lockedDisplay??WindowsDisplaySelection.ForSharing(selectedDisplay, out independentOnly);
         string? fixtureDisplayMode = synthetic && backend == "test-displays"
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") : null;
-        bool fixtureOversizedDisplays = fixtureDisplayMode is "4k" or "4k-capped" or "4k-recovery";
+        bool fixtureOversizedDisplays = fixtureDisplayMode is "4k" or "4k-capped" or "4k-recovery" or "4k-first-frame-stall";
         bool fixtureDisplays = fixtureDisplayMode == "1" || fixtureOversizedDisplays;
         int fixtureDisplayDrops = 0;
         bool fixtureOversizedQualityFallback = backend == "test-quality-budget" &&
@@ -1350,6 +1350,13 @@ internal static class VideoHostSession
                     {
                         if (fixtureDisplays)
                         {
+                            if (fixtureDisplayMode == "4k-first-frame-stall" && id == "test-left" &&
+                                Interlocked.Exchange(ref fixtureDisplayDrops, 1) == 0)
+                            {
+                                HostSessionLog.Write("test_display_first_frame_stalled display=test-left");
+                                await Task.Delay(Timeout.InfiniteTimeSpan, streamStop.Token);
+                                return;
+                            }
                             int width = region.VideoRegion.Width, height = region.VideoRegion.Height;
                             var pixels = new byte[width * height * 4];
                             for (int i = 0; i < pixels.Length; i += 4)
