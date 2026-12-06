@@ -37,7 +37,12 @@ public sealed partial class ComputerManagerWindow
             LocalizedText.Bind(notice, "Text", "Devices.ConnectionFileInvalid");
             return;
         }
-        if (shutdown || ConfirmConnectionFile(file) is not { } fingerprint) return;
+        await ImportConnectionFile(file);
+    }
+
+    async Task ImportConnectionFile(ComputerConnectionFile file)
+    {
+        if (shutdown || ConfirmConnectionFile(file) is not { } fingerprint || shutdown) return;
         var legacy = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
         await Write(() => library.Change(current =>
         {
