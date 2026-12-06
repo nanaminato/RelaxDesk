@@ -111,6 +111,10 @@ internal static class KeyboardFocusVerification
                 int richFocusLosses=0;
                 viewport.RichInput=SendRich;viewport.SetVideoSize(640,360);
                 viewport.InputFocusLost=()=>{richFocusLosses++;foreach(var release in richHeld.ReleaseAll())SendRich(release);foreach(int key in held.ReleaseAll())Send(key,true,0,0);};
+                viewport.InputCaptureLost = () =>
+                {
+                    foreach (var release in richHeld.ReleaseButtons()) SendRich(release);
+                };
                 var raw=new MSG{hwnd=viewport.Handle,message=0x100,wParam=0x11,lParam=(nint)((29L<<16)|(1L<<24)|(1L<<30)|65)};
                 Check(ComponentDispatcher.RaiseThreadMessage(ref raw),"Rich raw key consumed");
                 Check(rich.Count==3&&rich.All(key=>key is{VirtualKey:0xA3,ScanCode:29,Extended:true,Repeat:true})&&rich.Sum(key=>key.RepeatCount)==65,"Rich scan/extended/repeat metadata preserved exactly once");
@@ -145,6 +149,18 @@ internal static class KeyboardFocusVerification
                     rich[beforeChordRelease + 3] is { Kind: "button", Button: 1, Up: true },
                     "Chorded buttons release independently after updating pointer position: " +
                     string.Join(", ", rich.Skip(beforeChordRelease).Select(input => $"{input.Kind}/{input.Button}/{input.Up}")));
+                SendMessage(viewport.Handle, 0x201, 1, point);
+                SendMessage(viewport.Handle, 0x204, 3, point);
+                int beforeCaptureLost = rich.Count;
+                viewport.ReleaseInputCapture();
+                Check(rich.Count == beforeCaptureLost + 2 &&
+                    rich[^2] is { Kind: "button", Button: 2, Up: true } &&
+                    rich[^1] is { Kind: "button", Button: 1, Up: true } &&
+                    richHeld.IsKeyHeld(0xA3) && richHeld.IsKeyHeld(0xA0) && richHeld.IsKeyHeld(0xA4),
+                    "Capture loss releases both buttons and preserves keyboard modifiers");
+                SendMessage(viewport.Handle, 0x205, 1, point);
+                SendMessage(viewport.Handle, 0x202, 0, point);
+                Check(rich.Count == beforeCaptureLost + 2, "Late button-up messages do not repeat capture-loss releases");
                 var screen=viewport.PointToScreen(new Point(100,100));nint screenPoint=(nint)(((long)(ushort)(short)screen.Y<<16)|(ushort)(short)screen.X);
                 SendMessage(viewport.Handle,0x20A,(nint)(17<<16),screenPoint);Check(rich[^1] is{Kind:"wheel",WheelY:17}&&richHeld.IsKeyHeld(0xA3)&&richHeld.IsKeyHeld(0xA0)&&richHeld.IsKeyHeld(0xA4),"Precision vertical delta preserves held modifiers");
                 SendMessage(viewport.Handle,0x20E,(nint)(-7<<16),screenPoint);Check(rich[^1] is{Kind:"wheel",WheelX:-7}&&richHeld.IsKeyHeld(0xA3)&&richHeld.IsKeyHeld(0xA0)&&richHeld.IsKeyHeld(0xA4),"Precision horizontal delta preserves held modifiers");
