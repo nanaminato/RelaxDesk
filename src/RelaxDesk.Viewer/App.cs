@@ -403,7 +403,6 @@ public sealed partial class ViewerWindow : Window
                     ? highChroma is null ? "Viewer.Picture444LocalFallback" : negotiated444
                         ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"
                     : null;
-                sessionToolbar?.SetMediaPath(frame, gpu, fallback, hardwareDecoded);
                 if (fallback is not null && fallback != displayedChromaWarning)
                 {
                     displayedChromaWarning = fallback;
@@ -415,6 +414,8 @@ public sealed partial class ViewerWindow : Window
                 DisplayPresented(frame);ExerciseWindow(count);
                 audioSession?.VideoPresented(frame.Timestamp100ns);
                 VideoSettingsPresented(frame);
+                sessionToolbar?.SetMediaPath(frame, gpu, fallback, hardwareDecoded,
+                    videoSettingsSession?.PresentedRuntimeFallback ?? EncoderFallbackReason.None);
                 UpdateDisplayWindows(frame, gpu);
                 if (autoRecoveryTest)
                 {

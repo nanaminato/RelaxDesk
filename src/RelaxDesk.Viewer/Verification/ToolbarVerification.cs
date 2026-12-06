@@ -129,6 +129,14 @@ internal static class ToolbarVerification
                     if (!testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal) ||
                         testBar.MediaPathText.Contains(hardware.Name, StringComparison.Ordinal))
                         throw new Exception("Software encoder status did not follow the presented frame");
+                    string runtimeReason = RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed");
+                    if (testBar.MediaPathText.Contains(runtimeReason, StringComparison.Ordinal))
+                        throw new Exception("Diagnostic status alone supplied the runtime fallback reason");
+                    testBar.SetMediaPath(media with { Sequence = 5, VideoGeneration = 2, HardwareEncoded = false }, false,
+                        runtimeFallback: RelaxDesk.Core.EncoderFallbackReason.HardwareFailed);
+                    if (!testBar.MediaPathText.Contains(runtimeReason, StringComparison.Ordinal) ||
+                        testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal))
+                        throw new Exception("Presented fallback reason depended on diagnostic status for the new generation");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, true);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · GPU 显示") throw new Exception("Host software fallback not visible");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, false);

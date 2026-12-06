@@ -29,17 +29,20 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     readonly Action? releaseInput;
     string mediaPath = "";
     readonly record struct PresentedEncoderFrame(long Sequence, int Generation, MediaCodec Codec, bool Hardware,
-        int Width, int Height, bool Gpu, string? Fallback, bool? HardwareDecoded);
+        int Width, int Height, bool Gpu, string? Fallback, bool? HardwareDecoded, EncoderFallbackReason RuntimeFallback);
     readonly List<(long Sequence, VideoEncoderStatus Status)> encoderHistory = new(8);
     PresentedEncoderFrame? lastEncoderFrame;
-    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, bool? HardwareDecoded, VideoEncoderStatus? Status)? lastMediaPath;
+    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, bool? HardwareDecoded, VideoEncoderStatus? Status,
+        EncoderFallbackReason RuntimeFallback)? lastMediaPath;
     internal string MediaPathText => mediaPath;
     internal int CpuLimitedHeight(int generation) =>
         lastMediaPath?.Status is { SoftwarePacingLimited: true } status && status.VideoGeneration == generation ? status.Height : 0;
-    public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null, bool? hardwareDecoded = null)
+    public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null, bool? hardwareDecoded = null,
+        EncoderFallbackReason runtimeFallback = EncoderFallbackReason.None)
     {
         lastEncoderFrame = new(frame.Sequence, frame.VideoGeneration, VideoEncoderStatusProtocol.BaseCodec(frame.Codec),
-            frame.HardwareEncoded, frame.Width, frame.Height, gpu, fallback, frame.Codec == MediaCodec.H264 ? hardwareDecoded : null);
+            frame.HardwareEncoded, frame.Width, frame.Height, gpu, fallback,
+            frame.Codec == MediaCodec.H264 ? hardwareDecoded : null, runtimeFallback);
         RefreshMediaPath(lastEncoderFrame.Value);
     }
 
@@ -64,7 +67,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
                 details = status;
             break;
         }
-        var current = (frame.Codec, frame.Hardware, frame.Gpu, frame.Fallback, frame.HardwareDecoded, details);
+        var current = (frame.Codec, frame.Hardware, frame.Gpu, frame.Fallback, frame.HardwareDecoded, details, frame.RuntimeFallback);
         if (lastMediaPath == current) return;
         lastMediaPath = current;
         string encoding = frame.Codec == MediaCodec.DeflateBgra
@@ -98,9 +101,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             encoderFallback = info.Fallback switch
             {
                 EncoderFallbackReason.HardwareUnavailable => "Viewer.HardwareEncoderUnavailable",
-                EncoderFallbackReason.HardwareFailed => "Viewer.HardwareEncoderFailed",
                 EncoderFallbackReason.SoftwareUnavailable => "Viewer.SoftwareEncoderUnavailable",
-                EncoderFallbackReason.HighChromaFailed when frame.Fallback is null => "Viewer.Picture444RuntimeFallback",
                 _ => null
             };
             if (info.QualityBudgetExceeded) mediaPath += Environment.NewLine + Strings.Get("Viewer.QualityBudgetExceeded");
@@ -114,6 +115,10 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             if (info.Policy.HasFlag(EncoderPolicyApplied.StandardChroma))
                 formatFallback = "Viewer.HostDisallowsH264444";
         }
+        if (frame.RuntimeFallback == EncoderFallbackReason.HardwareFailed)
+            encoderFallback = "Viewer.HardwareEncoderFailed";
+        if (frame.RuntimeFallback == EncoderFallbackReason.HighChromaFailed)
+            formatFallback = "Viewer.Picture444RuntimeFallback";
         if (formatFallback is not null) mediaPath += Environment.NewLine + Strings.Get(formatFallback);
         if (encoderFallback is not null) mediaPath += Environment.NewLine + Strings.Get(encoderFallback);
         this.ToolTip = mediaPath;
