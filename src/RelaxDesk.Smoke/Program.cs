@@ -226,7 +226,7 @@ if (args is [var matrixHost, "--wpf", var matrixViewer, var matrixMode, var rend
 if (args is [var hostPath, "--wpf", var viewerPath]) { await WpfSmoke.Run(hostPath, viewerPath); return; }
 if (args is [var perfHost, "--video-hardware", var frames]) { await VideoSmoke.Run(perfHost, "--video-hardware", int.Parse(frames)); return; }
 if (args.Length == 2 && args[1].StartsWith("--video-", StringComparison.Ordinal)) { await VideoSmoke.Run(args[0], args[1]); return; }
-if (args.Length == 2 && args[1] is "--reject-pin" or "--deny-v2" or "--reject-media") { await SecuritySmoke.Run(args[0], args[1]); return; }
+if (args.Length == 2 && args[1] is "--reject-pin" or "--deny-v2" or "--reject-media" or "--reject-video-version") { await SecuritySmoke.Run(args[0], args[1]); return; }
 if (args is not [_, "--reject-token"]) throw new ArgumentException("Pass a Host path and a smoke test option");
 var reservation = new TcpListener(IPAddress.Loopback, 0); reservation.Start(); int port = ((IPEndPoint)reservation.LocalEndpoint).Port; reservation.Stop();
 var start = ChildProcess.Create(args[0], "127.0.0.1", port.ToString(), "test-hardware");

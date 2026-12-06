@@ -41,7 +41,8 @@ internal static class UnifiedSessionChecks
             {
                 "partial"=>response with{Features=[SessionCapabilities.ClipboardText]},
                 "old"=>response with{Kind="full-control-approved-v3"},
-                "input"=>response with{InputVersion=0},"display"=>response with{DisplayVersion=0},"video"=>response with{VideoVersion=0},
+                "input"=>response with{InputVersion=0},"display"=>response with{DisplayVersion=0},
+                "video"=>response with{VideoVersion=VideoSettingsProtocol.Version - 1},
                 "missing-file"=>response with{DataTicket=null},"missing-clipboard"=>response with{ClipboardTicket=null},"missing-audio"=>response with{AudioTicket=null},
                 "reused-audio"=>response with{AudioTicket=response.Text},"denied"=>new("denied-v2"),_=>response
             };
@@ -147,7 +148,12 @@ internal static class UnifiedSessionChecks
                             (_, _) => Task.FromResult(false), ct);
                     else await client.ConnectByApproval("127.0.0.1", relay?.ListenPort ?? hostPort, ct);
                 }
-                catch(Exception e)when(e is AuthenticationException or InvalidDataException or HostConsentRejectedException){if(clipboardRecoveryOnly||audioRecoveryOnly)throw;rejected=true;}
+                catch (HostAdmissionException error) when (mode == "video" && error.Message == FullControlProtocol.UpdateRequired)
+                {
+                    Check(client.Data is null && client.ClipboardData is null && client.AudioData is null);
+                    rejected = true;
+                }
+                catch(Exception e)when(e is AuthenticationException or InvalidDataException or HostConsentRejectedException){if(clipboardRecoveryOnly||audioRecoveryOnly||mode=="video")throw;rejected=true;}
                 bool audioFailure=mode is "bad-audio-cert" or "bad-audio-ack";
                 Check(rejected==!(alternate||mode=="all"||audioFailure));
                 if(!rejected)

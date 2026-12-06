@@ -35,7 +35,22 @@ internal static class SecuritySmoke
                 return;
             }
             using var control = await Open(controlSocket, fingerprint);
-            await Wire.Write(control, new Packet(FullControlProtocol.PinnedRequest, Text: token, Capabilities: ["h264"], Features: SessionCapabilities.All, InputVersion:InputProtocol.Version,DisplayVersion:DisplayProtocol.TopologyVersion,VideoVersion:VideoSettingsProtocol.Version), timeout.Token);
+            var request = new Packet(FullControlProtocol.PinnedRequest, Text: token, Capabilities: ["h264"], Features: SessionCapabilities.All, InputVersion:InputProtocol.Version,DisplayVersion:DisplayProtocol.TopologyVersion,VideoVersion:VideoSettingsProtocol.Version);
+            if (mode == "--reject-video-version")
+            {
+                await Wire.Write(control, request with { VideoVersion = VideoSettingsProtocol.Version - 1 }, timeout.Token);
+                if (await Wire.Read(control, timeout.Token) != new Packet(FullControlProtocol.UpdateRequired))
+                    throw new IOException("Host did not return a payload-free update-required response");
+                try { await Wire.Read(control, timeout.Token); throw new IOException("Outdated channel stayed open"); }
+                catch (EndOfStreamException) { }
+                await process.WaitForExitAsync(timeout.Token);
+                string output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+                if (process.ExitCode != 0 || output.Contains("APPROVE", StringComparison.Ordinal))
+                    throw new IOException("Outdated client reached Host consent or failed to close cleanly");
+                Console.WriteLine("PASS pinned TLS Host rejected the previous media version before consent and media attachment");
+                return;
+            }
+            await Wire.Write(control, request, timeout.Token);
             string prompt = await process.StandardOutput.ReadLineAsync(timeout.Token) ?? throw new IOException("No approval prompt");
             if (!prompt.Contains("APPROVE")) throw new IOException("Missing consent");
             await process.StandardInput.WriteLineAsync(mode == "--deny-v2" ? "DENY" : "APPROVE"); await process.StandardInput.FlushAsync();
