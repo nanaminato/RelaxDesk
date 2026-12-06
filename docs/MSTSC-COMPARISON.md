@@ -278,6 +278,8 @@ Host 为每条独立流复用可取消的高精度帧等待，`display_media_met
 
 同一模拟器用 `--encoder-fallback-host` 验证 Windows Host 注入硬编故障后主动发布第 2 代软件 H.264。Android 的 MediaCodec 在原会话呈现回退画面，画质对话框显示硬件编码故障原因。真机 MediaCodec 驱动仍待复测。
 
+按会话内上限校验提交 `e7b3b98` 重新构建 x64 APK 后，两条用例在本机 API 36 模拟器上通过。MediaCodec 呈现了 1280×720 首帧，Host 策略将初始目标限制为 15 FPS 和 2 Mbit/s，之后原会话确认 10 FPS。硬编故障用例也在原会话呈现软件 H.264，并在 Android 画质对话框显示回退原因。首轮用例在关闭统计浮层时超时，采集布局并复跑后完成。日志位于 `build/mstsc-video-grant-avd`。
+
 Viewer 校验明确提交的初始上限和对应的策略原因位。`RelaxDesk.Tests --unified-session` 通过 TLS 验证码率超出请求或降低码率却漏报原因时，Viewer 在建立媒体和附件通道前终止会话。
 
 会话内确认沿用同一套上限检查。普通确认与合并待确认请求的编码回退均校验实际帧率、码率、分辨率上限和对应的 `VideoLimits`，未经协商的缩放也会被拒绝。契约验证模型在收到错误确认后保留原代次，并继续拒绝新代次媒体。Release 构建通过 265 项画质与自动画质检查、42 项 TLS 会话契约、43 项 Android 画质契约和 33 项 WPF 自动画质检查。WPF 回环另验证 Host 策略、双 4K 三路码率分配、待确认请求的编码器回退、CQ 预算回退、GPU 最小化恢复和 FFmpeg 4:4:4 回退。日志位于 `build/mstsc-video-grant` 和 `build/mstsc-video-grant-android`。
