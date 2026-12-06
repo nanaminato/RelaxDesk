@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
 using RelaxDesk.Core;
+using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
@@ -72,7 +73,13 @@ public sealed partial class ViewerWindow
             image.Width=viewportVideoWidth*view.ScaleX/dpi.DpiScaleX;image.Height=viewportVideoHeight*view.ScaleY/dpi.DpiScaleY;
             image.RenderTransform=new TranslateTransform(originX/dpi.DpiScaleX,originY/dpi.DpiScaleY);
             image.Clip=new RectangleGeometry(new Rect(view.SourceX*view.ScaleX/dpi.DpiScaleX,view.SourceY*view.ScaleY/dpi.DpiScaleY,view.DestinationWidth/dpi.DpiScaleX,view.DestinationHeight/dpi.DpiScaleY));
-            RenderOptions.SetBitmapScalingMode(image,options.Zoom==100?BitmapScalingMode.NearestNeighbor:BitmapScalingMode.HighQuality);
+            RenderOptions.SetBitmapScalingMode(image, options.Zoom == 100 ? BitmapScalingMode.NearestNeighbor :
+                (sessionVideoPreferences ?? preferences).ScalingFilter switch
+                {
+                    VideoScalingFilter.Linear => BitmapScalingMode.Linear,
+                    VideoScalingFilter.NearestNeighbor => BitmapScalingMode.NearestNeighbor,
+                    _ => BitmapScalingMode.HighQuality
+                });
             nativeView?.SetViewport(options);
             if((nativeView is null||nativeView.Visibility!=Visibility.Visible)&&image.Source is System.Windows.Media.Imaging.BitmapSource bitmap&&bitmap.PixelWidth==viewportVideoWidth&&bitmap.PixelHeight==viewportVideoHeight)
                 _=Dispatcher.BeginInvoke(()=>ViewportDrawn(options),DispatcherPriority.Render);

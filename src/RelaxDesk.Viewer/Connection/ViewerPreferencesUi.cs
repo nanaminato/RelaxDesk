@@ -45,6 +45,7 @@ public sealed partial class ViewerWindow
         videoGopSeconds.SelectionChanged += (_, _) => SavePreferences();
         videoEncoderPreference.SelectionChanged += (_, _) => SavePreferences();
         automaticQualityPreference.SelectionChanged += (_, _) => SavePreferences();
+        videoScalingFilter.SelectionChanged += (_, _) => SavePreferences();
         windowsShortcuts.SelectionChanged += (_, _) => SavePreferences();
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
         audioQuality.SelectionChanged += (_, _) => SavePreferences();
@@ -65,20 +66,21 @@ public sealed partial class ViewerWindow
         else SavePreferences();
     }
 
-    CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction];
+    CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction,verticalSync];
     void ApplyPreferences(bool applyViewport = true)
     {
         preferences = VideoExperiencePresets.WithMatchingPreset(preferences);
         loadingPreferences = true;
         try
         {
-            bool[] values=[preferences.FullScreen,preferences.Gpu,preferences.RememberConnections,preferences.AutomaticVideoQuality,preferences.AutomaticResolutionReduction];
+            bool[] values=[preferences.FullScreen,preferences.Gpu,preferences.RememberConnections,preferences.AutomaticVideoQuality,preferences.AutomaticResolutionReduction,preferences.VerticalSync];
             var controls = PreferenceChecks();
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
             networkMode.SelectedIndex = preferences.Network; fileRateLimit.SelectedIndex = preferences.FileRate;
             videoEncoderPreference.SelectedIndex = (int)preferences.EncoderPreference;
             automaticQualityPreference.SelectedIndex = (int)preferences.AutomaticQualityPreference;
             windowsShortcuts.SelectedIndex = (int)preferences.WindowsShortcuts;
+            videoScalingFilter.SelectedIndex = (int)preferences.ScalingFilter;
             videoDecodeMode.SelectedIndex = (int)preferences.DecodeMode;
             audioQuality.SelectedIndex = (int)preferences.AudioQuality;
             pictureMode.SelectedIndex = preferences.H264444 ? 2 : preferences.RgbLossless ? 1 : 0;
@@ -151,6 +153,8 @@ public sealed partial class ViewerWindow
             VideoQualityQp = rateControl == VideoRateControlPreference.ConstantQuality && videoQualityQp.SelectedValue is int qp ? qp : 0,
             VideoGopSeconds = videoGopSeconds.SelectedValue is int gop ? gop : preferences.VideoGopSeconds,
             WindowsShortcuts = windowsShortcuts.SelectedIndex >= 0 ? (WindowsShortcutMode)windowsShortcuts.SelectedIndex : previousShortcuts,
+            VerticalSync = verticalSync.IsChecked == true,
+            ScalingFilter = videoScalingFilter.SelectedIndex >= 0 ? (VideoScalingFilter)videoScalingFilter.SelectedIndex : preferences.ScalingFilter,
             DecodeMode = videoDecodeMode.SelectedIndex >= 0 ? (VideoDecodeMode)videoDecodeMode.SelectedIndex : preferences.DecodeMode,
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : preferences.AudioQuality,
             RgbLossless = pictureMode.SelectedIndex == 1,

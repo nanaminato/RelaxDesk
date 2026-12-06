@@ -384,6 +384,8 @@ public sealed partial class ComputerManagerWindow : Window
         VideoExperiencePresets.WithMatchingPreset(saved with
         {
             ExperiencePreset = before.ExperiencePreset != after.ExperiencePreset ? after.ExperiencePreset : saved.ExperiencePreset,
+            VerticalSync = before.VerticalSync != after.VerticalSync ? after.VerticalSync : saved.VerticalSync,
+            ScalingFilter = before.ScalingFilter != after.ScalingFilter ? after.ScalingFilter : saved.ScalingFilter,
             Gpu = before.Gpu != after.Gpu ? after.Gpu : saved.Gpu,
             EncoderPreference = before.EncoderPreference != after.EncoderPreference ? after.EncoderPreference : saved.EncoderPreference,
             VideoRateControl = before.VideoRateControl != after.VideoRateControl ? after.VideoRateControl : saved.VideoRateControl,

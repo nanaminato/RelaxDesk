@@ -43,6 +43,14 @@ public sealed partial class ViewerWindow
                 panel.Children.OfType<TextBox>().Single().Text="137";panel.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Ready();Check(window.CurrentViewport.Zoom==137);
                 Zoom(400);await Ready();Zoom(0);await Ready();Check(!window.horizontalPan.IsVisible&&!window.verticalPan.IsVisible);Check(window.TryViewportLayout(out view)&&view.SourceWidth==1200&&view.SourceHeight==800);
                 if(view.DestinationY>2)Pixel(0,0,0,0,0);else if(view.DestinationX>2)Pixel(0,0,0,0,0);
+                window.videoScalingFilter.SelectedIndex = (int)VideoScalingFilter.Linear;
+                window.verticalSync.IsChecked = true;
+                window.ApplyViewport();
+                Check(window.preferences is { ScalingFilter: VideoScalingFilter.Linear, VerticalSync: true });
+                Check(RenderOptions.GetBitmapScalingMode(window.image) == BitmapScalingMode.Linear);
+                window.videoScalingFilter.SelectedIndex = (int)VideoScalingFilter.NearestNeighbor;
+                window.ApplyViewport();
+                Check(RenderOptions.GetBitmapScalingMode(window.image) == BitmapScalingMode.NearestNeighbor);
                 using (var inputLifetime = new CancellationTokenSource())
                 {
                     window.session = inputLifetime;

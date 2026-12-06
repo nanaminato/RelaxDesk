@@ -349,6 +349,8 @@ public sealed partial class ViewerWindow
         Move(startFullScreen, display);
         Move(gpuRendering, display);
         display.Children.Add(Field(videoEncoderPreference, "Viewer.EncoderPreference"));
+        Move(verticalSync, display);
+        display.Children.Add(Field(videoScalingFilter, "Viewer.ScalingFilter"));
         display.Children.Add(Field(windowsShortcuts, "Viewer.WindowsShortcuts"));
         display.Children.Add(Field(videoDecodeMode, "Viewer.DecodeMode"));
         advanced.Children.Add(Pair(Field(videoRateControl, "Viewer.VideoRateControl"), Field(videoQualityQp, "Viewer.VideoQualityQp"), new GridLength(1, GridUnitType.Star)));

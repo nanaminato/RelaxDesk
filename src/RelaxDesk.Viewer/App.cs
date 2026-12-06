@@ -927,7 +927,12 @@ public sealed partial class ViewerWindow : Window
                                 var surface = decoder.DecodeSurface(frame); if (surface is null) continue; retained = surface;
                                 if (generation != decoder.Generation) { renderer?.Dispose(); renderer = null; lastRendererResizes = 0; lastHidden = lastOccluded = lastBusy = 0; reportedOcclusion = false; generation = decoder.Generation; }
                                 stage = "gpu-renderer-init";
-                                if (renderer is null) { renderer = new(surface.Surface, hwnd); rendererGenerations++; }
+                                if (renderer is null)
+                                {
+                                    renderer = new(surface.Surface, hwnd);
+                                    renderer.SetOptions(connectionPreferences.VerticalSync, connectionPreferences.ScalingFilter);
+                                    rendererGenerations++;
+                                }
                                 nativeView!.SetVideoSize(frame.Width, frame.Height);
                                 stage = "gpu-present"; InjectPipelineFault(stage);
                                 var drawnViewport=CurrentViewport;

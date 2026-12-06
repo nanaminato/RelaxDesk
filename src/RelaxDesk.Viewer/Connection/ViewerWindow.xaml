@@ -198,6 +198,13 @@
                                            Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="videoMaximumHeight" SelectedValuePath="Tag" Margin="0,0,0,12" />
                                     <CheckBox x:Name="startFullScreen" Content="{ui:Loc Viewer.StartFullScreen}" IsChecked="True" />
+                                    <CheckBox x:Name="verticalSync" Content="{ui:Loc Viewer.VerticalSync}" Margin="0,8,0,8" />
+                                    <Label Content="{ui:Loc Viewer.ScalingFilter}" Target="{Binding ElementName=videoScalingFilter}" />
+                                    <ComboBox x:Name="videoScalingFilter" Margin="0,0,0,12">
+                                        <ComboBoxItem Content="{ui:Loc Common.Automatic}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.ScalingLinear}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.ScalingNearestNeighbor}" />
+                                    </ComboBox>
                                     <Label Content="{ui:Loc Viewer.WindowsShortcuts}" Target="{Binding ElementName=windowsShortcuts}" />
                                     <ComboBox x:Name="windowsShortcuts" Margin="0,0,0,12">
                                         <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsFullScreen}" />

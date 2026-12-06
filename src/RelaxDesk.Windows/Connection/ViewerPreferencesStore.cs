@@ -17,6 +17,8 @@ public sealed record ViewerPreferences
     public bool FullScreen { get; init; } = true;
     public WindowsShortcutMode WindowsShortcuts { get; init; }
     public bool Gpu { get; init; } = true;
+    public bool VerticalSync { get; init; }
+    public VideoScalingFilter ScalingFilter { get; init; }
     public VideoDecodeMode DecodeMode { get; init; }
     public VideoEncoderPreference EncoderPreference { get; init; }
     public int VideoGopSeconds { get; init; }
@@ -44,7 +46,7 @@ public sealed record ViewerPreferences
     public void Validate()
     {
         if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) ||
-            !Enum.IsDefined(AutomaticQualityPreference) || !Enum.IsDefined(WindowsShortcuts) || !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
+            !Enum.IsDefined(AutomaticQualityPreference) || !Enum.IsDefined(WindowsShortcuts) || !Enum.IsDefined(ScalingFilter) || !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));
         if (!double.IsFinite(MicrophoneGain) || MicrophoneGain is < 0 or > 1 ||
