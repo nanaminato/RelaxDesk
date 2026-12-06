@@ -863,6 +863,11 @@ public sealed partial class ViewerWindow
                     sent.Groups[2].Value != "0" ||
                     int.Parse(encoded.Groups[1].Value) > int.Parse(sent.Groups[1].Value) + 3)
                     throw new IOException("4:4:4 backpressure did not limit work ahead of the sender");
+                var queued = System.Text.RegularExpressions.Regex.Match(output, @"(?m)^media .*?\bqueue_wait_p50_ms=(\d+[.,]\d+)");
+                // Keep the typical frame's queue wait below half of the injected 100 ms send delay.
+                if (!double.TryParse(queued.Groups[1].Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture,
+                    out double queueMedian) || queueMedian >= 50)
+                    throw new IOException("4:4:4 prepared frames too early during the fixed send delay");
                 Console.WriteLine("PASS 4:4:4 backpressure bounded encoded work without dropping queued frames");
             }
             if (mode is "window-resolution" or "window-resolution-gpu" or "video-policy")
