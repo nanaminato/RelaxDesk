@@ -11,6 +11,54 @@ public sealed partial class ViewerWindow
 {
     SessionClient? independentDisplayClient;
 
+    void RequestIndependentDisplay(DisplayWindow window, int generation)
+    {
+        if (independentDisplayClient?.DirectControlEndpoint is null) return;
+        var region = window.Region;
+        var request = new Packet(DisplayVideoChannel.RequestKind, ++sequence,
+            DisplayId: region.DisplayId, DisplayGeneration: region.Generation);
+        if (!outgoing.TryWrite(request)) return;
+        window.IndependentRequest = request;
+        window.IndependentVideoGeneration = generation;
+    }
+
+    void RefreshIndependentDisplaySettings(int generation)
+    {
+        if (session is not { IsCancellationRequested: false } active) return;
+        foreach (var window in displayWindows.Where(view => view.IndependentOnly && !view.Closing &&
+            view.IndependentVideoGeneration != 0 && view.IndependentVideoGeneration != generation &&
+            view.DesiredIndependentGeneration != generation).ToArray())
+        {
+            window.DesiredIndependentGeneration = generation;
+            window.IndependentRequest = null;
+            if (window.IndependentFrame) ReleaseDisplayWindowInputs(window);
+            window.IndependentFrame = false;
+            window.Brush.ImageSource = null;
+            window.IndependentStop?.Cancel();
+            _ = RebindIndependentDisplay(window, generation, active.Token);
+        }
+    }
+
+    async Task RebindIndependentDisplay(DisplayWindow window, int generation, CancellationToken cancellation)
+    {
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            while (displayWindows.Contains(window) && !window.Closing &&
+                window.DesiredIndependentGeneration == generation && !window.IndependentFrame &&
+                displaySession?.Generation == window.Region.Generation)
+            {
+                await Task.Delay(150, deadline.Token);
+                if (!displayWindows.Contains(window) || window.Closing || window.DesiredIndependentGeneration != generation ||
+                    displaySession?.Generation != window.Region.Generation) return;
+                if (window.IndependentStop is null && window.IndependentRequest is null)
+                    RequestIndependentDisplay(window, generation);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
     async Task ReceiveIndependentDisplay(SessionClient connection, Packet offer, CancellationToken sessionToken)
     {
         var window = displayWindows.FirstOrDefault(view =>
@@ -30,6 +78,7 @@ public sealed partial class ViewerWindow
         var region = DisplayWindowLayout.CalculateIndependent(layout, maximumHeight)
             .FirstOrDefault(item => item.DisplayId == pending.DisplayId);
         if (region is null) return;
+        window.Native?.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
         window.IndependentStop = stop;

@@ -28,6 +28,7 @@ public sealed partial class ViewerWindow
         public bool IndependentUnavailable { get; set; }
         public bool IndependentOnly { get; init; }
         public int IndependentVideoGeneration { get; set; }
+        public int DesiredIndependentGeneration { get; set; }
         public SemaphoreSlim IndependentRepaint { get; } = new(0, 1);
     }
 
@@ -226,16 +227,8 @@ public sealed partial class ViewerWindow
         window.Show();
         view.Handle = new WindowInteropHelper(window).Handle;
         PublishDisplayGpuTargets();
-        if ((bitmap is not null || independentOnly) && independentDisplayClient?.DirectControlEndpoint is not null)
-        {
-            var request = new Packet(DisplayVideoChannel.RequestKind, ++sequence,
-                DisplayId: region.DisplayId, DisplayGeneration: region.Generation);
-            if (outgoing.TryWrite(request))
-            {
-                view.IndependentRequest = request;
-                view.IndependentVideoGeneration = videoSettingsSession?.Current.Generation ?? 1;
-            }
-        }
+        if (bitmap is not null || independentOnly)
+            RequestIndependentDisplay(view, videoSettingsSession?.Current.Generation ?? 1);
 
         void FinishClose()
         {

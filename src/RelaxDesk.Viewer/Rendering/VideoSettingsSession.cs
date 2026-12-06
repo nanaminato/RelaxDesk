@@ -25,10 +25,7 @@ public sealed partial class ViewerWindow
     void VideoSettingsPresented(MediaFrame frame)
     {
         videoSettingsSession?.Presented(frame);settingsCodec=frame.Codec;
-        foreach (var window in displayWindows.Where(view => view.IndependentOnly &&
-            view.IndependentVideoGeneration != 0 && view.IndependentVideoGeneration != frame.VideoGeneration &&
-            !view.Closing).ToArray())
-            window.Window.Close();
+        RefreshIndependentDisplaySettings(frame.VideoGeneration);
         TryRestoreVideoPreferences();
         RefreshVideoSettingsMenu();
     }
