@@ -11,9 +11,12 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    static extern nint SendNoticeMessage(nint window, int message, nint wParam, nint lParam);
+
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -28,7 +31,7 @@ public sealed partial class ViewerWindow
             "video-quality-budget" => "test-quality-budget",
             "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
             "hardware-encode-fallback" => "test-software",
-            "encoder-runtime-fallback" => "test-runtime-fallback",
+            "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" => "test-runtime-fallback",
             "encoder-pending-fallback" => "test-pending-encoder-fallback",
             "h264-444-runtime-fallback" => "test-h264-444-runtime-fallback",
             _ => "test-hardware"
@@ -72,7 +75,7 @@ public sealed partial class ViewerWindow
             window.automaticResolutionReduction.IsChecked = true;
             window.networkMode.SelectedIndex = 1;
         }
-        if (mode == "window-resolution-gpu") window.gpuRendering.IsChecked = true;
+        if (mode is "window-resolution-gpu" or "encoder-runtime-fallback-gpu") window.gpuRendering.IsChecked = true;
         if (mode == "experience-preset")
             window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
         if (mode is "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "host-encoder-policy")
@@ -268,23 +271,36 @@ public sealed partial class ViewerWindow
                     Console.WriteLine("PASS pending video settings settled at a software keyframe after hardware encoder failure");
                     window.Close(); app.Shutdown(); return;
                 }
-                if (mode == "encoder-runtime-fallback")
+                if (mode is "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu")
                 {
                     await Until(() => window.videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
                         window.sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal) == true);
                     if (!window.sessionToolbar!.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal))
                         throw new IOException("Runtime fallback name did not match the software encoder");
-                    if (!window.mediaNotice.IsVisible || window.mediaNoticeText.Text !=
+                    GpuMediaNotice? GpuNotice() => window.OwnedWindows.OfType<GpuMediaNotice>().SingleOrDefault();
+                    if (mode == "encoder-runtime-fallback-gpu")
+                    {
+                        if (!window.gpuViewportActive || GpuNotice() is not { IsVisible: true } notice ||
+                            !window.sessionToolbar.MediaPathText.Contains(
+                                RelaxDesk.Core.Localization.Strings.Get("Viewer.DisplayModeGpu"), StringComparison.Ordinal))
+                            throw new IOException("Runtime fallback did not show an owned notice on the GPU path");
+                        nint handle = new System.Windows.Interop.WindowInteropHelper(notice).Handle;
+                        if (SendNoticeMessage(handle, 0x84, 0, 0) != -1)
+                            throw new IOException("GPU notice intercepted the native hit test");
+                    }
+                    else if (!window.mediaNotice.IsVisible || window.mediaNoticeText.Text !=
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"))
                         throw new IOException("Presented hardware encoder fallback did not show a session notice");
-                    await Until(() => !window.mediaNotice.IsVisible);
+                    await Until(() => !window.mediaNotice.IsVisible && GpuNotice() is null);
                     int frameCount = Volatile.Read(ref window.smokeFrames);
                     await Until(() => Volatile.Read(ref window.smokeFrames) > frameCount);
-                    if (window.mediaNotice.IsVisible)
+                    if (window.mediaNotice.IsVisible || GpuNotice() is not null)
                         throw new IOException("Later software frames reopened the fallback notice");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS runtime hardware failure reported the new software MFT after a software frame was presented");
+                    if (mode == "encoder-runtime-fallback-gpu")
+                        Console.WriteLine("PASS owned GPU fallback notice is input-transparent and closes once");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode is "software-encode" or "hardware-encode-fallback")

@@ -299,6 +299,7 @@ public sealed partial class ViewerWindow : Window
             : null;
         bool negotiated444 = false;
         string? displayedMediaWarning = null;
+        GpuMediaNotice? gpuMediaNotice = null;
         mediaNotice.Visibility = Visibility.Collapsed;
         bool localRelayFixture = App.VerificationMode && relayControlMigrationForVerification && target.Relay is { Directory.Origin.IsLoopback: true, Directory.CertificateSha256: not null };
         connectionPreferences ??= preferences;
@@ -361,7 +362,11 @@ public sealed partial class ViewerWindow : Window
             try { await Task.Delay(TimeSpan.FromSeconds(8), cancellation.Token); }
             catch (OperationCanceledException) { return; }
             if (ReferenceEquals(session, cancellation) && displayedMediaWarning == warning)
+            {
                 mediaNotice.Visibility = Visibility.Collapsed;
+                gpuMediaNotice?.Close();
+                gpuMediaNotice = null;
+            }
         }
 
         int lastTimedCpuVideoGeneration = -1;
@@ -412,8 +417,23 @@ public sealed partial class ViewerWindow : Window
                 if (warning is not null && warning != displayedMediaWarning)
                 {
                     displayedMediaWarning = warning;
-                    LocalizedText.Bind(mediaNoticeText, "Text", warning);
-                    mediaNotice.Visibility = Visibility.Visible;
+                    gpuMediaNotice?.Close();
+                    gpuMediaNotice = null;
+                    if (gpu)
+                    {
+                        mediaNotice.Visibility = Visibility.Collapsed;
+                        if (IsActive || App.VerificationMode)
+                        {
+                            gpuMediaNotice = new GpuMediaNotice(this, videoPanel, warning);
+                            gpuMediaNotice.Closed += (_, _) => gpuMediaNotice = null;
+                            gpuMediaNotice.Show();
+                        }
+                    }
+                    else
+                    {
+                        LocalizedText.Bind(mediaNoticeText, "Text", warning);
+                        mediaNotice.Visibility = Visibility.Visible;
+                    }
                     _ = HideMediaNotice(warning);
                 }
                 else if (warning is null) mediaNotice.Visibility = Visibility.Collapsed;
@@ -1095,6 +1115,7 @@ public sealed partial class ViewerWindow : Window
             sessionToolbar?.SetScreenRefresh(null);
             displayGpuRepaint = null;
             independentDisplayClient = null;
+            gpuMediaNotice?.Close();
             heartbeat?.Stop(); cancellation.Cancel();EndStatistics();EndVideoSettings(); EndDisplaySession(); EndViewport(); ResetInputState(); CompositionTarget.Rendering -= Rendering; ReleaseHeldInputs(); pointerPresentationChanged=null; SetPointerPresentation(false); EndRemotePointerSync(); cpu.Clear(); image.Visibility = Visibility.Visible;
             try { await fileRecovery; } catch (Exception) { }
             await fileFailureWatch;
