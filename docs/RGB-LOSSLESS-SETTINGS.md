@@ -201,6 +201,20 @@ Host 现用 libx264rgb `superfast`、CAVLC（`-coder vlc`）和 CRF 11。每帧�
 
 Release 构建通过。七项回归覆盖分辨率切换、解码输出像素、4:4:4 协商与呈现、运行时回退至 4:2:0、FFmpeg 解码器重启、发送背压和低码率设置。日志位于 `build/mstsc-chroma-intra-ab`。
 
+### 4:4:4 视频限速时的实屏回环
+
+在同一台 2560×1440 HDR Windows 机器上，用同一个 Viewer（含 256 KiB FFmpeg 输出管道）和 FFmpeg 9.1，对照 `8d3e5d66` 的 CRF 16 Host 与 `6d3bf5fc` 的 CRF 11 编码配置。生产 Host 采集同一个滚动文字窗口。每档交替运行三个新旧构建对，每轮预热 5 个标记并测量 60 个不同标记。以 `--downstream-mbps 80` 或 `--downstream-mbps 100` 控制回环转发器的下行加密视频字节，密码认证、审批和其他通道保持本机直连。[运行方法](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
+
+| 下行视频上限 | 基线 WPF 提交速率 | 当前 WPF 提交速率 | 基线绘制至提交 P95 | 当前绘制至提交 P95 |
+| --- | ---: | ---: | ---: | ---: |
+| 不限速 | 18.78–19.09 FPS | 18.71–19.18 FPS | 136.57–138.48 ms | 144.03–156.22 ms |
+| 100 Mbit/s | 11.36–11.44 FPS | 15.16–15.18 FPS | 449.80–454.67 ms | 359.07–361.94 ms |
+| 80 Mbit/s | 9.11–9.15 FPS | 12.17–12.23 FPS | 536.67–540.73 ms | 423.57–426.31 ms |
+
+两档限速下，两组按有效视频字节和采样时长估算的应用层速率分别约为 99 和 80 Mbit/s。以每档三轮的中间值计算，当前配置提交速率约高 33%，绘制至提交 P95 在 100 和 80 Mbit/s 下分别低 90.57 和 112.20 ms。不限速时提交速率相近，当前配置的绘制至提交 P95 较高。结果只覆盖同机视频限速及其 TCP 背压，实际双机的附加延迟、丢包和并发流量待测。
+
+Release 构建、306 项设置和画质检查、合成限速及媒体和控制断流检查均通过。100 Mbit/s 的 4:2:0 实屏复测提交了 60 个不同标记。原始日志位于 `build/mstsc-444-shaped-motion`。
+
 ### Viewer 位图提交优化
 
 Viewer 主位图在 WPF 忙于复制缓冲时，按需创建并复用一张同尺寸备用位图。两个位图都忙时等待当前位图可写。备用位图在尺寸改变或会话结束时释放引用。三对 2560×1440 HDR 交替对照各测量 30 帧，单张位图的写锁等待 P50 为 17.48–18.17 ms，位图提交 P50/P95 为 18.45–19.12/20.40–21.41 ms。备用位图路径的提交 P50/P95 为 0.54–0.57/0.81–1.05 ms，串行采集、编解码和提交速率从 9.12–9.22 升至 10.68–10.69 FPS。正式路径复测的提交 P50/P95 为 0.52/0.85 ms，另一次合成 TLS 回环仍测得 9.71 FPS。`--physical-444-bitmap-contracts` 记录获取位图写锁的耗时，并核对尺寸与首末帧中心像素。对照及正式复测日志分别位于 `build/mstsc-bitmap-buffer-experiment` 和 `build/mstsc-bitmap-buffer`。[WPF 位图写锁说明](https://learn.microsoft.com/dotnet/api/system.windows.media.imaging.writeablebitmap.lock)
