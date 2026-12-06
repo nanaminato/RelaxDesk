@@ -1,7 +1,8 @@
 namespace RelaxDesk.Core;
 
 public sealed record ConnectionQualitySample(double Seconds, double RttMilliseconds, long Frames, long MediaBytes,
-    long ViewerDrops, int TransportRevision, VideoQueueStatistics? HostQueue = null, QuicSendStatistics? HostSend = null);
+    long ViewerDrops, int TransportRevision, VideoQueueStatistics? HostQueue = null, QuicSendStatistics? HostSend = null,
+    int CpuLimitedHeight = 0);
 
 public enum AutomaticQualityPreference { Smoothness, Bandwidth }
 
@@ -10,7 +11,7 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
 {
     ConnectionQualitySample? previous;
     double minimumRtt = double.MaxValue, lastChange = double.NegativeInfinity;
-    int badWindows, healthyWindows;
+    int badWindows, healthyWindows, cpuLimitedWindows;
     double lossFloor, quietRtt, quietLoss;
     int quietWindows;
 
@@ -29,7 +30,7 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         VideoSettingsProtocol.Validate(new(fpsCeiling, bitrateCeiling, current.Generation));
         if (!double.IsFinite(sample.Seconds) || !double.IsFinite(sample.RttMilliseconds) || sample.Seconds < 0 ||
             sample.TransportRevision < 0 || sample.RttMilliseconds < 0 || sample.Frames < 0 || sample.MediaBytes < 0 || sample.ViewerDrops < 0 ||
-            sample.HostQueue is { IsValid: false } || sample.HostSend is { IsValid: false }) return null;
+            sample.HostQueue is { IsValid: false } || sample.HostSend is { IsValid: false } || sample.CpuLimitedHeight < 0) return null;
         var before = previous;
         if (before is null || sample.TransportRevision != before.TransportRevision || sample.Seconds < before.Seconds ||
             sample.Frames < before.Frames || sample.MediaBytes < before.MediaBytes || sample.ViewerDrops < before.ViewerDrops ||
@@ -37,7 +38,7 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             sample.HostSend is { } send && before.HostSend is { } oldSend &&
                 (send.SentPackets < oldSend.SentPackets || send.EstimatedLostPackets < oldSend.EstimatedLostPackets))
         {
-            previous = sample; minimumRtt = sample.RttMilliseconds; badWindows = healthyWindows = quietWindows = 0;
+            previous = sample; minimumRtt = sample.RttMilliseconds; badWindows = healthyWindows = quietWindows = cpuLimitedWindows = 0;
             lossFloor = 0;
             return null;
         }
@@ -48,7 +49,7 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         // A long suspend or an idle desktop supplies no useful capacity evidence.
         long frames = sample.Frames - before.Frames;
         if (seconds > 15 || frames == 0 || sample.MediaBytes == before.MediaBytes)
-        { badWindows = healthyWindows = quietWindows = 0; return null; }
+        { badWindows = healthyWindows = quietWindows = cpuLimitedWindows = 0; return null; }
         double loss = 0;
         bool lossMeasured = false;
         if (sample.HostSend is { } sent && before.HostSend is { } old && sent.SentPackets - old.SentPackets >= 16)
@@ -84,8 +85,10 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             sample.RttMilliseconds > minimumRtt * 1.8 && sample.RttMilliseconds - minimumRtt > 40;
         bool congestedLoss = loss >= .05 && loss - lossFloor >= .02;
         bool bad = delayed || congestedLoss || hostPressure || viewerPressure;
+        bool cpuLimited = allowScaling && sample.CpuLimitedHeight > 0;
+        cpuLimitedWindows = cpuLimited ? Math.Min(2, cpuLimitedWindows + 1) : 0;
         badWindows = bad ? badWindows + 1 : 0;
-        healthyWindows = !bad && loss <= .01 && sample.RttMilliseconds <= minimumRtt + 30 ? healthyWindows + 1 : 0;
+        healthyWindows = !bad && !cpuLimited && loss <= .01 && sample.RttMilliseconds <= minimumRtt + 30 ? healthyWindows + 1 : 0;
         if (sample.Seconds - lastChange < 10) return null;
         int fps = current.FramesPerSecond, bitrate = current.Bitrate;
         bool saveBandwidth = preference == AutomaticQualityPreference.Bandwidth;
@@ -93,6 +96,14 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         {
             fps = Math.Max(5, fps * 3 / 4);
             bitrate = Math.Max(VideoSettingsProtocol.MinimumBitrate, saveBandwidth ? bitrate / 2 : bitrate * 3 / 4);
+        }
+        else if (cpuLimitedWindows >= 2 && sample.CpuLimitedHeight > 720)
+        {
+            int height = sample.CpuLimitedHeight switch { <= 1080 => 720, <= 1440 => 1080, <= 2160 => 1440, _ => 2160 };
+            if (current.MaximumHeight is int currentHeight && height >= currentHeight) return null;
+            cpuLimitedWindows = 0;
+            lastChange = sample.Seconds;
+            return current with { MaximumHeight = height };
         }
         else if (healthyWindows >= (saveBandwidth ? 8 : 6))
         {
@@ -102,7 +113,10 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         else return null;
         fps = Math.Min(fps, fpsCeiling); bitrate = Math.Min(bitrate, bitrateCeiling);
         badWindows = healthyWindows = 0;
-        var target = new VideoSettings(fps, bitrate, current.Generation, allowScaling ? HeightForBitrate(bitrate) : null);
+        int? heightTarget = allowScaling ? HeightForBitrate(bitrate) : null;
+        if (cpuLimited && current.MaximumHeight is int limit)
+            heightTarget = Math.Min(heightTarget ?? limit, limit);
+        var target = new VideoSettings(fps, bitrate, current.Generation, heightTarget);
         if (target == current) return null;
         lastChange = sample.Seconds;
         return target;

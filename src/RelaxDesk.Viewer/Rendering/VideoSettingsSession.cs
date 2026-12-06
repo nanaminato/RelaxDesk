@@ -186,7 +186,9 @@ public sealed partial class ViewerWindow
     void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
     {
         if(!preferences.AutomaticVideoQuality||restoreVideoPreferences||videoSettingsSession is not { Ready:true } model||settingsCodec is null)return;
-        var target=automaticQuality.Observe(sample,model.Current,preferences.FramesPerSecond,preferences.Bitrate,AllowAutomaticScaling);
+        var current = model.Current;
+        sample = sample with { CpuLimitedHeight = sessionToolbar?.CpuLimitedHeight(current.Generation) ?? 0 };
+        var target=automaticQuality.Observe(sample,current,preferences.FramesPerSecond,preferences.Bitrate,AllowAutomaticScaling);
         if (target is not null)
         {
             automaticResolutionLimit = target.MaximumHeight;

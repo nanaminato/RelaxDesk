@@ -34,6 +34,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     PresentedEncoderFrame? lastEncoderFrame;
     (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, bool? HardwareDecoded, VideoEncoderStatus? Status)? lastMediaPath;
     internal string MediaPathText => mediaPath;
+    internal int CpuLimitedHeight(int generation) =>
+        lastMediaPath?.Status is { SoftwarePacingLimited: true } status && status.VideoGeneration == generation ? status.Height : 0;
     public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null, bool? hardwareDecoded = null)
     {
         lastEncoderFrame = new(frame.Sequence, frame.VideoGeneration, VideoEncoderStatusProtocol.BaseCodec(frame.Codec),

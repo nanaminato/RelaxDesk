@@ -53,6 +53,16 @@ internal static class AutomaticVideoQualityChecks
         Check(policy.Observe(Sample(10), current, 31, 8_500_000) is null); // Suspend.
         var scaled = AutomaticVideoQuality.Initial(60, 16_000_000, 1, allowScaling: true);
         Check(scaled.MaximumHeight == 1080);
+        var cpuPolicy = new AutomaticVideoQuality();
+        ConnectionQualitySample CpuSample(int i, int height = 1080) => Sample(i) with { CpuLimitedHeight = height };
+        Check(cpuPolicy.Observe(CpuSample(0), scaled, 60, 16_000_000, allowScaling: true) is null);
+        Check(cpuPolicy.Observe(CpuSample(1), scaled, 60, 16_000_000, allowScaling: true) is null);
+        Check(cpuPolicy.Observe(CpuSample(2), scaled, 60, 16_000_000, allowScaling: true) ==
+            scaled with { MaximumHeight = 720 });
+        for (int i = 3; i <= 10; i++)
+            Check(cpuPolicy.Observe(CpuSample(i, 720), scaled with { MaximumHeight = 720 }, 60, 16_000_000, allowScaling: true) is null);
+        cpuPolicy = new();
+        for (int i = 0; i < 3; i++) Check(cpuPolicy.Observe(CpuSample(i), current, 60, 16_000_000) is null);
         Check(AutomaticVideoQuality.Initial(30, 4_000_000, 1, allowScaling: true).MaximumHeight == 720);
         policy = new();
         _ = policy.Observe(Sample(0), scaled, 60, 16_000_000, allowScaling: true);

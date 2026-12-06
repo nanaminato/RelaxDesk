@@ -146,6 +146,20 @@ public sealed partial class ViewerWindow
                 Check(window.outgoing.TryRead(out command) && command?.VideoSettings is
                     { FramesPerSecond: 22, Bitrate: 2_000_000, MaximumHeight: 1080, Generation: 1 });
                 window.EndVideoSettings();
+                window.allowVideoScaling = true;
+                window.settingsCodec = MediaCodec.H264;
+                window.videoSettingsSession = new(new(30, 8_000_000, 1, 1080), clock);
+                window.videoSettingsSession.Presented(Frame(1));
+                window.sessionToolbar.SetEncoderStatus(1, new(MediaCodec.H264, false, "Software MFT", 1920, 1080, 1,
+                    15, 8_000_000, EncoderRateMode.ConstantBitrate, 90, EncoderFallbackReason.None, SoftwarePacingLimited: true));
+                window.sessionToolbar.SetMediaPath(Frame(1) with { Sequence = 1, Width = 1920, Height = 1080 }, false);
+                window.ObserveAutomaticVideoQuality(Sample(0, 20));
+                window.ObserveAutomaticVideoQuality(Sample(1, 20));
+                Check(window.outgoing.Depth == 0);
+                window.ObserveAutomaticVideoQuality(Sample(2, 20));
+                Check(window.outgoing.TryRead(out command) && command?.VideoSettings is
+                    { FramesPerSecond: 30, Bitrate: 8_000_000, MaximumHeight: 720, Generation: 1 });
+                window.EndVideoSettings();
                 Console.WriteLine($"PASS {checks} automatic quality WPF/state checks: Advanced controls/save, bounded auto request, ACK/keyframe/pending barrier, unchanged saved caps, toolbar manual override, old Host and teardown; synthetic metrics, no bandwidth claim");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
