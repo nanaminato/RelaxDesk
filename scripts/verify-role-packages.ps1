@@ -158,6 +158,18 @@ try {
         Confirm ($gpuResolution.Contains('PASS minimized GPU window retained its pending configuration until restore')) 'Packaged GPU restore evidence missing'
         $softwareResolution = Invoke-App 'packaged-software-resolution-budget' $viewerExe @('--video-settings-contracts', $hostExe, 'software-resolution-budget')
         Confirm ($softwareResolution -match '(?m)^PASS sustained software encoder pressure changed presented H\.264 from 1080p to 720p in [0-9]+\.[0-9]+s') 'Packaged software encoder pressure downgrade evidence missing'
+        $independentDisplays = [ordered]@{
+            'dual-4k-display-window-contracts' = 'PASS WPF dual 4K primary preview, two independent full-resolution windows, and disconnect cleanup'
+            'dual-4k-gpu-window-contracts' = 'PASS WPF dual 4K independent GPU swapchains, zero frame readback, and disconnect cleanup'
+            'dual-4k-gpu-fallback-contracts' = 'PASS one independent display fell back to bitmap while the other kept its GPU swapchain'
+            'dual-4k-bitrate-budget-contracts' = 'PASS 6 Mbit/s Host budget: 2 Mbit/s configured for each of three encoders'
+        }
+        foreach ($check in $independentDisplays.GetEnumerator()) {
+            $displayResult = Invoke-App ("packaged-" + $check.Key) $viewerExe @("--$($check.Key)", $hostExe)
+            Confirm ($displayResult.Contains($check.Value) -and
+                $displayResult.Contains('PASS settings generation change rebinds both independent streams in their existing windows') -and
+                $displayResult.Contains('PASS display-switch Host worker join and zero native resources')) "Packaged independent display evidence missing for $($check.Key)"
+        }
     }
     Confirm ((Invoke-App 'host-ui-version' $shellExe @('--version')).Trim() -ceq $hostPackage.metadata.version) 'Host UI version mismatch'
     Confirm ((Invoke-App 'viewer-version' $viewerExe @('--version')).Trim() -ceq $viewerPackage.metadata.version) 'Viewer version mismatch'

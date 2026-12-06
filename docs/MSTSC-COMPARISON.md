@@ -371,6 +371,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 含媒体配置协议 v3 的自包含角色包版本为 `0.4.2-roles.20261206-205700.gbd2cb3f`，位于 `build/mstsc-fallback-roles`。启用 `-VerifyMstscVideo` 的本机解包验收通过 89 项，报告位于 `build/mstsc-fallback-role-verification/result.json`。Viewer 在 1640×640 合成回环中呈现 60 帧 4:4:4，呈现速率为 21.61 FPS，解码 P50/P95 为 3.54/4.47 ms。注入编码故障后，Viewer 呈现第 2 代 4:2:0。独立的解包测试也确认 Host 在征求批准和建立媒体通道前拒绝上一版媒体配置。物理双机和系统服务预览未执行。
 - 媒体配置协议 v4 的自包含角色包 `0.4.2-roles.20261206-214806.g4bf116e` 位于 `build/mstsc-video-v4-roles`，解包验收通过 95 项。新增用例覆盖首帧设置与 Host 夹取、旧版拒绝、Viewer FFmpeg 重启、4:4:4 发送限速及 GPU 降级提示。完整验收中 1640×640 解码 P95 为 31.90 ms。同一包独立复跑两次，各呈现 60 帧，解码 P50/P95 分别为 3.96/4.66 ms 和 4.04/5.23 ms。报告与复跑日志位于 `build/mstsc-video-v4-verification`。物理双机和机器级服务预览未执行。
 - 媒体配置协议 v5 的自包含角色包 `0.4.2-roles.20261206-222917.gc584650` 位于 `build/mstsc-video-v5-roles`，解包验收通过 99 项，报告位于 `build/mstsc-video-v5-verification-final/result.json`。新增检查覆盖码率限帧提示、主动 CBR 回退和 1440p RGB 从 UDP 切换到 TCP。1640×640 的 4:4:4 位图回环呈现 60 帧，解码 P50/P95 为 3.57/4.22 ms，诊断 ZIP 含三段解码计时。若用源码构建的 Smoke DLL 执行验收，须把同次构建的 `RelaxDesk.Native.dll` 放在 Smoke DLL 旁，以运行首帧解码用例。物理双机和机器级服务预览未执行。
+- 使用相同 v5 解包程序另跑 4 个双 4K 合成用例，覆盖位图、GPU 零整帧读回、单屏故障隔离和 6 Mbit/s Host 预算的三路分配。四个用例均验证配置代次变化后两路流在原窗口重新绑定，断开后原生资源归零。日志位于 `build/mstsc-video-v5-verification-final/dual-4k-*-contracts.txt`，后续 `-VerifyMstscVideo` 会自动执行。物理混合 DPI 双屏仍待验证。
 
 ## 10. 不建议做
 
