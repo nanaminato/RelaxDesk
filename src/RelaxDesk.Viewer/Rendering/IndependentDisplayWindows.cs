@@ -85,21 +85,35 @@ public sealed partial class ViewerWindow
     {
         using var decoder = new H264Decoder(size.Width, size.Height, hardware: true);
         D3D11Renderer? renderer = null;
+        GpuVideoFrame? retained = null;
         bool presented = false;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var read = channel.Read(lifetime.Token);
+        var repaint = window.IndependentRepaint.WaitAsync(lifetime.Token);
         try
         {
             while (true)
             {
-                var frame = channel.Read(cancellation).GetAwaiter().GetResult();
-                if (frame.Codec != MediaCodec.H264) throw new InvalidDataException("Independent GPU display requires H.264");
-                using var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
-                if (decoded is null) continue;
+                var wake = Task.WhenAny(read, repaint).GetAwaiter().GetResult();
+                cancellation.ThrowIfCancellationRequested();
+                if (wake == read)
+                {
+                    var frame = read.GetAwaiter().GetResult();
+                    if (frame.Codec != MediaCodec.H264) throw new InvalidDataException("Independent GPU display requires H.264");
+                    var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
+                    read = channel.Read(lifetime.Token);
+                    if (decoded is null) continue;
+                    retained?.Dispose();
+                    retained = decoded;
+                }
+                else repaint = window.IndependentRepaint.WaitAsync(lifetime.Token);
+                if (retained is null) continue;
                 if (renderer is null)
                 {
-                    renderer = new(decoded, hwnd);
+                    renderer = new(retained, hwnd);
                     renderer.SetOptions(renderPreferences.VerticalSync, renderPreferences.ScalingFilter);
                 }
-                if (!renderer.Present(decoded, frame.Metadata, showPointer: false)) continue;
+                if (!renderer.Present(retained, [], showPointer: false)) continue;
                 displayGpuOutputForVerification?.Invoke(hwnd, renderer.Timing);
                 if (presented) continue;
                 Dispatcher.InvokeAsync(() => window.IndependentFrame = true,
@@ -109,11 +123,13 @@ public sealed partial class ViewerWindow
         }
         finally
         {
+            lifetime.Cancel();
             if (renderer is not null)
             {
                 renderer.Dispose();
                 displayGpuOutputForVerification?.Invoke(hwnd, null);
             }
+            retained?.Dispose();
         }
     }
 }

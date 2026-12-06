@@ -83,6 +83,18 @@ public sealed partial class ViewerWindow
                             x != 0 || y != 0)
                             throw new IOException("Independent window did not report display-local input coordinates");
                     }
+                    if (gpu)
+                    {
+                        var resized = window.displayWindows[0];
+                        nint handle = resized.Native!.Handle;
+                        var beforeResize = gpuPresents[handle];
+                        resized.Window.Width += 100;
+                        resized.Window.Height += 100;
+                        await Until(() => gpuPresents.TryGetValue(handle, out var timing) &&
+                            timing.Presents > beforeResize.Presents && timing.Resizes > beforeResize.Resizes &&
+                            timing.FullFrameReadbackBytes == 0).WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
+                        Console.WriteLine("PASS static independent GPU frame repainted on resize with zero readback");
+                    }
                     foreach (string id in new[] { "test-primary", "test-left", "unauthorized" })
                         if (!window.outgoing.TryWrite(InputProtocol.Encode(new("move", X: 32000, Y: 32000),
                             ++window.sequence, layout.Generation, id)))

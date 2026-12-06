@@ -27,6 +27,7 @@ public sealed partial class ViewerWindow
         public bool IndependentFrame { get; set; }
         public bool IndependentUnavailable { get; set; }
         public bool IndependentOnly { get; init; }
+        public SemaphoreSlim IndependentRepaint { get; } = new(0, 1);
     }
 
     readonly List<DisplayWindow> displayWindows = [];
@@ -149,7 +150,11 @@ public sealed partial class ViewerWindow
                 InputCaptureLost = ReleaseMouseButtons,
                 InputBacklogExceeded = () => session?.Cancel(),
                 LetWindowsHandleKey = (key, flags, up) => LetWindowsHandleKey(key, flags, up, localWindow: true),
-                RenderInvalidated = () => displayGpuRepaint?.Invoke()
+                RenderInvalidated = () =>
+                {
+                    if (!view.IndependentOnly) displayGpuRepaint?.Invoke();
+                    else if (view.IndependentRepaint.CurrentCount == 0) view.IndependentRepaint.Release();
+                }
             };
             nativeSurface.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
             view.Native = nativeSurface;
