@@ -208,6 +208,19 @@ try {
                 Confirm ($displayResult.Contains('PASS both independent encoders confirmed peak-constrained VBR at 2 Mbit/s across frame-rate changes')) 'Packaged independent display VBR evidence missing'
             }
         }
+        foreach ($mode in @('sustained-software', 'sustained-hardware', 'sustained-hardware-fallback')) {
+            $bitmapResult = Invoke-App "packaged-dual-4k-bitmap-$mode" $viewerExe @('--dual-4k-display-window-contracts', $hostExe, $mode)
+            $primaryDecoder = if ($mode -eq 'sustained-software') { 'software' } else { 'hardware' }
+            $leftDecoder = if ($mode -eq 'sustained-hardware') { 'hardware' } else { 'software' }
+            Confirm ($bitmapResult.Contains('PASS both independent bitmap windows present the final changed frame') -and
+                $bitmapResult.Contains('PASS settings generation change rebinds both independent streams in their existing windows') -and
+                $bitmapResult.Contains('PASS display-switch Host worker join and zero native resources') -and
+                $bitmapResult -match "(?m)^display_media_receive display=test-primary .* frames=12 .* bitmap_decoder=$primaryDecoder .* bitmap_submit_samples=12 " -and
+                $bitmapResult -match "(?m)^display_media_receive display=test-left .* frames=12 .* bitmap_decoder=$leftDecoder .* bitmap_submit_samples=12 ") "Packaged sustained independent bitmap decode evidence missing for $mode"
+            if ($mode -eq 'sustained-hardware-fallback') {
+                Confirm ($bitmapResult.Contains('PASS independent hardware decode failure rebinds only the failed display for software decode')) 'Packaged independent bitmap hardware failure isolation evidence missing'
+            }
+        }
     }
     Confirm ((Invoke-App 'host-ui-version' $shellExe @('--version')).Trim() -ceq $hostPackage.metadata.version) 'Host UI version mismatch'
     Confirm ((Invoke-App 'viewer-version' $viewerExe @('--version')).Trim() -ceq $viewerPackage.metadata.version) 'Viewer version mismatch'
