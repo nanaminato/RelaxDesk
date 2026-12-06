@@ -177,6 +177,16 @@ try {
                 Confirm ($sameSizeDecode.Contains('PASS one GPU swapchain presented all five same-size video generations')) 'Packaged GPU swapchain reuse evidence missing'
             }
         }
+        $staticSettings = Invoke-App 'packaged-gpu-static-settings' $SmokeApplication @($hostExe, '--wpf', $viewerExe, 'gpu-static-settings')
+        Confirm ($staticSettings -match '(?m)^video_settings_probe generation=2 size=1640x640 bitrate=4000000 idle_window_frames=0 request_to_present_ms=[0-9]+\.[0-9]{2}\r?$' -and
+            $staticSettings -match '(?m)^PASS WPF renderer=d3d11 .*full_frame_readback_bytes=0 .*native_live_resources=0' -and
+            $staticSettings -match '(?m)^session_cleanup native_live_resources=0 ') 'Packaged static settings GPU timing or native cleanup evidence missing'
+        $bitrateOutput = Invoke-App 'packaged-runtime-bitrate-software' $hostExe @('--codec-runtime-bitrate', 'software')
+        $bitrate = $bitrateOutput.Trim() -replace '^runtime_bitrate ', '' | ConvertFrom-Json
+        Confirm ($bitrate.name -eq 'Microsoft software H264 MFT' -and $bitrate.initialBitrate -eq 8000000 -and $bitrate.newBitrate -eq 2000000 -and
+            $bitrate.measuredFrames -eq 90 -and @($bitrate.before, $bitrate.after, $bitrate.fresh).Where({
+                $_.frames -eq $bitrate.measuredFrames -and $_.mbps -gt 0 -and $null -ne $_.readback.MeanBitrate
+            }).Count -eq 3) 'Packaged software MFT bitrate output or readback evidence missing'
         $softwareResolution = Invoke-App 'packaged-software-resolution-budget' $viewerExe @('--video-settings-contracts', $hostExe, 'software-resolution-budget')
         Confirm ($softwareResolution -match '(?m)^PASS sustained software encoder pressure changed presented H\.264 from 1080p to 720p in [0-9]+\.[0-9]+s') 'Packaged software encoder pressure downgrade evidence missing'
         $independentQuality = Invoke-App 'independent-display-quality-budget' $SmokeApplication @('--independent-display-quality-budget')

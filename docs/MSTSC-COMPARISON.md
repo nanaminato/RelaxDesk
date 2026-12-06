@@ -404,7 +404,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。
 - 双机：按 [WEAK-NETWORK-TESTING.md](WEAK-NETWORK-TESTING.md) 的矩阵记录；不要把编码目标当成链路实测。
 - 本地构建的自包含 Windows x64 角色 ZIP 版本为 `0.4.2-roles.20261206-200316.g10c522c`，位于 `build/mstsc-current-roles`。解包后 4:4:4 回环显示 60 帧，导出 ZIP 中的解码 P50/P95 为 3.51/4.12 ms。GPU 分辨率切换与最小化恢复通过。修正限速夹具以实际经过时间累计字节额度后，共享 512 KiB/s 下的 Auto 下载与 SHA-256 验证通过，视频在下载期间从 TCP 切至 UDP。相同角色包的 83 项解包验收通过，报告在 `build/mstsc-current-role-verification-v3/result.json`。系统服务预览与物理双机未执行。
-- 在具备 H.264 硬件解码和交互桌面的 Windows 机器上，给 `scripts/verify-role-packages.ps1` 加上 `-VerifyMstscVideo`，即可用解包后的 Host、Viewer 和内置 FFmpeg 执行 4:4:4 呈现、诊断 ZIP、GPU 分辨率切换及最小化恢复检查。
+- 在具备 H.264 硬件解码和交互桌面的 Windows 机器上，给 `scripts/verify-role-packages.ps1` 加上 `-VerifyMstscVideo`，即可用解包后的 Host、Viewer 和内置 FFmpeg 执行 4:4:4 呈现、诊断 ZIP、GPU 分辨率切换及最小化恢复检查。该选项也检查静止桌面夹具的同尺寸 GPU 码率切换计时，以及包内软件 MFT 的码率属性读回与实际输出采样。
 - 使用该选项复测同一套角色包，87 项断言通过。4:4:4 诊断 ZIP 含 63 个解码样本，P50/P95 为 3.76/5.95 ms。GPU 窗口恢复到呈现确认为 22.6 ms。报告在 `build/mstsc-current-role-verification-media/result.json`。
 - 含软件编码压力自动降档的 Windows x64 自包含角色包版本为 `0.4.2-roles.20261206-203847.g26e1c65`，位于 `build/mstsc-cpu-roles`。启用 `-VerifyMstscVideo` 的解包验收通过 88 项，解包的 Viewer 在 13.85 秒内从 1080p 降到实际呈现的 720p。报告在 `build/mstsc-cpu-role-verification/result.json`。物理双机和系统服务预览仍未执行。
 - 含媒体配置协议 v3 的自包含角色包版本为 `0.4.2-roles.20261206-205700.gbd2cb3f`，位于 `build/mstsc-fallback-roles`。启用 `-VerifyMstscVideo` 的本机解包验收通过 89 项，报告位于 `build/mstsc-fallback-role-verification/result.json`。Viewer 在 1640×640 合成回环中呈现 60 帧 4:4:4，呈现速率为 21.61 FPS，解码 P50/P95 为 3.54/4.47 ms。注入编码故障后，Viewer 呈现第 2 代 4:2:0。独立的解包测试也确认 Host 在征求批准和建立媒体通道前拒绝上一版媒体配置。物理双机和系统服务预览未执行。
