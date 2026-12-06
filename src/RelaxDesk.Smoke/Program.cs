@@ -54,7 +54,12 @@ if(args is [var lockHost,"--physical-lock-contract"]){await SessionUnavailableSm
 if(args is [var topologyHost,"--topology-session",var topologyFixtures]){try{await TopologySmoke.Run(topologyHost,topologyFixtures);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--viewport-contracts"]){try{RelaxDesk.Windows.ViewportContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is [var switchHost,"--display-switch"]){try{await DisplaySwitchSmoke.Run(switchHost);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
-if(args is [var idleHost,"--session-idle"]){try{await DisplaySwitchSmoke.Run(idleHost, idleTimeout: true);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
+if (args is [var deadlineHost, var deadlineOption] && deadlineOption is "--session-idle" or "--session-maximum")
+{
+    try { await DisplaySwitchSmoke.Run(deadlineHost, deadlineOption == "--session-idle" ? "idle" : "maximum"); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if(args is [var displayHost,"--display-denied"]){try{await DisplaySmoke.Run(displayHost);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--display-contracts"]){try{RelaxDesk.Windows.DisplayContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--windows-file-clipboard"] or ["--windows-file-clipboard", "--replace-current-clipboard"])

@@ -19,14 +19,14 @@ internal static class DisplaySwitchSmoke
         public Task<bool> Decode(MediaFrame frame){var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);queue.Add((frame,done));return done.Task;}
         public void Dispose(){queue.CompleteAdding();worker.GetAwaiter().GetResult();queue.Dispose();}
     }
-    public static async Task Run(string application, bool idleTimeout = false)
+    public static async Task Run(string application, string? sessionDeadline = null)
     {
-        foreach(bool restricted in idleTimeout ? new[]{false} : new[]{false,true})
+        foreach(bool restricted in sessionDeadline is null ? new[]{false,true} : new[]{false})
         {
             var reservation=new TcpListener(IPAddress.Loopback,0);reservation.Start();int port=((IPEndPoint)reservation.LocalEndpoint).Port;reservation.Stop();
             var arguments=restricted?new[]{"--display","test-primary","127.0.0.1",port.ToString(),"test-displays"}:new[]{"127.0.0.1",port.ToString(),"test-displays"};
             var start = ChildProcess.Create(application, arguments);
-            if (idleTimeout) start.Environment["RELAXDESK_TEST_IDLE_TIMEOUT"] = "1";
+            if (sessionDeadline is not null) start.Environment["RELAXDESK_TEST_SESSION_DEADLINE"] = sessionDeadline;
             using var host=Process.Start(start)??throw new IOException("Display Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var client=new SessionClient();Task<string>? logs=null;
             try
@@ -48,8 +48,18 @@ internal static class DisplaySwitchSmoke
                     }
                 }
                 _=await Pixels(1);await Send(new("display-ready-v2",++sequence,DisplayGeneration:1));
-                if (idleTimeout)
+                if (sessionDeadline is not null)
                 {
+                    using var drainStop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                    async Task DrainVideo()
+                    {
+                        try { while (true) await client.Video.Read(drainStop.Token); }
+                        catch (OperationCanceledException) when (drainStop.IsCancellationRequested) { }
+                        catch (EndOfStreamException) { }
+                        catch (IOException error) when (error.InnerException is SocketException
+                            { SocketErrorCode: SocketError.ConnectionAborted or SocketError.ConnectionReset }) { }
+                    }
+                    var videoDrain = DrainVideo();
                     async Task Ping(CancellationToken cancellation)
                     {
                         long ping = ++sequence;
@@ -65,10 +75,13 @@ internal static class DisplaySwitchSmoke
                     }
 
                     using var expiry = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                    bool maximum = sessionDeadline == "maximum";
                     try
                     {
                         while (true)
                         {
+                            if (maximum)
+                                await Wire.Write(client.Control, InputProtocol.Encode(new("move"), ++sequence, 1), expiry.Token);
                             await Ping(expiry.Token);
                             await Task.Delay(250, expiry.Token);
                         }
@@ -77,11 +90,16 @@ internal static class DisplaySwitchSmoke
                     catch (IOException error) when (error.InnerException is SocketException
                         { SocketErrorCode: SocketError.ConnectionAborted or SocketError.ConnectionReset }) { }
                     await host.WaitForExitAsync(timeout.Token);
-                    string idleLogs = await logs;
-                    if (host.ExitCode != 0 || !idleLogs.Contains("native_live_resources=0") ||
-                        idleLogs.Split("test_display_input generation=").Length != 7)
-                        throw new IOException("Idle session did not accept all input or release its resources");
-                    Console.WriteLine("PASS Host/TLS idle timeout: accepted input extends the session, heartbeats do not, and native resources return to zero");
+                    await drainStop.CancelAsync();
+                    await videoDrain;
+                    string deadlineLogs = await logs;
+                    int accepted = deadlineLogs.Split("test_display_input generation=").Length - 1;
+                    if (host.ExitCode != 0 || !deadlineLogs.Contains("native_live_resources=0") ||
+                        (maximum ? accepted <= 6 : accepted != 6))
+                        throw new IOException($"Session deadline fixture did not accept expected input or release its resources (events={accepted}, exit={host.ExitCode})\n{deadlineLogs}");
+                    Console.WriteLine(maximum
+                        ? $"PASS Host/TLS maximum duration: session closed during continuous accepted input ({accepted} events), native resources returned to zero"
+                        : "PASS Host/TLS idle timeout: accepted input extends the session, heartbeats do not, and native resources return to zero");
                     continue;
                 }
                 if(restricted)

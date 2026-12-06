@@ -89,9 +89,11 @@ internal static class HostConnection
             await Wire.Write(tls, new("denied-v2"), denied.Token);
             return;
         }
-        TimeSpan? fixtureIdle = backend == "test-displays" &&
-            Environment.GetEnvironmentVariable("RELAXDESK_TEST_IDLE_TIMEOUT") == "1" ? TimeSpan.FromSeconds(2) : null;
-        using var lifetime = new HostSessionDeadline(stop, CancellationToken.None, null, fixtureIdle);
+        string? fixtureDeadline = backend == "test-displays"
+            ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_SESSION_DEADLINE") : null;
+        TimeSpan? fixtureIdle = fixtureDeadline is "idle" or "maximum" ? TimeSpan.FromSeconds(2) : null;
+        TimeSpan? fixtureMaximum = fixtureDeadline == "maximum" ? TimeSpan.FromSeconds(6) : null;
+        using var lifetime = new HostSessionDeadline(stop, CancellationToken.None, fixtureMaximum, fixtureIdle);
         await RunApproved(listener, client, tls, identity, hello, backend, selectedFileRoot, shell, lifetime.Token, fileResumes, selectedDisplay,
             deviceFingerprint: deviceFingerprint, commitAdmission: () => { lifetime.Start(); return null; },
             recordInputActivity: lifetime.RecordInput);

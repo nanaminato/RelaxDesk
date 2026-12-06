@@ -267,9 +267,12 @@ Keep the negotiated payload budget and defer a wire-format change for frame-wide
 
 ```powershell
 dotnet run --project src/RelaxDesk.Smoke -c Release -- src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll --session-idle
+dotnet run --project src/RelaxDesk.Smoke -c Release -- src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll --session-maximum
 ```
 
 Build Host with the Windows native library first. The loopback fixture uses a two-second idle limit and a synthetic display. Six accepted input callbacks keep the control connection alive beyond that limit. Continuing with heartbeats alone closes the TLS control connection and leaves zero live native resources. The fixture does not inject operating-system input or capture a physical display.
+
+The maximum-duration fixture adds a six-second absolute limit to the same two-second idle limit. It keeps receiving video and sending input until the Host closes the connection. In the local run the Host accepted 16 inputs, then closed the session and reported zero live native resources.
 
 ### MsQuic congestion settings baseline
 
