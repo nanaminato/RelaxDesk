@@ -2,16 +2,19 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using RelaxDesk.Core;
 
 namespace RelaxDesk.Windows;
 
 public sealed partial class H264444Codec
 {
-    public Decoder CreateDecoder(int filterThreads = 2)
+    public Decoder CreateDecoder(int filterThreads = 2, bool packedBgr = true)
     {
         if (filterThreads is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(filterThreads));
-        return new(this, filterThreads);
+        return new(this, filterThreads, packedBgr);
     }
 
     public sealed class Decoder : IDisposable
@@ -19,14 +22,16 @@ public sealed partial class H264444Codec
         const int MaxTagSize = 0xFF_FFFF;
         readonly H264444Codec codec;
         readonly int filterThreads;
+        readonly bool packedBgr;
         readonly MemoryStream input = new();
         Process? process;
         int width, height, timestamp;
 
-        internal Decoder(H264444Codec codec, int filterThreads)
+        internal Decoder(H264444Codec codec, int filterThreads, bool packedBgr)
         {
             this.codec = codec;
             this.filterThreads = filterThreads;
+            this.packedBgr = packedBgr;
         }
 
         public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation)
@@ -68,7 +73,7 @@ public sealed partial class H264444Codec
             string[] arguments = ["-probesize", "32", "-analyzeduration", "1", "-threads", "2",
                 "-thread_type", "slice", "-flags", "+low_delay", "-max_pixels", "8294400",
                 "-drop_changed", "1", "-f", "flv", "-i", "pipe:0", "-copyts", "-map", "0:v",
-                "-c:v", "rawvideo", "-threads", "1", "-pix_fmt", "bgra", "-fps_mode", "passthrough",
+                "-c:v", "rawvideo", "-threads", "1", "-pix_fmt", packedBgr ? "bgr24" : "bgra", "-fps_mode", "passthrough",
                 "-enc_time_base", "1:1000", "-f", "tee",
                 "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=rawvideo:flush_packets=1:onfail=abort]pipe:1"];
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
@@ -174,12 +179,14 @@ public sealed partial class H264444Codec
                     if (line == FormattableString.Invariant($"#dimensions 0: {width}x{height}"))
                         dimensionsConfirmed = true;
                 }
+                int outputBytes = packedBgr ? pixels.Length / 4 * 3 : pixels.Length;
                 string[]? fields = line?.Split(',');
                 if (!dimensionsConfirmed || fields is not { Length: >= 6 } ||
                     !int.TryParse(fields[2], CultureInfo.InvariantCulture, out int pts) || pts != timestamp ||
-                    !int.TryParse(fields[4], CultureInfo.InvariantCulture, out int size) || size != pixels.Length)
+                    !int.TryParse(fields[4], CultureInfo.InvariantCulture, out int size) || size != outputBytes)
                     throw new InvalidDataException("Unexpected FFmpeg decoded frame");
-                await worker.StandardOutput.BaseStream.ReadExactlyAsync(pixels, ct).ConfigureAwait(false);
+                await worker.StandardOutput.BaseStream.ReadExactlyAsync(pixels.AsMemory(0, outputBytes), ct).ConfigureAwait(false);
+                if (packedBgr) ExpandBgr(pixels, outputBytes);
                 await sending.ConfigureAwait(false);
             }
             catch (Exception error)
@@ -190,6 +197,33 @@ public sealed partial class H264444Codec
                 cancellation.ThrowIfCancellationRequested();
                 if (ct.IsCancellationRequested) throw new IOException("FFmpeg decode timed out", error);
                 throw;
+            }
+        }
+
+        static void ExpandBgr(byte[] pixels, int source)
+        {
+            int destination = pixels.Length;
+            // Walk backward so the expanded pixels cannot overwrite unconsumed BGR.
+            if (Ssse3.IsSupported)
+            {
+                var shuffle = Vector128.Create((byte)4, 5, 6, 128, 7, 8, 9, 128,
+                    10, 11, 12, 128, 13, 14, 15, 128);
+                var opaque = Vector128.Create(0xFF000000u).AsByte();
+                ref byte buffer = ref MemoryMarshal.GetArrayDataReference(pixels);
+                while (source >= 16)
+                {
+                    var bgr = Vector128.LoadUnsafe(ref buffer, (nuint)(source - 16));
+                    destination -= 16;
+                    (Ssse3.Shuffle(bgr, shuffle) | opaque).StoreUnsafe(ref buffer, (nuint)destination);
+                    source -= 12;
+                }
+            }
+            while (source != 0)
+            {
+                pixels[--destination] = 255;
+                pixels[--destination] = pixels[--source];
+                pixels[--destination] = pixels[--source];
+                pixels[--destination] = pixels[--source];
             }
         }
 
