@@ -17,7 +17,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
     readonly long origin = Stopwatch.GetTimestamp();
 
     public DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
-        int videoGeneration = 1)
+        int videoGeneration = 1, int gopSeconds = 0)
     {
         this.capture = capture;
         this.region = region;
@@ -26,7 +26,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
         gpu = dxgi is not null;
         scaled = region.VideoRegion.Width != region.DisplayBounds.Width ||
             region.VideoRegion.Height != region.DisplayBounds.Height;
-        encoder = new(dxgi, region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate);
+        encoder = new(dxgi, region.VideoRegion.Width, region.VideoRegion.Height, hardware, fps, bitrate, gopSeconds);
     }
 
     public MediaFrame? Read(bool forceKeyFrame)

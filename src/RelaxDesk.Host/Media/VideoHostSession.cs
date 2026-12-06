@@ -1342,6 +1342,7 @@ internal static class VideoHostSession
                     if (fixtureDisplays || DiagnosticLogSetting.Host.Detailed) metrics = new();
                     using var streamStop = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
                     var peer = WatchPeer(connection.Stream, streamStop);
+                    int gopSeconds = hello.VideoProfile?.GopSeconds ?? 0;
                     try
                     {
                         if (fixtureDisplays)
@@ -1354,9 +1355,9 @@ internal static class VideoHostSession
                                 pixels[i + 3] = 255;
                             }
                             using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false,
-                                settings.FramesPerSecond, settings.Bitrate))
+                                settings.FramesPerSecond, settings.Bitrate, gopSeconds))
                             {
-                                HostSessionLog.Write($"test_display_encoder display={id} bitrate={settings.Bitrate}");
+                                HostSessionLog.Write($"test_display_encoder display={id} bitrate={settings.Bitrate} generation={settings.Generation} fps={settings.FramesPerSecond} gop={fixtureCodec.ReadGopFrames()}");
                                 long encodeStarted = Stopwatch.GetTimestamp();
                                 var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
                                 var frame = new MediaFrame(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
@@ -1377,7 +1378,7 @@ internal static class VideoHostSession
                         int fps = settings.FramesPerSecond;
                         using var encoder = new DisplayCaptureEncoder(capture, region,
                             hardware: !videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly &&
-                                capture is DxgiCaptureBackend, fps, settings.Bitrate, settings.Generation);
+                                capture is DxgiCaptureBackend, fps, settings.Bitrate, settings.Generation, gopSeconds);
                         while (!streamStop.IsCancellationRequested && Current())
                         {
                             long began = Stopwatch.GetTimestamp();
