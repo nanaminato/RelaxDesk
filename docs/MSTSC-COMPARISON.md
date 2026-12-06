@@ -257,6 +257,8 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 
 当前协议另在 Android API 36 x86_64 模拟器上通过 MediaCodec 回环验收。实际 APK 经密码、固定证书和 Host 审批连接，呈现 1280×720 首帧。画质对话框显示初始 15 FPS 和 2 Mbit/s 目标，随后确认同一会话的 10 FPS 新代次。运行方式见 [Android Viewer 构建与验收](ANDROID-VIEWER.md#从源码构建)。
 
+同一模拟器用 `--encoder-fallback-host` 验证 Windows Host 注入硬编故障后主动发布第 2 代软件 H.264。Android 的 MediaCodec 在原会话呈现回退画面，画质对话框显示硬件编码故障原因。真机 MediaCodec 驱动仍待复测。
+
 Viewer 校验明确提交的初始上限和对应的策略原因位。`RelaxDesk.Tests --unified-session` 通过 TLS 验证码率超出请求或降低码率却漏报原因时，Viewer 在建立媒体和附件通道前终止会话。
 
 运行期回退使用 `video-settings-fallback-v4` 消息。已应用的待确认请求通过这条消息携带原请求序号，和回退后的关键帧一起完成。主动回退的序号为零。若请求在主动回退期间到达，Host 在下一代处理该请求，Viewer 继续等待其应答。媒体先到时丢弃未确认代次的帧，收到回退状态后请求关键帧。

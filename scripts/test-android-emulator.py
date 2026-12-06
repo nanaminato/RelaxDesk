@@ -28,7 +28,8 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
           api: int = 37, quic_host: str | None = None, switch_network: bool = False,
           require_quic_rtt: bool = False, require_ice_runtime: bool = False,
           require_opus_audio: bool = False, usb_audio_device: bool = False,
-          audio_hold_seconds: int = 0, video_settings_host: str | None = None) -> None:
+          audio_hold_seconds: int = 0, video_settings_host: str | None = None,
+          encoder_fallback_host: str | None = None) -> None:
     if not usb_audio_device and not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -150,8 +151,10 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 reservation.bind(("127.0.0.1", 0))
                 port = str(reservation.getsockname()[1])
             backend = "test-video-policy" if video_settings_host else "test-audio" if require_opus_audio else "test-software"
+            if encoder_fallback_host:
+                backend = "test-runtime-fallback"
             process = subprocess.Popen(
-                ["dotnet", video_settings_host or quic_host, "--shell", "--file-root", root, "127.0.0.1", port, backend],
+                ["dotnet", encoder_fallback_host or video_settings_host or quic_host, "--shell", "--file-root", root, "127.0.0.1", port, backend],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
                 env={**os.environ, "RELAXDESK_TEST_PASSWORD_VERIFIER": verifier})
@@ -268,6 +271,20 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                     current_video(10)
                     tap(node(labels["cancel"]))
                     print("PASS Android MediaCodec presented 720p with a Host-clamped 15 FPS target and confirmed a live change to 10 FPS", flush=True)
+                elif encoder_fallback_host:
+                    wait_log(lambda log: "first_frame_presented transport=TCP/TLS" in log and
+                             "MediaCodec configured:" in log and
+                             any("video_settings_fallback generation=2 request_sequence=0 reason=HardwareFailed" in row
+                                 for row in list(host_tail)),
+                             "H.264 first presentation and unsolicited Host hardware fallback")
+                    core_locale = locale.parents[3] / "RelaxDesk.Core/Localization/Locales" / f"{language}.json"
+                    fallback_notice = json.loads(core_locale.read_text(encoding="utf-8"))["strings"]["Viewer.HardwareEncoderFailed"]
+                    turn_off_live_metrics()
+                    tap(by_id("btn_video"))
+                    wait_node(lambda n: (n.get("text") or "").startswith(labels["video_current"]) and
+                              fallback_notice in n.get("text", ""), "Presented software encoder fallback notice")
+                    tap(node(labels["cancel"]))
+                    print("PASS Android MediaCodec presented the software H.264 fallback and reported its reason in the same session", flush=True)
                 elif require_opus_audio:
                     logs = wait_log(lambda log: "first_frame_presented transport=" in log and
                                     re.search(r"audio_first_write [^\n]*codec=Opus transport=", log) is not None,
@@ -450,7 +467,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
         else:
             raise TimeoutError("No Android native ICE and QUIC self-test result")
         launch()
-    if quic_host or video_settings_host:
+    if quic_host or video_settings_host or encoder_fallback_host:
         app_session()
     elif fixture:
         app_lan()
@@ -472,6 +489,7 @@ if __name__ == "__main__":
     session_host = parser.add_mutually_exclusive_group()
     session_host.add_argument("--quic-host", metavar="HOST_DLL")
     session_host.add_argument("--video-settings-host", metavar="HOST_DLL", help="Check Host policy and a live video change on API 36")
+    session_host.add_argument("--encoder-fallback-host", metavar="HOST_DLL", help="Check live hardware encoder fallback on API 36")
     parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
     parser.add_argument("--require-quic-rtt", action="store_true", help="Require a nonzero RTT from the packaged native QUIC library")
     parser.add_argument("--require-ice-runtime", action="store_true", help="Require the installed APK to pass the native ICE and QUIC self-test")
@@ -487,4 +505,4 @@ if __name__ == "__main__":
         parser.error("--switch-network, --require-quic-rtt and --require-opus-audio require --quic-host")
     smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network,
           args.require_quic_rtt, args.require_ice_runtime, args.require_opus_audio, args.usb_audio_device, args.audio_hold_seconds,
-          args.video_settings_host)
+          args.video_settings_host, args.encoder_fallback_host)

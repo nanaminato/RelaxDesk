@@ -58,6 +58,8 @@ python scripts/test-android-emulator.py <APK> --serial <emulator-serial> --adb <
 
 脚本在本机回环启动合成 Host，以一次性账号完成证书核对和审批，检查 MediaCodec 的 720p 首帧、Host 的 15 FPS 和 2 Mbit/s 初始目标，再通过画质菜单请求 10 FPS 并验证新代次的呈现确认。
 
+将 `--video-settings-host` 换成 `--encoder-fallback-host` 可验收会话内编码回退。Windows Host 需要支持硬件 H.264 编码。合成 Host 在编码四帧后注入故障，脚本核对第 2 代软件回退，以及 Android 呈现后在画质菜单显示的原因。
+
 构建启用 ICE 的 ARM64 APK 时，先在具备 Android NDK、CMake 和 Ninja 的构建环境运行 `scripts/build-android-quic.sh arm64-v8a`。使用以下命令打包，缺少 ABI 对应的 libjuice、QUIC 客户端库或许可证时构建会失败。
 
 也可在 GitHub Actions 手动运行 `RelaxDesk Android ARM64 ICE package`。Linux runner 会记录 NDK 版本，构建并校验 ARM64 APK 的原生库、许可证、16 KiB 对齐和签名。通过后可下载 `relaxdesk-android-arm64-ice` 测试产物，用于真机连接验收。
