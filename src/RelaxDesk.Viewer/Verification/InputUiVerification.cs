@@ -38,6 +38,27 @@ public sealed partial class ViewerWindow
                 // Isolated non-injecting adapter fixture: authorize a submitted
                 // viewport independently of the renderer tests.
                 window.viewportInputReady=true;
+                var windowsKey = new KeyboardHookData { VirtualKey = 0x5B, ScanCode = 0x5B, Flags = ExtendedKey };
+                window.LocalKeyDownOverride = _ => true;
+                Check(!window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true) &&
+                    !window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: true) && window.outgoing.Depth == 0);
+                window.LocalKeyDownOverride = _ => false;
+                Check(window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true));
+                Check(window.outgoing.TryRead(out var routed) && routed?.Input is { VirtualKey: 0x5B, Up: false });
+                var altScreen = window.fullScreen;
+                window.ToggleFullScreen();
+                Check(window.fullScreen != altScreen && window.outgoing.TryRead(out routed) &&
+                    routed?.Input is { VirtualKey: 0x5B, Up: true });
+                Check(window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true) &&
+                    window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: true) && window.outgoing.Depth == 0);
+                window.ToggleFullScreen();
+                window.viewportInputReady = true; // Stand in for the first presented frame after the mode switch.
+                Check(window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true));
+                Check(window.outgoing.TryRead(out routed) && routed?.Input is { VirtualKey: 0x5B, Up: false });
+                Check(window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: false));
+                Check(window.outgoing.TryRead(out routed) && routed?.Input is { VirtualKey: 0x5B, Up: true } &&
+                    window.outgoing.Depth == 0 && window.richHeld.Count == 0);
+                window.LocalKeyDownOverride = null;
                 window.SendRawKey(0x11,(nint)((29L<<16)|(1L<<24)|1),false);
                 Check(window.outgoing.TryRead(out var key)&&key?.Input is{VirtualKey:0xA3,ScanCode:29,Extended:true,Up:false});
                 Check(window.richHeld.Count==1);

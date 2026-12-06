@@ -89,24 +89,22 @@ public sealed partial class ViewerWindow
         {
             var key = Marshal.PtrToStructure<KeyboardHookData>(data);
             if ((key.Flags & InjectedKey) == 0 && key.VirtualKey is > 0 and < 255 and not (0xE5 or 0xE7) &&
-                RedirectFullscreenKey((int)message, key))
+                RedirectFullscreenKey((int)message, key, CanRedirectFullscreenKeyboard()))
                 return 1;
         }
         return CallNextHookEx(0, code, message, data);
     }
 
-    bool RedirectFullscreenKey(int message, KeyboardHookData key)
+    bool RedirectFullscreenKey(int message, KeyboardHookData key, bool canRedirect)
     {
         bool up = message is 0x101 or 0x105;
         bool extended = (key.Flags & ExtendedKey) != 0;
         var identity = (key.VirtualKey, key.ScanCode, extended);
         bool captured = up ? capturedKeys.Remove(identity) : capturedKeys.Contains(identity);
-        bool canRedirect = CanRedirectFullscreenKeyboard();
-
         if (!captured)
         {
             // A key pressed locally before capture must also be released locally.
-            if (up || !canRedirect || (GetAsyncKeyState(key.VirtualKey) & 0x8000) != 0) return false;
+            if (up || !canRedirect || IsLocalKeyDown(key.VirtualKey)) return false;
             capturedKeys.Add(identity);
             forwardingKeys.Add(identity);
         }
