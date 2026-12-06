@@ -1376,6 +1376,7 @@ internal static class VideoHostSession
                         WindowsSessionAccess.EnsureAllowed();
                         using var capture = CreateCapture(backend, selected);
                         int fps = settings.FramesPerSecond;
+                        int effectiveFps = fps;
                         using var encoder = new DisplayCaptureEncoder(capture, region,
                             hardware: !videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly &&
                                 capture is DxgiCaptureBackend, fps, settings.Bitrate, settings.Generation, gopSeconds,
@@ -1394,7 +1395,12 @@ internal static class VideoHostSession
                                 RecordSent(frame, sendStarted);
                                 independentInputTargets[id] = (layout.Generation, selected);
                             }
-                            var wait = TimeSpan.FromSeconds(1d / fps) - Stopwatch.GetElapsedTime(began);
+                            if (effectiveFps != encoder.EffectiveFramesPerSecond)
+                            {
+                                effectiveFps = encoder.EffectiveFramesPerSecond;
+                                HostSessionLog.WriteSample($"display_software_encode_pacing display={id} video_generation={settings.Generation} fps_limit={effectiveFps}");
+                            }
+                            var wait = TimeSpan.FromSeconds(1d / effectiveFps) - Stopwatch.GetElapsedTime(began);
                             if (wait > TimeSpan.Zero) streamStop.Token.WaitHandle.WaitOne(wait);
                         }
                     }

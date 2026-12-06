@@ -17,10 +17,12 @@ internal static class IndependentDisplaySmoke
     {
         WindowsSessionAccess.EnsureAllowed();
         string? fallback = null;
-        using (ICaptureBackend capture = (softwareScaled && !failDuringEncode) || selection.RequiresGdi
+        bool verifySoftwarePacing = softwareScaled && !failDuringEncode;
+        int fps = verifySoftwarePacing ? 144 : 30;
+        using (ICaptureBackend capture = verifySoftwarePacing || selection.RequiresGdi
             ? new GdiCaptureBackend(selection) : new DxgiCaptureBackend(selection.Device))
         using (var encoder = new DisplayCaptureEncoder(capture, region,
-            hardware: capture is DxgiCaptureBackend, fps: 30, bitrate: 8_000_000, videoGeneration: 1,
+            hardware: capture is DxgiCaptureBackend, fps, bitrate: 8_000_000, videoGeneration: 1,
             gopSeconds: 0, diagnostic: message => fallback = message, failHardwareForVerification: failHardware,
             failDuringEncodeForVerification: failDuringEncode))
         {
@@ -36,6 +38,21 @@ internal static class IndependentDisplaySmoke
             if (failHardware && (frame.HardwareEncoded || fallback?.StartsWith("display_encoder_fallback", StringComparison.Ordinal) != true))
                 throw new IOException("The display did not recover using software encoding");
             Console.WriteLine($"Physical {selection.Bounds.Width}x{selection.Bounds.Height} display via {capture.Name}, encoded={frame.Width}x{frame.Height}, hardware={frame.HardwareEncoded}, capture_us={frame.CaptureMicroseconds}, encode_us={frame.EncodeMicroseconds}");
+            if (verifySoftwarePacing)
+            {
+                var sample = new List<MediaFrame> { frame };
+                while (sample.Count < 8)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    var next = encoder.Read(forceKeyFrame: true);
+                    if (next is { HardwareEncoded: false, KeyFrame: true } && next.Sequence == sample.Count + 1)
+                        sample.Add(next);
+                    else if (next is not null)
+                        throw new IOException("Software pacing changed the stream sequence or encoding path");
+                }
+                Console.WriteLine($"Independent software pacing requested_fps={fps} effective_fps={encoder.EffectiveFramesPerSecond} encoded_frames={sample.Count}");
+                return [.. sample];
+            }
             if (!failDuringEncode) return [frame];
             if (!frame.HardwareEncoded)
                 throw new IOException("Runtime fallback fixture did not start with hardware encoding");

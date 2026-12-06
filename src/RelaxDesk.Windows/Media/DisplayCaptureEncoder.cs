@@ -18,12 +18,15 @@ public sealed class DisplayCaptureEncoder : IDisposable
     readonly bool failDuringEncodeForVerification;
     bool awaitingKeyframe = true;
     bool disposed;
+    readonly SoftwareEncodeRate softwareEncodeRate = new();
     readonly bool scaled;
     readonly int videoGeneration;
     byte[]? readbackBuffer;
     byte[]? scaledBuffer;
     long sequence;
     readonly long origin = Stopwatch.GetTimestamp();
+
+    public int EffectiveFramesPerSecond => Math.Min(fps, softwareEncodeRate.Limit);
 
     public DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
         int videoGeneration = 1, int gopSeconds = 0, Action<string>? diagnostic = null)
@@ -115,6 +118,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
 
         EncodedVideo? EncodePixels(byte[] source, bool keyFrame)
         {
+            long encodeStarted = Stopwatch.GetTimestamp();
             if (scaled)
             {
                 int outputWidth = region.VideoRegion.Width, outputHeight = region.VideoRegion.Height;
@@ -122,7 +126,10 @@ public sealed class DisplayCaptureEncoder : IDisposable
                 BgraDownsampling.ResizeInto(source, captured.Width, captured.Height, scaledBuffer, outputWidth, outputHeight);
                 source = scaledBuffer;
             }
-            return encoder.EncodeBgra(source, time, keyFrame);
+            var encoded = encoder.EncodeBgra(source, time, keyFrame);
+            if (!encoder.Hardware)
+                softwareEncodeRate.Observe(Stopwatch.GetElapsedTime(encodeStarted).TotalMilliseconds);
+            return encoded;
         }
     }
 
