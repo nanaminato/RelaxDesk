@@ -662,6 +662,7 @@ public sealed partial class ViewerWindow : Window
             Task recoveryProbe = Task.CompletedTask;
             Task audioRecovery = Task.CompletedTask;
             independentDisplayClient = connection;
+            independentDisplayClock = System.Diagnostics.Stopwatch.GetTimestamp();
             var control = Task.Run(() => Observe(async () =>
             {
                 while (true)

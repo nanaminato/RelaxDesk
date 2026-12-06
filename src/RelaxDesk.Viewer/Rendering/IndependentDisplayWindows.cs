@@ -11,6 +11,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     SessionClient? independentDisplayClient;
+    long independentDisplayClock;
     Action<string>? independentGpuStartForVerification;
     Action<string>? independentMetricsForVerification;
 
@@ -89,6 +90,8 @@ public sealed partial class ViewerWindow
         var renderPreferences = sessionVideoPreferences ?? preferences;
         bool fallbackToBitmap = false;
         PipelineMetrics? metrics = null;
+        long timeline = independentDisplayClock;
+        double? firstSubmitMilliseconds = null;
         try
         {
             using var scope = new DisplayVideoSession(layout, maximumHeight);
@@ -100,7 +103,7 @@ public sealed partial class ViewerWindow
                 {
                     independentGpuStartForVerification?.Invoke(region.DisplayId);
                     PresentIndependentGpu(window, nativeHandle, region.VideoRegion, attachment.Channel, renderPreferences,
-                        settings.Generation, metrics, stop.Token);
+                        settings.Generation, metrics, MarkFirstSubmit, stop.Token);
                     return;
                 }
                 using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: false);
@@ -124,6 +127,7 @@ public sealed partial class ViewerWindow
                         window.IndependentFrame = true;
                         window.Brush.ImageSource = bitmap;
                         window.Brush.Viewbox = new(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
+                        MarkFirstSubmit();
                     }, System.Windows.Threading.DispatcherPriority.Render, stop.Token).Task.GetAwaiter().GetResult();
                     metrics?.Add("bitmap_submit", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 }
@@ -150,6 +154,8 @@ public sealed partial class ViewerWindow
                     $"{stage.Name}_samples={stage.Samples} {stage.Name}_p50_ms={stage.P50Milliseconds:F2} {stage.Name}_p95_ms={stage.P95Milliseconds:F2}")));
                 string report = FormattableString.Invariant(
                     $"display_media_receive display={region.DisplayId} display_generation={region.Generation} video_generation={settings.Generation} frames={snapshot.Frames} application_bytes={snapshot.ApplicationBytes} elapsed_s={snapshot.ElapsedSeconds:F3}");
+                if (firstSubmitMilliseconds is { } first)
+                    report += FormattableString.Invariant($" first_submit_session_ms={first:F3}");
                 report += " " + timing;
                 independentMetricsForVerification?.Invoke(report);
                 if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(report);
@@ -173,10 +179,17 @@ public sealed partial class ViewerWindow
             window.DesiredIndependentGeneration = settings.Generation;
             await RebindIndependentDisplay(window, settings.Generation, sessionToken);
         }
+
+        void MarkFirstSubmit()
+        {
+            if (metrics is not null)
+                firstSubmitMilliseconds ??= Stopwatch.GetElapsedTime(timeline).TotalMilliseconds;
+        }
     }
 
     void PresentIndependentGpu(DisplayWindow window, nint hwnd, DisplayBounds size, IVideoFrameChannel channel,
-        ViewerPreferences renderPreferences, int videoGeneration, PipelineMetrics? metrics, CancellationToken cancellation)
+        ViewerPreferences renderPreferences, int videoGeneration, PipelineMetrics? metrics,
+        Action markFirstSubmit, CancellationToken cancellation)
     {
         using var decoder = new H264Decoder(size.Width, size.Height, hardware: true);
         D3D11Renderer? renderer = null;
@@ -218,6 +231,7 @@ public sealed partial class ViewerWindow
                 metrics?.Add(newFrame ? "gpu_present" : "gpu_repaint", Stopwatch.GetElapsedTime(presentStarted).TotalMilliseconds);
                 displayGpuOutputForVerification?.Invoke(hwnd, renderer.Timing);
                 if (presented) continue;
+                markFirstSubmit();
                 Dispatcher.InvokeAsync(() => window.IndependentFrame = true,
                     System.Windows.Threading.DispatcherPriority.Render, cancellation).Task.GetAwaiter().GetResult();
                 presented = true;

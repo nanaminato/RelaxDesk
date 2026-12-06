@@ -64,6 +64,7 @@ public sealed partial class ViewerWindow
                         !policy.Limits.HasFlag(VideoPolicyLimits.Bitrate)))
                         throw new IOException("Primary preview did not get one third of the 6 Mbit/s Host cap");
                     var layout = window.displaySession!.Snapshot;
+                    int initialVideoGeneration = window.videoSettingsSession!.Current.Generation;
                     bool primaryReady = gpu ? window.gpuViewportActive && window.viewportVideoWidth == 3840 &&
                         window.viewportVideoHeight == 2160 : window.image.Source is BitmapSource { PixelWidth: 3840, PixelHeight: 2160 };
                     if (layout.Selected != "test-primary" || layout.Allowed is not ["test-primary", "test-left"] || !primaryReady)
@@ -160,15 +161,24 @@ public sealed partial class ViewerWindow
                     window.StopConnection();
                     await running;
                     await UntilWindowsClosed();
+                    var firstSubmissions = new List<double>();
                     foreach (string id in new[] { "test-primary", "test-left" })
                     {
                         string stage = gpu && (!gpuFallback || id != "test-left") ? "gpu_present" : "bitmap_submit";
-                        if (!independentMetrics.Any(report => report.Contains($"display_media_receive display={id} ",
-                            StringComparison.Ordinal) && report.Contains("decode_p95_ms=") &&
-                            report.Contains(stage + "_p95_ms=")))
+                        const string timestamp = "first_submit_session_ms=";
+                        var samples = independentMetrics.Where(report => report.StartsWith($"display_media_receive display={id} ",
+                            StringComparison.Ordinal) && report.Contains($" video_generation={initialVideoGeneration} ") &&
+                            report.Contains("decode_p95_ms=") && report.Contains(stage + "_p95_ms="))
+                            .SelectMany(report => report.Split(' ')).Where(field => field.StartsWith(timestamp, StringComparison.Ordinal))
+                            .Select(field => double.Parse(field[timestamp.Length..], System.Globalization.CultureInfo.InvariantCulture))
+                            .ToArray();
+                        if (samples.Length == 0 || samples.Any(sample => !double.IsFinite(sample) || sample < 0))
                             throw new IOException($"Missing independent Viewer diagnostics for {id}");
+                        firstSubmissions.Add(samples.Min());
                     }
                     Console.WriteLine("PASS independent Viewer streams report separate decode and presentation timings");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"independent_first_submit_skew_ms={Math.Abs(firstSubmissions[0] - firstSubmissions[1]):F3} renderer={(gpu ? "gpu" : "bitmap")}"));
                     window.Close();
                     Console.WriteLine(gpuFallback
                         ? "PASS WPF dual 4K mixed GPU/bitmap presentation and disconnect cleanup"
