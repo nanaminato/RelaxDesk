@@ -7,7 +7,7 @@ using RelaxDesk.Windows;
 
 internal static class QuicDatagramSmoke
 {
-    public static async Task Run(string native, bool pkcs12 = false)
+    public static async Task Run(string native, bool pkcs12 = false, bool impairment = false)
     {
         string library = Path.GetFullPath(native);
         NativeLibrary.SetDllImportResolver(typeof(WindowsQuicDatagrams).Assembly,
@@ -16,11 +16,76 @@ internal static class QuicDatagramSmoke
         using var certificate = pkcs12
             ? SessionCertificate.CreateWithPkcs12(out pfx, out password)
             : SessionCertificate.Create();
-        try { await VerifyDatagrams(certificate, pfx, password); }
+        try
+        {
+            if (impairment)
+            {
+                await MeasureDelivery(certificate, 8 * 1024, dropEvery: 0, shaped: false);
+                await MeasureDelivery(certificate, 8 * 1024, dropEvery: 100, shaped: false);
+                await MeasureDelivery(certificate, 64 * 1024, dropEvery: 0, shaped: false);
+                await MeasureDelivery(certificate, 64 * 1024, dropEvery: 100, shaped: false);
+                await MeasureDelivery(certificate, 8 * 1024, dropEvery: 0, shaped: true);
+            }
+            else await VerifyDatagrams(certificate, pfx, password);
+        }
         finally
         {
             if (pfx is not null) CryptographicOperations.ZeroMemory(pfx);
             if (password is not null) CryptographicOperations.ZeroMemory(password);
+        }
+    }
+
+    static async Task MeasureDelivery(X509Certificate2 certificate, int bytes, int dropEvery, bool shaped)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var host = WindowsQuicDatagrams.Listen(IPAddress.Loopback, certificate);
+        await using var relay = new UdpLossRelay(new(IPAddress.Loopback, host.Port));
+        using var viewer = WindowsQuicDatagrams.Connect(relay.Endpoint, certificate);
+        int budget = Math.Min(await host.WaitForBudget(deadline.Token), await viewer.WaitForBudget(deadline.Token));
+        var writer = new DatagramVideoChannel(budget, host.SendAsync, host.ReceiveAsync);
+        var reader = new DatagramVideoChannel(budget, viewer.SendAsync, viewer.ReceiveAsync);
+        if (dropEvery > 0) relay.EnableLoss(dropEvery);
+        if (shaped) relay.EnableShaping();
+        const int offered = 50;
+        var payload = new byte[bytes];
+        new Random(44).NextBytes(payload);
+        var sent = new long[offered];
+        var samples = new List<double>(offered);
+        using var reading = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        var receive = Receive();
+        long origin = System.Diagnostics.Stopwatch.GetTimestamp();
+        for (int i = 0; i < offered; i++)
+        {
+            Volatile.Write(ref sent[i], System.Diagnostics.Stopwatch.GetTimestamp());
+            await writer.Write(new(MediaCodec.H264, i + 1, i * 1_000_000L, 1280, 720, true, false, 0, 0, [], payload),
+                deadline.Token);
+            var remaining = TimeSpan.FromMilliseconds((i + 1) * 100) - System.Diagnostics.Stopwatch.GetElapsedTime(origin);
+            if (remaining > TimeSpan.Zero) await Task.Delay(remaining, deadline.Token);
+        }
+        await Task.Delay(300, deadline.Token);
+        await reading.CancelAsync();
+        await receive;
+        if (samples.Count == 0 || dropEvery == 0 && !shaped && samples.Count != offered ||
+            dropEvery > 0 && relay.Dropped == 0 || shaped && (relay.Shaped == 0 || relay.ReorderedPairs == 0))
+            throw new IOException("QUIC delivery probe did not exercise its configured path");
+        samples.Sort();
+        Console.WriteLine(FormattableString.Invariant(
+            $"QUIC delivery payload_bytes={bytes} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay.Dropped} reordered_pairs={relay.ReorderedPairs} frame_p95_ms={samples[(int)Math.Ceiling(samples.Count * .95) - 1]:F2}"));
+
+        async Task Receive()
+        {
+            try
+            {
+                while (true)
+                {
+                    var frame = await reader.Read(reading.Token);
+                    if (frame.Sequence < 1 || frame.Sequence > offered || !frame.Data.AsSpan().SequenceEqual(payload))
+                        throw new IOException("An impaired QUIC frame did not match the original payload");
+                    long sentAt = Volatile.Read(ref sent[frame.Sequence - 1]);
+                    samples.Add(System.Diagnostics.Stopwatch.GetElapsedTime(sentAt).TotalMilliseconds);
+                }
+            }
+            catch (OperationCanceledException) when (reading.IsCancellationRequested) { }
         }
     }
 

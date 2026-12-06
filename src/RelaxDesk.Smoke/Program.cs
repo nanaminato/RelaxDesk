@@ -210,6 +210,7 @@ if (args is [var quicHost, "--quic-production"]) { await ProductionQuicSmoke.Run
 if (args is [var retainedQuicHost, "--quic-retained-recovery"]) { await ProductionQuicSmoke.VerifyRetainedQuicRecovery(retainedQuicHost); return; }
 if (args is [var hostWithoutUdp, "--quic-host-unavailable"]) { await ProductionQuicSmoke.VerifyUnavailableHost(hostWithoutUdp); return; }
 if (args is ["--quic-datagram-probe", var quicNative]) { await QuicDatagramSmoke.Run(quicNative); return; }
+if (args is ["--quic-datagram-impairment", var impairedQuicNative]) { await QuicDatagramSmoke.Run(impairedQuicNative, impairment: true); return; }
 if (args is ["--quic-datagram-pkcs12-probe", var pkcs12QuicNative]) { await QuicDatagramSmoke.Run(pkcs12QuicNative, pkcs12: true); return; }
 if (args is [var accessHost, "--session-access"]) { await SessionAccessSmoke.Run(accessHost); return; }
 if (args is [var approvalHost, "--deny-approval"]) { await ApprovalSmoke.Denied(approvalHost); return; }

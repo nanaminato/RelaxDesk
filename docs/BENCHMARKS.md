@@ -263,6 +263,24 @@ The completion model assumes independent loss per datagram and no deadline expir
 
 Keep the negotiated payload budget and defer a wire-format change for frame-wide parity. At 1% independent loss, one parity datagram still leaves most 256 KiB frames incomplete. Path MTU, burst losses, shared QUIC packets and latency under the playout deadline require network tests before choosing a smaller budget or evaluating parity across smaller groups.
 
+#### Encrypted UDP loopback with packet impairment
+
+```powershell
+dotnet run --project src/RelaxDesk.Smoke -c Release -- --quic-datagram-impairment build/mstsc-quic-congestion-native/Release/RelaxDesk.Native.dll
+```
+
+The probe sends 50 frames per case, starting a frame every 100 ms, through a loopback relay that forwards opaque encrypted UDP. Loss drops every 100th downstream UDP packet, including QUIC traffic unrelated to a frame. The shaping case uses the fixture's 512 KiB/s nominal rate, periodic delay and adjacent-packet reordering. Completeness is observed for 300 ms after the send loop. P95 covers submission through reassembly for the frames that completed.
+
+| Frame payload | Relay configuration | Complete frames | UDP packets dropped | Frame P95 |
+| ---: | --- | ---: | ---: | ---: |
+| 8 KiB | Baseline | 50 / 50 | 0 | 16.70 ms |
+| 8 KiB | Periodic packet loss | 47 / 50 | 3 | 16.54 ms |
+| 64 KiB | Baseline | 50 / 50 | 0 | 16.53 ms |
+| 64 KiB | Periodic packet loss | 6 / 50 | 26 | 171.18 ms |
+| 8 KiB | Shaping and reordering | 41 / 50 | 0 | 889.84 ms |
+
+The shaping case reordered 31 packet pairs. The 64 KiB loss result includes real QUIC congestion and sender/receiver queue behavior on this machine. It cannot be inferred from the independent-loss model, which treats each application datagram as an independent delivery event. This probe measures one startup and run per case on Windows loopback. The physical link and a comparison of congestion-control alternatives remain to be measured.
+
 ### Host idle disconnect over pinned TLS
 
 ```powershell
