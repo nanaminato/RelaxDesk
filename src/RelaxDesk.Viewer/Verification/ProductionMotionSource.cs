@@ -10,7 +10,7 @@ namespace RelaxDesk.Viewer;
 
 internal sealed class ProductionMotionSource : IDisposable
 {
-    const int SequenceBits = 12;
+    const int SequenceBits = OfficeMotionCaptureFixture.TargetSequenceBits;
     readonly OfficeMotionCaptureFixture fixture;
     readonly long[] requestedAt = new long[1 << SequenceBits];
     readonly DispatcherTimer timer = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1d / 30) };
@@ -59,12 +59,7 @@ internal sealed class ProductionMotionSource : IDisposable
         if (sequence == lastMatched) { repeated++; return null; }
         if (sequence < lastMatched || sequence > painted || bitmap is null)
             throw new IOException($"Unexpected desktop marker {sequence} after {lastMatched}");
-        foreach (var (x, y) in markers)
-        {
-            bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
-            if (!pixel.AsSpan(0, 3).SequenceEqual(decoded.Pixels.AsSpan((y * decoded.Frame.Width + x) * 4, 3)))
-                throw new IOException($"Submitted bitmap differs from decoded desktop marker {sequence}");
-        }
+        OfficeMotionCaptureFixture.VerifyBitmap(bitmap, decoded.Pixels, decoded.Frame.Width, markers, pixel);
         if (firstMatched == 0) firstMatched = sequence;
         lastMatched = sequence;
         matched++;

@@ -22,6 +22,7 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
     internal MediaCodec? BitmapProbeCodec { get; init; }
     internal bool BitmapProbeRgbFullFrames { get; init; }
     internal bool BitmapProbeRgbRefresh { get; init; }
+    internal bool BitmapProbeRemoteMotion { get; init; }
     internal ProductionMotionSource? BitmapProbeMotion { get; init; }
     internal ISessionTransport? BitmapProbeTransport { get; init; }
     public bool VideoSettingsTest { get; init; }
@@ -53,10 +54,12 @@ public sealed class App : Application
             if (!IPAddress.TryParse(smoke.Host, out var address) || !IPAddress.IsLoopback(address)) throw new InvalidDataException("Render smoke is loopback-only");
         }
         bool remoteGpu = args is ["--remote-gpu-probe", _, _, _, "tcp" or "udp" or "auto-recovery" or "tcp-settings"];
-        bool remoteBitmap = args is ["--remote-bitmap-probe", _, _, _, "h264" or "h264-444" or "rgb" or "rgb-full"];
+        bool markedMotion = args is ["--remote-bitmap-probe", _, _, _, _, "--office-motion"];
+        bool remoteBitmap = (args.Length == 5 || markedMotion) && args[0] == "--remote-bitmap-probe" &&
+            args[4] is "h264" or "h264-444" or "rgb" or "rgb-full";
         if (args.FirstOrDefault() == "--remote-bitmap-probe" && !remoteBitmap)
         {
-            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-444|rgb|rgb-full>");
+            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-444|rgb|rgb-full> [--office-motion]");
             Environment.ExitCode = 2;
             return;
         }
@@ -77,23 +80,25 @@ public sealed class App : Application
                 Environment.ExitCode = 2;
                 return;
             }
-            bool udp = args[^1] == "udp";
-            bool recovery = args[^1] == "auto-recovery";
+            string mode = args[4];
+            bool udp = mode == "udp";
+            bool recovery = mode == "auto-recovery";
             smoke = remoteBitmap
                 ? new(endpoint.Address, port, savedPin, saved.Password, Frames: BitmapSessionProbe.RequiredFrames)
                 {
                     SavedUserName = saved.UserName,
-                    BitmapProbeCodec = args[^1] switch
+                    BitmapProbeCodec = mode switch
                     {
                         "rgb" or "rgb-full" => MediaCodec.DeflateBgra,
                         "h264-444" => MediaCodec.H264444,
                         _ => MediaCodec.H264
                     },
-                    BitmapProbeRgbFullFrames = args[^1] == "rgb-full"
+                    BitmapProbeRgbFullFrames = mode == "rgb-full",
+                    BitmapProbeRemoteMotion = markedMotion
                 }
                 : new(endpoint.Address, port, savedPin, saved.Password, Renderer: "gpu", Frames: 1, RequireGpu: true,
                     RequireUdp: udp, IdleSessionTest: udp, DesktopSample: udp, AutoRecoveryTest: recovery)
-                    { SavedUserName = saved.UserName, VideoSettingsTest = args[^1] == "tcp-settings" };
+                    { SavedUserName = saved.UserName, VideoSettingsTest = mode == "tcp-settings" };
         }
         nint previousDpi = SetThreadDpiAwarenessContext(-4);
         try
@@ -127,6 +132,8 @@ public sealed class App : Application
             }
             else if (args is ["--input-latency-target"])
                 app.Run(new InputLatencyTarget());
+            else if (args is ["--office-motion-target"])
+                OfficeMotionTarget.Run(app);
             else if(args is ["--error-details-contracts",var errorFixtures])ViewerWindow.VerifyErrorDetails(app,errorFixtures);
             else if (args is ["--directory-ui-contracts"]) DeviceDirectoryWindow.Verify(app, new ViewerWindow(), "openDirectory", viewer: true);
             else if(args is ["--office-text-quality", "software" or "hardware"])OfficeTextQuality.Run(args[1] == "hardware");
@@ -307,6 +314,7 @@ public sealed partial class ViewerWindow : Window
             if (smoke.VideoSettingsTest) pictureMode.SelectedIndex = 0;
             if (smoke.BitmapProbeCodec is { } probeCodec)
             {
+                if (smoke.BitmapProbeRemoteMotion) Topmost = false;
                 pictureMode.SelectedIndex = probeCodec switch { MediaCodec.DeflateBgra => 1, MediaCodec.H264444 => 2, _ => 0 };
                 autoConnectionQuality.IsChecked = false;
                 startFullScreen.IsChecked = false;
@@ -403,7 +411,8 @@ public sealed partial class ViewerWindow : Window
         bool autoRecoveryTest = smoke?.AutoRecoveryTest == true;
         bool videoSettingsTest = smoke?.VideoSettingsTest == true;
         var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec
-            ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion, smoke.BitmapProbeRgbFullFrames, smoke.BitmapProbeRgbRefresh) : null;
+            ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion, smoke.BitmapProbeRgbFullFrames,
+                smoke.BitmapProbeRgbRefresh, smoke.BitmapProbeRemoteMotion) : null;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
             (smoke is null || smoke.RequireUdp || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;

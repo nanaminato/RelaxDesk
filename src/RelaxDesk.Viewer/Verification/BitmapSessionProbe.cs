@@ -7,11 +7,12 @@ using RelaxDesk.Windows;
 namespace RelaxDesk.Viewer;
 
 internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null,
-    bool rgbFullFrames = false, bool verifyRgbRefresh = false)
+    bool rgbFullFrames = false, bool verifyRgbRefresh = false, bool verifyRemoteMotion = false)
 {
     const int WarmupFrames = 5;
     const int SampleFrames = 60;
     public const int RequiredFrames = WarmupFrames + SampleFrames;
+    readonly RemoteMotionProbe? remoteMotion = verifyRemoteMotion ? new() : null;
     (int Width, int Height, long Display, int Video)? format;
     PipelineMetrics? metrics;
     int submitted;
@@ -58,6 +59,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         long now = Stopwatch.GetTimestamp();
         long? paintRequested = motion?.Observe(decoded, bitmap);
         if (motion is not null && paintRequested is null) return;
+        if (remoteMotion?.Observe(decoded, bitmap) == false) return;
         if (++submitted == WarmupFrames)
         {
             sampleStart = now;
@@ -97,6 +99,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     public bool Report(int keyFrameRequests)
     {
         motion?.Report();
+        remoteMotion?.Report();
         if (!Complete || metrics is null || format is not { } sample)
         {
             Console.Error.WriteLine($"Bitmap probe collected {submitted} of {RequiredFrames} frames including warmup");
