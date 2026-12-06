@@ -19,9 +19,12 @@ internal static class VideoSettingsChecks
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = policyStatus with { Hardware = true } }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = policyStatus with { Policy = (EncoderPolicyApplied)4 } }));
         Check(!VideoSettingsProtocol.Empty(encoderPacket));
-        Check(new VideoProfile(VideoEncoderPreference.SoftwareOnly).IsValid);
+        Check(new VideoProfile(VideoEncoderPreference.SoftwareOnly, 10).IsValid);
+        Check(!new VideoProfile(GopSeconds: 11).IsValid && !new VideoProfile(GopSeconds: -1).IsValid);
+        Check(VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { GopFrames = 1440, GopAdjusted = true } }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { GopFrames = 1441 } }));
         Check(!new VideoProfile((VideoEncoderPreference)(-1)).IsValid);
-        var profileOffer = new Packet(FullControlProtocol.Request, VideoProfile: new(VideoEncoderPreference.HardwarePreferred));
+        var profileOffer = new Packet(FullControlProtocol.Request, VideoProfile: new(VideoEncoderPreference.HardwarePreferred, 2));
         using var profileBytes = new MemoryStream();
         await Wire.Write(profileBytes, profileOffer);
         profileBytes.Position = 0;

@@ -155,6 +155,8 @@
     "Viewer.HostVideoLimits": "ホストの映像制限：{0}",
     "Viewer.VideoResolution": "映像の解像度",
     "Viewer.OriginalResolution": "元の解像度",
+    "Viewer.VideoGop": "H.264 4:2:0 GOP 間隔",
+    "Viewer.VideoGopAdjusted": "エンコーダーから要求された GOP 間隔を確認できませんでした。",
     "Viewer.VideoBitrate": "ビットレート",
     "Viewer.AudioSendQueue": "Host 音声送信キュー · 保留 {0} · 破棄 {1}",
     "Viewer.AudioStatistics": "音声 {0} / {1} · ペイロード {2} · キュー {3:F0} ms · 遅延破棄 {4} · デバイス復旧 {5} / 通信復旧 {6} · 推定 A/V 提出差 {7}",

@@ -155,6 +155,8 @@
     "Viewer.HostVideoLimits": "Host video limits: {0}",
     "Viewer.VideoResolution": "Video resolution",
     "Viewer.OriginalResolution": "Original",
+    "Viewer.VideoGop": "H.264 4:2:0 GOP interval",
+    "Viewer.VideoGopAdjusted": "The encoder could not confirm the requested GOP interval.",
     "Viewer.VideoBitrate": "Video bitrate",
     "Viewer.AudioSendQueue": "Host audio send queue · {0} pending · {1} evicted",
     "Viewer.AudioStatistics": "Audio {0} over {1} · payload {2} · queued {3:F0} ms · late drops {4} · recoveries device {5} / transport {6} · estimated A/V submission offset {7}",

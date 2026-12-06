@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -62,6 +62,11 @@ public sealed partial class ViewerWindow
         if (mode is "software-encode" or "hardware-encode-fallback" or "host-encoder-policy")
             window.videoEncoderPreference.SelectedIndex = (int)(mode == "software-encode"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
+        if (mode == "video-gop")
+        {
+            window.videoEncoderPreference.SelectedValue = (int)VideoEncoderPreference.SoftwareOnly;
+            window.videoGopSeconds.SelectedValue = 2;
+        }
         if (mode == "software-decode")
         {
             window.gpuRendering.IsChecked = true;
@@ -103,6 +108,16 @@ public sealed partial class ViewerWindow
                         throw new IOException("Host policy override used the wrong encoding path or displayed a hardware fault");
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode}: Host policy reported for the actual software H.264 stream");
+                    window.Close(); app.Shutdown(); return;
+                }
+                if (mode == "video-gop")
+                {
+                    await Until(() => window.sessionToolbar?.MediaPathText.Contains("GOP 60", StringComparison.Ordinal) == true);
+                    if (window.preferences.VideoGopSeconds != 2 ||
+                        window.sessionToolbar!.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.VideoGopAdjusted"), StringComparison.Ordinal))
+                        throw new IOException("Software encoder did not confirm the requested GOP");
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS requested two-second H.264 GOP reached the software MFT and was read back as 60 frames");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "experience-preset")

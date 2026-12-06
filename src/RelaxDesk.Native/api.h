@@ -43,6 +43,9 @@ RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate);
 RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean_bitrate,
     uint32_t* media_bitrate, int32_t* mode_status, int32_t* bitrate_status);
 RD int32_t rd_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate, int hardware, void** encoder);
+RD int32_t rd_encoder_create_with_gop(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop_seconds, void** encoder);
+RD int32_t rd_encoder_gop_frames(void* encoder, uint32_t* frames);
 RD int32_t rd_encoder_frame(void* encoder, int64_t time_100ns, int force_keyframe, const uint8_t** data, uint32_t* bytes, int* keyframe, int64_t* output_time);
 RD int32_t rd_encoder_bgra(void* encoder, const uint8_t* data, uint32_t bytes, int64_t time_100ns, int force_keyframe, const uint8_t** output, uint32_t* length, int* keyframe, int64_t* output_time);
 RD void rd_encoder_destroy(void* encoder);

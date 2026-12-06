@@ -226,6 +226,11 @@
                                         <Label Style="{StaticResource FieldLabel}" Content="{ui:Loc Viewer.VideoBitrate}" Target="{Binding ElementName=videoBitrate}" />
                                         <ComboBox x:Name="videoBitrate" Grid.Column="1" SelectedValuePath="Tag" />
                                     </Grid>
+                                    <Grid Style="{StaticResource FieldRow}">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                        <Label Style="{StaticResource FieldLabel}" Content="{ui:Loc Viewer.VideoGop}" Target="{Binding ElementName=videoGopSeconds}" />
+                                        <ComboBox x:Name="videoGopSeconds" Grid.Column="1" SelectedValuePath="Tag" />
+                                    </Grid>
                                     <CheckBox x:Name="autoConnectionQuality" Content="{ui:Loc Viewer.AutomaticQuality}" ToolTip="{ui:Loc Viewer.AutomaticQualityTip}" Margin="0,0,0,12" />
                                     <CheckBox x:Name="diagnosticLogging" Content="{ui:Loc Diagnostics.EnableLogging}" Margin="0,0,0,12" />
                                     <Grid Style="{StaticResource FieldRow}">

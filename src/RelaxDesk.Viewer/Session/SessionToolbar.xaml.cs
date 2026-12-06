@@ -86,6 +86,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
                 EncoderFallbackReason.HighChromaFailed when frame.Fallback is null => "Viewer.Picture444RuntimeFallback",
                 _ => null
             };
+            if (info.GopAdjusted)
+                mediaPath += Environment.NewLine + Strings.Get("Viewer.VideoGopAdjusted");
             if (info.Policy.HasFlag(EncoderPolicyApplied.SoftwareOnly))
                 encoderFallback = "Viewer.HostRequiresSoftwareEncoder";
             if (info.Policy.HasFlag(EncoderPolicyApplied.StandardChroma))

@@ -18,7 +18,9 @@ public readonly record struct VideoEncoderStatus(MediaCodec Codec, bool Hardware
     int Height, int VideoGeneration, int FrameRateLimit, int? TargetBitrate, EncoderRateMode RateMode,
     int? GopFrames, EncoderFallbackReason Fallback,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    EncoderPolicyApplied Policy = EncoderPolicyApplied.None);
+    EncoderPolicyApplied Policy = EncoderPolicyApplied.None,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool GopAdjusted = false);
 
 public static class VideoEncoderStatusProtocol
 {
@@ -36,7 +38,8 @@ public static class VideoEncoderStatusProtocol
         status.VideoGeneration is >= 1 and <= 1_000_000 && status.FrameRateLimit is >= 5 and <= 144 &&
         (status.TargetBitrate is null ||
             status.Codec == MediaCodec.H264 && status.TargetBitrate is >= VideoSettingsProtocol.MinimumBitrate and <= VideoSettingsProtocol.MaximumBitrate) &&
-        (status.GopFrames is null || status.GopFrames is >= 1 and <= 300) &&
+        (status.GopFrames is null || status.GopFrames is >= 1 and <= (144 * VideoProfile.MaximumGopSeconds)) &&
+        (!status.GopAdjusted || status.Codec == MediaCodec.H264) &&
         Enum.IsDefined(status.RateMode) && Enum.IsDefined(status.Fallback) &&
         (status.Policy & ~(EncoderPolicyApplied.SoftwareOnly | EncoderPolicyApplied.StandardChroma)) == 0 &&
         (!status.Policy.HasFlag(EncoderPolicyApplied.SoftwareOnly) || status.Codec == MediaCodec.H264 && !status.Hardware) &&

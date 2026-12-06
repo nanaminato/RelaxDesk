@@ -15,8 +15,16 @@ public sealed class H264Encoder : IDisposable
 {
     sealed class Context : ThreadOwned
     {
-        public Context(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps, int bitrate) =>
-            NativeMethods.Check(NativeMethods.rd_encoder_create(capture?.NativeContext ?? 0, (uint)width, (uint)height, (uint)fps, (uint)bitrate, hardware ? 1 : 0, out Handle));
+        public Context(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps, int bitrate, int gopSeconds)
+        {
+            nint source = capture?.NativeContext ?? 0;
+            int mode = hardware ? 1 : 0;
+            int result = gopSeconds == 0
+                ? NativeMethods.rd_encoder_create(source, (uint)width, (uint)height, (uint)fps, (uint)bitrate, mode, out Handle)
+                : NativeMethods.rd_encoder_create_with_gop(source, (uint)width, (uint)height, (uint)fps, (uint)bitrate, mode,
+                    checked((uint)gopSeconds), out Handle);
+            NativeMethods.Check(result);
+        }
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_encoder_destroy(handle);
     }
@@ -24,9 +32,19 @@ public sealed class H264Encoder : IDisposable
     public bool Hardware { get; }
     public string Name => Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(context.Value)) ?? "unknown";
     public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(context.Value, out var timing)); return timing; } }
-    public H264Encoder(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps = 30, int bitrate = 8_000_000)
+    public H264Encoder(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps = 30, int bitrate = 8_000_000,
+        int gopSeconds = 0)
     {
-        context = new(capture, width, height, hardware, fps, bitrate); Hardware = hardware;
+        context = new(capture, width, height, hardware, fps, bitrate, gopSeconds); Hardware = hardware;
+    }
+    public int? ReadGopFrames()
+    {
+        try
+        {
+            int result = NativeMethods.rd_encoder_gop_frames(context.Value, out uint frames);
+            return result == 0 && frames is >= 1 and <= 1440 ? (int)frames : null;
+        }
+        catch (EntryPointNotFoundException) { return null; }
     }
     public bool TrySetBitrate(int bitrate) => SetBitrateStatus(bitrate) == 0;
 

@@ -37,13 +37,15 @@ public sealed partial class ViewerWindow
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Compatibility;
                 Check(window.preferences is { Gpu: false, DecodeMode: VideoDecodeMode.Software,
                     EncoderPreference: VideoEncoderPreference.SoftwareOnly, VideoMaximumHeight: 1080 });
+                window.videoGopSeconds.SelectedValue = 4;
+                Check(window.preferences is { ExperiencePreset: VideoExperiencePreset.Custom, VideoGopSeconds: 4 });
                 window.videoMaximumHeight.SelectedValue = 1440;
                 Check(window.preferences is { ExperiencePreset: VideoExperiencePreset.Custom, VideoMaximumHeight: 1440,
                     DecodeMode: VideoDecodeMode.Software });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.LowBandwidth;
                 await window.preferencesOperation;
                 Check(store.Load() is { ExperiencePreset: VideoExperiencePreset.LowBandwidth, FramesPerSecond: 15,
-                    Bitrate: 2_000_000, VideoMaximumHeight: 720, AutomaticVideoQuality: true });
+                    Bitrate: 2_000_000, VideoMaximumHeight: 720, VideoGopSeconds: 0, AutomaticVideoQuality: true });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Office;
                 window.SetOptionsExpanded(true); window.connectionOptions.SelectedIndex = 2;
                 window.videoFrameRate.SelectedValue = 144; window.videoBitrate.SelectedValue = 100_000_000;

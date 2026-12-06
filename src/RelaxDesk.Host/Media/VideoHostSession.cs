@@ -1451,7 +1451,7 @@ internal static class VideoHostSession
                         HostSessionLog.Write($"cursor_stage=capture session_id={diagnosticSessionId} source={source} {CursorDiagnostics.Describe(update)}");
                     pointerQueue.Write(PointerProtocol.Encode(update, displayVersion != 0));
                 }, highChroma, requireBitrateTarget: videoPolicy.MaximumBitrate is not null,
-                encoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto,
+                encoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto, gopSeconds: hello.VideoProfile?.GopSeconds ?? 0,
                 encoderPolicy: (videoPolicy.ForceSoftwareEncoder ? EncoderPolicyApplied.SoftwareOnly : EncoderPolicyApplied.None) |
                     (highChromaBlocked ? EncoderPolicyApplied.StandardChroma : EncoderPolicyApplied.None),
                 reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet)),
@@ -1786,7 +1786,7 @@ internal static class VideoHostSession
         return safe.Length == 0 ? "H.264 MFT" : safe;
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -1841,6 +1841,7 @@ internal static class VideoHostSession
         VideoEncoderStatus? lastEncoderStatus = null;
         H264Encoder? reportedEncoder = null;
         string? reportedEncoderName = null;
+        int? reportedGopFrames = null;
         var encoderFallback = EncoderFallbackReason.None;
         bool policyRequiresSoftware = encoderPolicy.HasFlag(EncoderPolicyApplied.SoftwareOnly);
         try
@@ -2097,7 +2098,7 @@ internal static class VideoHostSession
                         if (tryHardware)
                         {
                             try { encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
-                                fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate); }
+                                fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate, gopSeconds: gopSeconds); }
                             catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
                             {
                                 encoderFallback = EncoderFallbackReason.HardwareUnavailable;
@@ -2111,7 +2112,7 @@ internal static class VideoHostSession
                             if (!policyRequiresSoftware && encoderPreference == VideoEncoderPreference.HardwarePreferred && backend == "test-software")
                                 encoderFallback = EncoderFallbackReason.HardwareUnavailable;
                             try { encoder = new(null, encodedWidth, encodedHeight, hardware: false,
-                                fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate); }
+                                fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate, gopSeconds: gopSeconds); }
                             catch (Exception error) when (!forceSoftware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
                             {
                                 if (requireBitrateTarget || !capabilities.Contains("deflate")) throw;
@@ -2144,7 +2145,7 @@ internal static class VideoHostSession
                         try
                         {
                             var replacement = new H264Encoder(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
-                                encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate);
+                                encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, gopSeconds);
                             var previousEncoder = encoder;
                             encoder = replacement;
                             previousEncoder.Dispose();
@@ -2280,6 +2281,7 @@ internal static class VideoHostSession
                         {
                             reportedEncoder = encoder;
                             reportedEncoderName = SanitizeEncoderName(encoder?.Name);
+                            reportedGopFrames = encoder?.ReadGopFrames();
                         }
                         var rateMode = codec == MediaCodec.H264444 ? EncoderRateMode.ConstantQuality :
                             encoder is not null && (accepted & 4) != 0 ? EncoderRateMode.ConstantBitrate : EncoderRateMode.Unknown;
@@ -2287,10 +2289,11 @@ internal static class VideoHostSession
                             codec == MediaCodec.H264444 ? "FFmpeg libx264rgb" : reportedEncoderName ?? "Deflate",
                             packet.Width, packet.Height, packet.VideoGeneration, effectiveFps,
                             codec == MediaCodec.H264 && encoder is not null ? configuredBitrate : null, rateMode,
-                            codec == MediaCodec.H264444 ? 1 : encoder is not null && (accepted & 8) != 0
-                                ? Math.Min(activeVideo.FramesPerSecond * 3, 300) : null,
+                            codec == MediaCodec.H264444 ? 1 : codec == MediaCodec.H264 ? reportedGopFrames : null,
                             codec == MediaCodec.H264444 ? EncoderFallbackReason.None : encoderFallback,
-                            codec == MediaCodec.H264 ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma);
+                            codec == MediaCodec.H264 ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma,
+                            GopAdjusted: codec == MediaCodec.H264 && gopSeconds != 0 &&
+                                reportedGopFrames != activeVideo.FramesPerSecond * gopSeconds);
                         if (status != lastEncoderStatus)
                         {
                             lastEncoderStatus = status;

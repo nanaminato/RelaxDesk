@@ -31,6 +31,8 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_rate_control(nint encoder,
         out uint mode, out uint meanBitrate, out uint mediaBitrate, out int modeStatus, out int bitrateStatus);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_create(nint capture, uint width, uint height, uint fps, uint bitrate, int hardware, out nint encoder);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_create_with_gop(nint capture, uint width, uint height, uint fps, uint bitrate, int hardware, uint gopSeconds, out nint encoder);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_gop_frames(nint encoder, out uint frames);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_frame(nint encoder, long timestamp, int forceKeyframe, out nint data, out uint bytes, out int keyframe, out long outputTime);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_bgra(nint encoder, byte[] bgra, uint bytes, long timestamp, int forceKeyFrame, out nint output, out uint length, out int keyframe, out long outputTime);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rd_encoder_destroy(nint encoder);

@@ -155,6 +155,8 @@
     "Viewer.HostVideoLimits": "Límites de vídeo del anfitrión: {0}",
     "Viewer.VideoResolution": "Resolución de vídeo",
     "Viewer.OriginalResolution": "Original",
+    "Viewer.VideoGop": "Intervalo GOP H.264 4:2:0",
+    "Viewer.VideoGopAdjusted": "El codificador no pudo confirmar el intervalo GOP solicitado.",
     "Viewer.VideoBitrate": "Tasa de vídeo",
     "Viewer.AudioSendQueue": "Cola de audio del Host · {0} pendientes · {1} descartados",
     "Viewer.AudioStatistics": "Audio {0} por {1} · datos {2} · cola {3:F0} ms · descartes tardíos {4} · recuperaciones de dispositivo {5} / de transporte {6} · desfase A/V estimado de envío {7}",

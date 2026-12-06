@@ -28,6 +28,7 @@ public static class VideoExperiencePresets
             RgbLossless = false,
             H264444 = chroma444,
             EncoderPreference = encoder,
+            VideoGopSeconds = 0,
             DecodeMode = decode,
             Gpu = gpu,
             Zoom = 100

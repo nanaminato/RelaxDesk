@@ -30,7 +30,7 @@ public sealed partial class ViewerWindow
     bool VideoPresetRequiresReconnect(ViewerPreferences desired) => sessionVideoPreferences is { } active &&
         (desired.RgbLossless != active.RgbLossless || desired.H264444 != active.H264444 ||
          desired.EncoderPreference != active.EncoderPreference || desired.DecodeMode != active.DecodeMode ||
-         desired.Gpu != active.Gpu);
+         desired.Gpu != active.Gpu || desired.VideoGopSeconds != active.VideoGopSeconds);
 
     void ChangeSessionPreset(VideoExperiencePreset preset)
     {

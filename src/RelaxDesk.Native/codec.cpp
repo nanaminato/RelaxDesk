@@ -269,7 +269,7 @@ struct nv12_input {
 
 struct encoder_context {
     resource_counter tracked{1};
-    runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps;bool hardware=false,input_ready=false,hlsl_color=false;
+    runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps,gop_seconds;bool hardware=false,input_ready=false,hlsl_color=false;
     ComPtr<IMFActivate> activation;
     ComPtr<IMFTransform> transform;ComPtr<IMFMediaEventGenerator> events;ComPtr<mft_events> event_pump;
     bool manager_bound=false,streaming=false;
@@ -282,7 +282,7 @@ struct encoder_context {
     ComPtr<ID3D11Buffer> color_cb;ComPtr<ID3D11RasterizerState> color_rs;
     ComPtr<ID3D11Texture2D> readable_bgra;ComPtr<ID3D11ShaderResourceView> cached_bgra_srv;ID3D11Texture2D* cached_bgra_tex=nullptr;
     std::vector<uint8_t> encoded;std::string name="Microsoft software H264 MFT";
-    encoder_context(UINT w,UINT h,UINT rate):width(w),height(h),fps(rate){}
+    encoder_context(UINT w,UINT h,UINT rate,UINT requested_gop_seconds):width(w),height(h),fps(rate),gop_seconds(requested_gop_seconds){}
     void stop_transform(){
         if(event_pump)event_pump->stop();
         if(transform){
@@ -404,8 +404,12 @@ struct encoder_context {
         if(SUCCEEDED(rate_mode_status))settings|=4;
         rate_mean_status=codec_property(transform.Get(),CODECAPI_AVEncCommonMeanBitRate,bitrate);
         // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
-        UINT gop=std::clamp(fps*3u,std::max(fps,1u),300u);
-        if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVEncMPVGOPSize,gop)))settings|=8;
+        const UINT default_gop = std::min(fps * 3u, 300u);
+        const UINT requested_gop = gop_seconds == 0 ? default_gop : fps * gop_seconds;
+        HRESULT gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop);
+        if (FAILED(gop_status) && requested_gop != default_gop)
+            gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
+        if (SUCCEEDED(gop_status)) settings |= 8;
         auto output=video_type(MFVideoFormat_H264,width,height,fps);check(output->SetUINT32(MF_MT_AVG_BITRATE,bitrate),"bitrate");
         // Prefer High Profile (8x8 transform improves sharp text stroke energy compaction); fall back to Main if rejected.
         check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH264VProfile_High),"H264 High profile");
@@ -767,7 +771,29 @@ RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean
     *bitrate_status = context->rate_mean_status;
     return S_OK;
 }
-RD int32_t rd_encoder_create(void* capture,uint32_t width,uint32_t height,uint32_t fps,uint32_t bitrate,int hardware,void** encoder){if(!encoder||!width||!height||(width&1)||(height&1)||width>7680||height>4320||fps<1||fps>144||bitrate<100000||bitrate>100000000)return E_INVALIDARG;*encoder=nullptr;return guarded([&]{auto e=std::make_unique<encoder_context>(width,height,fps);e->initialize(static_cast<capture_context*>(capture),hardware!=0,bitrate);*encoder=e.release();});}
+RD int32_t rd_encoder_create_with_gop(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop_seconds, void** encoder) {
+    if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
+        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 10) return E_INVALIDARG;
+    *encoder = nullptr;
+    return guarded([&] {
+        auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds);
+        instance->initialize(static_cast<capture_context*>(capture), hardware != 0, bitrate);
+        *encoder = instance.release();
+    });
+}
+RD int32_t rd_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, void** encoder) {
+    return rd_encoder_create_with_gop(capture, width, height, fps, bitrate, hardware, 0, encoder);
+}
+RD int32_t rd_encoder_gop_frames(void* encoder, uint32_t* frames) {
+    if (!encoder || !frames) return E_INVALIDARG;
+    return guarded([&] {
+        auto& context = *static_cast<encoder_context*>(encoder);
+        context.lifetime.verify();
+        *frames = codec_read_uint(context.transform.Get(), CODECAPI_AVEncMPVGOPSize);
+    });
+}
 RD int32_t rd_encoder_frame(void* encoder,int64_t time,int force,const uint8_t** data,uint32_t* bytes,int* key,int64_t* output_time){if(!encoder||!data||!bytes||!key||!output_time)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{auto& e=*static_cast<encoder_context*>(encoder);e.lifetime.verify();if(!e.hardware||!e.capture)check(E_INVALIDARG,"GPU encode requires hardware capture context");e.begin_timing();if(e.profile_open)e.capture->graphics.commands->End(e.upload_end.Get());auto sample=e.gpu_sample();result=e.encode(sample.Get(),time,force!=0,data,bytes,key,output_time);e.finish_timing();});return FAILED(hr)?hr:result;}
 RD int32_t rd_encoder_bgra(void* encoder,const uint8_t* data,uint32_t bytes,int64_t time,int force,const uint8_t** output,uint32_t* length,int* key,int64_t* output_time){if(!encoder||!data||!output||!length||!key||!output_time)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{auto& e=*static_cast<encoder_context*>(encoder);e.lifetime.verify();if(bytes!=static_cast<uint64_t>(e.width)*e.height*4)check(E_INVALIDARG,"BGRA encoder input");e.begin_timing();
     if(e.hardware){if(!e.synthetic)check(E_INVALIDARG,"BGRA upload only allowed for explicit synthetic test encoder");if(!e.capture->texture){D3D11_TEXTURE2D_DESC desc{};desc.Width=e.width;desc.Height=e.height;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;check(e.capture->graphics.device->CreateTexture2D(&desc,nullptr,&e.capture->texture),"synthetic BGRA texture");}auto upload_start=ticks();e.capture->graphics.commands->UpdateSubresource(e.capture->texture.Get(),0,nullptr,data,e.width*4,0);e.timing.upload_submit_ms=elapsed_ms(upload_start);e.timing.upload_bytes=bytes;if(e.profile_open)e.capture->graphics.commands->End(e.upload_end.Get());auto sample=e.gpu_sample();result=e.encode(sample.Get(),time,force!=0,output,length,key,output_time);e.finish_timing();return;}
