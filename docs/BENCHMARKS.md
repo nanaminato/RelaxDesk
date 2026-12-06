@@ -52,10 +52,14 @@ On 2026-12-04 the packaged x64 Host from `528b11b` passed one run of each delaye
 ## Adaptive control timing
 
 ```powershell
+dotnet build src/RelaxDesk.Tests -c Release
+$testsDll = 'src/RelaxDesk.Tests/bin/Release/net11.0/RelaxDesk.Tests.dll'
 scripts/measure-adaptive-control.ps1 -TestsDll $testsDll -HostApplication $hostExe -OutputDirectory build/adaptive-control-timing -Samples 30
 ```
 
 The runner starts a fresh synthetic Host and authenticated HTTPS/WSS Relay fixture for each run. A sample pairs two sessions from the same build. Both use direct TCP video and start with Relay control. The baseline keeps control on Relay, and the other session requests direct control migration. The runner reverses the order for each successive pair. It records approval submission to first frame received by SessionClient for both sessions, and records first frame to observed direct control and direct cut to the matching Relay pong for the migration session. Observation includes the initial control round trip and test polling. The report contains per-run logs, raw measurements, paired first-frame differences, and nearest-rank p50/p95. A run must pass the session and attachment assertions before entering the summary. Physical presentation and NAT success rates require separate tests.
+
+The packaged x64 Host from `10c522c` completed 10 paired loopback runs with a freshly built test client. Approval to the first received frame measured 414.33/442.30 ms (P50/P95) with Relay control and 411.65/452.26 ms when migrating control. First frame to observed direct control measured 26.06/32.80 ms. Cutting direct control to the matching Relay pong measured 12.84/13.44 ms. The samples are in `build/mstsc-packaged-control-timing-current`. The first-frame distributions overlap in this sample.
 
 The 2026-12-04 run with the packaged x64 Host from revision `999a966` completed 30 of 30 loopback runs. Approval to first frame measured 503.31/516.50 ms (p50/p95), first frame to observed direct control 19.77/20.78 ms, and direct cut to Relay pong 13.81/14.69 ms.
 
