@@ -1,12 +1,16 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
 internal static class PhysicalH264444Probe
 {
+    const int Warmup = 5, Measured = 60;
+
     public static void Run()
     {
-        const int warmup = 5, measured = 60;
         WindowsSessionAccess.EnsureAllowed();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
@@ -18,30 +22,113 @@ internal static class PhysicalH264444Probe
         int width = selection.Bounds.Width, height = selection.Bounds.Height;
         var output = new byte[checked(width * height * 4)];
         PipelineMetrics? metrics = null;
-        for (int i = 0; i < warmup + measured; i++)
+        for (int i = 0; i < Warmup + Measured; i++)
         {
             deadline.Token.ThrowIfCancellationRequested();
-            if (i == warmup) metrics = new();
+            if (i == Warmup) metrics = new();
+            byte[] encoded = CaptureAndEncode(capture, encoder, width, height, metrics, deadline.Token);
             long started = Stopwatch.GetTimestamp();
-            var frame = CaptureFrameRefresh.Read(capture, requested: true) ??
-                throw new IOException("The physical display did not return a frame");
-            byte[] source = capture.ReadPixels(frame);
-            metrics?.Add("capture", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-            started = Stopwatch.GetTimestamp();
-            byte[] encoded = encoder.Encode(source, width, height, deadline.Token);
-            metrics?.Add("encode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-            started = Stopwatch.GetTimestamp();
             decoder.DecodeInto(encoded, width, height, output, deadline.Token);
             metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             metrics?.Frame(encoded.Length);
         }
-        var result = metrics!.Snapshot(0, 0);
-        if (result.Frames != measured || result.ApplicationBytes == 0 ||
-            result.Stages.Any(stage => stage.Samples != measured))
+        Report("physical", width, height, metrics!.Snapshot(0, 0));
+    }
+
+    public static async Task RunTls()
+    {
+        WindowsSessionAccess.EnsureAllowed();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = deadline.Token;
+        var codec = H264444Codec.Probe(decode: true, token) ??
+            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+        var selection = new WindowsDisplaySelection(null);
+        int width = selection.Bounds.Width, height = selection.Bounds.Height;
+        using var certificate = SessionCertificate.Create();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new TcpClient(AddressFamily.InterNetwork);
+        await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, token);
+        using var server = await listener.AcceptTcpClientAsync(token);
+        client.NoDelay = server.NoDelay = true;
+        using var receiver = new SslStream(client.GetStream(), false, (_, peer, _, _) =>
+            peer is not null && peer.GetRawCertData().AsSpan().SequenceEqual(certificate.RawData));
+        using var sender = new SslStream(server.GetStream());
+        await Task.WhenAll(
+            sender.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, token),
+            receiver.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "RelaxDesk" }, token));
+        var sent = Task.Run(Produce, token);
+        var decoded = Task.Run(Consume, token);
+        await Task.WhenAll(sent, decoded);
+        if (sent.Result.ApplicationBytes != decoded.Result.ApplicationBytes)
+            throw new IOException("4:4:4 loopback payload totals differ");
+        Report("TLS sender", width, height, sent.Result);
+        Report("TLS receiver", width, height, decoded.Result);
+
+        PipelineSnapshot Produce()
+        {
+            using var capture = new GdiCaptureBackend(selection);
+            using var encoder = codec.CreateEncoder();
+            var channel = new TcpTlsVideoChannel(sender, displayGeneration: false, videoGeneration: false);
+            PipelineMetrics? metrics = null;
+            for (int i = 0; i < Warmup + Measured; i++)
+            {
+                if (i == Warmup) metrics = new();
+                byte[] payload = CaptureAndEncode(capture, encoder, width, height, metrics, token);
+                long started = Stopwatch.GetTimestamp();
+                channel.Write(new(MediaCodec.H264444, i + 1, i * 333_333L, width, height, true, false, 0, 0, [], payload), token)
+                    .GetAwaiter().GetResult();
+                metrics?.Add("tls_write", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                metrics?.Frame(payload.Length);
+            }
+            return metrics!.Snapshot(0, 0);
+        }
+
+        PipelineSnapshot Consume()
+        {
+            using var decoder = codec.CreateDecoder();
+            var channel = new TcpTlsVideoChannel(receiver, displayGeneration: false, videoGeneration: false);
+            var output = new byte[checked(width * height * 4)];
+            PipelineMetrics? metrics = null;
+            for (int i = 0; i < Warmup + Measured; i++)
+            {
+                if (i == Warmup) metrics = new();
+                var frame = channel.Read(token).GetAwaiter().GetResult();
+                if (frame.Sequence != i + 1 || frame.Codec != MediaCodec.H264444 || !frame.KeyFrame ||
+                    frame.Width != width || frame.Height != height)
+                    throw new IOException("Unexpected 4:4:4 loopback frame");
+                long started = Stopwatch.GetTimestamp();
+                decoder.DecodeInto(frame.Data, width, height, output, token);
+                metrics?.Add("decode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                metrics?.Frame(frame.Data.Length);
+            }
+            return metrics!.Snapshot(0, 0);
+        }
+    }
+
+    static byte[] CaptureAndEncode(ICaptureBackend capture, H264444Codec.Encoder encoder, int width, int height,
+        PipelineMetrics? metrics, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        long started = Stopwatch.GetTimestamp();
+        var frame = CaptureFrameRefresh.Read(capture, requested: true) ??
+            throw new IOException("The physical display did not return a frame");
+        byte[] source = capture.ReadPixels(frame);
+        metrics?.Add("capture", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        started = Stopwatch.GetTimestamp();
+        byte[] payload = encoder.Encode(source, width, height, token);
+        metrics?.Add("encode", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        return payload;
+    }
+
+    static void Report(string name, int width, int height, PipelineSnapshot result)
+    {
+        if (result.Frames != Measured || result.ApplicationBytes == 0 ||
+            result.Stages.Any(stage => stage.Samples != Measured))
             throw new IOException("The physical 4:4:4 probe did not complete every measured frame");
         var rate = PipelineRate.Between(null, result);
         Console.WriteLine(FormattableString.Invariant(
-            $"4:4:4 physical {width}x{height} frames={result.Frames} fps={rate.FramesPerSecond:F2} payload_bytes={result.ApplicationBytes} payload_mbps={rate.ApplicationMegabitsPerSecond:F3}"));
+            $"4:4:4 {name} {width}x{height} frames={result.Frames} fps={rate.FramesPerSecond:F2} payload_bytes={result.ApplicationBytes} payload_mbps={rate.ApplicationMegabitsPerSecond:F3}"));
         foreach (var stage in result.Stages)
             Console.WriteLine(FormattableString.Invariant(
                 $"{stage.Name} p50_ms={stage.P50Milliseconds:F2} p95_ms={stage.P95Milliseconds:F2}"));
