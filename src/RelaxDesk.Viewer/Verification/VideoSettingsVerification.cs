@@ -829,15 +829,34 @@ public sealed partial class ViewerWindow
             {
                 var timings = output.Split('\n').Where(line => line.StartsWith("video_settings generation=", StringComparison.Ordinal) &&
                     line.Contains("apply_to_keyframe_ms=", StringComparison.Ordinal)).ToArray();
-                int expectedChanges = mode switch { "video-policy" => 1, "window-resolution-gpu" => 5, _ => 4 };
+                int expectedChanges = mode switch { "video-policy" => 3, "window-resolution-gpu" => 5, _ => 4 };
                 if (timings.Length < expectedChanges)
                     throw new IOException("Host did not report configuration transition timings");
-                if (mode == "video-policy" && timings.Any(line => !line.Contains("codec=H264 ", StringComparison.Ordinal) ||
-                    !line.Contains("mft_init_ms=0.00 ", StringComparison.Ordinal)))
+                if (mode == "video-policy" &&
+                    (!timings[0].StartsWith("video_settings generation=2 ", StringComparison.Ordinal) ||
+                     !timings[0].Contains("mft_init_ms=0.00 ", StringComparison.Ordinal) ||
+                     timings.Any(line => !line.Contains("codec=H264 ", StringComparison.Ordinal))))
                     throw new IOException("An unchanged effective video configuration recreated the H.264 encoder");
                 if (mode != "video-policy" && !timings[^1].Contains("mft_init_ms=0.00 ", StringComparison.Ordinal))
                     throw new IOException("An unchanged encoded size recreated the H.264 encoder");
                 foreach (string timing in timings)
+                    Console.WriteLine(timing.Split(" correlation_id=", StringSplitOptions.None)[0].TrimEnd());
+            }
+            if (mode == "video-rate-control")
+            {
+                const string rebuildPrefix = "adaptive_bitrate target=2000000 ceiling=2000000 applied=True method=recreate ";
+                const string initField = "mft_init_ms=";
+                var lines = output.Split('\n');
+                string? rebuild = lines.SingleOrDefault(line => line.StartsWith(rebuildPrefix, StringComparison.Ordinal));
+                string? settings = lines.SingleOrDefault(line => line.StartsWith("video_settings generation=2 ", StringComparison.Ordinal));
+                string? init = rebuild?.Split(' ').SingleOrDefault(field => field.StartsWith(initField, StringComparison.Ordinal));
+                if (rebuild is null || settings is null || init is null ||
+                    !double.TryParse(init[initField.Length..],
+                        System.Globalization.CultureInfo.InvariantCulture, out double initMs) || initMs <= 0 ||
+                    !rebuild.Contains("previous_dispose_ms=", StringComparison.Ordinal) ||
+                    !settings.Contains($"{init} ", StringComparison.Ordinal))
+                    throw new IOException("Changing the VBR target did not report the replacement in the configuration timing");
+                foreach (string timing in new[] { rebuild, settings })
                     Console.WriteLine(timing.Split(" correlation_id=", StringSplitOptions.None)[0].TrimEnd());
             }
             if (mode is "software-encode" or "hardware-encode-fallback")

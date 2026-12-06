@@ -2499,15 +2499,29 @@ internal static class VideoHostSession
                         bitrateOnlySettingsChange = false;
                         try
                         {
-                            var replacement = new H264Encoder(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
-                                encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, gopSeconds, activeRateControl,
-                                activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0);
+                            H264Encoder replacement;
+                            double encoderInitMs;
+                            long encoderInitStarted = Stopwatch.GetTimestamp();
+                            try
+                            {
+                                replacement = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
+                                    encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, gopSeconds, activeRateControl,
+                                    activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0);
+                            }
+                            finally
+                            {
+                                encoderInitMs = Stopwatch.GetElapsedTime(encoderInitStarted).TotalMilliseconds;
+                                if (videoSettingsApplyStarted != 0) videoSettingsEncoderInitMs += encoderInitMs;
+                            }
                             var previousEncoder = encoder;
                             encoder = replacement;
+                            long disposeStarted = Stopwatch.GetTimestamp();
                             previousEncoder.Dispose();
+                            double disposeMs = Stopwatch.GetElapsedTime(disposeStarted).TotalMilliseconds;
                             configuredBitrate = desiredBitrate; rejectedBitrate = 0;
                             awaitBitrateKeyFrame = true; force = true;
-                            HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied=True method=recreate previous_hresult=0x{bitrateStatus:X8}");
+                            HostSessionLog.Write(FormattableString.Invariant(
+                                $"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied=True method=recreate previous_hresult=0x{bitrateStatus:X8} mft_init_ms={encoderInitMs:F2} previous_dispose_ms={disposeMs:F2}"));
                             ReportRateControl(encoder, desiredBitrate);
                         }
                         catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
