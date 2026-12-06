@@ -28,8 +28,11 @@ public static class CaptureRefreshContracts
         capture.Fresh=true;Check(CaptureFrameRefresh.Read(capture,true) is not null&&capture.CachedReads==1);
         capture.Fail=true;bool failed=false;try{CaptureFrameRefresh.Read(capture,true);}catch(IOException){failed=true;}Check(failed&&capture.CachedReads==1);
         Check(capture.CaptureWaits is [100, 0, 0, 0]);
+        using var idle = new FakeCapture();
+        Check(CaptureFrameRefresh.Read(idle, false, normalWaitMilliseconds: 16) is null &&
+            idle.CaptureWaits is [16] && idle.CachedReads == 0);
         using var cold = new FakeCapture { HasCache = false, WaitForFirstFrame = true };
-        Check(CaptureFrameRefresh.Read(cold, true)?.Bgra is [1, 2, 3, 4] &&
+        Check(CaptureFrameRefresh.Read(cold, true, normalWaitMilliseconds: 16)?.Bgra is [1, 2, 3, 4] &&
             cold.CaptureWaits is [0, 100] && cold.CachedReads == 1);
         var initialMeta = new CaptureMetadata(100, 1, [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []);
         Check(initialMeta.Classify(0) == CaptureChangeKind.DesktopChanged);

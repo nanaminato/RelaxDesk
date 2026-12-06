@@ -283,11 +283,14 @@ if (args is ["--admin-input-diagnose"])
     Environment.ExitCode = readyForLocalApproval ? 0 : 2;
     return;
 }
-if (args is ["--dxgi-idle-sample", var sampleSeconds])
+if (args is ["--dxgi-idle-sample", var sampleSeconds, ..] && args.Length <= 3)
 {
     if (!int.TryParse(sampleSeconds, out int sampleDuration) || sampleDuration is < 1 or > 60)
         throw new ArgumentException("DXGI idle sample duration must be 1–60 seconds");
-    DxgiIdleSample.Run(TimeSpan.FromSeconds(sampleDuration));
+    int waitMilliseconds = 100;
+    if (args.Length == 3 && (!int.TryParse(args[2], out waitMilliseconds) || waitMilliseconds is < 1 or > 1000))
+        throw new ArgumentException("DXGI idle capture wait must be 1–1000 milliseconds");
+    DxgiIdleSample.Run(TimeSpan.FromSeconds(sampleDuration), waitMilliseconds);
     return;
 }
 if (args is ["--capture-diagnose"])

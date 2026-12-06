@@ -124,6 +124,8 @@ Windows Viewer 的 `--physical-444-bitmap-contracts` 将本机 HDR 桌面捕获�
 
 请求关键帧或应用新视频配置时，Host 先立即查询可用的新帧，然后复用已保留的画面。首次采集无缓存时仍等待真实帧。用 `--physical-retained-refresh` 在同一 2560×1440 HDR 静止桌面交替执行 12 对刷新。24 次均返回初始保留画面。获取阶段 P50/P95 从 107.474/110.378 ms 降到 0.205/0.378 ms，仅测请求已到达采集路径后的取帧时间。
 
+Host 主画面的常规原生采集等待设为 16 ms，以便更早检查关键帧和画面配置请求。首次取帧及静止画面补帧继续使用默认等待。2560×1440 静止 HDR 实屏的 WGC 对照按 100、16、16、100 ms 顺序各采样 6 秒。默认配置的等待 P50/P95 为 108.92–109.07/111.27–111.43 ms，16 ms 配置为 30.81–30.86/31.79–31.92 ms。每秒采样从约 9 次增至约 35 次，进程 CPU 占单逻辑核心的比例从 0–0.51% 增至 0.52–1.30%。探针包含 WGC 光标采样，四轮均未产生新帧或像素拷贝。可用 `RelaxDesk.Host.exe --dxgi-idle-sample 6 100` 和 `RelaxDesk.Host.exe --dxgi-idle-sample 6 16` 复测。此处测得的是采集循环等待，SDR DXGI 与端到端呈现仍待实测。
+
 另用 FFmpeg 9.1 临时对照原有帧标记加 BGR24 双管道与 PPM 单管道。两者使用同一 FLV 输入和两条滤镜线程。PPM 输出参数为 `-c:v ppm -threads 1 -pix_fmt rgb24 -fps_mode passthrough -f image2pipe -flush_packets 1 pipe:1`。读端校验 FFmpeg 的 P6 尺寸头和 RGB24 长度，再原地扩展为 BGRA。每种输入将同一个编码帧按 BGR24、PPM、PPM、BGR24 顺序各预热一帧、计时 24 帧。各轮输出的 BGRA 像素摘要一致。
 
 | 输入 | BGR24 双管道 P50 / P95 | PPM 单管道 P50 / P95 |

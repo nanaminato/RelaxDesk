@@ -2332,6 +2332,9 @@ internal static class VideoHostSession
                     previousDrops = currentDrops;
                     bool forceForQueueDrop = queueKeyFramePending && clock.ElapsedMilliseconds >= nextQueueKeyFrame;
                     bool refresh = forceRequested || forceNextKeyFrame || forceForQueueDrop || video?.Pending is not null;
+                    // Recheck session control promptly when the native capture is waiting on an idle desktop.
+                    // Keep the normal wait while sending the final refinement frames after a desktop change.
+                    int captureWaitMilliseconds = capture is DxgiCaptureBackend && pendingStaticSettleFrames == 0 ? 16 : 100;
                     bool isStaticSettle = false;
                     if (backend == "test-pointer-sync" && clock.ElapsedMilliseconds >= nextSyntheticPointerMs && syntheticPointerStep < SyntheticPointerStepCount && (sequence > 0 || syntheticPointerStep == 0))
                     {
@@ -2341,7 +2344,8 @@ internal static class VideoHostSession
                         EmitPointer(pointerTracker?.Observe(syntheticPointer, CurrentDisplayGeneration(), isDxgi: true), "synthetic");
                     }
                     var frame = serviceSecure ? new CapturedFrame(serviceFrame!.Width,serviceFrame.Height,serviceFrame.Pixels,
-                        new(Stopwatch.GetTimestamp(),1,[],[],serviceFrame.PointerX-displaySelection!.Bounds.X,serviceFrame.PointerY-displaySelection.Bounds.Y,false,CaptureMetadata.HostManagedPointer,0,0,0,0,0,[])) : synthetic ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&sequence>0?(refresh?staticFrame:null):new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)), backend == "test-pointer-sync" ? SyntheticPointerMetadata(1) : new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, [])) : CaptureFrameRefresh.Read(capture!,refresh);
+                        new(Stopwatch.GetTimestamp(),1,[],[],serviceFrame.PointerX-displaySelection!.Bounds.X,serviceFrame.PointerY-displaySelection.Bounds.Y,false,CaptureMetadata.HostManagedPointer,0,0,0,0,0,[])) : synthetic ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&sequence>0?(refresh?staticFrame:null):new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)), backend == "test-pointer-sync" ? SyntheticPointerMetadata(1) : new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []))
+                        : CaptureFrameRefresh.Read(capture!, refresh, captureWaitMilliseconds);
                     if (frame is null && !synthetic && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 && codec == MediaCodec.H264 && encoder is not null && capture?.CachedFrame() is { } settleFrame)
                     {
                         frame = settleFrame;

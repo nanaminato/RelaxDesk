@@ -154,9 +154,9 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
 
 public static class CaptureFrameRefresh
 {
-    public static CapturedFrame? Read(ICaptureBackend capture,bool requested)
+    public static CapturedFrame? Read(ICaptureBackend capture, bool requested, int normalWaitMilliseconds = 100)
     {
-        if (!requested) return capture.Capture();
+        if (!requested) return capture.Capture(normalWaitMilliseconds);
         // A refresh can encode the last owned image, but give any ready frame priority.
         return capture.Capture(0) ?? capture.CachedFrame() ?? capture.Capture();
     }
