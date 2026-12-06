@@ -29,15 +29,15 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     readonly Action? releaseInput;
     string mediaPath = "";
     readonly record struct PresentedEncoderFrame(long Sequence, int Generation, MediaCodec Codec, bool Hardware,
-        int Width, int Height, bool Gpu, string? Fallback);
+        int Width, int Height, bool Gpu, string? Fallback, bool? HardwareDecoded);
     readonly List<(long Sequence, VideoEncoderStatus Status)> encoderHistory = new(8);
     PresentedEncoderFrame? lastEncoderFrame;
-    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, VideoEncoderStatus? Status)? lastMediaPath;
+    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, bool? HardwareDecoded, VideoEncoderStatus? Status)? lastMediaPath;
     internal string MediaPathText => mediaPath;
-    public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null)
+    public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null, bool? hardwareDecoded = null)
     {
         lastEncoderFrame = new(frame.Sequence, frame.VideoGeneration, VideoEncoderStatusProtocol.BaseCodec(frame.Codec),
-            frame.HardwareEncoded, frame.Width, frame.Height, gpu, fallback);
+            frame.HardwareEncoded, frame.Width, frame.Height, gpu, fallback, frame.Codec == MediaCodec.H264 ? hardwareDecoded : null);
         RefreshMediaPath(lastEncoderFrame.Value);
     }
 
@@ -62,13 +62,15 @@ internal sealed partial class SessionToolbar : Window, IDisposable
                 details = status;
             break;
         }
-        var current = (frame.Codec, frame.Hardware, frame.Gpu, frame.Fallback, details);
+        var current = (frame.Codec, frame.Hardware, frame.Gpu, frame.Fallback, frame.HardwareDecoded, details);
         if (lastMediaPath == current) return;
         lastMediaPath = current;
         string encoding = frame.Codec == MediaCodec.DeflateBgra
             ? Strings.Get("Viewer.PictureLossless")
             : (frame.Codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.Hardware ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
         mediaPath = encoding + " · " + (frame.Gpu ? Strings.Get("Viewer.DisplayModeGpu") : Strings.Get("Ui.SessionToolbar.Text022"));
+        if (frame.HardwareDecoded is bool hardwareDecoded)
+            mediaPath += " · " + Strings.Get(hardwareDecoded ? "Viewer.HardwareDecodingActive" : "Viewer.SoftwareDecodingActive");
         string? encoderFallback = null;
         string? formatFallback = frame.Fallback;
         if (details is { } info)

@@ -144,6 +144,8 @@
     "Viewer.DecodeAuto": "自動",
     "Viewer.DecodeHardware": "ハードウェア優先",
     "Viewer.DecodeSoftware": "ソフトウェアのみ",
+    "Viewer.HardwareDecodingActive": "ハードウェアデコード",
+    "Viewer.SoftwareDecodingActive": "ソフトウェアデコード",
     "Viewer.GpuRendering": "GPU 表示",
     "Viewer.GpuRenderingTip": "GPU 表示が利用できない場合は自動的に互換モードになります。",
     "Viewer.KeepConnectedOnTopology": "画面構成変更時も接続を維持",

@@ -367,7 +367,7 @@ public sealed partial class ViewerWindow : Window
         int lastTimedCpuVideoGeneration = -1;
         int lastTimedGpuVideoGeneration = -1;
         void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null,
-            long receivedAt = 0)
+            long receivedAt = 0, bool hardwareDecoded = false)
         {
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
             if (!gpu && frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedCpuVideoGeneration)
@@ -403,7 +403,7 @@ public sealed partial class ViewerWindow : Window
                     ? highChroma is null ? "Viewer.Picture444LocalFallback" : negotiated444
                         ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"
                     : null;
-                sessionToolbar?.SetMediaPath(frame, gpu, fallback);
+                sessionToolbar?.SetMediaPath(frame, gpu, fallback, hardwareDecoded);
                 if (fallback is not null && fallback != displayedChromaWarning)
                 {
                     displayedChromaWarning = fallback;
@@ -456,7 +456,7 @@ public sealed partial class ViewerWindow : Window
             if(!viewportInputReady)ApplyViewport(); metrics.Add("decode", frame.DecodeMilliseconds);
             metrics.Add("readback", frame.Timing.ReadbackMs); metrics.Add("decode_to_render_submit", Stopwatch.GetElapsedTime(frame.DecodedAt).TotalMilliseconds);
             metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(submission.ReceivedAt).TotalMilliseconds);
-            Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport);
+            Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport, hardwareDecoded: frame.HardwareDecoded);
             if (!lockedConsoleInput && ThumbnailFrame is { } thumbnail)
             {
                 ThumbnailFrame = null;
@@ -903,7 +903,7 @@ public sealed partial class ViewerWindow : Window
                     if (!connection.SupportsPointerSync)
                         nativeView!.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), surface.Metadata);
                     metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(retainedReceivedAt).TotalMilliseconds);
-                    Presented(true, frame, surface.DecodeMilliseconds, viewport, retainedTransport, retainedReceivedAt);
+                    Presented(true, frame, surface.DecodeMilliseconds, viewport, retainedTransport, retainedReceivedAt, hardwareDecoded: true);
                 }
                 void CollectRenderState()
                 {

@@ -144,6 +144,8 @@
     "Viewer.DecodeAuto": "Automatic",
     "Viewer.DecodeHardware": "Prefer hardware",
     "Viewer.DecodeSoftware": "Software only",
+    "Viewer.HardwareDecodingActive": "Hardware decoding",
+    "Viewer.SoftwareDecodingActive": "Software decoding",
     "Viewer.GpuRendering": "GPU rendering",
     "Viewer.GpuRenderingTip": "Automatically falls back to compatibility mode when GPU rendering is unavailable.",
     "Viewer.KeepConnectedOnTopology": "Stay connected when displays change",

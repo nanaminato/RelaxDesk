@@ -305,6 +305,9 @@ public sealed partial class ViewerWindow
                     var windowStats = window.statisticsSource?.Invoke() ?? throw new IOException("Window statistics unavailable");
                     if (gpuMode && (windowStats.GpuFrames < 5 || windowStats.CpuFrames != 0 || windowStats.ReadbackBytes != 0))
                         throw new IOException("GPU resolution switch fell back or read pixels back to the CPU");
+                    if (gpuMode && window.sessionToolbar?.MediaPathText.Contains(
+                        RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareDecodingActive"), StringComparison.Ordinal) != true)
+                        throw new IOException("Media path did not report the active GPU decoder");
                     string stageName = gpuMode ? "decode_h264_gpu_generation_start" : "decode_h264_generation_start";
                     var firstDecodes = windowStats.Pipeline.Stages.SingleOrDefault(stage => stage.Name == stageName);
                     if (firstDecodes is not { Samples: >= 5, P50Milliseconds: > 0 })
@@ -378,7 +381,9 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "software-decode" && (window.gpuViewportActive || window.nativeView is not null ||
                     window.preferences.DecodeMode != RelaxDesk.Windows.VideoDecodeMode.Software ||
-                    window.settingsCodec != MediaCodec.H264))
+                    window.settingsCodec != MediaCodec.H264 ||
+                    window.sessionToolbar?.MediaPathText.Contains(
+                        RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareDecodingActive"), StringComparison.Ordinal) != true))
                     throw new IOException("Software decoding did not select the H.264 bitmap path");
                 if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback")
                 {

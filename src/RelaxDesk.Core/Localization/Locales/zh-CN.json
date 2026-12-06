@@ -144,6 +144,8 @@
     "Viewer.DecodeAuto": "自动",
     "Viewer.DecodeHardware": "优先硬件",
     "Viewer.DecodeSoftware": "仅软件",
+    "Viewer.HardwareDecodingActive": "硬件解码",
+    "Viewer.SoftwareDecodingActive": "软件解码",
     "Viewer.GpuRendering": "GPU 显示",
     "Viewer.GpuRenderingTip": "GPU 显示不可用时自动使用兼容模式。",
     "Viewer.KeepConnectedOnTopology": "屏幕变更时保持连接",
