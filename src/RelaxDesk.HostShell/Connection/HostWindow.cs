@@ -38,7 +38,8 @@ internal sealed partial class HostWindow:Window
     static string AdminDeploymentNotice => Strings.Get("Ui.HostWindow.Text176");
     static string DesktopUnavailableNotice =>Strings.Get("Ui.HostWindow.Text079");
     string? displayedSessionId;
-    public HostWindow(string? hostApplication=null, DeviceTrustStore? trustStore=null, HostVideoPolicyStore? videoPolicyStore=null)
+    public HostWindow(string? hostApplication=null, DeviceTrustStore? trustStore=null, HostVideoPolicyStore? videoPolicyStore=null,
+        HostSessionLimitsStore? sessionLimitsStore = null)
     {
         deviceTrust = trustStore ?? DeviceTrustStore.CurrentUser();
         application=hostApplication??Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","Host","RelaxDesk.Host.exe"));
@@ -70,6 +71,7 @@ internal sealed partial class HostWindow:Window
 
         ConfigureDisplaySettings();
         ConfigureVideoPolicy(videoPolicyStore ?? HostVideoPolicyStore.CurrentUser());
+        ConfigureSessionLimits(sessionLimitsStore ?? HostSessionLimitsStore.CurrentUser());
         ConfigureLoginSettings();
         ConfigureSettingsWindow(openLogin, "Host.LoginSettings", loginSettings);
         ConfigureServiceSettings();

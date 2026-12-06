@@ -7,6 +7,11 @@ internal static class HostSessionDuration
     public const string Variable = "RELAXDESK_MAX_SESSION_MINUTES";
     public const string IdleVariable = "RELAXDESK_IDLE_SESSION_MINUTES";
 
+    public static TimeSpan? Resolve(string variable, int savedMinutes) =>
+        Environment.GetEnvironmentVariable(variable) is { } value
+            ? Parse(value, variable)
+            : savedMinutes == 0 ? null : TimeSpan.FromMinutes(savedMinutes);
+
     public static TimeSpan? Parse(string? value, string variable = Variable)
     {
         if (string.IsNullOrEmpty(value) || value == "0") return null;
@@ -23,6 +28,14 @@ internal static class HostSessionDuration
 
     public static async Task Verify()
     {
+        const string verificationVariable = "RELAXDESK_SESSION_DURATION_VERIFICATION_OVERRIDE";
+        Environment.SetEnvironmentVariable(verificationVariable, null);
+        if (Resolve(verificationVariable, 60) != TimeSpan.FromHours(1) || Resolve(verificationVariable, 0) is not null)
+            throw new InvalidOperationException("Saved session duration was not applied.");
+        Environment.SetEnvironmentVariable(verificationVariable, "0");
+        if (Resolve(verificationVariable, 60) is not null)
+            throw new InvalidOperationException("An explicit environment override must take precedence.");
+        Environment.SetEnvironmentVariable(verificationVariable, null);
         if (Parse(null) is not null || Parse("0") is not null ||
             Parse("1") != TimeSpan.FromMinutes(1) || Parse("1440") != TimeSpan.FromDays(1))
             throw new InvalidOperationException("Unexpected session duration bounds.");

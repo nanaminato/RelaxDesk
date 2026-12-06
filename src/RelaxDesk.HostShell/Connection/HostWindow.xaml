@@ -257,6 +257,22 @@
                             </DockPanel>
                         </StackPanel>
                     </Border>
+                    <Border Style="{StaticResource HostCard}">
+                        <StackPanel>
+                            <TextBlock Text="{ui:Loc Host.SessionLimits}" Style="{StaticResource SectionTitle}" />
+                            <TextBlock Text="{ui:Loc Host.SessionLimitsHint}" Style="{StaticResource Overview}" TextWrapping="Wrap" />
+                            <Label Content="{ui:Loc Host.MaximumSessionMinutes}" Target="{Binding ElementName=maximumSessionMinutes}" />
+                            <TextBox x:Name="maximumSessionMinutes" MaxLength="4" />
+                            <Label Content="{ui:Loc Host.IdleSessionMinutes}" Target="{Binding ElementName=idleSessionMinutes}" />
+                            <TextBox x:Name="idleSessionMinutes" MaxLength="4" />
+                            <DockPanel Margin="0,12,0,0">
+                                <Button x:Name="saveSessionLimits" DockPanel.Dock="Right" Content="{ui:Loc Common.Save}"
+                                        AutomationProperties.Name="{ui:Loc Host.SessionLimits}" Margin="12,0,0,0" />
+                                <TextBlock x:Name="sessionLimitsNotice" Style="{StaticResource Overview}" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
                     <Border x:Name="loginSection" Style="{StaticResource HostCard}">
                         <DockPanel>
                             <Button x:Name="openLogin" DockPanel.Dock="Right" Content="{ui:Loc Common.OpenSettings}" VerticalAlignment="Center" MinWidth="104" AutomationProperties.Name="{ui:Loc Ui.HostWindow.xamlAutomationProperties.Text239}" />

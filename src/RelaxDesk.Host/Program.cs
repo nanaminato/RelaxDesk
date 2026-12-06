@@ -390,10 +390,9 @@ try
 {
     if (!syntheticBackend)
     {
-        var maximumSessionDuration = HostSessionDuration.Parse(
-            Environment.GetEnvironmentVariable(HostSessionDuration.Variable));
-        var idleSessionDuration = HostSessionDuration.Parse(
-            Environment.GetEnvironmentVariable(HostSessionDuration.IdleVariable), HostSessionDuration.IdleVariable);
+        var limits = HostSessionLimitsStore.CurrentUser().Load();
+        var maximumSessionDuration = HostSessionDuration.Resolve(HostSessionDuration.Variable, limits.MaximumMinutes);
+        var idleSessionDuration = HostSessionDuration.Resolve(HostSessionDuration.IdleVariable, limits.IdleMinutes);
         using var admissionStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         await new HostAdmission(mediaIdentity, shell!, verifier!, backend, selectedFileRoot,
             fileResumes, selectedDisplay, admissionStop.Token, maximumSessionDuration: maximumSessionDuration,
