@@ -55,6 +55,7 @@ public sealed partial class ViewerWindow
             return await host.StandardOutput.ReadToEndAsync(timeout.Token);
         });
         var window=new ViewerWindow{ShowActivated=false};Task? running=null;TestAudioSink? audio=null;
+        window.chromaStageTimingForVerification = mode == "h264-444";
         int workerTerminated = 0;
         if (mode == "h264-444-decoder-restart")
             window.decoderForVerification = (decoder, frame) =>
@@ -560,8 +561,8 @@ public sealed partial class ViewerWindow
                             using var zip = System.IO.Compression.ZipFile.OpenRead(bundlePath);
                             using var entry = (zip.GetEntry("session.json") ?? throw new IOException("Session entry missing")).Open();
                             using var json = System.Text.Json.JsonDocument.Parse(entry);
-                            var exported = json.RootElement.GetProperty("pipeline").GetProperty("stages").EnumerateArray()
-                                .Single(stage => stage.GetProperty("name").GetString() == "decode_h264_444");
+                            var stages = json.RootElement.GetProperty("pipeline").GetProperty("stages");
+                            var exported = stages.EnumerateArray().Single(stage => stage.GetProperty("name").GetString() == "decode_h264_444");
                             int samples = exported.GetProperty("samples").GetInt32();
                             double p50 = exported.GetProperty("p50Milliseconds").GetDouble();
                             double p95 = exported.GetProperty("p95Milliseconds").GetDouble();
@@ -569,6 +570,16 @@ public sealed partial class ViewerWindow
                                 throw new IOException("Diagnostic bundle contains invalid 4:4:4 timings");
                             Console.WriteLine(FormattableString.Invariant(
                                 $"PASS diagnostic ZIP 4:4:4 decode samples={samples} p50_ms={p50:F2} p95_ms={p95:F2}"));
+                            foreach (string name in new[] { "frame_header", "pixel_pipe", "bgr_expand" })
+                            {
+                                var stage = stages.EnumerateArray().Single(item => item.GetProperty("name").GetString() == $"decode_h264_444_{name}");
+                                double median = stage.GetProperty("p50Milliseconds").GetDouble();
+                                double tail = stage.GetProperty("p95Milliseconds").GetDouble();
+                                if (stage.GetProperty("samples").GetInt32() < 60 || median <= 0 || tail < median)
+                                    throw new IOException($"Diagnostic bundle contains invalid 4:4:4 {name} timings");
+                                Console.WriteLine(FormattableString.Invariant(
+                                    $"PASS diagnostic ZIP 4:4:4 {name} p50_ms={median:F2} p95_ms={tail:F2}"));
+                            }
                         }
                         finally
                         {
@@ -576,7 +587,7 @@ public sealed partial class ViewerWindow
                             File.Delete(bundlePath);
                         }
                     }
-                    else if (window.statisticsSource?.Invoke().Pipeline.Stages.Any(stage => stage.Name == "decode_h264_444") != false)
+                    else if (window.statisticsSource?.Invoke().Pipeline.Stages.Any(stage => stage.Name.StartsWith("decode_h264_444", StringComparison.Ordinal)) != false)
                         throw new IOException("4:2:0 fallback reported a 4:4:4 decode sample");
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode} negotiated and rendered: {media}");

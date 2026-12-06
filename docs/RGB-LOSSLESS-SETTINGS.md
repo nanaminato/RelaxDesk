@@ -132,6 +132,8 @@ Windows Viewer 的 `--physical-444-bitmap-contracts` 将本机 HDR 桌面捕获�
 
 该回环契约也会打开实际的连接统计窗口，通过导出按钮生成临时 ZIP，再从 `session.json` 校验 4:4:4 阶段。一次导出实测含 64 个解码样本，P50/P95 为 3.57/4.28 ms。
 
+连接前启用 Viewer「详细」诊断时，导出的 `pipeline.stages` 还包含 `decode_h264_444_frame_header`、`decode_h264_444_pixel_pipe` 和 `decode_h264_444_bgr_expand`。各项分别记录帧标记等待、像素管道读取和 BGRA 扩展。合成回环的导出契约分别观测到 1.83/2.11、1.59/2.01 和 0.21/0.48 ms 的 P50/P95。4:2:0 回退不会生成这些样本。
+
 `RelaxDesk.Smoke.exe --h264-444-resize` 使用同一编码器和解码器对象依次处理 720p、1080p、720p，每档四帧。12 帧的 BGR24 解码并扩展后的像素均与逐帧重新启动的 BGRA 解码一致。本机测得三档首帧解码耗时分别为 34.88、51.26、43.11 ms，随后三帧的平均值分别为 3.45、7.92、3.44 ms。该用例测量解码过程重启与复用，未计入采集、网络或 Viewer 呈现。
 
 对于未内置 FFmpeg 的 Viewer 源码构建，保留 `RELAXDESK_FFMPEG_444` 后运行 `--video-settings-contracts <Host.dll> h264-444-fallback`。夹具先启动 Host，让 Host 继承该路径，再清除 Viewer 进程中的路径。本机回环确认 Viewer 显示本地探测失败原因，呈现 4:2:0，并且没有记录 `decode_h264_444`。

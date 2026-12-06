@@ -168,6 +168,7 @@ public sealed partial class ViewerWindow : Window
     CancellationTokenSource? session; long sequence;
     Action<MediaFrame>? pointerFrameForVerification;
     Action<MediaDecoder, MediaFrame>? decoderForVerification;
+    bool chromaStageTimingForVerification;
     Func<MediaFrame, bool>? deferGpuPresentForVerification;
     bool requestPointerSyncForVerification = true;
     bool allowVideoScalingForVerification;
@@ -904,6 +905,8 @@ public sealed partial class ViewerWindow : Window
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
                 MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? !softwareDecode, highChroma, cancellation.Token); D3D11Renderer? renderer = null;
+                if (chromaStageTimingForVerification || DiagnosticLogSetting.Viewer.Detailed)
+                    decoder.EnableChromaStageTiming();
                 using var gpuOutputs = new DisplayGpuOutput(action => Dispatcher.BeginInvoke(action), displayGpuOutputForVerification);
                 DecodedSurface? retained = null; Task<MediaFrame>? pendingRead = null; Task? ioNotification = null;
                 bool retainedSubmitted = false;
@@ -1057,7 +1060,15 @@ public sealed partial class ViewerWindow : Window
                         if (pixels is not null)
                         {
                             if (frame.Codec == MediaCodec.H264444)
+                            {
                                 metrics.Add("decode_h264_444", pixels.DecodeMilliseconds);
+                                if (decoder.ChromaStageTiming is { } stages)
+                                {
+                                    metrics.Add("decode_h264_444_frame_header", stages.FrameHeaderMs);
+                                    metrics.Add("decode_h264_444_pixel_pipe", stages.PixelPipeMs);
+                                    metrics.Add("decode_h264_444_bgr_expand", stages.ExpandMs);
+                                }
+                            }
                             Interlocked.Add(ref readbackBytes, checked((long)pixels.Timing.ReadbackBytes));
                             if (!decoded.Write((pixels, transport, receivedAt))) pixels.Dispose();
                         }

@@ -65,6 +65,11 @@ public sealed class MediaDecoder : IDisposable
     public int Generation { get; private set; }
     public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true, H264444Codec? highChroma = null, CancellationToken cancellation = default)
     { this.requestKeyFrame = requestKeyFrame; this.diagnostic = diagnostic ?? (_ => { }); disableHardware = !preferHardware; chroma444 = highChroma?.CreateDecoder(); this.cancellation = cancellation; }
+    internal void EnableChromaStageTiming()
+    {
+        if (chroma444 is not null) chroma444.MeasureStages = true;
+    }
+    internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? ChromaStageTiming => chroma444?.LastStages;
     bool Prepare(MediaFrame frame)
     {
         bool reset = continuity.NeedsKeyFrame;
