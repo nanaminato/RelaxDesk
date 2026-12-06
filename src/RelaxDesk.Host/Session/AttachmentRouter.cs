@@ -22,9 +22,14 @@ internal sealed class AttachmentRouter
     readonly object sync = new();
     readonly Dictionary<(string Kind, string Ticket), Slot> slots = new();
 
-    internal sealed class Slot(AttachmentRouter owner, string kind, string ticket) : IDisposable
+    internal sealed class Slot(AttachmentRouter owner, string kind, string ticket,
+        Packet? expected = null, SessionTicket? oneUse = null) : IDisposable
     {
         internal readonly TaskCompletionSource<IncomingConnection> Connection = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool TryRoute(IncomingConnection connection) =>
+            (expected is null || connection.First == expected) &&
+            (oneUse is null || oneUse.Consume(connection.First.Text, DateTimeOffset.UtcNow)) &&
+            Connection.TrySetResult(connection);
         bool closed, detached;
         public void Detach()
         {
@@ -55,11 +60,19 @@ internal sealed class AttachmentRouter
 
     public Slot RegisterMicrophone(MicrophoneOffer offer) => Register(MicrophoneAttachment.BindKind, offer.Ticket);
 
-    Slot Register(string kind, string ticket)
+    public Slot RegisterDisplayVideo(SessionTicket ticket, DisplaySessionInfo layout, string displayId)
+    {
+        if (!DisplayWindowLayout.CalculateIndependent(layout).Any(region => region.DisplayId == displayId))
+            throw new InvalidDataException("Display video attachment is outside the session grant");
+        var expected = DisplayVideoChannel.AttachmentBinding(ticket.Value, displayId, layout.Generation);
+        return Register(expected.Kind, ticket.Value, expected, ticket);
+    }
+
+    Slot Register(string kind, string ticket, Packet? expected = null, SessionTicket? oneUse = null)
     {
         lock (sync)
         {
-            Slot slot = new(this, kind, ticket);
+            Slot slot = new(this, kind, ticket, expected, oneUse);
             slots.Add((kind, ticket), slot);
             return slot;
         }
@@ -75,13 +88,14 @@ internal sealed class AttachmentRouter
         if (connection.First.Text is not { Length: 64 } ticket) return false;
         lock (sync)
             return slots.TryGetValue((connection.First.Kind, ticket), out var slot)
-                && slot.Connection.TrySetResult(connection);
+                && slot.TryRoute(connection);
     }
 
     internal static bool IsAttachment(Packet packet) =>
         packet.Data is null && packet.Kind is ("media-v2" or TcpVideoFallbackProtocol.Bind or "data-v2" or "clipboard-v2" or "audio-v2" or
             "clipboard-pull-v1" or ClipboardRecoveryProtocol.BindKind or AudioRecoveryProtocol.BindKind or
-            FileRecoveryProtocol.BindKind or DirectControlMigration.BindKind or MicrophoneAttachment.BindKind);
+            FileRecoveryProtocol.BindKind or DirectControlMigration.BindKind or MicrophoneAttachment.BindKind or
+            DisplayVideoChannel.AttachmentKind);
 
     // The caller has already authorized the outer carrier for this session.
     // Preserve the inner Host TLS and attachment-ticket protocol on that carrier.

@@ -38,6 +38,26 @@ internal static class DirectControlTicketContract
 
         Console.WriteLine("PASS pinned TLS direct control attachment rejects malformed, wrong-channel and replayed bindings");
 
+        var layout = new DisplaySessionInfo(
+            [new("main", new(0, 0, 3840, 2160), 0, 96, 96, true, false),
+             new("left", new(-3840, 0, 3840, 2160), 0, 96, 96, false, false)],
+            ["main"], "main", 7);
+        var displayTicket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(15));
+        var displayBinding = DisplayVideoChannel.AttachmentBinding(displayTicket.Value, "main", 7);
+        using var displaySlot = router.RegisterDisplayVideo(displayTicket, layout, "main");
+        if (await Route(displayBinding with { DisplayId = "left" }) ||
+            await Route(displayBinding with { DisplayGeneration = 6 }) ||
+            await Route(displayBinding with { Width = 3840 }) ||
+            await Route(displayBinding with { Kind = "media-v2" }))
+            throw new InvalidOperationException("An invalid display attachment consumed the reserved slot");
+        if (!await Route(displayBinding) || (await displaySlot.Read(ct)).First != displayBinding || await Route(displayBinding))
+            throw new InvalidOperationException("Valid display attachment was refused or could be replayed");
+        var expired = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(-1));
+        using var expiredSlot = router.RegisterDisplayVideo(expired, layout, "main");
+        if (await Route(DisplayVideoChannel.AttachmentBinding(expired.Value, "main", 7)))
+            throw new InvalidOperationException("An expired display ticket was accepted");
+        Console.WriteLine("PASS pinned TLS display attachments enforce channel, display grant, generation, expiry and single use");
+
         async Task<bool> Route(Packet packet)
         {
             using var client = new TcpClient();

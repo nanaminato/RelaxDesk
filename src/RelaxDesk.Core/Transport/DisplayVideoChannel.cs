@@ -5,6 +5,7 @@ namespace RelaxDesk.Core;
 public sealed class DisplayVideoChannel : IVideoFrameChannel
 {
     const string BindKind = "display-media-bind-v1";
+    public const string AttachmentKind = "display-media-attach-v1";
     readonly DisplayWindowRegion region;
     readonly TcpTlsVideoChannel video;
 
@@ -16,6 +17,14 @@ public sealed class DisplayVideoChannel : IVideoFrameChannel
 
     public string DisplayId => region.DisplayId;
     public string TransportName => video.TransportName;
+
+    public static Packet AttachmentBinding(string ticket, string displayId, long generation)
+    {
+        if (!DeviceDirectoryProtocol.IsHash(ticket) || displayId.Length is < 1 or > 32 ||
+            displayId == "all" || generation is < 1 or > 1_000_000)
+            throw new InvalidDataException("Invalid display media attachment");
+        return new(AttachmentKind, Text: ticket, DisplayId: displayId, DisplayGeneration: generation);
+    }
 
     public static async Task<DisplayVideoChannel> Open(Stream stream, DisplaySessionInfo session, string displayId,
         int? maximumVideoHeight, CancellationToken cancellation)
