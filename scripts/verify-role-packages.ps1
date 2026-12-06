@@ -136,6 +136,12 @@ try {
         Confirm ($initialVideo.Contains('PASS initial video settings clamped in approval and used by the first generation')) 'Packaged initial video settings evidence missing'
         $initialViewer = Invoke-App 'packaged-viewer-video-policy' $viewerExe @('--video-settings-contracts', $hostExe, 'video-policy')
         Confirm ($initialViewer.Contains('PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason')) 'Packaged Viewer initial and live settings evidence missing'
+        Confirm ($initialViewer.Contains('PASS bitrate pacing displayed an effective 6 FPS and recovered to the negotiated 15 FPS')) 'Packaged bitrate pacing notice evidence missing'
+        $qualityBudget = Invoke-App 'packaged-quality-budget' $viewerExe @('--video-settings-contracts', $hostExe, 'video-quality-initial-budget')
+        Confirm ($qualityBudget.Contains('PASS unsolicited quality budget fallback presented CBR at generation 2')) 'Packaged quality-budget fallback evidence missing'
+        $qualityRgb = Invoke-App 'packaged-quality-budget-rgb-auto' $viewerExe @('--video-settings-contracts', $hostExe, 'video-quality-budget-rgb-auto')
+        Confirm ($qualityRgb.Contains('PASS Auto presented 1440p RGB after switching from UDP to TCP')) 'Packaged RGB transport fallback evidence missing'
+        Confirm ($qualityRgb.Contains('PASS CQ budget and CBR initialization failure presented RGB and the matching notice')) 'Packaged RGB encoder fallback evidence missing'
         $chroma = Invoke-App 'packaged-h264-444' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444')
         Confirm ($chroma.Contains('PASS sustained WPF 4:4:4 frames=60')) 'Packaged 4:4:4 presentation evidence missing'
         Confirm ($chroma -match 'PASS diagnostic ZIP 4:4:4 decode samples=[1-9][0-9]+') 'Packaged 4:4:4 diagnostic samples missing'
