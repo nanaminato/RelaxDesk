@@ -59,6 +59,8 @@ internal static class OfficeTextQuality
         Task.Run(() => Measure(reference, hardware, scrolling)).GetAwaiter().GetResult();
     }
 
+    public static void ExportReference(string path) => SaveBgraPng(path, RenderReference(), Width, Height);
+
     static void Measure(byte[] reference, bool hardware, bool scrolling)
     {
         const int gradientWidth = 256, gradientHeight = 128;

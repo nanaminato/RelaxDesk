@@ -825,6 +825,36 @@ unsigned count_h264_slices(const uint8_t* data, size_t bytes) {
     }
     return slices;
 }
+
+void write_mft_inventory(std::ostringstream& out, const GUID& subtype) {
+    const MFT_REGISTER_TYPE_INFO type{MFMediaType_Video, subtype};
+    out << '{';
+    bool first = true;
+    for (bool encoder : {true, false}) for (bool hardware : {true, false}) {
+        if (!first) out << ',';
+        first = false;
+        out << '"' << (encoder ? "encode" : "decode") << (hardware ? "_hardware" : "_software") << "\":";
+        IMFActivate** entries = nullptr;
+        UINT32 count = 0, activated = 0;
+        UINT32 flags = hardware ? MFT_ENUM_FLAG_HARDWARE : MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT;
+        HRESULT hr = MFTEnumEx(encoder ? MFT_CATEGORY_VIDEO_ENCODER : MFT_CATEGORY_VIDEO_DECODER,
+            flags | MFT_ENUM_FLAG_SORTANDFILTER, encoder ? nullptr : &type, encoder ? &type : nullptr, &entries, &count);
+        if (SUCCEEDED(hr)) {
+            for (UINT32 i = 0; i < count; ++i) {
+                ComPtr<IMFTransform> transform;
+                if (SUCCEEDED(entries[i]->ActivateObject(IID_PPV_ARGS(&transform)))) {
+                    ++activated;
+                    transform.Reset();
+                    entries[i]->ShutdownObject();
+                }
+                entries[i]->Release();
+            }
+        }
+        CoTaskMemFree(entries);
+        out << "{\"status\":" << hr << ",\"registered\":" << count << ",\"activated\":" << activated << '}';
+    }
+    out << '}';
+}
 }
 
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
@@ -1236,7 +1266,13 @@ RD int32_t rd_codec_capabilities(const char** json){
          <<",\"hevc_hw_encoder\":"<<(hevc_hw_encoder?"true":"false")
          <<",\"hevc_rext_444_input\":"<<(hevc_rext_444_input?"true":"false")
          <<",\"hevc_hw_decoder\":"<<(hevc_hw_decoder?"true":"false")
-         <<",\"android_mediacodec_444_compatible\":false}";
+         <<",\"android_mediacodec_444_compatible\":false,\"mft_inventory\":{\"h264\":";
+        write_mft_inventory(s, MFVideoFormat_H264);
+        s << ",\"hevc\":";
+        write_mft_inventory(s, MFVideoFormat_HEVC);
+        s << ",\"av1\":";
+        write_mft_inventory(s, MFVideoFormat_AV1);
+        s << "}}";
         report=s.str();*json=report.c_str();
     });
 }
