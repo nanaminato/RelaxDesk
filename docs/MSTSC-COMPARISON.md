@@ -115,7 +115,7 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 
 ### P1-1 码控与质量参数
 
-- CBR / VBR / 恒定质量（CQ）三选一；质量等级；GOP 秒数；B 帧（当前固定 0）；slice 数量（丢包鲁棒性，视 MFT 支持）。
+- CBR、峰值受限 VBR、恒定质量（CQ）、质量等级和 GOP 秒数已接入。B 帧维持 0 以满足低延迟顺序输出。两种本机 MFT 已验证 slice 控制，当前整帧传输仍会丢弃不完整的帧，保留编码器默认分片。[多 slice 实测](../benchmarks/2026-12-06-h264-slice-probe.md)
 - **动机**：CBR 在静态办公画面下浪费码率，在滚动时又可能不够；文字场景更吃质量而不是码率。MSTSC 不暴露这些，但 RelaxDesk 可以给出"默认自动 + 高级可调"。
 - **风险**：不同厂商 MFT 对属性支持差异大（设置失败必须可探测）；CQ 模式下码率不可控，弱网可能爆量，需要同时提供码率上限。
 
@@ -231,7 +231,7 @@ rd_encoder_set_bitrate`） |
 | 低延迟 | `CODECAPI_AVLowLatencyMode` | 现在固定开启 |
 | profile | `MF_MT_MPEG2_PROFILE`（High/Main） | 现在 High 优先、失败回落 Main |
 | 强制关键帧 | `CODECAPI_AVEncVideoForceKeyFrame` | 已有 |
-| slice 数 | `CODECAPI_AVEncSliceControlMode/Size`（视 MFT） | 新增，需逐 MFT 探测 |
+| slice 大小 | `CODECAPI_AVEncSliceControlMode/Size` | 软件和 Intel MFT 已实测，等待能受益的传输路径 |
 
 ## 6. 体验档位建议
 
@@ -261,7 +261,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 
 ## 8. UI 信息架构
 
-- **连接属性 → 画面**：档位（默认"办公"）、分辨率上限、显示/编码器"自动/硬件/软件"、解码"自动/GPU/软件"；"高级"展开码控、GOP、质量、slice。
+- **连接属性 → 画面**：体验档位、分辨率上限、编码和解码偏好。高级设置包含码控、GOP 和质量。
 - **会话菜单 → 画质**：档位、编码器（显示实际 MFT 名称）、分辨率、自动质量、统计入口；降级时在"画质"标题上加一次提示。
 - **设置 → 高级（全局默认）**：与连接属性相同的字段，作为新设备的默认值。
 - **Host → 共享策略**：§7 的表格。

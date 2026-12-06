@@ -5,6 +5,34 @@ using RelaxDesk.Core;
 
 internal static class DatagramVideoChecks
 {
+    public static async Task<int> VerifySliceLoss()
+    {
+        var packets = new List<ReadOnlyMemory<byte>>();
+        var channel = new DatagramVideoChannel(1200,
+            (data, _) => { packets.Add(data.ToArray()); return ValueTask.CompletedTask; },
+            _ => throw new InvalidOperationException("Sender does not receive video"), videoGeneration: true);
+        // Four recognizable NAL units. The transport intentionally treats their contents as opaque.
+        byte[] payload = new byte[4 * 1600];
+        Array.Fill(payload, (byte)0x55);
+        for (int slice = 0; slice < 4; slice++)
+            new byte[] { 0, 0, 1, 0x65 }.CopyTo(payload, slice * 1600);
+        var frame = new MediaFrame(MediaCodec.H264, 1, 50, 1280, 720, true, false,
+            0, 0, [], payload, VideoGeneration: 2);
+        await channel.Write(frame, CancellationToken.None);
+        var firstPacketCount = packets.Count;
+        if (firstPacketCount < 4) throw new IOException("Slice fixture needs multiple datagrams");
+        packets.RemoveAt(1);
+        await channel.Write(frame with { Sequence = 2 }, CancellationToken.None);
+        var queued = new Queue<ReadOnlyMemory<byte>>(packets);
+        var receiver = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+            _ => ValueTask.FromResult(queued.Dequeue()), videoGeneration: true);
+        var received = await receiver.Read(CancellationToken.None);
+        if (received.Sequence != 2 || !received.Data.SequenceEqual(payload) || queued.Count != 0)
+            throw new IOException("Expected only the complete access unit after one lost datagram");
+        Console.WriteLine("PASS multi-slice payload with one lost datagram is discarded as a whole frame");
+        return 2;
+    }
+
     sealed class TestClock : TimeProvider
     {
         public long Now;

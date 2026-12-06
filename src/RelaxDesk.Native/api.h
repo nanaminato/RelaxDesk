@@ -27,6 +27,7 @@ struct rd_encode_timing {
     uint32_t accepted_settings, gpu_timing_valid;
 };
 RD uint32_t rd_abi_version();
+RD int32_t rd_codec_slice_probe(int hardware,uint32_t macroblock_rows,const char** json);
 RD int32_t rd_capture_diagnostics(const char** json);
 RD int32_t rd_capture_self_test(const char** report);
 RD int32_t rd_capture_color_status(void* context,const char** json);

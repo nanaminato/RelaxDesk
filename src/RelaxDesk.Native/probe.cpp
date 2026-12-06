@@ -8,6 +8,25 @@ int present_contracts();
 int present_diagnose();
 int viewport_render_contracts();
 
+static int codec_slice_probe(bool hardware) {
+    for (uint32_t rows : {0u, 12u}) {
+        const char* report = nullptr;
+        HRESULT hr = rd_codec_slice_probe(hardware ? 1 : 0, rows, &report);
+        if (FAILED(hr)) {
+            printf("FAIL H264 slice probe: hr=0x%08lx %s\n", hr, rd_last_error());
+            return 1;
+        }
+        puts(report);
+    }
+    rd_live_resources live{};
+    rd_get_live_resources(&live);
+    if (live.captures || live.encoders || live.decoders || live.frames || live.renderers || live.windows || live.callbacks) {
+        puts("FAIL H264 slice probe leaked native resources");
+        return 1;
+    }
+    return 0;
+}
+
 static void require(HRESULT hr,const char* step){if(FAILED(hr)){printf("FAIL %s HRESULT=0x%08lx operation=%s\n",step,hr,rd_last_error());throw std::runtime_error(step);}}
 static int render_test(){
     HWND parent=nullptr;void* child=nullptr;void* encoder=nullptr;void* decoder=nullptr;void* renderer=nullptr;void* frame=nullptr;
@@ -100,6 +119,8 @@ static int gdi_test(){
 }
 int main(int argc,char** argv){
     if(argc==2&&!strcmp(argv[1],"--viewport-render-contracts"))return viewport_render_contracts();
+    if(argc==3&&!strcmp(argv[1],"--encoder-slice-probe")&&
+        (!strcmp(argv[2],"software")||!strcmp(argv[2],"hardware")))return codec_slice_probe(!strcmp(argv[2],"hardware"));
     if(argc==2&&!strcmp(argv[1],"--capture-contracts")){
         const char* report=nullptr;HRESULT hr=rd_capture_self_test(&report);if(FAILED(hr)){printf("FAIL capture contracts HRESULT=0x%08lx operation=%s\n",hr,rd_last_error());return 1;}printf("%s\n",report);
         rd_live_resources live{};rd_get_live_resources(&live);if(live.captures||live.encoders||live.decoders||live.frames||live.renderers||live.windows||live.callbacks){printf("FAIL capture test native resources not released\n");return 1;}printf("PASS capture test resources released\n");return 0;

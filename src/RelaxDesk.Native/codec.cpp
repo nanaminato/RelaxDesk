@@ -294,6 +294,8 @@ struct encoder_context {
     bool manager_bound=false,streaming=false;
     rd_encode_timing timing{};UINT settings=0;int64_t total_start=0;
     HRESULT rate_mode_status=E_UNEXPECTED, rate_mean_status=E_UNEXPECTED;
+    UINT diagnostic_slice_rows=0;
+    HRESULT diagnostic_slice_mode_status=E_NOTIMPL, diagnostic_slice_size_status=E_NOTIMPL;
     ComPtr<ID3D11Query> disjoint,upload_start,upload_end,color_start,color_end;
     ComPtr<IMFDXGIDeviceManager> manager;ComPtr<ID3D11VideoDevice> video;ComPtr<ID3D11VideoContext> video_commands;
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator;ComPtr<ID3D11VideoProcessor> processor;
@@ -430,6 +432,11 @@ struct encoder_context {
             for(auto target : {std::addressof(upload_start),std::addressof(upload_end),std::addressof(color_start),std::addressof(color_end)})check(capture->graphics.device->CreateQuery(&query,target->ReleaseAndGetAddressOf()),"encode timestamp query");
         }
         if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVLowLatencyMode,1,true)))settings|=1; if(SUCCEEDED(codec_property(transform.Get(),CODECAPI_AVEncMPVDefaultBPictureCount,0)))settings|=2;
+        if (diagnostic_slice_rows != 0) {
+            diagnostic_slice_mode_status = codec_property(transform.Get(), CODECAPI_AVEncSliceControlMode, 2);
+            diagnostic_slice_size_status = SUCCEEDED(diagnostic_slice_mode_status)
+                ? codec_property(transform.Get(), CODECAPI_AVEncSliceControlSize, diagnostic_slice_rows) : E_NOTIMPL;
+        }
         // A VBR stream needs a verified peak. Leave CBR as the fallback when
         // either property is unsupported or when the driver changes the value.
         peak_vbr = false;
@@ -807,6 +814,17 @@ std::string json_escape(const std::string& s){
     for(unsigned char c:s){if(c=='"'||c=='\\')o<<'\\'<<c;else if(c<32)o<<' ';else o<<c;}
     o<<'"';return o.str();
 }
+
+unsigned count_h264_slices(const uint8_t* data, size_t bytes) {
+    unsigned slices = 0;
+    for (size_t i = 0; i + 3 < bytes; ++i) {
+        if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1) continue;
+        uint8_t type = data[i + 3] & 31;
+        if (type == 1 || type == 5) ++slices;
+        i += 3;
+    }
+    return slices;
+}
 }
 
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
@@ -987,6 +1005,59 @@ RD int32_t rd_color_convert_nv12_roundtrip(const uint8_t* src_bgra,uint32_t widt
         base_p=static_cast<const uint8_t*>(map.pData);
         for(UINT y=0;y<height;++y)memcpy(recon_bgra_out+static_cast<size_t>(y)*width*4,base_p+static_cast<size_t>(y)*map.RowPitch,width*4);
         ctx->Unmap(stage_b.Get(),0);
+    });
+}
+
+RD int32_t rd_codec_slice_probe(int hardware, uint32_t rows, const char** json) {
+    constexpr UINT width = 1280, height = 720, fps = 30, frames = 45, warmup = 15, bitrate = 8'000'000;
+    if (!json || (hardware != 0 && hardware != 1) || rows > (height + 15) / 16) return E_INVALIDARG;
+    static thread_local std::string report;
+    return guarded([&] {
+        encoder_context encoder(width, height, fps, 1, 0, 0);
+        encoder.diagnostic_slice_rows = rows;
+        encoder.initialize(nullptr, hardware != 0, bitrate);
+        const auto mode = codec_read_uint(encoder.transform.Get(), CODECAPI_AVEncSliceControlMode);
+        const auto size = codec_read_uint(encoder.transform.Get(), CODECAPI_AVEncSliceControlSize);
+        std::vector<uint8_t> pixels(width * height * 4);
+        std::vector<double> times;
+        unsigned min_slices = UINT_MAX, max_slices = 0;
+        uint64_t encoded_bytes = 0;
+        for (UINT frame = 0; frame < frames; ++frame) {
+            for (UINT y = 0; y < height; ++y) for (UINT x = 0; x < width; ++x) {
+                auto pixel = &pixels[(y * width + x) * 4];
+                pixel[0] = static_cast<uint8_t>(40 + ((y + frame * 7) / 8 + x / 24) % 24 * 7);
+                pixel[1] = static_cast<uint8_t>(80 + (x / 16) % 100);
+                pixel[2] = static_cast<uint8_t>(170 - (y / 12) % 100);
+                pixel[3] = 255;
+            }
+            const uint8_t* output = nullptr;
+            uint32_t bytes = 0;
+            int key = 0;
+            int64_t time = 0;
+            const int64_t submitted_time = frame * 10'000'000LL / fps;
+            const auto hr = rd_encoder_bgra(&encoder, pixels.data(), static_cast<uint32_t>(pixels.size()),
+                submitted_time, frame == 0, &output, &bytes, &key, &time);
+            check(hr, "slice probe encode");
+            if (hr != S_OK || frame < warmup) continue;
+            if (time != submitted_time) check(MF_E_INVALID_STREAM_DATA, "slice probe got reordered H264 output");
+            unsigned slices = count_h264_slices(output, bytes);
+            if (!slices) check(MF_E_INVALID_STREAM_DATA, "slice probe expected Annex B H264 video NALs");
+            min_slices = std::min(min_slices, slices);
+            max_slices = std::max(max_slices, slices);
+            encoded_bytes += bytes;
+            times.push_back(encoder.timing.total_ms);
+        }
+        if (times.size() != frames - warmup) check(MF_E_INVALID_STREAM_DATA, "slice probe missing measured encoder output");
+        std::sort(times.begin(), times.end());
+        std::ostringstream out;
+        out << "{\"encoder\":" << json_escape(encoder.name) << ",\"requestedRows\":" << rows
+            << ",\"modeStatus\":" << encoder.diagnostic_slice_mode_status << ",\"sizeStatus\":" << encoder.diagnostic_slice_size_status
+            << ",\"modeReadback\":" << (mode != UINT32_MAX ? std::to_string(mode) : "null")
+            << ",\"sizeReadback\":" << (size != UINT32_MAX ? std::to_string(size) : "null")
+            << ",\"frames\":" << times.size() << ",\"minSlices\":" << min_slices << ",\"maxSlices\":" << max_slices
+            << ",\"bytes\":" << encoded_bytes << ",\"p50Ms\":" << times[14] << ",\"p95Ms\":" << times[28] << '}';
+        report = out.str();
+        *json = report.c_str();
     });
 }
 

@@ -5,6 +5,7 @@ using RelaxDesk.Core.Localization;
 if (args is ["--pipeline-metrics"]) { Console.WriteLine($"PASS {await MetricsChecks.Run()} pipeline metrics checks"); return; }
 if (args is ["--display-window-layout"]) { DisplayWindowLayoutChecks.Run(); return; }
 if (args is ["--automatic-quality-network-model"]) { AutomaticQualityNetworkChecks.Run(report: true); return; }
+if (args is ["--datagram-slice-loss"]) { await DatagramVideoChecks.VerifySliceLoss(); return; }
 if (args is ["--microphone-contracts"]) { await MicrophoneChecks.Run(); return; }
 if (args is ["--totp-admission"]) { TotpAdmissionChecks.Run(); return; }
 if (args is ["--clipboard-content"]) { await ClipboardContentChecks.Run(); return; }
@@ -419,6 +420,7 @@ Check(QuicSendStatistics.FromCounters(10, 20, 3) == new QuicSendStatistics(10, 1
 Check(!new QuicSendStatistics(1, 2).IsValid);
 Check(!modeGate.AcceptControl(new Packet("ping-v2", 3, QuicSend: new(2, 1))));
 count += await DatagramVideoChecks.Run(includeSockets: args is not ["--core"]);
+count += await DatagramVideoChecks.VerifySliceLoss();
 count += await ShortcutChecks.Run();
 count += await ClipboardChecks.Run();
 count += await ClipboardContentChecks.Run();
