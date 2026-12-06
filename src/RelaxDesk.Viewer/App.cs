@@ -368,10 +368,7 @@ public sealed partial class ViewerWindow : Window
                     ? highChroma is null ? "Viewer.Picture444LocalFallback" : negotiated444
                         ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"
                     : null;
-                string? encoderFallback = encoderPreference == VideoEncoderPreference.HardwarePreferred &&
-                    frame.Codec == MediaCodec.H264 && !frame.HardwareEncoded
-                    ? "Viewer.HardwareEncoderUnavailable" : null;
-                sessionToolbar?.SetMediaPath(frame, gpu, fallback, encoderFallback);
+                sessionToolbar?.SetMediaPath(frame, gpu, fallback);
                 if (fallback is not null && fallback != displayedChromaWarning)
                 {
                     displayedChromaWarning = fallback;

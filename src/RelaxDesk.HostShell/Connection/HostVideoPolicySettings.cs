@@ -22,6 +22,9 @@ internal sealed partial class HostWindow
             maximumVideoFrameRate.Text = policy.MaximumFramesPerSecond?.ToString(CultureInfo.InvariantCulture) ?? "";
             maximumVideoBitrate.Text = policy.MaximumBitrate?.ToString(CultureInfo.InvariantCulture) ?? "";
             if (policy.MaximumHeight is int height) maximumVideoHeight.SelectedValue = height;
+            forceSoftwareVideoEncoder.IsChecked = policy.ForceSoftwareEncoder;
+            allowH264444.IsChecked = policy.AllowH264444;
+            allowRgbLossless.IsChecked = policy.AllowRgbLossless;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
@@ -35,7 +38,10 @@ internal sealed partial class HostWindow
                 var policy = new VideoPolicy(
                     ParseVideoLimit(maximumVideoFrameRate.Text),
                     ParseVideoLimit(maximumVideoBitrate.Text),
-                    maximumVideoHeight.SelectedValue is int height ? height : null);
+                    maximumVideoHeight.SelectedValue is int height ? height : null,
+                    ForceSoftwareEncoder: forceSoftwareVideoEncoder.IsChecked == true,
+                    AllowH264444: allowH264444.IsChecked == true,
+                    AllowRgbLossless: allowRgbLossless.IsChecked == true);
                 store.Save(policy);
                 LocalizedText.Bind(videoPolicyNotice, "Text", "Host.VideoPolicySaved");
             }

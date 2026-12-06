@@ -78,6 +78,29 @@ internal static class VideoHostSession
         if (synthetic && (!IsLoopback(controlSocket.Client.LocalEndPoint) || !IsLoopback(controlSocket.Client.RemoteEndPoint)))
             throw new AuthenticationException("Synthetic video testing is loopback-only");
         if (testDisplay is not null && !synthetic) throw new InvalidOperationException("Fixture display requires synthetic capture");
+        VideoPolicy videoPolicy;
+        try
+        {
+            videoPolicy = synthetic ? backend switch
+            {
+                "test-video-policy" => new(15, 2_000_000, 720),
+                "test-video-codec-policy" => new(ForceSoftwareEncoder: true, AllowH264444: false, AllowRgbLossless: false),
+                _ => new()
+            } : HostVideoPolicyStore.CurrentUser().Load();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            HostSessionLog.Write($"video_policy_invalid type={error.GetType().Name}");
+            await Wire.Write(control, new(VideoSettingsProtocol.PolicyUnavailableKind), stop);
+            return;
+        }
+        if (!videoPolicy.AllowRgbLossless)
+            capabilities = capabilities.Where(codec => codec != "deflate").ToArray();
+        if (capabilities.Length == 0)
+        {
+            await Wire.Write(control, new(VideoSettingsProtocol.PolicyUnavailableKind), stop);
+            return;
+        }
         var originalDesktop = synthetic ? null : WindowsSessionAccess.Read();
         bool lockedConsole = elevated?.LockedConsole == true;
         if (!lockedConsole && capabilities is ["deflate"] && hello.Network is null &&
@@ -114,19 +137,6 @@ internal static class VideoHostSession
             fixedTopology:testDisplay is not null);
         int displayVersion=displays?.Version??0;
         var features = lockedConsole ? Array.Empty<string>() : SessionCapabilities.RequireAll(grantedFeatures);
-        VideoPolicy videoPolicy;
-        try
-        {
-            videoPolicy = synthetic
-                ? backend == "test-video-policy" ? new(15, 2_000_000, 720) : new()
-                : HostVideoPolicyStore.CurrentUser().Load();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
-        {
-            HostSessionLog.Write($"video_policy_invalid type={error.GetType().Name}");
-            await Wire.Write(control, new(VideoSettingsProtocol.PolicyUnavailableKind), stop);
-            return;
-        }
         var video = hello.VideoVersion == VideoSettingsProtocol.Version ? new HostVideoSettings(policy: videoPolicy) : null;
         var fileRoot = features.Contains(SessionCapabilities.FileTransfer) && selectedFileRoot is not null ? new WindowsFileRoot(selectedFileRoot) : null;
         // A directly launched Host is already in the interactive user session;
@@ -170,7 +180,8 @@ internal static class VideoHostSession
                 return null;
             }
         }
-        var highChroma = !lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
+        bool highChromaBlocked = !videoPolicy.AllowH264444 && hello.Capabilities?.Contains("h264-444") == true;
+        var highChroma = videoPolicy.AllowH264444 && !lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
             capabilities.Contains("h264") && hello.Capabilities?.Contains("h264-444") == true
             ? H264444Codec.Probe(decode: false, stop) : null;
         if (highChroma is not null) capabilities = [.. capabilities, "h264-444"];
@@ -1441,6 +1452,8 @@ internal static class VideoHostSession
                     pointerQueue.Write(PointerProtocol.Encode(update, displayVersion != 0));
                 }, highChroma, requireBitrateTarget: videoPolicy.MaximumBitrate is not null,
                 encoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto,
+                encoderPolicy: (videoPolicy.ForceSoftwareEncoder ? EncoderPolicyApplied.SoftwareOnly : EncoderPolicyApplied.None) |
+                    (highChromaBlocked ? EncoderPolicyApplied.StandardChroma : EncoderPolicyApplied.None),
                 reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet)),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
@@ -1773,7 +1786,7 @@ internal static class VideoHostSession
         return safe.Length == 0 ? "H.264 MFT" : safe;
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, Action<Packet>? reportEncoder=null)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -1829,6 +1842,7 @@ internal static class VideoHostSession
         H264Encoder? reportedEncoder = null;
         string? reportedEncoderName = null;
         var encoderFallback = EncoderFallbackReason.None;
+        bool policyRequiresSoftware = encoderPolicy.HasFlag(EncoderPolicyApplied.SoftwareOnly);
         try
         {
             while (!ct.IsCancellationRequested)
@@ -2077,7 +2091,7 @@ internal static class VideoHostSession
                     stage = "encoder-init";
                     if (encoder is null && codec == MediaCodec.H264 && (highChroma is null || serviceSecure))
                     {
-                        bool tryHardware = !forceSoftware && backend != "test-software" &&
+                        bool tryHardware = !policyRequiresSoftware && !forceSoftware && backend != "test-software" &&
                             encoderPreference != VideoEncoderPreference.SoftwareOnly &&
                             (synthetic || capture is DxgiCaptureBackend || encoderPreference == VideoEncoderPreference.HardwarePreferred);
                         if (tryHardware)
@@ -2094,7 +2108,7 @@ internal static class VideoHostSession
                             encoderFallback = EncoderFallbackReason.None;
                         if (encoder is null)
                         {
-                            if (encoderPreference == VideoEncoderPreference.HardwarePreferred && backend == "test-software")
+                            if (!policyRequiresSoftware && encoderPreference == VideoEncoderPreference.HardwarePreferred && backend == "test-software")
                                 encoderFallback = EncoderFallbackReason.HardwareUnavailable;
                             try { encoder = new(null, encodedWidth, encodedHeight, hardware: false,
                                 fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate); }
@@ -2275,7 +2289,8 @@ internal static class VideoHostSession
                             codec == MediaCodec.H264 && encoder is not null ? configuredBitrate : null, rateMode,
                             codec == MediaCodec.H264444 ? 1 : encoder is not null && (accepted & 8) != 0
                                 ? Math.Min(activeVideo.FramesPerSecond * 3, 300) : null,
-                            codec == MediaCodec.H264444 ? EncoderFallbackReason.None : encoderFallback);
+                            codec == MediaCodec.H264444 ? EncoderFallbackReason.None : encoderFallback,
+                            codec == MediaCodec.H264 ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma);
                         if (status != lastEncoderStatus)
                         {
                             lastEncoderStatus = status;

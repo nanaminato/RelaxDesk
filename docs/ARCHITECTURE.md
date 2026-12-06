@@ -26,7 +26,7 @@ Windows 使用 Desktop Duplication / Windows Graphics Capture 与硬件 H.264；
 
 Windows Viewer 可以在控制握手中通过 `VideoProfile` 请求 H.264 4:2:0 编码器偏好。默认值保留 Host 的自动路径。优先硬件允许从 CPU 采集路径上传画面给硬件编码器，仅软件直接创建软件编码器。Viewer 根据实际收到的视频帧显示编解码路径。Windows Viewer 可请求编码器诊断。Host 仅在诊断状态变化时通过已认证控制流发送编码器名称、输出尺寸、帧率上限、配置的码率目标及可确认的码控和 GOP。每条诊断从指定帧序号开始生效，Viewer 按已呈现帧的画质代次、编码格式、硬件标志和尺寸匹配。
 
-在 Host 的「设置 → 共享画质策略」保存帧率、码率和分辨率上限。修改在新会话生效。Host 在会话开始时读取当前运行账户的 `%LOCALAPPDATA%\RelaxDesk\host-video-policy.json`，并在握手和每次设置确认中报告策略实际限制的字段。可配置的 JSON 字段为 `MaximumFramesPerSecond`（5–144）、`MaximumBitrate`（100,000–100,000,000 bit/s）和 `MaximumHeight`（720、1080、1440 或 2160）。省略字段表示不设该上限。码率上限约束 H.264 编码目标，分辨率上限要求协商画面缩放。所选画面路径无法满足策略时，Host 会在开始传输前拒绝连接。
+在 Host 的「设置 → 共享画质策略」保存帧率、码率和分辨率上限。修改在新会话生效。Host 在会话开始时读取当前运行账户的 `%LOCALAPPDATA%\RelaxDesk\host-video-policy.json`，并在握手和每次设置确认中报告策略实际限制的字段。可配置的 JSON 字段为 `MaximumFramesPerSecond`（5–144）、`MaximumBitrate`（100,000–100,000,000 bit/s）和 `MaximumHeight`（720、1080、1440 或 2160）。省略字段表示不设该上限。码率上限约束 H.264 编码目标，分辨率上限要求协商画面缩放。所选画面路径无法满足策略时，Host 会在开始传输前拒绝连接。共享端还可启用 `ForceSoftwareEncoder`，或关闭 `AllowH264444`、`AllowRgbLossless`。软件编码策略优先于 Viewer 的硬件偏好。关闭 4:4:4 时仍可协商标准 H.264，并显示策略原因。显式 RGB 无损受到禁用策略时，连接以策略拒绝结束。
 
 Android 可在连接前通过电脑列表的「设置 → 画面模式」选择「原画（RGB 像素无损）」。原画与 Windows RGB 无损共用原始尺寸的 Deflate BGRA 帧格式，使用可靠的 TCP/TLS 视频通道。连接端逐帧解压并绘制到 Surface，保留源像素；适应窗口或缩放只影响本地显示。高分辨率和频繁变化的画面会增加带宽。Android 登录页会随软键盘可用高度滚动，密码键盘的完成键可提交登录。
 

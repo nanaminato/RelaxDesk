@@ -11,9 +11,14 @@ public enum EncoderFallbackReason
 
 public enum EncoderRateMode { Unknown, ConstantBitrate, ConstantQuality }
 
+[Flags]
+public enum EncoderPolicyApplied { None = 0, SoftwareOnly = 1, StandardChroma = 2 }
+
 public readonly record struct VideoEncoderStatus(MediaCodec Codec, bool Hardware, string Name, int Width,
     int Height, int VideoGeneration, int FrameRateLimit, int? TargetBitrate, EncoderRateMode RateMode,
-    int? GopFrames, EncoderFallbackReason Fallback);
+    int? GopFrames, EncoderFallbackReason Fallback,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    EncoderPolicyApplied Policy = EncoderPolicyApplied.None);
 
 public static class VideoEncoderStatusProtocol
 {
@@ -32,7 +37,10 @@ public static class VideoEncoderStatusProtocol
         (status.TargetBitrate is null ||
             status.Codec == MediaCodec.H264 && status.TargetBitrate is >= VideoSettingsProtocol.MinimumBitrate and <= VideoSettingsProtocol.MaximumBitrate) &&
         (status.GopFrames is null || status.GopFrames is >= 1 and <= 300) &&
-        Enum.IsDefined(status.RateMode) && Enum.IsDefined(status.Fallback);
+        Enum.IsDefined(status.RateMode) && Enum.IsDefined(status.Fallback) &&
+        (status.Policy & ~(EncoderPolicyApplied.SoftwareOnly | EncoderPolicyApplied.StandardChroma)) == 0 &&
+        (!status.Policy.HasFlag(EncoderPolicyApplied.SoftwareOnly) || status.Codec == MediaCodec.H264 && !status.Hardware) &&
+        (!status.Policy.HasFlag(EncoderPolicyApplied.StandardChroma) || status.Codec != MediaCodec.H264444);
 
     public static MediaCodec BaseCodec(MediaCodec codec) => codec is MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta
         ? MediaCodec.DeflateBgra : codec;

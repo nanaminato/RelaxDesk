@@ -13,10 +13,22 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(path);foreach(string value in new[]{"127.0.0.1",number.ToString(),mode=="audio"?"test-audio":mode=="deflate"?"test-deflate":mode=="static"?"test-video-settings-static":mode=="video-policy"?"test-video-policy":mode=="hardware-encode-fallback"?"test-software":mode=="encoder-runtime-fallback"?"test-runtime-fallback":"test-hardware"})info.ArgumentList.Add(value);
+        string backend = mode switch
+        {
+            "audio" => "test-audio",
+            "deflate" => "test-deflate",
+            "static" => "test-video-settings-static",
+            "video-policy" => "test-video-policy",
+            "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
+            "hardware-encode-fallback" => "test-software",
+            "encoder-runtime-fallback" => "test-runtime-fallback",
+            _ => "test-hardware"
+        };
+        if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add(path);
+        foreach (string value in new[] { "127.0.0.1", number.ToString(), backend }) info.ArgumentList.Add(value);
         if (mode == "h264-444-host-fallback") info.Environment.Remove(RelaxDesk.Windows.H264444Codec.PathVariable);
         using var host=Process.Start(info)??throw new IOException("Settings Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host closed");string pin=Read().Split(": ")[1],token=Read().Split(": ")[1];_=Read();
@@ -47,7 +59,7 @@ public sealed partial class ViewerWindow
         window.allowVideoScalingForVerification = mode is "video-policy" or "experience-preset";
         if (mode == "experience-preset")
             window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
-        if (mode is "software-encode" or "hardware-encode-fallback")
+        if (mode is "software-encode" or "hardware-encode-fallback" or "host-encoder-policy")
             window.videoEncoderPreference.SelectedIndex = (int)(mode == "software-encode"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
         if (mode == "software-decode")
@@ -55,9 +67,9 @@ public sealed partial class ViewerWindow
             window.gpuRendering.IsChecked = true;
             window.videoDecodeMode.SelectedIndex = (int)RelaxDesk.Windows.VideoDecodeMode.Software;
         }
-        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback")
+        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "host-444-policy")
             window.pictureMode.SelectedIndex = 2;
-        if (mode == "lossless")
+        if (mode is "lossless" or "host-rgb-policy")
         {
             window.pictureMode.SelectedIndex = 1;
             if (!window.preferences.RgbLossless) throw new IOException("Lossless selection was not stored");
@@ -69,7 +81,30 @@ public sealed partial class ViewerWindow
         {
             try
             {
-                running=window.ConnectVideo();await Until(()=>window.videoSettingsSession?.Ready==true);
+                running = window.ConnectVideo();
+                if (mode == "host-rgb-policy")
+                {
+                    await running;
+                    if (window.connectionPhase != ConnectionPhase.Failed || window.smokeFrames != 0 ||
+                        window.status.Text != RelaxDesk.Core.Localization.Strings.Get("Admission.VideoPolicyUnavailable"))
+                        throw new IOException("Host policy did not reject the explicit RGB lossless session");
+                    Console.WriteLine("PASS Host RGB policy rejected the lossless session before media");
+                    window.Close(); app.Shutdown(); return;
+                }
+                await Until(() => window.videoSettingsSession?.Ready == true);
+                if (mode is "host-encoder-policy" or "host-444-policy")
+                {
+                    string policyText = RelaxDesk.Core.Localization.Strings.Get(mode == "host-444-policy"
+                        ? "Viewer.HostDisallowsH264444" : "Viewer.HostRequiresSoftwareEncoder");
+                    await Until(() => window.sessionToolbar?.MediaPathText.Contains(policyText, StringComparison.Ordinal) == true);
+                    string mediaPath = window.sessionToolbar!.MediaPathText;
+                    if (window.settingsCodec != MediaCodec.H264 || !mediaPath.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) ||
+                        mediaPath.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderUnavailable"), StringComparison.Ordinal))
+                        throw new IOException("Host policy override used the wrong encoding path or displayed a hardware fault");
+                    window.StopConnection(); await running;
+                    Console.WriteLine($"PASS {mode}: Host policy reported for the actual software H.264 stream");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode == "experience-preset")
                 {
                     await Until(() => window.videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 30,
@@ -256,7 +291,7 @@ public sealed partial class ViewerWindow
             app.Run(window);
             host.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
             string output = logs.GetAwaiter().GetResult();
-            if (host.ExitCode != 0 || !output.Contains("native_live_resources=0", StringComparison.Ordinal))
+            if (host.ExitCode != 0 || (mode != "host-rgb-policy" && !output.Contains("native_live_resources=0", StringComparison.Ordinal)))
                 throw new IOException("Settings Host cleanup missing");
             if (mode is "software-encode" or "hardware-encode-fallback")
             {

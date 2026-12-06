@@ -12,7 +12,7 @@ public enum VideoPolicyLimits
 }
 
 public sealed record VideoPolicy(int? MaximumFramesPerSecond = null, int? MaximumBitrate = null,
-    int? MaximumHeight = null)
+    int? MaximumHeight = null, bool ForceSoftwareEncoder = false, bool AllowH264444 = true, bool AllowRgbLossless = true)
 {
     public VideoPolicy Validate()
     {

@@ -14,6 +14,10 @@ internal static class VideoSettingsChecks
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { Sequence = 0 }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Name = "wrong\nname" } }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Codec = MediaCodec.H264444 } }));
+        var policyStatus = encoder with { Policy = EncoderPolicyApplied.SoftwareOnly | EncoderPolicyApplied.StandardChroma };
+        Check(VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = policyStatus }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = policyStatus with { Hardware = true } }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = policyStatus with { Policy = (EncoderPolicyApplied)4 } }));
         Check(!VideoSettingsProtocol.Empty(encoderPacket));
         Check(new VideoProfile(VideoEncoderPreference.SoftwareOnly).IsValid);
         Check(!new VideoProfile((VideoEncoderPreference)(-1)).IsValid);

@@ -28,18 +28,24 @@ internal sealed partial class HostWindow
                 window.UpdateLayout();
                 Check(window.maximumVideoFrameRate.IsVisible && window.saveVideoPolicy.IsVisible, "settings controls visible");
                 Check(store.Load() == new VideoPolicy() && window.maximumVideoHeight.SelectedIndex == 0, "empty policy loads");
+                File.WriteAllText(path, """{"MaximumFramesPerSecond":30}""");
+                Check(store.Load() == new VideoPolicy(30), "existing numeric policy preserves default codec allowances");
                 window.maximumVideoFrameRate.Text = "20";
                 window.maximumVideoBitrate.Text = "3000000";
                 window.maximumVideoHeight.SelectedValue = 1080;
+                window.forceSoftwareVideoEncoder.IsChecked = true;
+                window.allowH264444.IsChecked = false;
+                window.allowRgbLossless.IsChecked = false;
                 window.saveVideoPolicy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var expected = new VideoPolicy(20, 3_000_000, 1080);
+                var expected = new VideoPolicy(20, 3_000_000, 1080, true, false, false);
                 Check(store.Load() == expected && window.videoPolicyNotice.Text == Strings.Get("Host.VideoPolicySaved"), "valid policy saved");
 
                 var reopened = new HostWindow(videoPolicyStore: store) { ShowActivated = false };
                 try
                 {
                     Check(reopened.maximumVideoFrameRate.Text == "20" && reopened.maximumVideoBitrate.Text == "3000000" &&
-                        Equals(reopened.maximumVideoHeight.SelectedValue, 1080), "saved policy restored");
+                        Equals(reopened.maximumVideoHeight.SelectedValue, 1080) && reopened.forceSoftwareVideoEncoder.IsChecked == true &&
+                        reopened.allowH264444.IsChecked == false && reopened.allowRgbLossless.IsChecked == false, "saved policy restored");
                 }
                 finally { reopened.Close(); }
 
@@ -51,6 +57,9 @@ internal sealed partial class HostWindow
                 window.maximumVideoFrameRate.Clear();
                 window.maximumVideoBitrate.Clear();
                 window.maximumVideoHeight.SelectedIndex = 0;
+                window.forceSoftwareVideoEncoder.IsChecked = false;
+                window.allowH264444.IsChecked = true;
+                window.allowRgbLossless.IsChecked = true;
                 using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     window.saveVideoPolicy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

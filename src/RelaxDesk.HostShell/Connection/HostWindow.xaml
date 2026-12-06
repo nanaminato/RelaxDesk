@@ -244,6 +244,11 @@
                                     </ComboBox>
                                 </StackPanel>
                             </UniformGrid>
+                            <StackPanel Margin="0,0,0,12">
+                                <CheckBox x:Name="forceSoftwareVideoEncoder" Content="{ui:Loc Host.VideoPolicySoftwareEncoder}" />
+                                <CheckBox x:Name="allowH264444" Content="{ui:Loc Host.VideoPolicyAllowH264444}" IsChecked="True" />
+                                <CheckBox x:Name="allowRgbLossless" Content="{ui:Loc Host.VideoPolicyAllowRgb}" IsChecked="True" />
+                            </StackPanel>
                             <DockPanel LastChildFill="True">
                                 <Button x:Name="saveVideoPolicy" DockPanel.Dock="Right" Content="{ui:Loc Common.Save}"
                                         AutomationProperties.Name="{ui:Loc Host.VideoPolicySave}" Margin="12,0,0,0" />
