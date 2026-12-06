@@ -319,6 +319,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 原生构建现在用 Windows SDK 的 `fxc` 预编译并嵌入 NV12 视频着色器。新版进程的五个代次首次绘制 P50 为 11.18 ms、最大值为 11.64 ms，最大值从进程内缓存版的 965.70 ms 降低。原生视口像素和 GPU 窗口分辨率切换回归均通过。
 - 光标合成的着色器也改为构建时编译。本机复测五个代次的首次绘制 P50 为 5.87 ms、最大值为 6.04 ms。39 项原生 GPU 视口契约覆盖光标取样像素，GPU 窗口分辨率切换仍保持零整帧 CPU 读回。
 - H.264 编解码的 BGRA/NV12 转换着色器也在构建时生成。原生画质探针与实际编解码路径共享该字节码。本机 `--text-quality-suite` 的 CPU/GPU 转换对照、Intel Quick Sync 硬件编解码和 39 项 GPU 视口检查通过。
+- HDR 桌面转换也改为构建时编译，原生 DLL 移除对运行时 D3DCompiler 的链接。本机 55 项采集和颜色契约以及九组色调映射样本通过。实际 2560×1440 HDR 捕获由 Windows Graphics Capture 提供 FP16 源并执行 scRGB 到 SDR 转换，系统 SDR 白点为 240 nit。
 - 媒体版本拒绝：`dotnet run --project src/RelaxDesk.Smoke -c Release -- <Host.dll> --reject-video-version` 通过固定证书的 TLS 回环向合成 Host 发出上一版请求，要求返回无附加载荷的升级提示，并在审批前关闭。核心套件另验证 Viewer 收到上一版审批后按升级原因终止，文件、剪贴板和音频附件均未建立。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。

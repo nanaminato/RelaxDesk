@@ -1,34 +1,10 @@
 #include "internal.h"
-#include <d3dcompiler.h>
 #include <algorithm>
 #include <cmath>
 #include <sstream>
 
-// FP16 duplication is linear scRGB, 1.0 = 80 nits.
-// Convert to linear BT.709 relative to Windows SDR
-// reference white, then use a hue-preserving shoulder and sRGB encoding.
-static const char* shader=R"(
-cbuffer Settings : register(b0) { uint kind; float whiteNits; float shoulder; float headroom; };
-Texture2D<float4> image : register(t0);
-float4 vs(uint id : SV_VertexID) : SV_Position {
-    return float4(id==0?float2(-1,-1):id==1?float2(-1,3):float2(3,-1),0,1);
-}
-float3 srgb(float3 v) { return lerp(12.92*v,1.055*pow(max(v,0),1.0/2.4)-.055,step(.0031308,v)); }
-float4 ps(float4 position : SV_Position) : SV_Target {
-    float3 v=image.Load(int3(int2(position.xy),0)).rgb;
-    v=float3(isfinite(v.r)?v.r:0,isfinite(v.g)?v.g:0,isfinite(v.b)?v.b:0);
-    if(kind==0) return float4(saturate(v),1); // encoded SDR UNORM, no second gamma
-    if(kind==3) return float4(saturate(srgb(max(v,0))),1); // sRGB view decoded by hardware
-    v=v*80/max(whiteNits,1); // scRGB
-    v=max(v,0);
-    float peak=max(v.r,max(v.g,v.b));
-    if(peak>shoulder) {
-        float x=peak-shoulder;
-        float mapped=shoulder+x/(1+x/headroom);
-        v*=mapped/peak;
-    }
-    return float4(saturate(srgb(v)),1);
-})";
+#include "desktop_vs.h"
+#include "desktop_ps.h"
 
 void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Texture2D* target,const desktop_color& color,float shoulder){
     D3D11_TEXTURE2D_DESC input{},output{};source->GetDesc(&input);target->GetDesc(&output);
@@ -36,11 +12,8 @@ void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Text
     if(input.Format==DXGI_FORMAT_R10G10B10A2_UNORM&&color.hdr)
         check(DXGI_ERROR_UNSUPPORTED,"ambiguous RGB10 HDR capture: transfer function unknown; scRGB required");
     if(!vertex){
-        ComPtr<ID3DBlob> vs,ps,error;
-        check(D3DCompile(shader,strlen(shader),nullptr,nullptr,nullptr,"vs","vs_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&vs,&error),"desktop conversion vertex shader");
-        check(D3DCompile(shader,strlen(shader),nullptr,nullptr,nullptr,"ps","ps_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&ps,&error),"desktop HDR conversion pixel shader");
-        check(graphics.device->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&vertex),"desktop conversion VS");
-        check(graphics.device->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&pixel),"desktop conversion PS");
+        check(graphics.device->CreateVertexShader(desktop_vs_bytecode,sizeof(desktop_vs_bytecode),nullptr,&vertex),"desktop conversion VS");
+        check(graphics.device->CreatePixelShader(desktop_ps_bytecode,sizeof(desktop_ps_bytecode),nullptr,&pixel),"desktop conversion PS");
         D3D11_BUFFER_DESC d{};d.ByteWidth=16;d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_CONSTANT_BUFFER;check(graphics.device->CreateBuffer(&d,nullptr,&constants),"desktop color constants");
     }
     D3D11_TEXTURE2D_DESC cached{};if(readable)readable->GetDesc(&cached);
