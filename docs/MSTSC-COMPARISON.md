@@ -414,6 +414,8 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 
 - 自包含 Windows x64 角色包 `0.4.2-roles.20261206-230829.g4fc90d5` 的本机解包验收通过 102 项。两条独立流在 30 FPS 至 15 FPS 的重绑定后均回读 2 Mbit/s 峰值受限 VBR。同次构建、同一原生 DLL 的 Smoke 通过 100 kbit/s CQ 回退及四项本机真屏采集检查。解包 Viewer 呈现 60 帧 4:4:4，诊断 ZIP 解码 P50/P95 为 3.51/4.26 ms。产物及报告位于验证工作树的 `build/mstsc-current-role-zip` 和 `build/mstsc-current-role-verification/result.json`。物理双机和机器级服务预览未执行。
 - 自包含 Windows x64 角色包 `0.4.2-roles.20261206-232854.gf26f58d` 的本机解包验收通过 113 项。新增覆盖逐屏断流与首帧超时、同尺寸解码器和 GPU 交换链复用、体验档位、Host 编码策略、VBR/GOP 及连接文件导入。解包 Viewer 在五个同尺寸代次中只创建一个 GPU 交换链，接收到首帧提交的 P50 为 0.77 ms。4:4:4 诊断 ZIP 的 64 个解码样本 P50/P95 为 3.56/4.06 ms。产物位于验证工作树 `build/mstsc-roles-f26f58d2`，报告位于主工作树 `build/mstsc-package-verify-f26f58d2/result.json`。只读服务预检在当前普通账户返回 `UnauthorizedAccessException`，最终套件显式跳过该项。物理双机未执行。
+- 自包含 Windows x64 角色包 `0.4.2-roles.20261207-004602.g4c6a411` 的本机解包验收通过 118 项。静止合成 TLS 回环确认第 2 代保持 1640×640，码率从 8 降到 4 Mbit/s，GPU 无整帧读回，单次请求到提交为 247.57 ms。包内软件 MFT 探针的三段各输出 90 帧。完整套件的 4:4:4 诊断 ZIP 有 142 个解码样本，P50/P95 为 3.45/4.11 ms。ZIP 位于 `build/mstsc-delivery-roles-4c6a4117`，报告位于 `build/mstsc-delivery-verify-4c6a4117/result.json`。机器级服务预检、原生 ICE 自适应矩阵及物理双机未执行。
+- 在同一桌面按旧、新、新、旧顺序隔离执行 4:4:4 合成回环，各呈现 60 帧。`gf26f58d` 角色包为 9.69–9.71 FPS，`g4c6a411` 为 9.70–9.71 FPS，本轮未复现两版间的呈现速率差异。新包另用内置 FFmpeg 在本机 2560×1440 HDR 采集上提交 30 帧位图，解码 P50/P95 为 19.28/22.56 ms，位图提交为 17.84/19.57 ms。该探针在同一进程内执行采集、编解码和提交。复测日志与解包报告放在同一目录。
 
 ## 10. 不建议做
 
