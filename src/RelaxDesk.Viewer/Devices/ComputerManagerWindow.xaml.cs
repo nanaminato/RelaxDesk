@@ -396,6 +396,8 @@ public sealed partial class ComputerManagerWindow : Window
             FramesPerSecond = before.FramesPerSecond != after.FramesPerSecond ? after.FramesPerSecond : saved.FramesPerSecond,
             Bitrate = before.Bitrate != after.Bitrate ? after.Bitrate : saved.Bitrate,
             VideoMaximumHeight = before.VideoMaximumHeight != after.VideoMaximumHeight ? after.VideoMaximumHeight : saved.VideoMaximumHeight,
+            AutomaticQualityPreference = before.AutomaticQualityPreference != after.AutomaticQualityPreference ? after.AutomaticQualityPreference : saved.AutomaticQualityPreference,
+            AutomaticResolutionReduction = before.AutomaticResolutionReduction != after.AutomaticResolutionReduction ? after.AutomaticResolutionReduction : saved.AutomaticResolutionReduction,
             AutomaticVideoQuality = before.AutomaticVideoQuality != after.AutomaticVideoQuality ? after.AutomaticVideoQuality : saved.AutomaticVideoQuality,
             Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
         });

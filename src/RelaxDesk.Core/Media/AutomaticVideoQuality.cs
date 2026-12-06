@@ -3,16 +3,19 @@ namespace RelaxDesk.Core;
 public sealed record ConnectionQualitySample(double Seconds, double RttMilliseconds, long Frames, long MediaBytes,
     long ViewerDrops, int TransportRevision, VideoQueueStatistics? HostQueue = null, QuicSendStatistics? HostSend = null);
 
+public enum AutomaticQualityPreference { Smoothness, Bandwidth }
+
 // Uses existing authenticated heartbeat/media counters, never a synthetic bandwidth probe.
-public sealed class AutomaticVideoQuality
+public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference = AutomaticQualityPreference.Smoothness)
 {
     ConnectionQualitySample? previous;
     double minimumRtt = double.MaxValue, lastChange = double.NegativeInfinity;
     int badWindows, healthyWindows;
 
-    public static VideoSettings Initial(int fpsCeiling, int bitrateCeiling, int generation, bool allowScaling = false)
+    public static VideoSettings Initial(int fpsCeiling, int bitrateCeiling, int generation, bool allowScaling = false,
+        AutomaticQualityPreference preference = AutomaticQualityPreference.Smoothness)
     {
-        int bitrate = Math.Min(8_000_000, bitrateCeiling);
+        int bitrate = Math.Min(preference == AutomaticQualityPreference.Bandwidth ? 4_000_000 : 8_000_000, bitrateCeiling);
         return VideoSettingsProtocol.Validate(new(Math.Min(30, fpsCeiling), bitrate, generation,
             allowScaling ? HeightForBitrate(bitrate) : null));
     }
@@ -56,10 +59,17 @@ public sealed class AutomaticVideoQuality
         healthyWindows = !bad && loss <= .01 && sample.RttMilliseconds <= minimumRtt + 30 ? healthyWindows + 1 : 0;
         if (sample.Seconds - lastChange < 10) return null;
         int fps = current.FramesPerSecond, bitrate = current.Bitrate;
+        bool saveBandwidth = preference == AutomaticQualityPreference.Bandwidth;
         if (badWindows >= 2)
-        { fps = Math.Max(5, fps * 3 / 4); bitrate = Math.Max(VideoSettingsProtocol.MinimumBitrate, bitrate * 3 / 4); }
-        else if (healthyWindows >= 6)
-        { fps = Math.Min(fpsCeiling, fps + Math.Max(5, fps / 4)); bitrate = Math.Min(bitrateCeiling, bitrate + Math.Max(250_000, bitrate / 4)); }
+        {
+            fps = Math.Max(5, fps * 3 / 4);
+            bitrate = Math.Max(VideoSettingsProtocol.MinimumBitrate, saveBandwidth ? bitrate / 2 : bitrate * 3 / 4);
+        }
+        else if (healthyWindows >= (saveBandwidth ? 8 : 6))
+        {
+            fps = Math.Min(fpsCeiling, fps + Math.Max(5, fps / 4));
+            bitrate = Math.Min(bitrateCeiling, bitrate + Math.Max(250_000, bitrate / (saveBandwidth ? 8 : 4)));
+        }
         else return null;
         fps = Math.Min(fps, fpsCeiling); bitrate = Math.Min(bitrate, bitrateCeiling);
         badWindows = healthyWindows = 0;

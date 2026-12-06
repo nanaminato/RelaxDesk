@@ -66,6 +66,17 @@ internal static class AutomaticVideoQualityChecks
             Check(policy.Observe(Sample(i), scaledLowest!, 60, 16_000_000, allowScaling: true) is null);
         Check(policy.Observe(Sample(10), scaledLowest!, 60, 16_000_000, allowScaling: true) is
             { FramesPerSecond: 21, Bitrate: 5_625_000, MaximumHeight: 1080 });
+        var saver = AutomaticVideoQuality.Initial(60, 16_000_000, 1, preference: AutomaticQualityPreference.Bandwidth);
+        Check(saver is { Bitrate: 4_000_000, MaximumHeight: null });
+        policy = new(AutomaticQualityPreference.Bandwidth);
+        _ = policy.Observe(Sample(0), saver, 60, 16_000_000);
+        _ = policy.Observe(Sample(1, 150), saver, 60, 16_000_000);
+        var saverLower = policy.Observe(Sample(2, 150), saver, 60, 16_000_000);
+        Check(saverLower is { FramesPerSecond: 22, Bitrate: 2_000_000, MaximumHeight: null });
+        for (int i = 3; i < 10; i++)
+            Check(policy.Observe(Sample(i), saverLower!, 60, 16_000_000) is null);
+        Check(policy.Observe(Sample(10), saverLower!, 60, 16_000_000) is
+            { Bitrate: 2_250_000, MaximumHeight: null });
         return checks;
     }
 }

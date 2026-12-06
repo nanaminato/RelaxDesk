@@ -344,6 +344,8 @@ public sealed partial class ViewerWindow
         display.Children.Add(Pair(Field(pictureMode, "Viewer.PictureMode"), Field(videoMaximumHeight, "Devices.Resolution"), new GridLength(1, GridUnitType.Star)));
         display.Children.Add(Pair(Field(videoFrameRate, "Viewer.FrameRateLimit"), Field(videoBitrate, "Viewer.VideoBitrate"), new GridLength(1, GridUnitType.Star)));
         Move(autoConnectionQuality, display);
+        display.Children.Add(Field(automaticQualityPreference, "Viewer.AutomaticQualityPreference"));
+        Move(automaticResolutionReduction, display);
         Move(startFullScreen, display);
         Move(gpuRendering, display);
         display.Children.Add(Field(videoEncoderPreference, "Viewer.EncoderPreference"));

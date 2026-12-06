@@ -9,11 +9,12 @@ public sealed partial class ViewerWindow
     bool restoreVideoPreferences;
     bool allowVideoScaling;
     ViewerPreferences? sessionVideoPreferences;
+    bool AllowAutomaticScaling => allowVideoScaling && preferences.AutomaticResolutionReduction;
     AutomaticVideoQuality automaticQuality = new();
     (VideoSettings? State,bool Pending,bool Ready,MediaCodec? Codec,bool Automatic,VideoPolicyLimits Limits,
         VideoExperiencePreset Preset,bool ReconnectRequired)? videoMenuState;
     void BeginVideoSettings(SessionClient connection, ViewerPreferences videoPreferences)
-    {videoSettingsSession=connection.VideoVersion==VideoSettingsProtocol.Version?new(connection.VideoSettings!, initialLimits: connection.VideoLimits):null;allowVideoScaling=connection.SupportsVideoScaling;sessionVideoPreferences=videoPreferences;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=true;automaticQuality=new();}
+    {videoSettingsSession=connection.VideoVersion==VideoSettingsProtocol.Version?new(connection.VideoSettings!, initialLimits: connection.VideoLimits):null;allowVideoScaling=connection.SupportsVideoScaling;sessionVideoPreferences=videoPreferences;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=true;automaticQuality=new(preferences.AutomaticQualityPreference);}
     void EndVideoSettings(){videoSettingsSession=null;allowVideoScaling=false;sessionVideoPreferences=null;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=false;automaticQuality=new();}
     bool AcceptVideoFrame(MediaFrame frame)
     {
@@ -94,7 +95,7 @@ public sealed partial class ViewerWindow
     }
     void AutomaticVideoModeChanged()
     {
-        automaticQuality=new();videoMenuState=null;restoreVideoPreferences=true;
+        automaticQuality=new(preferences.AutomaticQualityPreference);videoMenuState=null;restoreVideoPreferences=true;
         TryRestoreVideoPreferences();
         RefreshVideoSettingsMenu();
     }
@@ -103,7 +104,7 @@ public sealed partial class ViewerWindow
         if (!restoreVideoPreferences || videoSettingsSession is not { Ready: true } model || settingsCodec is null) return;
         restoreVideoPreferences = false;
         var target = preferences.AutomaticVideoQuality
-            ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation, allowVideoScaling)
+            ? AutomaticVideoQuality.Initial(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation, AllowAutomaticScaling, preferences.AutomaticQualityPreference)
             : new VideoSettings(preferences.FramesPerSecond, preferences.Bitrate, model.Current.Generation,
                 allowVideoScaling ? preferences.VideoMaximumHeight : null);
         RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
@@ -111,7 +112,7 @@ public sealed partial class ViewerWindow
     void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
     {
         if(!preferences.AutomaticVideoQuality||restoreVideoPreferences||videoSettingsSession is not { Ready:true } model||settingsCodec is null)return;
-        var target=automaticQuality.Observe(sample,model.Current,preferences.FramesPerSecond,preferences.Bitrate,allowVideoScaling);
+        var target=automaticQuality.Observe(sample,model.Current,preferences.FramesPerSecond,preferences.Bitrate,AllowAutomaticScaling);
         if(target is not null)RequestVideoSettings(target.FramesPerSecond,target.Bitrate,target.MaximumHeight);
     }
     bool ReceiveVideoSettings(Packet packet,CancellationToken ct)

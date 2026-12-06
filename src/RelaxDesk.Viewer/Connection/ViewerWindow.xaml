@@ -253,6 +253,12 @@
                                         <ComboBox x:Name="videoQualityQp" Grid.Column="1" SelectedValuePath="Tag" IsEnabled="False" />
                                     </Grid>
                                     <CheckBox x:Name="autoConnectionQuality" Content="{ui:Loc Viewer.AutomaticQuality}" ToolTip="{ui:Loc Viewer.AutomaticQualityTip}" Margin="0,0,0,12" />
+                                    <ComboBox x:Name="automaticQualityPreference" Margin="0,0,0,8"
+                                              AutomationProperties.Name="{ui:Loc Viewer.AutomaticQualityPreference}">
+                                        <ComboBoxItem Content="{ui:Loc Viewer.AutomaticSmoothness}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.AutomaticBandwidth}" />
+                                    </ComboBox>
+                                    <CheckBox x:Name="automaticResolutionReduction" Content="{ui:Loc Viewer.AutomaticResolutionReduction}" Margin="0,0,0,12" />
                                     <CheckBox x:Name="diagnosticLogging" Content="{ui:Loc Diagnostics.EnableLogging}" Margin="0,0,0,12" />
                                     <Grid Style="{StaticResource FieldRow}">
                                         <Grid.ColumnDefinitions>

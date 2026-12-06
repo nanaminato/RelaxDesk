@@ -59,6 +59,12 @@ public sealed partial class ViewerWindow
                 await window.preferencesOperation;
                 Check(window.videoFrameRate.IsVisible && window.autoConnectionQuality.IsVisible);
                 Check(store.Load() is { FramesPerSecond:144, Bitrate:100_000_000, AutomaticVideoQuality:true });
+                window.automaticQualityPreference.SelectedIndex = (int)AutomaticQualityPreference.Bandwidth;
+                window.automaticResolutionReduction.IsChecked = false;
+                await window.preferencesOperation;
+                Check(store.Load() is { AutomaticQualityPreference: AutomaticQualityPreference.Bandwidth, AutomaticResolutionReduction: false });
+                window.automaticQualityPreference.SelectedIndex = (int)AutomaticQualityPreference.Smoothness;
+                window.automaticResolutionReduction.IsChecked = true;
                 var devices = new SavedComputerStore(Path.Combine(fixtureDirectory, "devices.json"));
                 devices.Update(_ => new(SavedComputerStore.CurrentFormat, [
                     new(Guid.NewGuid(), "Software encoder", new("127.0.0.1", 45830), null, "", window.preferences, null, false, DateTimeOffset.UtcNow)
@@ -113,6 +119,18 @@ public sealed partial class ViewerWindow
                 window.videoSettingsSession.Presented(Frame(1));
                 window.RequestVideoSettings(15, 2_000_000, 1080);
                 Check(window.outgoing.TryRead(out command) && command?.VideoSettings is { MaximumHeight: 720 });
+                window.EndVideoSettings();
+                window.preferences = VideoExperiencePresets.Apply(window.preferences, VideoExperiencePreset.Office) with
+                {
+                    AutomaticQualityPreference = AutomaticQualityPreference.Bandwidth,
+                    AutomaticResolutionReduction = false
+                };
+                window.videoSettingsSession = new(VideoSettingsProtocol.Default, clock);
+                window.settingsCodec = MediaCodec.H264;
+                window.allowVideoScaling = true;
+                window.videoSettingsSession.Presented(Frame(1));
+                window.AutomaticVideoModeChanged();
+                Check(window.outgoing.TryRead(out command) && command?.VideoSettings is { Bitrate: 4_000_000, MaximumHeight: null });
                 window.EndVideoSettings();
                 Console.WriteLine($"PASS {checks} automatic quality WPF/state checks: Advanced controls/save, bounded auto request, ACK/keyframe/pending barrier, unchanged saved caps, toolbar manual override, old Host and teardown; synthetic metrics, no bandwidth claim");
             }

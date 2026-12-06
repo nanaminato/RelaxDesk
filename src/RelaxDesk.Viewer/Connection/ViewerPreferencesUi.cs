@@ -44,6 +44,7 @@ public sealed partial class ViewerWindow
         videoQualityQp.SelectionChanged += (_, _) => SavePreferences();
         videoGopSeconds.SelectionChanged += (_, _) => SavePreferences();
         videoEncoderPreference.SelectionChanged += (_, _) => SavePreferences();
+        automaticQualityPreference.SelectionChanged += (_, _) => SavePreferences();
         windowsShortcuts.SelectionChanged += (_, _) => SavePreferences();
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
         audioQuality.SelectionChanged += (_, _) => SavePreferences();
@@ -64,18 +65,19 @@ public sealed partial class ViewerWindow
         else SavePreferences();
     }
 
-    CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality];
+    CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction];
     void ApplyPreferences(bool applyViewport = true)
     {
         preferences = VideoExperiencePresets.WithMatchingPreset(preferences);
         loadingPreferences = true;
         try
         {
-            bool[] values=[preferences.FullScreen,preferences.Gpu,preferences.RememberConnections,preferences.AutomaticVideoQuality];
+            bool[] values=[preferences.FullScreen,preferences.Gpu,preferences.RememberConnections,preferences.AutomaticVideoQuality,preferences.AutomaticResolutionReduction];
             var controls = PreferenceChecks();
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
             networkMode.SelectedIndex = preferences.Network; fileRateLimit.SelectedIndex = preferences.FileRate;
             videoEncoderPreference.SelectedIndex = (int)preferences.EncoderPreference;
+            automaticQualityPreference.SelectedIndex = (int)preferences.AutomaticQualityPreference;
             windowsShortcuts.SelectedIndex = (int)preferences.WindowsShortcuts;
             videoDecodeMode.SelectedIndex = (int)preferences.DecodeMode;
             audioQuality.SelectedIndex = (int)preferences.AudioQuality;
@@ -132,7 +134,8 @@ public sealed partial class ViewerWindow
     {
         if (loadingPreferences) return;
         var previousShortcuts = preferences.WindowsShortcuts;
-        bool previousAutomatic = preferences.AutomaticVideoQuality;
+        bool wasAutomatic = preferences.AutomaticVideoQuality;
+        var previousAutomaticPolicy = (preferences.AutomaticQualityPreference, preferences.AutomaticResolutionReduction);
         var rateControl = videoRateControl.SelectedIndex >= 0
             ? (VideoRateControlPreference)videoRateControl.SelectedIndex : preferences.VideoRateControl;
         preferences = preferences with
@@ -152,6 +155,8 @@ public sealed partial class ViewerWindow
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : preferences.AudioQuality,
             RgbLossless = pictureMode.SelectedIndex == 1,
             H264444 = pictureMode.SelectedIndex == 2,
+            AutomaticQualityPreference = automaticQualityPreference.SelectedIndex >= 0 ? (AutomaticQualityPreference)automaticQualityPreference.SelectedIndex : preferences.AutomaticQualityPreference,
+            AutomaticResolutionReduction = automaticResolutionReduction.IsChecked == true,
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,
             MicrophoneDeviceId = microphoneDeviceId, MicrophoneGain = microphoneGain, MicrophoneMuted = microphoneMuted
         };
@@ -163,7 +168,9 @@ public sealed partial class ViewerWindow
             finally { loadingPreferences = false; }
         }
         if (previousShortcuts != preferences.WindowsShortcuts) ReleaseHeldInputs();
-        if (previousAutomatic != preferences.AutomaticVideoQuality) AutomaticVideoModeChanged();
+        if (wasAutomatic != preferences.AutomaticVideoQuality || preferences.AutomaticVideoQuality &&
+            previousAutomaticPolicy != (preferences.AutomaticQualityPreference, preferences.AutomaticResolutionReduction))
+            AutomaticVideoModeChanged();
         if (appliedDevicePreferences is { } applied && applied != preferences)
         {
             appliedDevicePreferences = preferences;
