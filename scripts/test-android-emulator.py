@@ -104,9 +104,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
         toggle = wait_node(lambda n: n.get("text") in (enable_log, labels["diag_disable_logging"]), "Diagnostic logging")
         if toggle["text"] == enable_log:
             tap(toggle)
-        else:
-            device("shell", "input", "keyevent", "KEYCODE_BACK")
-        device("shell", "input", "keyevent", "KEYCODE_BACK")
+        device("shell", "am", "start", "-W", "-f", "0x04000000", "-n", f"{PACKAGE}/{start[1]}")
         user = "emulator-fixture"
         password = secrets.token_hex(16)
         salt = secrets.token_bytes(32)
