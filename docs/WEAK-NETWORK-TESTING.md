@@ -56,6 +56,16 @@ Host 在认证心跳的 `QuicSend.RttMicroseconds` 中上报视频发送路径�
 
 B 档流畅优先采用控制 RTT 时，试验版也把 QUIC 队列等待计入 Viewer 降档。首次降档提前到 9.12 秒，弱网收帧间隔 P95 从 311.50 ms 升到 402.06 ms，恢复期结束的目标从 27 FPS、7.5 Mbit/s 降到 21 FPS、5.625 Mbit/s。将等待信号限定在 TCP 后，B 档首次降档为 25.24 秒，弱网 P95 为 297.87 ms，恢复期结束的目标为 27 FPS、7.5 Mbit/s、1080p。两轮日志位于 `build/mstsc-quic-auto-c/B-smoothness-{pressure,tcp-pressure}.txt`。
 
+### 拥塞降档后的画质回升
+
+连续三个健康窗口都达到至少一半的目标帧率、四分之一的目标码率，且发送队列排空、采集等待不超过窗口的 1%、两端队列均无新增丢帧时，Viewer 可以提前升档。QUIC 还要求发送端实测丢包率不超过 0.2%、发送端 RTT 保持稳定。每次升档继续遵循 10 秒间隔，回升上限为拥塞降档前的目标及当前会话配置上限。快速回升后发生拥塞时，后续升档回到常规节奏。静止桌面、遥测不足或视频未推进时，沿用常规判断。
+
+B 档流畅优先在解除限流后 16.50 秒解码首个升档关键帧，原策略两轮约为 24.51 和 24.58 秒。约 42 秒后，目标从原先的 27 FPS、7.5 Mbit/s 回到 30 FPS、8 Mbit/s，三轮恢复目标均为 1080p。限流期三轮均只请求一次降档，目标为 22 FPS、6 Mbit/s、1080p；收帧间隔 P95 分别为原策略 297.87 和 411.21 ms、快速回升 400.99 ms，回环的尾部间隔有轮次波动。日志位于 `build/mstsc-quality-recovery/B-smoothness-{baseline-replay,recovery}.txt`，首轮原策略见上段的 `B-smoothness-tcp-pressure.txt`。
+
+C 档 Auto 省流优先的两轮快速回升在解除限流后 13.48–14.51 秒解码首个升档关键帧，原策略对照为 32.59 秒。约 42 秒后，两轮均达到 27 FPS、1.6875 Mbit/s 的目标，原策略为 21 FPS、1.25 Mbit/s。原策略解除限流时的目标为 16 FPS、1 Mbit/s，两轮快速回升从更低的 12 FPS、0.5 Mbit/s 起步。两轮弱网收帧间隔 P95 为 153.55–155.65 ms，恢复期为 93.79–93.90 ms。原策略这两项分别为 142.90 和 78.46 ms。快速回升缩短了等待升档的时间，这两轮的全段尾部收帧间隔仍较高。日志位于 `build/mstsc-quality-recovery/C-auto-bandwidth-recovery{,-replay}.txt`。
+
+`RelaxDesk.Tests --automatic-quality-network-model` 在 B/C 档的两种偏好下均验证解除限流后 15 秒内首次升档，也检查持续限流期仍降到容量以内。该模型每 5 秒取样，模拟吞吐、丢包和 RTT，以上回环数据另由实际媒体通道采集。
+
 ## 2. Windows 快速排查：Clumsy
 
 1. 在 Host 本地控制台，以管理员权限运行 [Clumsy 0.3](https://github.com/jagt/clumsy/releases/tag/0.3)。它用 WinDivert 过滤；旧版若没有 Bandwidth，只用于验证延时/丢包。不要用单机回环代替双机，因为[回环的方向和重复拦截规则不同](https://jagt.github.io/clumsy/manual.html)。

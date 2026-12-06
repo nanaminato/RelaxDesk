@@ -57,7 +57,8 @@ internal static class AutomaticQualityNetworkChecks
                 }
                 double rtt = 20 + active.ExtraLatencyMs + (excess > 0 ? Math.Min(180, 160 * excess) : 0);
                 var sample = new ConnectionQualitySample(second, rtt, frames, bytes, 0, 0,
-                    new(excess > 0 ? 2 : 0, dropped, 0), new(packets, lost));
+                    new(excess > 0 ? 2 : 0, dropped, 0), new(packets, lost, RttMicroseconds: (uint)(rtt * 1000)),
+                    UsesDatagramVideo: true);
                 if (policy.Observe(sample, current, 30, Ceiling, allowScaling: true) is not { } next) continue;
                 Check(second - lastChange >= 10);
                 Check(next.Bitrate is >= VideoSettingsProtocol.MinimumBitrate and <= Ceiling &&
@@ -68,15 +69,6 @@ internal static class AutomaticQualityNetworkChecks
             }
             var underLoad = changes.Where(change => change.Phase == profile.Name).ToArray();
             var recovery = changes.Where(change => change.Second > RecoverAt).ToArray();
-            if (initial.Bitrate > profile.BitsPerSecond)
-                Check(underLoad.Length > 0 && underLoad[0].Bitrate < initial.Bitrate && underLoad.Any(change => change.Bitrate <= profile.BitsPerSecond));
-            Check(recovery.Length > 0 && recovery.Zip(recovery.Skip(1)).All(pair => pair.First.Bitrate < pair.Second.Bitrate));
-            if (profile.Name is "B" or "C")
-            {
-                Check(underLoad[^1].Bitrate >= profile.BitsPerSecond / 4);
-                Check(underLoad[^1].Second <= RecoverAt - 30);
-                Check(current.Bitrate >= (profile.Name == "B" ? 2_000_000 : 1_250_000));
-            }
             if (report) Console.WriteLine(JsonSerializer.Serialize(new
             {
                 profile = profile.Name, preference = preference.ToString(), capacityBps = profile.BitsPerSecond,
@@ -84,6 +76,18 @@ internal static class AutomaticQualityNetworkChecks
                 lossStartsAt = ImpairAt, recoveryStartsAt = RecoverAt, stopAt = StopAt, overCapacitySeconds, initial, changes,
                 final = current
             }));
+            if (initial.Bitrate > profile.BitsPerSecond)
+                Check(underLoad.Length > 0 && underLoad[0].Bitrate < initial.Bitrate && underLoad.Any(change => change.Bitrate <= profile.BitsPerSecond));
+            Check(recovery.Length > 0 && recovery.Zip(recovery.Skip(1)).All(pair =>
+                pair.First.Bitrate <= pair.Second.Bitrate && pair.First.Fps <= pair.Second.Fps &&
+                (pair.First.Bitrate < pair.Second.Bitrate || pair.First.Fps < pair.Second.Fps)));
+            if (profile.Name is "B" or "C")
+            {
+                Check(underLoad[^1].Bitrate >= profile.BitsPerSecond / 4);
+                Check(underLoad[^1].Second <= RecoverAt - 30);
+                Check(recovery[0].Second <= RecoverAt + 3 * WindowSeconds);
+                Check(current.Bitrate >= (profile.Name == "B" ? 2_000_000 : 1_250_000));
+            }
         }
         Console.WriteLine($"PASS {checks} adaptive network-model checks across A/B/C and both preferences");
         return checks;

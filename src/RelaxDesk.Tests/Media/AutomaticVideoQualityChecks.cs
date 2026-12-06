@@ -94,10 +94,53 @@ internal static class AutomaticVideoQualityChecks
         Check(policy.Observe(Backpressure(1, 1_600), saver, 60, 16_000_000) is null);
         var lowerForBackpressure = policy.Observe(Backpressure(2, 3_200), saver, 60, 16_000_000);
         Check(lowerForBackpressure is { FramesPerSecond: 22, Bitrate: 2_000_000 });
-        for (int i = 3; i < 10; i++)
+        for (int i = 3; i < 5; i++)
             Check(policy.Observe(Backpressure(i, 3_200), lowerForBackpressure!, 60, 16_000_000) is null);
-        Check(policy.Observe(Backpressure(10, 3_200), lowerForBackpressure!, 60, 16_000_000) is
-            { FramesPerSecond: 27, Bitrate: 2_250_000 });
+        var firstProbe = policy.Observe(Backpressure(5, 3_200), lowerForBackpressure!, 60, 16_000_000);
+        Check(firstProbe is { FramesPerSecond: 27, Bitrate: 3_000_000 });
+        Check(policy.Observe(Backpressure(6, 4_800), firstProbe!, 60, 16_000_000) is null);
+        var failedProbe = policy.Observe(Backpressure(7, 6_400), firstProbe!, 60, 16_000_000);
+        Check(failedProbe is { FramesPerSecond: 20, Bitrate: 1_500_000 });
+        for (int i = 8; i < 15; i++)
+            Check(policy.Observe(Backpressure(i, 6_400), failedProbe!, 60, 16_000_000) is null);
+        Check(policy.Observe(Backpressure(15, 6_400), failedProbe!, 60, 16_000_000) is
+            { FramesPerSecond: 25, Bitrate: 1_750_000 });
+
+        policy = new(AutomaticQualityPreference.Bandwidth);
+        _ = policy.Observe(Backpressure(0, 0), saver, 60, 16_000_000);
+        _ = policy.Observe(Backpressure(1, 1_600), saver, 60, 16_000_000);
+        lowerForBackpressure = policy.Observe(Backpressure(2, 3_200), saver, 60, 16_000_000);
+        Check(lowerForBackpressure is { FramesPerSecond: 22, Bitrate: 2_000_000 });
+        ConnectionQualitySample RecoveredDatagrams(int i, uint rtt, int dropped = 0) => Backpressure(i, 3_200) with
+        {
+            TransportRevision = 1, UsesDatagramVideo = true,
+            HostSend = new((ulong)i * 400, 0, RttMicroseconds: rtt), ViewerDrops = dropped
+        };
+        Check(policy.Observe(RecoveredDatagrams(3, 20_000), lowerForBackpressure!, 60, 16_000_000) is null);
+        for (int i = 4; i <= 6; i++)
+            Check(policy.Observe(RecoveredDatagrams(i, 20_000) with { HostSend = null }, lowerForBackpressure!, 60, 16_000_000) is null);
+        Check(policy.Observe(RecoveredDatagrams(7, 20_000), lowerForBackpressure!, 60, 16_000_000) is null);
+        Check(policy.Observe(RecoveredDatagrams(8, 50_000), lowerForBackpressure!, 60, 16_000_000) is null);
+        Check(policy.Observe(RecoveredDatagrams(9, 20_000), lowerForBackpressure!, 60, 16_000_000) is null);
+        var sparse = RecoveredDatagrams(10, 20_000) with { MediaBytes = 9_001_000, Frames = 902, ViewerDrops = 1 };
+        Check(policy.Observe(sparse, lowerForBackpressure!, 60, 16_000_000) is null);
+        // Eight ordinary healthy windows have elapsed. Sparse updates retain the ordinary recovery step.
+        var ordinaryRecovery = policy.Observe(RecoveredDatagrams(11, 20_000, 1), lowerForBackpressure!, 60, 16_000_000);
+        Check(ordinaryRecovery is { FramesPerSecond: 27, Bitrate: 2_250_000 });
+
+        policy = new(AutomaticQualityPreference.Bandwidth);
+        _ = policy.Observe(Backpressure(0, 0), saver, 60, 16_000_000);
+        _ = policy.Observe(Backpressure(1, 1_600), saver, 60, 16_000_000);
+        lowerForBackpressure = policy.Observe(Backpressure(2, 3_200), saver, 60, 16_000_000);
+        _ = policy.Observe(RecoveredDatagrams(3, 20_000), lowerForBackpressure!, 60, 16_000_000);
+        for (int i = 4; i < 6; i++)
+            Check(policy.Observe(RecoveredDatagrams(i, 20_000), lowerForBackpressure!, 60, 16_000_000) is null);
+        firstProbe = policy.Observe(RecoveredDatagrams(6, 20_000), lowerForBackpressure!, 60, 16_000_000);
+        Check(firstProbe is { FramesPerSecond: 27, Bitrate: 3_000_000 });
+        for (int i = 7; i < 9; i++)
+            Check(policy.Observe(RecoveredDatagrams(i, 20_000), firstProbe!, 60, 16_000_000) is null);
+        Check(policy.Observe(RecoveredDatagrams(9, 20_000), firstProbe!, 60, 16_000_000) is
+            { FramesPerSecond: 30, Bitrate: 4_000_000 });
         policy = new(AutomaticQualityPreference.Bandwidth);
         for (int i = 0; i < 3; i++)
             Check(policy.Observe(Backpressure(i, i * 1_600) with { UsesDatagramVideo = true }, saver, 60, 16_000_000) is null);
