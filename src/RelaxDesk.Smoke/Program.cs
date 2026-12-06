@@ -54,6 +54,7 @@ if(args is [var lockHost,"--physical-lock-contract"]){await SessionUnavailableSm
 if(args is [var topologyHost,"--topology-session",var topologyFixtures]){try{await TopologySmoke.Run(topologyHost,topologyFixtures);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is ["--viewport-contracts"]){try{RelaxDesk.Windows.ViewportContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 if(args is [var switchHost,"--display-switch"]){try{await DisplaySwitchSmoke.Run(switchHost);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
+if (args is ["--independent-display-tls"]) { await IndependentDisplaySmoke.Run(); return; }
 if (args is [var deadlineHost, var deadlineOption] && deadlineOption is "--session-idle" or "--session-maximum")
 {
     try { await DisplaySwitchSmoke.Run(deadlineHost, deadlineOption == "--session-idle" ? "idle" : "maximum"); }

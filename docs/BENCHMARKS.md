@@ -304,3 +304,5 @@ On the Intel Core Ultra 7 265K test system, one or two independent native H.264 
 | Hardware | 2 | 88.04–88.61 FPS | 11.95–12.11 ms |
 
 This probe verifies concurrent encoder capacity on one machine and returned all native resource counters to zero. The system exposed one physical 2560×1440 display. Dual 4K capture, transport, independent decode and presentation still need verification. The measured software path is below 30 FPS even with one 4K stream, which gives a concrete budget for a lower-resolution software fallback.
+
+The Windows smoke executable's `--independent-display-tls` test exercises two independent certificate-pinned TLS streams using the display media binding. It concurrently encodes two synthetic 3840×2160 keyframes, uses sequence 1 in both streams, and checks the decoded center pixel against each bound display's source color. Native resource counts return to zero. This verifies isolated loopback transport and decoding. Live Host attachment, physical capture and window presentation remain separate checks.
