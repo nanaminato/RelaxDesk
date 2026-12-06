@@ -77,9 +77,14 @@ public sealed partial class ViewerWindow
             deadline.CancelAfter(IndependentRecoveryWindow);
             while (CanRebind())
             {
-                await Task.Delay(150, deadline.Token);
-                if (!CanRebind()) return;
-                if (window.IndependentStop is null && window.IndependentRequest is null)
+                deadline.Token.ThrowIfCancellationRequested();
+                if (window.IndependentStop is not null)
+                {
+                    var changed = window.IndependentBindingChanged ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    await changed.Task.WaitAsync(deadline.Token);
+                    continue;
+                }
+                if (window.IndependentRequest is null)
                 {
                     RequestIndependentDisplay(window, generation);
                     if (window.IndependentRequest is { } request &&
@@ -92,6 +97,7 @@ public sealed partial class ViewerWindow
                         if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(sample);
                     }
                 }
+                await Task.Delay(150, deadline.Token);
             }
         }
         catch (OperationCanceledException) { }
@@ -197,9 +203,9 @@ public sealed partial class ViewerWindow
                     Dispatcher.InvokeAsync(() =>
                     {
                         if (!CanPresentIndependentFrame(window, region.Generation, settings.Generation)) return;
-                        window.IndependentFrame = true;
                         window.Brush.ImageSource = bitmap;
                         window.Brush.Viewbox = new(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
+                        MarkIndependentPresented(window);
                         MarkFirstSubmit();
                     }, System.Windows.Threading.DispatcherPriority.Render, frameToken).Task.GetAwaiter().GetResult();
                     metrics?.Pipeline.Add("bitmap_submit", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -248,6 +254,7 @@ public sealed partial class ViewerWindow
             window.IndependentStop = null;
             window.IndependentRetiredAt = Stopwatch.GetTimestamp();
             window.IndependentFrame = false;
+            SignalIndependentBindingChange(window);
             if (window.Closing) window.FinishClose?.Invoke();
             if (!window.IndependentOnly && displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)
                 SetDisplayWindowBrush(window, fallback);
@@ -309,6 +316,20 @@ public sealed partial class ViewerWindow
         displayWindows.Contains(window) && !window.Closing && displaySession?.Generation == displayGeneration &&
         CurrentIndependentVideoGeneration == videoGeneration;
 
+    static void MarkIndependentPresented(DisplayWindow window)
+    {
+        if (window.IndependentFrame) return;
+        window.IndependentFrame = true;
+        SignalIndependentBindingChange(window);
+    }
+
+    static void SignalIndependentBindingChange(DisplayWindow window)
+    {
+        var changed = window.IndependentBindingChanged;
+        window.IndependentBindingChanged = null;
+        changed?.TrySetResult();
+    }
+
     void PresentIndependentGpu(DisplayWindow window, nint hwnd, DisplayWindowRegion region, IVideoFrameChannel channel,
         ViewerPreferences renderPreferences, int videoGeneration, IndependentDisplayMetrics? metrics,
         Action markFirstDecoded, Action markFirstSubmit, CancellationToken cancellation)
@@ -363,7 +384,7 @@ public sealed partial class ViewerWindow
                 Dispatcher.InvokeAsync(() =>
                 {
                     if (CanPresentIndependentFrame(window, region.Generation, videoGeneration))
-                        window.IndependentFrame = true;
+                        MarkIndependentPresented(window);
                 },
                     System.Windows.Threading.DispatcherPriority.Render, cancellation).Task.GetAwaiter().GetResult();
                 presented = true;

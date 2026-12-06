@@ -24,6 +24,7 @@ public sealed partial class ViewerWindow
         public Action? FinishClose { get; set; }
         public Packet? IndependentRequest { get; set; }
         public CancellationTokenSource? IndependentStop { get; set; }
+        public TaskCompletionSource? IndependentBindingChanged { get; set; }
         public bool IndependentFrame { get; set; }
         public bool IndependentUnavailable { get; set; }
         public bool IndependentOnly { get; init; }
