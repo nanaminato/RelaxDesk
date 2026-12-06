@@ -50,6 +50,14 @@ dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r androi
 
 `SkipProbeAssetCheck` 用于仅连接真实 Host 的构建，跳过本地合成素材检查；不跳过认证或 Host 批准。需要本地媒体探针时，先按 `scripts/generate-android-probe.sh` 的环境要求生成素材。安装自行构建的 APK 前检查签名和来源；本页不提供通用发布包或正式签名保证。
 
+在新的 API 36 x86_64 测试模拟器中，可用已构建的 Android x64 APK 和 Windows Host 验证媒体配置握手与会话内调整：
+
+```powershell
+python scripts/test-android-emulator.py <APK> --serial <emulator-serial> --adb <adb.exe> --aapt <aapt.exe> --api 36 --video-settings-host <Host.dll>
+```
+
+脚本在本机回环启动合成 Host，以一次性账号完成证书核对和审批，检查 MediaCodec 的 720p 首帧、Host 的 15 FPS 和 2 Mbit/s 初始目标，再通过画质菜单请求 10 FPS 并验证新代次的呈现确认。
+
 构建启用 ICE 的 ARM64 APK 时，先在具备 Android NDK、CMake 和 Ninja 的构建环境运行 `scripts/build-android-quic.sh arm64-v8a`。使用以下命令打包，缺少 ABI 对应的 libjuice、QUIC 客户端库或许可证时构建会失败。
 
 也可在 GitHub Actions 手动运行 `RelaxDesk Android ARM64 ICE package`。Linux runner 会记录 NDK 版本，构建并校验 ARM64 APK 的原生库、许可证、16 KiB 对齐和签名。通过后可下载 `relaxdesk-android-arm64-ice` 测试产物，用于真机连接验收。

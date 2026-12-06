@@ -28,7 +28,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
           api: int = 37, quic_host: str | None = None, switch_network: bool = False,
           require_quic_rtt: bool = False, require_ice_runtime: bool = False,
           require_opus_audio: bool = False, usb_audio_device: bool = False,
-          audio_hold_seconds: int = 0) -> None:
+          audio_hold_seconds: int = 0, video_settings_host: str | None = None) -> None:
     if not usb_audio_device and not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -81,6 +81,36 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", view["bounds"]))
         device("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
+    def turn_off_live_metrics() -> None:
+        # The HUD refreshes every half second, so UI Automator cannot obtain
+        # an idle layout. Read view bounds directly to turn it off first.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            ancestors = []
+            toolbar_visible = False
+            hud_hidden = False
+            for line in device("shell", "dumpsys", "activity", "top").splitlines():
+                bounds = re.match(r"^(\s+)\S+\{\w+ ([VIG]).*? (-?\d+),(-?\d+)-(-?\d+),(-?\d+)(?: |\})", line)
+                if not bounds:
+                    continue
+                indent, visibility = len(bounds[1]), bounds[2]
+                left, top, right, bottom = map(int, bounds.groups()[2:])
+                while ancestors and ancestors[-1][0] >= indent:
+                    ancestors.pop()
+                _, parent_x, parent_y = ancestors[-1] if ancestors else (0, 0, 0)
+                ancestors.append((indent, parent_x + left, parent_y + top))
+                if "app:id/session_hud " in line:
+                    hud_hidden = visibility == "G"
+                if "app:id/session_pill_bar " in line:
+                    toolbar_visible = visibility == "V"
+                if "app:id/btn_hud_toggle" in line and toolbar_visible and visibility == "V":
+                    if hud_hidden:
+                        return
+                    device("shell", "input", "tap", str(parent_x + (left + right) // 2), str(parent_y + (top + bottom) // 2))
+                    break
+            time.sleep(0.5)
+        raise RuntimeError("Could not turn off the live metrics HUD")
+
     def launch() -> None:
         device("shell", "am", "force-stop", PACKAGE)
         completed = device("shell", "am", "start", "-W", "-n", f"{PACKAGE}/{start[1]}")
@@ -98,9 +128,9 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
         except subprocess.SubprocessError:
             raise RuntimeError(f"Could not enter fixture value in {label}") from None
 
-    def app_quic() -> None:
+    def app_session() -> None:
         if api != 36:
-            raise ValueError("The full session QUIC fixture currently uses API 36")
+            raise ValueError("The full session fixture currently uses API 36")
         diagnostics()
         enable_log = labels["diag_enable_logging"]
         toggle = wait_node(lambda n: n.get("text") in (enable_log, labels["diag_disable_logging"]), "Diagnostic logging")
@@ -119,8 +149,9 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             with socket.socket() as reservation:
                 reservation.bind(("127.0.0.1", 0))
                 port = str(reservation.getsockname()[1])
+            backend = "test-video-policy" if video_settings_host else "test-audio" if require_opus_audio else "test-software"
             process = subprocess.Popen(
-                ["dotnet", quic_host, "--shell", "--file-root", root, "127.0.0.1", port, "test-audio" if require_opus_audio else "test-software"],
+                ["dotnet", video_settings_host or quic_host, "--shell", "--file-root", root, "127.0.0.1", port, backend],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
                 env={**os.environ, "RELAXDESK_TEST_PASSWORD_VERIFIER": verifier})
@@ -208,7 +239,36 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 if initial.get("reconnectOnly") or not initial.get("deviceFingerprint"):
                     raise RuntimeError("Initial App connection did not prove a device identity")
                 approve(initial)
-                if require_opus_audio:
+                if video_settings_host:
+                    wait_log(lambda log: "first_frame_presented transport=TCP/TLS" in log and
+                             re.search(r"MediaCodec configured: [^\n]+ 1280x720 ", log) is not None,
+                             "H.264 720p first frame through MediaCodec")
+
+                    def current_video(fps: int, require_height_limit: bool = False) -> None:
+                        target = f"{labels['video_current']} {fps} FPS · 2 Mbps"
+                        wait_node(lambda n: (n.get("text") or "").startswith(target) and
+                                  "…" not in n.get("text", "") and
+                                  (not require_height_limit or "720p" in n.get("text", "")), target)
+
+                    turn_off_live_metrics()
+                    tap(by_id("btn_video"))
+                    current_video(15, require_height_limit=True)
+                    tap(node("30 FPS"))
+                    menu = wait_node(lambda n: n.get("scrollable") == "true" and
+                                     n.get("class") == "android.widget.ListView", "Frame-rate options")
+                    left, top, right, bottom = map(int, re.findall(r"\d+", menu["bounds"]))
+                    middle = str((left + right) // 2)
+                    device("shell", "input", "swipe", middle, str(top + (bottom - top) // 4),
+                           middle, str(top + 3 * (bottom - top) // 4), "400")
+                    tap(node("10 FPS"))
+                    tap(node(labels["video_apply"]))
+                    wait_log(lambda _: any(re.search(r"\bvideo_settings generation=2 fps_limit=10 target_bitrate=2000000\b", row)
+                                           for row in list(host_tail)), "Host accepted the second video generation")
+                    tap(by_id("btn_video"))
+                    current_video(10)
+                    tap(node(labels["cancel"]))
+                    print("PASS Android MediaCodec presented 720p with a Host-clamped 15 FPS target and confirmed a live change to 10 FPS", flush=True)
+                elif require_opus_audio:
                     logs = wait_log(lambda log: "first_frame_presented transport=" in log and
                                     re.search(r"audio_first_write [^\n]*codec=Opus transport=", log) is not None,
                                     "Opus AudioTrack write and first frame")
@@ -390,8 +450,8 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
         else:
             raise TimeoutError("No Android native ICE and QUIC self-test result")
         launch()
-    if quic_host:
-        app_quic()
+    if quic_host or video_settings_host:
+        app_session()
     elif fixture:
         app_lan()
     else:
@@ -409,7 +469,9 @@ if __name__ == "__main__":
     parser.add_argument("--aapt", required=True)
     parser.add_argument("--api", type=int, choices=(35, 36, 37), default=37)
     parser.add_argument("--fixture", nargs=2, metavar=("TEST_DLL", "SYNTHETIC_RDM2"))
-    parser.add_argument("--quic-host", metavar="HOST_DLL")
+    session_host = parser.add_mutually_exclusive_group()
+    session_host.add_argument("--quic-host", metavar="HOST_DLL")
+    session_host.add_argument("--video-settings-host", metavar="HOST_DLL", help="Check Host policy and a live video change on API 36")
     parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
     parser.add_argument("--require-quic-rtt", action="store_true", help="Require a nonzero RTT from the packaged native QUIC library")
     parser.add_argument("--require-ice-runtime", action="store_true", help="Require the installed APK to pass the native ICE and QUIC self-test")
@@ -424,4 +486,5 @@ if __name__ == "__main__":
     if (args.switch_network or args.require_quic_rtt or args.require_opus_audio) and not args.quic_host:
         parser.error("--switch-network, --require-quic-rtt and --require-opus-audio require --quic-host")
     smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network,
-          args.require_quic_rtt, args.require_ice_runtime, args.require_opus_audio, args.usb_audio_device, args.audio_hold_seconds)
+          args.require_quic_rtt, args.require_ice_runtime, args.require_opus_audio, args.usb_audio_device, args.audio_hold_seconds,
+          args.video_settings_host)

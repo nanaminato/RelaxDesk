@@ -255,6 +255,8 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 
 配置协议 v4 允许连接请求携带第 1 代帧率、码率和分辨率上限。Host 用策略夹取并在审批中回送生效值。未提供设置时采用默认值。`RelaxDesk.Smoke <Host.dll> --video-settings initial-policy` 验证 60 FPS、12 Mbit/s、2160p 的请求被限制到 15 FPS、2 Mbit/s、720p，首代画面以 1280×720 解码。Windows 与 Android Viewer 在握手中提交保存值或自动画质的起始档位，并直接采用 Host 回送的配置。WPF 的 `remember`、`video-policy` 和 `experience-preset` 覆盖第 1 代画面。Android 契约验证了夹取后无需重复提交，以及握手期间的新设置在首帧呈现后发出。Android 真机仍待验证。
 
+当前协议另在 Android API 36 x86_64 模拟器上通过 MediaCodec 回环验收。实际 APK 经密码、固定证书和 Host 审批连接，呈现 1280×720 首帧。画质对话框显示初始 15 FPS 和 2 Mbit/s 目标，随后确认同一会话的 10 FPS 新代次。运行方式见 [Android Viewer 构建与验收](ANDROID-VIEWER.md#从源码构建)。
+
 Viewer 校验明确提交的初始上限和对应的策略原因位。`RelaxDesk.Tests --unified-session` 通过 TLS 验证码率超出请求或降低码率却漏报原因时，Viewer 在建立媒体和附件通道前终止会话。
 
 运行期回退使用 `video-settings-fallback-v4` 消息。已应用的待确认请求通过这条消息携带原请求序号，和回退后的关键帧一起完成。主动回退的序号为零。若请求在主动回退期间到达，Host 在下一代处理该请求，Viewer 继续等待其应答。媒体先到时丢弃未确认代次的帧，收到回退状态后请求关键帧。
