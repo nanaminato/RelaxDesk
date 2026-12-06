@@ -32,6 +32,9 @@ public sealed partial class ViewerWindow
         foreach (string value in new[] { "127.0.0.1", number.ToString(), backend }) info.ArgumentList.Add(value);
         if (mode == "h264-444-host-fallback") info.Environment.Remove(RelaxDesk.Windows.H264444Codec.PathVariable);
         using var host=Process.Start(info)??throw new IOException("Settings Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        // The child Host has already inherited the configured FFmpeg path.
+        if (mode == "h264-444-fallback")
+            Environment.SetEnvironmentVariable(RelaxDesk.Windows.H264444Codec.PathVariable, null);
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host closed");string pin=Read().Split(": ")[1],token=Read().Split(": ")[1];_=Read();
         var logs=Task.Run(async()=>
         {
