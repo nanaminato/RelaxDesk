@@ -89,6 +89,7 @@ public sealed partial class ViewerWindow
                     retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
                     {
                         recoveryBudget.CancelAfter(Timeout.InfiniteTimeSpan);
+                        if (smoke?.BitmapProbeCodec is not null) return;
                         if (!managedComputer && target.Relay is null) QueueConnectionHistory(target.Host, target.Port);
                         if (!credentialSaved)
                         {

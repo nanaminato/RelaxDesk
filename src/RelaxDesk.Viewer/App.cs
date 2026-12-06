@@ -19,6 +19,7 @@ namespace RelaxDesk.Viewer;
 public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerprint, string Token, string Renderer = "cpu", bool HardwareDecode = true, int Frames = 60, bool ExerciseWindow = false, bool RequireGpu = false, bool CloseWhileStreaming = false, bool FixedMediaBudget = false, bool SimulateDeviceLoss = false, bool SimulateGap = false, bool IdleRepaintTest = false, bool IdleSessionTest = false, string? ConnectionCode = null, bool ReconnectTest = false, bool RequireUdp=false, bool DesktopSample=false, bool AutoRecoveryTest=false)
 {
     internal string? SavedUserName { get; init; }
+    internal MediaCodec? BitmapProbeCodec { get; init; }
     public bool VideoSettingsTest { get; init; }
 }
 public sealed class App : Application
@@ -47,9 +48,17 @@ public sealed class App : Application
             smoke = JsonSerializer.Deserialize<ViewerSmokeSettings>(Console.ReadLine() ?? "") ?? throw new InvalidDataException("Smoke configuration missing");
             if (!IPAddress.TryParse(smoke.Host, out var address) || !IPAddress.IsLoopback(address)) throw new InvalidDataException("Render smoke is loopback-only");
         }
-        if (args is ["--remote-gpu-probe", var remoteAddress, var remotePort, var remoteUser, "tcp" or "udp" or "auto-recovery" or "tcp-settings"])
+        bool remoteGpu = args is ["--remote-gpu-probe", _, _, _, "tcp" or "udp" or "auto-recovery" or "tcp-settings"];
+        bool remoteBitmap = args is ["--remote-bitmap-probe", _, _, _, "h264" or "h264-444"];
+        if (args.FirstOrDefault() == "--remote-bitmap-probe" && !remoteBitmap)
         {
-            if (!IPAddress.TryParse(remoteAddress, out var address) || !int.TryParse(remotePort, out int port) ||
+            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-444>");
+            Environment.ExitCode = 2;
+            return;
+        }
+        if (remoteGpu || remoteBitmap)
+        {
+            if (!IPAddress.TryParse(args[1], out var address) || !int.TryParse(args[2], out int port) ||
                 !ConnectionHistory.TryEndpoint(address.ToString(), port, out var endpoint))
             {
                 Console.Error.WriteLine("A valid Host IP address and port are required.");
@@ -58,7 +67,7 @@ public sealed class App : Application
             }
             var saved = new ViewerCredentialStore().Read(endpoint.ToString());
             var savedPin = PasswordLoginSettings.ReadServerPin(endpoint.ToString());
-            if (saved is null || saved.UserName != remoteUser || string.IsNullOrEmpty(savedPin))
+            if (saved is null || saved.UserName != args[3] || string.IsNullOrEmpty(savedPin))
             {
                 Console.Error.WriteLine("Matching saved credentials and a verified Host fingerprint are required.");
                 Environment.ExitCode = 2;
@@ -66,9 +75,12 @@ public sealed class App : Application
             }
             bool udp = args[^1] == "udp";
             bool recovery = args[^1] == "auto-recovery";
-            smoke = new(endpoint.Address, port, savedPin, saved.Password, Renderer: "gpu", Frames: 1, RequireGpu: true,
-                RequireUdp: udp, IdleSessionTest: udp, DesktopSample: udp, AutoRecoveryTest: recovery)
-            { SavedUserName = saved.UserName, VideoSettingsTest = args[^1] == "tcp-settings" };
+            smoke = remoteBitmap
+                ? new(endpoint.Address, port, savedPin, saved.Password, Frames: BitmapSessionProbe.RequiredFrames)
+                    { SavedUserName = saved.UserName, BitmapProbeCodec = args[^1] == "h264-444" ? MediaCodec.H264444 : MediaCodec.H264 }
+                : new(endpoint.Address, port, savedPin, saved.Password, Renderer: "gpu", Frames: 1, RequireGpu: true,
+                    RequireUdp: udp, IdleSessionTest: udp, DesktopSample: udp, AutoRecoveryTest: recovery)
+                    { SavedUserName = saved.UserName, VideoSettingsTest = args[^1] == "tcp-settings" };
         }
         nint previousDpi = SetThreadDpiAwarenessContext(-4);
         try
@@ -114,6 +126,8 @@ public sealed class App : Application
             else if(args is ["--viewport-contracts"])ViewerWindow.VerifyViewport(app);
             else if (args is ["--physical-444-bitmap-contracts"]) PhysicalChromaVerification.Run(app);
             else if (args is ["--physical-444-bitmap-tls"]) PhysicalChromaVerification.Run(app, tlsLoopback: true);
+            else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-policy"])
+                ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1]);
             else if (args is ["--physical-444-decoder-restart"]) PhysicalChromaVerification.Run(app, restartDecoder: true);
             else if(args is ["--unified-session-contracts",var unifiedHost,var unifiedOutput])ViewerWindow.VerifyUnifiedSession(app,unifiedHost,unifiedOutput);
             else if (args is ["--file-reattach-contracts", var fileReattachHost, var fileReattachOutput])
@@ -249,6 +263,12 @@ public sealed partial class ViewerWindow : Window
         {
             ShowActivated = false; Topmost = true; gpuRendering.IsChecked = smoke.Renderer == "gpu"; host.Text = smoke.Host; port.Text = smoke.Port.ToString(); fingerprint.Text = smoke.Fingerprint; token.Password = smoke.Token;
             if (smoke.VideoSettingsTest) pictureMode.SelectedIndex = 0;
+            if (smoke.BitmapProbeCodec is { } probeCodec)
+            {
+                pictureMode.SelectedIndex = probeCodec == MediaCodec.H264444 ? 2 : 0;
+                autoConnectionQuality.IsChecked = false;
+                startFullScreen.IsChecked = false;
+            }
             if (smoke.SavedUserName is { } savedUser)
             {
                 loginName.Text = savedUser;
@@ -336,6 +356,7 @@ public sealed partial class ViewerWindow : Window
         double? recoveryFrameIntervalMs = null;
         bool autoRecoveryTest = smoke?.AutoRecoveryTest == true;
         bool videoSettingsTest = smoke?.VideoSettingsTest == true;
+        var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec ? new BitmapSessionProbe(probeCodec) : null;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
             (smoke is null || smoke.RequireUdp || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;
@@ -577,7 +598,9 @@ public sealed partial class ViewerWindow : Window
             {
                 if(!AcceptVideoFrame(frame.Frame)){Interlocked.Increment(ref skipped);return;}
                 InjectPipelineFault("cpu-submit");
-                metrics.Add("render_submit", cpu.Submit(frame));
+                double submitMilliseconds = cpu.Submit(frame);
+                bitmapProbe?.Record(frame, connection.Video.TransportName, submission.ReceivedAt, submitMilliseconds);
+                metrics.Add("render_submit", submitMilliseconds);
             }
             finally
             {
@@ -629,8 +652,8 @@ public sealed partial class ViewerWindow : Window
                 }
                 await connection.ConnectWithPassword(target.Host, target.Port, trustedPin,
                     target.UserName, target.Token, Confirm, connecting.Token, reconnectOnly: previousPin is not null,
-                    deviceCredential: credential, confirmTakeover: ConfirmSessionTakeover,
-                    confirmRdpTakeover: ct => ConfirmSessionTakeover(ct, "Admission.RdpTakeoverBody"));
+                    deviceCredential: credential, confirmTakeover: ct => bitmapProbe is null ? ConfirmSessionTakeover(ct) : Task.FromResult(false),
+                    confirmRdpTakeover: ct => bitmapProbe is null ? ConfirmSessionTakeover(ct, "Admission.RdpTakeoverBody") : Task.FromResult(false));
                 if (!App.VerificationMode && target.Relay is null && connection.IssuedDeviceCredential is { } issued)
                 {
                     try { PasswordLoginSettings.SaveDeviceCredential(endpoint, issued); }
@@ -648,8 +671,14 @@ public sealed partial class ViewerWindow : Window
             if (managedComputer) managedSessionFingerprint = connection.VerifiedFingerprint;
             established=true;connectedAt=Stopwatch.GetTimestamp();onConnected();
             if (videoSettingsTest) cancellation.CancelAfter(TimeSpan.FromSeconds(12));
+            if (bitmapProbe is not null) cancellation.CancelAfter(TimeSpan.FromSeconds(45));
             token.Clear();
             var permissionGate = new AccessGate(); permissionGate.Approve(connection.Features); sessionPermissions = permissionGate; inputVersion=connection.InputVersion;inputAuthorized=true;
+            if (bitmapProbe is not null)
+            {
+                inputAuthorized = false;
+                foreach (string feature in SessionCapabilities.All) permissionGate.RevokeFeature(feature);
+            }
             lockedConsoleInput = connection.SupportsLockedConsoleSas;
             StartDisplaySession(connection);
             BeginVideoSettings(connection, connectionPreferences with { RgbLossless = target.RgbLossless, H264444 = target.H264444 });
@@ -659,7 +688,7 @@ public sealed partial class ViewerWindow : Window
             clipboardTraffic = connection.ClipboardData is null ? null : new(connection.ClipboardData, sharedCounters: clipboardCounters);
             var audioCounters = new TrafficAccountingCounters();
             audioTraffic = connection.AudioData is null ? null : new(connection.AudioData, sharedCounters: audioCounters);
-            if (fileTraffic is not null)
+            if (fileTraffic is not null && bitmapProbe is null)
             {
                 await StartFileSession(connection, fileTraffic, cancellation.Token, error =>
                 {
@@ -669,10 +698,10 @@ public sealed partial class ViewerWindow : Window
                 if (connection.SupportsFileRecovery) fileFailureWatch = WatchFileFailure();
                 if (App.VerificationMode) fileConnectionForVerification?.Invoke(connection);
             }
-            var clipboardOffers = clipboardTraffic is null ? null :
+            var clipboardOffers = clipboardTraffic is null || bitmapProbe is not null ? null :
                 StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token,localRelayFixture);
             StartAudio(connection,audioTraffic,permissionGate,metrics,cancellation.Token);
-            sessionSupportsMicrophone = connection.SupportsMicrophone;
+            sessionSupportsMicrophone = bitmapProbe is null && connection.SupportsMicrophone;
             microphoneStatus = sessionSupportsMicrophone ? "Microphone.Off" : StatusResource(connection.MicrophoneUnavailable);
             microphoneConnection = connection;
             RefreshMicrophoneMenu();
@@ -1282,7 +1311,7 @@ public sealed partial class ViewerWindow : Window
                 bool faultsVerified = (!smoke.IdleSessionTest || (heartbeatReplies >= 4 && pacing.Elapsed.TotalSeconds >= 25 && (receivedFrames == 1 || smoke.DesktopSample))) && (!smoke.IdleRepaintTest || (idleRepaints >= 2 && resizeCount >= 2 && receivedFrames == 1)) && (!smoke.SimulateDeviceLoss || (simulatedLosses == 3 && gpuFrames >= 30 && cpuFrames > 0)) && (!smoke.SimulateGap || (keyframeRequests > 0 && rendererGenerations >= 2));
                 bool visibilityVerified = !smoke.FixedMediaBudget || !smoke.RequireGpu || (gpuFrames >= smoke.Frames * .9 && hiddenPresents == 0 && occludedPresents == 0);
                 bool recoveryVerified = !autoRecoveryTest || recoveryTcpFrames >= 5 && recoveryUdpFrames >= 5 && heartbeatReplies >= 2 && recoveryFrameIntervalMs is > 0;
-                bool settingsVerified = !videoSettingsTest || videoSettingsProbePassed;
+                bool settingsVerified = (!videoSettingsTest || videoSettingsProbePassed) && (bitmapProbe is null || bitmapProbe.Report());
                 if (recoveryFrameIntervalMs is double recoveryMs)
                     Console.WriteLine(FormattableString.Invariant($"auto_recovery_first_tcp_to_first_udp_frame_ms={recoveryMs:F2}"));
                 if ((smoke.FixedMediaBudget ? receivedFrames == smoke.Frames && smokeFrames > 0 : smokeFrames >= smoke.Frames) && (!smoke.RequireGpu || (gpuFrames > 0 && readbackBytes == 0 && cpuFrames == 0)) && resources.Empty && faultsVerified && visibilityVerified && recoveryVerified && settingsVerified && (smoke.RequireUdp != true || connection.Video?.TransportName == "UDP")) Console.WriteLine("PASS WPF " + report + $" heartbeat_replies={heartbeatReplies} recovery_tcp_frames={recoveryTcpFrames} recovery_udp_frames={recoveryUdpFrames} native_live_resources=0");
