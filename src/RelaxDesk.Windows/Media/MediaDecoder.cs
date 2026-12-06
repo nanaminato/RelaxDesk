@@ -88,8 +88,9 @@ public sealed class MediaDecoder : IDisposable
         if (!Prepare(frame)) return null;
         if (frame.Codec != MediaCodec.H264) throw new NotSupportedException("GPU rendering requires negotiated H264");
         var metadata = CaptureMetadataCodec.Decode(frame.Metadata); PointerCompositor.Validate(metadata);
+        var timer = Stopwatch.StartNew();
         decoder ??= new(width, height, true);
-        var timer = Stopwatch.StartNew(); var surface = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
+        var surface = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
         return surface is null ? null : new(frame, surface, metadata, timer.Elapsed.TotalMilliseconds, decoder.Timing);
     }
     public DecodedMedia? Decode(MediaFrame frame) => Decode(frame, pooled: false);

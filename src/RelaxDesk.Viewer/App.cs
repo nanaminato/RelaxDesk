@@ -363,6 +363,7 @@ public sealed partial class ViewerWindow : Window
         }
 
         int lastTimedCpuVideoGeneration = -1;
+        int lastTimedGpuVideoGeneration = -1;
         void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null)
         {
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
@@ -370,6 +371,11 @@ public sealed partial class ViewerWindow : Window
             {
                 lastTimedCpuVideoGeneration = frame.VideoGeneration;
                 metrics.Add("decode_h264_generation_start", decodeMs);
+            }
+            if (gpu && frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedGpuVideoGeneration)
+            {
+                lastTimedGpuVideoGeneration = frame.VideoGeneration;
+                metrics.Add("decode_h264_gpu_generation_start", decodeMs);
             }
             if (connectedAt != 0 && Interlocked.Exchange(ref firstFrameLogged, 1) == 0)
             {

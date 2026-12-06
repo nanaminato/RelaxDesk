@@ -13,7 +13,7 @@ public sealed partial class ViewerWindow
 {
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -22,7 +22,7 @@ public sealed partial class ViewerWindow
             "deflate" => "test-deflate",
             "static" => "test-video-settings-static",
             "video-policy" => "test-video-policy",
-            "window-resolution" => "test-window-resolution",
+            "window-resolution" or "window-resolution-gpu" => "test-window-resolution",
             "video-quality-budget" => "test-quality-budget",
             "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
             "hardware-encode-fallback" => "test-software",
@@ -61,7 +61,8 @@ public sealed partial class ViewerWindow
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
-        window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "experience-preset";
+        window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset";
+        if (mode == "window-resolution-gpu") window.gpuRendering.IsChecked = true;
         if (mode == "experience-preset")
             window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
         if (mode is "software-encode" or "hardware-encode-fallback" or "host-encoder-policy")
@@ -173,7 +174,8 @@ public sealed partial class ViewerWindow
                     Console.WriteLine("PASS requested two-second H.264 GOP reached the software MFT and was read back as 60 frames");
                     window.Close(); app.Shutdown(); return;
                 }
-                if (mode == "experience-preset")
+                if (mode == "window-resolution-gpu") window.gpuRendering.IsChecked = true;
+        if (mode == "experience-preset")
                 {
                     await Until(() => window.videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 30,
                         Bitrate: 6_000_000, MaximumHeight: 1080, Generation: 2 } } &&
@@ -226,8 +228,12 @@ public sealed partial class ViewerWindow
                     Console.WriteLine($"PASS {mode}: negotiated and presented H.264 software encoding");
                     window.Close(); app.Shutdown(); return;
                 }
-                if (mode == "window-resolution")
+                if (mode is "window-resolution" or "window-resolution-gpu")
                 {
+                    bool gpuMode = mode == "window-resolution-gpu";
+                    bool PresentedSize(int width, int height) => gpuMode
+                        ? window.gpuViewportActive && window.viewportVideoWidth == width && window.viewportVideoHeight == height
+                        : window.image.Source is BitmapSource bitmap && bitmap.PixelWidth == width && bitmap.PixelHeight == height;
                     var model = window.videoSettingsSession!;
                     if (!window.allowVideoScaling) throw new IOException("Host did not negotiate resolution scaling");
                     if (window.fullScreen) window.ToggleFullScreen();
@@ -236,7 +242,7 @@ public sealed partial class ViewerWindow
                     window.Height = 500;
                     window.SetAutomaticVideoQuality(false);
                     await Until(() => model.Ready && !window.restoreVideoPreferences);
-                    if (window.image.Source is not BitmapSource { PixelWidth: 2560, PixelHeight: 1440 })
+                    if (!PresentedSize(2560, 1440))
                         throw new IOException("Window resolution fixture did not present its full-size source");
                     int windowGeneration = model.Current.Generation;
                     void ToggleFollow()
@@ -252,8 +258,7 @@ public sealed partial class ViewerWindow
                     {
                         await Until(() => model.Current.Generation > windowGeneration);
                         double acknowledgementMs = transition.Elapsed.TotalMilliseconds;
-                        await Until(() => !model.Pending && model.Current.MaximumHeight == limit &&
-                            window.image.Source is BitmapSource bitmap && bitmap.PixelWidth == width && bitmap.PixelHeight == height);
+                        await Until(() => !model.Pending && model.Current.MaximumHeight == limit && PresentedSize(width, height));
                         double presentationMs = transition.Elapsed.TotalMilliseconds;
                         Console.WriteLine(FormattableString.Invariant(
                             $"window_resolution operation={operation} acknowledgement_ms={acknowledgementMs:F1} presentation_ms={presentationMs:F1} after_ack_ms={presentationMs - acknowledgementMs:F1}"));
@@ -277,8 +282,11 @@ public sealed partial class ViewerWindow
                     transition.Restart();
                     window.RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, 1440);
                     await ObserveTransition("limit-at-native-height", 1440, 2560, 1440);
-                    var firstDecodes = window.statisticsSource?.Invoke().Pipeline.Stages
-                        .SingleOrDefault(stage => stage.Name == "decode_h264_generation_start");
+                    var windowStats = window.statisticsSource?.Invoke() ?? throw new IOException("Window statistics unavailable");
+                    if (gpuMode && (windowStats.GpuFrames < 5 || windowStats.CpuFrames != 0 || windowStats.ReadbackBytes != 0))
+                        throw new IOException("GPU resolution switch fell back or read pixels back to the CPU");
+                    string stageName = gpuMode ? "decode_h264_gpu_generation_start" : "decode_h264_generation_start";
+                    var firstDecodes = windowStats.Pipeline.Stages.SingleOrDefault(stage => stage.Name == stageName);
                     if (firstDecodes is not { Samples: >= 5, P50Milliseconds: > 0 })
                         throw new IOException("Missing first decode timings for presented video generations");
                     Console.WriteLine(FormattableString.Invariant(
@@ -488,16 +496,16 @@ public sealed partial class ViewerWindow
             string output = logs.GetAwaiter().GetResult();
             if (host.ExitCode != 0 || (mode != "host-rgb-policy" && !output.Contains("native_live_resources=0", StringComparison.Ordinal)))
                 throw new IOException("Settings Host cleanup missing");
-            if (mode is "window-resolution" or "video-policy")
+            if (mode is "window-resolution" or "window-resolution-gpu" or "video-policy")
             {
                 var timings = output.Split('\n').Where(line => line.StartsWith("video_settings generation=", StringComparison.Ordinal) &&
                     line.Contains("apply_to_keyframe_ms=", StringComparison.Ordinal)).ToArray();
-                if (timings.Length < (mode == "window-resolution" ? 4 : 1))
+                if (timings.Length < (mode == "video-policy" ? 1 : 4))
                     throw new IOException("Host did not report configuration transition timings");
                 if (mode == "video-policy" && timings.Any(line => !line.Contains("codec=H264 ", StringComparison.Ordinal) ||
                     !line.Contains("mft_init_ms=0.00 ", StringComparison.Ordinal)))
                     throw new IOException("An unchanged effective video configuration recreated the H.264 encoder");
-                if (mode == "window-resolution" && !timings[^1].Contains("mft_init_ms=0.00 ", StringComparison.Ordinal))
+                if (mode != "video-policy" && !timings[^1].Contains("mft_init_ms=0.00 ", StringComparison.Ordinal))
                     throw new IOException("An unchanged encoded size recreated the H.264 encoder");
                 foreach (string timing in timings)
                     Console.WriteLine(timing.Split(" correlation_id=", StringSplitOptions.None)[0].TrimEnd());
