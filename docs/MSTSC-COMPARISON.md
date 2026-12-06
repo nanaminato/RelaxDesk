@@ -309,6 +309,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 关闭窗口跟随后解除窗口上限，并保留当前帧率、码率与自动画质分辨率目标。同一窗口高度档位内的后续缩放不会重复提交配置。
 - 三轮本机回环从操作计时到新代次位图呈现，启用跟随至 720p 为 800.6–832.1 ms，放大至 1080p 为 801.5–841.0 ms，关闭跟随至原始尺寸为 435.5–445.4 ms。前两项包含 400 ms 窗口防抖。夹具以 20 ms 间隔观察呈现状态，每次操作前等待上一代次冷却结束。该计时覆盖 WPF 提交，物理屏幕显示延迟需用外部仪器单独测量。
 - 另三轮将配置确认与呈现分开观察。关闭跟随后，操作至 Viewer 读到新代次为 307.0–327.3 ms，确认至位图呈现为 123.2–133.3 ms。启用跟随和放大窗口时，确认至呈现分别为 101.9–122.8 ms 和 102.6–122.9 ms。确认前包含 Host 生成新代次的可用关键帧，夹具的轮询精度仍为 20 ms。
+- Host 的 `video_settings` 日志记录进入配置应用至首个可用关键帧的耗时、其中的 MFT 初始化时间和尝试次数。本机三次切换均一次生成关键帧，应用至关键帧为 270.39–271.62 ms，其中 MFT 初始化占 213.58–216.89 ms。
 - 媒体版本拒绝：`dotnet run --project src/RelaxDesk.Smoke -c Release -- <Host.dll> --reject-video-version` 通过固定证书的 TLS 回环向合成 Host 发出上一版请求，要求返回无附加载荷的升级提示，并在审批前关闭。核心套件另验证 Viewer 收到上一版审批后按升级原因终止，文件、剪贴板和音频附件均未建立。
 - 编码器 A/B：`RelaxDesk.Viewer --office-text-quality software|hardware`、`--text-quality-suite <dir>`。
 - 性能：`scripts/benchmark-video.ps1`、`scripts/measure-resources.ps1`、`scripts/measure-adaptive-control.ps1`。

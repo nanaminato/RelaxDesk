@@ -477,6 +477,14 @@ public sealed partial class ViewerWindow
             string output = logs.GetAwaiter().GetResult();
             if (host.ExitCode != 0 || (mode != "host-rgb-policy" && !output.Contains("native_live_resources=0", StringComparison.Ordinal)))
                 throw new IOException("Settings Host cleanup missing");
+            if (mode == "window-resolution")
+            {
+                var timings = output.Split('\n').Where(line => line.StartsWith("video_settings generation=", StringComparison.Ordinal) &&
+                    line.Contains("apply_to_keyframe_ms=", StringComparison.Ordinal)).ToArray();
+                if (timings.Length < 3) throw new IOException("Host did not report configuration transition timings");
+                foreach (string timing in timings)
+                    Console.WriteLine(timing.Split(" correlation_id=", StringSplitOptions.None)[0].TrimEnd());
+            }
             if (mode is "software-encode" or "hardware-encode-fallback")
             {
                 var requested = mode == "software-encode" ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred;

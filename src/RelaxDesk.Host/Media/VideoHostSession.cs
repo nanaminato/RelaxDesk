@@ -2098,6 +2098,8 @@ internal static class VideoHostSession
         bool forceSoftware = false, forceNextKeyFrame = false, inServiceSecure = false;
         var activeVideo=video?.Current ?? VideoSettingsProtocol.Default;var pacer=new VideoFramePacer();int videoKeyAttempts=0;
         bool bitrateOnlySettingsChange = false;
+        long videoSettingsApplyStarted = 0;
+        double videoSettingsEncoderInitMs = 0;
         int pendingStaticSettleFrames = 0;
         CapturedFrame? staticFrame=null;
         byte[]? readbackBuffer = null;
@@ -2231,6 +2233,8 @@ internal static class VideoHostSession
                     if(video?.Pending is{} desired&&desired!=activeVideo)
                     {
                         stage = "video-settings-apply";
+                        videoSettingsApplyStarted = Stopwatch.GetTimestamp();
+                        videoSettingsEncoderInitMs = 0;
                         bitrateOnlySettingsChange = encoder is not null && desired.Bitrate != activeVideo.Bitrate &&
                             desired.FramesPerSecond == activeVideo.FramesPerSecond && desired.MaximumHeight == activeVideo.MaximumHeight;
                         if (!bitrateOnlySettingsChange) { encoder?.Dispose(); encoder = null; }
@@ -2371,6 +2375,7 @@ internal static class VideoHostSession
                     stage = "encoder-init";
                     if (encoder is null && codec == MediaCodec.H264 && (highChroma is null || serviceSecure))
                     {
+                        long encoderInitStarted = Stopwatch.GetTimestamp();
                         bool tryHardware = !policyRequiresSoftware && !forceSoftware && backend != "test-software" &&
                             encoderPreference != VideoEncoderPreference.SoftwareOnly &&
                             (synthetic || capture is DxgiCaptureBackend || encoderPreference == VideoEncoderPreference.HardwarePreferred);
@@ -2403,6 +2408,8 @@ internal static class VideoHostSession
                             }
                         }
                         encoderSourceWidth = frame.Width; encoderSourceHeight = frame.Height;
+                        if (videoSettingsApplyStarted != 0)
+                            videoSettingsEncoderInitMs += Stopwatch.GetElapsedTime(encoderInitStarted).TotalMilliseconds;
                         configuredBitrate = desiredBitrate; rejectedBitrate = 0; awaitBitrateKeyFrame = false;
                         ReportRateControl(encoder, desiredBitrate);
                         Console.WriteLine($"backend={capture?.Name ?? "synthetic-test"} codec={codec} hardware_encode={encoder?.Hardware == true} encoder={encoder?.Name ?? "Deflate"} requested_encoder={encoderPreference}");
@@ -2556,7 +2563,14 @@ internal static class VideoHostSession
                     if(video?.Pending==activeVideo)
                     {
                         if(!encoded.KeyFrame){forceNextKeyFrame=true;continue;}
-                        var committed = video.Commit(activeVideo); bitrateOnlySettingsChange = false; videoChanged!(committed);HostSessionLog.Write($"video_settings generation={activeVideo.Generation} fps_limit={activeVideo.FramesPerSecond} target_bitrate={activeVideo.Bitrate} codec={codec} accepted_setting_mask={encoder?.Timing.AcceptedSettings??0}");
+                        double applyMs = videoSettingsApplyStarted == 0 ? 0 :
+                            Stopwatch.GetElapsedTime(videoSettingsApplyStarted).TotalMilliseconds;
+                        var committed = video.Commit(activeVideo);
+                        bitrateOnlySettingsChange = false;
+                        videoChanged!(committed);
+                        HostSessionLog.Write(FormattableString.Invariant(
+                            $"video_settings generation={activeVideo.Generation} fps_limit={activeVideo.FramesPerSecond} target_bitrate={activeVideo.Bitrate} codec={codec} accepted_setting_mask={encoder?.Timing.AcceptedSettings ?? 0} apply_to_keyframe_ms={applyMs:F2} mft_init_ms={videoSettingsEncoderInitMs:F2} keyframe_attempts={videoKeyAttempts}"));
+                        videoSettingsApplyStarted = 0;
                     }
                     forceNextKeyFrame &= !encoded.KeyFrame;
                     if (!isStaticSettle)
