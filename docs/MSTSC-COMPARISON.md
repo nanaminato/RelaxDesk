@@ -353,6 +353,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 使用该选项复测同一套角色包，87 项断言通过。4:4:4 诊断 ZIP 含 63 个解码样本，P50/P95 为 3.76/5.95 ms。GPU 窗口恢复到呈现确认为 22.6 ms。报告在 `build/mstsc-current-role-verification-media/result.json`。
 - 含软件编码压力自动降档的 Windows x64 自包含角色包版本为 `0.4.2-roles.20261206-203847.g26e1c65`，位于 `build/mstsc-cpu-roles`。启用 `-VerifyMstscVideo` 的解包验收通过 88 项，解包的 Viewer 在 13.85 秒内从 1080p 降到实际呈现的 720p。报告在 `build/mstsc-cpu-role-verification/result.json`。物理双机和系统服务预览仍未执行。
 - 含媒体配置协议 v3 的自包含角色包版本为 `0.4.2-roles.20261206-205700.gbd2cb3f`，位于 `build/mstsc-fallback-roles`。启用 `-VerifyMstscVideo` 的本机解包验收通过 89 项，报告位于 `build/mstsc-fallback-role-verification/result.json`。Viewer 在 1640×640 合成回环中呈现 60 帧 4:4:4，呈现速率为 21.61 FPS，解码 P50/P95 为 3.54/4.47 ms。注入编码故障后，Viewer 呈现第 2 代 4:2:0。独立的解包测试也确认 Host 在征求批准和建立媒体通道前拒绝上一版媒体配置。物理双机和系统服务预览未执行。
+- 媒体配置协议 v4 的自包含角色包 `0.4.2-roles.20261206-214806.g4bf116e` 位于 `build/mstsc-video-v4-roles`，解包验收通过 95 项。新增用例覆盖首帧设置与 Host 夹取、旧版拒绝、Viewer FFmpeg 重启、4:4:4 发送限速及 GPU 降级提示。完整验收中 1640×640 解码 P95 为 31.90 ms。同一包独立复跑两次，各呈现 60 帧，解码 P50/P95 分别为 3.96/4.66 ms 和 4.04/5.23 ms。报告与复跑日志位于 `build/mstsc-video-v4-verification`。物理双机和机器级服务预览未执行。
 
 ## 10. 不建议做
 
