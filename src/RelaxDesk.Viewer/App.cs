@@ -166,6 +166,7 @@ public sealed partial class ViewerWindow : Window
     readonly OutgoingControlQueue outgoing = new(256);
     CancellationTokenSource? session; long sequence;
     Action<MediaFrame>? pointerFrameForVerification;
+    Action<MediaDecoder, MediaFrame>? decoderForVerification;
     Func<MediaFrame, bool>? deferGpuPresentForVerification;
     bool requestPointerSyncForVerification = true;
     bool allowVideoScalingForVerification;
@@ -1047,6 +1048,7 @@ public sealed partial class ViewerWindow : Window
                             }
                         }
                         stage = "cpu-decode"; InjectPipelineFault(stage);
+                        decoderForVerification?.Invoke(decoder, frame);
                         var pixels = decoder.DecodePooled(frame);
                         if (pixels is not null)
                         {

@@ -98,6 +98,9 @@ public sealed class MediaDecoder : IDisposable
     // The caller owns the returned frame until it presents or discards it.
     public DecodedMedia? DecodePooled(MediaFrame frame) => Decode(frame, pooled: true);
 
+    internal void TerminateChromaWorkerForVerification() =>
+        (chroma444 ?? throw new InvalidOperationException("No 4:4:4 decoder")).TerminateWorkerForVerification();
+
     DecodedMedia? Decode(MediaFrame frame, bool pooled)
     {
         if (!Prepare(frame)) return null;

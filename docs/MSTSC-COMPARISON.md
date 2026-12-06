@@ -235,6 +235,8 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 
 `--video-settings-contracts <Host.dll> h264-444-runtime-fallback` 使用实际 FFmpeg 编解码呈现初始 4:4:4 帧。第 15 个编码帧之后终止测试 Host 启动的 FFmpeg 编码子进程，验证下一帧的管道故障会触发回退。Viewer 呈现代次 2 的 4:2:0，显示回退原因并正常断开。此用例也纳入角色 ZIP 的 `-VerifyMstscVideo` 验收。
 
+`--video-settings-contracts <Host.dll> h264-444-decoder-restart` 终止 Viewer 的 FFmpeg 解码子进程，验证管道提前关闭后，Viewer 只为当前完整帧重启并重试一次，在原会话和代次继续呈现 4:4:4。
+
 ### 5.4 夹取与回退矩阵
 
 | 请求 | 能力/策略不满足时 | 结果 |

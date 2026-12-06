@@ -16,7 +16,7 @@ public sealed partial class ViewerWindow
 
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
-        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
@@ -55,6 +55,14 @@ public sealed partial class ViewerWindow
             return await host.StandardOutput.ReadToEndAsync(timeout.Token);
         });
         var window=new ViewerWindow{ShowActivated=false};Task? running=null;TestAudioSink? audio=null;
+        int workerTerminated = 0;
+        if (mode == "h264-444-decoder-restart")
+            window.decoderForVerification = (decoder, frame) =>
+            {
+                if (frame.Codec != MediaCodec.H264444 || frame.Sequence < 15 || workerTerminated != 0) return;
+                decoder.TerminateChromaWorkerForVerification();
+                Volatile.Write(ref workerTerminated, 1);
+            };
         window.image.IsHitTestVisible=false; // Synthetic Host rejects physical input; this fixture exercises settings only.
         if(mode=="automatic")
         {
@@ -103,7 +111,7 @@ public sealed partial class ViewerWindow
             window.gpuRendering.IsChecked = true;
             window.videoDecodeMode.SelectedIndex = (int)RelaxDesk.Windows.VideoDecodeMode.Software;
         }
-        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "host-444-policy")
+        if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "host-444-policy")
             window.pictureMode.SelectedIndex = 2;
         if (mode is "lossless" or "host-rgb-policy")
         {
@@ -474,6 +482,16 @@ public sealed partial class ViewerWindow
                     window.sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareDecodingActive"), StringComparison.Ordinal) != true))
                     throw new IOException("Software decoding did not select the H.264 bitmap path");
+                if (mode == "h264-444-decoder-restart")
+                {
+                    await Until(() => Volatile.Read(ref window.smokeFrames) >= 30);
+                    if (Volatile.Read(ref workerTerminated) == 0 || window.settingsCodec != MediaCodec.H264444 ||
+                        window.videoSettingsSession?.Current.Generation != 1)
+                        throw new IOException("Viewer did not resume 4:4:4 at the original generation after worker exit");
+                    window.StopConnection(); await running;
+                    Console.WriteLine("PASS Viewer restarted the terminated FFmpeg decoder and continued 4:4:4 at generation 1");
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (mode == "h264-444-backpressure")
                 {
                     await Until(() => Volatile.Read(ref window.smokeFrames) >= 30);

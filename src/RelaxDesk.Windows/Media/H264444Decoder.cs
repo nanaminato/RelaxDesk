@@ -50,21 +50,37 @@ public sealed partial class H264444Codec
 
             try
             {
-                if (!WriteInput(data, process is null))
+                bool reusedWorker = process is not null;
+                try
                 {
-                    // FLV uses a 24-bit tag length; the media protocol permits larger access units.
-                    codec.DecodeSingleFrame(data, pixels, cancellation);
-                    return;
+                    DecodeFrame(data, pixels, cancellation);
                 }
-                process ??= Start();
-                ReadFrameAsync(process, pixels, cancellation).GetAwaiter().GetResult();
-                timestamp += 20;
+                catch (EndOfStreamException) when (reusedWorker && !cancellation.IsCancellationRequested)
+                {
+                    // Each access unit includes the parameter sets and an IDR.
+                    // A fresh worker can decode the same frame without host renegotiation.
+                    Reset();
+                    DecodeFrame(data, pixels, cancellation);
+                }
             }
             catch
             {
                 Reset();
                 throw;
             }
+        }
+
+        void DecodeFrame(byte[] data, byte[] pixels, CancellationToken cancellation)
+        {
+            if (!WriteInput(data, process is null))
+            {
+                // FLV uses a 24-bit tag length; the media protocol permits larger access units.
+                codec.DecodeSingleFrame(data, pixels, cancellation);
+                return;
+            }
+            process ??= Start();
+            ReadFrameAsync(process, pixels, cancellation).GetAwaiter().GetResult();
+            timestamp += 20;
         }
 
         Process Start()
@@ -179,6 +195,7 @@ public sealed partial class H264444Codec
                     if (line == FormattableString.Invariant($"#dimensions 0: {width}x{height}"))
                         dimensionsConfirmed = true;
                 }
+                if (line is null) throw new EndOfStreamException("FFmpeg decoder closed its frame pipe");
                 int outputBytes = packedBgr ? pixels.Length / 4 * 3 : pixels.Length;
                 string[]? fields = line?.Split(',');
                 if (!dimensionsConfirmed || fields is not { Length: >= 6 } ||
@@ -241,6 +258,8 @@ public sealed partial class H264444Codec
             process.Dispose();
             process = null;
         }
+
+        internal void TerminateWorkerForVerification() => H264444Codec.TerminateWorkerForVerification(process);
 
         public void Dispose()
         {

@@ -151,13 +151,7 @@ public sealed partial class H264444Codec
             catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
         }
 
-        internal void TerminateWorkerForVerification()
-        {
-            var worker = process ?? throw new InvalidOperationException("No running FFmpeg encoder to terminate");
-            worker.Kill(entireProcessTree: true);
-            if (!worker.WaitForExit(2000))
-                throw new TimeoutException("FFmpeg verification worker did not exit");
-        }
+        internal void TerminateWorkerForVerification() => H264444Codec.TerminateWorkerForVerification(process);
 
         public void Dispose()
         {
@@ -171,6 +165,14 @@ public sealed partial class H264444Codec
             process.Dispose();
             process = null;
         }
+    }
+
+    static void TerminateWorkerForVerification(Process? worker)
+    {
+        if (worker is null) throw new InvalidOperationException("No running FFmpeg worker to terminate");
+        worker.Kill(entireProcessTree: true);
+        if (!worker.WaitForExit(2000))
+            throw new TimeoutException("FFmpeg verification worker did not exit");
     }
 
     public byte[] Decode(byte[] data, int width, int height, CancellationToken cancellation)
