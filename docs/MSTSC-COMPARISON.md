@@ -204,7 +204,9 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 | --- | --- | --- |
 | 码控模式 | `CODECAPI_AVEncCommonRateControlMode`（CBR/VBR/Quality） | 现在固定 CBR（[codec.cpp:403](../src/RelaxDesk.Native/codec.cpp#L403)） |
 | 质量等级 | `CODECAPI_AVEncCommonQuality`（0–100） | 需实测映射；与 CQ 模式配套 |
-| 目标码率 | `CODECAPI_AVEncCommonMeanBitRate` | 已有，运行时可调（`rd_encoder_set_bitrate`） |
+| 目标码率 | `CODECAPI_AVEncCommonMeanBitRate` | 已有，运行时可调（`
+档位是参数模板；自动质量是运行时策略，两者不互相改写。手动改任一参数即转为"自定义"。
+rd_encoder_set_bitrate`） |
 | 码率上限/缓冲 | `CODECAPI_AVEncCommonMaxBitRate`、`AVEncCommonBufferSize` | 新增，VBR/CQ 下防止爆量 |
 | GOP | `CODECAPI_AVEncMPVGOPSize` | 现在固定 `fps * 3`（[codec.cpp:407](../src/RelaxDesk.Native/codec.cpp#L407)） |
 | B 帧 | `CODECAPI_AVEncMPVDefaultBPictureCount` | 现在固定 0 |
@@ -222,8 +224,6 @@ public sealed record VideoSettings(int FramesPerSecond, int Bitrate, int Generat
 | 视频流畅 | H.264 4:2:0 | 自动（优先硬件） | VBR / 高质量 | 60 | 20–40 Mbit/s | 原分辨率 | 关闭垂直同步 |
 | 省流 / 弱网 | H.264 4:2:0 | 自动 | CBR 低码率 | 15–30 | 1–2 Mbit/s | 720p 上限 | 允许自动降分辨率 |
 | 兼容模式 | H.264 4:2:0 | 软件 | CBR | 30 | 4–8 Mbit/s | 1080p 上限 | 软件解码 + 兼容位图渲染 |
-
-档位是参数模板；自动质量是运行时策略，两者不互相改写。手动改任一参数即转为"自定义"。
 
 ## 7. Host 侧策略
 
