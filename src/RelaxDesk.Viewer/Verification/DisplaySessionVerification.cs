@@ -101,6 +101,30 @@ public sealed partial class ViewerWindow
                             throw new IOException("Tagged input could not be queued");
                     await Until(() => window.outgoing.Depth == 0);
                     await Task.Delay(250, timeout.Token);
+                    var retired = window.displayWindows[0];
+                    var surviving = window.displayWindows[1];
+                    retired.Window.Close();
+                    await Until(() => !window.displayWindows.Contains(retired));
+                    var placeholder = gpu ? null : BitmapSource.Create(1, 1, 96, 96,
+                        System.Windows.Media.PixelFormats.Bgra32, null, new byte[4], 4);
+                    using (var reopenDeadline = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token))
+                    {
+                        reopenDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+                        while (true)
+                        {
+                            reopenDeadline.Token.ThrowIfCancellationRequested();
+                            window.OpenDisplayWindow(retired.Region, placeholder, independentOnly: true);
+                            var reopened = window.displayWindows[^1];
+                            await Until(() => reopened.IndependentFrame || reopened.IndependentUnavailable)
+                                .WaitAsync(reopenDeadline.Token);
+                            if (reopened.IndependentFrame) break;
+                            reopened.Window.Close();
+                            await Task.Delay(100, reopenDeadline.Token);
+                        }
+                    }
+                    if (!window.displayWindows.Contains(surviving) || !surviving.IndependentFrame)
+                        throw new IOException("Reopening one independent stream disturbed the other display");
+                    Console.WriteLine("PASS static independent stream closes and reopens while the second display stays live");
                     window.StopConnection();
                     await running;
                     await UntilWindowsClosed();

@@ -1323,46 +1323,56 @@ internal static class VideoHostSession
                     if (!Current()) return;
                     using var scope = new DisplayVideoSession(layout, maximumHeight);
                     using var stream = await scope.Open(connection.Stream, id, attachLimit.Token);
-                    if (fixtureDisplays)
+                    using var streamStop = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                    var peer = WatchPeer(connection.Stream, streamStop);
+                    try
                     {
-                        int width = region.VideoRegion.Width, height = region.VideoRegion.Height;
-                        var pixels = new byte[width * height * 4];
-                        for (int i = 0; i < pixels.Length; i += 4)
+                        if (fixtureDisplays)
                         {
-                            pixels[i + (region.DisplayId == "test-primary" ? 2 : 0)] = 220;
-                            pixels[i + 3] = 255;
+                            int width = region.VideoRegion.Width, height = region.VideoRegion.Height;
+                            var pixels = new byte[width * height * 4];
+                            for (int i = 0; i < pixels.Length; i += 4)
+                            {
+                                pixels[i + (region.DisplayId == "test-primary" ? 2 : 0)] = 220;
+                                pixels[i + 3] = 255;
+                            }
+                            using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false, 30, 2_000_000))
+                            {
+                                var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
+                                await stream.Channel.Write(new(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
+                                    false, 0, 0, [], key.Data, layout.Generation, 1), streamStop.Token);
+                            }
+                            independentInputTargets[id] = (layout.Generation, null);
+                            while (Current() && !streamStop.IsCancellationRequested)
+                                await Task.Delay(50, streamStop.Token);
+                            return;
                         }
-                        using (var fixtureCodec = new H264Encoder(null, width, height, hardware: false, 30, 2_000_000))
-                        {
-                            var key = fixtureCodec.EncodeBgra(pixels, 0, true) ?? throw new IOException("Fixture keyframe missing");
-                            await stream.Channel.Write(new(MediaCodec.H264, 1, key.Timestamp, width, height, key.KeyFrame,
-                                false, 0, 0, [], key.Data, layout.Generation, 1), attachLimit.Token);
-                        }
-                        independentInputTargets[id] = (layout.Generation, null);
-                        while (Current() && !session.IsCancellationRequested)
-                            await Task.Delay(50, session.Token);
-                        return;
-                    }
-                    var selected = originalSelection!.Select(id);
-                    WindowsSessionAccess.EnsureAllowed();
-                    using var capture = CreateCapture(backend, selected);
-                    int fps = Math.Min(30, videoPolicy.MaximumFramesPerSecond ?? 30);
-                    using var encoder = new DisplayCaptureEncoder(capture, region,
-                        hardware: !videoPolicy.ForceSoftwareEncoder && capture is DxgiCaptureBackend, fps, 8_000_000);
-                    while (!session.IsCancellationRequested && Current())
-                    {
-                        long began = Stopwatch.GetTimestamp();
+                        var selected = originalSelection!.Select(id);
                         WindowsSessionAccess.EnsureAllowed();
-                        var frame = encoder.Read(forceKeyFrame: false);
-                        if (frame is not null && Current())
+                        using var capture = CreateCapture(backend, selected);
+                        int fps = Math.Min(30, videoPolicy.MaximumFramesPerSecond ?? 30);
+                        using var encoder = new DisplayCaptureEncoder(capture, region,
+                            hardware: !videoPolicy.ForceSoftwareEncoder && capture is DxgiCaptureBackend, fps, 8_000_000);
+                        while (!streamStop.IsCancellationRequested && Current())
                         {
-                            using var writeLimit = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
-                            writeLimit.CancelAfter(TimeSpan.FromSeconds(2));
-                            stream.Channel.Write(frame, writeLimit.Token).GetAwaiter().GetResult();
-                            independentInputTargets[id] = (layout.Generation, selected);
+                            long began = Stopwatch.GetTimestamp();
+                            WindowsSessionAccess.EnsureAllowed();
+                            var frame = encoder.Read(forceKeyFrame: false);
+                            if (frame is not null && !streamStop.IsCancellationRequested && Current())
+                            {
+                                using var writeLimit = CancellationTokenSource.CreateLinkedTokenSource(streamStop.Token);
+                                writeLimit.CancelAfter(TimeSpan.FromSeconds(2));
+                                stream.Channel.Write(frame, writeLimit.Token).GetAwaiter().GetResult();
+                                independentInputTargets[id] = (layout.Generation, selected);
+                            }
+                            var wait = TimeSpan.FromSeconds(1d / fps) - Stopwatch.GetElapsedTime(began);
+                            if (wait > TimeSpan.Zero) streamStop.Token.WaitHandle.WaitOne(wait);
                         }
-                        var wait = TimeSpan.FromSeconds(1d / fps) - Stopwatch.GetElapsedTime(began);
-                        if (wait > TimeSpan.Zero) session.Token.WaitHandle.WaitOne(wait);
+                    }
+                    finally
+                    {
+                        await streamStop.CancelAsync();
+                        await peer;
                     }
                 }
                 catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException or
@@ -1374,6 +1384,18 @@ internal static class VideoHostSession
                         if (independentInputTargets.TryRemove(id, out _) && independentOnly)
                             inputDesktop?.ReleaseAll();
                 }
+            }
+
+            static async Task WatchPeer(Stream stream, CancellationTokenSource stop)
+            {
+                try
+                {
+                    // The attachment is send-only after binding. EOF or peer data
+                    // retires it even when a static desktop emits no new frame.
+                    _ = await stream.ReadAsync(new byte[1], stop.Token);
+                }
+                catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException) { }
+                finally { await stop.CancelAsync(); }
             }
 
             bool Current()
