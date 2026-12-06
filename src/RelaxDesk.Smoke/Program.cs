@@ -60,6 +60,7 @@ if (args is ["--independent-display-capture-scaled"]) { IndependentDisplaySmoke.
 if (args is ["--physical-h264-444"]) { PhysicalH264444Probe.Run(); return; }
 if (args is ["--physical-h264-444-tls"]) { await PhysicalH264444Probe.RunTls(); return; }
 if (args is ["--physical-h264-444-tls-dxgi"]) { await PhysicalH264444Probe.RunTls(dxgi: true); return; }
+if (args is ["--physical-retained-readback"]) { PhysicalH264444Probe.MeasureRetainedReadback(); return; }
 if (args is ["--h264-444-filter-threads"]) { H264444FilterProbe.Run(); return; }
 if (args is ["--h264-444-output-format"]) { H264444FilterProbe.Run(comparePixelFormats: true); return; }
 if (args is ["--h264-444-resize"]) { H264444FilterProbe.VerifySizeChanges(); return; }

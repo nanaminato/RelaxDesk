@@ -9,6 +9,44 @@ internal static class PhysicalH264444Probe
 {
     const int Warmup = 5, Measured = 60;
 
+    public static void MeasureRetainedReadback()
+    {
+        WindowsSessionAccess.EnsureAllowed();
+        var selection = new WindowsDisplaySelection(null);
+        using var capture = new DxgiCaptureBackend(selection.Device);
+        var frame = capture.Capture() ?? throw new IOException("The physical display did not return a frame");
+        byte[]? buffer = null;
+        byte[] expected = CaptureFrameRefresh.ReadPixels(capture, frame, ref buffer, out bool initiallyReused);
+        if (initiallyReused) throw new IOException("The first capture unexpectedly reused pixels");
+        var retained = capture.CachedFrame() ?? throw new IOException("The capture did not retain its last frame");
+        var reference = new byte[expected.Length];
+        var timings = new PipelineMetrics();
+        const int pairs = 30;
+        for (int i = 0; i < pairs; i++)
+        {
+            if (i % 2 == 0) MeasureDirect();
+            long started = Stopwatch.GetTimestamp();
+            var actual = CaptureFrameRefresh.ReadPixels(capture, retained, ref buffer, out bool reused);
+            timings.Add("reuse", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            if (!reused || !ReferenceEquals(actual, expected))
+                throw new IOException("Retained readback did not reuse its buffer");
+            if (i % 2 != 0) MeasureDirect();
+            if (!reference.AsSpan().SequenceEqual(actual))
+                throw new IOException("Retained BGRA pixels differed from a fresh readback of the same frame");
+        }
+        Console.WriteLine($"PASS {pairs} retained readback pairs {frame.Width}x{frame.Height} capture_color={capture.ColorStatus}");
+        foreach (var stage in timings.Snapshot(0, 0).Stages)
+            Console.WriteLine(FormattableString.Invariant(
+                $"readback stage={stage.Name} samples={stage.Samples} p50_ms={stage.P50Milliseconds:F4} p95_ms={stage.P95Milliseconds:F4}"));
+
+        void MeasureDirect()
+        {
+            long started = Stopwatch.GetTimestamp();
+            capture.ReadPixels(retained, reference);
+            timings.Add("direct", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+    }
+
     public static void Run()
     {
         WindowsSessionAccess.EnsureAllowed();
