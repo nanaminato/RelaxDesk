@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery,[switch]$VerifyDirectQuicReconnect,[switch]$VerifyMstscVideo,[switch]$VerifyPhysicalMotion)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery,[switch]$VerifyDirectQuicReconnect,[switch]$VerifyMstscVideo,[switch]$VerifyPhysicalMotion,[switch]$VerifySessionLimits)
 $ErrorActionPreference='Stop'
 if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
 if ($VerifyFirstFrameDiagnostics -and !$TestsApplication) { throw 'First-frame verification requires -TestsApplication.' }
@@ -7,7 +7,7 @@ $output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh verification directory under repository/build'}
 [void][IO.Directory]::CreateDirectory($output)
 $steps=New-Object 'Collections.Generic.List[object]'
-$checks=0;$status='FAIL';$details=$null;$physicalMotion='NOT_TESTED'
+$checks=0;$status='FAIL';$details=$null;$physicalMotion='NOT_TESTED';$sessionLimits='NOT_TESTED'
 function Confirm([bool]$Condition,[string]$Message){if(!$Condition){throw $Message};$script:checks++}
 function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int]$Seconds=90,[int]$ExpectedExitCode=0,[string]$IceLibrary=''){
     $applicationPath=[IO.Path]::GetFullPath($Application)
@@ -148,6 +148,21 @@ try {
                 "Packaged $mode physical motion markers, matched size, timing or Host approval evidence missing"
         }
         $physicalMotion='PASS_SAME_MACHINE_TCP_TLS'
+    }
+    if ($VerifySessionLimits) {
+        $sessionLimits='FAIL'
+        $limits = @(
+            @{ host='idle'; viewer='input-idle'; reason='InputIdleTimeout' },
+            @{ host='maximum'; viewer='maximum-duration'; reason='MaximumDuration' }
+        )
+        foreach ($limit in $limits) {
+            $session = Invoke-App "packaged-physical-session-$($limit.host)" $SmokeApplication @($hostExe, '--physical-session-limit', $limit.host)
+            $verifiedDeadline = $session -match "(?m)^PASS physical Host/TLS $($limit.reason): .*explicit termination, no reconnect, native resources zero"
+            Confirm $verifiedDeadline "Packaged Host did not verify the physical session deadline $($limit.reason)"
+            $lifecycle = Invoke-App "packaged-viewer-session-$($limit.host)" $viewerExe @('--quic-recovery-lifecycle', $limit.viewer)
+            Confirm ($lifecycle.Contains("$($limit.reason) sets the status and stops recovery")) "Packaged Viewer did not verify the deadline notice and stop recovery for $($limit.reason)"
+        }
+        $sessionLimits='PASS_SAME_MACHINE_TCP_TLS_AND_SYNTHETIC_VIEWER'
     }
     if ($VerifyMstscVideo) {
         $legacyVideo = Invoke-App 'packaged-video-version-rejection' $SmokeApplication @($hostExe, '--reject-video-version')
@@ -423,9 +438,11 @@ try {
     Confirm ($deviceTrust.Contains('PASS password TLS, legacy rejection, first approval, unattended return, pinned reconnect, device mismatch, and revocation')) 'Packaged first approval and recognized-device authentication evidence missing'
 
     $details=[pscustomobject]@{version=$hostPackage.metadata.version;revision=$hostPackage.metadata.revision;native_sha256=$native[0];quic_tls_provider=$provider;quic_runtime_version=$hostPackage.metadata.quic_runtime_version;packages=@($packages | ForEach-Object {[pscustomobject]@{role=$_.metadata.role;archive=$_.archive;sha256=$_.sha256;bytes=$_.bytes;manifest_files=$_.manifest_files}})}
-    $status=if($VerifyPhysicalMotion){'PASS_SEPARATE_PACKAGES_LOCAL_PHYSICAL_VIDEO'}else{'PASS_SEPARATE_PACKAGES_SYNTHETIC_ONLY'}
+    $status=if($VerifyPhysicalMotion){'PASS_SEPARATE_PACKAGES_LOCAL_PHYSICAL_VIDEO'}
+        elseif($VerifySessionLimits){'PASS_SEPARATE_PACKAGES_LOCAL_PHYSICAL_SESSION_LIMITS'}
+        else{'PASS_SEPARATE_PACKAGES_SYNTHETIC_ONLY'}
     if($SkipMachineServicePreview){$status+='_MACHINE_PREVIEW_SKIPPED'}
 } finally {
-    [pscustomobject]@{status=$status;assertions=$checks;details=$details;steps=$steps.ToArray();local_physical_motion=$physicalMotion;home_dual_pc='NOT_TESTED';uac_and_scm_mutation='NOT_TESTED';physical_capture_input_audio='NOT_TESTED'} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
+    [pscustomobject]@{status=$status;assertions=$checks;details=$details;steps=$steps.ToArray();local_physical_motion=$physicalMotion;session_limits=$sessionLimits;home_dual_pc='NOT_TESTED';uac_and_scm_mutation='NOT_TESTED';physical_capture_input_audio='NOT_TESTED'} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 }
 Write-Host "PASS separate packages: $checks assertions; result=$output/result.json"

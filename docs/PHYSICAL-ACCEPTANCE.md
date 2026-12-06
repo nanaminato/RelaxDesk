@@ -55,6 +55,8 @@ RelaxDesk.Smoke.exe <Host.exe> --physical-session-limit maximum
 
 Smoke 的 `--session-idle` 和 `--session-maximum` 合成用例使用测试输入回调，分别验证获接受的输入重置空闲计时、连续输入无法延长时长上限。Windows Viewer 的 `--quic-recovery-lifecycle input-idle` 和 `--quic-recovery-lifecycle maximum-duration` 验证对应状态文案和停止重连。实屏用例未注入输入。实际键鼠释放和双机 Viewer 到期提示仍需按上表复测。
 
+验证角色 ZIP 时，在已解锁的桌面向 `scripts/verify-role-packages.ps1` 传入 `-VerifySessionLimits`。这会在解包后的 Host 上运行两个实屏时限用例，并在解包后的 Viewer 上合成对应的结束事件。逐项日志为 `packaged-physical-session-*.stdout.txt` 和 `packaged-viewer-session-*.stdout.txt`，总结果写入 `result.json` 的 `session_limits` 字段。
+
 ### MSTSC 输入到发光采样
 
 在已配置 RDP Host 的 Windows Pro 或 Server 上，分别通过 RelaxDesk 和 MSTSC 连接同一台 Host，在各自的目标桌面运行同一个靶面程序。保持 Viewer 机器、链路、显示器刷新率、缩放和靶面在屏幕上的位置一致，记录两种会话的实际分辨率及已知编码路径。使用含本靶面入口的 Release Viewer 运行 `RelaxDesk.Viewer.exe --input-latency-target`。源码构建可用 `dotnet run --project src/RelaxDesk.Viewer -c Release -- --input-latency-target`。
