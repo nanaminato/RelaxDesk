@@ -52,6 +52,12 @@ The Viewer uses its saved login and verified fingerprint on TCP/TLS. The probe o
 
 `bitmap_probe` records the actual codec, size, submission rate, hardware-decoded frame count and application bytes associated with submitted frames. `bitmap_probe_stage` reports P50/P95 for Host capture and encode, Viewer decode and bitmap submission, decode-to-submit, receive-to-submit and frame intervals. The `PASS WPF` line includes total received frames and video traffic for the connection, including warmup. Receive-to-submit starts after the Viewer receives a complete media frame. Apply the separate physical measurement procedure to capture display latency.
 
+### Repeatable office motion across two Windows PCs
+
+On the Host's unlocked desktop, share the primary screen and run `RelaxDesk.Viewer.exe --office-motion-target` from a matching Viewer build. The target covers the primary screen and scrolls an office text scene in physical pixel steps. Leave it visible and keep the pointer outside the marker strip. Click the target to focus it if needed and press Esc to close it.
+
+On the other PC, append `--office-motion` to the probe commands above. Use the same Host screen and link for each mode and keep the receiving window visible. The probe validates the marker and its inverse in decoded pixels and in the submitted WPF bitmap. It warms up on five distinct markers and samples the next 60 distinct markers. `bitmap_remote_motion` reports matched, repeated and unobserved markers, including warmup. The two PCs use separate clocks. Use `host_capture`, `host_encode`, `decode` and `receive_to_submit` to compare each stage and use an external measurement for display latency.
+
 ### Production Host motion on one Windows machine
 
 ```powershell
