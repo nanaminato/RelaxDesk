@@ -22,6 +22,7 @@ public sealed partial class ViewerWindow
             "deflate" => "test-deflate",
             "static" => "test-video-settings-static",
             "video-policy" => "test-video-policy",
+            "window-resolution" => "test-window-resolution",
             "video-quality-budget" => "test-quality-budget",
             "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" => "test-video-codec-policy",
             "hardware-encode-fallback" => "test-software",
@@ -235,6 +236,8 @@ public sealed partial class ViewerWindow
                     window.Height = 500;
                     window.SetAutomaticVideoQuality(false);
                     await Until(() => model.Ready && !window.restoreVideoPreferences);
+                    if (window.image.Source is not BitmapSource { PixelWidth: 2560, PixelHeight: 1440 })
+                        throw new IOException("Window resolution fixture did not present its full-size source");
                     int windowGeneration = model.Current.Generation;
                     void ToggleFollow()
                     {
@@ -245,15 +248,18 @@ public sealed partial class ViewerWindow
                         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     }
                     ToggleFollow();
-                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 720);
+                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 720 &&
+                        window.image.Source is BitmapSource { PixelWidth: 1280, PixelHeight: 720 });
                     windowGeneration = model.Current.Generation;
-                    window.Width = 2100;
-                    window.Height = 1150;
+                    window.Width = 1550;
+                    window.Height = 900;
                     window.UpdateLayout();
-                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 1080);
+                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == 1080 &&
+                        window.image.Source is BitmapSource { PixelWidth: 1920, PixelHeight: 1080 });
                     windowGeneration = model.Current.Generation;
                     ToggleFollow();
-                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == window.preferences.VideoMaximumHeight);
+                    await Until(() => model.Ready && model.Current.Generation > windowGeneration && model.Current.MaximumHeight == window.preferences.VideoMaximumHeight &&
+                        window.image.Source is BitmapSource { PixelWidth: 2560, PixelHeight: 1440 });
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS follow-window menu applies 720p, requests 1080p after resize, and restores the manual setting after presentation");
                     window.Close(); app.Shutdown(); return;

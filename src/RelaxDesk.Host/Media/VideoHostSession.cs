@@ -140,7 +140,7 @@ internal static class VideoHostSession
         DisplayInfo[]? syntheticTopology = fixtureOversizedDisplays
             ? [new("test-primary", new(0, 0, 3840, 2160), 0, 96, 96, true, false, new string('A', 64)),
                new("test-left", new(-3840, 0, 3840, 2160), 0, 96, 96, false, false, new string('B', 64))]
-            : backend is "test-oversized-udp" or "test-video-policy"
+            : backend is "test-oversized-udp" or "test-video-policy" or "test-window-resolution"
             ? [new("test-primary",new(0,0,2560,1440),0,96,96,true,false,new string('A',64))] : null;
         independentOnly |= fixtureOversizedDisplays;
         const int maximumIndependentDisplays = 2;
