@@ -256,7 +256,7 @@ public sealed class NativeVideoHost : HwndHost
             if(!SendRichPosition(hwnd,lParam,dragging))return true;
             FocusRemoteKeyboard();
             var cleanup = PreparePointerAction?.Invoke(OwnsKeyboard);
-            try { SetCapture(hwnd);pointerButtons.Add(button);RichInput?.Invoke(new("button",Button:button)); }
+            try { if (GetCapture() != hwnd) SetCapture(hwnd);pointerButtons.Add(button);RichInput?.Invoke(new("button",Button:button)); }
             finally { cleanup?.Invoke(); }
         }
         return true;
@@ -354,7 +354,7 @@ public sealed class NativeVideoHost : HwndHost
                 bool left = message is LeftDown or LeftDouble;
                 FocusRemoteKeyboard();
                 var cleanup = PreparePointerAction?.Invoke(OwnsKeyboard);
-                try { SetCapture(hwnd); pointerButtons.Add(left ? 1 : 2); Input?.Invoke(left ? 256 : 257, false, 0, 0); }
+                try { if (GetCapture() != hwnd) SetCapture(hwnd); pointerButtons.Add(left ? 1 : 2); Input?.Invoke(left ? 256 : 257, false, 0, 0); }
                 finally { cleanup?.Invoke(); }
             }
             handled = true;
