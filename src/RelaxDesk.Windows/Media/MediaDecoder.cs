@@ -56,6 +56,9 @@ public sealed class MediaDecoder : IDisposable
     H264Decoder? decoder;
     readonly H264444Codec.Decoder? chroma444;
     readonly CancellationToken cancellation;
+    readonly bool losslessRgbDelta;
+    byte[]? rgbReference;
+    long rgbReferenceSequence;
     int width, height;
     MediaCodec codec;
     bool requested, disableHardware;
@@ -64,37 +67,64 @@ public sealed class MediaDecoder : IDisposable
     int videoGeneration;
     public int Generation { get; private set; }
     internal bool ReusedFirstFrame { get; private set; }
-    public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true, H264444Codec? highChroma = null, CancellationToken cancellation = default)
-    { this.requestKeyFrame = requestKeyFrame; this.diagnostic = diagnostic ?? (_ => { }); disableHardware = !preferHardware; chroma444 = highChroma?.CreateDecoder(); this.cancellation = cancellation; }
+    public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true,
+        H264444Codec? highChroma = null, CancellationToken cancellation = default, bool losslessRgbDelta = false)
+    {
+        this.requestKeyFrame = requestKeyFrame;
+        this.diagnostic = diagnostic ?? (_ => { });
+        disableHardware = !preferHardware;
+        chroma444 = highChroma?.CreateDecoder();
+        this.cancellation = cancellation;
+        this.losslessRgbDelta = losslessRgbDelta;
+    }
     internal void EnableChromaStageTiming()
     {
         if (chroma444 is not null) chroma444.MeasureStages = true;
     }
     internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? ChromaStageTiming => chroma444?.LastStages;
+
+    bool WaitForKeyFrame()
+    {
+        rgbReferenceSequence = 0;
+        continuity.RequireKeyFrame();
+        if (!requested)
+        {
+            requested = true;
+            requestKeyFrame();
+        }
+        return false;
+    }
+
     bool Prepare(MediaFrame frame, out bool flushDecoder)
     {
         ReusedFirstFrame = false;
         flushDecoder = false;
         bool reset = continuity.NeedsKeyFrame;
-        if (!continuity.Accept(frame))
-        {
-            if (!requested) { requestKeyFrame(); requested = true; }
-            return false;
-        }
-        bool sourceChanged = frame.Width != width || frame.Height != height || frame.Codec != codec ||
+        // RGB deltas name their reference explicitly. The Host may drop captures before sending them.
+        if (!continuity.Accept(frame, allowSequenceGap: losslessRgbDelta && frame.Codec == MediaCodec.DeflateBgraDelta))
+            return WaitForKeyFrame();
+        var baseCodec = VideoEncoderStatusProtocol.BaseCodec(frame.Codec);
+        bool sourceChanged = frame.Width != width || frame.Height != height || baseCodec != codec ||
             frame.DisplayGeneration != displayGeneration ||
             (previousHardwareEncoder is not null && previousHardwareEncoder != frame.HardwareEncoded);
         if (sourceChanged || frame.VideoGeneration != videoGeneration)
         {
-            if (!frame.KeyFrame) { continuity.RequireKeyFrame(); requestKeyFrame(); return false; }
-            if (codec == MediaCodec.H264444 && frame.Codec != codec) chroma444?.Reset();
+            if (!frame.KeyFrame) return WaitForKeyFrame();
+            if (codec == MediaCodec.H264444 && baseCodec != codec) chroma444?.Reset();
             flushDecoder = !sourceChanged && !reset && decoder is not null && codec == MediaCodec.H264;
-            reset = true; width = frame.Width; height = frame.Height; codec = frame.Codec;displayGeneration=frame.DisplayGeneration;videoGeneration=frame.VideoGeneration;
+            reset = true;
+            width = frame.Width;
+            height = frame.Height;
+            codec = baseCodec;
+            displayGeneration = frame.DisplayGeneration;
+            videoGeneration = frame.VideoGeneration;
+            if (codec != MediaCodec.DeflateBgra) rgbReference = null;
         }
         previousHardwareEncoder = frame.HardwareEncoded;
         if (reset)
         {
             if (!flushDecoder) DiscardDecoder();
+            rgbReferenceSequence = 0;
             requested = false;
             Generation++;
         }
@@ -158,8 +188,10 @@ public sealed class MediaDecoder : IDisposable
                 if (chroma444 is null || !frame.KeyFrame) throw new InvalidDataException("H.264 4:4:4 decoder unavailable");
                 chroma444.DecodeInto(frame.Data, frame.Width, frame.Height, pixels, cancellation);
             }
-            else if (frame.Codec == MediaCodec.DeflateBgra)
-                DeflateBgra.Decode(frame, pixels);
+            else if (codec == MediaCodec.DeflateBgra)
+            {
+                if (!DecodeRgb(frame, pixels)) return null;
+            }
             else if (!DecodeH264(frame, pixels, flushDecoder)) return null;
 
             var decoded = new DecodedMedia(frame, pixels, metadata, Stopwatch.GetElapsedTime(started).TotalMilliseconds,
@@ -171,6 +203,35 @@ public sealed class MediaDecoder : IDisposable
         {
             release?.Invoke(pixels);
         }
+    }
+
+    bool DecodeRgb(MediaFrame frame, byte[] pixels)
+    {
+        long previousSequence = rgbReferenceSequence;
+        rgbReferenceSequence = 0;
+        switch (frame.Codec)
+        {
+            case MediaCodec.DeflateBgraTiles:
+                LosslessRgbTiles.Decode(frame, pixels);
+                break;
+            case MediaCodec.DeflateBgraDelta:
+                if (!losslessRgbDelta) throw new InvalidDataException("RGB delta decoder unavailable");
+                if (previousSequence == 0 || rgbReference is null ||
+                    !LosslessRgbDelta.Decode(frame, rgbReference, previousSequence, pixels))
+                    return WaitForKeyFrame();
+                break;
+            default:
+                DeflateBgra.Decode(frame, pixels);
+                break;
+        }
+        if (losslessRgbDelta)
+        {
+            if (rgbReference?.Length != pixels.Length) rgbReference = new byte[pixels.Length];
+            // The presentation queue can dispose or replace the decoded frame before the next read.
+            pixels.CopyTo(rgbReference, 0);
+            rgbReferenceSequence = frame.Sequence;
+        }
+        return true;
     }
 
     bool DecodeH264(MediaFrame frame, byte[] pixels, bool flushDecoder)
@@ -215,6 +276,7 @@ public sealed class MediaDecoder : IDisposable
 
     public void Dispose()
     {
+        rgbReference = null;
         lock (pixelSync)
         {
             pixelSize = 0;

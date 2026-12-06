@@ -120,16 +120,16 @@ public sealed class LatestQueue<T>
     public void Complete(Exception? error = null) => channel.Writer.TryComplete(error);
 }
 
-// Never decode a delta frame after a gap. Request IDR; recreate decoder on the next keyframe.
+// A caller allowing sequence gaps must validate the exact reference used by the frame.
 public sealed class VideoContinuity
 {
     long sequence;
     public bool NeedsKeyFrame { get; private set; } = true;
     public void RequireKeyFrame() => NeedsKeyFrame = true;
-    public bool Accept(MediaFrame frame)
+    public bool Accept(MediaFrame frame, bool allowSequenceGap = false)
     {
         if (frame.Sequence <= sequence) throw new InvalidDataException("Replayed/out-of-order media frame");
-        if (sequence != 0 && frame.Sequence != sequence + 1) NeedsKeyFrame = true;
+        if (!allowSequenceGap && sequence != 0 && frame.Sequence != sequence + 1) NeedsKeyFrame = true;
         sequence = frame.Sequence;
         if (frame.KeyFrame) NeedsKeyFrame = false;
         return !NeedsKeyFrame;

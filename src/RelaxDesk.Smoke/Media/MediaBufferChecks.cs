@@ -38,6 +38,7 @@ internal static class MediaBufferChecks
             Check(ReferenceEquals(retained.Pixels, recovered.Pixels) && recovered.Pixels.AsSpan().SequenceEqual(other));
         }
 
+        CheckRgbDelta(metadata);
         MeasureDecode(pooled: false);
         MeasureDecode(pooled: true);
         MeasureRgb("flat", flat);
@@ -88,6 +89,58 @@ internal static class MediaBufferChecks
             var after = Measure(24, _ => DeflateBgra.Encode(pixels, tiles));
             Console.WriteLine($"rgb_comparison workload={workload} bytes={candidate.Data.Length} before_alloc={before.Bytes} after_alloc={after.Bytes} before_ms={before.Milliseconds:F3} after_ms={after.Milliseconds:F3}");
         }
+    }
+
+    static void CheckRgbDelta(byte[] metadata)
+    {
+        const int width = 257, height = 193, period = 128;
+        byte[] tile = new byte[period * period * 4], first = new byte[width * height * 4];
+        new Random(13).NextBytes(tile);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                tile.AsSpan(((y % period) * period + x % period) * 4, 4).CopyTo(first.AsSpan((y * width + x) * 4, 4));
+        byte[] shifted = new byte[first.Length];
+        first.AsSpan(width * 4 * 17).CopyTo(shifted);
+        byte[] tiles = LosslessRgbTiles.TryEncode(first, width, height) ?? throw new IOException("Expected repeated RGB tiles");
+        var key = new MediaFrame(MediaCodec.DeflateBgraTiles, 10, 0, width, height, true, false, 0, 0, metadata, tiles);
+        int requests = 0;
+        using var decoder = new MediaDecoder(() => requests++, losslessRgbDelta: true);
+
+        using (var output = decoder.DecodePooled(key)) Check(output is not null && first.AsSpan().SequenceEqual(output.Pixels));
+        int generation = decoder.Generation;
+        var delta = key with
+        {
+            Codec = MediaCodec.DeflateBgraDelta, Sequence = 13, KeyFrame = false,
+            Data = Encode(shifted, first, key.Sequence)
+        };
+        using (var output = decoder.DecodePooled(delta)) Check(output is not null && shifted.AsSpan().SequenceEqual(output.Pixels));
+        Check(decoder.Generation == generation && requests == 0);
+
+        // The previous frame was released to the pool; even the tile copied below must survive its reuse.
+        var second = delta with { Sequence = 15, Data = Encode(first, shifted, delta.Sequence) };
+        using (var output = decoder.DecodePooled(second)) Check(output is not null && first.AsSpan().SequenceEqual(output.Pixels));
+        Check(decoder.DecodePooled(delta with { Sequence = 16 }) is null && requests == 1);
+        Check(decoder.DecodePooled(second with { Sequence = 17 }) is null && requests == 1);
+
+        var refresh = key with { Sequence = 20, Codec = MediaCodec.DeflateBgra, Data = DeflateBgra.Encode(first).Data };
+        using (var output = decoder.DecodePooled(refresh)) Check(output is not null && first.AsSpan().SequenceEqual(output.Pixels));
+        delta = delta with { Data = Encode(shifted, first, refresh.Sequence) };
+        Check(decoder.DecodePooled(delta with { Sequence = 21, DisplayGeneration = 2 }) is null && requests == 2);
+        using (var output = decoder.DecodePooled(refresh with { Sequence = 22, DisplayGeneration = 2 })) Check(output is not null);
+        Check(decoder.DecodePooled(delta with { Sequence = 23, DisplayGeneration = 2, VideoGeneration = 2 }) is null && requests == 3);
+        using (var output = decoder.DecodePooled(key with { Sequence = 24, DisplayGeneration = 2, VideoGeneration = 2 })) Check(output is not null);
+        delta = delta with { Sequence = 26, DisplayGeneration = 2, VideoGeneration = 2, Data = Encode(shifted, first, 24) };
+        using (var output = decoder.DecodePooled(delta)) Check(output is not null && shifted.AsSpan().SequenceEqual(output.Pixels));
+        try { using var replay = decoder.DecodePooled(delta); }
+        catch (InvalidDataException)
+        {
+            Console.WriteLine("PASS Windows RGB tile/delta pixels, buffer ownership, sequence gaps, refresh, generation and replay checks");
+            return;
+        }
+        throw new InvalidDataException("Replayed RGB delta was accepted");
+
+        static byte[] Encode(byte[] current, byte[] previous, long sequence) =>
+            LosslessRgbDelta.TryEncode(current, previous, width, height, sequence) ?? throw new IOException("Expected RGB delta");
     }
 
     static (long Bytes, double Milliseconds) Measure(int frames, Action<int> action)
