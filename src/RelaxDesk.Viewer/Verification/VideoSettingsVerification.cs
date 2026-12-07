@@ -27,7 +27,7 @@ public sealed partial class ViewerWindow
             "deflate" or "deflate-low-bitrate" => "test-deflate",
             "static" => "test-video-settings-static",
             "video-policy" => "test-video-policy",
-            "window-resolution" or "window-resolution-gpu" or "same-size-decoder-gpu" or "same-size-decoder-bitmap" => "test-window-resolution",
+            "window-resolution" or "window-resolution-gpu" or "same-size-decoder-gpu" or "same-size-decoder-bitmap" or "automatic" => "test-window-resolution",
             "software-encode-budget" => "test-software-pressure",
             "software-resolution-budget" => "test-software-resolution-pressure",
             "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto" => "test-quality-budget",
@@ -72,6 +72,8 @@ public sealed partial class ViewerWindow
         {
             window.videoFrameRate.SelectedValue=144;window.videoBitrate.SelectedValue=100_000_000;
             window.autoConnectionQuality.IsChecked=true;window.networkMode.SelectedIndex=1;
+            window.automaticResolutionReduction.IsChecked = false;
+            window.videoMaximumHeight.SelectedValue = 720;
         }
         if(mode is "remember" or "video-policy")
         {
@@ -87,7 +89,7 @@ public sealed partial class ViewerWindow
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
-        window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-resolution-budget";
+        window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-resolution-budget" or "automatic";
         if (mode == "software-resolution-budget")
         {
             window.autoConnectionQuality.IsChecked = true;
@@ -801,16 +803,22 @@ public sealed partial class ViewerWindow
                 int generation=1;
                 if(mode=="automatic")
                 {
+                    if (window.videoSettingsSession?.Current is not { FramesPerSecond: 30, Bitrate: 8_000_000, Generation: 1, MaximumHeight: 720 } ||
+                        window.viewportVideoWidth != 1280 || window.viewportVideoHeight != 720)
+                        throw new IOException("Automatic startup exceeded the manually saved 720p cap");
                     ConnectionQualitySample Sample(int i,double rtt)=>new(i*5,rtt,i*100,i*1_000_000,0,0);
                     window.ObserveAutomaticVideoQuality(Sample(0,20));window.ObserveAutomaticVideoQuality(Sample(1,150));window.ObserveAutomaticVideoQuality(Sample(2,150));
-                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:22,Bitrate:6_000_000,Generation:2}});generation=2;
+                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:22,Bitrate:6_000_000,Generation:2,MaximumHeight:720}});generation=2;
                     if(window.preferences is not{FramesPerSecond:144,Bitrate:100_000_000,AutomaticVideoQuality:true})throw new IOException("Automatic adjustment changed saved caps");
                     if(window.fileClient?.EffectiveRateLimitBytesPerSecond!=187_500)throw new IOException("Automatic file budget did not follow video target");
                     Click(0,"60 FPS");await Until(()=>window.videoSettingsSession?.Current.Generation==3&&window.videoSettingsSession.Ready);generation=3;
                     if(window.preferences.AutomaticVideoQuality||!Equals(window.videoFrameRate.SelectedValue,60))throw new IOException("Manual menu did not synchronize Advanced");
                     if(window.fileClient?.EffectiveRateLimitBytesPerSecond!=20*1024*1024)throw new IOException("Manual quality retained adaptive file ceiling");
-                    var auto=(MenuItem)window.sessionToolbar!.VideoSettingsAction.Items[2];auto.IsChecked=true;auto.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:30,Bitrate:6_000_000,Generation:4}});generation=4;
+                    string automaticLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.AutomaticQuality");
+                    var auto = window.sessionToolbar!.VideoSettingsAction.Items.OfType<MenuItem>()
+                        .Single(item => Equals(item.Header, automaticLabel));
+                    auto.IsChecked=true;auto.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:30,Bitrate:6_000_000,Generation:4,MaximumHeight:720}});generation=4;
                     if(!window.preferences.AutomaticVideoQuality)throw new IOException("Automatic menu did not synchronize Advanced");
                 }
                 else foreach(int fps in new[]{120,144,30})

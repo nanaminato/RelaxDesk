@@ -67,6 +67,10 @@ public sealed partial class ViewerWindow
                 Check(store.Load() is { AutomaticQualityPreference: AutomaticQualityPreference.Bandwidth, AutomaticResolutionReduction: false });
                 window.automaticQualityPreference.SelectedIndex = (int)AutomaticQualityPreference.Smoothness;
                 window.automaticResolutionReduction.IsChecked = true;
+                var capped = window.preferences with { VideoMaximumHeight = 720 };
+                Check(PreferredVideoSettings(capped, 1, true, out int? adaptiveHeight) is
+                    { FramesPerSecond: 30, Bitrate: 8_000_000, MaximumHeight: 720 } && adaptiveHeight == 1080);
+                Check(PreferredVideoSettings(capped, 1, false, out adaptiveHeight).MaximumHeight is null && adaptiveHeight is null);
                 var devices = new SavedComputerStore(Path.Combine(fixtureDirectory, "devices.json"));
                 devices.Update(_ => new(SavedComputerStore.CurrentFormat, [
                     new(Guid.NewGuid(), "Software encoder", new("127.0.0.1", 45830), null, "", window.preferences, null, false, DateTimeOffset.UtcNow)
@@ -146,6 +150,31 @@ public sealed partial class ViewerWindow
                 Check(window.outgoing.TryRead(out command) && command?.VideoSettings is
                     { FramesPerSecond: 22, Bitrate: 2_000_000, MaximumHeight: 1080, Generation: 1 });
                 window.EndVideoSettings();
+
+                window.preferences = window.preferences with { AutomaticQualityPreference = AutomaticQualityPreference.Smoothness };
+                window.allowVideoScaling = true;
+                window.settingsCodec = MediaCodec.H264;
+                var followed = new VideoSettings(30, 8_000_000, 1, 720);
+                var followedHost = new HostVideoSettings(clock, initialRequest: followed);
+                window.videoSettingsSession = new(followed, clock, allowScaling: true);
+                window.videoSettingsSession.Presented(Frame(1));
+                window.followWindowResolution = true;
+                window.windowResolutionLimit = 720;
+                window.automaticResolutionLimit = 1080;
+                window.ObserveAutomaticVideoQuality(Sample(0, 20));
+                window.ObserveAutomaticVideoQuality(Sample(1, 150));
+                window.ObserveAutomaticVideoQuality(Sample(2, 150));
+                Check(window.outgoing.TryRead(out command) && command?.VideoSettings is
+                    { FramesPerSecond: 22, Bitrate: 6_000_000, MaximumHeight: 720, Generation: 1 });
+                followedHost.Request(command!);
+                window.ReceiveVideoSettings(followedHost.Commit(followedHost.Pending!), lifetime.Token);
+                window.VideoSettingsPresented(Frame(2));
+                clock.Advance();
+                window.SetFollowWindowResolution(false);
+                Check(window.outgoing.TryRead(out command) && command?.VideoSettings is
+                    { FramesPerSecond: 22, Bitrate: 6_000_000, MaximumHeight: 1080, Generation: 2 });
+                window.EndVideoSettings();
+
                 window.allowVideoScaling = true;
                 window.settingsCodec = MediaCodec.H264;
                 window.videoSettingsSession = new(new(30, 8_000_000, 1, 1080), clock, allowScaling: true);

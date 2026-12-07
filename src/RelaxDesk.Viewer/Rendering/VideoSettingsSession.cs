@@ -18,7 +18,7 @@ public sealed partial class ViewerWindow
     AutomaticVideoQuality automaticQuality = new();
     (VideoSettings? State,bool Pending,bool Ready,MediaCodec? Codec,bool Automatic,VideoPolicyLimits Limits,
         VideoExperiencePreset Preset,bool ReconnectRequired,bool FollowWindow)? videoMenuState;
-    void BeginVideoSettings(SessionClient connection, ViewerPreferences videoPreferences)
+    void BeginVideoSettings(SessionClient connection, ViewerPreferences videoPreferences, int? initialAutomaticHeight)
     {
         videoSettingsSession = connection.VideoVersion == VideoSettingsProtocol.Version
             ? new(connection.VideoSettings!, initialLimits: connection.VideoLimits, allowScaling: connection.SupportsVideoScaling) : null;
@@ -27,15 +27,22 @@ public sealed partial class ViewerWindow
         settingsCodec = null;
         videoMenuState = null;
         restoreVideoPreferences = connection.RequestedInitialVideoSettings is null;
-        automaticResolutionLimit = videoPreferences.AutomaticVideoQuality ? connection.VideoSettings?.MaximumHeight : null;
+        automaticResolutionLimit = allowVideoScaling ? initialAutomaticHeight : null;
         automaticQuality = new(videoPreferences.AutomaticQualityPreference);
     }
 
-    static VideoSettings PreferredVideoSettings(ViewerPreferences desired, int generation, bool allowScaling) =>
-        desired.AutomaticVideoQuality
+    static VideoSettings PreferredVideoSettings(ViewerPreferences desired, int generation, bool allowScaling,
+        out int? automaticHeight)
+    {
+        var target = desired.AutomaticVideoQuality
             ? AutomaticVideoQuality.Initial(desired.FramesPerSecond, desired.Bitrate, generation,
                 allowScaling && desired.AutomaticResolutionReduction, desired.AutomaticQualityPreference)
-            : new(desired.FramesPerSecond, desired.Bitrate, generation, allowScaling ? desired.VideoMaximumHeight : null);
+            : new VideoSettings(desired.FramesPerSecond, desired.Bitrate, generation);
+        automaticHeight = target.MaximumHeight;
+        return allowScaling && desired.VideoMaximumHeight is int cap
+            ? target with { MaximumHeight = Math.Min(automaticHeight ?? cap, cap) }
+            : target;
+    }
     void EndVideoSettings(){videoSettingsSession=null;allowVideoScaling=false;sessionVideoPreferences=null;settingsCodec=null;videoMenuState=null;restoreVideoPreferences=false;automaticQuality=new();followWindowResolution=false;windowResolutionPending=false;windowResolutionLimit=null;automaticResolutionLimit=null;windowResolutionTimer?.Stop();}
     bool AcceptVideoFrame(MediaFrame frame)
     {
@@ -192,8 +199,7 @@ public sealed partial class ViewerWindow
     {
         if (!restoreVideoPreferences || videoSettingsSession is not { Ready: true } model || settingsCodec is null) return;
         restoreVideoPreferences = false;
-        var target = PreferredVideoSettings(preferences, model.Current.Generation, allowVideoScaling);
-        automaticResolutionLimit = preferences.AutomaticVideoQuality ? target.MaximumHeight : null;
+        var target = PreferredVideoSettings(preferences, model.Current.Generation, allowVideoScaling, out automaticResolutionLimit);
         RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
     }
     void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
@@ -201,7 +207,8 @@ public sealed partial class ViewerWindow
         if(!preferences.AutomaticVideoQuality||restoreVideoPreferences||videoSettingsSession is not { Ready:true } model||settingsCodec is null)return;
         var current = model.Current;
         sample = sample with { CpuLimitedHeight = sessionToolbar?.CpuLimitedHeight(current.Generation) ?? 0 };
-        var target=automaticQuality.Observe(sample,current,preferences.FramesPerSecond,preferences.Bitrate,AllowAutomaticScaling);
+        var currentAdaptiveSettings = current with { MaximumHeight = automaticResolutionLimit };
+        var target = automaticQuality.Observe(sample, currentAdaptiveSettings, preferences.FramesPerSecond, preferences.Bitrate, AllowAutomaticScaling);
         if (target is not null)
         {
             automaticResolutionLimit = target.MaximumHeight;
