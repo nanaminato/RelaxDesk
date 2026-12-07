@@ -41,6 +41,8 @@ Start password sharing on the Host. On the Viewer computer, connect normally, ve
 
 ```powershell
 RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264
+RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-hardware
+RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-software
 RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-444
 RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> rgb-full
 RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> rgb
@@ -50,7 +52,9 @@ The Viewer uses its saved login and verified fingerprint on TCP/TLS. The probe o
 
 `rgb-full` requests independent scanline Deflate frames. `rgb` requires negotiated RGB delta support and reports the mix of scanline, independent tiled, and delta frames as `bitmap_probe_rgb`. Record all three counts since the workload determines how many captures can reuse tiles.
 
-`bitmap_probe` records the actual codec, size, submission rate, hardware-decoded frame count and application bytes associated with submitted frames. `bitmap_probe_stage` reports P50/P95 for Host capture and encode, Viewer decode and bitmap submission, decode-to-submit, receive-to-submit and frame intervals. The `PASS WPF` line includes total received frames and video traffic for the connection, including warmup. Receive-to-submit starts after the Viewer receives a complete media frame. Apply the separate physical measurement procedure to capture display latency.
+`h264-hardware` requests hardware-preferred encoding. `h264-software` requests software-only encoding. Each mode fails if a submitted frame uses the other encoding path, so a Host policy override or an encoder fallback cannot silently enter the comparison.
+
+`bitmap_probe` records the actual codec, size, submission rate, hardware-encoded and hardware-decoded frame counts, and application bytes associated with submitted frames. `bitmap_probe_stage` reports P50/P95 for Host capture and encode, Viewer decode and bitmap submission, decode-to-submit, receive-to-submit and frame intervals. The `PASS WPF` line includes total received frames and video traffic for the connection, including warmup. Receive-to-submit starts after the Viewer receives a complete media frame. Apply the separate physical measurement procedure to capture display latency.
 
 ### Repeatable office motion across two Windows PCs
 
@@ -62,6 +66,8 @@ On the other PC, append `--office-motion` to the probe commands above. Use the s
 
 ```powershell
 RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264
+RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264-hardware
+RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264-software
 RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264-444
 ```
 
@@ -69,7 +75,7 @@ Run from the unlocked console with local approval selected in the Host's admissi
 
 A temporary scrolling window paints numbered markers independently of the receiver. The Viewer sits behind the source so its updates stay out of the captured image. It verifies each marker in the decoded pixels and the submitted WPF bitmap. After five warmup markers, the probe collects 60 distinct submitted markers. `bitmap_motion_source` reports the paint rate, repeated submissions and source markers absent from the Viewer sample. A missing marker can result from capture pacing or from dropping a frame before submission.
 
-`paint_request_to_submit` measures from requesting the numbered paint to submitting its decoded bitmap on the same machine. `host_capture` and `host_encode` are the timings in the submitted frame headers. `bitmap_motion_host` covers the full Host session, including warmup. The source uses software WPF composition. Physical display timing and performance across two machines have separate acceptance runs. [Recorded motion measurements](RGB-LOSSLESS-SETTINGS.md#生产-host-动态桌面)
+`paint_request_to_submit` measures from requesting the numbered paint to submitting its decoded bitmap on the same machine. `host_capture` and `host_encode` are the timings in the submitted frame headers. `bitmap_motion_host` includes the Host process CPU percentage normalized by logical processor count and covers the Host media session including warmup. The source uses software WPF composition. Physical display timing and performance across two machines have separate acceptance runs. [Recorded motion measurements](RGB-LOSSLESS-SETTINGS.md#生产-host-动态桌面)
 
 The same-machine probe can split that interval using the desktop compositor timestamp and the Host timestamp taken after acquiring the capture and before encoding. It reports `paint_request_to_compositor`, `compositor_to_capture_ready` and `capture_ready_to_receive` for ordered samples that share the local QPC clock. The last stage includes encoding, backlog and transport through receipt of the complete frame. The Host's `queue_wait` is the time a sent frame spent in the application queue before dequeue. Each stage reports its own sample count and distribution. [Windows Graphics Capture frame timestamp](https://learn.microsoft.com/uwp/api/windows.graphics.capture.direct3d11captureframe.systemrelativetime)
 

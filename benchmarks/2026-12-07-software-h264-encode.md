@@ -25,6 +25,20 @@ Smoke 探针以 Microsoft 软件 H.264 MFT 编码确定性的 BGRA 测试帧。�
 - 本机物理 2560×1440 屏幕通过 `--independent-display-capture`、`--independent-display-capture-scaled`、`--independent-display-capture-runtime-fallback` 和 `--independent-display-capture-scaled-runtime-fallback`。覆盖 DXGI 硬编、GDI 缩放软编以及原尺寸和 720p 在同一固定证书 TLS 绑定上的硬编到软编回退。
 - 物理双机、混合 DPI 双屏和输入到发光仍待现场验收。[双机验收步骤](../docs/PHYSICAL-ACCEPTANCE.md)
 
+## 1440p 实屏办公滚动
+
+沿用同一台 2560×1440 HDR Windows 主机和同一个 Viewer。生产 Host 与 Viewer 通过固定证书 TCP/TLS 回环，采集全屏办公文字滚动靶面。三组使用同一个 Host 托管构建，分别加载旧版软编原生 DLL、优化后的软编原生 DLL，以及同一优化 DLL 的硬编路径。三种配置交替执行，每组计三次。每次预热五个不同标记，测量接下来的 60 个标记，全部使用硬件解码和 WPF 位图提交。
+
+| 编码路径 | Host 编码 P95 (ms) | 绘制请求到提交 P95 (ms) | WPF 提交 FPS | Host 进程 CPU |
+| --- | ---: | ---: | ---: | ---: |
+| 基线软件 H.264 | 48.56–48.91 | 208.58–215.62 | 15.84–15.89 | 5.03–6.15% |
+| 优化后软件 H.264 | 11.08–11.55 | 130.66–132.98 | 18.00–18.35 | 1.87–3.60% |
+| 硬件 H.264 | 5.23–5.56 | 123.95–131.49 | 18.36–18.46 | 0.80–1.37% |
+
+新版软件编码的绘制到 WPF 提交 P95 中间值缩短 77.28 ms。Host 进程 CPU 按逻辑处理器总数归一化，包含媒体会话预热。GPU 使用率未采集。各轮 Host 采集 P95 分别为 0.74–0.83、28.89–29.08 和 28.91–29.01 ms，表示采集调用内的耗时。绘制请求到提交止于本机 WPF 位图提交，物理出光与双机链路另需现场采样。
+
+使用最终构建复测普通 4:2:0、4:4:4 和 RGB 刷新恢复，三项均通过。`--bitmap-probe-contracts <Host.dll> h264-hardware-policy` 验证 Host 强制软编时硬编探针报错退出。两个 `--remote-bitmap-probe` 编码模式也在本机通过保存的临时登录、证书固定、单次审批和独立办公靶面的回环，每种均确认 60 个标记和对应的实际编码路径。原始日志位于 `build/mstsc-motion-encoder-compare`。[实屏与远程运行方法](../docs/BENCHMARK-COLLECTION.md#remote-bitmap-collection)
+
 ## 复测
 
 在各版本的源代码目录运行 `scripts/build-native.ps1`，保留各自的 Release `RelaxDesk.Native.dll`。从当前源代码树构建同一个 Smoke，然后以独立进程依次加载各版本原生 DLL。
