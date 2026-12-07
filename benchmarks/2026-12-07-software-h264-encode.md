@@ -39,6 +39,21 @@ Smoke 探针以 Microsoft 软件 H.264 MFT 编码确定性的 BGRA 测试帧。�
 
 使用最终构建复测普通 4:2:0、4:4:4 和 RGB 刷新恢复，三项均通过。`--bitmap-probe-contracts <Host.dll> h264-hardware-policy` 验证 Host 强制软编时硬编探针报错退出。两个 `--remote-bitmap-probe` 编码模式也在本机通过保存的临时登录、证书固定、单次审批和独立办公靶面的回环，每种均确认 60 个标记和对应的实际编码路径。原始日志位于 `build/mstsc-motion-encoder-compare`。[实屏与远程运行方法](../docs/BENCHMARK-COLLECTION.md#remote-bitmap-collection)
 
+## 解包产物复测
+
+使用同版本自包含角色包 `0.4.2-roles.20261207-081609.g1819c77`，运行 `-VerifyPhysicalEncoderPaths`。两种模式各呈现 60 个 2560×1440 HDR 实屏标记。软编的 Host 编码 P95 为 11.49 ms，绘制请求到 WPF 提交 P95 为 134.54 ms。硬编两项为 5.48 和 124.12 ms。强制软编的策略反例在第一帧明确拒绝硬编采样。完整验收通过 153 项断言，报告位于 `build/mstsc-encoder-path-package-verification-final/result.json`。
+
+另用同一对解包程序交替运行软编、硬编各三轮。`scripts/measure-resources.ps1` 核对 PID 和创建时间，对两端每轮各取三次 GPU 引擎样本。表中是各轮峰值的范围，使用驱动上报的计数器名称。
+
+| 编码路径 | Host `3D` | Host `VideoDecode` | Viewer `3D` | Viewer `VideoDecode` |
+| --- | ---: | ---: | ---: | ---: |
+| 软件 H.264 | 3% | 0% | 5–6% | 2% |
+| 硬件 H.264 | 3% | 5–6% | 5% | 2% |
+
+本轮采样未返回单列的 `VideoEncode` 计数，两条路径由帧头编码标志校验，Viewer 各轮均硬解 60 帧。原始进程及 GPU 样本位于 `build/mstsc-encoder-path-package-tools/resources`。双机 GPU、物理出光及 MSTSC 对照仍需现场采样。
+
+同一包的 `--codec-paced-1440p` 另以 8 Mbit/s 目标编码合成画面，每档采样五秒。软编在 30 和 60 FPS 两档分别输出 150 和 300 帧，编码 P95 为 10.02 和 10.04 ms，单次调用超出帧预算的次数均为 0。硬编的两档编码 P95 为 6.21 和 5.95 ms。实屏回环的 WPF 提交约为 18 FPS。定时探针仅覆盖从 BGRA 输入到 H.264 输出的编码阶段。
+
 ## 复测
 
 在各版本的源代码目录运行 `scripts/build-native.ps1`，保留各自的 Release `RelaxDesk.Native.dll`。从当前源代码树构建同一个 Smoke，然后以独立进程依次加载各版本原生 DLL。
