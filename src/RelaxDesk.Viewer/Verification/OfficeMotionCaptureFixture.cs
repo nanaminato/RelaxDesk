@@ -15,6 +15,8 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool inte
     readonly double scrollPerFrame = 0.018 * (OfficeMotionClock.DefaultFrameRate / (double)framesPerSecond);
     int sequence;
 
+    public int RenderCalls { get; private set; }
+
     public void ShowFrame(int number)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(number);
@@ -36,6 +38,7 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool inte
 
     protected override void OnRender(DrawingContext drawing)
     {
+        RenderCalls++;
         double scroll = ActualHeight * (sequence * scrollPerFrame % 1);
         if (integerScroll)
         {

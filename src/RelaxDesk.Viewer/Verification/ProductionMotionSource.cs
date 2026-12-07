@@ -69,8 +69,9 @@ internal sealed class ProductionMotionSource : IDisposable
     {
         int span = lastMatched - firstMatched;
         double paintFps = span > 0 ? span / Stopwatch.GetElapsedTime(requestedAt[firstMatched], requestedAt[lastMatched]).TotalSeconds : 0;
+        int unobserved = matched == 0 ? 0 : span + 1 - matched;
         Console.WriteLine(FormattableString.Invariant(
-            $"bitmap_motion_source marker_first={firstMatched} marker_last={lastMatched} paint_fps={paintFps:F2} matched={matched} unobserved_markers={Math.Max(0, span + 1 - matched)} repeated_submissions={repeated} pre_marker_submissions={beforeSource}"));
+            $"bitmap_motion_source marker_first={firstMatched} marker_last={lastMatched} paint_fps={paintFps:F2} matched={matched} unobserved_markers={unobserved} repeated_submissions={repeated} pre_marker_submissions={beforeSource} paint_requests={painted} render_calls={fixture.RenderCalls}"));
     }
 
     public void Dispose()
