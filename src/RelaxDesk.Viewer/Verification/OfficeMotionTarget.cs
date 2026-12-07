@@ -14,6 +14,7 @@ internal static class OfficeMotionTarget
         var window = fixture.CreateWindow();
         window.Title = "RelaxDesk office motion target";
         window.ShowActivated = true;
+        using var displayState = new OfficeMotionDisplayState(window);
         int sequence = 1;
         fixture.ShowFrame(sequence);
         using var clock = new OfficeMotionClock(window.Dispatcher, () =>
@@ -32,7 +33,11 @@ internal static class OfficeMotionTarget
             key.Handled = true;
             window.Close();
         };
-        window.Closed += (_, _) => clock.Stop();
+        window.Closed += (_, _) =>
+        {
+            clock.Stop();
+            displayState.Report();
+        };
         app.Run(window);
     }
 }

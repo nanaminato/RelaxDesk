@@ -137,6 +137,8 @@ Windows x64 自包含角色包 `0.4.2-roles.20261207-091528.g6b2cc96` 通过两�
 
 旧 Host 的第二个 4:4:4 样本在约 11 秒后没有继续提交新标记。随后旧版软编与新版 4:4:4 的独立靶面回环也未取得可用标记，控制 TLS 仍有流量。4:4:4 的同机重试发出了 2,600 多次绘制请求，Viewer 收到 3–4 帧且均不含有效靶面标记。新版硬编诊断轮的靶面完成 2,638 次绘制请求和 2,638 次 WPF `OnRender` 调用，Host 在 45 秒内发送 23 帧，Viewer 收到 22 帧，均没有有效标记。桌面合成至采集之间的具体停顿位置仍待确认。原始成功和失败记录均位于 `build/mstsc-steady-motion`。软编、RGB、限速的完整稳态对照以及双机持续帧率仍待采样。[稳态复测方法](../docs/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 
+后续隔离复测确认，显示器处于关闭状态时可在没有编解码、TLS 或 Viewer 提交的情况下复现。独立靶面启动后，原生 WGC 探针在 12 秒内只取得 2 个前进的帧时间戳，432 次等帧超时。软件 WPF 和 WinForms 对照窗口各自的 `PrintWindow` 连续读到 8 个不同的双行标记，同期整屏 GDI 读到 0 个有效标记。两种窗口均在靶面坐标处可见，窗口位置和实际分辨率匹配。Windows 的 Session 和 Console 显示通知均报告 `off`。测试中发出的临时唤醒使状态短暂切为 `on`，随后又回到 `off`，该窗口内仍未取得有效整屏标记。隔离日志位于 `build/mstsc-capture-isolation`。[Windows 显示状态通知](https://learn.microsoft.com/windows/win32/power/power-setting-guids) · [PrintWindow 行为](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-printwindow)
+
 ## 复测
 
 在各版本的源代码目录运行 `scripts/build-native.ps1`，保留各自的 Release `RelaxDesk.Native.dll`。从当前源代码树构建同一个 Smoke，然后以独立进程依次加载各版本原生 DLL。

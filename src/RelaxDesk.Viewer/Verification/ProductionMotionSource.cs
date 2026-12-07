@@ -14,6 +14,7 @@ internal sealed class ProductionMotionSource : IDisposable
     readonly long[] requestedAt = new long[1 << SequenceBits];
     readonly OfficeMotionClock clock;
     readonly Window source;
+    readonly OfficeMotionDisplayState displayState;
     readonly byte[] pixel = new byte[4];
     DisplayBounds? desktop;
     (int X, int Y)[] markers = [];
@@ -25,6 +26,7 @@ internal sealed class ProductionMotionSource : IDisposable
         fixture = new(SequenceBits, integerScroll, framesPerSecond: framesPerSecond);
         source = fixture.CreateWindow();
         clock = new(source.Dispatcher, Paint, framesPerSecond);
+        displayState = new(source);
         source.Closed += (_, _) => clock.Stop();
     }
 
@@ -67,6 +69,7 @@ internal sealed class ProductionMotionSource : IDisposable
 
     public void Report()
     {
+        displayState.Report();
         int span = lastMatched - firstMatched;
         double paintFps = span > 0 ? span / Stopwatch.GetElapsedTime(requestedAt[firstMatched], requestedAt[lastMatched]).TotalSeconds : 0;
         int unobserved = matched == 0 ? 0 : span + 1 - matched;
@@ -76,6 +79,7 @@ internal sealed class ProductionMotionSource : IDisposable
 
     public void Dispose()
     {
+        displayState.Dispose();
         if (source.IsVisible) source.Close();
         clock.Dispose();
     }
