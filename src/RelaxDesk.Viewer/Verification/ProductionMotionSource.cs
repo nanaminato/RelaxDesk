@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
@@ -13,7 +12,7 @@ internal sealed class ProductionMotionSource : IDisposable
     const int SequenceBits = OfficeMotionCaptureFixture.TargetSequenceBits;
     readonly OfficeMotionCaptureFixture fixture;
     readonly long[] requestedAt = new long[1 << SequenceBits];
-    readonly DispatcherTimer timer = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1d / 30) };
+    readonly OfficeMotionClock clock;
     readonly Window source;
     readonly byte[] pixel = new byte[4];
     DisplayBounds? desktop;
@@ -25,8 +24,8 @@ internal sealed class ProductionMotionSource : IDisposable
         WindowsSessionAccess.EnsureAllowed();
         fixture = new(SequenceBits, integerScroll);
         source = fixture.CreateWindow();
-        timer.Tick += (_, _) => Paint();
-        source.Closed += (_, _) => timer.Stop();
+        clock = new(source.Dispatcher, Paint);
+        source.Closed += (_, _) => clock.Stop();
     }
 
     public void Start()
@@ -40,7 +39,7 @@ internal sealed class ProductionMotionSource : IDisposable
         if (markers.Any(point => point.Item1 < 0 || point.Item1 >= desktop.Width ||
             point.Item2 < 0 || point.Item2 >= desktop.Height))
             throw new IOException("Motion fixture markers must fit on the Host's primary display");
-        timer.Start();
+        clock.Start();
     }
 
     void Paint()
@@ -76,7 +75,7 @@ internal sealed class ProductionMotionSource : IDisposable
 
     public void Dispose()
     {
-        timer.Stop();
         if (source.IsVisible) source.Close();
+        clock.Dispose();
     }
 }

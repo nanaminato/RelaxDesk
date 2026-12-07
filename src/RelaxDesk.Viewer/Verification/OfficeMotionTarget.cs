@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Threading;
 using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
@@ -17,15 +16,14 @@ internal static class OfficeMotionTarget
         window.ShowActivated = true;
         int sequence = 1;
         fixture.ShowFrame(sequence);
-        var timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1d / 30) };
-        timer.Tick += (_, _) =>
+        using var clock = new OfficeMotionClock(window.Dispatcher, () =>
         {
             sequence = sequence == OfficeMotionCaptureFixture.TargetLastSequence ? 1 : sequence + 1;
             fixture.ShowFrame(sequence);
-        };
+        });
         window.Loaded += (_, _) =>
         {
-            timer.Start();
+            clock.Start();
             Console.WriteLine("office_motion_target ready");
         };
         window.PreviewKeyDown += (_, key) =>
@@ -34,7 +32,7 @@ internal static class OfficeMotionTarget
             key.Handled = true;
             window.Close();
         };
-        window.Closed += (_, _) => timer.Stop();
+        window.Closed += (_, _) => clock.Stop();
         app.Run(window);
     }
 }

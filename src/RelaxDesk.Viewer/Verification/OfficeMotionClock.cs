@@ -1,0 +1,44 @@
+using System.Windows.Threading;
+using RelaxDesk.Core;
+using RelaxDesk.Windows;
+
+namespace RelaxDesk.Viewer;
+
+internal sealed class OfficeMotionClock(Dispatcher dispatcher, Action paint) : IDisposable
+{
+    readonly CancellationTokenSource stop = new();
+    Task? worker;
+
+    public void Start() => worker ??= Task.Factory.StartNew(Run, CancellationToken.None,
+        TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    public void Stop() => stop.Cancel();
+
+    void Run()
+    {
+        var token = stop.Token;
+        using var timer = new VideoFrameWait(token);
+        var pacer = new VideoFramePacer();
+        pacer.Started();
+        try
+        {
+            while (!timer.WaitForCancellation(pacer.Delay(30)))
+            {
+                // Wait for this request before scheduling another so a busy UI cannot accumulate paints.
+                dispatcher.InvokeAsync(() =>
+                {
+                    pacer.Started();
+                    paint();
+                }, DispatcherPriority.Normal, token).Task.WaitAsync(token).GetAwaiter().GetResult();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        try { worker?.GetAwaiter().GetResult(); }
+        finally { stop.Dispose(); }
+    }
+}
