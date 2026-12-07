@@ -62,6 +62,10 @@ On the Host's unlocked desktop, share the primary screen and run `RelaxDesk.View
 
 On the other PC, append `--office-motion` to the probe commands above. Use the same Host screen and link for each mode and keep the receiving window visible. The probe validates the marker and its inverse in decoded pixels and in the submitted WPF bitmap. It warms up on five distinct markers and samples the next 60 distinct markers. `bitmap_remote_motion` reports matched, repeated and unobserved markers, including warmup. The two PCs use separate clocks. Use `host_capture`, `host_encode`, `decode` and `receive_to_submit` to compare each stage and use an external measurement for display latency.
 
+### Native desktop capture cadence
+
+On an unlocked Windows console, start `RelaxDesk.Viewer.exe --office-motion-target` and leave it visible. From a separate process on the same console, run `RelaxDesk.Smoke.exe --desktop-capture-cadence` using the matching native DLL. Press Esc in the target window after sampling. The probe warms up on five advancing desktop timestamps and measures the next 90. It reports the intervals between source timestamps, the intervals between completed capture calls, the duration of successful capture calls, and counts of timeouts and repeated timestamps. The JSON also identifies the active capture backend and HDR conversion. Use this run to isolate capture cadence before comparing it with encoded or submitted frames.
+
 ### Production Host motion on one Windows machine
 
 ```powershell
@@ -73,7 +77,7 @@ RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264-444
 
 Run from the unlocked console with local approval selected in the Host's admission policy. Use matching binaries and working FFmpeg for 4:4:4. The probe starts a loopback-only Host with an ephemeral certificate and a random password. The Viewer pins that certificate, proves possession of an ephemeral device key, and receives a one-time local approval over the test Host's stdio bridge. The Host uses its current video policy and captures the primary display at its physical resolution.
 
-A temporary scrolling window paints numbered markers independently of the receiver. The Viewer sits behind the source so its updates stay out of the captured image. It verifies each marker in the decoded pixels and the submitted WPF bitmap. After five warmup markers, the probe collects 60 distinct submitted markers. `bitmap_motion_source` reports the paint rate, repeated submissions and source markers absent from the Viewer sample. A missing marker can result from capture pacing or from dropping a frame before submission.
+A temporary scrolling window requests numbered paints at up to 30 FPS using the Windows high-resolution frame timer. The Viewer sits behind the source so its updates stay out of the captured image. It verifies each marker in the decoded pixels and the submitted WPF bitmap. After five warmup markers, the probe collects 60 distinct submitted markers. `bitmap_motion_source` reports the paint request rate, repeated submissions and source markers absent from the Viewer sample. A missing marker can result from composition, capture pacing or from dropping a frame before submission.
 
 `paint_request_to_submit` measures from requesting the numbered paint to submitting its decoded bitmap on the same machine. `host_capture` and `host_encode` are the timings in the submitted frame headers. `bitmap_motion_host` includes the Host process CPU percentage normalized by logical processor count and covers the Host media session including warmup. The source uses software WPF composition. Physical display timing and performance across two machines have separate acceptance runs. [Recorded motion measurements](RGB-LOSSLESS-SETTINGS.md#生产-host-动态桌面)
 

@@ -54,6 +54,14 @@ Smoke 探针以 Microsoft 软件 H.264 MFT 编码确定性的 BGRA 测试帧。�
 
 同一包的 `--codec-paced-1440p` 另以 8 Mbit/s 目标编码合成画面，每档采样五秒。软编在 30 和 60 FPS 两档分别输出 150 和 300 帧，编码 P95 为 10.02 和 10.04 ms，单次调用超出帧预算的次数均为 0。硬编的两档编码 P95 为 6.21 和 5.95 ms。实屏回环的 WPF 提交约为 18 FPS。定时探针仅覆盖从 BGRA 输入到 H.264 输出的编码阶段。
 
+## 1440p HDR 靶面与采集节奏
+
+保持同一个 `g1819c77` Host 和硬编、硬解路径，将办公靶面改用高精度等待。旧、新靶面各交替三轮，每轮提交 60 个不同标记。绘制请求速率从 23.30–23.83 增至 28.84–29.50 FPS，WPF 提交速率分别为 17.78–18.23 和 18.24–18.46 FPS。此轮更改的是测试负载的时序，原始日志位于 `build/mstsc-office-motion-clock`。
+
+将靶面放在独立进程，直接以 `--desktop-capture-cadence` 读取同一 2560×1440 HDR 屏幕。两轮各有 5 帧预热和 90 个测量帧。Windows Graphics Capture 的源时间戳间隔 P50/P95 为 41.67/62.50 ms，采集返回间隔 P50 为 42.16–42.25 ms。探针的计时止于采集调用返回。
+
+另试验把 Host 节奏计时提前到开始采集时。固定新版靶面后，硬编的提交间隔 P95 由 62.86–63.35 变为 62.84–63.73 ms，采集调用 P50 从 27.69–27.78 增至 56.50–57.02 ms。软编、4:4:4 和 RGB 的提交速率同样接近。独立靶面的硬编 TLS 回环两组各两轮，基线为 21.99–22.78 FPS，试验版为 21.82–22.29 FPS。已撤回 Host 计时试验。采集与回环日志位于 `build/mstsc-capture-frame-budget`。[直接采集方法](../docs/BENCHMARK-COLLECTION.md#native-desktop-capture-cadence)
+
 ## 复测
 
 在各版本的源代码目录运行 `scripts/build-native.ps1`，保留各自的 Release `RelaxDesk.Native.dll`。从当前源代码树构建同一个 Smoke，然后以独立进程依次加载各版本原生 DLL。
