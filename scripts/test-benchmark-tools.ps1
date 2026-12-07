@@ -49,4 +49,30 @@ $transitions = @($adaptive.groups[0].observed_path_changes)
 Check ($adaptive.groups[0].reconnect -and $adaptive.duplicate_records -eq 2 -and $transitions.Count -eq 1) 'Duplicate exports or missing path transition'
 $transition = $transitions[0]
 Check ($transition.channel -eq 'video' -and $transition.from -eq 'DirectTcp' -and $transition.to -eq 'DirectQuic' -and $transition.count -eq 1 -and $transition.observed_after_connect_ms.p50 -eq 6007) 'Incorrect transition from the reconnect first-frame path'
+
+$motion = @(
+    'bitmap_probe_rate requested_fps=60 negotiated_fps=60 target_bitrate=8000000'
+    'bitmap_remote_motion marker_first=3900 marker_last=1663 matched=1780 unobserved_markers=79 repeated_submissions=3 pre_marker_submissions=2'
+    'bitmap_probe_window warmup_frames=160 warmup_s=3.001 sample_s=30.000'
+    'bitmap_probe codec=H264 transport=TCP/TLS size=2560x1440 frames=1620 fps=54.00 hardware_encode_frames=1620 hardware_decode_frames=1620 display_generation=1 video_generation=1 submitted_application_bytes=30000000'
+    'PASS WPF renderer=cpu-or-fallback received_frames=1782 native_live_resources=0'
+)
+$motion += foreach ($stage in 'host_capture','host_encode','decode','bitmap_submit','decode_to_submit','receive_to_submit','submit_interval') {
+    "bitmap_probe_stage stage=$stage samples=1620 p50_ms=3.14 p95_ms=6.28"
+}
+$log = $motion -join "`r`n"
+$motionSample = Read-OfficeMotionSample -Log $log -Mode h264-hardware -FrameRate 60
+Check ($motionSample.frames -eq 1620 -and $motionSample.application_mbps -eq 8 -and $motionSample.stages.host_encode.p95_ms -eq 6.28 -and
+    $motionSample.size -eq '2560x1440' -and $motionSample.unobserved_markers -eq 79) 'Incorrect steady-state motion sample'
+Reject { Read-OfficeMotionSample -Log ($log.Replace('negotiated_fps=60','negotiated_fps=30')) -Mode h264-hardware -FrameRate 60 } 'Mismatched frame rate accepted'
+Reject { Read-OfficeMotionSample -Log ($log.Replace('matched=1780','matched=1779')) -Mode h264-hardware -FrameRate 60 } 'Incomplete marker sample accepted'
+Reject { Read-OfficeMotionSample -Log ($log.Replace('sample_s=30.000','sample_s=29.999')) -Mode h264-hardware -FrameRate 60 } 'Short measurement accepted'
+Reject { Read-OfficeMotionSample -Log $log -Mode h264-software -FrameRate 60 } 'Wrong encoder path accepted'
+Reject { Read-OfficeMotionSample -Log ($log.Replace('stage=decode samples=1620','stage=decode samples=1619')) -Mode h264-hardware -FrameRate 60 } 'Incomplete timing stage accepted'
+Reject { Read-OfficeMotionSample -Log ($log + "`n" + $motion[3]) -Mode h264-hardware -FrameRate 60 } 'Duplicate bitmap sample accepted'
+$chromaLog = $log.Replace('codec=H264 ', 'codec=H264444 ').Replace('hardware_encode_frames=1620','hardware_encode_frames=0') + "`nbitmap_probe_444 six_threads=True"
+Check ((Read-OfficeMotionSample -Log $chromaLog -Mode h264-444 -FrameRate 60).six_threads) 'Missing negotiated six-thread evidence'
+$rgbLog = $log.Replace('codec=H264 ', 'codec=DeflateBgra ').Replace('hardware_encode_frames=1620','hardware_encode_frames=0') + "`nbitmap_probe_rgb full=1 tiles=9 delta=1610"
+Check ((Read-OfficeMotionSample -Log $rgbLog -Mode rgb -FrameRate 60).rgb.delta -eq 1610) 'Missing RGB delta counts'
+Reject { Read-OfficeMotionSample -Log $rgbLog -Mode rgb-full -FrameRate 60 } 'Delta frames accepted in full-frame RGB mode'
 Write-Output "PASS $checks benchmark and adaptive summary contracts; no desktop or input exercised; fixtures=$OutputDirectory"

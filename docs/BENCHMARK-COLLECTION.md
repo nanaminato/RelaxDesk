@@ -66,6 +66,17 @@ For a 30 versus 60 FPS comparison, append `--fps 30` or `--fps 60` to both the t
 
 For sustained motion, insert `--steady-state` before the probe's optional `--fps` argument. Starting from the first valid submission, the probe warms up for at least three seconds and five distinct markers, then measures until the first valid submission at or past 30 seconds. It requires at least 60 distinct measured markers within the existing 45-second deadline. `bitmap_probe_window` reports the actual warmup and measurement lengths. Keep the same workload active for the entire run. For example, start the target with `--fps 60` and run `RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-hardware --office-motion --steady-state --fps 60` on the Viewer.
 
+To collect the full comparison, keep the target running on the Host at the requested rate and run this on the Viewer computer with its saved Host login and verified fingerprint. Approve each connection on the Host when prompted.
+
+```powershell
+./scripts/benchmark-office-motion.ps1 -ViewerApplication $viewerExe -HostAddress $hostIp -HostUser $hostUser `
+    -OutputDirectory build/office-motion-60 -FrameRate 60
+```
+
+The script runs hardware and software H.264, 4:4:4, full-frame RGB and delta RGB twice, reversing the order on the second pass. `-Modes`, `-Repeats` and `-HostPort` can narrow the comparison or select another approved endpoint. For a 30 FPS comparison, restart the target with `--fps 30` and collect into a new directory with `-FrameRate 30`. Keep the Host screen, Viewer window and link conditions fixed per comparison. Use the existing camera procedure for physical display latency.
+
+`summary.json` reports the submitted frames, actual window duration, application video bitrate, codec path and per-stage P50/P95 from each successful probe. It also retains failed runs alongside the stdout and stderr files. The matrix reports an incomplete result and exits nonzero if any sample fails, the negotiated frame rate differs, or the bitmap size changes between runs. `run.json` records the Viewer binary hashes and local system information.
+
 ### Native desktop capture cadence
 
 On an unlocked Windows console, start `RelaxDesk.Viewer.exe --office-motion-target` and leave it visible. From a separate process on the same console, run `RelaxDesk.Smoke.exe --desktop-capture-cadence` using the matching native DLL. Press Esc in the target window after sampling. The probe warms up on five advancing desktop timestamps and measures the next 90. It reports the intervals between source timestamps, the intervals between completed capture calls, the duration of successful capture calls, and counts of timeouts and repeated timestamps. The JSON also identifies the active capture backend and HDR conversion. Use this run to isolate capture cadence before comparing it with encoded or submitted frames.
