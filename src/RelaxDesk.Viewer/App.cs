@@ -325,8 +325,6 @@ public sealed partial class ViewerWindow : Window
         disconnect.Click += (_, _) => { StopLocalPreview(); StopConnection(); };
         Closed += (_, _) => { StopLocalPreview(); StopConnection(); };
         ConfigurePointerInput();
-        image.KeyDown += (_, e) => { Send(KeyInterop.VirtualKeyFromKey(e.Key == Key.System ? e.SystemKey : e.Key), false); e.Handled = true; };
-        image.KeyUp += (_, e) => { Send(KeyInterop.VirtualKeyFromKey(e.Key == Key.System ? e.SystemKey : e.Key), true); e.Handled = true; };
         image.LostKeyboardFocus += (_, _) => ReleaseHeldInputs();
         Activated += (_, _) => FocusRemoteSurface();
         Deactivated += (_, _) => ReleaseHeldInputs();

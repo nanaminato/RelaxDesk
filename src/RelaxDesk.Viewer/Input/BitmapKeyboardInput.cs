@@ -87,7 +87,7 @@ public sealed partial class ViewerWindow
     }
     void ForwardBitmapKey(KeyEventArgs args, bool up)
     {
-        if (!image.IsKeyboardFocusWithin || session is null || session.IsCancellationRequested) return;
+        if (!IsActive || !image.IsVisible || !image.IsKeyboardFocusWithin || session is null || session.IsCancellationRequested) return;
         int code = KeyInterop.VirtualKeyFromKey(args.Key == Key.System ? args.SystemKey : args.Key);
         nint flags = (args.Key == Key.System ? 1 << 29 : 0) | (args.IsRepeat ? 1 << 30 : 0);
         if (LetWindowsHandleKey(code, flags, up)) return;

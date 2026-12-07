@@ -15,7 +15,7 @@ public sealed partial class ViewerWindow
     internal static void VerifyInputUi(Application app)
     {
         var window=new ViewerWindow{ShowActivated=false};int count=0;
-        void Check(bool result){if(!result)throw new IOException($"Viewer input contract {count+1} failed");count++;}
+        void Check(bool result, string? message = null){if(!result)throw new IOException(message ?? $"Viewer input contract {count+1} failed");count++;}
         window.Loaded+=async(_,_)=>
         {
             TextInputWindow? dialog=null;
@@ -209,6 +209,19 @@ public sealed partial class ViewerWindow
                 window.inputVersion = InputProtocol.Version;
                 window.ShowConnectedView(true);
                 window.UpdateLayout();
+                window.viewportInputReady = true;
+                window.preferences = window.preferences with { WindowsShortcuts = WindowsShortcutMode.Local };
+                var bitmapSource = PresentationSource.FromVisual(window.image) ?? throw new IOException("Bitmap view has no presentation source");
+                foreach (var (preview, bubble) in new[] { (PreviewKeyDownEvent, KeyDownEvent), (PreviewKeyUpEvent, KeyUpEvent) })
+                {
+                    var localKey = new KeyEventArgs(Keyboard.PrimaryDevice, bitmapSource, 0, Key.LWin) { RoutedEvent = preview };
+                    window.image.RaiseEvent(localKey);
+                    Check(!localKey.Handled);
+                    localKey.RoutedEvent = bubble;
+                    window.image.RaiseEvent(localKey);
+                    Check(!localKey.Handled && window.outgoing.Depth == 0,
+                        "Bitmap key bubbling forwarded a Windows key assigned to the local desktop");
+                }
                 var screenPoint = window.videoPanel.PointToScreen(new Point(20, 10));
                 Check(!window.IsLocalPointer(screenPoint.X, screenPoint.Y));
                 var toolbar = window.sessionToolbar!;
