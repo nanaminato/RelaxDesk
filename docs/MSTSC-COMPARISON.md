@@ -308,7 +308,7 @@ Host 为每条独立流复用可取消的高精度帧等待，`display_media_met
 | HEVC / AV1 | 本机已对照 MFT 激活、同质量码率、逐帧编码时序及 D3D11VA 解码。在目标 0.8 和 1.2 Mbit/s 下，零 B 帧的 AV1 QSV 稳态编码包 P95 约 3 ms，默认帧结构约 243 ms。零 B 帧配置的亮度 PSNR 低 2.90–3.89 dB。双机链路、更多设备与发布授权待验证。[实测](../benchmarks/2026-12-06-hevc-av1-office.md#逐帧送入常驻编码器) |
 | 网络面 | Windows Host 和 Viewer 可为目录 HTTPS 与 Relay WSS 选择是否使用系统代理，默认使用。Viewer 按目录服务地址和 UUID 保存，更新后同步应用于关联设备的 Relay 别名。Host QUIC 媒体监听支持固定 UDP 端口和最多 32 个端口的连续范围。已用实际发送端分片数评估 900 与 1200 字节预算，保留协商预算，暂缓整帧 FEC。本机加密 UDP 回环完成 CUBIC 和 BBR 各三轮弱网对照。64 KiB 丢包场景中，BBR 每轮完整帧由 6 增至 22–23，但有一轮无注入丢包时的 P95 达 277.66 ms。当前继续采用默认 CUBIC，实际链路和 DSCP/QoS 待验收。[分片与 FEC 模型](BENCHMARKS.md#quic-video-fragmentation-and-single-parity-fec-model) · [拥塞算法对照](BENCHMARKS.md#cubic-and-bbr-under-loopback-impairment) |
 | 诊断 | Viewer 的连接信息可导出会话统计、系统版本、编解码器能力及当前会话的白名单事件。全屏工具栏菜单可开启「显示实时连接统计」，持续显示 FPS、应用层码率、传输方式和控制 RTT。默认关闭，按会话启用。Windows Host 与 Viewer 可选择关闭、标准或详细文件日志。详细级别增加指针与媒体采样，部分采样在下次连接时启用。Host 默认标准，Viewer 默认关闭 |
-| Host 隐私 | 已支持空闲与会话时长超时。黑屏共享和阻止本地输入仍待评估，两者均须本机显式同意 |
+| Host 隐私 | 已支持空闲与会话时长超时。已评估候选 Windows API，黑屏共享和阻止本地输入暂缓，见 §7 |
 
 部署时可在启动 Host 界面前设置 `RELAXDESK_QUIC_PORT_RANGE`，例如 `48201` 或 `48201-48208`。默认由系统分配。指定范围后，QUIC 媒体监听从低到高尝试，端口全部占用时 Auto 模式仍可走 TCP。范围只约束 Host QUIC 媒体监听，ICE 和其他连接仍按各自的端口机制运行。可用 Host 的 `--quic-port-range-contract` 验证原生监听。
 
@@ -433,12 +433,19 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 | 最大帧率 / 最大码率 / 最高分辨率 | 不限 / 不限 / 原分辨率 | 夹取连接端请求，回显原因 |
 | 允许的编码器 | 自动（硬件优先） | 可强制软件（驱动有问题的主机） |
 | 允许的编码族 | 4:2:0 + 4:4:4 + 无损 | 可关闭 4:4:4（依赖外部 FFmpeg，不希望被调用） |
-| 隐私 | 待评估 | 黑屏共享、禁止本地输入、会话结束后恢复 |
+| 隐私 | 暂缓 | 黑屏和暂停本地输入须由 Host 当次会话单独批准，并保留本机撤销与恢复路径 |
 | 超时/并发 | 已支持单个获批连接的时长上限和输入空闲断开 | 在 Host 设置的「会话超时」中保存 0–1440 分钟，0 表示关闭，重新启动共享生效。环境变量 `RELAXDESK_MAX_SESSION_MINUTES` 和 `RELAXDESK_IDLE_SESSION_MINUTES` 优先于各自的已保存值。从最终批准开始计时。Host 接受普通远程输入或成功转交输入给系统工作进程时重置空闲计时。媒体、心跳、文件传输和本地输入均不重置空闲计时。到期时 Host 发送对应原因并清理会话，Windows 和 Android Viewer 显示原因且不自动重连。两种到期均通过本机实屏回环验证。[本机实屏会话期限](PHYSICAL-ACCEPTANCE.md#本机实屏会话期限) |
 
 注意：能力范围（剪贴板/文件/音频/麦克风）**不设开关**，一次审批后全部提供（见 §2）。
 
 这些策略必须落在 Host 进程（无 UI 依赖的核心），UI 只是配置入口，测试可以直接验证夹取逻辑。
+
+### Host 隐私候选评估
+
+- **本机黑屏。** `SC_MONITORPOWER` 控制显示器电源状态。`SetWindowDisplayAffinity` 控制 DWM 下本进程顶层窗口能否被采集，不能凭 API 契约证明所有本机屏幕持续遮挡时，远端仍能完整看到原桌面。IddCx 可提供虚拟输出，但需要额外显示驱动和拓扑恢复流程。暂缓把这些方式作为共享选项，实机需要同时观察本机各屏、远端采集、唤醒和显示器热插拔。[显示器电源](https://learn.microsoft.com/en-us/windows/win32/menurc/wm-syscommand) · [窗口显示关联](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity) · [间接显示驱动](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/indirect-display-driver-model-overview)
+- **暂停本地键鼠。** `BlockInput` 会使本机操作者无法通过常规键鼠点击「停止共享」。释放与注入还受线程所有权约束。Windows 提供安全注意序列和阻止线程退出后的释放机制。当前普通输入和提权输入可经过不同进程，现有 Host 界面撤销也依赖本机输入，因此暂缓接入。[BlockInput](https://learn.microsoft.com/zh-cn/windows/win32/api/winuser/nf-winuser-blockinput)
+- **会话约束。** 首次连接批准、受信任设备和 TOTP 只授权已有会话能力。若后续试行隐私选项，由本机对当次会话另行确认，且本机能随时撤销。断开、超时、锁屏、会话切换或工作进程退出后恢复显示和本地输入，重连需要重新确认。
+- **已验证的现有路径。** `--session-access` 的合成 TLS 回环验证断开及输入工作进程失效后释放已按住的输入，并要求重新批准。`--session-unavailable` 的五组回环验证锁屏、会话变更和桌面暂停超时后的终止通知及原生资源归零。另通过 12 项工作进程重启检查。日志在 `build/mstsc-privacy-assessment`。物理遮挡、物理键鼠阻止及恢复仍需现场验证。
 
 ## 8. UI 信息架构
 
