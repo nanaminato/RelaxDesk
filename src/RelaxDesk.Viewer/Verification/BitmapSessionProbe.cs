@@ -8,10 +8,12 @@ namespace RelaxDesk.Viewer;
 
 internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null,
     bool rgbFullFrames = false, bool verifyRgbRefresh = false, bool verifyRemoteMotion = false,
-    VideoEncoderPreference? expectedEncoder = null)
+    VideoEncoderPreference? expectedEncoder = null, bool steadyState = false)
 {
     const int WarmupFrames = 5;
     const int SampleFrames = 60;
+    static readonly TimeSpan SteadyWarmup = TimeSpan.FromSeconds(3);
+    static readonly TimeSpan SteadySample = TimeSpan.FromSeconds(30);
     public const int RequiredFrames = WarmupFrames + SampleFrames;
     readonly RemoteMotionProbe? remoteMotion = verifyRemoteMotion ? new() : null;
     (int Width, int Height, long Display, int Video)? format;
@@ -23,10 +25,12 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     int rgbTiles, rgbDeltas;
     int receivedDeltas, framesUntilRefresh;
     long skippedReference, refreshSequence;
+    long firstSubmit;
     long sampleStart;
+    int measuredWarmupFrames;
     long lastSubmit;
 
-    public bool Complete => submitted == RequiredFrames;
+    public bool Complete { get; private set; }
     public bool ExpectsRgbDelta => expectedCodec == MediaCodec.DeflateBgra && !rgbFullFrames;
 
     public static VideoEncoderPreference? EncoderPreference(string mode) => mode switch
@@ -55,6 +59,8 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
 
     public void Record(DecodedMedia decoded, string transport, long receivedAt, double submitMilliseconds, BitmapSource? bitmap)
     {
+        if (Complete) return;
+
         var frame = decoded.Frame;
         var current = (frame.Width, frame.Height, frame.DisplayGeneration, frame.VideoGeneration);
         format ??= current;
@@ -76,18 +82,21 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         long? paintRequested = motion?.Observe(decoded, bitmap);
         if (motion is not null && paintRequested is null) return;
         if (remoteMotion?.Observe(decoded, bitmap) == false) return;
-        if (++submitted == WarmupFrames)
+        if (++submitted == 1) firstSubmit = now;
+        if (metrics is null)
         {
+            if (submitted < WarmupFrames || (steadyState && Stopwatch.GetElapsedTime(firstSubmit, now) < SteadyWarmup)) return;
+            measuredWarmupFrames = submitted;
             sampleStart = now;
             metrics = new();
         }
-        if (submitted > WarmupFrames)
+        else
         {
             if (frame.HardwareEncoded) hardwareEncodeFrames++;
             if (decoded.HardwareDecoded) hardwareDecodeFrames++;
             if (frame.Codec == MediaCodec.DeflateBgraTiles) rgbTiles++;
             if (frame.Codec == MediaCodec.DeflateBgraDelta) rgbDeltas++;
-            metrics!.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
+            metrics.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
             metrics.Add("decode", decoded.DecodeMilliseconds);
             metrics.Add("bitmap_submit", submitMilliseconds);
             metrics.Add("decode_to_submit", Stopwatch.GetElapsedTime(decoded.DecodedAt, now).TotalMilliseconds);
@@ -110,6 +119,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
                 }
                 else excludedSourceTimestamps++;
             }
+            Complete = steadyState ? Stopwatch.GetElapsedTime(sampleStart, now) >= SteadySample : submitted == RequiredFrames;
         }
         lastSubmit = now;
     }
@@ -120,7 +130,9 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         remoteMotion?.Report();
         if (!Complete || metrics is null || format is not { } sample)
         {
-            Console.Error.WriteLine($"Bitmap probe collected {submitted} of {RequiredFrames} frames including warmup");
+            Console.Error.WriteLine(steadyState
+                ? $"Bitmap probe did not complete the 30-second sample ({submitted} frames including warmup)"
+                : $"Bitmap probe collected {submitted} of {RequiredFrames} frames including warmup");
             return false;
         }
         if (ExpectsRgbDelta && motion is not null && rgbDeltas == 0)
@@ -136,6 +148,16 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         }
         var snapshot = metrics.Snapshot(0, 0);
         double elapsed = Stopwatch.GetElapsedTime(sampleStart, lastSubmit).TotalSeconds;
+        if (steadyState)
+        {
+            if (snapshot.Frames < SampleFrames)
+            {
+                Console.Error.WriteLine($"Bitmap probe collected {snapshot.Frames} frames in the steady-state window, expected at least {SampleFrames}");
+                return false;
+            }
+            Console.WriteLine(FormattableString.Invariant(
+                $"bitmap_probe_window warmup_frames={measuredWarmupFrames} warmup_s={Stopwatch.GetElapsedTime(firstSubmit, sampleStart).TotalSeconds:F3} sample_s={elapsed:F3}"));
+        }
         Console.WriteLine(FormattableString.Invariant(
             $"bitmap_probe codec={expectedCodec} transport=TCP/TLS size={sample.Width}x{sample.Height} frames={snapshot.Frames} fps={snapshot.Frames / elapsed:F2} hardware_encode_frames={hardwareEncodeFrames} hardware_decode_frames={hardwareDecodeFrames} display_generation={sample.Display} video_generation={sample.Video} submitted_application_bytes={snapshot.ApplicationBytes}"));
         if (motion is not null)

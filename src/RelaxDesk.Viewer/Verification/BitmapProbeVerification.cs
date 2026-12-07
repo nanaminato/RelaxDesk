@@ -12,7 +12,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     internal static void VerifyBitmapProbe(Application app, string hostPath, string mode, bool physicalMotion = false,
-        int downstreamMbps = 0, int? framesPerSecond = null)
+        int downstreamMbps = 0, int? framesPerSecond = null, bool steadyState = false)
     {
         const string user = "bitmap-probe";
         string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -35,7 +35,7 @@ public sealed partial class ViewerWindow
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = verifier;
         }
         using var host = Process.Start(start) ?? throw new IOException("Bitmap probe fixture Host did not start");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(steadyState ? 50 : 40));
         var token = deadline.Token;
         var stderr = host.StandardError.ReadToEndAsync(token);
         try
@@ -65,7 +65,8 @@ public sealed partial class ViewerWindow
                 {
                     SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeEncoder = encoder, BitmapProbeRgbFullFrames = mode == "rgb-full",
                     BitmapProbeRgbRefresh = mode == "rgb-refresh",
-                    BitmapProbeMotion = motion, BitmapProbeTransport = shaped, BitmapProbeFrameRate = framesPerSecond
+                    BitmapProbeMotion = motion, BitmapProbeTransport = shaped, BitmapProbeFrameRate = framesPerSecond,
+                    BitmapProbeSteadyState = steadyState
                 });
             window.sessionDeviceKeyForVerification = () => ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var output = Task.Run(async () =>

@@ -41,7 +41,7 @@
 | 物理连接寿命 | 在 Host 本地设置短时长或空闲超时，分别验证持续输入、仅心跳与停止输入的行为。确认到期时控制关闭，且没有卡键和旧输入重放 |
 | MSTSC 响应对照 | 在支持 RDP Host 的测试机上按同一网络与固定任务做 A/B。[输入到发光采样](#mstsc-输入到发光采样)提供共同靶面和相机逐帧记录方式。Windows Home 上验证 RelaxDesk 物理桌面 |
 
-对四种编码路径做可重复的滚动对照时，在 Host 主屏运行 `--office-motion-target`，Viewer 的远程位图采样加 `--office-motion`。每轮预热 5 个不同标记并测量 60 个不同标记。实际显示耗时仍用外部采样。[双机滚动步骤](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
+对四种编码路径做可重复的滚动对照时，在 Host 主屏运行 `--office-motion-target`，Viewer 的远程位图采样加 `--office-motion`。短测预热 5 个不同标记并测量 60 个不同标记。测持续帧率与尾延迟时加 `--steady-state`，预热至少 3 秒后测 30 秒，记录 `bitmap_probe_window`、提交 FPS 和各阶段的 P50/P95。实际显示耗时仍用外部采样。[双机滚动步骤](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 
 超限双屏使用独立媒体流时，连接前将 Viewer 的日志设为「详细文件日志」。完成测试后关闭两个独立窗口，在 `%LOCALAPPDATA%\RelaxDesk\logs\viewer.log` 中按同一 `correlation_id` 收集 `display_media_receive` 行。按显示器和视频代次记录 `frames`、`decoded_frames`、`decode_p95_ms`、`bitmap_submit_p95_ms` 或 `gpu_present_p95_ms`。按绑定记录 `decode_readback_bytes`，除以 `decoded_frames` 可得到每个成功解码帧的 GPU 读回字节数。GPU 行还提供 `render_readback_bytes` 和包含重绘的 `gpu_presents`。位图行的 `bitmap_decoder` 给出实际解码路径。同一轮打开的两个窗口可用各自的 `first_submit_session_ms` 求首次提交时间差。用外部测量记录实际屏幕显示时间差。
 
