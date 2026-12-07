@@ -4,7 +4,7 @@
 #include <dxgi1_5.h>
 #include <sstream>
 thread_local std::string rd_error;
-RD uint32_t rd_abi_version(){return 4;}
+RD uint32_t rd_abi_version(){return 5;}
 RD void rd_get_live_resources(rd_live_resources* resources){if(resources)*resources={live_resources[0].load(),live_resources[1].load(),live_resources[2].load(),live_resources[3].load(),live_resources[4].load(),live_resources[5].load(),live_resources[6].load()};}
 RD const char* rd_last_error(){return rd_error.c_str();}
 void gpu::create(IDXGIAdapter* adapter) {
@@ -133,6 +133,10 @@ void capture_context::acquire(uint32_t timeout,rd_frame& result) {
 }
 RD int32_t rd_capture_create(void** context){if(!context)return E_POINTER;*context=nullptr;return guarded([&]{auto c=std::make_unique<capture_context>();c->initialize();*context=c.release();});}
 RD int32_t rd_capture_create_display(const wchar_t* name,void** context){if(!context)return E_POINTER;*context=nullptr;if(!name||wcsnlen_s(name,33)==0||wcsnlen_s(name,33)>31)return E_INVALIDARG;return guarded([&]{auto c=std::make_unique<capture_context>();c->selected_device=name;c->initialize();*context=c.release();});}
+RD int32_t rd_capture_set_frame_rate(void* context,uint32_t frames_per_second){
+    if(!context||frames_per_second>144)return E_INVALIDARG;
+    return guarded([&]{static_cast<capture_context*>(context)->set_frame_rate(frames_per_second);});
+}
 RD int32_t rd_capture_next(void* context,uint32_t timeout,rd_frame* frame){if(!context||!frame||timeout>1000)return E_INVALIDARG;return guarded([&]{static_cast<capture_context*>(context)->acquire(timeout,*frame);});}
 RD int32_t rd_capture_copy_pixels(void* context,uint64_t* pixels){if(!context||!pixels)return E_POINTER;return guarded([&]{auto& capture=*static_cast<capture_context*>(context);capture.lifetime.verify();*pixels=capture.last_copy_pixels;});}
 RD int32_t rd_capture_blob(void* context,uint32_t kind,const void** data,uint32_t* bytes){if(!context||!data||!bytes)return E_INVALIDARG;return guarded([&]{auto& c=*static_cast<capture_context*>(context);c.lifetime.verify();

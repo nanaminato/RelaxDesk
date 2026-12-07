@@ -2392,6 +2392,7 @@ internal static class VideoHostSession
                     stage="capture-init";
                     if(backend=="test-topology-init-race"&&sequence>=4&&!injectedTopologyRace&&displays?.Switch.Ready==true){injectedTopologyRace=true;throw new ExternalException("Injected output disappeared during initialization",unchecked((int)0x887A0002));}
                     stage = "capture-init"; capture ??= synthetic || serviceSecure ? null : CreateCapture(backend,displaySelection);
+                    if (capture is DxgiCaptureBackend captureWithRate) captureWithRate.SetFrameRateHint(activeVideo.FramesPerSecond);
                     stage = "capture-frame";
                     if ((backend == "test-capture-recovery" && sequence >= 4 && !injectedCaptureLoss) || (backend == "test-capture-exhausted" && sequence >= 4))
                     {

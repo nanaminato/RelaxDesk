@@ -58,6 +58,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
         this.failDuringEncodeForVerification = failDuringEncodeForVerification;
         scaled = region.VideoRegion.Width != region.DisplayBounds.Width ||
             region.VideoRegion.Height != region.DisplayBounds.Height;
+        if (capture is DxgiCaptureBackend dxgi) dxgi.SetFrameRateHint(fps);
     }
 
     H264Encoder OpenEncoder()

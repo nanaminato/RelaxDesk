@@ -7,7 +7,7 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern uint rd_abi_version();
     internal static void CheckVersion()
     {
-        if (rd_abi_version() != 4) throw new BadImageFormatException("RelaxDesk native ABI mismatch; rebuild native and managed outputs together");
+        if (rd_abi_version() != 5) throw new BadImageFormatException("RelaxDesk native ABI mismatch; rebuild native and managed outputs together");
     }
     [StructLayout(LayoutKind.Sequential)]
     internal struct FrameInfo
@@ -21,6 +21,7 @@ internal static class NativeMethods
     }
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_create(out nint context);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl,CharSet=CharSet.Unicode)] internal static extern int rd_capture_create_display(string name,out nint context);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_set_frame_rate(nint context, uint framesPerSecond);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_color_status(nint context, out nint json);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_next(nint context, uint timeout, out FrameInfo frame);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_blob(nint context, uint kind, out nint data, out uint bytes);

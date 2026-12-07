@@ -62,6 +62,7 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     byte[]? cachedReadback;
     byte[]? pointerShape;
     readonly bool reusePointerShape;
+    uint frameRateHint;
     bool captureCopyMetricsAvailable = true;
     bool? usesWindowsGraphicsCapture;
     WindowsCursorShape? windowsCursor;
@@ -84,6 +85,14 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     public string ColorStatus { get { NativeMethods.Check(NativeMethods.rd_capture_color_status(context.Value, out var json)); return System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "{}"; } }
     public bool UsesWindowsGraphicsCapture => usesWindowsGraphicsCapture ??=
         ColorStatus.Contains("\"capture_api\":\"Windows.Graphics.Capture\"", StringComparison.Ordinal);
+
+    public void SetFrameRateHint(int framesPerSecond)
+    {
+        uint hint = framesPerSecond >= 60 ? (uint)framesPerSecond : 0;
+        if (hint == frameRateHint) return;
+        NativeMethods.Check(NativeMethods.rd_capture_set_frame_rate(context.Value, hint));
+        frameRateHint = hint;
+    }
 
     public CaptureMetadata? SampleWgcPointer()
     {

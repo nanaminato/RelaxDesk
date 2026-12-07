@@ -5,6 +5,7 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
+#include <algorithm>
 
 using namespace winrt::Windows::Graphics::Capture;
 using namespace winrt::Windows::Graphics::DirectX;
@@ -29,10 +30,24 @@ struct hdr_capture {
     GraphicsCaptureItem item{nullptr};
     Direct3D11CaptureFramePool pool{nullptr};
     GraphicsCaptureSession session{nullptr};
+    IGraphicsCaptureSession5 interval_session{nullptr};
+    winrt::Windows::Foundation::TimeSpan default_interval{};
     bool embedded_cursor=true;
     std::shared_ptr<hdr_notifications> notifications=std::make_shared<hdr_notifications>();
     GraphicsCaptureItem::Closed_revoker closed_subscription;
     Direct3D11CaptureFramePool::FrameArrived_revoker frame_subscription;
+
+    void configure_interval(uint32_t frames_per_second) const {
+        if(!interval_session)return;
+        auto interval=default_interval;
+        if(frames_per_second){
+            // Leave half a frame for alignment with display refresh ticks.
+            const winrt::Windows::Foundation::TimeSpan half_frame{10'000'000LL/(2*frames_per_second)};
+            interval=std::min(interval,half_frame);
+        }
+        try{interval_session.MinUpdateInterval(interval);}
+        catch(const winrt::hresult_error&){} // A rejected hint leaves the capture session usable.
+    }
 
     ~hdr_capture(){
         frame_subscription.revoke();
@@ -71,9 +86,28 @@ void capture_context::start_hdr_capture(){
             cursor_session.IsCursorCaptureEnabled(false);
             capture->embedded_cursor=false;
         }
+        try{
+            capture->interval_session=capture->session.try_as<IGraphicsCaptureSession5>();
+            if(capture->interval_session)capture->default_interval=capture->interval_session.MinUpdateInterval();
+        }catch(const winrt::hresult_error&){capture->interval_session=nullptr;}
+        if(preferred_frame_rate)capture->configure_interval(preferred_frame_rate);
         capture->session.StartCapture();
         hdr_session=std::move(capture);
     }catch(const winrt::hresult_error& error){check(error.code(),"start Windows Graphics Capture FP16");}
+}
+
+void capture_context::set_frame_rate(uint32_t frames_per_second){
+    lifetime.verify();
+    if(preferred_frame_rate==frames_per_second)return;
+    preferred_frame_rate=frames_per_second;
+    if(hdr_session)hdr_session->configure_interval(frames_per_second);
+}
+
+std::optional<int64_t> capture_context::wgc_update_interval() const {
+    try{
+        if(hdr_session&&hdr_session->interval_session)return hdr_session->interval_session.MinUpdateInterval().count();
+    }catch(const winrt::hresult_error&){}
+    return std::nullopt;
 }
 
 void capture_context::acquire_hdr(uint32_t timeout,rd_frame& result){

@@ -14,6 +14,7 @@
 #include <string>
 #include <stdexcept>
 #include <memory>
+#include <optional>
 #include <cstring>
 #include <atomic>
 #include <chrono>
@@ -77,8 +78,11 @@ struct capture_context {
     std::unique_ptr<desktop_converter> converter;
     DXGI_FORMAT source_format=DXGI_FORMAT_UNKNOWN;
     ULONGLONG color_checked=0;
+    uint32_t preferred_frame_rate=0;
     void refresh_color();
     void start_hdr_capture();
+    void set_frame_rate(uint32_t frames_per_second);
+    std::optional<int64_t> wgc_update_interval() const;
     void acquire_hdr(uint32_t timeout,rd_frame& result);
     bool accept_surface(const DXGI_OUTDUPL_FRAME_INFO& info,IDXGIResource* resource);
     void initialize(); void acquire(uint32_t timeout, rd_frame& info);

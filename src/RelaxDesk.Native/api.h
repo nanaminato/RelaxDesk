@@ -5,7 +5,7 @@
 #else
 #define RD extern "C" __declspec(dllimport)
 #endif
-// ABI v4: operations return HRESULT (queries/destruction are explicitly typed).
+// ABI v5: operations return HRESULT (queries/destruction are explicitly typed).
 // S_FALSE means timeout/no output/not presented. Rebuild managed/native outputs together.
 // Contexts are thread-affine; destroy on their creating thread. No C++ exceptions cross the ABI.
 struct rd_frame {
@@ -37,6 +37,8 @@ RD int32_t rd_capture_create(void** context);
 struct rd_display { wchar_t name[32]; int32_t x,y,width,height,rotation,dpi_x,dpi_y,primary,hdr; };
 RD int32_t rd_display_list(rd_display* displays,uint32_t capacity,uint32_t* count,int32_t include_hdr);
 RD int32_t rd_capture_create_display(const wchar_t* name,void** context);
+// A zero hint restores the capture session's original update interval.
+RD int32_t rd_capture_set_frame_rate(void* context,uint32_t frames_per_second);
 RD int32_t rd_capture_next(void* context, uint32_t timeout_ms, rd_frame* frame);
 RD int32_t rd_capture_blob(void* context, uint32_t kind, const void** data, uint32_t* bytes);
 RD int32_t rd_capture_copy_pixels(void* context, uint64_t* pixels);
