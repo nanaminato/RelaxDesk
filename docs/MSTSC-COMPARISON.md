@@ -539,6 +539,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 上一轮 Windows x64 自包含包为 `0.4.2-roles.20261207-113127.g6a64c5a`。两份 ZIP 和 SHA-256 文件位于 `build/mstsc-current-role-6a64c5a9/roles`。两端的原生库与上次构建一致。解包校验 1,499 项清单文件，并以相同的自动化选项通过 144 项断言。Viewer 在 Host 固定帧率、码率和分辨率的回环中跳过无效的自动调档，手动请求仍能看到限制原因。4:4:4 诊断 ZIP 的 69 个解码样本 P50/P95 为 2.91/3.59 ms。核心完整套件通过 22,530 项检查。报告位于同目录的 `verification/result.json`。本轮只执行本机自动化回环，物理双机、MSTSC 输入到发光和机器级服务预检仍待验收。[双机采样步骤](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 - 补齐上述 PR1 检查后，使用同一对角色 ZIP 和相同选项重新解包，完整验收通过 148 项断言。报告位于 `build/mstsc-pr1-delivery/verification/result.json`。本机显示器处于关闭状态，未复跑实屏用例。
 - 当前双机待测角色包是 Windows x64 自包含版 `0.4.2-roles.20261207-120045.g594345d`。两份 ZIP 和 SHA-256 文件位于 `build/mstsc-current-role-594345d6/roles`。解包校验 1,499 项清单文件。启用 `-VerifyMstscVideo -VerifyAdaptiveIce -VerifyDirectQuicReconnect -VerifyFirstFrameDiagnostics -SkipMachineServicePreview` 通过 150 项断言，新增窗口跟随跳过 Host 上限内的无效请求及文件限速跟踪协商值的检查。解包的 4:4:4 诊断 ZIP 有 69 个解码样本，P50/P95 为 2.83/3.84 ms。报告位于同目录的 `verification/result.json`。本轮为本机合成回环，物理双机和 MSTSC 输入到发光仍待验收。[双机采样步骤](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+- Windows Server 2022 Host 和 Windows 11 Home Viewer 已通过 SSH 转发完成四轮 1440p 短测及两轮 30 秒稳态采样。4:2:0 软编硬解稳态提交 886 帧，4:4:4 提交 436 帧。直连 LAN、混合 DPI 双屏及输入到发光仍待验收。[双机采样记录](PHYSICAL-ACCEPTANCE.md#双机-ssh-转发媒体采样)
 
 ## 10. 不建议做
 
