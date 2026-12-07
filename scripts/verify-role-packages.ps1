@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery,[switch]$VerifyDirectQuicReconnect,[switch]$VerifyMstscVideo,[switch]$VerifyPhysicalMotion,[switch]$VerifySessionLimits)
+param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$ViewerArchive,[Parameter(Mandatory)][string]$SmokeApplication,[Parameter(Mandatory)][string]$OutputDirectory,[switch]$SkipMachineServicePreview,[string]$TestsApplication,[switch]$VerifyAdaptiveIce,[switch]$VerifyFirstFrameDiagnostics,[switch]$VerifyAudioRecovery,[switch]$VerifyDirectQuicReconnect,[switch]$VerifyMstscVideo,[switch]$VerifyPhysicalMotion,[switch]$VerifySessionLimits,[switch]$VerifyPhysicalEncoderPaths)
 $ErrorActionPreference='Stop'
 if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
 if ($VerifyFirstFrameDiagnostics -and !$TestsApplication) { throw 'First-frame verification requires -TestsApplication.' }
@@ -131,10 +131,22 @@ try {
     }
     $null = Invoke-App 'host-ffmpeg' $hostExe @('--h264-444-probe')
     $null = Invoke-App 'viewer-ffmpeg' $viewerExe @('--h264-444-probe')
-    if ($VerifyPhysicalMotion) {
+    if ($VerifyPhysicalMotion -or $VerifyPhysicalEncoderPaths) {
         $physicalMotion='FAIL'
         $motionSize=$null
-        $motionCodecs=[ordered]@{ 'h264'='H264'; 'h264-444'='H264444'; 'rgb-refresh'='DeflateBgra' }
+        $motionCodecs=[ordered]@{}
+        if ($VerifyPhysicalMotion) {
+            $motionCodecs['h264']='H264'
+            $motionCodecs['h264-444']='H264444'
+            $motionCodecs['rgb-refresh']='DeflateBgra'
+        }
+        $expectedHardwareFrames=@{}
+        if ($VerifyPhysicalEncoderPaths) {
+            $motionCodecs['h264-software']='H264'
+            $motionCodecs['h264-hardware']='H264'
+            $expectedHardwareFrames['h264-software']=0
+            $expectedHardwareFrames['h264-hardware']=60
+        }
         foreach ($mode in $motionCodecs.Keys) {
             $codec=$motionCodecs[$mode]
             $motion=Invoke-App "packaged-physical-motion-$mode" $viewerExe @('--physical-host-bitmap-motion-tls', $hostExe, $mode)
@@ -147,11 +159,22 @@ try {
                 $motion -match '(?m)^bitmap_probe_stage stage=paint_request_to_submit samples=60 ' -and
                 $motion.Contains('PASS production Host admission and physical motion capture over pinned TLS')) `
                 "Packaged $mode physical motion markers, matched size, timing or Host approval evidence missing"
+            if ($expectedHardwareFrames.ContainsKey($mode)) {
+                $expected=$expectedHardwareFrames[$mode]
+                Confirm ($motion -match "(?m)^bitmap_probe .*\bhardware_encode_frames=$expected ") `
+                    "Packaged $mode must present the requested encoder path on all 60 frames"
+            }
             if ($mode -eq 'rgb-refresh') {
                 Confirm ($motion -match '(?m)^bitmap_probe_rgb full=[0-9]+ tiles=[0-9]+ delta=[1-9][0-9]*\r?$' -and
                     $motion -match '(?m)^bitmap_probe_rgb_refresh dropped=[1-9][0-9]* independent=[1-9][0-9]* frames_after_drop=[2-5] requests=1\r?$') `
                     'Packaged RGB motion must present delta frames and recover the skipped reference with one refresh request'
             }
+        }
+        if ($VerifyPhysicalEncoderPaths) {
+            $null=Invoke-App 'packaged-bitmap-hardware-policy' $viewerExe @('--bitmap-probe-contracts', $hostExe, 'h264-hardware-policy') -ExpectedExitCode 1
+            $policyError=Get-Content -LiteralPath (Join-Path $output 'packaged-bitmap-hardware-policy.stderr.txt') -Raw
+            Confirm ($policyError -match '(?m)^Bitmap probe requested HardwarePreferred, received software encoded H\.264 at frame [1-9][0-9]*\r?$') `
+                'Packaged hardware probe must reject the software path required by Host policy'
         }
         $physicalMotion='PASS_SAME_MACHINE_TCP_TLS'
     }
@@ -444,7 +467,7 @@ try {
     Confirm ($deviceTrust.Contains('PASS password TLS, legacy rejection, first approval, unattended return, pinned reconnect, device mismatch, and revocation')) 'Packaged first approval and recognized-device authentication evidence missing'
 
     $details=[pscustomobject]@{version=$hostPackage.metadata.version;revision=$hostPackage.metadata.revision;native_sha256=$native[0];quic_tls_provider=$provider;quic_runtime_version=$hostPackage.metadata.quic_runtime_version;packages=@($packages | ForEach-Object {[pscustomobject]@{role=$_.metadata.role;archive=$_.archive;sha256=$_.sha256;bytes=$_.bytes;manifest_files=$_.manifest_files}})}
-    $status=if($VerifyPhysicalMotion){'PASS_SEPARATE_PACKAGES_LOCAL_PHYSICAL_VIDEO'}
+    $status=if($VerifyPhysicalMotion -or $VerifyPhysicalEncoderPaths){'PASS_SEPARATE_PACKAGES_LOCAL_PHYSICAL_VIDEO'}
         elseif($VerifySessionLimits){'PASS_SEPARATE_PACKAGES_LOCAL_PHYSICAL_SESSION_LIMITS'}
         else{'PASS_SEPARATE_PACKAGES_SYNTHETIC_ONLY'}
     if($SkipMachineServicePreview){$status+='_MACHINE_PREVIEW_SKIPPED'}

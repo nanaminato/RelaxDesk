@@ -83,6 +83,8 @@ Append `--downstream-mbps 100` to pace only the Host-to-Viewer TCP video bytes. 
 
 To include these measurements in Windows role ZIP verification, pass `-VerifyPhysicalMotion` to `scripts/verify-role-packages.ps1` from the unlocked console. The verifier runs the extracted Host and Viewer, clears the FFmpeg path override, and requires 60 distinct measured frames at the same physical size for 4:2:0, 4:4:4, and lossless RGB. The RGB probe skips a delta frame and checks that one refresh request restores the session. The outputs are saved as `packaged-physical-motion-h264.stdout.txt`, `packaged-physical-motion-h264-444.stdout.txt`, and `packaged-physical-motion-rgb-refresh.stdout.txt`. In `result.json`, `local_physical_motion` records the same-machine TCP/TLS result. `-VerifyMstscVideo` independently runs the synthetic media settings and renderer checks.
 
+Pass `-VerifyPhysicalEncoderPaths` to check both `h264-software` and `h264-hardware` from the extracted roles. Use a Host with hardware H.264 available and sharing policy that permits it. The verifier checks the hardware-encoded frame counts and the negative case where Host policy requires software encoding. The run saves `packaged-physical-motion-h264-software.stdout.txt`, `packaged-physical-motion-h264-hardware.stdout.txt`, and `packaged-bitmap-hardware-policy.stderr.txt`. The switch can also be combined with `-VerifyPhysicalMotion`.
+
 ## Remote GPU collection
 
 Start password sharing in the Host window. On the Viewer computer, save the Host credentials and verify the fingerprint in a normal connection, then disconnect. Keep the desktop active during the Auto recovery sample so that both transports receive frames. Approve the connection in the Host window if prompted.
