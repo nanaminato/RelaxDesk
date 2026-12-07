@@ -66,6 +66,8 @@ For a 30 versus 60 FPS comparison, append `--fps 30` or `--fps 60` to both the t
 
 For sustained motion, insert `--steady-state` before the probe's optional `--fps` argument. Starting from the first valid submission, the probe warms up for at least three seconds and five distinct markers, then measures until the first valid submission at or past 30 seconds. It requires at least 60 distinct measured markers within the existing 45-second deadline. `bitmap_probe_window` reports the actual warmup and measurement lengths. Keep the same workload active for the entire run. For example, start the target with `--fps 60` and run `RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-hardware --office-motion --steady-state --fps 60` on the Viewer.
 
+The steady-state record includes `sample_start_utc` and `sample_end_utc`. The Viewer anchors the start to UTC and uses its monotonic elapsed time for the end. Use synchronized clocks for cross-machine comparison and record any known offset.
+
 To collect the full comparison, keep the target running on the Host at the requested rate and run this on the Viewer computer with its saved Host login and verified fingerprint. Approve each connection on the Host when prompted.
 
 ```powershell
@@ -76,6 +78,8 @@ To collect the full comparison, keep the target running on the Host at the reque
 The script runs hardware and software H.264, 4:4:4, full-frame RGB and delta RGB twice, reversing the order on the second pass. `-Modes`, `-Repeats` and `-HostPort` can narrow the comparison or select another approved endpoint. For a 30 FPS comparison, restart the target with `--fps 30` and collect into a new directory with `-FrameRate 30`. Keep the Host screen, Viewer window and link conditions fixed per comparison. Use the existing camera procedure for physical display latency.
 
 `summary.json` reports the submitted frames, actual window duration, application video bitrate, codec path and per-stage P50/P95 from each successful probe. It also retains failed runs alongside the stdout and stderr files. The matrix reports an incomplete result and exits nonzero if any sample fails, the negotiated frame rate differs, or the bitmap size changes between runs. `run.json` records the Viewer binary hashes and local system information.
+
+Add `-MeasureViewerResources` to save one `*.resources.json` file per run for the Viewer process. `summary.json` reports the number of CPU intervals fully inside the measurement window and the number of in-window observations with a GPU engine counter. For Host CPU/GPU measurements, run `measure-resources.ps1 -ProcessIds <Host process ID> -Seconds <duration> -OutputPath <Host log>` on the Host while the matrix runs. For FFmpeg sessions, also sample the active FFmpeg process separately if comparing total CPU cost. Compare only CPU intervals whose `CpuIntervalStartUtc` and `Utc` fall inside each run's UTC window. Keep GPU engine counters separate and retain `GpuError` when the counters are unavailable.
 
 ### Native desktop capture cadence
 

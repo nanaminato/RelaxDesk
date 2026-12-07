@@ -45,6 +45,8 @@
 
 Viewer 侧可用 `scripts/benchmark-office-motion.ps1` 顺序完成整组稳态对照。以两台机器仍使用相同靶面和链路为前提，分别收集 30 和 60 FPS，保留输出目录中的摘要和原始日志。Host 仍按现有会话审批规则处理每轮连接。[整组采集命令](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 
+比较软硬编资源占用时，先同步两机时钟。Viewer 用矩阵脚本的 `-MeasureViewerResources` 保存资源日志，Host 在本机用 `measure-resources.ps1` 采样。按每轮摘要的 `sample_start_utc` 和 `sample_end_utc` 选取完整落在窗口内的 CPU 区间，并保留 GPU 引擎计数。[资源采样方法](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
+
 超限双屏使用独立媒体流时，连接前将 Viewer 的日志设为「详细文件日志」。完成测试后关闭两个独立窗口，在 `%LOCALAPPDATA%\RelaxDesk\logs\viewer.log` 中按同一 `correlation_id` 收集 `display_media_receive` 行。按显示器和视频代次记录 `frames`、`decoded_frames`、`decode_p95_ms`、`bitmap_submit_p95_ms` 或 `gpu_present_p95_ms`。按绑定记录 `decode_readback_bytes`，除以 `decoded_frames` 可得到每个成功解码帧的 GPU 读回字节数。GPU 行还提供 `render_readback_bytes` 和包含重绘的 `gpu_presents`。位图行的 `bitmap_decoder` 给出实际解码路径。同一轮打开的两个窗口可用各自的 `first_submit_session_ms` 求首次提交时间差。用外部测量记录实际屏幕显示时间差。
 
 当前包的本机回环记录见 [MSTSC 对齐验收](MSTSC-COMPARISON.md#9-实施顺序与验收)。解包后的服务载荷返回正确版本。上一版的 143 项隔离文件、ACL 和模拟 SCM 事务检查已通过。机器级 `--what-if` 会读取已安装服务的受保护状态与注册信息，当前普通账户尝试时返回 `UnauthorizedAccessException`。系统服务操作与上表的双机用例仍待现场验证。
