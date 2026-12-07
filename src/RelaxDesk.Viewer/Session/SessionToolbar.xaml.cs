@@ -35,12 +35,26 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, bool? HardwareDecoded, VideoEncoderStatus? Status,
         EncoderFallbackReason RuntimeFallback)? lastMediaPath;
     internal string MediaPathText => mediaPath;
+    internal PresentedVideoDiagnostic? PresentedVideoForDiagnostics
+    {
+        get
+        {
+            if (lastEncoderFrame is not { } frame) return null;
+            var encoder = lastMediaPath?.Status is { } info
+                ? new PresentedEncoderDiagnostic(info.FrameRateLimit, info.TargetBitrate, info.RateMode, info.GopFrames,
+                    info.QualityQp, info.Fallback, info.Policy, info.RateControlAdjusted, info.GopAdjusted,
+                    info.QualityBudgetExceeded, info.SoftwarePacingLimited, info.BitratePacingLimited)
+                : null;
+            return new(frame.Sequence, frame.Generation, frame.Codec, frame.Width, frame.Height, frame.Hardware,
+                frame.Codec == MediaCodec.H264444 ? false : frame.HardwareDecoded, frame.Gpu, frame.RuntimeFallback, encoder);
+        }
+    }
     internal int CpuLimitedHeight(int generation) =>
         lastMediaPath?.Status is { SoftwarePacingLimited: true } status && status.VideoGeneration == generation ? status.Height : 0;
     public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null, bool? hardwareDecoded = null,
         EncoderFallbackReason runtimeFallback = EncoderFallbackReason.None)
     {
-        lastEncoderFrame = new(frame.Sequence, frame.VideoGeneration, VideoEncoderStatusProtocol.BaseCodec(frame.Codec),
+        lastEncoderFrame = new(frame.Sequence, frame.VideoGeneration, frame.Codec,
             frame.HardwareEncoded, frame.Width, frame.Height, gpu, fallback,
             frame.Codec == MediaCodec.H264 ? hardwareDecoded : null, runtimeFallback);
         RefreshMediaPath(lastEncoderFrame.Value);
@@ -51,28 +65,29 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         if (encoderHistory.Count > 0 && frameSequence <= encoderHistory[^1].Sequence) return;
         if (encoderHistory.Count == 8) encoderHistory.RemoveAt(0);
         encoderHistory.Add((frameSequence, status));
-        if (lastEncoderFrame is { } presented) RefreshMediaPath(presented);
+        if (lastEncoderFrame is { } presented && frameSequence <= presented.Sequence) RefreshMediaPath(presented);
     }
 
     void RefreshMediaPath(PresentedEncoderFrame frame)
     {
+        var codec = VideoEncoderStatusProtocol.BaseCodec(frame.Codec);
         VideoEncoderStatus? details = null;
         for (int i = encoderHistory.Count - 1; i >= 0; i--)
         {
             var entry = encoderHistory[i];
             if (entry.Sequence > frame.Sequence) continue;
             var status = entry.Status;
-            if (status.VideoGeneration == frame.Generation && status.Codec == frame.Codec && status.Hardware == frame.Hardware &&
+            if (status.VideoGeneration == frame.Generation && status.Codec == codec && status.Hardware == frame.Hardware &&
                 status.Width == frame.Width && status.Height == frame.Height)
                 details = status;
             break;
         }
-        var current = (frame.Codec, frame.Hardware, frame.Gpu, frame.Fallback, frame.HardwareDecoded, details, frame.RuntimeFallback);
+        var current = (codec, frame.Hardware, frame.Gpu, frame.Fallback, frame.HardwareDecoded, details, frame.RuntimeFallback);
         if (lastMediaPath == current) return;
         lastMediaPath = current;
-        string encoding = frame.Codec == MediaCodec.DeflateBgra
+        string encoding = codec == MediaCodec.DeflateBgra
             ? Strings.Get("Viewer.PictureLossless")
-            : (frame.Codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.Hardware ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
+            : (codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.Hardware ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
         mediaPath = encoding + " · " + (frame.Gpu ? Strings.Get("Viewer.DisplayModeGpu") : Strings.Get("Ui.SessionToolbar.Text022"));
         if (frame.HardwareDecoded is bool hardwareDecoded)
             mediaPath += " · " + Strings.Get(hardwareDecoded ? "Viewer.HardwareDecodingActive" : "Viewer.SoftwareDecodingActive");

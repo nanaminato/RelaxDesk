@@ -12,7 +12,15 @@ namespace RelaxDesk.Viewer;
 
 internal sealed record SessionDiagnosticSample(PipelineSnapshot Pipeline, long Received, long GpuFrames,
     long CpuFrames, long ReadbackBytes, int Width, int Height, SessionPaths? Paths, VideoQueueStatistics? HostQueue,
-    VideoNetworkStatistics? Network = null, double? ControlRttMilliseconds = null);
+    VideoNetworkStatistics? Network = null, double? ControlRttMilliseconds = null, PresentedVideoDiagnostic? PresentedVideo = null);
+
+internal sealed record PresentedVideoDiagnostic(long Sequence, int Generation, MediaCodec Codec, int Width, int Height,
+    bool HardwareEncoded, bool? HardwareDecoded, bool Gpu, EncoderFallbackReason RuntimeFallback, PresentedEncoderDiagnostic? Encoder);
+
+// Encoder names come from the remote endpoint. Share the reported settings without copying remote text.
+internal sealed record PresentedEncoderDiagnostic(int FrameRateLimit, int? TargetBitrate, EncoderRateMode RateMode,
+    int? GopFrames, int? QualityQp, EncoderFallbackReason Fallback, EncoderPolicyApplied Policy, bool RateControlAdjusted,
+    bool GopAdjusted, bool QualityBudgetExceeded, bool SoftwarePacingLimited, bool BitratePacingLimited);
 
 internal static partial class SessionDiagnosticBundle
 {
@@ -21,7 +29,12 @@ internal static partial class SessionDiagnosticBundle
     static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
-        Converters = { new JsonStringEnumConverter<SessionPath>() }
+        Converters =
+        {
+            new JsonStringEnumConverter<SessionPath>(), new JsonStringEnumConverter<MediaCodec>(),
+            new JsonStringEnumConverter<EncoderFallbackReason>(), new JsonStringEnumConverter<EncoderRateMode>(),
+            new JsonStringEnumConverter<EncoderPolicyApplied>()
+        }
     };
     static readonly HashSet<string> ShareableEvents = new(StringComparer.Ordinal)
     {

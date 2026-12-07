@@ -626,6 +626,9 @@ public sealed partial class ViewerWindow
                         window.settingsCodec == MediaCodec.H264 &&
                         window.sessionToolbar?.MediaPathText.Contains("4:2:0", StringComparison.Ordinal) == true &&
                         window.sessionToolbar.MediaPathText.Contains(reason, StringComparison.Ordinal));
+                    if (window.sessionToolbar?.PresentedVideoForDiagnostics is not
+                        { Codec: MediaCodec.H264, Generation: 2, RuntimeFallback: EncoderFallbackReason.HighChromaFailed })
+                        throw new IOException("Presented diagnostic path did not follow the 4:4:4 runtime fallback");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS runtime 4:4:4 fallback presented H.264 4:2:0 at generation 2");
                     window.Close(); app.Shutdown(); return;
@@ -690,6 +693,18 @@ public sealed partial class ViewerWindow
                             using var zip = System.IO.Compression.ZipFile.OpenRead(bundlePath);
                             using var entry = (zip.GetEntry("session.json") ?? throw new IOException("Session entry missing")).Open();
                             using var json = System.Text.Json.JsonDocument.Parse(entry);
+                            if (!json.RootElement.TryGetProperty("presentedVideo", out var presented) ||
+                                presented.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                                presented.GetProperty("codec").GetString() != "H264444" || presented.GetProperty("gpu").GetBoolean() ||
+                                presented.GetProperty("hardwareEncoded").GetBoolean() || presented.GetProperty("hardwareDecoded").GetBoolean() ||
+                                presented.GetProperty("sequence").GetInt64() <= 0 || presented.GetProperty("generation").GetInt32() != 1 ||
+                                presented.GetProperty("width").GetInt32() != statistics.VideoWidth ||
+                                presented.GetProperty("height").GetInt32() != statistics.VideoHeight ||
+                                presented.GetProperty("encoder").GetProperty("rateMode").GetString() != "ConstantQuality" ||
+                                presented.GetProperty("encoder").GetProperty("gopFrames").GetInt32() != 1 ||
+                                presented.GetProperty("encoder").TryGetProperty("name", out _))
+                                throw new IOException("Diagnostic ZIP missing the presented 4:4:4 bitmap path and matched encoder state");
+                            Console.WriteLine("PASS diagnostic ZIP includes the presented 4:4:4 bitmap path and matched encoder state");
                             var stages = json.RootElement.GetProperty("pipeline").GetProperty("stages");
                             var exported = stages.EnumerateArray().Single(stage => stage.GetProperty("name").GetString() == "decode_h264_444");
                             int samples = exported.GetProperty("samples").GetInt32();

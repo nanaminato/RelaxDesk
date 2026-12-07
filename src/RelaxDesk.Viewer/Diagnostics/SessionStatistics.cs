@@ -25,7 +25,7 @@ internal sealed partial class SessionStatisticsWindow:Window
     readonly CancellationTokenSource lifetime=new();readonly Func<ViewerStatistics> source;
     readonly ViewerConnectionDetails connection;
     readonly Func<double> latestRtt;
-    readonly Func<string> mediaFormat;
+    readonly Func<(string Text, PresentedVideoDiagnostic? Diagnostic)> videoPath;
     readonly string localOs = LocalOsDescription();
     public Task Completion{get;private set;}=Task.CompletedTask;
     internal string DisplayText => ReportText.Text;
@@ -52,10 +52,11 @@ internal sealed partial class SessionStatisticsWindow:Window
         "udp-host-send-interrupted" => Strings.Get("Ui.SessionStatistics.Text509"),
         _ => Strings.Get("Ui.SessionStatistics.Text515")
     };
-    public SessionStatisticsWindow(Window owner,Func<ViewerStatistics> source,ViewerConnectionDetails connection, Func<double> latestRtt, Func<string> mediaFormat)
+    public SessionStatisticsWindow(Window owner, Func<ViewerStatistics> source, ViewerConnectionDetails connection,
+        Func<double> latestRtt, Func<(string Text, PresentedVideoDiagnostic? Diagnostic)> videoPath)
     {
         InitializeComponent();
-        Owner=owner;this.source=source;this.connection=connection;this.latestRtt=latestRtt;this.mediaFormat=mediaFormat;
+        Owner=owner;this.source=source;this.connection=connection;this.latestRtt=latestRtt;this.videoPath=videoPath;
         EndpointLabel.Text = connection.Endpoint;
         ReportScroll.MaxHeight = Math.Clamp(owner.ActualHeight - 190, 190, 460);
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyReport()));
@@ -209,8 +210,9 @@ internal sealed partial class SessionStatisticsWindow:Window
                     }
                 }
                 previousSampleTime = sampleTime;
+                var (mediaFormat, presentedVideo) = videoPath();
                 string videoDetails = Strings.Format("Ui.SessionStatistics.Text384",size,connection.InputVersion,connection.DisplayVersion,connection.VideoVersion) +
-                    Strings.Format("Ui.SessionStatistics.Text130",features) + "\n" + mediaFormat() + "\n";
+                    Strings.Format("Ui.SessionStatistics.Text130",features) + "\n" + mediaFormat + "\n";
                 string header =
                     Strings.Format("Ui.SessionStatistics.Text499",DateTimeOffset.UtcNow,connection.ConnectedAt.UtcDateTime) +
                     Strings.Format("Ui.SessionStatistics.Text374",connection.ActivityId,BuildIdentity.Display,RuntimeInformation.ProcessArchitecture,localOs) +
@@ -230,7 +232,7 @@ internal sealed partial class SessionStatisticsWindow:Window
                 ShareReportButton.IsEnabled = true;
                 bundleSample = new(pipeline, sample.Received, sample.GpuFrames, sample.CpuFrames,
                     sample.ReadbackBytes, sample.VideoWidth, sample.VideoHeight, sample.Paths, sample.HostQueue,
-                    sample.Network, double.IsFinite(currentRtt) && currentRtt >= 0 ? currentRtt : null);
+                    sample.Network, double.IsFinite(currentRtt) && currentRtt >= 0 ? currentRtt : null, presentedVideo);
                 ExportBundleButton.IsEnabled = !exportingBundle;
                 Updates++;await Task.Delay(1000,lifetime.Token);
             }
@@ -255,7 +257,9 @@ public sealed partial class ViewerWindow
         if (statisticsWindow is { } existing) { if (existing.IsVisible) existing.Activate(); return; }
         ReleaseHeldInputs();
         var counters = toolbarStatisticsSource;
-        var window = new SessionStatisticsWindow(this, statisticsSource, connectionDetails, () => counters?.Invoke().ControlRtt ?? -1, () => sessionToolbar?.MediaPathText ?? "");
+        var window = new SessionStatisticsWindow(this, statisticsSource, connectionDetails,
+            () => counters?.Invoke().ControlRtt ?? -1,
+            () => (sessionToolbar?.MediaPathText ?? "", sessionToolbar?.PresentedVideoForDiagnostics));
         statisticsWindow = window;
         window.Closed += (_, _) => { if (ReferenceEquals(statisticsWindow, window)) statisticsWindow = null; };
         _ = Dispatcher.BeginInvoke(() =>

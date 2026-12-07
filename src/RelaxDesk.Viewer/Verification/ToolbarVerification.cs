@@ -123,7 +123,9 @@ internal static class ToolbarVerification
                     testBar.SetEncoderStatus(1, hardware);
                     testBar.SetEncoderStatus(4, software);
                     if (!testBar.MediaPathText.Contains(hardware.Name, StringComparison.Ordinal) ||
-                        testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal))
+                        testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal) ||
+                        testBar.PresentedVideoForDiagnostics is not { Sequence: 1, HardwareEncoded: true, Gpu: true,
+                            Encoder.TargetBitrate: 8_000_000 })
                         throw new Exception("Future encoder status overrode the presented frame");
                     testBar.SetMediaPath(media with { Sequence = 4, VideoGeneration = 1, HardwareEncoded = false }, false);
                     if (!testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal) ||
@@ -135,21 +137,31 @@ internal static class ToolbarVerification
                     testBar.SetMediaPath(media with { Sequence = 5, VideoGeneration = 2, HardwareEncoded = false }, false,
                         runtimeFallback: RelaxDesk.Core.EncoderFallbackReason.HardwareFailed);
                     if (!testBar.MediaPathText.Contains(runtimeReason, StringComparison.Ordinal) ||
-                        testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal))
+                        testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal) ||
+                        testBar.PresentedVideoForDiagnostics is not { Generation: 2, HardwareEncoded: false,
+                            RuntimeFallback: RelaxDesk.Core.EncoderFallbackReason.HardwareFailed, Encoder: null })
                         throw new Exception("Presented fallback reason depended on diagnostic status for the new generation");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, true);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · GPU 显示") throw new Exception("Host software fallback not visible");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, false);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · CPU 显示") throw new Exception("Viewer CPU fallback not visible");
-                    testBar.SetMediaPath(media with { Codec = RelaxDesk.Core.MediaCodec.DeflateBgra }, false);
-                    if (testBar.MediaPathText != "RGB 像素无损 · CPU 显示") throw new Exception("Image codec mislabeled hardware");
+                    testBar.SetMediaPath(media with { Codec = RelaxDesk.Core.MediaCodec.DeflateBgraDelta, HardwareEncoded = false }, false);
+                    if (testBar.MediaPathText != "RGB 像素无损 · CPU 显示" || testBar.PresentedVideoForDiagnostics is not
+                        { Codec: RelaxDesk.Core.MediaCodec.DeflateBgraDelta, HardwareDecoded: null })
+                        throw new Exception("Image codec was mislabeled or the diagnostic path lost the frame subtype");
+                    testBar.SetMediaPath(media with { Sequence = 6, VideoGeneration = 1, HardwareEncoded = false }, false);
+                    for (int sequence = 7; sequence <= 16; sequence++) testBar.SetEncoderStatus(sequence, hardware);
+                    if (testBar.PresentedVideoForDiagnostics is not { Sequence: 6, Encoder.TargetBitrate: 8_000_000 } ||
+                        !testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal))
+                        throw new Exception("Future encoder status history displaced the displayed frame's details");
                     testBar.SetMediaPath(media with { Codec = RelaxDesk.Core.MediaCodec.DeflateBgra, VideoGeneration = 2 }, false,
                         runtimeFallback: RelaxDesk.Core.EncoderFallbackReason.QualityBudgetExceeded);
                     if (!testBar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncoderUnavailable"), StringComparison.Ordinal) ||
                         testBar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded"), StringComparison.Ordinal))
                         throw new Exception("RGB fallback was mislabeled as CBR");
                     testBar.SetSession("new session", true);
-                    if (testBar.MediaPathText != "等待首帧") throw new Exception("Reconnect retained a stale media path");
+                    if (testBar.MediaPathText != "等待首帧" || testBar.PresentedVideoForDiagnostics is not null)
+                        throw new Exception("Reconnect retained a stale media path");
                     if(releaseRequests!=1||testBar.TextInputAction.IsEnabled)throw new Exception("Toolbar reveal must release input; text commit requires negotiation");
                     if (testBar.MicrophoneAction.IsEnabled || testBar.MicrophoneAction.Items.Count != 0)
                         throw new InvalidOperationException("The default toolbar exposes a microphone action without negotiation");
