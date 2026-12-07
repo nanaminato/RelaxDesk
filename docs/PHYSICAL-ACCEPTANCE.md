@@ -77,7 +77,7 @@ Host 网卡协商 1 Gbit/s，Viewer 网卡协商 100 Mbit/s。4:4:4 的应用层
 
 #### 4:4:4 短 GOP 与关键帧限峰
 
-本实验仅在局域网夹具上双端启用。Host 以 `--physical-motion-host-fixture --lan <Host地址> <端口> <Viewer地址> --short-gop` 启动，经密码、设备证明及本地审批后，向显式请求此实验的 TCP/TLS Viewer 协商短 GOP。对照组使用 `h264-444`，实验组使用 `h264-444-gop`。两组 Viewer 均使用 `--remote-bitmap-probe <Host地址> <端口> <用户> <模式> --office-motion --steady-state --fps 30`。靶面使用 `--office-motion-target --fps 30`。
+本实验仅在局域网夹具上双端启用。Host 以 `--physical-motion-host-fixture --lan <Host地址> <端口> <Viewer地址> --short-gop` 启动，经密码、设备证明及本地审批后，向显式请求此实验的 TCP/TLS Viewer 协商短 GOP。对照组使用 `h264-444`，实验组使用 `h264-444-gop`。两组 Viewer 均使用 `--remote-bitmap-probe <Host地址> <端口> <用户> <模式> --office-motion --steady-state --fps 30`。靶面使用 `--office-motion-target --fps 30`。以下初始结果对应 `76f70a1c`。
 
 实验组使用 libx264rgb、CRF 11、15 个编码帧为一组、无 B 帧，禁用场景切换插入 IDR。x264 以 30 FPS 时基使用 85 Mbit/s 的 VBV 最大码率和 8 Mbit 缓冲约束编码峰值。测量还记录实际提交的最大 IDR 编码体积。正常周期内复用 FFmpeg 编码进程，Host 收到刷新请求时通过重启编码进程生成 IDR。Viewer 在参考链中断后等待 IDR，恢复时重建解码状态，避免呈现缺少参考的帧。
 
@@ -101,6 +101,30 @@ Host 网卡协商 1 Gbit/s，Viewer 网卡协商 100 Mbit/s。4:4:4 的应用层
 所有六轮恢复实验均保持 2560×1440、30 FPS 请求和百兆直连。逐帧 IDR 三次均由序号 16 直接恢复，丢帧到提交耗时 79.82、81.43、82.21 ms。短 GOP 三次均丢序号 17，Viewer 各请求一次 IDR、跳过两个依赖帧，在序号 20 恢复提交，耗时 299.23、303.06、326.09 ms。
 
 有效轮次均核对 Viewer 进程的直连套接字、Host 本地审批和两端原生资源归零。测试前后的 Host 现用 TOTP 策略摘要一致。原始记录及各轮统计位于 `build/mstsc-short-gop/gop-{matched,repeat}-*`、`matched-measurements.json` 与 `repeat-measurements.json`。`RelaxDesk.Smoke --h264-444-short-gop` 验证周期 IDR、预测帧颜色、断链请求和强制 IDR 恢复，`--h264-444-resize` 覆盖原逐帧 IDR 路径的 720p 至 4K 尺寸切换。
+
+#### 短 GOP 的 IDR 与恢复复测
+
+复测保留 15 帧 GOP、CAVLC、CRF 11 和 85 Mbit/s VBV 最大码率，改用 x264 `veryfast` 并将 VBV 缓冲从 8 Mbit 降到 6 Mbit。Host 在后台预热一个同尺寸 FFmpeg 编码进程，收到刷新请求时，从该进程的首个真实画面输出独立 IDR。如果备用进程尚未就绪，按需启动编码进程。Viewer 在同一视频流内检测到缺帧时跳过受影响的依赖帧，收到 IDR 后继续使用现有解码进程。来源或视频代次变化仍重建解码状态。
+
+同一 90 帧 1440p 办公滚动参考素材的离线筛选中，最大编码帧为 956,805 字节和 716,244 字节，RGB PSNR 为 42.77 和 40.61 dB，可见编码体积与画质的取舍。命令与结果位于 `build/mstsc-short-gop-tuning/compare-coding.ps1` 和 `build/mstsc-short-gop-tuning/coding-comparison.json`。
+
+2026-12-07 使用同一对机器、同一 2560×1440 SDR 办公滚动靶面、30 FPS 请求、六线程及百兆 TCP/TLS 直连。按旧、新、新、旧顺序采样，每轮预热约 3 秒，采样 30.005–30.030 秒。两组均使用 `h264-444-gop`，旧组使用 `76f70a1c` 对应的实现。旧组每轮有 23 个 P 帧未通过画面标记校验，新组分别为 0 和 1，均从有效提交数排除。
+
+| 指标 | 优化前 | 优化后 |
+| --- | ---: | ---: |
+| 有效 WPF 提交帧数 | 810–814 | 856–858 |
+| 有效 WPF 提交 FPS | 26.97–27.12 | 28.53–28.57 |
+| 提交帧应用层视频码率 | 46.1–46.5 Mbit/s | 37.8–38.1 Mbit/s |
+| Host 编码 P95 | 26.43–26.84 ms | 29.64–29.94 ms |
+| Viewer 解码 P95 | 12.33–12.35 ms | 11.80–11.93 ms |
+| 相邻有效提交间隔 P95 | 105.14–107.12 ms | 85.60–86.44 ms |
+| 到 IDR 的提交间隔 P95 | 118.37–119.54 ms | 98.94–99.44 ms |
+| 到 IDR 的最大提交间隔 | 119.99–120.45 ms | 100.58–101.41 ms |
+| 各轮最大已提交 IDR | 931,032–932,006 字节 | 702,527–716,085 字节 |
+
+另按上一节的方法，在相同直连和画面设置下，各注入三次参考帧丢失。探针均在第 17 帧收齐后丢弃该 P 帧，发送一次刷新请求，跳过 2–3 个依赖帧，从序号 20 或 21 的 IDR 恢复。优化前的恢复时间为 293.00、303.70、376.13 ms，优化后为 155.88、181.38、206.60 ms，中位数缩短约 40%。优化后三次均使用预热的编码进程，丢帧至 IDR 收齐为 143.36–193.18 ms，恢复 IDR 的解码为 11.70–12.67 ms。
+
+十轮均核对 Viewer 进程的直连套接字、Host 本地审批和两端原生资源清理。Host 的夹具 FFmpeg 进程在断开后全部退出，现用 TOTP 策略摘要一致。日志与原始测量位于 `build/mstsc-short-gop-tuning/goptune-ab-*` 和 `build/mstsc-short-gop-tuning/ab-measurements.json`。
 
 ### 本机实屏会话期限
 
