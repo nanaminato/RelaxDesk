@@ -283,7 +283,7 @@ The probe sends 50 frames per case, starting a frame every 100 ms, through a loo
 | 64 KiB | Periodic packet loss | 6 / 50 | 26 | 171.18 ms |
 | 8 KiB | Shaping and reordering | 41 / 50 | 0 | 889.84 ms |
 
-The shaping case reordered 31 packet pairs. The 64 KiB loss result includes real QUIC congestion and sender/receiver queue behavior on this machine. It cannot be inferred from the independent-loss model, which treats each application datagram as an independent delivery event. This probe measures one startup and run per case on Windows loopback. The physical link and a comparison of congestion-control alternatives remain to be measured.
+The shaping case reordered 31 packet pairs. The 64 KiB loss result includes QUIC congestion and sender and receiver queue behavior. The independent-loss model assumes independent datagram delivery. This probe measures one startup and run per case on Windows loopback. See the [CUBIC and BBR comparison](#cubic-and-bbr-under-loopback-impairment) for repeated trials.
 
 #### QUIC video send queue under packet loss
 
@@ -352,6 +352,22 @@ The Windows loopback probe reads connection settings after the pinned QUIC hands
 These readings describe the configuration at connection setup. Compare frame delivery and media latency under a bottleneck and burst loss before tuning. Physical path MTU and frame arrival deadlines remain to be measured. Windows Host detailed logging records the settings when the initial QUIC media attachment succeeds.
 
 The same native probe sets DSCP 34 on the Host connection, reads back 34 from MsQuic, then exchanges encrypted datagrams. The WPF UDP statistics contract also checks that the active Host media connection reports the requested value when run with `RELAXDESK_QUIC_DSCP=34`. This verifies the runtime setting. Packet markings on a physical interface and QoS behavior on network equipment require a separate capture and congestion test. [MsQuic connection parameters](https://github.com/microsoft/msquic/blob/main/docs/Settings.md#connection-parameters)
+
+#### CUBIC and BBR under loopback impairment
+
+On Windows 11 Home build 26300 with MsQuic `2.5.12.161031966`, the same experimental native DLL ran the default CUBIC configuration and a BBR configuration. The experiment defined `QUIC_API_ENABLE_PREVIEW_FEATURES` in a temporary copy of `quic_datagrams.cpp` and set `QUIC_SETTINGS.IsSet.CongestionControlAlgorithm` and `CongestionControlAlgorithm` to select BBR before `ConfigurationOpen`. Both endpoints reported the requested algorithm, a 10-packet initial window and pacing enabled in `--quic-datagram-probe` before each run. [MsQuic 2.5.12 header](https://github.com/microsoft/msquic/blob/v2.5.12/src/inc/msquic.h)
+
+The `--quic-datagram-impairment` cases ran in CUBIC, BBR, BBR, CUBIC, CUBIC, BBR order after the role-package suite exited. Each case offered 50 frames at 100 ms intervals, with up to 248 pending video datagrams. Connection budgets were 1,187 or 1,196 bytes. The table gives the range across three runs for each algorithm. Frame P95 uses the completed frames in each run.
+
+| Payload and downstream condition | CUBIC complete / 50 | BBR complete / 50 | CUBIC P95 (ms) | BBR P95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 8 KiB clean | 50 | 50 | 16.15–16.26 | 16.10–16.52 |
+| 8 KiB, drop every 100th UDP packet | 47 | 47 | 16.23–16.25 | 16.12–16.46 |
+| 64 KiB clean | 50 | 50 | 16.37–16.65 | 16.17–277.66 |
+| 64 KiB, drop every 100th UDP packet | 6 | 22–23 | 172.56–218.04 | 16.33–62.49 |
+| 8 KiB, shaping and reordering | 37–42 | 44 | 891.52–910.63 | 890.15–924.30 |
+
+The relay dropped 26 packets per CUBIC run and 28–29 per BBR run in the 64 KiB loss case. BBR delivered more frames there, with median run P95 falling from 184.59 to 62.44 ms. One BBR clean run at the same payload reached 277.66 ms. Keep CUBIC as the default pending physical-path measurements with sustained desktop video. The local experiment used synthetic payloads, one MsQuic version and the loopback adapter. The configuration patch, per-run settings and raw results are in `build/mstsc-quic-congestion-comparison`.
 
 ### Concurrent 4K H.264 encoding
 
