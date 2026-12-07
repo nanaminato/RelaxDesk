@@ -68,6 +68,8 @@ For a 30 versus 60 FPS comparison, append `--fps 30` or `--fps 60` to both the t
 
 On an unlocked Windows console, start `RelaxDesk.Viewer.exe --office-motion-target` and leave it visible. From a separate process on the same console, run `RelaxDesk.Smoke.exe --desktop-capture-cadence` using the matching native DLL. Press Esc in the target window after sampling. The probe warms up on five advancing desktop timestamps and measures the next 90. It reports the intervals between source timestamps, the intervals between completed capture calls, the duration of successful capture calls, and counts of timeouts and repeated timestamps. The JSON also identifies the active capture backend and HDR conversion. Use this run to isolate capture cadence before comparing it with encoded or submitted frames.
 
+Append `--fps 30` or `--fps 60` to both the motion target and the cadence probe to exercise the capture hint for that frame rate. On systems that report the Windows Graphics Capture property, `capture.wgc_min_update_interval_100ns` records the actual session minimum in 100 ns units. The production loopback reports the same value on its `bitmap_motion_host capture_color` line. Use the measured source intervals to calculate capture cadence.
+
 ### Production Host motion on one Windows machine
 
 ```powershell
