@@ -141,6 +141,7 @@ internal static class VideoSettingsChecks
         Check(policyHost.InitialLimits == allLimits);
         var policyViewer = new ViewerVideoSettings(policyHost.Current, clock, allLimits, allowScaling: true);
         policyViewer.Presented(Frame(1));
+        Check(policyViewer.ApplyKnownHostLimits(initial) == policyViewer.Current);
         policyHost.Request(Request(policyViewer.Request(30, 8_000_000, null), 11));
         policyViewer.BindRequestSequence(11);
         Reject(() => policyHost.Commit(initial with { Generation = 2 }));
@@ -150,6 +151,27 @@ internal static class VideoSettingsChecks
         Check(!policyViewer.Receive(clamped) && policyViewer.Current == policyHost.Current && policyViewer.Limits == allLimits);
         policyViewer.Presented(Frame(2));
         Check(!policyViewer.Pending);
+        clock.Advance(1000);
+        policyHost.Request(Request(policyViewer.Request(15, 2_000_000, 720), 12));
+        policyViewer.BindRequestSequence(12);
+        policyViewer.Receive(policyHost.Commit(policyHost.Pending!));
+        policyViewer.Presented(Frame(3));
+        Check(policyViewer.Limits == VideoPolicyLimits.None);
+        Check(policyViewer.ApplyKnownHostLimits(new(60, 12_000_000, 3, 2160)) == new VideoSettings(20, 3_000_000, 3, 1080));
+        Check(policyViewer.ApplyKnownHostLimits(new(15, 2_500_000, 3, 720)) == new VideoSettings(15, 2_500_000, 3, 720));
+
+        var admittedBelowLimit = new VideoSettings(15, 2_000_000, 1, 720);
+        var learnedHost = new HostVideoSettings(clock, policy, admittedBelowLimit);
+        var learnedViewer = new ViewerVideoSettings(learnedHost.Current, clock, learnedHost.InitialLimits, allowScaling: true);
+        learnedViewer.Presented(Frame(1));
+        var aboveLimit = learnedViewer.Request(60, 12_000_000, null);
+        learnedViewer.BindRequestSequence(1);
+        learnedHost.Request(Request(aboveLimit, 1));
+        var learnedGrant = learnedHost.Commit(learnedHost.Pending!);
+        Reject(() => learnedViewer.Receive(learnedGrant with { Sequence = 2 }));
+        Check(learnedViewer.ApplyKnownHostLimits(aboveLimit) == aboveLimit);
+        learnedViewer.Receive(learnedGrant);
+        Check(learnedViewer.ApplyKnownHostLimits(aboveLimit) == policy.Apply(aboveLimit).Settings);
         var initialRequest = new VideoSettings(60, 12_000_000, 1, 2160);
         Check(VideoSettingsProtocol.ValidInitialRequest(initialRequest, allowScaling: true));
         Check(!VideoSettingsProtocol.ValidInitialRequest(initialRequest, allowScaling: false));

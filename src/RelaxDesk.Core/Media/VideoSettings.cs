@@ -137,11 +137,25 @@ public sealed class ViewerVideoSettings(VideoSettings initial, TimeProvider? tim
     readonly object sync=new();readonly TimeProvider clock=time??TimeProvider.System;
     VideoSettings current=VideoSettingsProtocol.Validate(initial);VideoSettings? pending;
     VideoPolicyLimits limits = initialLimits;
+    VideoPolicy knownHostPolicy = RememberHostLimits(new(), initial, initialLimits);
     bool acknowledged,initialPresented,discardedUnconfirmedKeyFrame;long? lastAck;int lastPresented;long pendingSequence;
     (int Generation, EncoderFallbackReason Reason) runtimeFallback;
     EncoderFallbackReason presentedRuntimeFallback;
     public VideoSettings Current{get{lock(sync)return current;}}
     public VideoPolicyLimits Limits{get{lock(sync)return limits;}}
+    public VideoSettings ApplyKnownHostLimits(VideoSettings desired)
+    {
+        lock (sync) return knownHostPolicy.Apply(desired).Settings;
+    }
+
+    // Host policy is fixed for the session. A later grant below a ceiling carries no flag.
+    static VideoPolicy RememberHostLimits(VideoPolicy known, VideoSettings granted, VideoPolicyLimits clamped) =>
+        clamped == VideoPolicyLimits.None ? known : known with
+        {
+            MaximumFramesPerSecond = clamped.HasFlag(VideoPolicyLimits.FrameRate) ? granted.FramesPerSecond : known.MaximumFramesPerSecond,
+            MaximumBitrate = clamped.HasFlag(VideoPolicyLimits.Bitrate) ? granted.Bitrate : known.MaximumBitrate,
+            MaximumHeight = clamped.HasFlag(VideoPolicyLimits.Resolution) ? granted.MaximumHeight : known.MaximumHeight
+        };
     public bool Pending{get{lock(sync)return pending is not null;}}
     public EncoderFallbackReason PresentedRuntimeFallback
     {
@@ -209,6 +223,7 @@ public sealed class ViewerVideoSettings(VideoSettings initial, TimeProvider? tim
                 throw new InvalidDataException("Video settings acknowledgement exceeds the request or contains inconsistent policy limits");
             current = state;
             limits = packet.VideoLimits;
+            knownHostPolicy = RememberHostLimits(knownHostPolicy, state, limits);
             if (fallback) runtimeFallback = (state.Generation, (EncoderFallbackReason)packet.Code);
             acknowledged = true;
             lastAck = clock.GetTimestamp();
