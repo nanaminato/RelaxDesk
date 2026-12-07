@@ -68,6 +68,15 @@ void shutdown(IMFTransform* transform){if(!transform)return;transform->ProcessMe
 uint8_t clamp(int v){return static_cast<uint8_t>(std::clamp(v,0,255));}
 uint8_t clamp_round(float v){return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)),0,255));}
 
+__m128i round_color(__m128 channels) {
+    const auto clipped=_mm_min_ps(_mm_max_ps(channels,_mm_setzero_ps()),_mm_set1_ps(255.0f));
+    const auto whole=_mm_cvttps_epi32(clipped);
+    const auto fraction=_mm_sub_ps(clipped,_mm_cvtepi32_ps(whole));
+    // A separate fraction comparison preserves rounding at values just below a half.
+    const auto half_or_more=_mm_castps_si128(_mm_cmpge_ps(fraction,_mm_set1_ps(0.5f)));
+    return _mm_sub_epi32(whole,half_or_more);
+}
+
 // Baseline CPU conversions preserved for deterministic A/B testing in rd_color_convert_nv12_roundtrip.
 void bgra_nv12_legacy(const uint8_t* src,uint8_t* dst,UINT w,UINT h) {
     for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){auto p=src+(static_cast<size_t>(y)*w+x)*4;dst[y*w+x]=clamp(((47*p[2]+157*p[1]+16*p[0]+128)>>8)+16);}
@@ -79,31 +88,72 @@ void nv12_bgra_legacy(const uint8_t* src,LONG stride,uint8_t* dst,UINT w,UINT h,
     for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){int c=src[y*stride+x]-16,d=uv[(y/2)*stride+(x&~1u)]-128,e=uv[(y/2)*stride+(x&~1u)+1]-128;auto p=dst+(static_cast<size_t>(y)*w+x)*4;p[2]=clamp((298*c+459*e+128)>>8);p[1]=clamp((298*c-55*d-136*e+128)>>8);p[0]=clamp((298*c+541*d+128)>>8);p[3]=255;}
 }
 
+struct encode_chroma_row {
+    float* cb;
+    float* cr;
+    float* magnitude;
+};
+
+void prepare_encode_chroma_row(const uint8_t* src,uint8_t* y,const encode_chroma_row& row,int width) {
+    const auto mask=_mm_set1_epi32(255);
+    int x=0;
+    for(;x+3<width;x+=4){
+        const auto bgra=_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+x*4));
+        const auto b=_mm_cvtepi32_ps(_mm_and_si128(bgra,mask));
+        const auto g=_mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(bgra,8),mask));
+        const auto r=_mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(bgra,16),mask));
+        const auto luma=_mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(0.2126f),r),_mm_mul_ps(_mm_set1_ps(0.7152f),g)),
+            _mm_mul_ps(_mm_set1_ps(0.0722f),b));
+        const auto yy=round_color(_mm_add_ps(_mm_set1_ps(16.0f),_mm_mul_ps(_mm_set1_ps(219.0f/255.0f),luma)));
+        const auto words=_mm_packs_epi32(yy,yy);
+        const uint32_t bytes=static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_packus_epi16(words,words)));
+        memcpy(y+x,&bytes,sizeof(bytes));
+        const auto cb=_mm_mul_ps(_mm_sub_ps(b,luma),_mm_set1_ps(1.0f/(1.8556f*255.0f)));
+        const auto cr=_mm_mul_ps(_mm_sub_ps(r,luma),_mm_set1_ps(1.0f/(1.5748f*255.0f)));
+        _mm_storeu_ps(row.cb+x,cb);
+        _mm_storeu_ps(row.cr+x,cr);
+        _mm_storeu_ps(row.magnitude+x,_mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(cb,cb),_mm_mul_ps(cr,cr))));
+    }
+    for(;x<width;++x){
+        const auto* p=src+x*4;
+        float y0=0.2126f*p[2]+0.7152f*p[1]+0.0722f*p[0];
+        y[x]=clamp_round(16.0f+(219.0f/255.0f)*y0);
+        const float cb=(p[0]-y0)*(1.0f/(1.8556f*255.0f));
+        const float cr=(p[2]-y0)*(1.0f/(1.5748f*255.0f));
+        row.cb[x]=cb;
+        row.cr[x]=cr;
+        row.magnitude[x]=std::sqrt(cb*cb+cr*cr);
+    }
+    // Reuse the edge pixels in place of checking bounds for each of the five taps.
+    for(float* values:{row.cb,row.cr,row.magnitude}){
+        values[-2]=values[-1]=values[0];
+        values[width]=values[width+1]=values[width-1];
+    }
+}
+
 // Explicit CPU fallback: limited-range BT.709 4:2:0 with 5-tap horizontal ClearType dipole cancellation
 // and foreground saturation weighting so neutral strokes stay neutral and 1px colored text stays vivid.
-void bgra_nv12(const uint8_t* src,uint8_t* dst,UINT w,UINT h) {
-    for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
-        auto p=src+(static_cast<size_t>(y)*w+x)*4;
-        float y0=0.2126f*p[2]+0.7152f*p[1]+0.0722f*p[0];
-        dst[y*w+x]=clamp_round(16.0f+(219.0f/255.0f)*y0);
-    }
+void bgra_nv12(const uint8_t* src,uint8_t* dst,UINT w,UINT h,std::vector<float>& scratch) {
     auto uv=dst+static_cast<size_t>(w)*h;
     const int iw=static_cast<int>(w),ih=static_cast<int>(h);
+    const size_t row_stride=static_cast<size_t>(w)+4;
+    scratch.resize(6*row_stride);
+    const auto row_view=[&](size_t row){
+        auto* cb=scratch.data()+3*row*row_stride+2;
+        return encode_chroma_row{cb,cb+row_stride,cb+2*row_stride};
+    };
+    const encode_chroma_row rows[]={row_view(0),row_view(1)};
     for(int y=0;y<ih;y+=2){
+        auto* y_pair=dst+static_cast<size_t>(y)*w;
+        const auto* src_pair=src+static_cast<size_t>(y)*w*4;
+        prepare_encode_chroma_row(src_pair,y_pair,rows[0],iw);
+        prepare_encode_chroma_row(src_pair+static_cast<size_t>(w)*4,y_pair+w,rows[1],iw);
         for(int x=0;x<iw;x+=2){
             float u_sum=0.0f,v_sum=0.0f,w_sum=0.0f;
-            for(int dy=0;dy<2;++dy){
-                int py=std::min(y+dy,ih-1);
-                float cb_row[6],cr_row[6],mag_row[6];
-                for(int k=0;k<6;++k){
-                    int sx=std::clamp(x-2+k,0,iw-1);
-                    auto p=src+(static_cast<size_t>(py)*w+sx)*4;
-                    float y0=0.2126f*p[2]+0.7152f*p[1]+0.0722f*p[0];
-                    float cb=(p[0]-y0)*(1.0f/(1.8556f*255.0f));
-                    float cr=(p[2]-y0)*(1.0f/(1.5748f*255.0f));
-                    cb_row[k]=cb;cr_row[k]=cr;
-                    mag_row[k]=std::sqrt(cb*cb+cr*cr);
-                }
+            for(const auto& row:rows){
+                const auto* cb_row=row.cb+x-2;
+                const auto* cr_row=row.cr+x-2;
+                const auto* mag_row=row.magnitude+x-2;
                 for(int dx=0;dx<2;++dx){
                     float net_cb=cb_row[dx]+cb_row[dx+1]+cb_row[dx+2]+cb_row[dx+3]+cb_row[dx+4];
                     float net_cr=cr_row[dx]+cr_row[dx+1]+cr_row[dx+2]+cr_row[dx+3]+cr_row[dx+4];
@@ -134,15 +184,6 @@ constexpr auto chroma_range_weights=[] {
     }
     return weights;
 }();
-
-__m128i round_color(__m128 channels) {
-    const auto clipped=_mm_min_ps(_mm_max_ps(channels,_mm_setzero_ps()),_mm_set1_ps(255.0f));
-    const auto whole=_mm_cvttps_epi32(clipped);
-    const auto fraction=_mm_sub_ps(clipped,_mm_cvtepi32_ps(whole));
-    // A separate fraction comparison preserves rounding at values just below a half.
-    const auto half_or_more=_mm_castps_si128(_mm_cmpge_ps(fraction,_mm_set1_ps(0.5f)));
-    return _mm_sub_epi32(whole,half_or_more);
-}
 
 void store_bgra_pixel(uint8_t* dest,float blue,float green,float red) {
     const auto rounded=round_color(_mm_set_ps(255.0f,red,green,blue));
@@ -308,6 +349,7 @@ struct encoder_context {
     ComPtr<ID3D11Buffer> color_cb;ComPtr<ID3D11RasterizerState> color_rs;
     ComPtr<ID3D11Texture2D> readable_bgra;ComPtr<ID3D11ShaderResourceView> cached_bgra_srv;ID3D11Texture2D* cached_bgra_tex=nullptr;
     std::vector<uint8_t> encoded;std::string name="Microsoft software H264 MFT";
+    std::vector<float> chroma_scratch;
     encoder_context(UINT w, UINT h, UINT rate, UINT requested_gop_seconds, UINT requested_rate_control, UINT requested_qp)
         :width(w),height(h),fps(rate),gop_seconds(requested_gop_seconds),rate_control(requested_rate_control),
         quality_qp(requested_qp == 0 ? 24u : requested_qp){}
@@ -971,7 +1013,19 @@ RD int32_t rd_encoder_quality_qp(void* encoder, uint32_t* qp) {
 RD int32_t rd_encoder_frame(void* encoder,int64_t time,int force,const uint8_t** data,uint32_t* bytes,int* key,int64_t* output_time){if(!encoder||!data||!bytes||!key||!output_time)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{auto& e=*static_cast<encoder_context*>(encoder);e.lifetime.verify();if(!e.hardware||!e.capture)check(E_INVALIDARG,"GPU encode requires hardware capture context");e.begin_timing();if(e.profile_open)e.capture->graphics.commands->End(e.upload_end.Get());auto sample=e.gpu_sample();result=e.encode(sample.Get(),time,force!=0,data,bytes,key,output_time);e.finish_timing();});return FAILED(hr)?hr:result;}
 RD int32_t rd_encoder_bgra(void* encoder,const uint8_t* data,uint32_t bytes,int64_t time,int force,const uint8_t** output,uint32_t* length,int* key,int64_t* output_time){if(!encoder||!data||!output||!length||!key||!output_time)return E_INVALIDARG;HRESULT result=S_OK;HRESULT hr=guarded([&]{auto& e=*static_cast<encoder_context*>(encoder);e.lifetime.verify();if(bytes!=static_cast<uint64_t>(e.width)*e.height*4)check(E_INVALIDARG,"BGRA encoder input");e.begin_timing();
     if(e.hardware){if(!e.synthetic)check(E_INVALIDARG,"BGRA upload only allowed for explicit synthetic test encoder");if(!e.capture->texture){D3D11_TEXTURE2D_DESC desc{};desc.Width=e.width;desc.Height=e.height;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;check(e.capture->graphics.device->CreateTexture2D(&desc,nullptr,&e.capture->texture),"synthetic BGRA texture");}auto upload_start=ticks();e.capture->graphics.commands->UpdateSubresource(e.capture->texture.Get(),0,nullptr,data,e.width*4,0);e.timing.upload_submit_ms=elapsed_ms(upload_start);e.timing.upload_bytes=bytes;if(e.profile_open)e.capture->graphics.commands->End(e.upload_end.Get());auto sample=e.gpu_sample();result=e.encode(sample.Get(),time,force!=0,output,length,key,output_time);e.finish_timing();return;}
-    auto sample=sample_buffer(e.width*e.height*3/2);ComPtr<IMFMediaBuffer> buffer;check(sample->GetBufferByIndex(0,&buffer),"NV12 buffer");BYTE* p;check(buffer->Lock(&p,nullptr,nullptr),"NV12 Lock");auto color_start=ticks();bgra_nv12(data,p,e.width,e.height);e.timing.color_submit_ms=elapsed_ms(color_start);buffer->Unlock();check(buffer->SetCurrentLength(e.width*e.height*3/2),"NV12 length");result=e.encode(sample.Get(),time,force!=0,output,length,key,output_time);e.finish_timing();});return FAILED(hr)?hr:result;}
+    const auto nv12_bytes=e.width*e.height*3/2;
+    auto sample=sample_buffer(nv12_bytes);
+    ComPtr<IMFMediaBuffer> buffer;
+    check(sample->GetBufferByIndex(0,&buffer),"NV12 buffer");
+    BYTE* p;
+    check(buffer->Lock(&p,nullptr,nullptr),"NV12 Lock");
+    const auto color_start=ticks();
+    try{bgra_nv12(data,p,e.width,e.height,e.chroma_scratch);}catch(...){buffer->Unlock();throw;}
+    e.timing.color_submit_ms=elapsed_ms(color_start);
+    buffer->Unlock();
+    check(buffer->SetCurrentLength(nv12_bytes),"NV12 length");
+    result=e.encode(sample.Get(),time,force!=0,output,length,key,output_time);
+    e.finish_timing();});return FAILED(hr)?hr:result;}
 RD void rd_encoder_destroy(void* encoder){delete static_cast<encoder_context*>(encoder);}
 RD const char* rd_encoder_name(void* encoder){return encoder?static_cast<encoder_context*>(encoder)->name.c_str():"none";}
 RD int32_t rd_decoder_create(uint32_t w,uint32_t h,int hardware,void** decoder){if(!decoder||!w||!h||(w&1)||(h&1)||static_cast<uint64_t>(w)*h>33177600)return E_INVALIDARG;*decoder=nullptr;return guarded([&]{*decoder=new decoder_context(w,h,hardware!=0);});}
@@ -1000,8 +1054,9 @@ RD int32_t rd_color_convert_nv12_roundtrip(const uint8_t* src_bgra,uint32_t widt
         runtime rt;
         if(!hardware){
             if(optimized){
+                std::vector<float> chroma_scratch;
                 std::vector<uint16_t> luma_sums;
-                bgra_nv12(src_bgra,nv12_out,width,height);
+                bgra_nv12(src_bgra,nv12_out,width,height,chroma_scratch);
                 nv12_bgra(nv12_out,static_cast<LONG>(width),recon_bgra_out,width,height,height,luma_sums);
             }
             else{bgra_nv12_legacy(src_bgra,nv12_out,width,height);nv12_bgra_legacy(nv12_out,static_cast<LONG>(width),recon_bgra_out,width,height,height);}
