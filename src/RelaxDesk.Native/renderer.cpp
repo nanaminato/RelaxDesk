@@ -1,6 +1,7 @@
 #include "internal.h"
 #include <dxgi1_3.h>
 #include <dxgi1_4.h>
+#include <dxgi1_5.h>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -32,7 +33,7 @@ struct video_constants_data {
 static_assert(sizeof(video_constants_data)==64);
 
 struct renderer_context {
-    static constexpr UINT swap_chain_flags=DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    UINT swap_chain_flags=DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     resource_counter tracked{4};
     runtime lifetime;
     HWND hwnd=nullptr;
@@ -61,6 +62,7 @@ struct renderer_context {
     int zoom=0;double pan_x=.5,pan_y=.5;
     RECT source_region{};
     HRESULT last_present=S_OK;
+    UINT last_present_flags=0;
     present_state visibility;
     HRESULT last_test=S_OK;
     uint64_t test_calls=0;
@@ -74,6 +76,11 @@ struct renderer_context {
         check(graphics.device.As(&video),"renderer video device");check(graphics.commands.As(&video_commands),"renderer video context");
         ComPtr<IDXGIDevice> device;check(graphics.device.As(&device),"renderer DXGI device");ComPtr<IDXGIAdapter> adapter;check(device->GetAdapter(&adapter),"renderer adapter");
         ComPtr<IDXGIFactory2> factory;check(adapter->GetParent(IID_PPV_ARGS(&factory)),"renderer factory");
+        ComPtr<IDXGIFactory5> feature_factory;
+        BOOL tearing=FALSE;
+        if(SUCCEEDED(factory.As(&feature_factory))&&
+            SUCCEEDED(feature_factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,&tearing,sizeof(tearing)))&&tearing)
+            swap_chain_flags|=DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
         DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=desc.Height=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;desc.Scaling=DXGI_SCALING_STRETCH;desc.AlphaMode=DXGI_ALPHA_MODE_IGNORE;
         desc.Flags=swap_chain_flags;
         check(factory->CreateSwapChainForHwnd(graphics.device.Get(),hwnd,&desc,nullptr,nullptr,&swap),"CreateSwapChainForHwnd");
@@ -283,7 +290,11 @@ struct renderer_context {
         pointer(metadata,bytes,sx,sy,ox,oy,destination);timing.draw_ms=elapsed_ms(start);drawn=true;return true;
     }
     HRESULT present(){
-        lifetime.verify();if(!drawn)return S_FALSE;auto start=ticks();HRESULT hr=swap->Present(sync_interval,DXGI_PRESENT_DO_NOT_WAIT);last_present=hr;timing.present_ms=elapsed_ms(start);drawn=false;
+        lifetime.verify();if(!drawn)return S_FALSE;
+        last_present_flags=DXGI_PRESENT_DO_NOT_WAIT;
+        if(sync_interval==0&&(swap_chain_flags&DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))
+            last_present_flags|=DXGI_PRESENT_ALLOW_TEARING;
+        auto start=ticks();HRESULT hr=swap->Present(sync_interval,last_present_flags);last_present=hr;timing.present_ms=elapsed_ms(start);drawn=false;
         // D3D11 rotates buffer zero automatically. Each draw binds the cached RTV again.
         graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
         if(hr==DXGI_STATUS_OCCLUDED){visibility.presented(hr,GetTickCount64());++timing.skipped;++timing.occluded;return S_FALSE;}
@@ -329,7 +340,9 @@ RD int32_t rd_renderer_diagnostics(void* renderer,const char** json){if(!rendere
         for(UINT o=0;o<64;++o){ComPtr<IDXGIOutput> output;if(candidate->EnumOutputs(o,&output)==DXGI_ERROR_NOT_FOUND)break;DXGI_OUTPUT_DESC od{};output->GetDesc(&od);if(od.Monitor==target){found=true;match=d.AdapterLuid.HighPart==desc.AdapterLuid.HighPart&&d.AdapterLuid.LowPart==desc.AdapterLuid.LowPart;break;}}}
     DXGI_SWAP_CHAIN_DESC1 chain{};check(r.swap->GetDesc1(&chain),"render diagnostic swap desc");
     auto rect=[](RECT v){std::ostringstream s;s<<'['<<v.left<<','<<v.top<<','<<v.right<<','<<v.bottom<<']';return s.str();};std::ostringstream s;
-    s<<"{\"device_luid_high\":"<<desc.AdapterLuid.HighPart<<",\"device_luid_low\":"<<desc.AdapterLuid.LowPart<<",\"window_output_found\":"<<found<<",\"device_window_adapter_match\":"<<match<<",\"window_rect\":"<<rect(window)<<",\"child_rect\":"<<rect(child)<<",\"monitor_rect\":"<<rect(monitor)<<",\"visible\":"<<IsWindowVisible(root)<<",\"iconic\":"<<IsIconic(root)<<",\"cloaked\":"<<cloaked<<",\"dpi\":"<<GetDpiForWindow(root)<<",\"dwm_enabled\":"<<composition<<",\"last_present_hr\":"<<static_cast<uint32_t>(r.last_present)<<",\"last_test_hr\":"<<static_cast<uint32_t>(r.last_test)<<",\"test_calls\":"<<r.test_calls<<",\"occlusion_idle\":"<<r.visibility.idle<<",\"hwnd_thread\":"<<r.window_thread<<",\"render_thread\":"<<GetCurrentThreadId()<<",\"swap_effect\":"<<chain.SwapEffect<<",\"swap_width\":"<<chain.Width<<",\"swap_height\":"<<chain.Height<<",\"buffer_count\":"<<chain.BufferCount<<",\"factory_current\":"<<factory->IsCurrent()<<",\"device_removed_hr\":"<<static_cast<uint32_t>(r.graphics.device->GetDeviceRemovedReason())<<",\"sync_interval\":"<<r.sync_interval<<",\"scaling_filter\":"<<r.scaling_filter<<",\"hlsl_video_active\":"<<(r.hlsl_video_ready?"true":"false")<<'}';text=s.str();*json=text.c_str();});}
+    s<<"{\"device_luid_high\":"<<desc.AdapterLuid.HighPart<<",\"device_luid_low\":"<<desc.AdapterLuid.LowPart<<",\"window_output_found\":"<<found<<",\"device_window_adapter_match\":"<<match<<",\"window_rect\":"<<rect(window)<<",\"child_rect\":"<<rect(child)<<",\"monitor_rect\":"<<rect(monitor)<<",\"visible\":"<<IsWindowVisible(root)<<",\"iconic\":"<<IsIconic(root)<<",\"cloaked\":"<<cloaked<<",\"dpi\":"<<GetDpiForWindow(root)<<",\"dwm_enabled\":"<<composition<<",\"last_present_hr\":"<<static_cast<uint32_t>(r.last_present)<<",\"last_test_hr\":"<<static_cast<uint32_t>(r.last_test)<<",\"test_calls\":"<<r.test_calls<<",\"occlusion_idle\":"<<r.visibility.idle<<",\"hwnd_thread\":"<<r.window_thread<<",\"render_thread\":"<<GetCurrentThreadId()<<",\"swap_effect\":"<<chain.SwapEffect<<",\"swap_width\":"<<chain.Width<<",\"swap_height\":"<<chain.Height<<",\"buffer_count\":"<<chain.BufferCount<<",\"factory_current\":"<<factory->IsCurrent()<<",\"device_removed_hr\":"<<static_cast<uint32_t>(r.graphics.device->GetDeviceRemovedReason())<<",\"sync_interval\":"<<r.sync_interval<<",\"scaling_filter\":"<<r.scaling_filter<<",\"hlsl_video_active\":"<<(r.hlsl_video_ready?"true":"false")
+        <<",\"swap_allow_tearing\":"<<((chain.Flags&DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)?"true":"false")
+        <<",\"last_present_flags\":"<<r.last_present_flags<<'}';text=s.str();*json=text.c_str();});}
 RD int32_t rd_renderer_probe_pixel(void* renderer,uint32_t x,uint32_t y,uint32_t* bgra){if(!renderer||!bgra)return E_INVALIDARG;return guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);r.lifetime.verify();if(!r.drawn||x>=r.width||y>=r.height)check(E_INVALIDARG,"probe requires a drawn, unpresented frame");
     D3D11_TEXTURE2D_DESC desc{};desc.Width=desc.Height=desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> pixel;check(r.graphics.device->CreateTexture2D(&desc,nullptr,&pixel),"explicit test pixel probe");D3D11_BOX box{x,y,0,x+1,y+1,1};r.graphics.commands->CopySubresourceRegion(pixel.Get(),0,0,0,0,r.backbuffer.Get(),0,&box);D3D11_MAPPED_SUBRESOURCE mapped{};check(r.graphics.commands->Map(pixel.Get(),0,D3D11_MAP_READ,0,&mapped),"test pixel Map");memcpy(bgra,mapped.pData,4);r.graphics.commands->Unmap(pixel.Get(),0);});}
