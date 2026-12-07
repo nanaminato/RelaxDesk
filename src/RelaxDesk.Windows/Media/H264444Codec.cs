@@ -55,35 +55,45 @@ public sealed partial class H264444Codec
         }
     }
 
-    public Encoder CreateEncoder(bool measureWorkerCpu = false, bool allowSixThreads = false) => new(executable, measureWorkerCpu, allowSixThreads);
+    public Encoder CreateEncoder(bool measureWorkerCpu = false, bool allowSixThreads = false, bool shortGop = false)
+        => new(executable, measureWorkerCpu, allowSixThreads, shortGop);
 
     public sealed class Encoder : IDisposable
     {
         readonly string executable;
         readonly bool measureWorkerCpu;
         readonly bool allowSixThreads;
+        readonly bool shortGop;
         Process? process;
         byte[]? packedPixels;
         int width;
         int height;
 
-        internal Encoder(string executable, bool measureWorkerCpu, bool allowSixThreads)
+        internal Encoder(string executable, bool measureWorkerCpu, bool allowSixThreads, bool shortGop)
         {
             this.executable = executable;
             this.measureWorkerCpu = measureWorkerCpu;
             this.allowSixThreads = allowSixThreads;
+            this.shortGop = shortGop;
         }
 
         public TimeSpan? WorkerCpuTime { get; private set; }
+        public int GopFrames => shortGop ? 15 : 1;
 
         public byte[] Encode(byte[] bgra, int frameWidth, int frameHeight, CancellationToken cancellation)
+            => EncodeAccessUnit(bgra, frameWidth, frameHeight, forceKeyFrame: false, cancellation).Data;
+
+        public (byte[] Data, bool KeyFrame) EncodeAccessUnit(byte[] bgra, int frameWidth, int frameHeight,
+            bool forceKeyFrame, CancellationToken cancellation)
         {
             if (bgra.Length != PixelBytes(frameWidth, frameHeight))
                 throw new InvalidDataException("Invalid BGRA length");
             cancellation.ThrowIfCancellationRequested();
-            if (process is null || width != frameWidth || height != frameHeight)
+            bool newStream = process is null || width != frameWidth || height != frameHeight || shortGop && forceKeyFrame;
+            if (newStream)
             {
-                Dispose();
+                if (width != frameWidth || height != frameHeight) packedPixels = null;
+                StopWorker();
                 process = Start(frameWidth, frameHeight);
                 width = frameWidth;
                 height = frameHeight;
@@ -93,7 +103,12 @@ public sealed partial class H264444Codec
             {
                 packedPixels ??= GC.AllocateUninitializedArray<byte>(bgra.Length / 4 * 3);
                 PackBgr(bgra, packedPixels);
-                return EncodeAsync(process, packedPixels, cancellation).GetAwaiter().GetResult();
+                byte[] data = EncodeAsync(process!, packedPixels, cancellation).GetAwaiter().GetResult();
+                int sliceType = FirstSliceType(data);
+                bool keyFrame = sliceType == 5;
+                if ((keyFrame ? !Has444Sps(data) : sliceType != 1 || !shortGop || newStream))
+                    throw new InvalidDataException("Unexpected H.264 4:4:4 access unit from FFmpeg");
+                return (data, keyFrame);
             }
             catch
             {
@@ -105,13 +120,16 @@ public sealed partial class H264444Codec
         Process Start(int frameWidth, int frameHeight)
         {
             var info = CreateStartInfo(executable, "quiet");
+            string[] gop = shortGop
+                ? ["-g", "15", "-keyint_min", "15", "-sc_threshold", "0", "-bf", "0", "-maxrate", "85M", "-bufsize", "8M"]
+                : ["-g", "1"];
             string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgr24", "-video_size",
-                FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", "60",
+                FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", shortGop ? "30" : "60",
                 "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
                 "-c:v", "libx264rgb", "-threads", CodecThreadCount(frameWidth * frameHeight, allowSixThreads).ToString(CultureInfo.InvariantCulture),
                 "-pix_fmt", "bgr24", "-profile:v", "high444",
-                // Keep independently decodable frames and use CAVLC for the low-latency decode path.
-                "-preset", "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", "-g", "1",
+                // Use CAVLC for the low-latency decode path.
+                "-preset", "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", ..gop,
                 "-f", "tee", "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=h264:flush_packets=1:onfail=abort]pipe:1"];
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
             return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
@@ -140,7 +158,6 @@ public sealed partial class H264444Codec
                         throw new InvalidDataException("Invalid FFmpeg encoded packet size");
                     var output = new byte[size];
                     await worker.StandardOutput.BaseStream.ReadExactlyAsync(output, ct).ConfigureAwait(false);
-                    if (!Has444Sps(output)) throw new InvalidDataException("Encoder did not produce H.264 chroma_format_idc 3");
                     await sending.ConfigureAwait(false);
                     return output;
                 }
@@ -170,6 +187,11 @@ public sealed partial class H264444Codec
         public void Dispose()
         {
             packedPixels = null;
+            StopWorker();
+        }
+
+        void StopWorker()
+        {
             if (process is null) return;
             if (measureWorkerCpu)
             {
@@ -180,6 +202,29 @@ public sealed partial class H264444Codec
             process.Dispose();
             process = null;
         }
+    }
+
+    static int FirstSliceType(ReadOnlySpan<byte> data)
+    {
+        while (ReadNal(ref data, out var nal))
+        {
+            int type = nal[0] & 31;
+            if (type is >= 1 and <= 5) return type;
+        }
+        return 0;
+    }
+
+    static bool ReadNal(scoped ref ReadOnlySpan<byte> data, out ReadOnlySpan<byte> nal)
+    {
+        ReadOnlySpan<byte> prefix = [0, 0, 1];
+        int start = data.IndexOf(prefix);
+        if (start < 0) { nal = default; return false; }
+        data = data[(start + prefix.Length)..];
+        int next = data.IndexOf(prefix);
+        nal = next < 0 ? data : data[..next];
+        while (!nal.IsEmpty && nal[^1] == 0) nal = nal[..^1];
+        if (nal.IsEmpty) throw new InvalidDataException("Empty H.264 NAL unit");
+        return true;
     }
 
     internal static void PackBgr(ReadOnlySpan<byte> bgra, Span<byte> bgr)

@@ -57,6 +57,7 @@ public sealed class MediaDecoder : IDisposable
     readonly H264444Codec.Decoder? chroma444;
     readonly CancellationToken cancellation;
     readonly bool losslessRgbDelta;
+    readonly bool chromaShortGop;
     byte[]? rgbReference;
     long rgbReferenceSequence;
     int width, height;
@@ -69,7 +70,7 @@ public sealed class MediaDecoder : IDisposable
     internal bool ReusedFirstFrame { get; private set; }
     public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true,
         H264444Codec? highChroma = null, CancellationToken cancellation = default, bool losslessRgbDelta = false,
-        bool allowChromaSixThreads = false)
+        bool allowChromaSixThreads = false, bool chromaShortGop = false)
     {
         this.requestKeyFrame = requestKeyFrame;
         this.diagnostic = diagnostic ?? (_ => { });
@@ -77,6 +78,7 @@ public sealed class MediaDecoder : IDisposable
         chroma444 = highChroma?.CreateDecoder(allowSixThreads: allowChromaSixThreads);
         this.cancellation = cancellation;
         this.losslessRgbDelta = losslessRgbDelta;
+        this.chromaShortGop = chromaShortGop;
     }
     internal void EnableChromaStageTiming()
     {
@@ -124,6 +126,7 @@ public sealed class MediaDecoder : IDisposable
         previousHardwareEncoder = frame.HardwareEncoded;
         if (reset)
         {
+            if (chromaShortGop && codec == MediaCodec.H264444) chroma444?.Reset();
             if (!flushDecoder) DiscardDecoder();
             rgbReferenceSequence = 0;
             requested = false;
@@ -186,8 +189,15 @@ public sealed class MediaDecoder : IDisposable
         {
             if (frame.Codec == MediaCodec.H264444)
             {
-                if (chroma444 is null || !frame.KeyFrame) throw new InvalidDataException("H.264 4:4:4 decoder unavailable");
-                chroma444.DecodeInto(frame.Data, frame.Width, frame.Height, pixels, cancellation);
+                if (chroma444 is null || (!frame.KeyFrame && !chromaShortGop))
+                    throw new InvalidDataException("H.264 4:4:4 decoder unavailable");
+                try { chroma444.DecodeInto(frame.Data, frame.Width, frame.Height, pixels, cancellation, frame.KeyFrame); }
+                catch (IOException error) when (chromaShortGop && !frame.KeyFrame && !cancellation.IsCancellationRequested)
+                {
+                    diagnostic($"H.264 4:4:4 reference lost: {error.Message}");
+                    WaitForKeyFrame();
+                    return null;
+                }
             }
             else if (codec == MediaCodec.DeflateBgra)
             {

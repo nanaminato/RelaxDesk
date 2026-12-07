@@ -1,10 +1,46 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
 internal static class H264444FilterProbe
 {
     public enum Comparison { FilterThreads, OutputFormat, OutputPipe }
+
+    public static void VerifyShortGop()
+    {
+        const int width = 128, height = 128;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
+            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+        using var encoder = codec.CreateEncoder(shortGop: true);
+        var input = new byte[width * height * 4];
+        byte[] metadata = CaptureMetadataCodec.Encode(new(0, 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []));
+        int requests = 0;
+        using var decoder = new MediaDecoder(() => requests++, highChroma: codec, cancellation: deadline.Token, chromaShortGop: true);
+        for (int sequence = 1; sequence <= 21; sequence++)
+        {
+            bool blue = sequence % 2 == 0;
+            for (int i = 0; i < input.Length; i += 4)
+            {
+                input[i] = blue ? (byte)255 : (byte)0;
+                input[i + 2] = blue ? (byte)0 : (byte)255;
+            }
+            var unit = encoder.EncodeAccessUnit(input, width, height, forceKeyFrame: sequence == 20, deadline.Token);
+            if (unit.KeyFrame != (sequence is 1 or 16 or 20)) throw new IOException($"Unexpected IDR cadence at frame {sequence}");
+            if (sequence == 17) continue; // Drop the first reference after a periodic IDR.
+            var frame = new MediaFrame(MediaCodec.H264444, sequence, sequence, width, height, unit.KeyFrame, false, 0, 0, metadata, unit.Data);
+            using var decoded = decoder.DecodePooled(frame);
+            if (sequence is 18 or 19)
+            {
+                if (decoded is not null || requests != 1) throw new IOException("Missing reference did not request a single IDR");
+            }
+            else if (decoded is null || decoded.Pixels[blue ? 0 : 2] < 220 || decoded.Pixels[blue ? 2 : 0] > 35)
+                throw new IOException($"Unexpected 4:4:4 pixels at frame {sequence}");
+        }
+        if (requests != 1) throw new IOException("Unexpected additional refresh request");
+        Console.WriteLine("PASS 4:4:4 short GOP periodic IDR, predicted colors, reference loss and forced IDR recovery");
+    }
 
     public static void VerifySizeChanges()
     {

@@ -48,12 +48,13 @@ public sealed partial class H264444Codec
             this.allowSixThreads = allowSixThreads;
         }
 
-        public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation)
+        public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation,
+            bool keyFrame = true)
         {
             LastStages = null;
             if (pixels.Length != PixelBytes(frameWidth, frameHeight))
                 throw new ArgumentException("Unexpected BGRA buffer size", nameof(pixels));
-            if (data.Length > MediaProtocol.PayloadLimit || !Has444Sps(data))
+            if (data.Length > MediaProtocol.PayloadLimit || keyFrame && !Has444Sps(data))
                 throw new InvalidDataException("Invalid H.264 4:4:4 access unit");
             cancellation.ThrowIfCancellationRequested();
             if (width != frameWidth || height != frameHeight || timestamp > int.MaxValue - 20)
@@ -68,14 +69,12 @@ public sealed partial class H264444Codec
                 bool reusedWorker = process is not null;
                 try
                 {
-                    DecodeFrame(data, pixels, cancellation);
+                    DecodeFrame(data, pixels, keyFrame, cancellation);
                 }
-                catch (EndOfStreamException) when (reusedWorker && !cancellation.IsCancellationRequested)
+                catch (EndOfStreamException) when (keyFrame && reusedWorker && !cancellation.IsCancellationRequested)
                 {
-                    // Each access unit includes the parameter sets and an IDR.
-                    // A fresh worker can decode the same frame without host renegotiation.
                     Reset();
-                    DecodeFrame(data, pixels, cancellation);
+                    DecodeFrame(data, pixels, keyFrame, cancellation);
                 }
             }
             catch
@@ -85,11 +84,14 @@ public sealed partial class H264444Codec
             }
         }
 
-        void DecodeFrame(byte[] data, byte[] pixels, CancellationToken cancellation)
+        void DecodeFrame(byte[] data, byte[] pixels, bool keyFrame, CancellationToken cancellation)
         {
-            if (!WriteInput(data, process is null))
+            if (process is null && !keyFrame) throw new IOException("H.264 4:4:4 reference unavailable");
+            if (!WriteInput(data, process is null, keyFrame))
             {
                 // FLV uses a 24-bit tag length; the media protocol permits larger access units.
+                if (!keyFrame) throw new IOException("H.264 4:4:4 predicted frame exceeds the decoder limit");
+                Reset();
                 codec.DecodeSingleFrame(data, pixels, cancellation);
                 return;
             }
@@ -136,7 +138,7 @@ public sealed partial class H264444Codec
             }
         }
 
-        bool WriteInput(ReadOnlySpan<byte> data, bool first)
+        bool WriteInput(ReadOnlySpan<byte> data, bool first, bool keyFrame)
         {
             input.SetLength(0);
             if (first)
@@ -155,7 +157,7 @@ public sealed partial class H264444Codec
                 if (sps.Length is < 4 or > ushort.MaxValue || pps.IsEmpty || pps.Length > ushort.MaxValue)
                     throw new InvalidDataException("Invalid H.264 4:4:4 parameter sets");
                 int configLength = 16 + sps.Length + pps.Length;
-                WriteTagHeader(configLength, packetType: 0);
+                WriteTagHeader(configLength, packetType: 0, keyFrame: true);
                 input.Write([1, sps[1], sps[2], sps[3], 0xFF, 0xE1]);
                 WriteNal(sps, shortLength: true);
                 input.WriteByte(1);
@@ -164,17 +166,20 @@ public sealed partial class H264444Codec
             }
 
             int start = (int)input.Position;
-            WriteTagHeader(0, packetType: 1);
-            bool idr = false;
+            WriteTagHeader(0, packetType: 1, keyFrame);
+            bool hasSlice = false;
             while (ReadNal(ref data, out var nal))
             {
                 int type = nal[0] & 31;
-                if (type is >= 1 and <= 4) throw new InvalidDataException("Expected an independent H.264 4:4:4 frame");
-                idr |= type == 5;
+                if (type is >= 1 and <= 5)
+                {
+                    if (type != (keyFrame ? 5 : 1)) throw new InvalidDataException("Unexpected H.264 4:4:4 slice type");
+                    hasSlice = true;
+                }
                 if (input.Position - start - 11 + 4 + nal.Length > MaxTagSize) return false;
                 WriteNal(nal, shortLength: false);
             }
-            if (!idr) throw new InvalidDataException("Missing H.264 4:4:4 IDR");
+            if (!hasSlice) throw new InvalidDataException("Missing H.264 4:4:4 slice");
             int length = (int)input.Position - start - 11;
             WriteTagEnd(length);
             var header = input.GetBuffer().AsSpan(start + 1, 3);
@@ -184,24 +189,11 @@ public sealed partial class H264444Codec
             return true;
         }
 
-        static bool ReadNal(scoped ref ReadOnlySpan<byte> data, out ReadOnlySpan<byte> nal)
-        {
-            ReadOnlySpan<byte> prefix = [0, 0, 1];
-            int start = data.IndexOf(prefix);
-            if (start < 0) { nal = default; return false; }
-            data = data[(start + prefix.Length)..];
-            int next = data.IndexOf(prefix);
-            nal = next < 0 ? data : data[..next];
-            while (!nal.IsEmpty && nal[^1] == 0) nal = nal[..^1];
-            if (nal.IsEmpty) throw new InvalidDataException("Empty H.264 NAL unit");
-            return true;
-        }
-
-        void WriteTagHeader(int length, byte packetType)
+        void WriteTagHeader(int length, byte packetType, bool keyFrame)
         {
             input.Write([9, (byte)(length >> 16), (byte)(length >> 8), (byte)length,
                 (byte)(timestamp >> 16), (byte)(timestamp >> 8), (byte)timestamp, (byte)(timestamp >> 24),
-                0, 0, 0, 0x17, packetType, 0, 0, 0]);
+                0, 0, 0, keyFrame ? (byte)0x17 : (byte)0x27, packetType, 0, 0, 0]);
         }
 
         void WriteTagEnd(int length) => WriteLength(length + 11, shortLength: false);

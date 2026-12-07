@@ -85,6 +85,7 @@ if (args is ["--h264-444-encode-workload"]) { H264444EncodeProbe.Run(); return; 
 if (args is ["--h264-444-output-format"]) { H264444FilterProbe.Run(H264444FilterProbe.Comparison.OutputFormat); return; }
 if (args is ["--h264-444-output-pipe"]) { H264444FilterProbe.Run(H264444FilterProbe.Comparison.OutputPipe); return; }
 if (args is ["--h264-444-resize"]) { H264444FilterProbe.VerifySizeChanges(); return; }
+if (args is ["--h264-444-short-gop"]) { H264444FilterProbe.VerifyShortGop(); return; }
 if (args is [var deadlineHost, var deadlineOption] && deadlineOption is "--session-idle" or "--session-maximum")
 {
     try { await DisplaySwitchSmoke.Run(deadlineHost, deadlineOption == "--session-idle" ? "idle" : "maximum"); }
