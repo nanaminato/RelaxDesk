@@ -61,6 +61,10 @@ internal static class AutomaticVideoQualityChecks
             scaled with { MaximumHeight = 720 });
         for (int i = 3; i <= 10; i++)
             Check(cpuPolicy.Observe(CpuSample(i, 720), scaled with { MaximumHeight = 720 }, 60, 16_000_000, allowScaling: true) is null);
+        var cpuReduced = scaled with { MaximumHeight = 720 };
+        Check(cpuPolicy.Observe(Sample(11, 150), cpuReduced, 60, 16_000_000, allowScaling: true) is null);
+        Check(cpuPolicy.Observe(Sample(12, 150), cpuReduced, 60, 16_000_000, allowScaling: true) is
+            { FramesPerSecond: 22, Bitrate: 6_000_000, MaximumHeight: 720 });
         cpuPolicy = new();
         for (int i = 0; i < 3; i++) Check(cpuPolicy.Observe(CpuSample(i), current, 60, 16_000_000) is null);
         Check(AutomaticVideoQuality.Initial(30, 4_000_000, 1, allowScaling: true).MaximumHeight == 720);

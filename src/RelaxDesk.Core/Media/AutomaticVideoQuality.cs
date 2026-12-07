@@ -130,7 +130,8 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         }
         if (sample.Seconds - lastChange < 10) return null;
         bool saveBandwidth = preference == AutomaticQualityPreference.Bandwidth;
-        if (badWindows >= 2)
+        bool reducingForCongestion = badWindows >= 2;
+        if (reducingForCongestion)
         {
             if (!recoveryProbe) recoveryLimit ??= current;
             fps = Math.Max(5, fps * 3 / 4);
@@ -161,7 +162,7 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         fps = Math.Min(fps, fpsCeiling); bitrate = Math.Min(bitrate, bitrateCeiling);
         badWindows = healthyWindows = recoveryWindows = 0;
         int? heightTarget = allowScaling ? HeightForBitrate(bitrate) : null;
-        if (cpuLimited && current.MaximumHeight is int limit)
+        if (allowScaling && (reducingForCongestion || cpuLimited) && current.MaximumHeight is int limit)
             heightTarget = Math.Min(heightTarget ?? limit, limit);
         var target = new VideoSettings(fps, bitrate, current.Generation, heightTarget);
         if (target == current) return null;
