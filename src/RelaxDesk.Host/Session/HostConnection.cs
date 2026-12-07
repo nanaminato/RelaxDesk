@@ -115,6 +115,10 @@ internal static class HostConnection
         int chromaSixThreadMarkers = hello.Capabilities?.Count(value => value == MediaProtocol.H264444SixThreads) ?? 0;
         if (chromaSixThreadMarkers > 1 || chromaSixThreadMarkers == 1 && !hello.Capabilities!.Contains("h264-444"))
             throw new AuthenticationException("Invalid H.264 4:4:4 thread offer");
+        int chromaGopMarkers = hello.Capabilities?.Count(value => value == MediaProtocol.H264444ShortGop) ?? 0;
+        if (chromaGopMarkers > 1 || chromaGopMarkers == 1 &&
+            (hello.Network != NetworkMode.Tcp || !hello.Capabilities!.Contains("h264-444")))
+            throw new AuthenticationException("Invalid H.264 4:4:4 short GOP offer");
         if(hello.FileScope is not null||hello.FileResume&&!requestedFeatures.Contains(SessionCapabilities.FileTransfer))throw new AuthenticationException("Invalid file resume request");
         if (hello.QuicPort != 0 || hello.QuicTicket is not null || hello.QuicSend is not null ||
             hello.Network is not (null or NetworkMode.Auto or NetworkMode.Tcp or NetworkMode.Udp))
@@ -158,7 +162,8 @@ internal static class HostConnection
         SingleSessionAdmission.Lease? lease = null, SingleSessionAdmission? admission = null,
         AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null,
         Func<string?>? commitAdmission = null, bool splitStack = false, string? deviceFingerprint = null,
-        HostMicrophoneDriver? microphoneDriver = null, HostSessionDeadline? sessionDeadline = null)
+        HostMicrophoneDriver? microphoneDriver = null, HostSessionDeadline? sessionDeadline = null,
+        bool chromaShortGopFixture = false)
     {
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         await using var elevated = lockedWorker ?? (synthetic && hello.DeviceKey is not null && backend is ("test-admin-lifecycle" or "test-admin-worker-loss")
@@ -196,7 +201,8 @@ internal static class HostConnection
         await VideoHostSession.Run(listener, client, tls, identity, hello, backend, stop,
             availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,
             lockedDisplay: lockedDisplay, shellSession: shell, commitAdmission: commitAdmission, splitStack: splitStack,
-            deviceFingerprint: deviceFingerprint, microphoneDriver: microphoneDriver, sessionDeadline: sessionDeadline);
+            deviceFingerprint: deviceFingerprint, microphoneDriver: microphoneDriver, sessionDeadline: sessionDeadline,
+            chromaShortGopFixture: chromaShortGopFixture);
     }
 
     internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey,

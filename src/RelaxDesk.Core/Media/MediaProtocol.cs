@@ -10,6 +10,7 @@ public static class MediaProtocol
 {
     public const int HeaderSize = 72, PayloadLimit = 32 * 1024 * 1024, MetadataLimit = 1024 * 1024;
     public const string H264444SixThreads = "h264-444-six-threads";
+    public const string H264444ShortGop = "h264-444-short-gop-test";
     const uint Magic = 0x324D4452; // RDM2
     static void Validate(MediaFrame frame)
     {

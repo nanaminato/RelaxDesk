@@ -14,7 +14,7 @@ namespace RelaxDesk.Host;
 internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shell, PasswordVerifier password,
     string backend, string? fileRoot, FileTransferResumeStore? resumes, string? display, CancellationToken stop,
     DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null, TimeSpan? idleSessionDuration = null,
-    WindowsTotpPolicyStore? totpPolicyStore = null)
+    WindowsTotpPolicyStore? totpPolicyStore = null, bool chromaShortGopFixture = false)
 {
     readonly AttachmentRouter attachments = new();
     readonly SingleSessionAdmission sessions = new();
@@ -498,7 +498,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, fileRoot,
                     scope, lifetime.Token, resumes, display, attachments, lease, sessions, commitAdmission: CommitAdmission,
                     splitStack: splitStack, deviceFingerprint: device, microphoneDriver: microphoneDriver,
-                    sessionDeadline: lifetime);
+                    sessionDeadline: lifetime, chromaShortGopFixture: chromaShortGopFixture);
             }
             finally { ShellBridge.Emit("session-ended", sessionId: scope.Id); }
         }

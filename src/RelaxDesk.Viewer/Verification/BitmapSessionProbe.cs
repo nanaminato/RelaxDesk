@@ -8,14 +8,15 @@ namespace RelaxDesk.Viewer;
 
 internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null,
     bool rgbFullFrames = false, bool verifyRgbRefresh = false, bool verifyRemoteMotion = false,
-    VideoEncoderPreference? expectedEncoder = null, bool steadyState = false)
+    VideoEncoderPreference? expectedEncoder = null, bool steadyState = false, bool chromaShortGop = false,
+    bool verifyChromaRecovery = false)
 {
     const int WarmupFrames = 5;
     const int SampleFrames = 60;
     static readonly TimeSpan SteadyWarmup = TimeSpan.FromSeconds(3);
     static readonly TimeSpan SteadySample = TimeSpan.FromSeconds(30);
     public const int RequiredFrames = WarmupFrames + SampleFrames;
-    readonly RemoteMotionProbe? remoteMotion = verifyRemoteMotion ? new() : null;
+    readonly RemoteMotionProbe? remoteMotion = verifyRemoteMotion ? new(allowUnreadablePredictedMarkers: chromaShortGop) : null;
     (int Width, int Height, long Display, int Video)? format;
     PipelineMetrics? metrics;
     int submitted;
@@ -30,6 +31,14 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     DateTimeOffset sampleStartUtc;
     int measuredWarmupFrames;
     long lastSubmit;
+    int chromaKeys, chromaPredicted, largestChromaKey;
+    double maxKeyInterval, maxAfterKeyInterval;
+    bool previousChromaKey;
+    readonly object chromaRecoverySync = new();
+    int receivedChromaKeys;
+    long chromaDropped, chromaDroppedAt, chromaRecoveryIdr, chromaRecovered;
+    int chromaDependentAfterDrop;
+    double chromaRecoveryMilliseconds;
 
     public bool Complete { get; private set; }
     public bool ExpectsRgbDelta => expectedCodec == MediaCodec.DeflateBgra && !rgbFullFrames;
@@ -58,6 +67,35 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         return false;
     }
 
+    public bool SkipChromaReference(MediaFrame frame, long receivedAt)
+    {
+        if (!verifyChromaRecovery || frame.Codec != MediaCodec.H264444) return false;
+        lock (chromaRecoverySync)
+        {
+            if (frame.KeyFrame) receivedChromaKeys++;
+            // Choose the first P frame after the second IDR, with most of the GOP ahead of it.
+            if (chromaDropped == 0 && receivedChromaKeys >= (chromaShortGop ? 2 : 15) && frame.KeyFrame != chromaShortGop)
+            {
+                chromaDropped = frame.Sequence;
+                chromaDroppedAt = receivedAt;
+                return true;
+            }
+            if (chromaDropped != 0 && chromaRecoveryIdr == 0 && !frame.KeyFrame) chromaDependentAfterDrop++;
+            return false;
+        }
+    }
+
+    public void RecordChromaDecode(MediaFrame frame)
+    {
+        if (!verifyChromaRecovery || frame.Codec != MediaCodec.H264444) return;
+        lock (chromaRecoverySync)
+        {
+            if (chromaDropped == 0 || chromaRecoveryIdr != 0) return;
+            if (!frame.KeyFrame) throw new IOException("Decoded a dependent 4:4:4 frame after losing its reference");
+            chromaRecoveryIdr = frame.Sequence;
+        }
+    }
+
     public void Record(DecodedMedia decoded, string transport, long receivedAt, double submitMilliseconds, BitmapSource? bitmap)
     {
         if (Complete) return;
@@ -80,6 +118,19 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         }
 
         long now = Stopwatch.GetTimestamp();
+        if (verifyChromaRecovery)
+        {
+            lock (chromaRecoverySync)
+            {
+                if (chromaDropped != 0 && chromaRecovered == 0 && frame.Sequence > chromaDropped)
+                {
+                    if (chromaRecoveryIdr <= chromaDropped || frame.Sequence < chromaRecoveryIdr)
+                        throw new IOException("Presented a 4:4:4 frame before recovering its reference");
+                    chromaRecovered = frame.Sequence;
+                    chromaRecoveryMilliseconds = Stopwatch.GetElapsedTime(chromaDroppedAt, now).TotalMilliseconds;
+                }
+            }
+        }
         long? paintRequested = motion?.Observe(decoded, bitmap);
         if (motion is not null && paintRequested is null) return;
         if (remoteMotion?.Observe(decoded, bitmap) == false) return;
@@ -103,7 +154,28 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             metrics.Add("bitmap_submit", submitMilliseconds);
             metrics.Add("decode_to_submit", Stopwatch.GetElapsedTime(decoded.DecodedAt, now).TotalMilliseconds);
             metrics.Add("receive_to_submit", Stopwatch.GetElapsedTime(receivedAt, now).TotalMilliseconds);
-            metrics.Add("submit_interval", Stopwatch.GetElapsedTime(lastSubmit, now).TotalMilliseconds);
+            double interval = Stopwatch.GetElapsedTime(lastSubmit, now).TotalMilliseconds;
+            metrics.Add("submit_interval", interval);
+            if (frame.Codec == MediaCodec.H264444)
+            {
+                if (frame.KeyFrame)
+                {
+                    chromaKeys++;
+                    largestChromaKey = Math.Max(largestChromaKey, frame.Data.Length);
+                    maxKeyInterval = Math.Max(maxKeyInterval, interval);
+                    metrics.Add("keyframe_submit_interval", interval);
+                }
+                else
+                {
+                    chromaPredicted++;
+                    metrics.Add("predicted_submit_interval", interval);
+                    if (previousChromaKey)
+                    {
+                        maxAfterKeyInterval = Math.Max(maxAfterKeyInterval, interval);
+                        metrics.Add("after_keyframe_submit_interval", interval);
+                    }
+                }
+            }
             metrics.Add("host_capture", frame.CaptureMicroseconds / 1000d);
             metrics.Add("host_encode", frame.EncodeMicroseconds / 1000d);
             if (paintRequested is { } started)
@@ -124,6 +196,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             Complete = steadyState ? Stopwatch.GetElapsedTime(sampleStart, now) >= SteadySample : submitted == RequiredFrames;
         }
         lastSubmit = now;
+        previousChromaKey = frame.KeyFrame;
     }
 
     public bool Report(int keyFrameRequests)
@@ -147,6 +220,22 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             Console.WriteLine($"bitmap_probe_rgb_refresh dropped={skippedReference} independent={refreshSequence} frames_after_drop={framesUntilRefresh} requests={keyFrameRequests}");
             if (skippedReference == 0 || refreshSequence <= skippedReference || framesUntilRefresh is < 2 or > 5 || keyFrameRequests != 1)
                 return false;
+        }
+        if (expectedCodec == MediaCodec.H264444)
+        {
+            Console.WriteLine(FormattableString.Invariant(
+                $"bitmap_probe_444_frames keyframes={chromaKeys} predicted={chromaPredicted} largest_keyframe_bytes={largestChromaKey} max_keyframe_interval_ms={maxKeyInterval:F2} max_after_keyframe_ms={maxAfterKeyInterval:F2}"));
+            if (chromaKeys == 0 || (chromaPredicted > 0) != chromaShortGop) return false;
+        }
+        if (verifyChromaRecovery)
+        {
+            lock (chromaRecoverySync)
+            {
+                Console.WriteLine(FormattableString.Invariant(
+                    $"bitmap_probe_444_recovery dropped={chromaDropped} decoded_idr={chromaRecoveryIdr} first_submit={chromaRecovered} dependent_frames={chromaDependentAfterDrop} requests={keyFrameRequests} drop_to_submit_ms={chromaRecoveryMilliseconds:F2}"));
+                if (chromaDropped == 0 || chromaRecovered <= chromaDropped || keyFrameRequests != (chromaShortGop ? 1 : 0))
+                    return false;
+            }
         }
         var snapshot = metrics.Snapshot(0, 0);
         TimeSpan measurement = Stopwatch.GetElapsedTime(sampleStart, lastSubmit);

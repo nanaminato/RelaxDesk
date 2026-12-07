@@ -513,6 +513,8 @@ public sealed class SessionClient : IDisposable
     public bool OfferH264444 { get; init; }
     public bool OfferH264444SixThreads { get; init; }
     public bool SupportsH264444SixThreads { get; private set; }
+    public bool OfferH264444ShortGop { get; init; }
+    public bool SupportsH264444ShortGop { get; private set; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
     public bool SupportsLockedConsoleSas { get; private set; }
@@ -788,6 +790,9 @@ public sealed class SessionClient : IDisposable
             OfferH264444 ? ["h264", "deflate", "h264-444"] : ["h264", "deflate"];
         bool requestChromaSixThreads = userName is not null && OfferH264444SixThreads && offeredCodecs.Contains("h264-444");
         if (requestChromaSixThreads) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444SixThreads];
+        bool requestChromaShortGop = userName is not null && OfferH264444ShortGop && Network == NetworkMode.Tcp &&
+            offeredCodecs.Contains("h264-444");
+        if (requestChromaShortGop) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444ShortGop];
         bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly && Network == NetworkMode.Tcp;
         if (requestRgbTiles) offeredCodecs = [.. offeredCodecs, LosslessRgbTiles.Capability, LosslessRgbDelta.Capability];
         if (requestIceRefresh) offeredCodecs = [.. offeredCodecs, IceVideoProtocol.RefreshCapability];
@@ -826,7 +831,8 @@ public sealed class SessionClient : IDisposable
                 DisplayVersion:RequestedDisplayVersion,VideoVersion:RequestedVideoVersion, VideoSettings:RequestedInitialVideoSettings,
                 VideoScaling:RequestVideoScaling ? true : null, VideoProfile: RequestedVideoProfile,
                 RequestEncoderStatus: RequestEncoderStatus,
-                Network:requestedNetwork, IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
+                Network: requestChromaShortGop ? NetworkMode.Tcp : requestedNetwork,
+                IceVideo:requestIce ? true : null, DirectTcp: requestDirectTcp ? true : null,
                 ClipboardPull: RequestClipboardPull && requestedFeatures.Contains(SessionCapabilities.ClipboardFiles) ? "v1" : null,
                 ClipboardRecovery: RequestClipboardRecovery ? true : null,
                 MicrophoneFormat: OfferMicrophone ? MicrophoneProtocol.Format : null,
@@ -1004,13 +1010,18 @@ public sealed class SessionClient : IDisposable
             (!requestChromaSixThreads || !approval.Capabilities.Contains("h264-444")))
             throw new AuthenticationException("Invalid H.264 4:4:4 thread negotiation");
         SupportsH264444SixThreads = chromaSixThreadMarkers == 1;
+        int chromaGopMarkers = approval.Capabilities.Count(value => value == MediaProtocol.H264444ShortGop);
+        if (chromaGopMarkers > 1 || chromaGopMarkers == 1 &&
+            (!requestChromaShortGop || approval.QuicPort != 0 || !approval.Capabilities.Contains("h264-444")))
+            throw new AuthenticationException("Invalid H.264 4:4:4 short GOP negotiation");
+        SupportsH264444ShortGop = chromaGopMarkers == 1;
         string[] acceptedCodecs = approval.Capabilities.Where(value =>
             value != IceVideoProtocol.RefreshCapability && value != QuicRecoveryProtocol.IceCapability &&
             value != OpusAudioDatagrams.Capability && !SystemAudioFormat.IsOpusOffer(value) && value != AudioRecoveryProtocol.Capability && value != TcpVideoFallbackProtocol.Capability &&
             value != TcpVideoFallbackProtocol.KeepAliveCapability && value != FileRecoveryProtocol.Capability &&
             value != ControlFallbackChannel.Capability && value != ControlFallbackChannel.KeepAliveCapability &&
             value != DirectControlMigration.Capability && value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
-            value != MediaProtocol.H264444SixThreads).ToArray();
+            value != MediaProtocol.H264444SixThreads && value != MediaProtocol.H264444ShortGop).ToArray();
         if (acceptedCodecs.Length == 0) throw new InvalidDataException("Host video codecs are missing");
         if (DeflateOnly && (acceptedCodecs is not ["deflate"] || approval.VideoScaling is not null ||
             approval.VideoSettings?.MaximumHeight is not null))

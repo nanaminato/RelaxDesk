@@ -24,6 +24,8 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
     internal int? BitmapProbeFrameRate { get; init; }
     internal bool BitmapProbeRgbFullFrames { get; init; }
     internal bool BitmapProbeRgbRefresh { get; init; }
+    internal bool BitmapProbeChromaShortGop { get; init; }
+    internal bool BitmapProbeChromaRecovery { get; init; }
     internal bool BitmapProbeRemoteMotion { get; init; }
     internal bool BitmapProbeSteadyState { get; init; }
     internal ProductionMotionSource? BitmapProbeMotion { get; init; }
@@ -75,10 +77,11 @@ public sealed class App : Application
         bool remoteGpu = args is ["--remote-gpu-probe", _, _, _, "tcp" or "udp" or "auto-recovery" or "tcp-settings"];
         bool markedMotion = args is ["--remote-bitmap-probe", _, _, _, _, "--office-motion"];
         bool remoteBitmap = (args.Length == 5 || markedMotion) && args[0] == "--remote-bitmap-probe" &&
-            args[4] is "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full";
+            args[4] is "h264" or "h264-hardware" or "h264-software" or "h264-444" or "h264-444-gop" or
+                "h264-444-recovery" or "h264-444-gop-recovery" or "rgb" or "rgb-full";
         if (args.FirstOrDefault() == "--remote-bitmap-probe" && !remoteBitmap)
         {
-            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--office-motion] [--steady-state] [--fps <30|60>]");
+            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-hardware|h264-software|h264-444|h264-444-gop|h264-444-recovery|h264-444-gop-recovery|rgb|rgb-full> [--office-motion] [--steady-state] [--fps <30|60>]");
             Environment.ExitCode = 2;
             return;
         }
@@ -109,12 +112,14 @@ public sealed class App : Application
                     BitmapProbeCodec = mode switch
                     {
                         "rgb" or "rgb-full" => MediaCodec.DeflateBgra,
-                        "h264-444" => MediaCodec.H264444,
+                        "h264-444" or "h264-444-gop" or "h264-444-recovery" or "h264-444-gop-recovery" => MediaCodec.H264444,
                         _ => MediaCodec.H264
                     },
                     BitmapProbeEncoder = BitmapSessionProbe.EncoderPreference(mode),
                     BitmapProbeFrameRate = motionFrameRate,
                     BitmapProbeRgbFullFrames = mode == "rgb-full",
+                    BitmapProbeChromaShortGop = mode is "h264-444-gop" or "h264-444-gop-recovery",
+                    BitmapProbeChromaRecovery = mode is "h264-444-recovery" or "h264-444-gop-recovery",
                     BitmapProbeRemoteMotion = markedMotion,
                     BitmapProbeSteadyState = steadyBitmap
                 }
@@ -439,7 +444,8 @@ public sealed partial class ViewerWindow : Window
         bool videoSettingsTest = smoke?.VideoSettingsTest == true;
         var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec
             ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion, smoke.BitmapProbeRgbFullFrames,
-                smoke.BitmapProbeRgbRefresh, smoke.BitmapProbeRemoteMotion, smoke.BitmapProbeEncoder, smoke.BitmapProbeSteadyState) : null;
+                smoke.BitmapProbeRgbRefresh, smoke.BitmapProbeRemoteMotion, smoke.BitmapProbeEncoder, smoke.BitmapProbeSteadyState,
+                smoke.BitmapProbeChromaShortGop, smoke.BitmapProbeChromaRecovery) : null;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
             (smoke is null || smoke.RequireUdp || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;
@@ -472,7 +478,7 @@ public sealed partial class ViewerWindow : Window
         bool requestVideoScaling = !target.RgbLossless && highChroma is null && requestPointerSyncForVerification &&
             (!App.VerificationMode || allowVideoScalingForVerification);
         var initialVideo = PreferredVideoSettings(connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);
-        using var connection = new SessionClient { RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, Transport = smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var connection = new SessionClient { RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = smoke?.BitmapProbeChromaShortGop == true, Transport = smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: diagnosticId);
@@ -497,6 +503,7 @@ public sealed partial class ViewerWindow : Window
             if (cancellation.IsCancellationRequested || !pipelineFailures.Record(worker, stage, Volatile.Read(ref receivedFrames), error)) return;
             lastPipelineFailure = pipelineFailures.First;
             if (smoke is null) ViewerSessionLog.Record($"pipeline-failure worker={worker} stage={stage} received_frames={lastPipelineFailure!.CompletedFrames}", lastPipelineFailure.Error);
+            if (bitmapProbe is not null) Console.Error.WriteLine($"Bitmap probe failed at {stage}: {error.Message}");
             pipelineFailed.TrySetResult();
         }
         async Task Observe(Func<Task> work, string worker, string stage)
@@ -918,7 +925,11 @@ public sealed partial class ViewerWindow : Window
             }
         negotiated444 = connection.Capabilities.Contains("h264-444");
         if (smoke?.BitmapProbeCodec == MediaCodec.H264444)
+        {
             Console.WriteLine($"bitmap_probe_444 six_threads={connection.SupportsH264444SixThreads}");
+            if (smoke.BitmapProbeChromaShortGop)
+                Console.WriteLine($"bitmap_probe_444_short_gop enabled={connection.SupportsH264444ShortGop}");
+        }
         if (negotiated444) preferGpu = false;
         if (preferGpu)
         {
@@ -1153,7 +1164,7 @@ public sealed partial class ViewerWindow : Window
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
                 MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? !softwareDecode, highChroma,
                     cancellation.Token, losslessRgbDelta: connection.SupportsLosslessRgbDelta,
-                    allowChromaSixThreads: connection.SupportsH264444SixThreads);
+                    allowChromaSixThreads: connection.SupportsH264444SixThreads, chromaShortGop: connection.SupportsH264444ShortGop);
                 D3D11Renderer? renderer = null;
                 bool detailedMetrics = DiagnosticLogSetting.Viewer.Detailed;
                 if (chromaStageTimingForVerification || detailedMetrics)
@@ -1271,6 +1282,7 @@ public sealed partial class ViewerWindow : Window
                             throw new InvalidDataException("Unnegotiated codec");
                         if (smoke?.SimulateGap == true && !simulatedGap && receivedFrames == 15) { simulatedGap = true; continue; }
                         if (bitmapProbe?.SkipRgbReference(frame) == true) continue;
+                        if (bitmapProbe?.SkipChromaReference(frame, receivedAt) == true) continue;
                         if (gpu)
                         {
                             byte[]? expectedPointerMetadata = pointerFrameForVerification is null ? null : CaptureMetadataCodec.Encode(CaptureMetadataCodec.Decode(frame.Metadata));
@@ -1340,6 +1352,7 @@ public sealed partial class ViewerWindow : Window
                         var pixels = decoder.DecodePooled(frame);
                         if (pixels is not null)
                         {
+                            bitmapProbe?.RecordChromaDecode(frame);
                             if (decoder.ReusedFirstFrame) metrics.Add("decode_h264_generation_reuse", pixels.DecodeMilliseconds);
                             if (frame.Codec == MediaCodec.H264444)
                             {

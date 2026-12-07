@@ -78,7 +78,7 @@ internal static class VideoHostSession
         SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null,
         WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null,
         Func<string?>? commitAdmission=null, HostMicrophoneDriver? microphoneDriver = null, bool splitStack = false,
-        string? deviceFingerprint = null, HostSessionDeadline? sessionDeadline = null)
+        string? deviceFingerprint = null, HostSessionDeadline? sessionDeadline = null, bool chromaShortGopFixture = false)
     {
         var recordInputActivity = sessionDeadline?.RecordInput;
         var certificate = identity.Certificate;
@@ -228,11 +228,14 @@ internal static class VideoHostSession
         var highChroma = videoPolicy.AllowH264444 && !lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
             capabilities.Contains("h264") && hello.Capabilities?.Contains("h264-444") == true
             ? H264444Codec.Probe(decode: false, stop) : null;
+        bool chromaShortGop = highChroma is not null && chromaShortGopFixture && hello.Network == NetworkMode.Tcp &&
+            hello.Capabilities?.Contains(MediaProtocol.H264444ShortGop) == true;
         if (highChroma is not null)
         {
             capabilities = [.. capabilities, "h264-444"];
             if (H264444Codec.CanUseSixThreads && hello.Capabilities?.Contains(MediaProtocol.H264444SixThreads) == true)
                 capabilities = [.. capabilities, MediaProtocol.H264444SixThreads];
+            if (chromaShortGop) capabilities = [.. capabilities, MediaProtocol.H264444ShortGop];
         }
         bool offerQuic = datagrams is not null && (hello.IceVideo != true || iceVideo is not null);
         bool directRecovery = hello.QuicRecovery == true || directAfterTcpReconnect;
@@ -1816,6 +1819,7 @@ internal static class VideoHostSession
             Task<QueuedFrame>? pending = null;
             QueuedFrame? rgbReference = null;
             int rgbDeltaCount = 0;
+            long lastChromaSequence = 0;
             var metrics = new PipelineMetrics(); var pacing = Stopwatch.StartNew(); double last = 0; long stale = 0;
             try
             {
@@ -1849,7 +1853,13 @@ internal static class VideoHostSession
                     if (desktopPause.IsPaused) continue;
                     var frame = queued.Frame;
                     if (elevated?.Desktop is not null && frame.DisplayGeneration != displays!.Switch.Generation) continue;
-                    bool independentlyDecodable = frame.Codec != MediaCodec.H264 || frame.KeyFrame;
+                    if (chromaShortGop && frame.Codec == MediaCodec.H264444 && !frame.KeyFrame &&
+                        (lastChromaSequence == 0 || frame.Sequence != lastChromaSequence + 1))
+                    {
+                        Interlocked.Exchange(ref forceKeyFrame, 1);
+                        continue;
+                    }
+                    bool independentlyDecodable = frame.Codec is not (MediaCodec.H264 or MediaCodec.H264444) || frame.KeyFrame;
                     var candidate = Volatile.Read(ref recoveryVideo);
                     if (candidate is not null && Volatile.Read(ref recoveryAborted) != 0)
                     {
@@ -1915,6 +1925,7 @@ internal static class VideoHostSession
                         }
                         else
                             await output.Write(frame, deadline.Token);
+                        if (chromaShortGop) lastChromaSequence = frame.Codec == MediaCodec.H264444 ? frame.Sequence : 0;
                         sendPacer?.RecordSend(frameBytes, timer.ElapsedTicks);
                         if (usingRecoveredUdp && Volatile.Read(ref recoveryAborted) == 0)
                             Volatile.Write(ref activeRecovered, candidate);
@@ -2188,7 +2199,8 @@ internal static class VideoHostSession
         string? qualityFallbackFixture = backend == "test-quality-budget"
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") : null;
         bool simulateQualityFallbackFailure = qualityFallbackFixture is "1" or "oversized";
-        using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu, capabilities.Contains(MediaProtocol.H264444SixThreads));
+        using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu, capabilities.Contains(MediaProtocol.H264444SixThreads),
+            shortGop: capabilities.Contains(MediaProtocol.H264444ShortGop));
         var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderSourceWidth = 0, encoderSourceHeight = 0;
         var recovery = new PipelineRecovery();
         bool injectedCaptureLoss = false,injectedTopologyRace=false;
@@ -2638,8 +2650,8 @@ internal static class VideoHostSession
                             highChromaEncoder!.TerminateWorkerForVerification();
                         try
                         {
-                            byte[] data = highChromaEncoder!.Encode(chromaPixels, frame.Width, frame.Height, ct);
-                            encoded = new(data, true, timestamp);
+                            var accessUnit = highChromaEncoder!.EncodeAccessUnit(chromaPixels, frame.Width, frame.Height, force, ct);
+                            encoded = new(accessUnit.Data, accessUnit.KeyFrame, timestamp);
                             codec = MediaCodec.H264444;
                         }
                         catch (Exception error) when (error is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
@@ -2810,7 +2822,7 @@ internal static class VideoHostSession
                             codec == MediaCodec.H264444 ? "FFmpeg libx264rgb" : reportedEncoderName ?? "Deflate",
                             packet.Width, packet.Height, packet.VideoGeneration, effectiveFps,
                             codec == MediaCodec.H264 && encoder is not null ? configuredBitrate : null, rateMode,
-                            codec == MediaCodec.H264444 ? 1 : codec == MediaCodec.H264 ? reportedGopFrames : null,
+                            codec == MediaCodec.H264444 ? highChromaEncoder?.GopFrames : codec == MediaCodec.H264 ? reportedGopFrames : null,
                             codec == MediaCodec.H264444 ? EncoderFallbackReason.None : encoderFallback,
                             codec == MediaCodec.H264 ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma,
                             GopAdjusted: codec == MediaCodec.H264 && gopSeconds != 0 &&

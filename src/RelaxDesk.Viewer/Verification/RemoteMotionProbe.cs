@@ -4,11 +4,11 @@ using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
-internal sealed class RemoteMotionProbe
+internal sealed class RemoteMotionProbe(bool allowUnreadablePredictedMarkers = false)
 {
     readonly byte[] sample = new byte[4];
     (int X, int Y)[]? markers, inverseMarkers;
-    int first, last, matched, repeated, missing, beforeTarget;
+    int first, last, matched, repeated, missing, beforeTarget, unreadablePredicted, consecutiveUnreadable;
 
     public bool Observe(DecodedMedia decoded, BitmapSource? bitmap)
     {
@@ -18,10 +18,19 @@ internal sealed class RemoteMotionProbe
         int sequence = OfficeMotionCaptureFixture.ReadSequence(decoded.Pixels, width, markers);
         if (sequence <= 0 || sequence != OfficeMotionCaptureFixture.ReadSequence(decoded.Pixels, width, inverseMarkers, inverse: true))
         {
-            if (first != 0) throw new IOException("The remote office motion target was obscured or moved during the probe");
+            if (first != 0)
+            {
+                if (allowUnreadablePredictedMarkers && !decoded.Frame.KeyFrame && ++consecutiveUnreadable <= 3)
+                {
+                    unreadablePredicted++;
+                    return false;
+                }
+                throw new IOException("The remote office motion target was obscured or moved during the probe");
+            }
             beforeTarget++;
             return false;
         }
+        consecutiveUnreadable = 0;
         if (sequence == last)
         {
             repeated++;
@@ -44,6 +53,10 @@ internal sealed class RemoteMotionProbe
         return true;
     }
 
-    public void Report() => Console.WriteLine(
-        $"bitmap_remote_motion marker_first={first} marker_last={last} matched={matched} unobserved_markers={missing} repeated_submissions={repeated} pre_marker_submissions={beforeTarget}");
+    public void Report()
+    {
+        Console.WriteLine($"bitmap_remote_motion marker_first={first} marker_last={last} matched={matched} unobserved_markers={missing} repeated_submissions={repeated} pre_marker_submissions={beforeTarget}");
+        if (allowUnreadablePredictedMarkers)
+            Console.WriteLine($"bitmap_remote_motion_chroma unreadable_predicted_markers={unreadablePredicted}");
+    }
 }
