@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Win32;
 using RelaxDesk.Core;
 using RelaxDesk.Windows;
 
@@ -11,8 +12,6 @@ internal static class PhysicalMotionHostFixture
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         WindowsSessionAccess.EnsureAllowed();
-        if (new WindowsTotpPolicyStore().ReadPolicy().Policy != DeviceAdmissionPolicy.LocalApproval)
-            throw new IOException("The motion fixture requires the Host's local approval policy");
 
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(verifySessionLimits ? 90 : 55));
         string? configuration = await Console.In.ReadLineAsync(lifetime.Token);
@@ -25,20 +24,24 @@ internal static class PhysicalMotionHostFixture
         using var shell = new ShellBridge(lifetime);
         await using var diagnostics = HostSessionLog.Lifetime;
         var folder = Directory.CreateTempSubdirectory("relaxdesk-motion-host-");
+        string fixtureId = Guid.NewGuid().ToString("N");
+        string policyPath = @"Software\RelaxDesk\AdmissionFixture-" + fixtureId;
         try
         {
             var trust = new DeviceTrustStore(Path.Combine(folder.FullName, "trust.json"));
+            var fixturePolicy = new WindowsTotpPolicyStore(policyPath, fixtureId, TimeProvider.System);
             var display = new WindowsDisplaySelection((string?)null);
             var host = new HostAdmission(identity, shell, verifier, "dxgi", null, null, display.Device, lifetime.Token, trust,
                 maximumSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.Variable, 0) : null,
-                idleSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.IdleVariable, 0) : null);
+                idleSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.IdleVariable, 0) : null,
+                totpPolicyStore: fixturePolicy);
             await host.Run(IPAddress.Loopback, 0, automatic: false, lifetime);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally
         {
-            // The controller uses one-time approval, so the isolated store stays empty.
-            folder.Delete();
+            try { Registry.CurrentUser.DeleteSubKeyTree(policyPath, throwOnMissingSubKey: false); }
+            finally { folder.Delete(); }
         }
     }
 }

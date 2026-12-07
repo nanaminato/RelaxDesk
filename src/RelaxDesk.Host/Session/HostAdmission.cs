@@ -13,13 +13,14 @@ namespace RelaxDesk.Host;
 
 internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shell, PasswordVerifier password,
     string backend, string? fileRoot, FileTransferResumeStore? resumes, string? display, CancellationToken stop,
-    DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null, TimeSpan? idleSessionDuration = null)
+    DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null, TimeSpan? idleSessionDuration = null,
+    WindowsTotpPolicyStore? totpPolicyStore = null)
 {
     readonly AttachmentRouter attachments = new();
     readonly SingleSessionAdmission sessions = new();
     readonly AdmissionRateLimits limits = new();
     readonly DeviceTrustStore trust = trustStore ?? DeviceTrustStore.CurrentUser();
-    readonly WindowsTotpPolicyStore totpPolicy = new();
+    readonly WindowsTotpPolicyStore totpPolicy = totpPolicyStore ?? new();
     readonly TotpAttemptLimits totpLimits = new(TimeProvider.System);
     readonly SemaphoreSlim totpInteractions = new(3);
     const int IngressPerSource = 6;
