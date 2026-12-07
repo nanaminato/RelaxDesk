@@ -9,17 +9,18 @@ if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::O
 $steps=New-Object 'Collections.Generic.List[object]'
 $checks=0;$status='FAIL';$details=$null;$physicalMotion='NOT_TESTED';$sessionLimits='NOT_TESTED'
 function Confirm([bool]$Condition,[string]$Message){if(!$Condition){throw $Message};$script:checks++}
-function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int]$Seconds=90,[int]$ExpectedExitCode=0,[string]$IceLibrary=''){
+function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int]$Seconds=90,[int]$ExpectedExitCode=0,[string]$IceLibrary='',[int]$LogicalProcessors=0){
     $applicationPath=[IO.Path]::GetFullPath($Application)
     $info=[Diagnostics.ProcessStartInfo]::new()
     $info.FileName=if($applicationPath.EndsWith('.dll',[StringComparison]::OrdinalIgnoreCase)){'dotnet'}else{$applicationPath}
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
     if($info.FileName -eq 'dotnet'){$info.ArgumentList.Add($applicationPath)}
-    if ($Arguments[0] -cin @('--h264-444-probe', '--physical-host-bitmap-motion-tls')) {
+    if ($Arguments[0] -cin @('--h264-444-probe', '--physical-host-bitmap-motion-tls', '--bitmap-probe-contracts')) {
         [void]$info.Environment.Remove('RELAXDESK_FFMPEG_444')
     }
     if ($Arguments -contains "--ice-runtime-check") { [void]$info.Environment.Remove("RELAXDESK_ICE_LIBRARY") }
     if ($IceLibrary) { $info.Environment['RELAXDESK_ICE_LIBRARY'] = $IceLibrary }
+    if ($LogicalProcessors) { $info.Environment['DOTNET_PROCESSOR_COUNT'] = [string]$LogicalProcessors }
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$timer=[Diagnostics.Stopwatch]::StartNew()
     try {
@@ -232,6 +233,13 @@ try {
         $chroma = Invoke-App 'packaged-h264-444' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444')
         Confirm ($chroma.Contains('PASS sustained WPF 4:4:4 frames=60')) 'Packaged 4:4:4 presentation evidence missing'
         Confirm ($chroma -match 'PASS diagnostic ZIP 4:4:4 decode samples=[1-9][0-9]+') 'Packaged 4:4:4 diagnostic samples missing'
+        foreach ($processors in 16,8) {
+            $sixThreads = $processors -eq 16
+            $negotiated = Invoke-App "packaged-h264-444-1440p-$processors" $viewerExe @('--bitmap-probe-contracts', $hostExe, 'h264-444-1440p') -LogicalProcessors $processors
+            Confirm ($negotiated -cmatch "(?m)^bitmap_probe_444 six_threads=$sixThreads\r?$") "Packaged 4:4:4 thread negotiation did not match the $processors-processor budget"
+            Confirm ($negotiated -match '(?m)^bitmap_probe codec=H264444 transport=TCP/TLS size=2560x1440 frames=60 ' -and
+                $negotiated -match '(?m)^PASS WPF .* native_live_resources=0\r?$') "Packaged 4:4:4 1440p presentation or cleanup evidence missing for the $processors-processor budget"
+        }
         $chromaFallback = Invoke-App 'packaged-h264-444-runtime-fallback' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444-runtime-fallback')
         Confirm ($chromaFallback.Contains('PASS runtime 4:4:4 fallback presented H.264 4:2:0 at generation 2')) 'Packaged 4:4:4 runtime fallback evidence missing'
         $chromaRestart = Invoke-App 'packaged-h264-444-decoder-restart' $viewerExe @('--video-settings-contracts', $hostExe, 'h264-444-decoder-restart')
