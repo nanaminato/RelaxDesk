@@ -19,6 +19,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     int submitted;
     int hardwareEncodeFrames;
     int hardwareDecodeFrames;
+    int excludedSourceTimestamps;
     int rgbTiles, rgbDeltas;
     int receivedDeltas, framesUntilRefresh;
     long skippedReference, refreshSequence;
@@ -99,11 +100,15 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
                 metrics.Add("paint_request_to_submit", Stopwatch.GetElapsedTime(started, now).TotalMilliseconds);
                 // Capture metadata uses the local Windows QPC clock. Media timestamps are stream-relative.
                 long sourceTime = decoded.Metadata.Timestamp;
-                if (started <= sourceTime && sourceTime <= receivedAt)
+                TimeSpan? sourceToReceive = started <= sourceTime && sourceTime <= receivedAt
+                    ? Stopwatch.GetElapsedTime(sourceTime, receivedAt) : null;
+                // The interval must contain the reported Host encode work to support this split.
+                if (sourceToReceive is { } receiveDelay && receiveDelay.TotalMicroseconds >= frame.EncodeMicroseconds)
                 {
                     metrics.Add("paint_request_to_source", Stopwatch.GetElapsedTime(started, sourceTime).TotalMilliseconds);
-                    metrics.Add("source_to_receive", Stopwatch.GetElapsedTime(sourceTime, receivedAt).TotalMilliseconds);
+                    metrics.Add("source_to_receive", receiveDelay.TotalMilliseconds);
                 }
+                else excludedSourceTimestamps++;
             }
         }
         lastSubmit = now;
@@ -133,6 +138,8 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         double elapsed = Stopwatch.GetElapsedTime(sampleStart, lastSubmit).TotalSeconds;
         Console.WriteLine(FormattableString.Invariant(
             $"bitmap_probe codec={expectedCodec} transport=TCP/TLS size={sample.Width}x{sample.Height} frames={snapshot.Frames} fps={snapshot.Frames / elapsed:F2} hardware_encode_frames={hardwareEncodeFrames} hardware_decode_frames={hardwareDecodeFrames} display_generation={sample.Display} video_generation={sample.Video} submitted_application_bytes={snapshot.ApplicationBytes}"));
+        if (motion is not null)
+            Console.WriteLine($"bitmap_probe_source_timing included={snapshot.Frames - excludedSourceTimestamps} excluded={excludedSourceTimestamps}");
         if (expectedCodec == MediaCodec.DeflateBgra)
             Console.WriteLine($"bitmap_probe_rgb full={snapshot.Frames - rgbTiles - rgbDeltas} tiles={rgbTiles} delta={rgbDeltas}");
         foreach (var stage in snapshot.Stages)
