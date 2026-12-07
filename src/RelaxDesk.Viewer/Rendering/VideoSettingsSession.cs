@@ -126,7 +126,7 @@ public sealed partial class ViewerWindow
             model.BindRequestSequence(++sequence);
             if(!outgoing.TryWrite(new(VideoSettingsProtocol.RequestKind,sequence,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:request)))session.Cancel();
         }
-        fileClient?.SetLinkRateCeiling(preferences.AutomaticVideoQuality ? FileTransferClient.LinkRateForVideoBitrate(projected.Bitrate) : 0);
+        RefreshFileLinkRateCeiling();
         RefreshVideoSettingsMenu();
     }
     void SetFollowWindowResolution(bool enabled)
@@ -195,6 +195,7 @@ public sealed partial class ViewerWindow
     void AutomaticVideoModeChanged()
     {
         automaticQuality=new(preferences.AutomaticQualityPreference);videoMenuState=null;restoreVideoPreferences=true;
+        RefreshFileLinkRateCeiling();
         TryRestoreVideoPreferences();
         RefreshVideoSettingsMenu();
     }
@@ -227,6 +228,7 @@ public sealed partial class ViewerWindow
         Dispatcher.BeginInvoke(() =>
         {
             if (!ReferenceEquals(videoSettingsSession, model) || ct.IsCancellationRequested) return;
+            RefreshFileLinkRateCeiling();
             if (displayWindows.FirstOrDefault(view => view.IndependentOnly && view.Window.IsActive &&
                 view.IndependentVideoGeneration != CurrentIndependentVideoGeneration) is { } stale)
                 ReleaseDisplayWindowInputs(stale);

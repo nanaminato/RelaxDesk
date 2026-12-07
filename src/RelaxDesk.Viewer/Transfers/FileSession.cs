@@ -8,13 +8,19 @@ public sealed partial class ViewerWindow
     (string Pin, string Scope, TransferQueueRecovery Queue)? interruptedFiles;
     string[] RequestedFeatures()=>SessionCapabilities.All;
     internal void SelectFileRateForVerification(int index)=>fileRateLimit.SelectedIndex=index;
+    void RefreshFileLinkRateCeiling()
+    {
+        long ceiling = preferences.AutomaticVideoQuality && videoSettingsSession is { } settings
+            ? FileTransferClient.LinkRateForVideoBitrate(settings.Current.Bitrate) : 0;
+        fileClient?.SetLinkRateCeiling(ceiling);
+    }
     async Task StartFileSession(SessionClient connection, System.IO.Stream traffic, CancellationToken ct,
         Action<System.IO.IOException> requestRecovery)
     {
         if(connection.Data is null)throw new System.IO.InvalidDataException("Current session requires the clipboard file channel");
         int rateKiB=fileRateLimit.SelectedIndex switch{1=>4096,2=>1024,3=>256,4=>50*1024,5=>100*1024,6=>250*1024,7=>0,_=>20*1024};
         fileClient=new(traffic,ct,maximumBytesPerSecond:rateKiB*1024,supportsResume:connection.SupportsFileResume,supportsClipboardFiles:true);
-        fileClient.SetLinkRateCeiling(preferences.AutomaticVideoQuality ? FileTransferClient.LinkRateForVideoBitrate(AutomaticVideoQuality.Initial(preferences.FramesPerSecond,preferences.Bitrate,VideoSettingsProtocol.Default.Generation, preference: preferences.AutomaticQualityPreference).Bitrate) : 0);
+        RefreshFileLinkRateCeiling();
         fileQueue=new(fileClient,ct);
         if (connection.SupportsFileRecovery || connection.FileUsesDirectTcp && connection.SupportsFileResume)
             fileClient.TransportInterrupted += requestRecovery;

@@ -77,7 +77,8 @@ public sealed partial class ViewerWindow
         }
         if(mode is "remember" or "video-policy")
         {
-            window.preferences=window.preferences with{FramesPerSecond=60,Bitrate=20_000_000,AutomaticVideoQuality=false,
+            if (mode == "video-policy") window.automaticResolutionReduction.IsChecked = false;
+            window.preferences=window.preferences with{FramesPerSecond=60,Bitrate=20_000_000,AutomaticVideoQuality=mode=="video-policy",
                 VideoMaximumHeight=mode=="video-policy"?2160:null};
             // Match the saved-preference load path; later connection UI changes
             // snapshot these controls back into preferences.
@@ -550,9 +551,11 @@ public sealed partial class ViewerWindow
                         model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720, Generation: 1 } ||
                         model.Limits != limits || window.image.Source is not BitmapSource { PixelWidth: 1280, PixelHeight: 720 })
                         throw new IOException("Host video policy did not constrain initial settings and output geometry");
+                    if (window.fileClient?.EffectiveRateLimitBytesPerSecond != 62_500)
+                        throw new IOException("Initial file budget did not use the Host's 2 Mbit/s grant");
                     int generationBeforeRequest = model.Current.Generation;
                     var savedPreferences = window.preferences;
-                    window.preferences = savedPreferences with { AutomaticVideoQuality = true };
+                    window.preferences = savedPreferences with { AutomaticResolutionReduction = true };
                     try
                     {
                         for (int i = 0; i <= 6; i++)
@@ -583,6 +586,8 @@ public sealed partial class ViewerWindow
                         x != 32767 || y != 32767)
                         throw new IOException("Window resize changed Host configuration or displaced viewport input");
                     window.RequestVideoSettings(120, 40_000_000, 2160);
+                    if (window.fileClient?.EffectiveRateLimitBytesPerSecond != 62_500)
+                        throw new IOException("An unconfirmed video request changed the file budget");
                     await Until(() => model is { Ready: true } && model.Current.Generation > generationBeforeRequest);
                     if (model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720 } ||
                         model.Limits != limits || window.sessionToolbar?.VideoSettingsAction.ToolTip is not string notice ||
@@ -593,14 +598,17 @@ public sealed partial class ViewerWindow
                     window.RequestVideoSettings(15, 100_000, 720);
                     string pacingLimit = RelaxDesk.Core.Localization.Strings.Get("Viewer.BitratePacingLimited");
                     await Until(() => !model.Pending && model.Current is { FramesPerSecond: 15, Bitrate: 100_000 } &&
+                        window.fileClient?.EffectiveRateLimitBytesPerSecond == 3_125 &&
                         window.sessionToolbar?.MediaPathText.Contains(" · 6 FPS", StringComparison.Ordinal) == true &&
                         window.sessionToolbar.MediaPathText.Contains(pacingLimit, StringComparison.Ordinal));
                     await Until(() => model.Ready);
                     window.RequestVideoSettings(15, 2_000_000, 720);
                     await Until(() => !model.Pending && model.Current is { FramesPerSecond: 15, Bitrate: 2_000_000 } &&
+                        window.fileClient?.EffectiveRateLimitBytesPerSecond == 62_500 &&
                         window.sessionToolbar?.MediaPathText.Contains(" · 15 FPS", StringComparison.Ordinal) == true &&
                         !window.sessionToolbar.MediaPathText.Contains(pacingLimit, StringComparison.Ordinal));
                     Console.WriteLine("PASS bitrate pacing displayed an effective 6 FPS and recovered to the negotiated 15 FPS");
+                    Console.WriteLine("PASS adaptive file budget followed initial and live Host grants: 62500, 3125, 62500 bytes/s");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason");
                     window.Close(); app.Shutdown(); return;
