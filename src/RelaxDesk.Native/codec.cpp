@@ -77,6 +77,13 @@ __m128i round_color(__m128 channels) {
     return _mm_sub_epi32(whole,half_or_more);
 }
 
+void store_four_channels(uint8_t* dest,__m128 channels) {
+    const auto rounded=round_color(channels);
+    const auto words=_mm_packs_epi32(rounded,rounded);
+    const uint32_t bytes=static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_packus_epi16(words,words)));
+    memcpy(dest,&bytes,sizeof(bytes));
+}
+
 // Baseline CPU conversions preserved for deterministic A/B testing in rd_color_convert_nv12_roundtrip.
 void bgra_nv12_legacy(const uint8_t* src,uint8_t* dst,UINT w,UINT h) {
     for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){auto p=src+(static_cast<size_t>(y)*w+x)*4;dst[y*w+x]=clamp(((47*p[2]+157*p[1]+16*p[0]+128)>>8)+16);}
@@ -104,10 +111,7 @@ void prepare_encode_chroma_row(const uint8_t* src,uint8_t* y,const encode_chroma
         const auto r=_mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(bgra,16),mask));
         const auto luma=_mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(0.2126f),r),_mm_mul_ps(_mm_set1_ps(0.7152f),g)),
             _mm_mul_ps(_mm_set1_ps(0.0722f),b));
-        const auto yy=round_color(_mm_add_ps(_mm_set1_ps(16.0f),_mm_mul_ps(_mm_set1_ps(219.0f/255.0f),luma)));
-        const auto words=_mm_packs_epi32(yy,yy);
-        const uint32_t bytes=static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_packus_epi16(words,words)));
-        memcpy(y+x,&bytes,sizeof(bytes));
+        store_four_channels(y+x,_mm_add_ps(_mm_set1_ps(16.0f),_mm_mul_ps(_mm_set1_ps(219.0f/255.0f),luma)));
         const auto cb=_mm_mul_ps(_mm_sub_ps(b,luma),_mm_set1_ps(1.0f/(1.8556f*255.0f)));
         const auto cr=_mm_mul_ps(_mm_sub_ps(r,luma),_mm_set1_ps(1.0f/(1.5748f*255.0f)));
         _mm_storeu_ps(row.cb+x,cb);
@@ -131,6 +135,51 @@ void prepare_encode_chroma_row(const uint8_t* src,uint8_t* y,const encode_chroma
     }
 }
 
+__m128 horizontal_chroma_sum(const float* values,__m128 center) {
+    auto sum=_mm_add_ps(_mm_loadu_ps(values-2),_mm_loadu_ps(values-1));
+    sum=_mm_add_ps(sum,center);
+    sum=_mm_add_ps(sum,_mm_loadu_ps(values+1));
+    return _mm_add_ps(sum,_mm_loadu_ps(values+2));
+}
+
+struct encode_chroma_weights {
+    __m128 u,v,weight;
+};
+
+encode_chroma_weights weight_four_chroma_pixels(const encode_chroma_row& row,int x) {
+    const auto cb=_mm_loadu_ps(row.cb+x);
+    const auto cr=_mm_loadu_ps(row.cr+x);
+    const auto magnitude=_mm_loadu_ps(row.magnitude+x);
+    const auto total_magnitude=horizontal_chroma_sum(row.magnitude+x,magnitude);
+    const auto has_color=_mm_cmpgt_ps(total_magnitude,_mm_set1_ps(3.0f/255.0f));
+    const auto one=_mm_set1_ps(1.0f);
+    auto keep=one;
+    if(_mm_movemask_ps(has_color)!=0){
+        const auto net_cb=horizontal_chroma_sum(row.cb+x,cb);
+        const auto net_cr=horizontal_chroma_sum(row.cr+x,cr);
+        // Neutral lanes keep their chroma and use a nonzero divisor.
+        const auto divisor=_mm_or_ps(_mm_and_ps(has_color,total_magnitude),_mm_andnot_ps(has_color,one));
+        const auto net=_mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(net_cb,net_cb),_mm_mul_ps(net_cr,net_cr)));
+        const auto coherence=_mm_div_ps(net,divisor);
+        const auto scaled=_mm_mul_ps(_mm_sub_ps(coherence,_mm_set1_ps(0.28f)),_mm_set1_ps(1.0f/(0.62f-0.28f)));
+        const auto filtered=_mm_min_ps(one,_mm_max_ps(_mm_setzero_ps(),scaled));
+        keep=_mm_or_ps(_mm_and_ps(has_color,filtered),_mm_andnot_ps(has_color,one));
+    }
+    const auto mag=_mm_mul_ps(magnitude,keep);
+    const auto weight=_mm_add_ps(one,_mm_mul_ps(keep,_mm_mul_ps(mag,_mm_set1_ps(20.0f))));
+    const auto scale=_mm_set1_ps(224.0f),center=_mm_set1_ps(128.0f);
+    const auto u=_mm_add_ps(center,_mm_mul_ps(scale,_mm_mul_ps(cb,keep)));
+    const auto v=_mm_add_ps(center,_mm_mul_ps(scale,_mm_mul_ps(cr,keep)));
+    return {_mm_mul_ps(u,weight),_mm_mul_ps(v,weight),weight};
+}
+
+__m128 sum_chroma_pairs(__m128 top,__m128 bottom) {
+    // Lanes 0 and 2 accumulate in the original top-left to bottom-right order.
+    const auto first_two=_mm_add_ps(top,_mm_shuffle_ps(top,top,_MM_SHUFFLE(3,3,1,1)));
+    const auto first_three=_mm_add_ps(first_two,bottom);
+    return _mm_add_ps(first_three,_mm_shuffle_ps(bottom,bottom,_MM_SHUFFLE(3,3,1,1)));
+}
+
 // Explicit CPU fallback: limited-range BT.709 4:2:0 with 5-tap horizontal ClearType dipole cancellation
 // and foreground saturation weighting so neutral strokes stay neutral and 1px colored text stays vivid.
 void bgra_nv12(const uint8_t* src,uint8_t* dst,UINT w,UINT h,std::vector<float>& scratch) {
@@ -148,7 +197,19 @@ void bgra_nv12(const uint8_t* src,uint8_t* dst,UINT w,UINT h,std::vector<float>&
         const auto* src_pair=src+static_cast<size_t>(y)*w*4;
         prepare_encode_chroma_row(src_pair,y_pair,rows[0],iw);
         prepare_encode_chroma_row(src_pair+static_cast<size_t>(w)*4,y_pair+w,rows[1],iw);
-        for(int x=0;x<iw;x+=2){
+        auto* uv_row=uv+static_cast<size_t>(y/2)*w;
+        int x=0;
+        for(;x+3<iw;x+=4){
+            const auto top=weight_four_chroma_pixels(rows[0],x);
+            const auto bottom=weight_four_chroma_pixels(rows[1],x);
+            const auto weight=sum_chroma_pairs(top.weight,bottom.weight);
+            const auto u=_mm_div_ps(sum_chroma_pairs(top.u,bottom.u),weight);
+            const auto v=_mm_div_ps(sum_chroma_pairs(top.v,bottom.v),weight);
+            const auto u_pairs=_mm_shuffle_ps(u,u,_MM_SHUFFLE(2,0,2,0));
+            const auto v_pairs=_mm_shuffle_ps(v,v,_MM_SHUFFLE(2,0,2,0));
+            store_four_channels(uv_row+x,_mm_unpacklo_ps(u_pairs,v_pairs));
+        }
+        for(;x<iw;x+=2){
             float u_sum=0.0f,v_sum=0.0f,w_sum=0.0f;
             for(const auto& row:rows){
                 const auto* cb_row=row.cb+x-2;
@@ -168,8 +229,8 @@ void bgra_nv12(const uint8_t* src,uint8_t* dst,UINT w,UINT h,std::vector<float>&
                     w_sum+=weight;
                 }
             }
-            uv[(y/2)*w+x]=clamp_round(u_sum/w_sum);
-            uv[(y/2)*w+x+1]=clamp_round(v_sum/w_sum);
+            uv_row[x]=clamp_round(u_sum/w_sum);
+            uv_row[x+1]=clamp_round(v_sum/w_sum);
         }
     }
 }
