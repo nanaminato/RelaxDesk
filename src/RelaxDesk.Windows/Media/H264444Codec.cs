@@ -65,6 +65,8 @@ public sealed partial class H264444Codec
         readonly bool allowSixThreads;
         readonly bool shortGop;
         Process? process;
+        Task<Process?>? refreshWorker;
+        CancellationTokenSource? refreshWorkerStop;
         byte[]? packedPixels;
         int width;
         int height;
@@ -79,6 +81,9 @@ public sealed partial class H264444Codec
 
         public TimeSpan? WorkerCpuTime { get; private set; }
         public int GopFrames => shortGop ? 15 : 1;
+        internal bool UsedWarmWorker { get; private set; }
+
+        internal bool WaitForWarmWorkerForVerification() => refreshWorker?.GetAwaiter().GetResult() is not null;
 
         public byte[] Encode(byte[] bgra, int frameWidth, int frameHeight, CancellationToken cancellation)
             => EncodeAccessUnit(bgra, frameWidth, frameHeight, forceKeyFrame: false, cancellation).Data;
@@ -89,12 +94,27 @@ public sealed partial class H264444Codec
             if (bgra.Length != PixelBytes(frameWidth, frameHeight))
                 throw new InvalidDataException("Invalid BGRA length");
             cancellation.ThrowIfCancellationRequested();
-            bool newStream = process is null || width != frameWidth || height != frameHeight || shortGop && forceKeyFrame;
+            bool resized = width != frameWidth || height != frameHeight;
+            UsedWarmWorker = false;
+            bool newStream = process is null || resized || shortGop && forceKeyFrame;
             if (newStream)
             {
-                if (width != frameWidth || height != frameHeight) packedPixels = null;
+                if (resized)
+                {
+                    packedPixels = null;
+                    DiscardRefreshWorker();
+                }
                 StopWorker();
-                process = Start(frameWidth, frameHeight);
+                if (refreshWorker is { IsCompletedSuccessfully: true } ready)
+                {
+                    process = ready.Result;
+                    refreshWorker = null;
+                    refreshWorkerStop!.Dispose();
+                    refreshWorkerStop = null;
+                    if (process?.HasExited == true) StopWorker();
+                    UsedWarmWorker = process is not null;
+                }
+                process ??= Start(frameWidth, frameHeight);
                 width = frameWidth;
                 height = frameHeight;
             }
@@ -106,8 +126,10 @@ public sealed partial class H264444Codec
                 byte[] data = EncodeAsync(process!, packedPixels, cancellation).GetAwaiter().GetResult();
                 int sliceType = FirstSliceType(data);
                 bool keyFrame = sliceType == 5;
-                if ((keyFrame ? !Has444Sps(data) : sliceType != 1 || !shortGop || newStream))
+                if (keyFrame ? !Has444Sps(data) : sliceType != 1 || !shortGop || newStream)
                     throw new InvalidDataException("Unexpected H.264 4:4:4 access unit from FFmpeg");
+                if (shortGop && refreshWorker is null && !UsedWarmWorker)
+                    PrepareRefreshWorker(frameWidth, frameHeight, packedPixels.Length, cancellation);
                 return (data, keyFrame);
             }
             catch
@@ -117,22 +139,68 @@ public sealed partial class H264444Codec
             }
         }
 
-        Process Start(int frameWidth, int frameHeight)
+        Process Start(int frameWidth, int frameHeight, bool warmForRefresh = false)
         {
             var info = CreateStartInfo(executable, "quiet");
+            string gopFrames = GopFrames.ToString(CultureInfo.InvariantCulture);
             string[] gop = shortGop
-                ? ["-g", "15", "-keyint_min", "15", "-sc_threshold", "0", "-bf", "0", "-maxrate", "85M", "-bufsize", "8M"]
-                : ["-g", "1"];
+                ? ["-g", gopFrames, "-keyint_min", gopFrames, "-sc_threshold", "0", "-bf", "0", "-maxrate", "85M", "-bufsize", "6M"]
+                : ["-g", gopFrames];
+            // Frame zero initializes the input and encoder. The first real frame must start a new reference chain.
+            string[] refresh = warmForRefresh ? ["-force_key_frames", "expr:eq(n,1)", "-forced-idr", "1"] : [];
             string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgr24", "-video_size",
                 FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", shortGop ? "30" : "60",
                 "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
                 "-c:v", "libx264rgb", "-threads", CodecThreadCount(frameWidth * frameHeight, allowSixThreads).ToString(CultureInfo.InvariantCulture),
                 "-pix_fmt", "bgr24", "-profile:v", "high444",
                 // Use CAVLC for the low-latency decode path.
-                "-preset", "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", ..gop,
+                "-preset", shortGop ? "veryfast" : "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", ..gop, ..refresh,
                 "-f", "tee", "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=h264:flush_packets=1:onfail=abort]pipe:1"];
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
             return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
+        }
+
+        void PrepareRefreshWorker(int frameWidth, int frameHeight, int inputLength, CancellationToken cancellation)
+        {
+            refreshWorkerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            var stop = refreshWorkerStop.Token;
+            refreshWorker = Task.Run(async () =>
+            {
+                Process? worker = null;
+                bool warmed = false;
+                try
+                {
+                    stop.ThrowIfCancellationRequested();
+                    worker = Start(frameWidth, frameHeight, warmForRefresh: true);
+                    await EncodeAsync(worker, new byte[inputLength], stop).ConfigureAwait(false);
+                    warmed = true;
+                    return worker;
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException or Win32Exception or
+                    UnauthorizedAccessException or OperationCanceledException)
+                {
+                    return null;
+                }
+                finally
+                {
+                    if (!warmed && worker is not null)
+                    {
+                        Stop(worker);
+                        worker.Dispose();
+                    }
+                }
+            });
+        }
+
+        void DiscardRefreshWorker()
+        {
+            if (refreshWorker is null) return;
+            using var stop = refreshWorkerStop!;
+            var pending = refreshWorker;
+            refreshWorker = null;
+            refreshWorkerStop = null;
+            stop.Cancel();
+            if (pending.GetAwaiter().GetResult() is { } worker) CloseWorker(worker);
         }
 
         static async Task<byte[]> EncodeAsync(Process worker, byte[] bgr, CancellationToken cancellation)
@@ -187,20 +255,26 @@ public sealed partial class H264444Codec
         public void Dispose()
         {
             packedPixels = null;
-            StopWorker();
+            try { DiscardRefreshWorker(); }
+            finally { StopWorker(); }
         }
 
         void StopWorker()
         {
             if (process is null) return;
+            CloseWorker(process);
+            process = null;
+        }
+
+        void CloseWorker(Process worker)
+        {
             if (measureWorkerCpu)
             {
-                try { WorkerCpuTime = (WorkerCpuTime ?? TimeSpan.Zero) + process.TotalProcessorTime; }
+                try { WorkerCpuTime = (WorkerCpuTime ?? TimeSpan.Zero) + worker.TotalProcessorTime; }
                 catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
             }
-            Stop(process);
-            process.Dispose();
-            process = null;
+            Stop(worker);
+            worker.Dispose();
         }
     }
 

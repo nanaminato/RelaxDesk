@@ -2653,6 +2653,9 @@ internal static class VideoHostSession
                             var accessUnit = highChromaEncoder!.EncodeAccessUnit(chromaPixels, frame.Width, frame.Height, force, ct);
                             encoded = new(accessUnit.Data, accessUnit.KeyFrame, timestamp);
                             codec = MediaCodec.H264444;
+                            if (forceRequested && highChromaEncoder.GopFrames > 1)
+                                HostSessionLog.Write(FormattableString.Invariant(
+                                    $"h264_444_refresh sequence={sequence + 1} warm_worker={highChromaEncoder.UsedWarmWorker} payload_bytes={accessUnit.Data.Length} encode_ms={Stopwatch.GetElapsedTime(encodeSubmitStarted).TotalMilliseconds:F2}"));
                         }
                         catch (Exception error) when (error is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
                         {

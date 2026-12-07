@@ -1352,7 +1352,7 @@ public sealed partial class ViewerWindow : Window
                         var pixels = decoder.DecodePooled(frame);
                         if (pixels is not null)
                         {
-                            bitmapProbe?.RecordChromaDecode(frame);
+                            bitmapProbe?.RecordChromaDecode(pixels, receivedAt);
                             if (decoder.ReusedFirstFrame) metrics.Add("decode_h264_generation_reuse", pixels.DecodeMilliseconds);
                             if (frame.Codec == MediaCodec.H264444)
                             {

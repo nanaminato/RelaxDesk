@@ -36,6 +36,7 @@ public sealed partial class H264444Codec
         Process? process;
         NamedPipeServerStream? pixelPipe;
         int width, height, timestamp;
+        internal int WorkerStarts { get; private set; }
         internal bool MeasureStages { get; set; }
         internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? LastStages { get; private set; }
 
@@ -95,7 +96,11 @@ public sealed partial class H264444Codec
                 codec.DecodeSingleFrame(data, pixels, cancellation);
                 return;
             }
-            process ??= Start();
+            if (process is null)
+            {
+                process = Start();
+                WorkerStarts++;
+            }
             ReadFrameAsync(process, pixels, cancellation).GetAwaiter().GetResult();
             timestamp += 20;
         }

@@ -39,6 +39,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     long chromaDropped, chromaDroppedAt, chromaRecoveryIdr, chromaRecovered;
     int chromaDependentAfterDrop;
     double chromaRecoveryMilliseconds;
+    double chromaRecoveryIdrMilliseconds, chromaRecoveryDecodeMilliseconds;
 
     public bool Complete { get; private set; }
     public bool ExpectsRgbDelta => expectedCodec == MediaCodec.DeflateBgra && !rgbFullFrames;
@@ -85,14 +86,17 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         }
     }
 
-    public void RecordChromaDecode(MediaFrame frame)
+    public void RecordChromaDecode(DecodedMedia decoded, long receivedAt)
     {
+        var frame = decoded.Frame;
         if (!verifyChromaRecovery || frame.Codec != MediaCodec.H264444) return;
         lock (chromaRecoverySync)
         {
             if (chromaDropped == 0 || chromaRecoveryIdr != 0) return;
             if (!frame.KeyFrame) throw new IOException("Decoded a dependent 4:4:4 frame after losing its reference");
             chromaRecoveryIdr = frame.Sequence;
+            chromaRecoveryIdrMilliseconds = Stopwatch.GetElapsedTime(chromaDroppedAt, receivedAt).TotalMilliseconds;
+            chromaRecoveryDecodeMilliseconds = decoded.DecodeMilliseconds;
         }
     }
 
@@ -232,7 +236,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             lock (chromaRecoverySync)
             {
                 Console.WriteLine(FormattableString.Invariant(
-                    $"bitmap_probe_444_recovery dropped={chromaDropped} decoded_idr={chromaRecoveryIdr} first_submit={chromaRecovered} dependent_frames={chromaDependentAfterDrop} requests={keyFrameRequests} drop_to_submit_ms={chromaRecoveryMilliseconds:F2}"));
+                    $"bitmap_probe_444_recovery dropped={chromaDropped} decoded_idr={chromaRecoveryIdr} first_submit={chromaRecovered} dependent_frames={chromaDependentAfterDrop} requests={keyFrameRequests} drop_to_submit_ms={chromaRecoveryMilliseconds:F2} drop_to_idr_receive_ms={chromaRecoveryIdrMilliseconds:F2} idr_decode_ms={chromaRecoveryDecodeMilliseconds:F2}"));
                 if (chromaDropped == 0 || chromaRecovered <= chromaDropped || keyFrameRequests != (chromaShortGop ? 1 : 0))
                     return false;
             }

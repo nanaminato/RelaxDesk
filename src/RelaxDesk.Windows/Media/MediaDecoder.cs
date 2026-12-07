@@ -85,6 +85,7 @@ public sealed class MediaDecoder : IDisposable
         if (chroma444 is not null) chroma444.MeasureStages = true;
     }
     internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? ChromaStageTiming => chroma444?.LastStages;
+    internal int ChromaWorkerStarts => chroma444?.WorkerStarts ?? 0;
 
     bool WaitForKeyFrame()
     {
@@ -113,7 +114,9 @@ public sealed class MediaDecoder : IDisposable
         if (sourceChanged || frame.VideoGeneration != videoGeneration)
         {
             if (!frame.KeyFrame) return WaitForKeyFrame();
-            if (codec == MediaCodec.H264444 && baseCodec != codec) chroma444?.Reset();
+            // A same-generation gap leaves the worker ready for an IDR to clear its references.
+            if ((codec == MediaCodec.H264444 && baseCodec != codec) || (chromaShortGop && baseCodec == MediaCodec.H264444))
+                chroma444?.Reset();
             flushDecoder = !sourceChanged && !reset && decoder is not null && codec == MediaCodec.H264;
             reset = true;
             width = frame.Width;
@@ -126,7 +129,6 @@ public sealed class MediaDecoder : IDisposable
         previousHardwareEncoder = frame.HardwareEncoded;
         if (reset)
         {
-            if (chromaShortGop && codec == MediaCodec.H264444) chroma444?.Reset();
             if (!flushDecoder) DiscardDecoder();
             rgbReferenceSequence = 0;
             requested = false;

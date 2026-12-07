@@ -28,6 +28,8 @@ internal static class H264444FilterProbe
             }
             var unit = encoder.EncodeAccessUnit(input, width, height, forceKeyFrame: sequence == 20, deadline.Token);
             if (unit.KeyFrame != (sequence is 1 or 16 or 20)) throw new IOException($"Unexpected IDR cadence at frame {sequence}");
+            if (sequence == 1 && !encoder.WaitForWarmWorkerForVerification()) throw new IOException("Refresh worker did not warm up");
+            if (sequence == 20 && !encoder.UsedWarmWorker) throw new IOException("The refresh did not use the warm worker");
             if (sequence == 17) continue; // Drop the first reference after a periodic IDR.
             var frame = new MediaFrame(MediaCodec.H264444, sequence, sequence, width, height, unit.KeyFrame, false, 0, 0, metadata, unit.Data);
             using var decoded = decoder.DecodePooled(frame);
@@ -38,8 +40,18 @@ internal static class H264444FilterProbe
             else if (decoded is null || decoded.Pixels[blue ? 0 : 2] < 220 || decoded.Pixels[blue ? 2 : 0] > 35)
                 throw new IOException($"Unexpected 4:4:4 pixels at frame {sequence}");
         }
-        if (requests != 1) throw new IOException("Unexpected additional refresh request");
-        Console.WriteLine("PASS 4:4:4 short GOP periodic IDR, predicted colors, reference loss and forced IDR recovery");
+        if (requests != 1 || decoder.ChromaWorkerStarts != 1)
+            throw new IOException("Short GOP recovery did not reuse the decoder after a single request");
+
+        const int resized = 64;
+        var resizedUnit = encoder.EncodeAccessUnit(new byte[resized * resized * 4], resized, resized,
+            forceKeyFrame: true, deadline.Token);
+        var resizedFrame = new MediaFrame(MediaCodec.H264444, 22, 22, resized, resized, resizedUnit.KeyFrame, false, 0, 0,
+            metadata, resizedUnit.Data);
+        using var resizedDecoded = decoder.DecodePooled(resizedFrame);
+        if (!resizedUnit.KeyFrame || encoder.UsedWarmWorker || resizedDecoded is null || decoder.ChromaWorkerStarts != 2 || requests != 1)
+            throw new IOException("Resolution change did not replace the short GOP workers at an IDR boundary");
+        Console.WriteLine("PASS 4:4:4 short GOP cadence, predicted colors, warm-worker recovery, decoder reuse and resolution change");
     }
 
     public static void VerifySizeChanges()
