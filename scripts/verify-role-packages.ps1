@@ -211,7 +211,11 @@ try {
         $initialViewer = Invoke-App 'packaged-viewer-video-policy' $viewerExe @('--video-settings-contracts', $hostExe, 'video-policy')
         Confirm ($initialViewer.Contains('PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason')) 'Packaged Viewer initial and live settings evidence missing'
         Confirm ($initialViewer.Contains('PASS bitrate pacing displayed an effective 6 FPS and recovered to the negotiated 15 FPS')) 'Packaged bitrate pacing notice evidence missing'
+        Confirm ($initialViewer.Contains('PASS automatic quality skipped a capped no-op while an explicit request still received Host limits')) 'Packaged automatic quality Host ceiling evidence missing'
         $viewerProfiles = [ordered]@{
+            'h264' = 'PASS actual WPF video settings mode=h264: FPS/bitrate/automatic menu, pending/cooldown/keyframe-present confirmation'
+            'encoder-runtime-fallback' = 'PASS runtime hardware failure reported the new software MFT after a software frame was presented'
+            'encoder-pending-fallback' = 'PASS pending video settings settled at a software keyframe after hardware encoder failure'
             'experience-preset' = 'PASS experience presets: connection defaults, live settings, labeled deferred media changes and Custom'
             'host-encoder-policy' = 'PASS host-encoder-policy: Host policy reported for the actual software H.264 stream'
             'video-rate-control' = 'PASS MFT confirmed peak VBR before and after changing the configured bitrate'

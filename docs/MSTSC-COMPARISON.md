@@ -460,6 +460,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 自动化入口：
 
 - 单元/契约：`dotnet run --project src/RelaxDesk.Tests -c Release`，以及 Viewer 的 `--video-settings-contracts`、`--automatic-quality-contracts`、`--render-smoke`。
+- `-VerifyMstscVideo` 将 PR1 的默认 H.264 代次切换、位图运行期硬编回退及待确认期间的硬编回退纳入解包验收。待确认用例验证软件关键帧呈现后生效的 6 Mbit/s 请求和回退原因。验收同时检查已知 Host 上限下自动调档不会发起无效请求。
 - Host 编码策略：`--video-settings-contracts <Host.dll> host-encoder-policy`、`host-444-policy`、`host-rgb-policy`。运行 `host-444-policy` 时让 Viewer 提供可用的 FFmpeg，确保它实际请求 4:4:4，再验证 Host 策略裁决。
 - 档位和编码器验收：`--video-settings-contracts <Host.dll> experience-preset`、`software-encode`、`software-decode`、`video-rate-control`、`video-gop` 均在本机通过。峰值 VBR 在调整码率前后均获 MFT 确认，30 FPS 下 2 秒 GOP 回读为 60 帧。
 - `--video-settings-contracts <Host.dll> software-encode-budget` 在合成软件编码路径的前 24 帧中每帧增加 60 ms 工作延时。回环中协商目标保持 30 FPS，Viewer 显示当前有效上限降到 9–10 FPS，并说明限帧原因。注入结束后恢复到 30 FPS，提示清除，配置代次保持不变。真实低端设备的 CPU 占用和分辨率调度仍待验证。
@@ -527,6 +528,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 - 稳态采样记录 UTC 时间窗口，使用 `-MeasureViewerResources` 可关联 Viewer 的 CPU 区间和 GPU 引擎观察。用合成 Host 和 Release Viewer 在本机验证 1440p、30 FPS 的五个模式，各通过一次 TLS 会话审批。每轮提交 892–893 帧，窗口为 30.012–30.027 秒，均找到窗口内的 20 个 Viewer CPU 区间与 21 次 GPU 引擎观察。另启的 Host 采样在硬编轮开始后加入，匹配 8 个 CPU 区间，后四轮各匹配 20 个。`test-benchmark-tools.ps1` 通过 24 项检查。汇总和 Host 记录位于 `build/mstsc-office-resource-matching` 下的 `full-matrix-retry/summary.json` 与 `synthetic-host-resources.json`。双机资源占用与 MSTSC 响应仍待现场验收。[资源采样方法](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 - 上一轮验证的角色包是 Windows x64 自包含版 `0.4.2-roles.20261207-105730.g0d8e121`。`build/mstsc-current-role-0d8e121c/roles` 中的两份 ZIP 通过 SHA-256 校验。解包后验证了 1,499 项清单文件，Host 和 Viewer 的原生 DLL 与本次构建一致。启用 `-VerifyMstscVideo -VerifyAdaptiveIce -VerifyDirectQuicReconnect -VerifyFirstFrameDiagnostics -SkipMachineServicePreview` 共通过 144 项断言，另通过 308 项核心画质协议与自适应检查。解包 Viewer 的 4:4:4 诊断 ZIP 含 69 个解码样本，P50/P95 为 2.77/3.41 ms，并记录实际位图路径。关闭垂直同步的 GPU 回环使用 `0x208` 提交标志，独立双 4K GPU 窗口、位图回退、96 项 WPF 输入检查和 QUIC／ICE 恢复也通过。报告为同目录的 `verification/result.json`。本机显示器处于关闭状态，本机实屏、双机和机器级服务预检未执行。[双机采样步骤](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 - 当前双机待测角色包是 Windows x64 自包含版 `0.4.2-roles.20261207-113127.g6a64c5a`。两份 ZIP 和 SHA-256 文件位于 `build/mstsc-current-role-6a64c5a9/roles`。两端的原生库与上次构建一致。解包校验 1,499 项清单文件，并以相同的自动化选项通过 144 项断言。Viewer 在 Host 固定帧率、码率和分辨率的回环中跳过无效的自动调档，手动请求仍能看到限制原因。4:4:4 诊断 ZIP 的 69 个解码样本 P50/P95 为 2.91/3.59 ms。核心完整套件通过 22,530 项检查。报告位于同目录的 `verification/result.json`。本轮只执行本机自动化回环，物理双机、MSTSC 输入到发光和机器级服务预检仍待验收。[双机采样步骤](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+- 补齐上述 PR1 检查后，使用同一对角色 ZIP 和相同选项重新解包，完整验收通过 148 项断言。报告位于 `build/mstsc-pr1-delivery/verification/result.json`。本机显示器处于关闭状态，未复跑实屏用例。
 
 ## 10. 不建议做
 
