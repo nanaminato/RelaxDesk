@@ -97,15 +97,12 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             if (paintRequested is { } started)
             {
                 metrics.Add("paint_request_to_submit", Stopwatch.GetElapsedTime(started, now).TotalMilliseconds);
-                // The motion source and Host share a Windows QPC clock in this probe.
+                // Capture metadata uses the local Windows QPC clock. Media timestamps are stream-relative.
                 long sourceTime = decoded.Metadata.Timestamp;
-                long captureReady = (long)(frame.Timestamp100ns * (Stopwatch.Frequency / 10_000_000d));
-                if (sourceTime > 0 && sourceTime <= captureReady && captureReady <= receivedAt)
+                if (started <= sourceTime && sourceTime <= receivedAt)
                 {
-                    if (started <= sourceTime)
-                        metrics.Add("paint_request_to_compositor", Stopwatch.GetElapsedTime(started, sourceTime).TotalMilliseconds);
-                    metrics.Add("compositor_to_capture_ready", Stopwatch.GetElapsedTime(sourceTime, captureReady).TotalMilliseconds);
-                    metrics.Add("capture_ready_to_receive", Stopwatch.GetElapsedTime(captureReady, receivedAt).TotalMilliseconds);
+                    metrics.Add("paint_request_to_source", Stopwatch.GetElapsedTime(started, sourceTime).TotalMilliseconds);
+                    metrics.Add("source_to_receive", Stopwatch.GetElapsedTime(sourceTime, receivedAt).TotalMilliseconds);
                 }
             }
         }
