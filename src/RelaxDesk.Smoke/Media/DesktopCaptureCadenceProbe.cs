@@ -5,7 +5,7 @@ using RelaxDesk.Windows;
 
 internal static class DesktopCaptureCadenceProbe
 {
-    public static void Run()
+    public static void Run(int framesPerSecond = 30)
     {
         const int warmupFrames = 5, sampleFrames = 90;
         const int captureTimeoutMilliseconds = 16;
@@ -17,6 +17,7 @@ internal static class DesktopCaptureCadenceProbe
         string colorStatus;
         using (var capture = new DxgiCaptureBackend())
         {
+            capture.SetFrameRateHint(framesPerSecond);
             while (frames < warmupFrames + sampleFrames && elapsed.Elapsed < deadline)
             {
                 long started = Stopwatch.GetTimestamp();

@@ -100,7 +100,11 @@ public sealed partial class ViewerWindow
                 throw new IOException("Bitmap probe fixture Host cleanup failed: " + stderr.GetAwaiter().GetResult());
             if (physicalMotion)
             {
-                var media = log.Split('\n').Single(line => line.StartsWith("media ", StringComparison.Ordinal)).TrimEnd();
+                var lines = log.Split('\n');
+                foreach (var capture in lines.Select(line => line.TrimEnd())
+                    .Where(line => line.StartsWith("capture_color {", StringComparison.Ordinal) && line.EndsWith('}')))
+                    Console.WriteLine("bitmap_motion_host " + capture);
+                var media = lines.Single(line => line.StartsWith("media ", StringComparison.Ordinal)).TrimEnd();
                 Console.WriteLine("bitmap_motion_host " + media);
                 if (Environment.ExitCode == 0)
                 {
