@@ -82,14 +82,19 @@ function Read-OfficeMotionSample {
     if ([int]$rate[1].Value -ne $FrameRate -or [int]$rate[2].Value -ne $FrameRate) {
         throw "Requested $FrameRate FPS, negotiated $($rate[2].Value) FPS"
     }
-    $window = Read-Line 'bitmap_probe_window warmup_frames=(\d+) warmup_s=(\d+\.\d{3}) sample_s=(\d+\.\d{3})' 'steady-state window'
+    $window = Read-Line 'bitmap_probe_window warmup_frames=(\d+) warmup_s=(\d+\.\d{3}) sample_s=(\d+\.\d{3}) sample_start_utc=(\S+) sample_end_utc=(\S+)' 'steady-state window'
     $motion = Read-Line 'bitmap_remote_motion marker_first=([1-9]\d*) marker_last=([1-9]\d*) matched=(\d+) unobserved_markers=(\d+) repeated_submissions=(\d+) pre_marker_submissions=(\d+)' 'remote motion'
     $sample = Read-Line 'bitmap_probe codec=(\S+) transport=TCP/TLS size=([1-9]\d*x[1-9]\d*) frames=(\d+) fps=(\d+\.\d{2}) hardware_encode_frames=(\d+) hardware_decode_frames=(\d+) display_generation=\d+ video_generation=\d+ submitted_application_bytes=([1-9]\d*)' 'bitmap sample'
     $frames = [int]$sample[3].Value
     $warmupFrames = [int]$window[1].Value
     $seconds = [double]$window[3].Value
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $startUtc = [DateTimeOffset]::ParseExact($window[4].Value, 'O', $culture)
+    $endUtc = [DateTimeOffset]::ParseExact($window[5].Value, 'O', $culture)
     if ($warmupFrames -lt 5 -or [double]$window[2].Value -lt 3 -or $seconds -lt 30 -or
-        $frames -lt 60 -or [int]$motion[3].Value -ne $warmupFrames + $frames) {
+        $frames -lt 60 -or [int]$motion[3].Value -ne $warmupFrames + $frames -or
+        $startUtc.Offset -ne [TimeSpan]::Zero -or $endUtc.Offset -ne [TimeSpan]::Zero -or
+        [Math]::Abs(($endUtc - $startUtc).TotalSeconds - $seconds) -gt 0.001) {
         throw 'Incomplete steady-state window or mismatched motion marker count'
     }
     $codec = switch ($Mode) {
@@ -126,6 +131,7 @@ function Read-OfficeMotionSample {
     return [pscustomobject]@{
         codec=$codec; size=$sample[2].Value; negotiated_fps=$FrameRate; target_bitrate=[int]$rate[3].Value
         warmup_frames=$warmupFrames; warmup_s=[double]$window[2].Value; sample_s=$seconds
+        sample_start_utc=$window[4].Value; sample_end_utc=$window[5].Value
         frames=$frames; fps=[double]$sample[4].Value; application_bytes=$bytes; application_mbps=[Math]::Round($bytes * 8 / $seconds / 1e6, 3)
         hardware_encode_frames=$hardwareFrames; hardware_decode_frames=[int]$sample[6].Value
         unobserved_markers=[int]$motion[4].Value; repeated_submissions=[int]$motion[5].Value

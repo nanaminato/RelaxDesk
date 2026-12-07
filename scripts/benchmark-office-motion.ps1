@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet(30,60)][int]$FrameRate = 60,
     [ValidateRange(1,10)][int]$Repeats = 2,
-    [ValidateSet('h264-hardware','h264-software','h264-444','rgb-full','rgb')][string[]]$Modes = @('h264-hardware','h264-software','h264-444','rgb-full','rgb')
+    [ValidateSet('h264-hardware','h264-software','h264-444','rgb-full','rgb')][string[]]$Modes = @('h264-hardware','h264-software','h264-444','rgb-full','rgb'),
+    [switch]$MeasureViewerResources
 )
 $ErrorActionPreference = 'Stop'
 Import-Module "$PSScriptRoot/RelaxDesk.Benchmark.psm1" -Force
@@ -49,11 +50,26 @@ try {
             $process = $null
             $sample = $null
             $failure = $null
+            $resources = $null
             try {
+                $deadline = [Diagnostics.Stopwatch]::StartNew()
                 $process = [Diagnostics.Process]::Start($start)
                 $video = $process.StandardOutput.ReadToEndAsync()
                 $errors = $process.StandardError.ReadToEndAsync()
-                $finished = $process.WaitForExit(135000)
+                $resourceError = $null
+                if ($MeasureViewerResources) {
+                    $resourceFile = "$name.resources.json"
+                    $resourcePath = Join-Path $output $resourceFile
+                    $resources = [ordered]@{file=$resourceFile; process_id=$process.Id; cpu_intervals=0; gpu_samples=0}
+                    try {
+                        $starts = @{}
+                        $starts[$process.Id] = $process.StartTime.ToUniversalTime().Ticks
+                        & "$PSScriptRoot/measure-resources.ps1" -ProcessIds $process.Id -ExpectedProcessStarts $starts `
+                            -Seconds 126 -StopWhenProcessId $process.Id -OutputPath $resourcePath | Out-Host
+                    } catch { $resourceError = $_.Exception.Message }
+                }
+                $remaining = [int][Math]::Max(0, 135000 - $deadline.ElapsedMilliseconds)
+                $finished = $process.WaitForExit($remaining)
                 if (!$finished) { $process.Kill($true); $process.WaitForExit() }
                 $log = $video.GetAwaiter().GetResult()
                 [IO.File]::WriteAllText($stdout, $log)
@@ -63,6 +79,20 @@ try {
                 $sample = Read-OfficeMotionSample -Log $log -Mode $mode -FrameRate $FrameRate
                 if (!$size) { $size = $sample.size }
                 if ($sample.size -ne $size) { throw "Bitmap size changed from $size to $($sample.size)" }
+                if ($MeasureViewerResources) {
+                    if ($resourceError) { throw "Viewer resource collection failed: $resourceError" }
+                    $startUtc = [DateTimeOffset]$sample.sample_start_utc
+                    $endUtc = [DateTimeOffset]$sample.sample_end_utc
+                    foreach ($entry in (Get-Content -LiteralPath $resourcePath -Raw | ConvertFrom-Json)) {
+                        $observed = [DateTimeOffset]$entry.Utc
+                        if ($observed -lt $startUtc -or $observed -gt $endUtc) { continue }
+                        if ($entry.CpuIntervalStartUtc -and [DateTimeOffset]$entry.CpuIntervalStartUtc -ge $startUtc) {
+                            $resources.cpu_intervals++
+                        }
+                        if ($entry.GpuEngines.Count) { $resources.gpu_samples++ }
+                    }
+                    if (!$resources.cpu_intervals) { throw 'No Viewer CPU intervals fell inside the bitmap sample window' }
+                }
             } catch {
                 $failure = $_.Exception.Message
             } finally {
@@ -74,6 +104,7 @@ try {
             $status = if ($failure) { 'FAIL' } else { 'PASS' }
             $results.Add([pscustomobject]@{
                 round=$round; mode=$mode; status=$status; error=$failure; sample=$sample
+                viewer_resources=$resources
                 stdout=[IO.Path]::GetFileName($stdout); stderr=[IO.Path]::GetFileName($stderr)
             })
             if ($failure) { Write-Warning "$name failed. $failure. See $stdout and $stderr" }

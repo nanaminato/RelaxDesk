@@ -27,6 +27,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     long skippedReference, refreshSequence;
     long firstSubmit;
     long sampleStart;
+    DateTimeOffset sampleStartUtc;
     int measuredWarmupFrames;
     long lastSubmit;
 
@@ -88,6 +89,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             if (submitted < WarmupFrames || (steadyState && Stopwatch.GetElapsedTime(firstSubmit, now) < SteadyWarmup)) return;
             measuredWarmupFrames = submitted;
             sampleStart = now;
+            if (steadyState) sampleStartUtc = DateTimeOffset.UtcNow;
             metrics = new();
         }
         else
@@ -147,7 +149,8 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
                 return false;
         }
         var snapshot = metrics.Snapshot(0, 0);
-        double elapsed = Stopwatch.GetElapsedTime(sampleStart, lastSubmit).TotalSeconds;
+        TimeSpan measurement = Stopwatch.GetElapsedTime(sampleStart, lastSubmit);
+        double elapsed = measurement.TotalSeconds;
         if (steadyState)
         {
             if (snapshot.Frames < SampleFrames)
@@ -156,7 +159,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
                 return false;
             }
             Console.WriteLine(FormattableString.Invariant(
-                $"bitmap_probe_window warmup_frames={measuredWarmupFrames} warmup_s={Stopwatch.GetElapsedTime(firstSubmit, sampleStart).TotalSeconds:F3} sample_s={elapsed:F3}"));
+                $"bitmap_probe_window warmup_frames={measuredWarmupFrames} warmup_s={Stopwatch.GetElapsedTime(firstSubmit, sampleStart).TotalSeconds:F3} sample_s={elapsed:F3} sample_start_utc={sampleStartUtc:O} sample_end_utc={sampleStartUtc + measurement:O}"));
         }
         Console.WriteLine(FormattableString.Invariant(
             $"bitmap_probe codec={expectedCodec} transport=TCP/TLS size={sample.Width}x{sample.Height} frames={snapshot.Frames} fps={snapshot.Frames / elapsed:F2} hardware_encode_frames={hardwareEncodeFrames} hardware_decode_frames={hardwareDecodeFrames} display_generation={sample.Display} video_generation={sample.Video} submitted_application_bytes={snapshot.ApplicationBytes}"));
