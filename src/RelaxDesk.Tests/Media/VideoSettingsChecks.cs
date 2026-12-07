@@ -238,6 +238,12 @@ internal static class VideoSettingsChecks
         Reject(() => pacer.Delay(145));
         pacer.Started();
         Check(pacer.Delay(120) == TimeSpan.FromTicks(83_334) && pacer.Delay(144) == TimeSpan.FromTicks(69_445));
+        long captureStarted = clock.GetTimestamp();
+        clock.Advance(28);
+        pacer.StartedAt(captureStarted);
+        Check(pacer.Delay(30) == TimeSpan.FromTicks(53_334));
+        clock.Advance(6);
+        Check(pacer.Delay(30) == TimeSpan.Zero);
         using var bytes=new MemoryStream();await MediaProtocol.Write(bytes,Frame(3) with{DisplayGeneration=2});bytes.Position=0;var read=await MediaProtocol.Read(bytes,displayGeneration:true,videoGeneration:true);Check(read.VideoGeneration==3&&read.DisplayGeneration==2);
         foreach((bool display,bool video) in new[]{(false,true),(true,false),(false,false)}){bytes.Position=0;bool rejected=false;try{await MediaProtocol.Read(bytes,displayGeneration:display,videoGeneration:video);}catch(InvalidDataException){rejected=true;}Check(rejected);}
         using var old=new MemoryStream();await MediaProtocol.Write(old,Frame(0));old.Position=0;Check((await MediaProtocol.Read(old)).VideoGeneration==0);old.Position=0;bool refused=false;try{await MediaProtocol.Read(old,videoGeneration:true);}catch(InvalidDataException){refused=true;}Check(refused);

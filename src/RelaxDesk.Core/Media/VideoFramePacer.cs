@@ -10,5 +10,6 @@ public sealed class VideoFramePacer(TimeProvider? time=null)
         long intervalTicks = (TimeSpan.TicksPerSecond + framesPerSecond - 1) / framesPerSecond;
         return TimeSpan.FromTicks(Math.Max(0, intervalTicks - clock.GetElapsedTime(last.Value).Ticks));
     }
-    public void Started()=>last=clock.GetTimestamp();
+    public void Started()=>StartedAt(clock.GetTimestamp());
+    public void StartedAt(long timestamp)=>last=timestamp;
 }

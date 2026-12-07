@@ -2492,7 +2492,8 @@ internal static class VideoHostSession
                         if (pointerSync && changeKind == CaptureChangeKind.PointerOnly && !refresh && sequence > 0 && pendingStaticSettleFrames == 0)
                             continue;
                     }
-                    if (!pacedServiceSecure) pacer.Started();
+                    // An accepted frame has already spent part of its interval waiting for capture.
+                    if (!pacedServiceSecure) pacer.StartedAt(captureStarted);
                     if (capture is DxgiCaptureBackend dxgi && clock.ElapsedMilliseconds >= colorPoll)
                     {
                         colorPoll = clock.ElapsedMilliseconds + 1000; string status = dxgi.ColorStatus;
