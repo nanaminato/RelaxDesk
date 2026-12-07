@@ -69,7 +69,7 @@ public sealed class App : Application
             motionFrameRate = args[^1] == "60" ? 60 : OfficeMotionClock.DefaultFrameRate;
             args = args[..^2];
         }
-        bool steadyBitmap = args.FirstOrDefault() is ("--remote-bitmap-probe" or "--physical-host-bitmap-motion-tls") &&
+        bool steadyBitmap = args.FirstOrDefault() is ("--remote-bitmap-probe" or "--physical-host-bitmap-motion-tls" or "--bitmap-probe-contracts") &&
             args.Length >= 2 && args[^1] == "--steady-state";
         if (steadyBitmap) args = args[..^1];
         bool remoteGpu = args is ["--remote-gpu-probe", _, _, _, "tcp" or "udp" or "auto-recovery" or "tcp-settings"];
@@ -191,7 +191,7 @@ public sealed class App : Application
                 }
             }
             else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-policy" or "h264-hardware-policy"])
-                ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1]);
+                ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1], steadyState: steadyBitmap);
             else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
             {
                 if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full" or "rgb-refresh"])
