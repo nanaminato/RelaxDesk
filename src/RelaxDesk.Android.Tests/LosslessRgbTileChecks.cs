@@ -29,11 +29,12 @@ internal static class LosslessRgbTileChecks
 
         Reject(frame with { Data = Compress([0, 0]) }, decoded); // Forward reference.
         Reject(frame with { KeyFrame = false }, decoded);
+        RejectTruncatedTile(frame with { Data = Compress([255, 255, 1]) }, decoded);
         new Random(19).NextBytes(pixels);
         if (LosslessRgbTiles.TryEncode(pixels, width, height) is not null)
             throw new InvalidOperationException("Unique tiles should use scanline Deflate");
         await CheckScrollDelta(pixels, width, height);
-        Console.WriteLine($"PASS RGB tile TCP round trip and exact partial edge tiles ({baseline.Length} -> {encoded.Length} bytes), invalid references and scanline fallback");
+        Console.WriteLine($"PASS RGB tile TCP round trip and exact partial edge tiles ({baseline.Length} -> {encoded.Length} bytes), invalid references, truncated literals and scanline fallback");
     }
 
     static async Task CheckScrollDelta(byte[] previous, int width, int height)
@@ -73,5 +74,12 @@ internal static class LosslessRgbTileChecks
         try { LosslessRgbTiles.Decode(frame, destination); }
         catch (InvalidDataException) { return; }
         throw new InvalidOperationException("Invalid RGB tile frame was accepted");
+    }
+
+    static void RejectTruncatedTile(MediaFrame frame, byte[] destination)
+    {
+        try { LosslessRgbTiles.Decode(frame, destination); }
+        catch (EndOfStreamException) { return; }
+        throw new InvalidOperationException("Truncated RGB literal tile was accepted");
     }
 }

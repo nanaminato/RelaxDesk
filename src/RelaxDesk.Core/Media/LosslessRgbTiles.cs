@@ -79,6 +79,7 @@ public static class LosslessRgbTiles
         using var source = new MemoryStream(frame.Data, writable: false);
         using var zip = new DeflateStream(source, CompressionMode.Decompress);
         Span<byte> entry = stackalloc byte[2];
+        Span<byte> tilePixels = stackalloc byte[TileSide * TileSide * 4];
         for (int i = 0; i < count; i++)
         {
             zip.ReadExactly(entry);
@@ -88,8 +89,11 @@ public static class LosslessRgbTiles
             var destination = GetTile(i, columns, width, height);
             if (reference == Literal)
             {
+                var packed = tilePixels[..destination.Bytes];
+                zip.ReadExactly(packed);
                 for (int row = 0; row < destination.Height; row++)
-                    zip.ReadExactly(Row(pixels, width, destination, row));
+                    packed.Slice(row * destination.RowBytes, destination.RowBytes)
+                        .CopyTo(Row(pixels, width, destination, row));
                 continue;
             }
 
