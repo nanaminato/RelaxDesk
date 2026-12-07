@@ -67,6 +67,11 @@ if (args is ["--independent-display-capture-scaled"]) { IndependentDisplaySmoke.
 if (args is ["--independent-display-capture-hardware-fallback"]) { IndependentDisplaySmoke.RunPhysical(failHardware: true); return; }
 if (args is ["--independent-display-capture-runtime-fallback"]) { IndependentDisplaySmoke.RunPhysical(failDuringEncode: true); return; }
 if (args is ["--independent-display-capture-scaled-runtime-fallback"]) { IndependentDisplaySmoke.RunPhysical(softwareScaled: true, failDuringEncode: true); return; }
+if (args is ["--software-h264-encode-probe", var nativeCodec, "pixels" or "timing"])
+{
+    SoftwareH264EncodeProbe.Run(nativeCodec, measureTiming: args[2] == "timing");
+    return;
+}
 if (args is ["--physical-h264-444"]) { PhysicalH264444Probe.Run(); return; }
 if (args is ["--physical-h264-444-tls"]) { await PhysicalH264444Probe.RunTls(); return; }
 if (args is ["--physical-h264-444-tls-dxgi"]) { await PhysicalH264444Probe.RunTls(dxgi: true); return; }
