@@ -85,10 +85,9 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool inte
         }
     }
 
-    public Window CreateWindow()
+    public Window CreateWindow(bool softwareComposition = false)
     {
-        // Software composition makes the source visible in desktop captures on this console.
-        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        if (softwareComposition) RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         return new Window
         {
             Title = "RelaxDesk motion capture verification",

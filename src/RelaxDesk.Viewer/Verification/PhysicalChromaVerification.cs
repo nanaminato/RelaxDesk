@@ -18,7 +18,7 @@ internal static class PhysicalChromaVerification
     {
         var image = new Image();
         var motion = motionCodec is not null ? new OfficeMotionCaptureFixture() : null;
-        var window = motion?.CreateWindow() ?? new Window { Title = "RelaxDesk 4:4:4 display verification",
+        var window = motion?.CreateWindow(softwareComposition: true) ?? new Window { Title = "RelaxDesk 4:4:4 display verification",
             Width = 800, Height = 500, Content = image, ShowActivated = false };
         if (motion is not null) WindowsSessionAccess.EnsureAllowed();
         var renderer = new CpuBitmapRenderer(image);
