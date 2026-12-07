@@ -27,7 +27,7 @@
 
 使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。当前构建版本及产物位置见 [MSTSC 对齐验收](MSTSC-COMPARISON.md#9-实施顺序与验收)。
 
-本机用 `scripts/verify-role-packages.ps1` 验证解包产物时，将同次构建的 `RelaxDesk.Native.dll` 放在 `-SmokeApplication` 的程序目录，供 H.264 解码和 QUIC 测试使用。启用 `-VerifyAdaptiveIce` 时还需提供用 `-p:RelaxDeskIceTests=true` 构建的 `-TestsApplication`。
+本机用 `scripts/verify-role-packages.ps1` 验证解包产物时，将角色包中的 `RelaxDesk.Native.dll` 放在 `-SmokeApplication` 的程序目录，供 H.264 解码和 QUIC 测试使用。启用 `-VerifyAdaptiveIce` 时还需提供用 `-p:RelaxDeskIceTests=true` 构建的 `-TestsApplication`，并将同一份 DLL 放在 Tests 程序目录。验收在运行媒体和连接用例前核对 Tests 目录中的 DLL SHA-256。
 
 | 验收项 | 操作和证据 |
 | --- | --- |

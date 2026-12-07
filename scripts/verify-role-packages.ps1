@@ -100,6 +100,8 @@ try {
             !$hostPackage.metadata.microphone_driver_member_sha256) 'Host metadata declares an absent microphone driver'
     }
     $hostExe=Join-Path $hostPackage.root 'Host/RelaxDesk.Host.exe';$shellExe=Join-Path $hostPackage.root 'HostUi/RelaxDesk.HostShell.exe';$serviceExe=Join-Path $hostPackage.root 'Service/RelaxDesk.Service.exe';$viewerExe=Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Viewer.exe'
+    $native=@((Join-Path $hostPackage.root 'Host/RelaxDesk.Native.dll'),(Join-Path $hostPackage.root 'HostUi/RelaxDesk.Native.dll'),(Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Native.dll')) | ForEach-Object {(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash}
+    Confirm (@($native | Select-Object -Unique).Count -eq 1) 'Native DLL mismatch'
     $iceVersion=$hostPackage.metadata.ice_version
     $iceHash=$hostPackage.metadata.ice_sha256
     Confirm ($iceVersion -ceq $viewerPackage.metadata.ice_version -and $iceHash -ceq $viewerPackage.metadata.ice_sha256) 'libjuice manifest mismatch'
@@ -114,6 +116,13 @@ try {
                 Confirm (Test-Path -LiteralPath (Join-Path $package.root "ThirdParty/libjuice-$iceVersion/$notice") -PathType Leaf) 'libjuice redistribution notice missing'
             }
         }
+    }
+    if ($VerifyAdaptiveIce) {
+        $iceLibrary = Join-Path $hostPackage.root 'Host/juice.dll'
+        Confirm (Test-Path -LiteralPath $iceLibrary -PathType Leaf) 'Adaptive ICE verification requires the packaged ICE library'
+        $testNative = Join-Path (Split-Path ([IO.Path]::GetFullPath($TestsApplication))) 'RelaxDesk.Native.dll'
+        Confirm ((Test-Path -LiteralPath $testNative -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $testNative -Algorithm SHA256).Hash -ceq $native[0]) 'Adaptive ICE test client needs the packaged RelaxDesk.Native.dll in its output directory'
     }
     if($iceVersion){
         $null=Invoke-App 'host-ice-runtime' $hostExe @('--ice-runtime-check')
@@ -292,8 +301,6 @@ try {
     Confirm ((Invoke-App 'host-ui-version' $shellExe @('--version')).Trim() -ceq $hostPackage.metadata.version) 'Host UI version mismatch'
     Confirm ((Invoke-App 'viewer-version' $viewerExe @('--version')).Trim() -ceq $viewerPackage.metadata.version) 'Viewer version mismatch'
     Confirm ((Invoke-App 'service-version' $serviceExe @('--version')).Trim() -ceq ('v'+$hostPackage.metadata.version)) 'Service version mismatch'
-    $native=@((Join-Path $hostPackage.root 'Host/RelaxDesk.Native.dll'),(Join-Path $hostPackage.root 'HostUi/RelaxDesk.Native.dll'),(Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Native.dll')) | ForEach-Object {(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash}
-    Confirm (@($native | Select-Object -Unique).Count -eq 1) 'Native DLL mismatch'
     $hostQuic = Join-Path $hostPackage.root 'Host/msquic.dll'
     $viewerQuic = Join-Path $viewerPackage.root 'Viewer/msquic.dll'
     $sharedQuic = $hostPackage.metadata.quic_runtime_source -ceq 'shared-dotnet-runtime'
@@ -424,11 +431,6 @@ try {
         Confirm ($rollbackControl.Contains('PASS Host rollback keeps authorized Relay control and direct TCP video')) 'Packaged direct control rollback evidence missing'
     }
     if ($VerifyAdaptiveIce) {
-        $iceLibrary = Join-Path $hostPackage.root 'Host/juice.dll'
-        Confirm (Test-Path -LiteralPath $iceLibrary -PathType Leaf) 'Adaptive ICE verification requires the packaged ICE library'
-        $testNative = Join-Path (Split-Path ([IO.Path]::GetFullPath($TestsApplication))) 'RelaxDesk.Native.dll'
-        Confirm ((Test-Path -LiteralPath $testNative -PathType Leaf) -and
-            (Get-FileHash -LiteralPath $testNative -Algorithm SHA256).Hash -ceq $native[0]) 'Adaptive ICE test client needs the packaged RelaxDesk.Native.dll in its output directory'
         $changed = Invoke-App 'packaged-ice-network-change' $TestsApplication @('--relay-background-ice-network-change', $hostExe) -IceLibrary $iceLibrary
         Confirm ($changed.Contains('PASS interrupted background ICE releases the old attempt and offers a fresh ticket without reconnecting') -and
             $changed.Contains('PASS background ICE upgrades TCP video after first frame with unchanged control, file, audio and clipboard') -and
