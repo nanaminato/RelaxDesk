@@ -555,7 +555,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 
 1. 已记录 Intel Core Ultra 7 265K 的 1080p30 / 1080p60 软件与硬件编码 CPU 和帧时间。低端 Intel/AMD 覆盖待补。[定时编码结果](../benchmarks/2026-12-06-h264-paced-office.md)
 2. 已在同机测量滚动文字和暗部梯度的亮度及边缘误差。更多驱动和实际桌面负载待测。[画质对照](../benchmarks/2026-12-06-h264-paced-office.md)
-3. 4:4:4 Host 和 Viewer 都按画面尺寸复用 FFmpeg 进程。[本机编解码对照](RGB-LOSSLESS-SETTINGS.md#h264-444-安装及回退)已记录合成帧耗时，待测真实双机帧率。
+3. 4:4:4 Host 和 Viewer 都按画面尺寸复用 FFmpeg 进程。[本机编解码对照](RGB-LOSSLESS-SETTINGS.md#h264-444-安装及回退)已记录合成帧耗时。[百兆短 GOP 对照](PHYSICAL-ACCEPTANCE.md#444-短-gop-与关键帧限峰)记录了双机稳态帧率、IDR 出画间隔和丢参考帧后的恢复耗时。
    - Host 将输入管道改为 BGR24，实屏 1440p 缓存帧两轮回环的编码 P50 从 12.57 ms 降为 11.40–11.79 ms。合成交替对照的呈现 FPS 接近，测试结果见同一编解码记录。
    - Viewer 在可见窗口收到新解码的 4:4:4 帧后提交最新位图。本机 1640×640 TLS 回环从解码完成到提交的 P95 由 43.32–44.71 ms 降至 0.68–0.90 ms。[交替对照记录](RGB-LOSSLESS-SETTINGS.md)
    - Host 主采集线程使用可取消的高精度帧间等待。同一合成回环请求 30 FPS 时，Host 实际发送从 21.51–21.59 提升到 27.80–27.93 FPS，发送帧间隔 P95 降至 36.55–36.66 ms。[定时器对照记录](RGB-LOSSLESS-SETTINGS.md)
