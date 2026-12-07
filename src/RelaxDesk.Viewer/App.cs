@@ -21,6 +21,7 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
     internal string? SavedUserName { get; init; }
     internal MediaCodec? BitmapProbeCodec { get; init; }
     internal VideoEncoderPreference? BitmapProbeEncoder { get; init; }
+    internal int? BitmapProbeFrameRate { get; init; }
     internal bool BitmapProbeRgbFullFrames { get; init; }
     internal bool BitmapProbeRgbRefresh { get; init; }
     internal bool BitmapProbeRemoteMotion { get; init; }
@@ -54,13 +55,26 @@ public sealed class App : Application
             smoke = JsonSerializer.Deserialize<ViewerSmokeSettings>(Console.ReadLine() ?? "") ?? throw new InvalidDataException("Smoke configuration missing");
             if (!IPAddress.TryParse(smoke.Host, out var address) || !IPAddress.IsLoopback(address)) throw new InvalidDataException("Render smoke is loopback-only");
         }
+        int? motionFrameRate = null;
+        if (args.FirstOrDefault() is ("--office-motion-target" or "--remote-bitmap-probe" or "--physical-host-bitmap-motion-tls") &&
+            args.Length >= 3 && args[^2] == "--fps")
+        {
+            if (args[^1] is not ("30" or "60"))
+            {
+                Console.Error.WriteLine("The office motion frame rate must be 30 or 60 FPS.");
+                Environment.ExitCode = 2;
+                return;
+            }
+            motionFrameRate = args[^1] == "60" ? 60 : OfficeMotionClock.DefaultFrameRate;
+            args = args[..^2];
+        }
         bool remoteGpu = args is ["--remote-gpu-probe", _, _, _, "tcp" or "udp" or "auto-recovery" or "tcp-settings"];
         bool markedMotion = args is ["--remote-bitmap-probe", _, _, _, _, "--office-motion"];
         bool remoteBitmap = (args.Length == 5 || markedMotion) && args[0] == "--remote-bitmap-probe" &&
             args[4] is "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full";
         if (args.FirstOrDefault() == "--remote-bitmap-probe" && !remoteBitmap)
         {
-            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--office-motion]");
+            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--office-motion] [--fps <30|60>]");
             Environment.ExitCode = 2;
             return;
         }
@@ -95,6 +109,7 @@ public sealed class App : Application
                         _ => MediaCodec.H264
                     },
                     BitmapProbeEncoder = BitmapSessionProbe.EncoderPreference(mode),
+                    BitmapProbeFrameRate = motionFrameRate,
                     BitmapProbeRgbFullFrames = mode == "rgb-full",
                     BitmapProbeRemoteMotion = markedMotion
                 }
@@ -134,8 +149,15 @@ public sealed class App : Application
             }
             else if (args is ["--input-latency-target"])
                 app.Run(new InputLatencyTarget());
-            else if (args is ["--office-motion-target"])
-                OfficeMotionTarget.Run(app);
+            else if (args.FirstOrDefault() == "--office-motion-target")
+            {
+                if (args.Length == 1) OfficeMotionTarget.Run(app, motionFrameRate ?? OfficeMotionClock.DefaultFrameRate);
+                else
+                {
+                    Console.Error.WriteLine("Usage: --office-motion-target [--fps <30|60>]");
+                    Environment.ExitCode = 2;
+                }
+            }
             else if(args is ["--error-details-contracts",var errorFixtures])ViewerWindow.VerifyErrorDetails(app,errorFixtures);
             else if (args is ["--directory-ui-contracts"]) DeviceDirectoryWindow.Verify(app, new ViewerWindow(), "openDirectory", viewer: true);
             else if(args is ["--office-text-quality", "software" or "hardware"])OfficeTextQuality.Run(args[1] == "hardware");
@@ -168,13 +190,13 @@ public sealed class App : Application
             else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
             {
                 if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full" or "rgb-refresh"])
-                    ViewerWindow.VerifyBitmapProbe(app, motionHost, args[^1], physicalMotion: true);
+                    ViewerWindow.VerifyBitmapProbe(app, motionHost, args[^1], physicalMotion: true, framesPerSecond: motionFrameRate);
                 else if (args is ["--physical-host-bitmap-motion-tls", var shapedHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full", "--downstream-mbps", var rate] &&
                     int.TryParse(rate, out int mbps) && mbps is > 0 and <= 1000)
-                    ViewerWindow.VerifyBitmapProbe(app, shapedHost, args[2], physicalMotion: true, downstreamMbps: mbps);
+                    ViewerWindow.VerifyBitmapProbe(app, shapedHost, args[2], physicalMotion: true, downstreamMbps: mbps, framesPerSecond: motionFrameRate);
                 else
                 {
-                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>] or <Host.exe|Host.dll> rgb-refresh");
+                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>] [--fps <30|60>] or <Host.exe|Host.dll> rgb-refresh [--fps <30|60>]");
                     Environment.ExitCode = 2;
                 }
             }
@@ -436,6 +458,8 @@ public sealed partial class ViewerWindow : Window
         connectionPreferences ??= preferences;
         if (videoSettingsTest)
             connectionPreferences = connectionPreferences with { Gpu = true, DecodeMode = VideoDecodeMode.Auto, AutomaticVideoQuality = false };
+        if (smoke?.BitmapProbeFrameRate is int probeFrameRate)
+            connectionPreferences = connectionPreferences with { FramesPerSecond = probeFrameRate };
         var encoderPreference = smoke?.BitmapProbeEncoder ?? connectionPreferences.EncoderPreference;
         VideoProfile? requestedVideoProfile = !target.RgbLossless &&
             (encoderPreference != VideoEncoderPreference.Auto || connectionPreferences.VideoGopSeconds != 0 ||
@@ -744,6 +768,11 @@ public sealed partial class ViewerWindow : Window
             }
             if (bitmapProbe?.ExpectsRgbDelta == true && !connection.SupportsLosslessRgbDelta)
                 throw new InvalidDataException("The bitmap probe requires negotiated RGB delta support");
+            if (smoke?.BitmapProbeFrameRate is int requestedRate)
+            {
+                var agreed = connection.VideoSettings ?? throw new InvalidDataException("The bitmap probe requires negotiated video settings for --fps");
+                Console.WriteLine($"bitmap_probe_rate requested_fps={requestedRate} negotiated_fps={agreed.FramesPerSecond} target_bitrate={agreed.Bitrate}");
+            }
             if (managedComputer) managedSessionFingerprint = connection.VerifiedFingerprint;
             established=true;connectedAt=Stopwatch.GetTimestamp();onConnected();
             if (videoSettingsTest) cancellation.CancelAfter(TimeSpan.FromSeconds(12));
@@ -1028,10 +1057,13 @@ public sealed partial class ViewerWindow : Window
                     {
                         if (!VideoEncoderStatusProtocol.Valid(packet))
                             throw new InvalidDataException("Invalid video encoder status");
+                        var encoder = packet.EncoderStatus!.Value;
+                        if (smoke?.BitmapProbeFrameRate is not null)
+                            Console.WriteLine($"bitmap_probe_encoder sequence={packet.Sequence} rate_limit_fps={encoder.FrameRateLimit} software_pacing_limited={encoder.SoftwarePacingLimited} bitrate_pacing_limited={encoder.BitratePacingLimited}");
                         _ = Dispatcher.BeginInvoke(() =>
                         {
                             if (ReferenceEquals(session, cancellation) && !cancellation.IsCancellationRequested)
-                                sessionToolbar?.SetEncoderStatus(packet.Sequence, packet.EncoderStatus!.Value);
+                                sessionToolbar?.SetEncoderStatus(packet.Sequence, encoder);
                         });
                         continue;
                     }

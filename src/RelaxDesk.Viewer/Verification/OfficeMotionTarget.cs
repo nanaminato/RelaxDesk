@@ -6,11 +6,11 @@ namespace RelaxDesk.Viewer;
 
 internal static class OfficeMotionTarget
 {
-    public static void Run(Application app)
+    public static void Run(Application app, int framesPerSecond)
     {
         WindowsSessionAccess.EnsureAllowed();
         var fixture = new OfficeMotionCaptureFixture(OfficeMotionCaptureFixture.TargetSequenceBits,
-            integerScroll: true, inverseMarkerRow: true);
+            integerScroll: true, inverseMarkerRow: true, framesPerSecond: framesPerSecond);
         var window = fixture.CreateWindow();
         window.Title = "RelaxDesk office motion target";
         window.ShowActivated = true;
@@ -20,7 +20,7 @@ internal static class OfficeMotionTarget
         {
             sequence = sequence == OfficeMotionCaptureFixture.TargetLastSequence ? 1 : sequence + 1;
             fixture.ShowFrame(sequence);
-        });
+        }, framesPerSecond);
         window.Loaded += (_, _) =>
         {
             clock.Start();

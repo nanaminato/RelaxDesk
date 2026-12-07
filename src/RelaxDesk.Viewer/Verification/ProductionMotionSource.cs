@@ -19,12 +19,12 @@ internal sealed class ProductionMotionSource : IDisposable
     (int X, int Y)[] markers = [];
     int painted, firstMatched, lastMatched, matched, repeated, beforeSource;
 
-    public ProductionMotionSource(bool integerScroll = false)
+    public ProductionMotionSource(int framesPerSecond, bool integerScroll = false)
     {
         WindowsSessionAccess.EnsureAllowed();
-        fixture = new(SequenceBits, integerScroll);
+        fixture = new(SequenceBits, integerScroll, framesPerSecond: framesPerSecond);
         source = fixture.CreateWindow();
-        clock = new(source.Dispatcher, Paint);
+        clock = new(source.Dispatcher, Paint, framesPerSecond);
         source.Closed += (_, _) => clock.Stop();
     }
 

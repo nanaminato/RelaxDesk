@@ -12,7 +12,7 @@ namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
     internal static void VerifyBitmapProbe(Application app, string hostPath, string mode, bool physicalMotion = false,
-        int downstreamMbps = 0)
+        int downstreamMbps = 0, int? framesPerSecond = null)
     {
         const string user = "bitmap-probe";
         string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -58,13 +58,14 @@ public sealed partial class ViewerWindow
                 "h264" or "h264-hardware" or "h264-software" or "h264-hardware-policy" => MediaCodec.H264,
                 _ => MediaCodec.H264444
             };
-            using var motion = physicalMotion ? new ProductionMotionSource(integerScroll: codec == MediaCodec.DeflateBgra) : null;
+            using var motion = physicalMotion ? new ProductionMotionSource(framesPerSecond ?? OfficeMotionClock.DefaultFrameRate,
+                integerScroll: codec == MediaCodec.DeflateBgra) : null;
             using var shaped = downstreamMbps > 0 ? new BitmapProbeTransport(port, downstreamMbps) : null;
             var window = new ViewerWindow(new("127.0.0.1", port, pin, password, Frames: BitmapSessionProbe.RequiredFrames)
                 {
                     SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeEncoder = encoder, BitmapProbeRgbFullFrames = mode == "rgb-full",
                     BitmapProbeRgbRefresh = mode == "rgb-refresh",
-                    BitmapProbeMotion = motion, BitmapProbeTransport = shaped
+                    BitmapProbeMotion = motion, BitmapProbeTransport = shaped, BitmapProbeFrameRate = framesPerSecond
                 });
             window.sessionDeviceKeyForVerification = () => ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var output = Task.Run(async () =>

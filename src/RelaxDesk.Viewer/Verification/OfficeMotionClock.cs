@@ -4,8 +4,9 @@ using RelaxDesk.Windows;
 
 namespace RelaxDesk.Viewer;
 
-internal sealed class OfficeMotionClock(Dispatcher dispatcher, Action paint) : IDisposable
+internal sealed class OfficeMotionClock(Dispatcher dispatcher, Action paint, int framesPerSecond = OfficeMotionClock.DefaultFrameRate) : IDisposable
 {
+    public const int DefaultFrameRate = 30;
     readonly CancellationTokenSource stop = new();
     Task? worker;
 
@@ -22,7 +23,7 @@ internal sealed class OfficeMotionClock(Dispatcher dispatcher, Action paint) : I
         pacer.Started();
         try
         {
-            while (!timer.WaitForCancellation(pacer.Delay(30)))
+            while (!timer.WaitForCancellation(pacer.Delay(framesPerSecond)))
             {
                 // Wait for this request before scheduling another so a busy UI cannot accumulate paints.
                 dispatcher.InvokeAsync(() =>
