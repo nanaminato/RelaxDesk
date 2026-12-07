@@ -511,6 +511,8 @@ public sealed class SessionClient : IDisposable
     public bool SupportsLosslessRgbDelta { get; private set; }
     public bool SupportsLosslessRgbTiles { get; private set; }
     public bool OfferH264444 { get; init; }
+    public bool OfferH264444SixThreads { get; init; }
+    public bool SupportsH264444SixThreads { get; private set; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
     public bool SupportsLockedConsoleSas { get; private set; }
@@ -784,6 +786,8 @@ public sealed class SessionClient : IDisposable
         byte[]? secret = userName is null ? null : PasswordVerifier.EncodePassword(password!);
         string[] offeredCodecs = DeflateOnly ? ["deflate"] : H264Only ? ["h264"] :
             OfferH264444 ? ["h264", "deflate", "h264-444"] : ["h264", "deflate"];
+        bool requestChromaSixThreads = userName is not null && OfferH264444SixThreads && offeredCodecs.Contains("h264-444");
+        if (requestChromaSixThreads) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444SixThreads];
         bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly && Network == NetworkMode.Tcp;
         if (requestRgbTiles) offeredCodecs = [.. offeredCodecs, LosslessRgbTiles.Capability, LosslessRgbDelta.Capability];
         if (requestIceRefresh) offeredCodecs = [.. offeredCodecs, IceVideoProtocol.RefreshCapability];
@@ -995,12 +999,18 @@ public sealed class SessionClient : IDisposable
         if (rgbDeltaMarkers > 1 || rgbDeltaMarkers == 1 && !SupportsLosslessRgbTiles)
             throw new AuthenticationException("Invalid RGB delta negotiation");
         SupportsLosslessRgbDelta = rgbDeltaMarkers == 1;
+        int chromaSixThreadMarkers = approval.Capabilities.Count(value => value == MediaProtocol.H264444SixThreads);
+        if (chromaSixThreadMarkers > 1 || chromaSixThreadMarkers == 1 &&
+            (!requestChromaSixThreads || !approval.Capabilities.Contains("h264-444")))
+            throw new AuthenticationException("Invalid H.264 4:4:4 thread negotiation");
+        SupportsH264444SixThreads = chromaSixThreadMarkers == 1;
         string[] acceptedCodecs = approval.Capabilities.Where(value =>
             value != IceVideoProtocol.RefreshCapability && value != QuicRecoveryProtocol.IceCapability &&
             value != OpusAudioDatagrams.Capability && !SystemAudioFormat.IsOpusOffer(value) && value != AudioRecoveryProtocol.Capability && value != TcpVideoFallbackProtocol.Capability &&
             value != TcpVideoFallbackProtocol.KeepAliveCapability && value != FileRecoveryProtocol.Capability &&
             value != ControlFallbackChannel.Capability && value != ControlFallbackChannel.KeepAliveCapability &&
-            value != DirectControlMigration.Capability && value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability).ToArray();
+            value != DirectControlMigration.Capability && value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
+            value != MediaProtocol.H264444SixThreads).ToArray();
         if (acceptedCodecs.Length == 0) throw new InvalidDataException("Host video codecs are missing");
         if (DeflateOnly && (acceptedCodecs is not ["deflate"] || approval.VideoScaling is not null ||
             approval.VideoSettings?.MaximumHeight is not null))

@@ -21,16 +21,20 @@ internal static class H264444FilterProbe
         }
         Console.WriteLine("PASS 34 BGR24 input packing lengths preserved channel order and discarded alpha");
         int highResolutionThreads = Environment.ProcessorCount >= 8 ? 4 : 2;
+        int negotiatedThreads = Environment.ProcessorCount >= 16 ? 6 : highResolutionThreads;
         if (H264444Codec.CodecThreadCount(1920 * 1080) != 2 ||
+            H264444Codec.CodecThreadCount(1920 * 1080, allowSixThreads: true) != 2 ||
             H264444Codec.CodecThreadCount(2560 * 1440) != highResolutionThreads ||
-            H264444Codec.CodecThreadCount(3840 * 2160) != highResolutionThreads)
+            H264444Codec.CodecThreadCount(3840 * 2160) != highResolutionThreads ||
+            H264444Codec.CodecThreadCount(2560 * 1440, allowSixThreads: true) != negotiatedThreads ||
+            H264444Codec.CodecThreadCount(3840 * 2160, allowSixThreads: true) != negotiatedThreads)
             throw new IOException("Unexpected 4:4:4 encode or decode thread budget");
-        Console.WriteLine($"PASS 4:4:4 high-resolution thread budget: logical_processors={Environment.ProcessorCount}, threads={highResolutionThreads}");
+        Console.WriteLine($"PASS 4:4:4 high-resolution thread budget: logical_processors={Environment.ProcessorCount}, default={highResolutionThreads}, negotiated={negotiatedThreads}");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
             throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
-        using var encoder = codec.CreateEncoder();
-        using var decoder = codec.CreateDecoder();
+        using var encoder = codec.CreateEncoder(allowSixThreads: true);
+        using var decoder = codec.CreateDecoder(allowSixThreads: true);
         int pattern = 0;
         (int Width, int Height)[] sizes = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (1280, 720)];
         foreach (var (width, height) in sizes)

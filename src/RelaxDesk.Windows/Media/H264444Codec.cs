@@ -55,21 +55,23 @@ public sealed partial class H264444Codec
         }
     }
 
-    public Encoder CreateEncoder(bool measureWorkerCpu = false) => new(executable, measureWorkerCpu);
+    public Encoder CreateEncoder(bool measureWorkerCpu = false, bool allowSixThreads = false) => new(executable, measureWorkerCpu, allowSixThreads);
 
     public sealed class Encoder : IDisposable
     {
         readonly string executable;
         readonly bool measureWorkerCpu;
+        readonly bool allowSixThreads;
         Process? process;
         byte[]? packedPixels;
         int width;
         int height;
 
-        internal Encoder(string executable, bool measureWorkerCpu)
+        internal Encoder(string executable, bool measureWorkerCpu, bool allowSixThreads)
         {
             this.executable = executable;
             this.measureWorkerCpu = measureWorkerCpu;
+            this.allowSixThreads = allowSixThreads;
         }
 
         public TimeSpan? WorkerCpuTime { get; private set; }
@@ -106,7 +108,7 @@ public sealed partial class H264444Codec
             string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgr24", "-video_size",
                 FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", "60",
                 "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
-                "-c:v", "libx264rgb", "-threads", CodecThreadCount(frameWidth * frameHeight).ToString(CultureInfo.InvariantCulture),
+                "-c:v", "libx264rgb", "-threads", CodecThreadCount(frameWidth * frameHeight, allowSixThreads).ToString(CultureInfo.InvariantCulture),
                 "-pix_fmt", "bgr24", "-profile:v", "high444",
                 // Keep independently decodable frames and use CAVLC for the low-latency decode path.
                 "-preset", "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", "-g", "1",
@@ -230,8 +232,13 @@ public sealed partial class H264444Codec
             data, pixels, cancellation).GetAwaiter().GetResult();
     }
 
-    internal static int CodecThreadCount(int pixelCount) =>
-        pixelCount >= 2560 * 1440 && Environment.ProcessorCount >= 8 ? 4 : 2;
+    public static bool CanUseSixThreads => Environment.ProcessorCount >= 16;
+
+    internal static int CodecThreadCount(int pixelCount, bool allowSixThreads = false)
+    {
+        if (pixelCount < 2560 * 1440 || Environment.ProcessorCount < 8) return 2;
+        return allowSixThreads && CanUseSixThreads ? 6 : 4;
+    }
 
     static int PixelBytes(int width, int height)
     {

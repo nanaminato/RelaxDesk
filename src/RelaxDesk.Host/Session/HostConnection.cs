@@ -112,6 +112,9 @@ internal static class HostConnection
         if (hello.EncoderStatus is not null) throw new AuthenticationException("Unexpected video encoder status");
         if (hello.VideoProfile is { } videoProfile && (!videoProfile.IsValid || hello.Capabilities?.Contains("h264") != true))
             throw new AuthenticationException("Invalid video profile request");
+        int chromaSixThreadMarkers = hello.Capabilities?.Count(value => value == MediaProtocol.H264444SixThreads) ?? 0;
+        if (chromaSixThreadMarkers > 1 || chromaSixThreadMarkers == 1 && !hello.Capabilities!.Contains("h264-444"))
+            throw new AuthenticationException("Invalid H.264 4:4:4 thread offer");
         if(hello.FileScope is not null||hello.FileResume&&!requestedFeatures.Contains(SessionCapabilities.FileTransfer))throw new AuthenticationException("Invalid file resume request");
         if (hello.QuicPort != 0 || hello.QuicTicket is not null || hello.QuicSend is not null ||
             hello.Network is not (null or NetworkMode.Auto or NetworkMode.Tcp or NetworkMode.Udp))

@@ -15,13 +15,13 @@ public sealed partial class H264444Codec
 {
     const int DecoderPixelPipeBytes = 256 * 1024;
 
-    public Decoder CreateDecoder(int filterThreads = 2, bool packedBgr = true)
-        => CreateDecoder(filterThreads, packedBgr, DecoderPixelPipeBytes);
+    public Decoder CreateDecoder(int filterThreads = 2, bool packedBgr = true, bool allowSixThreads = false)
+        => CreateDecoder(filterThreads, packedBgr, DecoderPixelPipeBytes, allowSixThreads);
 
-    internal Decoder CreateDecoder(int filterThreads, bool packedBgr, int outputPipeBytes)
+    internal Decoder CreateDecoder(int filterThreads, bool packedBgr, int outputPipeBytes, bool allowSixThreads = false)
     {
         if (filterThreads is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(filterThreads));
-        return new(this, filterThreads, packedBgr, outputPipeBytes);
+        return new(this, filterThreads, packedBgr, outputPipeBytes, allowSixThreads);
     }
 
     public sealed class Decoder : IDisposable
@@ -31,6 +31,7 @@ public sealed partial class H264444Codec
         readonly int filterThreads;
         readonly bool packedBgr;
         readonly int outputPipeBytes;
+        readonly bool allowSixThreads;
         readonly MemoryStream input = new();
         Process? process;
         NamedPipeServerStream? pixelPipe;
@@ -38,12 +39,13 @@ public sealed partial class H264444Codec
         internal bool MeasureStages { get; set; }
         internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? LastStages { get; private set; }
 
-        internal Decoder(H264444Codec codec, int filterThreads, bool packedBgr, int outputPipeBytes)
+        internal Decoder(H264444Codec codec, int filterThreads, bool packedBgr, int outputPipeBytes, bool allowSixThreads)
         {
             this.codec = codec;
             this.filterThreads = filterThreads;
             this.packedBgr = packedBgr;
             this.outputPipeBytes = outputPipeBytes;
+            this.allowSixThreads = allowSixThreads;
         }
 
         public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation)
@@ -100,7 +102,7 @@ public sealed partial class H264444Codec
         {
             var info = CreateStartInfo(codec.executable, "quiet", filterThreads);
             string[] arguments = ["-probesize", "32", "-analyzeduration", "1",
-                "-threads", CodecThreadCount(width * height).ToString(CultureInfo.InvariantCulture),
+                "-threads", CodecThreadCount(width * height, allowSixThreads).ToString(CultureInfo.InvariantCulture),
                 "-thread_type", "slice", "-flags", "+low_delay", "-max_pixels", "8294400",
                 "-drop_changed", "1", "-f", "flv", "-i", "pipe:0", "-copyts", "-map", "0:v",
                 "-c:v", "rawvideo", "-threads", "1", "-pix_fmt", packedBgr ? "bgr24" : "bgra", "-fps_mode", "passthrough",

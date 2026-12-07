@@ -30,8 +30,13 @@ public sealed partial class ViewerWindow
             using var reservation = new TcpListener(IPAddress.Loopback, 0);
             reservation.Start();
             int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-            foreach (string arg in new[] { "--shell", "127.0.0.1", port.ToString(),
-                mode is "h264-444-policy" or "h264-hardware-policy" ? "test-video-codec-policy" : "test-hardware" }) start.ArgumentList.Add(arg);
+            string backend = mode switch
+            {
+                "h264-444-policy" or "h264-hardware-policy" => "test-video-codec-policy",
+                "h264-444-1440p" => "test-window-resolution",
+                _ => "test-hardware"
+            };
+            foreach (string arg in new[] { "--shell", "127.0.0.1", port.ToString(), backend }) start.ArgumentList.Add(arg);
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = verifier;
         }
         using var host = Process.Start(start) ?? throw new IOException("Bitmap probe fixture Host did not start");

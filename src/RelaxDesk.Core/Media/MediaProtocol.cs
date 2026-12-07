@@ -9,6 +9,7 @@ public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp1
 public static class MediaProtocol
 {
     public const int HeaderSize = 72, PayloadLimit = 32 * 1024 * 1024, MetadataLimit = 1024 * 1024;
+    public const string H264444SixThreads = "h264-444-six-threads";
     const uint Magic = 0x324D4452; // RDM2
     static void Validate(MediaFrame frame)
     {

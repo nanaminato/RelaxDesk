@@ -68,12 +68,13 @@ public sealed class MediaDecoder : IDisposable
     public int Generation { get; private set; }
     internal bool ReusedFirstFrame { get; private set; }
     public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true,
-        H264444Codec? highChroma = null, CancellationToken cancellation = default, bool losslessRgbDelta = false)
+        H264444Codec? highChroma = null, CancellationToken cancellation = default, bool losslessRgbDelta = false,
+        bool allowChromaSixThreads = false)
     {
         this.requestKeyFrame = requestKeyFrame;
         this.diagnostic = diagnostic ?? (_ => { });
         disableHardware = !preferHardware;
-        chroma444 = highChroma?.CreateDecoder();
+        chroma444 = highChroma?.CreateDecoder(allowSixThreads: allowChromaSixThreads);
         this.cancellation = cancellation;
         this.losslessRgbDelta = losslessRgbDelta;
     }

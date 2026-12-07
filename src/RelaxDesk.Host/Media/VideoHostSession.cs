@@ -228,7 +228,12 @@ internal static class VideoHostSession
         var highChroma = videoPolicy.AllowH264444 && !lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
             capabilities.Contains("h264") && hello.Capabilities?.Contains("h264-444") == true
             ? H264444Codec.Probe(decode: false, stop) : null;
-        if (highChroma is not null) capabilities = [.. capabilities, "h264-444"];
+        if (highChroma is not null)
+        {
+            capabilities = [.. capabilities, "h264-444"];
+            if (H264444Codec.CanUseSixThreads && hello.Capabilities?.Contains(MediaProtocol.H264444SixThreads) == true)
+                capabilities = [.. capabilities, MediaProtocol.H264444SixThreads];
+        }
         bool offerQuic = datagrams is not null && (hello.IceVideo != true || iceVideo is not null);
         bool directRecovery = hello.QuicRecovery == true || directAfterTcpReconnect;
         bool recoverVideo = directRecovery || iceRecovery;
@@ -2183,7 +2188,7 @@ internal static class VideoHostSession
         string? qualityFallbackFixture = backend == "test-quality-budget"
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") : null;
         bool simulateQualityFallbackFailure = qualityFallbackFixture is "1" or "oversized";
-        using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu);
+        using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu, capabilities.Contains(MediaProtocol.H264444SixThreads));
         var clock = Stopwatch.StartNew(); long sequence = 0, previousDrops = 0; int encoderSourceWidth = 0, encoderSourceHeight = 0;
         var recovery = new PipelineRecovery();
         bool injectedCaptureLoss = false,injectedTopologyRace=false;
