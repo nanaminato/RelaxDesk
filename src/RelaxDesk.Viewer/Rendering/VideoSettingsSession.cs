@@ -186,7 +186,7 @@ public sealed partial class ViewerWindow
         int? height = preferences.VideoMaximumHeight;
         if (preferences.AutomaticVideoQuality && AllowAutomaticScaling && automaticResolutionLimit is int automaticHeight)
             height = Math.Min(height ?? automaticHeight, automaticHeight);
-        RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, height);
+        RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, height, automaticAdjustment: true);
     }
     void SetAutomaticVideoQuality(bool enabled)
     {

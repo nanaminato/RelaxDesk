@@ -212,6 +212,8 @@ try {
         Confirm ($initialViewer.Contains('PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason')) 'Packaged Viewer initial and live settings evidence missing'
         Confirm ($initialViewer.Contains('PASS bitrate pacing displayed an effective 6 FPS and recovered to the negotiated 15 FPS')) 'Packaged bitrate pacing notice evidence missing'
         Confirm ($initialViewer.Contains('PASS automatic quality skipped a capped no-op while an explicit request still received Host limits')) 'Packaged automatic quality Host ceiling evidence missing'
+        Confirm ($initialViewer.Contains('PASS follow-window resize and disable kept the Host-capped 720p generation')) 'Packaged window following Host ceiling evidence missing'
+        Confirm ($initialViewer.Contains('PASS adaptive file budget followed initial and live Host grants: 62500, 3125, 62500 bytes/s')) 'Packaged adaptive file budget evidence missing'
         $viewerProfiles = [ordered]@{
             'h264' = 'PASS actual WPF video settings mode=h264: FPS/bitrate/automatic menu, pending/cooldown/keyframe-present confirmation'
             'encoder-runtime-fallback' = 'PASS runtime hardware failure reported the new software MFT after a software frame was presented'

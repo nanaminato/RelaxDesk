@@ -585,6 +585,21 @@ public sealed partial class ViewerWindow
                             resized.DestinationY + (resized.DestinationHeight - 1) / 2d, false, out int x, out int y) ||
                         x != 32767 || y != 32767)
                         throw new IOException("Window resize changed Host configuration or displaced viewport input");
+                    window.SetFollowWindowResolution(true);
+                    await Until(() => window.windowResolutionLimit == 720 && !window.windowResolutionPending);
+                    window.Width = 1550;
+                    window.Height = 900;
+                    window.UpdateLayout();
+                    int? largerWindowLimit = window.WindowResolutionLimit();
+                    if (largerWindowLimit == 720)
+                        throw new IOException("Window fixture did not cross the Host's 720p ceiling");
+                    await Until(() => window.windowResolutionLimit == largerWindowLimit && !window.windowResolutionPending);
+                    if (model.Pending || model.Current.Generation != generationBeforeRequest)
+                        throw new IOException("Window following requested a generation already capped by the Host");
+                    window.SetFollowWindowResolution(false);
+                    if (model.Pending || model.Current.Generation != generationBeforeRequest)
+                        throw new IOException("Disabling window following requested an already capped generation");
+                    Console.WriteLine("PASS follow-window resize and disable kept the Host-capped 720p generation");
                     window.RequestVideoSettings(120, 40_000_000, 2160);
                     if (window.fileClient?.EffectiveRateLimitBytesPerSecond != 62_500)
                         throw new IOException("An unconfirmed video request changed the file budget");
