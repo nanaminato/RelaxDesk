@@ -34,7 +34,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
     IPEndPoint? listeningEndpoint;
     bool splitStack;
 
-    public async Task Run(IPAddress address, int port, bool automatic, CancellationTokenSource lifetime)
+    public async Task Run(IPAddress address, int port, bool automatic, CancellationTokenSource lifetime, IPAddress? allowedPeer = null)
     {
         if (display is not (null or "all"))
         {
@@ -80,7 +80,9 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 while (!stop.IsCancellationRequested)
                 {
                     var socket = await listener.AcceptTcpClientAsync(stop);
-                    var key = AdmissionRateLimits.AddressKey(((IPEndPoint)socket.Client.RemoteEndPoint!).Address);
+                    var peer = ((IPEndPoint)socket.Client.RemoteEndPoint!).Address;
+                    if (allowedPeer is not null && !allowedPeer.Equals(peer)) { socket.Dispose(); continue; }
+                    var key = AdmissionRateLimits.AddressKey(peer);
                     if (!TryAcquireIngress(key)) { socket.Dispose(); continue; }
                     if (!limits.Take("tls-ip", key, 60) || !limits.Take("tls-global", "", 480))
                     { ReleaseIngress(key); socket.Dispose(); continue; }

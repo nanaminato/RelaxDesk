@@ -22,6 +22,11 @@ if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerialize
 if (args is ["--status-fixture"]) { await HostStatusFixture.Run(); return; }
 if (args is ["--physical-motion-host-fixture"]) { await PhysicalMotionHostFixture.Run(); return; }
 if (args is ["--physical-motion-host-fixture", "--session-limits"]) { await PhysicalMotionHostFixture.Run(verifySessionLimits: true); return; }
+if (args is ["--physical-motion-host-fixture", "--lan", var fixtureAddress, var fixturePort, var fixtureViewer])
+{
+    await PhysicalMotionHostFixture.RunLan(fixtureAddress, fixturePort, fixtureViewer);
+    return;
+}
 if (args is ["--session-duration-contract"]) { await HostSessionDuration.Verify(); return; }
 if (args is ["--quic-port-range-contract"]) { HostMediaPorts.Verify(); return; }
 if (args is ["--candidate-relay-fixture", var candidateFixtureDevice]) { await HostStatusFixture.Run(candidateFixtureDevice); return; }

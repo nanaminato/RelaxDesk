@@ -8,7 +8,20 @@ namespace RelaxDesk.Host;
 
 internal static class PhysicalMotionHostFixture
 {
-    public static async Task Run(bool verifySessionLimits = false)
+    public static Task RunLan(string address, string port, string viewerAddress)
+    {
+        if (!IPAddress.TryParse(address, out var bind) || !IsPrivateIPv4(bind) ||
+            !IPAddress.TryParse(viewerAddress, out var peer) || !IsPrivateIPv4(peer) || bind.Equals(peer) ||
+            !int.TryParse(port, out int number) || number is < 1 or > 65535)
+            throw new ArgumentException("LAN motion verification requires distinct private IPv4 addresses and a valid Host port.");
+
+        return Run(endpoint: new IPEndPoint(bind, number), allowedPeer: peer);
+    }
+
+    static bool IsPrivateIPv4(IPAddress address) => address.GetAddressBytes() is
+        [10, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _];
+
+    public static async Task Run(bool verifySessionLimits = false, IPEndPoint? endpoint = null, IPAddress? allowedPeer = null)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         WindowsSessionAccess.EnsureAllowed();
@@ -35,7 +48,7 @@ internal static class PhysicalMotionHostFixture
                 maximumSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.Variable, 0) : null,
                 idleSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.IdleVariable, 0) : null,
                 totpPolicyStore: fixturePolicy);
-            await host.Run(IPAddress.Loopback, 0, automatic: false, lifetime);
+            await host.Run(endpoint?.Address ?? IPAddress.Loopback, endpoint?.Port ?? 0, automatic: false, lifetime, allowedPeer);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally
