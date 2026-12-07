@@ -72,8 +72,10 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync)
         {
             if (!desired.Automatic || restore || !model.Ready) return;
-            var target = automatic.Observe(sample, model.Current, desired.FramesPerSecond, desired.Bitrate, allowScaling);
-            if (target is not null) Request(target);
+            var current = model.Current;
+            var ceilings = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate, current.Generation));
+            var target = automatic.Observe(sample, current, ceilings.FramesPerSecond, ceilings.Bitrate, allowScaling);
+            if (target is not null && model.ApplyKnownHostLimits(target) != current) Request(target);
         }
     }
     void Request(VideoSettings target)

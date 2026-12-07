@@ -109,21 +109,24 @@ public sealed partial class ViewerWindow
         ApplyVideoPreferenceValues(); SavePreferences();
         RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, maximumHeight);
     }
-    void RequestVideoSettings(int fps,int bitrate,int? maximumHeight=null)
+    void RequestVideoSettings(int fps, int bitrate, int? maximumHeight = null, bool automaticAdjustment = false)
     {
         var model=videoSettingsSession;if(model is null||!model.Ready||session is null||session.IsCancellationRequested)return;
-        if(settingsCodec!=MediaCodec.H264)bitrate=model.Current.Bitrate;
+        var current = model.Current;
+        if(settingsCodec!=MediaCodec.H264)bitrate=current.Bitrate;
         if (allowVideoScaling && preferences.AutomaticVideoQuality && preferences.VideoMaximumHeight is int cap)
             maximumHeight = Math.Min(maximumHeight ?? cap, cap);
         if (followWindowResolution && windowResolutionLimit is int windowLimit)
             maximumHeight = Math.Min(maximumHeight ?? windowLimit, windowLimit);
-        if(fps!=model.Current.FramesPerSecond||bitrate!=model.Current.Bitrate||maximumHeight!=model.Current.MaximumHeight)
+        var desired = new VideoSettings(fps, bitrate, current.Generation, maximumHeight);
+        var projected = automaticAdjustment ? model.ApplyKnownHostLimits(desired) : desired;
+        if (projected != current)
         {
             var request=model.Request(fps,bitrate,maximumHeight);
             model.BindRequestSequence(++sequence);
             if(!outgoing.TryWrite(new(VideoSettingsProtocol.RequestKind,sequence,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:request)))session.Cancel();
         }
-        fileClient?.SetLinkRateCeiling(preferences.AutomaticVideoQuality ? FileTransferClient.LinkRateForVideoBitrate(bitrate) : 0);
+        fileClient?.SetLinkRateCeiling(preferences.AutomaticVideoQuality ? FileTransferClient.LinkRateForVideoBitrate(projected.Bitrate) : 0);
         RefreshVideoSettingsMenu();
     }
     void SetFollowWindowResolution(bool enabled)
@@ -207,12 +210,13 @@ public sealed partial class ViewerWindow
         if(!preferences.AutomaticVideoQuality||restoreVideoPreferences||videoSettingsSession is not { Ready:true } model||settingsCodec is null)return;
         var current = model.Current;
         sample = sample with { CpuLimitedHeight = sessionToolbar?.CpuLimitedHeight(current.Generation) ?? 0 };
+        var ceilings = model.ApplyKnownHostLimits(new(preferences.FramesPerSecond, preferences.Bitrate, current.Generation));
         var currentAdaptiveSettings = current with { MaximumHeight = automaticResolutionLimit };
-        var target = automaticQuality.Observe(sample, currentAdaptiveSettings, preferences.FramesPerSecond, preferences.Bitrate, AllowAutomaticScaling);
+        var target = automaticQuality.Observe(sample, currentAdaptiveSettings, ceilings.FramesPerSecond, ceilings.Bitrate, AllowAutomaticScaling);
         if (target is not null)
         {
             automaticResolutionLimit = target.MaximumHeight;
-            RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
+            RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight, automaticAdjustment: true);
         }
     }
     bool ReceiveVideoSettings(Packet packet,CancellationToken ct)

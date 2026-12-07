@@ -122,6 +122,15 @@ internal static class AndroidVideoSettingsTests
         settings.Pump();
         Check(sent.Count == 0 && !settings.Pending && settings.Current == negotiated &&
             settings.LimitDescription == VideoPolicy.DescribeLimits(negotiated, negotiatedLimits));
+        var adaptiveOffer = offered with { Automatic = true };
+        settings = new(negotiated, adaptiveOffer, Send, clock, allowScaling: true, initialLimits: negotiatedLimits,
+            negotiatedPreferences: adaptiveOffer);
+        settings.Presented(Frame(1));
+        for (int second = 0; second <= 30; second += 5) Sample(second, 10);
+        Check(sent.Count == 0 && settings.Current == negotiated && !settings.Pending);
+        settings.Configure(offered);
+        Check(sent.Single().VideoSettings == offered.RequestedSettings(allowScaling: true));
+        sent.Clear();
         var changedDuringConnect = new AndroidVideoPreferences(10, 1_000_000, MaximumHeight: 720);
         settings = new(negotiated, changedDuringConnect, Send, clock, allowScaling: true, initialLimits: negotiatedLimits,
             negotiatedPreferences: offered);

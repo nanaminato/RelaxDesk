@@ -551,6 +551,16 @@ public sealed partial class ViewerWindow
                         model.Limits != limits || window.image.Source is not BitmapSource { PixelWidth: 1280, PixelHeight: 720 })
                         throw new IOException("Host video policy did not constrain initial settings and output geometry");
                     int generationBeforeRequest = model.Current.Generation;
+                    var savedPreferences = window.preferences;
+                    window.preferences = savedPreferences with { AutomaticVideoQuality = true };
+                    try
+                    {
+                        for (int i = 0; i <= 6; i++)
+                            window.ObserveAutomaticVideoQuality(new(i * 5, 20, i * 75, i * 1_000_000, 0, 0));
+                        if (model.Pending || model.Current.Generation != generationBeforeRequest || model.Limits != limits)
+                            throw new IOException("Automatic quality requested a generation that the Host policy already capped");
+                    }
+                    finally { window.preferences = savedPreferences; }
                     if (window.fullScreen) window.ToggleFullScreen();
                     window.WindowState = WindowState.Normal;
                     window.Width = 600;
@@ -578,6 +588,7 @@ public sealed partial class ViewerWindow
                         model.Limits != limits || window.sessionToolbar?.VideoSettingsAction.ToolTip is not string notice ||
                         !notice.Contains("720p", StringComparison.Ordinal))
                         throw new IOException("Host video policy did not clamp and display a live settings request");
+                    Console.WriteLine("PASS automatic quality skipped a capped no-op while an explicit request still received Host limits");
                     await Until(() => model.Ready);
                     window.RequestVideoSettings(15, 100_000, 720);
                     string pacingLimit = RelaxDesk.Core.Localization.Strings.Get("Viewer.BitratePacingLimited");
