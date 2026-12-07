@@ -20,6 +20,7 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
 {
     internal string? SavedUserName { get; init; }
     internal MediaCodec? BitmapProbeCodec { get; init; }
+    internal VideoEncoderPreference? BitmapProbeEncoder { get; init; }
     internal bool BitmapProbeRgbFullFrames { get; init; }
     internal bool BitmapProbeRgbRefresh { get; init; }
     internal bool BitmapProbeRemoteMotion { get; init; }
@@ -56,10 +57,10 @@ public sealed class App : Application
         bool remoteGpu = args is ["--remote-gpu-probe", _, _, _, "tcp" or "udp" or "auto-recovery" or "tcp-settings"];
         bool markedMotion = args is ["--remote-bitmap-probe", _, _, _, _, "--office-motion"];
         bool remoteBitmap = (args.Length == 5 || markedMotion) && args[0] == "--remote-bitmap-probe" &&
-            args[4] is "h264" or "h264-444" or "rgb" or "rgb-full";
+            args[4] is "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full";
         if (args.FirstOrDefault() == "--remote-bitmap-probe" && !remoteBitmap)
         {
-            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-444|rgb|rgb-full> [--office-motion]");
+            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--office-motion]");
             Environment.ExitCode = 2;
             return;
         }
@@ -93,6 +94,7 @@ public sealed class App : Application
                         "h264-444" => MediaCodec.H264444,
                         _ => MediaCodec.H264
                     },
+                    BitmapProbeEncoder = BitmapSessionProbe.EncoderPreference(mode),
                     BitmapProbeRgbFullFrames = mode == "rgb-full",
                     BitmapProbeRemoteMotion = markedMotion
                 }
@@ -161,18 +163,18 @@ public sealed class App : Application
                     Environment.ExitCode = 2;
                 }
             }
-            else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-policy"])
+            else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-policy" or "h264-hardware-policy"])
                 ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1]);
             else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
             {
-                if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-444" or "rgb" or "rgb-full" or "rgb-refresh"])
+                if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full" or "rgb-refresh"])
                     ViewerWindow.VerifyBitmapProbe(app, motionHost, args[^1], physicalMotion: true);
-                else if (args is ["--physical-host-bitmap-motion-tls", var shapedHost, "h264" or "h264-444" or "rgb" or "rgb-full", "--downstream-mbps", var rate] &&
+                else if (args is ["--physical-host-bitmap-motion-tls", var shapedHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full", "--downstream-mbps", var rate] &&
                     int.TryParse(rate, out int mbps) && mbps is > 0 and <= 1000)
                     ViewerWindow.VerifyBitmapProbe(app, shapedHost, args[2], physicalMotion: true, downstreamMbps: mbps);
                 else
                 {
-                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>] or <Host.exe|Host.dll> rgb-refresh");
+                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>] or <Host.exe|Host.dll> rgb-refresh");
                     Environment.ExitCode = 2;
                 }
             }
@@ -412,7 +414,7 @@ public sealed partial class ViewerWindow : Window
         bool videoSettingsTest = smoke?.VideoSettingsTest == true;
         var bitmapProbe = smoke?.BitmapProbeCodec is { } probeCodec
             ? new BitmapSessionProbe(probeCodec, smoke.BitmapProbeMotion, smoke.BitmapProbeRgbFullFrames,
-                smoke.BitmapProbeRgbRefresh, smoke.BitmapProbeRemoteMotion) : null;
+                smoke.BitmapProbeRgbRefresh, smoke.BitmapProbeRemoteMotion, smoke.BitmapProbeEncoder) : null;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
             (smoke is null || smoke.RequireUdp || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;
@@ -434,7 +436,7 @@ public sealed partial class ViewerWindow : Window
         connectionPreferences ??= preferences;
         if (videoSettingsTest)
             connectionPreferences = connectionPreferences with { Gpu = true, DecodeMode = VideoDecodeMode.Auto, AutomaticVideoQuality = false };
-        var encoderPreference = connectionPreferences.EncoderPreference;
+        var encoderPreference = smoke?.BitmapProbeEncoder ?? connectionPreferences.EncoderPreference;
         VideoProfile? requestedVideoProfile = !target.RgbLossless &&
             (encoderPreference != VideoEncoderPreference.Auto || connectionPreferences.VideoGopSeconds != 0 ||
                 connectionPreferences.VideoRateControl != VideoRateControlPreference.Auto)

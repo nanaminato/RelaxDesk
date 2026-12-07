@@ -31,7 +31,7 @@ public sealed partial class ViewerWindow
             reservation.Start();
             int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
             foreach (string arg in new[] { "--shell", "127.0.0.1", port.ToString(),
-                mode == "h264-444-policy" ? "test-video-codec-policy" : "test-hardware" }) start.ArgumentList.Add(arg);
+                mode is "h264-444-policy" or "h264-hardware-policy" ? "test-video-codec-policy" : "test-hardware" }) start.ArgumentList.Add(arg);
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = verifier;
         }
         using var host = Process.Start(start) ?? throw new IOException("Bitmap probe fixture Host did not start");
@@ -51,12 +51,18 @@ public sealed partial class ViewerWindow
             if (physicalMotion && (!IPAddress.TryParse(listening.GetProperty("address").GetString(), out var address) ||
                 !IPAddress.IsLoopback(address)))
                 throw new IOException("The physical motion Host fixture must listen on loopback");
-            var codec = mode switch { "rgb" or "rgb-full" or "rgb-refresh" => MediaCodec.DeflateBgra, "h264" => MediaCodec.H264, _ => MediaCodec.H264444 };
+            var encoder = BitmapSessionProbe.EncoderPreference(mode);
+            var codec = mode switch
+            {
+                "rgb" or "rgb-full" or "rgb-refresh" => MediaCodec.DeflateBgra,
+                "h264" or "h264-hardware" or "h264-software" or "h264-hardware-policy" => MediaCodec.H264,
+                _ => MediaCodec.H264444
+            };
             using var motion = physicalMotion ? new ProductionMotionSource(integerScroll: codec == MediaCodec.DeflateBgra) : null;
             using var shaped = downstreamMbps > 0 ? new BitmapProbeTransport(port, downstreamMbps) : null;
             var window = new ViewerWindow(new("127.0.0.1", port, pin, password, Frames: BitmapSessionProbe.RequiredFrames)
                 {
-                    SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeRgbFullFrames = mode == "rgb-full",
+                    SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeEncoder = encoder, BitmapProbeRgbFullFrames = mode == "rgb-full",
                     BitmapProbeRgbRefresh = mode == "rgb-refresh",
                     BitmapProbeMotion = motion, BitmapProbeTransport = shaped
                 });

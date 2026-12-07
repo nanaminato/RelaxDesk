@@ -7,7 +7,8 @@ using RelaxDesk.Windows;
 namespace RelaxDesk.Viewer;
 
 internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null,
-    bool rgbFullFrames = false, bool verifyRgbRefresh = false, bool verifyRemoteMotion = false)
+    bool rgbFullFrames = false, bool verifyRgbRefresh = false, bool verifyRemoteMotion = false,
+    VideoEncoderPreference? expectedEncoder = null)
 {
     const int WarmupFrames = 5;
     const int SampleFrames = 60;
@@ -16,6 +17,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
     (int Width, int Height, long Display, int Video)? format;
     PipelineMetrics? metrics;
     int submitted;
+    int hardwareEncodeFrames;
     int hardwareDecodeFrames;
     int rgbTiles, rgbDeltas;
     int receivedDeltas, framesUntilRefresh;
@@ -25,6 +27,13 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
 
     public bool Complete => submitted == RequiredFrames;
     public bool ExpectsRgbDelta => expectedCodec == MediaCodec.DeflateBgra && !rgbFullFrames;
+
+    public static VideoEncoderPreference? EncoderPreference(string mode) => mode switch
+    {
+        "h264-hardware" or "h264-hardware-policy" => VideoEncoderPreference.HardwarePreferred,
+        "h264-software" => VideoEncoderPreference.SoftwareOnly,
+        _ => null
+    };
 
     public bool SkipRgbReference(MediaFrame frame)
     {
@@ -55,6 +64,12 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             Console.Error.WriteLine(message);
             throw new IOException(message);
         }
+        if (expectedEncoder is { } encoder && frame.HardwareEncoded != (encoder == VideoEncoderPreference.HardwarePreferred))
+        {
+            string message = $"Bitmap probe requested {encoder}, received {(frame.HardwareEncoded ? "hardware" : "software")} encoded H.264 at frame {frame.Sequence}";
+            Console.Error.WriteLine(message);
+            throw new IOException(message);
+        }
 
         long now = Stopwatch.GetTimestamp();
         long? paintRequested = motion?.Observe(decoded, bitmap);
@@ -67,6 +82,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         }
         if (submitted > WarmupFrames)
         {
+            if (frame.HardwareEncoded) hardwareEncodeFrames++;
             if (decoded.HardwareDecoded) hardwareDecodeFrames++;
             if (frame.Codec == MediaCodec.DeflateBgraTiles) rgbTiles++;
             if (frame.Codec == MediaCodec.DeflateBgraDelta) rgbDeltas++;
@@ -119,7 +135,7 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         var snapshot = metrics.Snapshot(0, 0);
         double elapsed = Stopwatch.GetElapsedTime(sampleStart, lastSubmit).TotalSeconds;
         Console.WriteLine(FormattableString.Invariant(
-            $"bitmap_probe codec={expectedCodec} transport=TCP/TLS size={sample.Width}x{sample.Height} frames={snapshot.Frames} fps={snapshot.Frames / elapsed:F2} hardware_decode_frames={hardwareDecodeFrames} display_generation={sample.Display} video_generation={sample.Video} submitted_application_bytes={snapshot.ApplicationBytes}"));
+            $"bitmap_probe codec={expectedCodec} transport=TCP/TLS size={sample.Width}x{sample.Height} frames={snapshot.Frames} fps={snapshot.Frames / elapsed:F2} hardware_encode_frames={hardwareEncodeFrames} hardware_decode_frames={hardwareDecodeFrames} display_generation={sample.Display} video_generation={sample.Video} submitted_application_bytes={snapshot.ApplicationBytes}"));
         if (expectedCodec == MediaCodec.DeflateBgra)
             Console.WriteLine($"bitmap_probe_rgb full={snapshot.Frames - rgbTiles - rgbDeltas} tiles={rgbTiles} delta={rgbDeltas}");
         foreach (var stage in snapshot.Stages)
