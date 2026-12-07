@@ -552,6 +552,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 6. Host 策略界面、包内裁决及安装载荷默认值已验证。干净账户安装后的物理桌面会话待复测。[Host 策略交付验证](../benchmarks/2026-12-06-host-video-policy-delivery.md)
 7. MSTSC 和 RelaxDesk 共用的输入响应靶面可由 `--input-latency-target` 启动。本机 Release 构建通过 92 项 WPF 输入契约，覆盖靶面黑白像素、F8、鼠标左键、重复输入和 F7 重置。相机帧汇总通过 6 项生成数据测试，涵盖等量试次、响应 P50/P95 和超时计数。实机同场拍摄仍待执行。[输入到发光采样](PHYSICAL-ACCEPTANCE.md#mstsc-输入到发光采样)
 8. Windows RGB 原画路径支持 TCP 差分分块。两轮同机 1440p HDR 整像素滚动对照在 60 Mbit/s 下把绘制至 WPF 提交 P95 从 376.58–376.65 ms 降到 158.84–159.39 ms。不限速时差分增加了编解码时间和提交延迟。[RGB 差分实屏回环](RGB-LOSSLESS-SETTINGS.md#windows-rgb-差分实屏回环)
+   - 独立 RGB 帧按块读取 Deflate。1440p 合成分块帧的解码 P95 从 13.35–15.03 ms 降到 9.21–10.94 ms，逐字节验证像素一致。首帧及刷新在双机会话中的收益仍待测。[独立分块解码对照](RGB-LOSSLESS-SETTINGS.md#独立-rgb-分块解码)
    - 将压缩选择移到发送线程后，不限速的 Host 编码 P50 从 14.64–15.00 ms 降到 10.47–10.77 ms，绘制至提交 P95 未改善。60 Mbit/s 下的提交 P95 两轮分别缩短 6.30 和 7.34 ms，差分帧数保持 58/60。[Host 压缩对照](RGB-LOSSLESS-SETTINGS.md#host-延后选择压缩)
    - 远程位图探针增加 `rgb-full` 和 `rgb`，采集同一链路上的 Host 采集与编码耗时、Viewer 解码与提交耗时及 RGB 帧类型。生产与试验采集节奏的同机对照保留在原画记录中。[远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection) · [采集节奏试验](RGB-LOSSLESS-SETTINGS.md#rgb-tcp-采集节奏试验)
    - 独立的 `--office-motion-target` 按物理像素滚动同一办公文字场景。远程探针使用 `--office-motion` 时只统计不同的画面标记。2560×1440 HDR 同机 TCP/TLS 回环中，4:2:0、4:4:4、整帧 RGB 和差分 RGB 均通过 5 个预热标记及 60 个测量标记，差分 RGB 检出并排除了一次重复提交。标记回绕、重复和缺失计数以及倒序、遮挡、位图不一致的拒绝也通过验证。日志位于 `build/mstsc-remote-office-motion`。[双机滚动步骤](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
