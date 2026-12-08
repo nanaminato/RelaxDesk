@@ -7,6 +7,10 @@
     <ApplicationIcon>Assets\viewer.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
+  <ItemGroup Condition="Exists('../../build/native/Release/RelaxDesk.Native.dll')">
+    <None Include="../../build/native/Release/RelaxDesk.Native.dll" Link="RelaxDesk.Native.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" />
