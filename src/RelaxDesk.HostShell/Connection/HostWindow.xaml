@@ -176,6 +176,8 @@
                             <DockPanel Margin="0,4,0,0">
                                 <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                                     <Button x:Name="start" Content="{ui:Loc Host.StartSharing}" Margin="0,4,12,4" />
+                                    <Button x:Name="PauseLocalInput" Content="{ui:Loc Host.LocalInputPause}"
+                                            Margin="0,4,12,4" IsEnabled="False" />
                                     <Button x:Name="connectionQrButton" Content="{ui:Loc Host.ConnectionQr}" Margin="0,4,12,4"
                                             IsEnabled="False" />
                                 </WrapPanel>
@@ -183,6 +185,13 @@
                                     <Hyperlink x:Name="loginLink"><Run Text="{ui:Loc Host.ConfigureLogin}" /></Hyperlink>
                                 </TextBlock>
                             </DockPanel>
+                            <TextBlock x:Name="LocalInputPauseStatus" TextWrapping="Wrap" />
+                            <WrapPanel Margin="0,4,0,0">
+                                <Button x:Name="StartVirtualDisplay" Content="{ui:Loc Host.StartVirtualDisplay}"
+                                        Margin="0,4,12,4" IsEnabled="False" />
+                                <Button x:Name="StartPrivateDisplay" Content="{ui:Loc Host.StartPrivateDisplay}"
+                                        Margin="0,4,12,4" IsEnabled="False" />
+                            </WrapPanel>
 
                             <Border Style="{StaticResource SubPanel}" Margin="0,16,0,0" Padding="14,10">
                                 <TextBlock x:Name="color" Text="{ui:Loc Host.ColorAndEncryption}" Style="{StaticResource Overview}" FontSize="12" Margin="0" />

@@ -78,7 +78,8 @@ internal static class VideoHostSession
         SingleSessionAdmission.Lease? lease=null, SingleSessionAdmission? admission=null,
         WindowsDisplaySelection? testDisplay=null, WindowsDisplaySelection? lockedDisplay=null, ShellBridge.Session? shellSession=null,
         Func<string?>? commitAdmission=null, HostMicrophoneDriver? microphoneDriver = null, bool splitStack = false,
-        string? deviceFingerprint = null, HostSessionDeadline? sessionDeadline = null, bool chromaShortGopFixture = false)
+        string? deviceFingerprint = null, HostSessionDeadline? sessionDeadline = null, bool chromaShortGopFixture = false,
+        string? expectedDisplayIdentity = null)
     {
         var recordInputActivity = sessionDeadline?.RecordInput;
         var certificate = identity.Certificate;
@@ -141,7 +142,7 @@ internal static class VideoHostSession
         }
         else originalDesktop?.EnsureAllowed();
         bool independentOnly = false;
-        var displaySelection=synthetic?testDisplay:lockedDisplay??WindowsDisplaySelection.ForSharing(selectedDisplay, out independentOnly);
+        var displaySelection=synthetic?testDisplay:lockedDisplay??WindowsDisplaySelection.ForSharing(selectedDisplay, out independentOnly, expectedDisplayIdentity);
         string? fixtureDisplayMode = synthetic && backend == "test-displays"
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_INDEPENDENT_DISPLAYS") : null;
         bool fixtureSustainedDisplay = fixtureDisplayMode == "4k-bitmap-sustained";
@@ -1962,7 +1963,9 @@ internal static class VideoHostSession
                     double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;
                     Interlocked.Add(ref mediaSentBytes, frameBytes);
                     metrics.Frame(frameBytes);
-                    firstFrameSent.TrySetResult();
+                    if (firstFrameSent.TrySetResult() && expectedDisplayIdentity is not null &&
+                        shellSessionId is { } virtualDisplaySession)
+                        ShellBridge.Emit("virtual-display-frame-sent", sessionId: virtualDisplaySession);
                     if (usingStandby && !usingRecoveredUdp) firstStandbyFrameSent.TrySetResult();
                 }
             }

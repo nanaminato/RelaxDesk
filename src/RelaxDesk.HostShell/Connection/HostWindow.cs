@@ -81,6 +81,9 @@ internal sealed partial class HostWindow:Window
         ConfigureSettingsWindow(openLogs, "Host.DiagnosticsAndLogs", CreateDiagnosticsPanel());
         ConfigureLanguageSelector();
         ConfigureDirectoryPresence();
+        ConfigureStopSharingShortcut();
+        ConfigureLocalInputPause();
+        ConfigureVirtualDisplaySharing();
 
         connectionNavigation.Click += (_, _) => ShowPage(false);
         settingsNavigation.Click += (_, _) => ShowPage(true);
@@ -98,7 +101,7 @@ internal sealed partial class HostWindow:Window
         };
         allow.Click+=async(_,_)=>await Decide(true);deny.Click+=async(_,_)=>await Decide(false);
         Host.Changed+=change=>Dispatcher.BeginInvoke(()=>Changed(change));Host.Diagnostic+=line=>Dispatcher.BeginInvoke(()=>{logs.Text=string.Join(Environment.NewLine,Host.Snapshot());if(!Host.Running)return;if(line.StartsWith("producer_error")||line.StartsWith("Session ended:")||line.StartsWith("clipboard_")||line.StartsWith("file_transfer_disabled"))detail.Text=line;if(line.StartsWith("audio_disabled")){LocalizedText.Bind(detail,"Text","Ui.AudioSession.Text164");}});
-        Closing+=async(_,e)=>{if(ServiceSetupBusy||lockedAccessBusy){e.Cancel=true;LocalizedText.Bind(serviceSetupNotice,"Text","Ui.HostWindow.Text353");return;}CancelRecovery();if(!Host.Running&&serviceAgent is null&&serviceAttempt is null&&serviceWatch is null)return;e.Cancel=true;if(closing)return;closing=true;await DisconnectService();await StopSharing();Close();};
+        Closing+=async(_,e)=>{if(ServiceSetupBusy||lockedAccessBusy){e.Cancel=true;LocalizedText.Bind(serviceSetupNotice,"Text","Ui.HostWindow.Text353");return;}CancelRecovery();if(!Host.Running&&serviceAgent is null&&serviceAttempt is null&&serviceWatch is null&&virtualDisplayGuard is null)return;e.Cancel=true;if(closing)return;closing=true;await DisconnectService();await StopSharing();Close();};
     }
     bool showingSettings;
     void ConfigureLanguageSelector()
@@ -249,7 +252,8 @@ internal sealed partial class HostWindow:Window
         }));
     internal async Task StartSharing(string? address=null,int? number=null,string backend="auto",bool recovering=false)
     {
-        if(ServiceSetupBusy || savingLogin || checkingInputDeployment || Host.Running)return;
+        if(ServiceSetupBusy || savingLogin || checkingInputDeployment || Host.Running ||
+            openingVirtualDisplay && virtualSharingDisplay is null)return;
         if(!recovering){if(RestartPending)return;desktopNotice=null;hostTokenDenied=false;}
         if(ServiceRequired&&!ServiceReady){LocalizedText.Bind(state,"Text","Ui.HostWindow.Text311");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text454");UpdateServiceControls();return;}
         if (InputDeploymentForVerification is not null && !await CheckInputDeployment()) return;
@@ -268,7 +272,9 @@ internal sealed partial class HostWindow:Window
                 SessionRdpAttach.Allow();
                 Host.RecordLifecycle("sharing_intent enabled=true source=user");
             }
-            if(address is not null)ip.Text=address;if(number.HasValue)port.Text=number.Value.ToString();if(!int.TryParse(port.Text,out int selected))throw new ArgumentException(Strings.Get("Ui.HostWindow.Text398"));ip.IsEnabled=port.IsEnabled=start.IsEnabled=false;SetDisplayConfigurationEnabled(false);LocalizedText.Bind(state,"Text","Ui.HostWindow.Text350");await Host.Start(application,ip.Text.Trim(),selected,backend,selectedFileRoot,SelectedDisplay,loginVerifierForTests,ServiceRequired);}
+            if (openingVirtualDisplay && (virtualSharingDisplay is null || virtualDisplayGuard is not { HasExited: false }))
+                throw new IOException(Strings.Get("Host.VirtualDisplayTimeout"));
+            if(address is not null)ip.Text=address;if(number.HasValue)port.Text=number.Value.ToString();if(!int.TryParse(port.Text,out int selected))throw new ArgumentException(Strings.Get("Ui.HostWindow.Text398"));ip.IsEnabled=port.IsEnabled=start.IsEnabled=false;SetDisplayConfigurationEnabled(false);LocalizedText.Bind(state,"Text","Ui.HostWindow.Text350");await Host.Start(application,ip.Text.Trim(),selected,backend,selectedFileRoot,virtualSharingDisplay ?? SelectedDisplay,loginVerifierForTests,ServiceRequired,virtualSharingIdentity);}
         catch(Exception e){if(!recovering)sharingRequested=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text287");detail.Text=e.Message;ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);}
         finally{UpdateServiceControls();}
     }
@@ -325,6 +331,7 @@ internal sealed partial class HostWindow:Window
         DirectoryListening(null);
         if (stoppingSharing) return;
         stoppingSharing = true;
+        EndLocalInputPause();
         sharingRequested = false;
         Host.RecordLifecycle("sharing_intent enabled=false source=stop");
         SessionRdpAttach.Stop(suppress: true);
@@ -333,7 +340,7 @@ internal sealed partial class HostWindow:Window
         UpdateServiceControls();
         try { await Host.Stop(); }
         catch (Exception error) { detail.Text = error.Message; }
-        finally { stoppingSharing = false; UpdateServiceControls(); }
+        finally { await EndVirtualDisplay(); stoppingSharing = false; UpdateServiceControls(); }
     }
     internal Task DisconnectSession()=>displayedSessionId is {} id?Host.Disconnect(id):Task.CompletedTask;
     void Changed(HostEvent change)
@@ -468,6 +475,9 @@ internal sealed partial class HostWindow:Window
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text345");
                 LocalizedText.Bind(detail,"Text",fullControlRequest ? "Ui.HostWindow.Text411" : "Ui.HostWindow.Text180");
                 break;
+            case "virtual-display-frame-sent" when activeInput && displayedSessionId is not null && displayedSessionId == change.SessionId:
+                _ = ActivatePrivateDisplay();
+                break;
             case "color":
                 try
                 {
@@ -485,6 +495,12 @@ internal sealed partial class HostWindow:Window
                 if(kind=="ended"&&change.ExitCode==WorkerRestartBudget.DllInitializationFailed)
                     LocalizedText.Bind(detail,"Text","Host.DllInitializationFailed");
                 break;
+        }
+        if (virtualDisplayGuard is not null && (kind is "ended" or "stopped" ||
+            kind == "session-ended" && displayedSessionId is null))
+        {
+            _ = StopSharing();
+            return;
         }
         UpdateConnectedDeviceTrust();
         UpdateServiceControls();

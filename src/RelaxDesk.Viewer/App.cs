@@ -18,7 +18,9 @@ namespace RelaxDesk.Viewer;
 
 public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerprint, string Token, string Renderer = "cpu", bool HardwareDecode = true, int Frames = 60, bool ExerciseWindow = false, bool RequireGpu = false, bool CloseWhileStreaming = false, bool FixedMediaBudget = false, bool SimulateDeviceLoss = false, bool SimulateGap = false, bool IdleRepaintTest = false, bool IdleSessionTest = false, string? ConnectionCode = null, bool ReconnectTest = false, bool RequireUdp=false, bool DesktopSample=false, bool AutoRecoveryTest=false)
 {
+    [System.Text.Json.Serialization.JsonInclude]
     internal string? SavedUserName { get; init; }
+    public long RequiredDisplayGeneration { get; init; }
     internal MediaCodec? BitmapProbeCodec { get; init; }
     internal VideoEncoderPreference? BitmapProbeEncoder { get; init; }
     internal int? BitmapProbeFrameRate { get; init; }
@@ -346,6 +348,9 @@ public sealed partial class ViewerWindow : Window
         };
         if (smoke is not null)
         {
+            if (smoke.RequiredDisplayGeneration > 0)
+                sessionDeviceKeyForVerification = () => System.Security.Cryptography.ECDsa.Create(
+                    System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
             ShowActivated = false; Topmost = true; gpuRendering.IsChecked = smoke.Renderer == "gpu"; host.Text = smoke.Host; port.Text = smoke.Port.ToString(); fingerprint.Text = smoke.Fingerprint; token.Password = smoke.Token;
             if (smoke.VideoSettingsTest) pictureMode.SelectedIndex = 0;
             if (smoke.BitmapProbeCodec is { } probeCodec)
@@ -592,7 +597,8 @@ public sealed partial class ViewerWindow : Window
                     correlationId: diagnosticId);
             }
             metrics.Frame(0); double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;
-            int count = Interlocked.Increment(ref smokeFrames);
+            int count = smoke?.RequiredDisplayGeneration is > 0 &&
+                frame.DisplayGeneration < smoke.RequiredDisplayGeneration ? 0 : Interlocked.Increment(ref smokeFrames);
             void Update()
             {
                 if(!ReferenceEquals(session,cancellation)||cancellation.IsCancellationRequested)return;
@@ -600,6 +606,8 @@ public sealed partial class ViewerWindow : Window
                 {
                 InjectPipelineFault("viewer-update");
                 if(!AcceptVideoFrame(frame))return;
+                if (count == 1 && smoke?.RequiredDisplayGeneration is > 0)
+                    Console.WriteLine($"WPF presented display generation {frame.DisplayGeneration}: {frame.Width}x{frame.Height}");
                 SetViewportVideoSize(frame.Width,frame.Height);if(gpu&&drawnViewport is not null)ViewportDrawn(drawnViewport);
                 LocalizedText.Bind(status,"Text","Viewer.StatusConnectedFormat",frame.Width,frame.Height,Strings.Get(gpu ? "Viewer.DisplayModeGpu" : "Viewer.DisplayModeCompat"));
                 string? fallback = target.H264444 && frame.Codec != MediaCodec.H264444

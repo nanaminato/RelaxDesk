@@ -2,6 +2,7 @@ using RelaxDesk.SharedUI;
 using System.Windows;
 using System.Windows.Controls;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows;
 
 namespace RelaxDesk.HostShell;
@@ -30,9 +31,14 @@ internal sealed partial class HostWindow
         if(Host.Running||RestartPending||enumeratingDisplays)return;enumeratingDisplays=true;refreshDisplays.IsEnabled=false;
         try
         {
-            string? selected=SelectedDisplay;var displays=await Task.Run(()=>WindowsDisplays.Enumerate());if(Host.Running||RestartPending)return;
+            string? selected = SelectedDisplay;
+            var (displays, virtualDisplays) = await Task.Run(() => (WindowsDisplays.Enumerate(), WindowsDisplays.ReadVirtualDisplayIds()));
+            if (Host.Running || RestartPending) return;
             displayChoice.Items.Clear();displayChoice.Items.Add(LocalizedText.Bind(new ComboBoxItem{Tag=null},"Content","Ui.DisplaySettings.Text081"));
-            foreach(var display in displays)displayChoice.Items.Add(LocalizedText.Bind(LocalizedText.Bind(new ComboBoxItem{Tag=display.Id},"Content",()=>display.ToString()),"ToolTip","Ui.DisplaySettings.Text161",display.Bounds.X,display.Bounds.Y,display.Rotation));
+            foreach (var display in displays)
+                displayChoice.Items.Add(LocalizedText.Bind(LocalizedText.Bind(new ComboBoxItem { Tag = display.Id }, "Content",
+                    () => virtualDisplays.Contains(display.Id) ? Strings.Format("Host.VirtualDisplayChoice", display) : display.ToString()),
+                    "ToolTip", "Ui.DisplaySettings.Text161", display.Bounds.X, display.Bounds.Y, display.Rotation));
             var union = DisplayTopology.Union(displays);
             if (DisplayTopology.FitsFrame(union) || displays.All(display => DisplayTopology.FitsFrame(display.Bounds)))
                 displayChoice.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = "all" }, "Content", "Ui.DisplaySettings.Text118", union.Width, union.Height));

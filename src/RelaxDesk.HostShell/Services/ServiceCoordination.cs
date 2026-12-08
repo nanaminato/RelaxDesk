@@ -58,13 +58,16 @@ internal sealed partial class HostWindow
     }
     void UpdateServiceControls()
     {
-        useService.IsEnabled=!Host.Running&&!serviceConnecting&&!serviceCleaning&&!closing&&!ServiceSetupBusy;
+        useService.IsEnabled=!Host.Running&&!serviceConnecting&&!serviceCleaning&&!closing&&!ServiceSetupBusy&&virtualDisplayGuard is null&&!openingVirtualDisplay;
         connectService.IsEnabled=ServiceRequired&&!Host.Running&&!serviceConnecting&&!serviceCleaning&&!ServiceReady&&!closing&&!ServiceSetupBusy;
         bool sharing = Host.Running || RestartPending;
+        UpdateStopSharingShortcut();
+        UpdateLocalInputPause();
         LocalizedText.Bind(start,"Content",()=>sharing ? Strings.Get("Host.StopSharing") : Strings.Get("Host.StartSharing"));
         start.Style = (Style)Resources[sharing ? "DangerButton" : "PrimaryButton"];
         start.IsEnabled = !closing && !stoppingSharing && (sharing ||
-            !savingLogin && !checkingInputDeployment && !serviceConnecting && !serviceCleaning && !ServiceSetupBusy && (!ServiceRequired || ServiceReady));
+            !openingVirtualDisplay && !savingLogin && !checkingInputDeployment && !serviceConnecting && !serviceCleaning && !ServiceSetupBusy && (!ServiceRequired || ServiceReady));
+        UpdateVirtualDisplaySharing();
         saveLogin.IsEnabled=!Host.Running&&!savingLogin&&!RestartPending&&!closing;
         UpdateServiceSetupControls();
         UpdateRecoveryControls();

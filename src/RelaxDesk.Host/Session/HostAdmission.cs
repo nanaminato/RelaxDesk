@@ -14,7 +14,7 @@ namespace RelaxDesk.Host;
 internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shell, PasswordVerifier password,
     string backend, string? fileRoot, FileTransferResumeStore? resumes, string? display, CancellationToken stop,
     DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null, TimeSpan? idleSessionDuration = null,
-    WindowsTotpPolicyStore? totpPolicyStore = null, bool chromaShortGopFixture = false)
+    WindowsTotpPolicyStore? totpPolicyStore = null, bool chromaShortGopFixture = false, string? expectedDisplayIdentity = null)
 {
     readonly AttachmentRouter attachments = new();
     readonly SingleSessionAdmission sessions = new();
@@ -498,7 +498,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, fileRoot,
                     scope, lifetime.Token, resumes, display, attachments, lease, sessions, commitAdmission: CommitAdmission,
                     splitStack: splitStack, deviceFingerprint: device, microphoneDriver: microphoneDriver,
-                    sessionDeadline: lifetime, chromaShortGopFixture: chromaShortGopFixture);
+                    sessionDeadline: lifetime, chromaShortGopFixture: chromaShortGopFixture, expectedDisplayIdentity: expectedDisplayIdentity);
             }
             finally { ShellBridge.Emit("session-ended", sessionId: scope.Id); }
         }
@@ -531,7 +531,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         string? reason = snapshot.Denial;
         if (reason is null)
         {
-            try { _ = WindowsDisplaySelection.ForSharing(display, out _); return true; }
+            try { _ = WindowsDisplaySelection.ForSharing(display, out _, expectedDisplayIdentity); return true; }
             catch (Exception error) when (error is IOException or InvalidDataException or System.Runtime.InteropServices.ExternalException)
             {
                 HostSessionLog.Write($"display_unavailable error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");

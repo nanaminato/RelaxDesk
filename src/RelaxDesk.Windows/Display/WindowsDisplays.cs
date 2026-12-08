@@ -19,6 +19,12 @@ public static class WindowsDisplays
         try{return EnumerateNative();}
         catch(Exception error)when(error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException){return WindowsMonitorMetadata.Enumerate();}
     }
+    public static IReadOnlySet<string> ReadVirtualDisplayIds()
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        DisplayDeviceIdentities.Read(out _, ids);
+        return ids;
+    }
     static DisplayInfo[] EnumerateNative()
     {
         var buffer=new NativeDisplay[DisplayTopology.MaximumDisplays];NativeMethods.Check(rd_display_list(buffer,(uint)buffer.Length,out uint count,1));
@@ -41,8 +47,15 @@ public sealed class WindowsDisplaySelection
     public DisplayInfo[] Topology=>snapshot.ToArray();
     public WindowsDisplaySelection Select(string device)=>new(snapshot,device);
     public WindowsDisplaySelection(string? device):this(WindowsDisplays.Enumerate(),device){}
-    public static WindowsDisplaySelection ForSharing(string? device, out bool independentOnly) =>
-        ForSharing(WindowsDisplays.Enumerate(), device, out independentOnly);
+    public static WindowsDisplaySelection ForSharing(string? device, out bool independentOnly, string? expectedIdentity = null)
+    {
+        var displays = WindowsDisplays.Enumerate();
+        if (expectedIdentity is not null && (device is null or "all" ||
+            displays.Count(item => item.Identity == expectedIdentity) != 1 ||
+            !displays.Any(item => item.Id.Equals(device, StringComparison.OrdinalIgnoreCase) && item.Identity == expectedIdentity)))
+            throw new IOException("The authorized virtual display is no longer available.");
+        return ForSharing(displays, device, out independentOnly);
+    }
 
     public static WindowsDisplaySelection ForSharing(DisplayInfo[] displays, string? device, out bool independentOnly)
     {

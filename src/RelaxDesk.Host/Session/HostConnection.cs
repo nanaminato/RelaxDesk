@@ -163,7 +163,7 @@ internal static class HostConnection
         AdminInputConnection? lockedWorker = null, WindowsDisplaySelection? lockedDisplay = null,
         Func<string?>? commitAdmission = null, bool splitStack = false, string? deviceFingerprint = null,
         HostMicrophoneDriver? microphoneDriver = null, HostSessionDeadline? sessionDeadline = null,
-        bool chromaShortGopFixture = false)
+        bool chromaShortGopFixture = false, string? expectedDisplayIdentity = null)
     {
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         await using var elevated = lockedWorker ?? (synthetic && hello.DeviceKey is not null && backend is ("test-admin-lifecycle" or "test-admin-worker-loss")
@@ -202,7 +202,7 @@ internal static class HostConnection
             availableFeatures, selectedFileRoot,fileResumes,selectedDisplay,elevated,shell?.Id,attachments,lease,admission,
             lockedDisplay: lockedDisplay, shellSession: shell, commitAdmission: commitAdmission, splitStack: splitStack,
             deviceFingerprint: deviceFingerprint, microphoneDriver: microphoneDriver, sessionDeadline: sessionDeadline,
-            chromaShortGopFixture: chromaShortGopFixture);
+            chromaShortGopFixture: chromaShortGopFixture, expectedDisplayIdentity: expectedDisplayIdentity);
     }
 
     internal static async Task<string> VerifyDeviceIdentity(SslStream tls, X509Certificate2 certificate, string publicKey,

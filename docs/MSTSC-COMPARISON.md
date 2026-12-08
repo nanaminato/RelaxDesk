@@ -442,9 +442,21 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 
 ### Host 隐私候选评估
 
-- **本机黑屏。** `SC_MONITORPOWER` 控制显示器电源状态。`SetWindowDisplayAffinity` 控制 DWM 下本进程顶层窗口能否被采集，不能凭 API 契约证明所有本机屏幕持续遮挡时，远端仍能完整看到原桌面。IddCx 可提供虚拟输出，但需要额外显示驱动和拓扑恢复流程。暂缓把这些方式作为共享选项，实机需要同时观察本机各屏、远端采集、唤醒和显示器热插拔。[显示器电源](https://learn.microsoft.com/en-us/windows/win32/menurc/wm-syscommand) · [窗口显示关联](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity) · [间接显示驱动](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/indirect-display-driver-model-overview)
-- **暂停本地键鼠。** `BlockInput` 会使本机操作者无法通过常规键鼠点击「停止共享」。释放与注入还受线程所有权约束。Windows 提供安全注意序列和阻止线程退出后的释放机制。当前普通输入和提权输入可经过不同进程，现有 Host 界面撤销也依赖本机输入，因此暂缓接入。[BlockInput](https://learn.microsoft.com/zh-cn/windows/win32/api/winuser/nf-winuser-blockinput)
-- **会话约束。** 首次连接批准、受信任设备和 TOTP 只授权已有会话能力。若后续试行隐私选项，由本机对当次会话另行确认，且本机能随时撤销。断开、超时、锁屏、会话切换或工作进程退出后恢复显示和本地输入，重连需要重新确认。
+[#19](https://github.com/nanaminato/RelaxDesk/issues/19) 的目标是物理输入控制、隐私屏和虚拟显示器。临时仅观看属于目标外。
+
+Host 开始共享时尝试在当前 Windows 桌面注册 `Ctrl+Alt+Shift+Esc`。注册成功时，「停止共享」按钮的提示会显示快捷键。按下后执行与按钮同一套停止流程，撤销当前连接并取消自动恢复。系统拒绝注册时，继续使用「停止共享」按钮。
+
+在已解锁的物理控制台进行普通共享时，Host 可发起「暂停本机键鼠」。确认对话框后须在十秒内按 Host 键盘的 F11，其余键和鼠标按钮须先释放。普通桌面消息路径的本机键鼠输入最多暂停 60 秒，Windows 标明为注入的输入继续通过。Host 实体 F12 解除暂停并停止共享。超时、会话结束、锁屏、桌面切换或退出会释放钩子，自动重连不会重新启用暂停。该模式需要在 Windows Home 实机按实体键验证，含远端输入、F12、超时、锁屏、断开和关闭 Host。
+
+可在普通权限的交互控制台运行 `RelaxDesk.HostShell.exe --local-input-console-lab <新日志路径>` 验证 Windows 钩子。先点测试窗口并按 F8 记录基线。按 F9，再按 F11 启用屏蔽。窗口会通过 Host 的输入注入路径送入 F7，日志应记录 F7；此时再次按 F8 并点击窗口，日志应没有这两项。按 F12 后再次按 F8 并点击，日志应记录两项恢复输入。也可省略 F12，等待 60 秒验证超时恢复。虚拟机控制台复测时应在 VMware 窗口内操作。
+
+2026-12-08 在 Windows 11 Home 的 VMware 控制台完成两轮人工输入验收。F11 屏蔽期间，来宾测试窗口未收到本机 F8 和点击，仍收到 Host 输入注入路径发送的 F7。F12 和 60 秒到期后，来宾重新收到 F8 和点击。
+
+Host 可以创建会话专用虚拟显示器并单独共享。隐私共享在 Viewer 获批并开始出画后，才将 Windows 切换为仅虚拟输出。结束时恢复原显示拓扑。驱动构建、签名、安装与实机验收见 [虚拟显示器与隐私共享](VIRTUAL-DISPLAY.md)。
+
+- **本机隐私屏。** 使用间接显示驱动和临时显示拓扑切换。实机需要同时观察各物理输出、远端虚拟屏画面和异常退出后的恢复。[间接显示驱动](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/indirect-display-driver-model-overview)
+- **暂停本地键鼠。** 有时限的 Host 界面钩子覆盖当前普通交互桌面的键鼠消息路径；它不参与系统安全桌面或驱动级输入过滤。[键盘钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc) · [鼠标钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelmouseproc)
+- **会话约束。** 首次连接批准、受信任设备和 TOTP 沿用原有授权流程。隐私共享需由本机为当前会话单独确认。结束、锁屏或退出后释放会话资源，重新开启需再次确认。
 - **已验证的现有路径。** `--session-access` 的合成 TLS 回环验证断开及输入工作进程失效后释放已按住的输入，并要求重新批准。`--session-unavailable` 的五组回环验证锁屏、会话变更和桌面暂停超时后的终止通知及原生资源归零。另通过 12 项工作进程重启检查。日志在 `build/mstsc-privacy-assessment`。物理遮挡、物理键鼠阻止及恢复仍需现场验证。
 
 ## 8. UI 信息架构

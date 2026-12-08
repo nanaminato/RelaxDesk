@@ -43,7 +43,7 @@ internal sealed class HostProcess
         }
     }
     internal ValueTask CloseLog() => lifecycle.IsValueCreated ? lifecycle.Value.DisposeAsync() : ValueTask.CompletedTask;
-    public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,RelaxDesk.Core.PasswordVerifier? testVerifier=null,bool serviceInput=false)
+    public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,RelaxDesk.Core.PasswordVerifier? testVerifier=null,bool serviceInput=false, string? displayIdentity=null)
     {
         if(Running) throw new InvalidOperationException(Strings.Get("Ui.HostProcess.Text122"));
         if(!HostListenAddress.TryParseSelection(ip,out var address,out _)||port is <1 or >65535)throw new ArgumentException(Strings.Get("Ui.HostProcess.Text464"));
@@ -58,6 +58,7 @@ internal sealed class HostProcess
         fileRootConfigured=!string.IsNullOrWhiteSpace(fileRoot);
         if(fileRootConfigured){start.ArgumentList.Add("--file-root");start.ArgumentList.Add(Path.GetFullPath(fileRoot!));}
         if(display is not null){start.ArgumentList.Add("--display");start.ArgumentList.Add(display);}
+        if(displayIdentity is not null){start.ArgumentList.Add("--display-identity");start.ArgumentList.Add(displayIdentity);}
         foreach(string value in new[]{ip,port.ToString(),backend})start.ArgumentList.Add(value);
         stopping=false;Pending=false;SessionId=null;Lines.Clear();
         RestrictedHostLaunch.Child child;

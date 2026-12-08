@@ -8,6 +8,7 @@ namespace RelaxDesk.Windows;
 // an OS device-instance identifier, not hardware attestation or an EDID serial.
 internal static class DisplayDeviceIdentities
 {
+    const uint IndirectVirtualOutput = 17; // DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL
     [StructLayout(LayoutKind.Sequential)]struct Luid{public uint Low;public int High;}
     [StructLayout(LayoutKind.Sequential)]struct Source{public Luid Adapter;public uint Id,Mode,Status;}
     [StructLayout(LayoutKind.Sequential)]struct Target{public Luid Adapter;public uint Id,Mode,Technology,Rotation,Scaling,RefreshNumerator,RefreshDenominator,ScanLine,Available,Status;}
@@ -25,7 +26,7 @@ internal static class DisplayDeviceIdentities
     [DllImport("user32.dll")]static extern int QueryDisplayConfig(uint flags,ref uint paths,[Out] DisplayPath[] pathArray,ref uint modes,[Out] DisplayMode[] modeArray,nint topology);
     [DllImport("user32.dll",EntryPoint="DisplayConfigGetDeviceInfo")]static extern int SourceInfo(ref SourceName source);
     [DllImport("user32.dll",EntryPoint="DisplayConfigGetDeviceInfo")]static extern int TargetInfo(ref TargetName target);
-    public static Dictionary<string,string> Read(out int status)
+    public static Dictionary<string,string> Read(out int status, HashSet<string>? virtualDisplays = null)
     {
         var identities=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);status=0;
         for(int retry=0;retry<3;retry++)
@@ -34,17 +35,25 @@ internal static class DisplayDeviceIdentities
             if(paths>128||modes>256){status=87;return identities;}
             var pathBuffer=new DisplayPath[Math.Max(1,paths)];var modeBuffer=new DisplayMode[Math.Max(1,modes)];
             status=QueryDisplayConfig(2,ref paths,pathBuffer,ref modes,modeBuffer,0);if(status==122)continue;if(status!=0)return identities;
-            var mappings=new List<(string Name,string Identity)>();
+            var mappings=new List<(string Name,string Identity,bool Virtual)>();
             foreach(var path in pathBuffer.Take((int)paths))
             {
                 var source=new SourceName{Header=new(){Type=1,Size=(uint)Marshal.SizeOf<SourceName>(),Adapter=path.Source.Adapter,Id=path.Source.Id}};
                 var target=new TargetName{Header=new(){Type=2,Size=(uint)Marshal.SizeOf<TargetName>(),Adapter=path.Target.Adapter,Id=path.Target.Id}};
                 if(SourceInfo(ref source)!=0||TargetInfo(ref target)!=0||string.IsNullOrWhiteSpace(source.Name)||string.IsNullOrWhiteSpace(target.Path))continue;
-                mappings.Add((source.Name,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target.Path.ToUpperInvariant())))));
+                bool isVirtual = virtualDisplays is not null && (path.Target.Technology == IndirectVirtualOutput ||
+                    DisplayTopologyLease.IsRelaxDeskAdapter(path.Target.Adapter.Low, path.Target.Adapter.High));
+                mappings.Add((source.Name,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target.Path.ToUpperInvariant()))),isVirtual));
             }
             // Mirrored/ambiguous sources do not receive an invented unique identity.
             foreach(var group in mappings.GroupBy(pair=>pair.Name,StringComparer.OrdinalIgnoreCase))
-                if(group.Count()==1&&mappings.Count(pair=>pair.Identity==group.Single().Identity)==1)identities.Add(group.Key,group.Single().Identity);
+            {
+                if (group.Count() != 1) continue;
+                var display = group.Single();
+                if (mappings.Count(pair => pair.Identity == display.Identity) != 1) continue;
+                identities.Add(group.Key, display.Identity);
+                if (display.Virtual) virtualDisplays?.Add(group.Key);
+            }
             return identities;
         }
         status=122;return identities;

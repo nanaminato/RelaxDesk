@@ -7,6 +7,20 @@ public sealed class App:Application
     [STAThread] public static void Main(string[] args)
     {
         if(args is ["--version"]){Console.WriteLine(BuildIdentity.Version);return;}
+        if(args is ["--virtual-display-preflight"]){Environment.ExitCode=VirtualDisplayGuard.Preflight();return;}
+        if(args is ["--local-input-console-lab", var localInputLabOutput])
+        { LocalInputConsoleVerification.Run(new App(), localInputLabOutput);return; }
+        if(args is ["--virtual-display-lab"])
+        { Environment.ExitCode=VirtualDisplayVerification.Run().GetAwaiter().GetResult();return; }
+        if(args is ["--virtual-display-host-lab", var displayLabHost])
+        { Environment.ExitCode=VirtualDisplayVerification.Run(displayLabHost).GetAwaiter().GetResult();return; }
+        if(args is ["--virtual-display-host-lab", var displayWpfHost, var displayWpfViewer])
+        { Environment.ExitCode=VirtualDisplayVerification.Run(displayWpfHost, displayWpfViewer).GetAwaiter().GetResult();return; }
+        if(args is ["--virtual-display-lab-owner"])
+        { Environment.ExitCode=VirtualDisplayVerification.RunOwner().GetAwaiter().GetResult();return; }
+        if(args is ["--virtual-display-guard", "private" or "extended", var displayPipe, var displayParent] &&
+            uint.TryParse(displayParent, out uint displayParentPid))
+        { Environment.ExitCode = VirtualDisplayGuard.Run(args[1] == "private", displayPipe, displayParentPid); return; }
         if(args is ["--uac-consent-request"]){Environment.ExitCode=UacConsentTrigger.Request();return;}
         if(args is ["--uac-consent-trigger",var triggerOutput]){Environment.ExitCode=UacConsentTrigger.Trigger(triggerOutput);return;}
         if(args is ["--restricted-host-contracts",var restrictedContractHost])

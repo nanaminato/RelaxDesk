@@ -51,15 +51,32 @@ public sealed partial class ViewerWindow
     }
     internal ScreenRect FullscreenMonitorBounds()
     {
+        if (TryFullscreenMonitorBounds(out var bounds)) return bounds;
+        throw new InvalidOperationException("The current display bounds are unavailable.");
+    }
+    bool TryFullscreenMonitorBounds(out ScreenRect bounds)
+    {
         var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(fullScreen && fullscreenMonitor != 0 ? fullscreenMonitor : MonitorFromWindow(new WindowInteropHelper(this).Handle, 2), ref info))
-            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        return info.Monitor;
+        nint monitor = fullScreen ? fullscreenMonitor : 0;
+        if (monitor == 0 || !GetMonitorInfo(monitor, ref info))
+        {
+            monitor = MonitorFromWindow(new WindowInteropHelper(this).Handle, 2);
+            if (monitor == 0 || !GetMonitorInfo(monitor, ref info))
+            {
+                bounds = default;
+                return false;
+            }
+            if (fullScreen) fullscreenMonitor = monitor;
+        }
+        bounds = info.Monitor;
+        return true;
     }
     nint FullscreenMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (!fullScreen || message != 0x24) return 0;
-        var bounds = FullscreenMonitorBounds();
+        if (!fullScreen) return 0;
+        if (message == 0x007E) // WM_DISPLAYCHANGE
+            Dispatcher.BeginInvoke(ApplyFullscreenBounds, DispatcherPriority.Loaded);
+        if (message != 0x0024 || !TryFullscreenMonitorBounds(out var bounds)) return 0;
         var info = Marshal.PtrToStructure<MinMaxInfo>(lParam);
         info.MaxPosition = new() { X = 0, Y = 0 };
         info.MaxSize = info.MaxTrack = new() { X = bounds.Right - bounds.Left, Y = bounds.Bottom - bounds.Top };
@@ -71,7 +88,7 @@ public sealed partial class ViewerWindow
         applyingFullscreenBounds = true;
         try
         {
-            var bounds = FullscreenMonitorBounds();
+            if (!TryFullscreenMonitorBounds(out var bounds)) return;
             // Use the monitor rectangle, never the work area left by the taskbar.
             // Other local windows must remain accessible when viewer input is released.
             SetWindowPos(new WindowInteropHelper(this).Handle, 0, bounds.Left, bounds.Top,

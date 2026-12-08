@@ -15,9 +15,17 @@ bool shellMode = args.Length > 0 && args[0] == "--shell";
 if (shellMode) args = args[1..];
 bool listenMode = args.Length > 0 && args[0] == "--listen";
 if (listenMode) args = args[1..];
-string? selectedFileRoot = null,selectedDisplay=null;
-while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--display")
-{if(option=="--file-root")selectedFileRoot=Path.GetFullPath(value);else selectedDisplay=value;args=remaining;}
+string? selectedFileRoot = null,selectedDisplay=null,displayIdentity=null;
+while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--display" or "--display-identity")
+{
+    if (option == "--file-root") selectedFileRoot = Path.GetFullPath(value);
+    else if (option == "--display") selectedDisplay = value;
+    else displayIdentity = value;
+    args = remaining;
+}
+if (displayIdentity is not null && (!shellMode || selectedDisplay is null or "all" ||
+    displayIdentity.Length != 64 || !displayIdentity.All(char.IsAsciiHexDigit)))
+    throw new ArgumentException("Virtual display identity requires an explicit display in Host Shell mode.");
 if(args is ["--list-displays"]){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;}
 if (args is ["--status-fixture"]) { await HostStatusFixture.Run(); return; }
 if (args is ["--physical-motion-host-fixture"]) { await PhysicalMotionHostFixture.Run(); return; }
@@ -417,7 +425,7 @@ try
         using var admissionStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         await new HostAdmission(mediaIdentity, shell!, verifier!, backend, selectedFileRoot,
             fileResumes, selectedDisplay, admissionStop.Token, maximumSessionDuration: maximumSessionDuration,
-            idleSessionDuration: idleSessionDuration)
+            idleSessionDuration: idleSessionDuration, expectedDisplayIdentity: displayIdentity)
             .Run(address, port, automatic, admissionStop);
         return;
     }
