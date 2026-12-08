@@ -515,6 +515,8 @@ public sealed class SessionClient : IDisposable
     public bool SupportsH264444SixThreads { get; private set; }
     public bool OfferH264444ShortGop { get; init; }
     public bool SupportsH264444ShortGop { get; private set; }
+    public bool RequestVideoPause { get; init; }
+    public bool SupportsVideoPause { get; private set; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
     public bool SupportsLockedConsoleSas { get; private set; }
@@ -794,6 +796,7 @@ public sealed class SessionClient : IDisposable
             offeredCodecs.Contains("h264-444");
         if (requestChromaShortGop) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444ShortGop];
         bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly && Network == NetworkMode.Tcp;
+        if (RequestVideoPause) offeredCodecs = [.. offeredCodecs, VideoPauseProtocol.Capability];
         if (RequestEncoderStatus) offeredCodecs = [.. offeredCodecs, VideoEncoderStatusProtocol.CaptureSizeCapability];
         if (requestRgbTiles) offeredCodecs = [.. offeredCodecs, LosslessRgbTiles.Capability, LosslessRgbDelta.Capability];
         if (requestIceRefresh) offeredCodecs = [.. offeredCodecs, IceVideoProtocol.RefreshCapability];
@@ -952,6 +955,10 @@ public sealed class SessionClient : IDisposable
         if (approval.LockedConsoleSas && !lockedConsole)
             throw new AuthenticationException("Unsolicited locked console secure attention");
         SupportsLockedConsoleSas = approval.LockedConsoleSas;
+        int pauseMarkers = approval.Capabilities.Count(value => value == VideoPauseProtocol.Capability);
+        if (pauseMarkers > 1 || pauseMarkers == 1 && !RequestVideoPause)
+            throw new AuthenticationException("Invalid video pause negotiation");
+        SupportsVideoPause = pauseMarkers == 1;
         int refreshMarkers = approval.Capabilities.Count(value => value == IceVideoProtocol.RefreshCapability);
         bool iceRefresh = refreshMarkers == 1;
         if (refreshMarkers > 1 || iceRefresh && (!requestIceRefresh || approval.IceVideo != true))
@@ -1022,7 +1029,8 @@ public sealed class SessionClient : IDisposable
             value != TcpVideoFallbackProtocol.KeepAliveCapability && value != FileRecoveryProtocol.Capability &&
             value != ControlFallbackChannel.Capability && value != ControlFallbackChannel.KeepAliveCapability &&
             value != DirectControlMigration.Capability && value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
-            value != MediaProtocol.H264444SixThreads && value != MediaProtocol.H264444ShortGop).ToArray();
+            value != MediaProtocol.H264444SixThreads && value != MediaProtocol.H264444ShortGop &&
+            value != VideoPauseProtocol.Capability).ToArray();
         if (acceptedCodecs.Length == 0) throw new InvalidDataException("Host video codecs are missing");
         if (DeflateOnly && (acceptedCodecs is not ["deflate"] || approval.VideoScaling is not null ||
             approval.VideoSettings?.MaximumHeight is not null))

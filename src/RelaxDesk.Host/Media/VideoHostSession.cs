@@ -16,7 +16,7 @@ namespace RelaxDesk.Host;
 internal static class VideoHostSession
 {
     sealed record DesktopBinding(long Epoch, long DisplayGeneration);
-    sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt, byte[]? Rgb = null);
+    sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt, byte[]? Rgb = null, long PauseRevision = 0);
     readonly record struct RetiringBitrateEncoder(H264Encoder Encoder, int Target, int Ceiling, int PreviousStatus, double InitMs) : IDisposable
     {
         public void Dispose()
@@ -366,6 +366,8 @@ internal static class VideoHostSession
         if (offerDirectControl) approvedCodecs = [.. approvedCodecs, DirectControlMigration.Capability];
         if (offerStandbyKeepAlive) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.KeepAliveCapability];
 
+        bool supportsVideoPause = hello.Capabilities?.Contains(VideoPauseProtocol.Capability) == true;
+        if (supportsVideoPause) approvedCodecs = [.. approvedCodecs, VideoPauseProtocol.Capability];
         await Wire.Write(control, new Packet(FullControlProtocol.Approved, Text: ticket.Value, Capabilities: approvedCodecs, Features: features.Length == 0 ? null : features, DataTicket: dataTicket?.Value,FileResume:resumeFiles,FileScope:fileScope,InputVersion:hello.InputVersion,ClipboardTicket:clipboardTicket?.Value,DisplayVersion:displayVersion,DisplayState:displays?.Switch.Snapshot,AudioTicket:audioTicket?.Value,VideoVersion:video is null?0:VideoSettingsProtocol.Version,VideoSettings:video?.Current, VideoLimits:video?.InitialLimits ?? VideoPolicyLimits.None, VideoScaling: videoScaling ? true : null, QuicPort:offerQuic ? datagrams!.Port : 0, QuicTicket:quicTicket?.Value, QuicRecovery: directRecovery ? true : null, IceVideo:iceVideo is null ? null : true, DeviceCredential: credential, ClipboardRecovery: clipboardRecovery ? true : null, ClipboardImagePull: delayedClipboardImages ? true : null, ClipboardPull: clipboardPullTicket?.Value, PointerSync: pointerSync ? true : null, LockedConsoleSas: lockedConsole && !synthetic, DirectTcp: offerDirectTcp ? true : null, MicrophoneUnavailable: microphoneUnavailable, MicrophoneFormat: microphoneAvailable ? MicrophoneProtocol.Format : null), stop);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(stop); attach.CancelAfter(TimeSpan.FromSeconds(15));
         if (offerDirectTcp)
@@ -1036,6 +1038,10 @@ internal static class VideoHostSession
             if(!session.IsCancellationRequested)foreach(string feature in features.Where(SessionCapabilities.IsClipboard))await WriteControl(new("component-unavailable-v5",Features:[feature]));
             await Task.Delay(Timeout.Infinite,session.Token);
         }, session.Token);
+        // The sign encodes pause. Each resumed revision must start with a fresh keyframe.
+        long videoPauseRevision = 0;
+        long lastVideoPauseRequest = 0;
+        var independentVideoPause = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         int forceKeyFrame = 1;
         int forceIndependentRgb = 0;
         int fallbackRequested = 0;
@@ -1322,7 +1328,10 @@ internal static class VideoHostSession
             lastDisplayRequest = packet.Sequence;
             foreach (string completed in displayWorkers.Where(entry => entry.Value.IsCompletedSuccessfully)
                 .Select(entry => entry.Key).ToArray())
+            {
                 displayWorkers.Remove(completed);
+                independentVideoPause.TryRemove(completed, out _);
+            }
 
             var layout = displays?.Switch.Snapshot;
             var originalSelection = displays?.Active;
@@ -1439,18 +1448,27 @@ internal static class VideoHostSession
                             diagnostic: message => HostSessionLog.Write($"{message} display={id} video_generation={settings.Generation}"),
                             rateControl: rateControl, qualityQp: qualityQp);
                         int effectiveFps = encoder.EffectiveFramesPerSecond;
+                        long lastFrameRevision = 0;
                         while (!streamStop.IsCancellationRequested && Current())
                         {
+                            long revision = independentVideoPause.GetValueOrDefault(id);
+                            if (revision < 0)
+                            {
+                                if (frameWait.WaitForCancellation(TimeSpan.FromMilliseconds(10))) break;
+                                continue;
+                            }
                             long began = Stopwatch.GetTimestamp();
                             WindowsSessionAccess.EnsureAllowed();
-                            var frame = encoder.Read(forceKeyFrame: false);
-                            if (frame is not null && !streamStop.IsCancellationRequested && Current())
+                            var frame = encoder.Read(forceKeyFrame: revision != lastFrameRevision);
+                            if (frame is not null && (revision == lastFrameRevision || frame.KeyFrame) &&
+                                revision == independentVideoPause.GetValueOrDefault(id) && !streamStop.IsCancellationRequested && Current())
                             {
                                 using var writeLimit = CancellationTokenSource.CreateLinkedTokenSource(streamStop.Token);
                                 writeLimit.CancelAfter(TimeSpan.FromSeconds(2));
                                 long sendStarted = Stopwatch.GetTimestamp();
                                 stream.Channel.Write(frame, writeLimit.Token).GetAwaiter().GetResult();
                                 RecordSent(frame, sendStarted);
+                                lastFrameRevision = revision;
                                 independentInputTargets[id] = (layout.Generation, selected);
                             }
                             if (effectiveFps != encoder.EffectiveFramesPerSecond)
@@ -1725,6 +1743,21 @@ internal static class VideoHostSession
                     await RequestIndependentDisplay(packet);
                     continue;
                 }
+                if (packet.Kind == VideoPauseProtocol.Request)
+                {
+                    if (!supportsVideoPause || !VideoPauseProtocol.ValidRequest(packet) ||
+                        packet.Sequence <= lastVideoPauseRequest)
+                        throw new InvalidDataException("Invalid video pause request");
+                    lastVideoPauseRequest = packet.Sequence;
+                    long revision = packet.Up ? -packet.Sequence : packet.Sequence;
+                    if (packet.DisplayId is null)
+                        Volatile.Write(ref videoPauseRevision, revision);
+                    else if (packet.DisplayGeneration == displays?.Switch.Generation &&
+                        displayWorkers.TryGetValue(packet.DisplayId, out var displayWorker) && !displayWorker.IsCompleted)
+                        independentVideoPause[packet.DisplayId] = revision;
+                    await WriteControl(VideoPauseProtocol.Response(packet));
+                    continue;
+                }
                 if (!gate.AcceptControl(packet)) throw new InvalidDataException("Unauthorized control event");
                 if(packet.Kind==VideoSettingsProtocol.RequestKind)video!.Request(packet);
                 else if (packet.Kind == "display-select-v2")
@@ -1810,7 +1843,7 @@ internal static class VideoHostSession
                     (highChromaBlocked ? EncoderPolicyApplied.StandardChroma : EncoderPolicyApplied.None),
                 reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet),
                 reportCaptureSize: hello.Capabilities?.Contains(VideoEncoderStatusProtocol.CaptureSizeCapability) == true,
-                reportQueueWait: ticks => Interlocked.Add(ref captureBackpressureTicks, ticks), chromaPacer: chromaPacer),
+                reportQueueWait: ticks => Interlocked.Add(ref captureBackpressureTicks, ticks), chromaPacer: chromaPacer, readPauseRevision: () => Volatile.Read(ref videoPauseRevision)),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
@@ -1821,6 +1854,7 @@ internal static class VideoHostSession
             QueuedFrame? rgbReference = null;
             int rgbDeltaCount = 0;
             long lastChromaSequence = 0;
+            long sentPauseRevision = 0;
             var metrics = new PipelineMetrics(); var pacing = Stopwatch.StartNew(); double last = 0; long stale = 0;
             try
             {
@@ -1851,8 +1885,20 @@ internal static class VideoHostSession
                     double queueWait = Stopwatch.GetElapsedTime(queued.EnqueuedAt).TotalMilliseconds;
                     if (!oversized && queueWait > 250)
                     { stale++; Interlocked.Exchange(ref forceKeyFrame, 1); continue; }
-                    if (desktopPause.IsPaused) continue;
+                    long pauseRevision = Volatile.Read(ref videoPauseRevision);
+                    if (desktopPause.IsPaused || pauseRevision < 0 || queued.PauseRevision != pauseRevision) continue;
                     var frame = queued.Frame;
+                    if (sentPauseRevision != pauseRevision)
+                    {
+                        if (!frame.KeyFrame)
+                        {
+                            Interlocked.Exchange(ref forceKeyFrame, 1);
+                            continue;
+                        }
+                        rgbReference = null;
+                        rgbDeltaCount = 0;
+                        lastChromaSequence = 0;
+                    }
                     if (elevated?.Desktop is not null && frame.DisplayGeneration != displays!.Switch.Generation) continue;
                     if (chromaShortGop && frame.Codec == MediaCodec.H264444 && !frame.KeyFrame &&
                         (lastChromaSequence == 0 || frame.Sequence != lastChromaSequence + 1))
@@ -1916,6 +1962,7 @@ internal static class VideoHostSession
                     {
                         if (backend == "test-h264-444-backpressure")
                             await Task.Delay(100, session.Token);
+                        if (pauseRevision != Volatile.Read(ref videoPauseRevision)) continue;
                         if (losslessTcp)
                         {
                             await ((TcpTlsVideoChannel)output).WriteLossless(frame, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(20), session.Token);
@@ -1957,6 +2004,7 @@ internal static class VideoHostSession
                         RetireInitialVideoPath();
                     }
                     finally { sendPacer?.EndSend(); }
+                    sentPauseRevision = pauseRevision;
                     metrics.Add("queue_wait", queueWait);
                     metrics.Add("send", timer.Elapsed.TotalMilliseconds); metrics.Add("capture", frame.CaptureMicroseconds / 1000d); metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
                     double now = pacing.Elapsed.TotalMilliseconds; if (last > 0) metrics.Add("frame_interval", now - last); last = now;
@@ -2172,7 +2220,7 @@ internal static class VideoHostSession
         return safe.Length == 0 ? "H.264 MFT" : safe;
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -2252,6 +2300,7 @@ internal static class VideoHostSession
         int qualitySwitchAttempts = 0;
         var encoderFallback = EncoderFallbackReason.None;
         var unreportedRuntimeFallback = EncoderFallbackReason.None;
+        long capturePauseRevision = 0;
         bool policyRequiresSoftware = encoderPolicy.HasFlag(EncoderPolicyApplied.SoftwareOnly);
         try
         {
@@ -2266,6 +2315,17 @@ internal static class VideoHostSession
                     desktopPause.CaptureParked();
                     ct.WaitHandle.WaitOne(25);
                     continue;
+                }
+                long pauseRevision = readPauseRevision?.Invoke() ?? 0;
+                if (pauseRevision < 0)
+                {
+                    ct.WaitHandle.WaitOne(10);
+                    continue;
+                }
+                if (pauseRevision != capturePauseRevision)
+                {
+                    capturePauseRevision = pauseRevision;
+                    forceNextKeyFrame = true;
                 }
                 ServiceDesktopFrame? serviceFrame = null;
                 bool pacedServiceSecure = false;
@@ -2848,7 +2908,7 @@ internal static class VideoHostSession
                     stage = "queue-publish";
                     long enqueuedAt = Stopwatch.GetTimestamp();
                     if (packet.Codec == MediaCodec.H264444) chromaPacer?.Prepared(enqueuedAt - captureStarted);
-                    queue.Write(new(packet, enqueuedAt, deltaSource));
+                    queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision));
                     if (recovery.FramePublished())
                         HostSessionLog.Write($"pipeline_recovery state=Recovered attempt={recovery.Attempts} completed_frames={sequence} keyframe={encoded.KeyFrame}");
                 }

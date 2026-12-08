@@ -261,6 +261,7 @@ public sealed partial class ViewerWindow
             window.IndependentFrame = false;
             SignalIndependentBindingChange(window);
             if (window.Closing) window.FinishClose?.Invoke();
+            updateVideoPause?.Invoke();
             if (!window.IndependentOnly && displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)
                 SetDisplayWindowBrush(window, fallback);
         }
@@ -415,11 +416,12 @@ public sealed partial class ViewerWindow
         displayWindows.Contains(window) && !window.Closing && displaySession?.Generation == displayGeneration &&
         CurrentIndependentVideoGeneration == videoGeneration;
 
-    static void MarkIndependentPresented(DisplayWindow window)
+    void MarkIndependentPresented(DisplayWindow window)
     {
         if (window.IndependentFrame) return;
         window.IndependentFrame = true;
         SignalIndependentBindingChange(window);
+        updateVideoPause?.Invoke();
     }
 
     static void SignalIndependentBindingChange(DisplayWindow window)

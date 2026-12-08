@@ -11,19 +11,23 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
+    Action<MediaFrame>? videoPresentedForPauseVerification;
+    Action<bool>? videoPauseAcknowledgedForVerification;
+
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
     static extern nint SendNoticeMessage(nint window, int message, nint wParam, nint lParam);
 
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
+        bool minimizeTest = mode is "minimize-bandwidth" or "minimize-bandwidth-udp";
         bool sameSizeDecode = mode is "same-size-decoder-gpu" or "same-size-decoder-bitmap";
-        if(!sameSizeDecode && mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "deflate-low-bitrate" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
+        if(!minimizeTest && !sameSizeDecode && mode is not ("h264" or "video-quality" or "video-quality-budget" or "video-quality-initial-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto" or "video-rate-control" or "video-gop" or "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu" or "encoder-pending-fallback" or "host-encoder-policy" or "host-444-policy" or "host-rgb-policy" or "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-decode" or "deflate" or "lossless" or "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "deflate-low-bitrate" or "audio" or "static" or "remember" or "automatic"))throw new ArgumentException("Video settings mode");
         bool autoRgb = mode == "video-quality-budget-rgb-auto";
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int number=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         string path=Path.GetFullPath(hostApplication);var info=new ProcessStartInfo(path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:"dotnet"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         string backend = mode switch
         {
-            "audio" => "test-audio",
+            "audio" or "minimize-bandwidth" or "minimize-bandwidth-udp" => "test-audio",
             "deflate" or "deflate-low-bitrate" => "test-deflate",
             "static" => "test-video-settings-static",
             "video-policy" => "test-video-policy",
@@ -140,7 +144,12 @@ public sealed partial class ViewerWindow
             window.pictureMode.SelectedIndex = 1;
             if (!window.preferences.RgbLossless) throw new IOException("Lossless selection was not stored");
         }
-        if(mode=="audio"){window.AudioSinkForVerification=()=>audio=new(()=>0,0);}
+        if(mode=="audio" || minimizeTest){window.AudioSinkForVerification=()=>audio=new(()=>0,0);}
+        if (minimizeTest || mode == "static")
+        {
+            window.pictureMode.SelectedIndex = 0;
+            window.networkMode.SelectedIndex = mode == "minimize-bandwidth-udp" ? 0 : 1;
+        }
         async Task Until(Func<bool> condition){while(!condition()){if(running?.IsCompleted==true || mode is ("video-quality-budget-rgb" or "video-quality-budget-rgb-auto") && window.lastPipelineFailure is not null)throw new IOException("Viewer ended: "+window.status.Text, window.lastPipelineFailure?.Error);await Task.Delay(20,timeout.Token);}}
         void Click(int category,string label)=>((MenuItem)window.sessionToolbar!.VideoSettingsAction.Items[category]).Items.OfType<MenuItem>().Single(item=>Equals(item.Header,label)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         window.Loaded+=async(_,_)=>
@@ -158,6 +167,75 @@ public sealed partial class ViewerWindow
                     window.Close(); app.Shutdown(); return;
                 }
                 await Until(() => window.videoSettingsSession?.Ready == true);
+                if (minimizeTest)
+                {
+                    await Until(() => audio?.Writes > 0 && window.statisticsSource is not null);
+                    var statistics = window.statisticsSource!;
+                    string transport = statistics().Transport;
+                    if ((mode == "minimize-bandwidth-udp") != (transport == "UDP"))
+                        throw new IOException($"Unexpected video transport {transport}");
+                    long receivedBytes = 0;
+                    long Bytes() => Interlocked.Read(ref receivedBytes);
+                    var pauseAcknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    window.videoPauseAcknowledgedForVerification = paused =>
+                    {
+                        if (paused) pauseAcknowledged.TrySetResult();
+                    };
+                    long observedSequence = 0;
+                    window.pointerFrameForVerification = frame =>
+                    {
+                        Interlocked.Exchange(ref observedSequence, frame.Sequence);
+                        Interlocked.Add(ref receivedBytes, MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
+                    };
+                    long totalForegroundBytes = 0, totalPausedBytes = 0;
+                    var samples = new List<double>();
+                    for (int i = 0; i < 10; i++)
+                    {
+                        long foregroundStart = Bytes();
+                        await Task.Delay(400, timeout.Token);
+                        long foregroundBytes = Bytes() - foregroundStart;
+                        if (foregroundBytes <= 0) throw new IOException("Foreground fixture has no video traffic");
+                        totalForegroundBytes += foregroundBytes;
+                        window.WindowState = WindowState.Minimized;
+                        await pauseAcknowledged.Task.WaitAsync(timeout.Token);
+                        pauseAcknowledged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        await Task.Delay(150, timeout.Token);
+                        long pausedStart = Bytes();
+                        int audioStart = audio!.Writes;
+                        await Task.Delay(400, timeout.Token);
+                        long pausedBytes = Bytes() - pausedStart;
+                        totalPausedBytes += pausedBytes;
+                        if (pausedBytes != 0 || audio.Writes <= audioStart || statistics().Transport != transport)
+                            throw new IOException("Minimized video continued, audio stalled or video transport changed");
+                        if (i == 0)
+                        {
+                            // Exceed the Datagram video silence deadline while audio still plays.
+                            for (int interval = 0; interval < 4; interval++)
+                            {
+                                int writes = Volatile.Read(ref audio.Writes);
+                                await Task.Delay(1_000, timeout.Token);
+                                if (Bytes() != pausedStart || Volatile.Read(ref audio.Writes) <= writes ||
+                                    statistics().Transport != transport)
+                                    throw new IOException("Long minimize interrupted the media session");
+                            }
+                        }
+                        long previousSequence = Interlocked.Read(ref observedSequence);
+                        var restored = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        long restoreStarted = Stopwatch.GetTimestamp();
+                        window.videoPresentedForPauseVerification = frame =>
+                        {
+                            if (frame.Sequence > previousSequence && frame.KeyFrame)
+                                restored.TrySetResult(Stopwatch.GetElapsedTime(restoreStarted).TotalMilliseconds);
+                        };
+                        window.WindowState = WindowState.Normal;
+                        samples.Add(await restored.Task.WaitAsync(timeout.Token));
+                    }
+                    samples.Sort();
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"PASS minimize bandwidth transport={transport} codec={window.settingsCodec} samples={samples.Count} foreground_4s_rdm2_bytes={totalForegroundBytes} minimized_4s_rdm2_bytes={totalPausedBytes} restore_p50_ms={samples[4]:F2} restore_p95_ms={samples[9]:F2} continuous_system_audio=true"));
+                    window.StopConnection(); await running;
+                    window.Close(); app.Shutdown(); return;
+                }
                 if (sameSizeDecode)
                 {
                     var model = window.videoSettingsSession!;
@@ -780,8 +858,11 @@ public sealed partial class ViewerWindow
                             File.Delete(bundlePath);
                         }
                         window.WindowState = WindowState.Minimized;
+                        await Task.Delay(150, timeout.Token);
                         var paused = window.statisticsSource!.Invoke();
-                        await Until(() => window.statisticsSource!.Invoke().Received >= paused.Received + 5);
+                        await Task.Delay(300, timeout.Token);
+                        if (window.statisticsSource!.Invoke().Received != paused.Received)
+                            throw new IOException("4:4:4 continued receiving video while minimized");
                         if (window.statisticsSource!.Invoke().CpuFrames != paused.CpuFrames)
                             throw new IOException("4:4:4 submitted bitmaps while minimized");
                         window.WindowState = WindowState.Normal;
@@ -833,17 +914,22 @@ public sealed partial class ViewerWindow
                     var beforeMinimize = window.statisticsSource!.Invoke();
                     window.WindowState = WindowState.Minimized;
                     toolbar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    await Until(() => window.statisticsSource!.Invoke().Received > beforeMinimize.Received);
-                    await Task.Delay(150, timeout.Token);
+                    await Task.Delay(300, timeout.Token);
                     var paused = window.statisticsSource!.Invoke();
-                    if (paused.Received != beforeMinimize.Received + 1 || paused.CpuFrames != beforeMinimize.CpuFrames)
+                    if (paused.Received != beforeMinimize.Received || paused.CpuFrames != beforeMinimize.CpuFrames)
                         throw new IOException("Minimized bitmap window did not hold the single refreshed frame");
                     window.WindowState = WindowState.Normal;
                     await Until(() => window.statisticsSource!.Invoke().CpuFrames > paused.CpuFrames);
-                    if (window.statisticsSource!.Invoke().Received != paused.Received)
-                        throw new IOException("Restored bitmap window received another frame instead of presenting the queued refresh");
+                    if (window.statisticsSource!.Invoke().Received <= paused.Received)
+                        throw new IOException("Restored bitmap window did not receive a fresh frame");
                     Console.WriteLine("PASS manual remote refresh through the session menu on a static TLS connection");
-                    Console.WriteLine("PASS restored bitmap window presented the queued static frame without new media");
+                    Console.WriteLine("PASS restored bitmap window requested and presented a fresh static frame");
+                    if (window.settingsCodec == MediaCodec.DeflateBgra)
+                    {
+                        // RGB fallback has no encoder bitrate control. The H.264 mode covers that menu.
+                        window.StopConnection(); await running;
+                        window.Close(); app.Shutdown(); return;
+                    }
                 }
                 if(mode=="audio")await Until(()=>audio?.Writes>0);
                 if((mode is "deflate" or "lossless")&&((MenuItem)window.sessionToolbar.VideoSettingsAction.Items[1]).IsEnabled)throw new IOException("Deflate advertised bitrate effect");

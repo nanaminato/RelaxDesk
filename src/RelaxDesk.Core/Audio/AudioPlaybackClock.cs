@@ -7,10 +7,21 @@ public enum AudioTiming { Wait,Play,Drop }
 public sealed class AudioPlaybackClock
 {
     readonly object sync=new();bool anchored;long video,local;
+    bool videoPaused, awaitingVideo;
+    public void SetVideoPaused(bool paused)
+    {
+        lock (sync)
+        {
+            videoPaused = paused;
+            awaitingVideo = true;
+            anchored = false;
+        }
+    }
+
     public void Presented(long host100ns,long local100ns)
     {
         if(host100ns<0||local100ns<0)throw new ArgumentOutOfRangeException();
-        lock(sync){if(anchored&&host100ns<=video)return;video=host100ns;local=local100ns;anchored=true;}
+        lock(sync){if(videoPaused||anchored&&host100ns<=video)return;video=host100ns;local=local100ns;anchored=true;awaitingVideo=false;}
     }
     // Positive values mean the audio source timeline is ahead at submission.
     public double? EstimateSubmissionSkewMs(long audio100ns, long local100ns)
@@ -27,6 +38,7 @@ public sealed class AudioPlaybackClock
         if(audio100ns<0||local100ns<0)throw new ArgumentOutOfRangeException();
         lock(sync)
         {
+            if(awaitingVideo)return AudioTiming.Play;
             if(!anchored)return AudioTiming.Wait;
             double difference=(double)audio100ns-video-((double)local100ns-local);
             skewMs = difference / 10_000d;
