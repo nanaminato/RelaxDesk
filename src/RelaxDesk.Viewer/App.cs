@@ -199,7 +199,7 @@ public sealed class App : Application
                     Environment.ExitCode = 2;
                 }
             }
-            else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-1440p" or "h264-444-policy" or "h264-hardware-policy"])
+            else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-1440p" or "h264-444-policy" or "h264-hardware-policy" or "rgb"])
                 ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1], steadyState: steadyBitmap);
             else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
             {
@@ -940,7 +940,7 @@ public sealed partial class ViewerWindow : Window
             if (smoke.BitmapProbeChromaShortGop)
                 Console.WriteLine($"bitmap_probe_444_short_gop enabled={connection.SupportsH264444ShortGop}");
         }
-        if (negotiated444) preferGpu = false;
+        if (negotiated444 || !connection.Capabilities.Contains("h264")) preferGpu = false;
         if (preferGpu)
         {
             try
@@ -1172,13 +1172,18 @@ public sealed partial class ViewerWindow : Window
                 void KeyFrame() => Dispatcher.BeginInvoke((Action)RequestKeyFrame);
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
-                MediaDecoder decoder = new(KeyFrame, Diagnostic, smoke?.HardwareDecode ?? !softwareDecode, highChroma,
-                    cancellation.Token, losslessRgbDelta: connection.SupportsLosslessRgbDelta,
-                    allowChromaSixThreads: connection.SupportsH264444SixThreads, chromaShortGop: connection.SupportsH264444ShortGop);
-                D3D11Renderer? renderer = null;
                 bool detailedMetrics = DiagnosticLogSetting.Viewer.Detailed;
-                if (chromaStageTimingForVerification || detailedMetrics)
-                    decoder.EnableChromaStageTiming();
+                MediaDecoder CreateDecoder(bool preferHardware)
+                {
+                    var result = new MediaDecoder(KeyFrame, Diagnostic, preferHardware, highChroma,
+                        cancellation.Token, losslessRgbDelta: connection.SupportsLosslessRgbDelta,
+                        allowChromaSixThreads: connection.SupportsH264444SixThreads, chromaShortGop: connection.SupportsH264444ShortGop);
+                    if (chromaStageTimingForVerification || detailedMetrics)
+                        result.EnableChromaStageTiming();
+                    return result;
+                }
+                MediaDecoder decoder = CreateDecoder(smoke?.HardwareDecode ?? !softwareDecode);
+                D3D11Renderer? renderer = null;
                 var sharedGpuMetrics = detailedMetrics || sharedGpuMetricsForVerification is not null
                     ? new SharedGpuDisplayMetrics(report =>
                     {
@@ -1238,9 +1243,9 @@ public sealed partial class ViewerWindow : Window
                     sharedGpuMetrics?.Flush();
                     retained?.Dispose(); retained = null; renderer?.Dispose(); renderer = null; decoder.Dispose();
                     bool lost = error.HResult is unchecked((int)0x887A0005) or unchecked((int)0x887A0007) or unchecked((int)0x887A0026);
-                    if (lost && retries++ < 2) { Diagnostic("GPU device lost; recreating decoder and swapchain"); decoder = new(KeyFrame, Diagnostic); generation = -1; KeyFrame(); return; }
+                    if (lost && retries++ < 2) { Diagnostic("GPU device lost; recreating decoder and swapchain"); decoder = CreateDecoder(preferHardware: true); generation = -1; KeyFrame(); return; }
                     if (smoke?.RequireGpu == true) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
-                    gpu = false; decoder = new(KeyFrame, Diagnostic, preferHardware: false); KeyFrame();
+                    gpu = false; decoder = CreateDecoder(preferHardware: false); KeyFrame();
                     Dispatcher.BeginInvoke(() => { if(!ReferenceEquals(session,cancellation)||cancellation.IsCancellationRequested)return; displayGpuRepaint=null; CloseDisplayWindows(clearFrame: true); gpuViewportActive=false;if (nativeView is not null) nativeView.Visibility = Visibility.Collapsed; image.Visibility = Visibility.Visible; RefreshPointerPresentation(); FocusRemoteSurface(); LocalizedText.Bind(status,"Text",()=>Strings.Get("Viewer.CpuFallback") + error.Message); });
                 }
                 try

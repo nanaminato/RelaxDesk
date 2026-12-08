@@ -66,7 +66,8 @@ public sealed partial class ViewerWindow
             using var motion = physicalMotion ? new ProductionMotionSource(framesPerSecond ?? OfficeMotionClock.DefaultFrameRate,
                 integerScroll: codec == MediaCodec.DeflateBgra) : null;
             using var shaped = downstreamMbps > 0 ? new BitmapProbeTransport(port, downstreamMbps) : null;
-            var window = new ViewerWindow(new("127.0.0.1", port, pin, password, Frames: BitmapSessionProbe.RequiredFrames)
+            var window = new ViewerWindow(new("127.0.0.1", port, pin, password,
+                Renderer: mode == "rgb" ? "gpu" : "cpu", Frames: BitmapSessionProbe.RequiredFrames)
                 {
                     SavedUserName = user, BitmapProbeCodec = codec, BitmapProbeEncoder = encoder, BitmapProbeRgbFullFrames = mode == "rgb-full",
                     BitmapProbeRgbRefresh = mode == "rgb-refresh",
