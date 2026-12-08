@@ -6,11 +6,35 @@ from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 languages = {"en", "zh-CN", "ja", "fr", "es"}
 desktop_locales = root / "src/RelaxDesk.Core/Localization/Locales"
-packs = {path.stem: json.loads(path.read_text(encoding="utf-8"))["strings"] for path in desktop_locales.glob("*.json")}
+
+
+def unique_properties(pairs):
+    result = {}
+    for key, value in pairs:
+        assert key not in result, ("duplicate JSON property", key)
+        result[key] = value
+    return result
+
+
+packs = {}
+topics = {}
+display_names = {}
+for path in sorted(desktop_locales.glob("*.json")):
+    code, topic = path.stem.split(".", 1)
+    pack = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_properties)
+    assert pack["code"] == code and topic, path
+    assert pack["displayName"] == display_names.setdefault(code, pack["displayName"]), path
+    entries = pack["strings"]
+    combined = packs.setdefault(code, {})
+    assert not combined.keys() & entries.keys(), (path, "duplicate translation key")
+    combined.update(entries)
+    topics.setdefault(code, {})[topic] = set(entries)
+
 keys = set(packs["en"])
 assert set(packs) == languages
 for code, entries in packs.items():
     assert set(entries) == keys, f"Resource keys differ: {code}"
+    assert topics[code] == topics["en"], f"Resource topics differ: {code}"
     for key, text in entries.items():
         assert text.strip(), (code, key)
         slots = lambda value: sorted(re.findall(r"(?<!\{)\{\d+(?:,[^:}]+)?(?::[^}]+)?\}", value))
@@ -46,9 +70,9 @@ paste_source = (root / "src/RelaxDesk.Viewer/Clipboard/ClipboardPasteWindow.cs")
 for suffix in set(re.findall(r'\bText\("([A-Za-z][\w]*)"\)', paste_source)):
     assert f"Ui.ClipboardPaste.{suffix}" in keys, ("ClipboardPasteWindow.cs", "missing resource", suffix)
 
-# XAML may keep the brand and universal protocol/unit labels inline; every
-# other visible literal must come from the resource packs.
-xaml_allowed = {"RelaxDesk", "TCP", "UDP"}
+# XAML may keep the brand, standard technical abbreviations and units inline.
+# Every other visible literal must come from the resource packs.
+xaml_allowed = {"RelaxDesk", "TCP", "UDP", "CBR"}
 xaml_unit = re.compile(r"^\d+ (?:MiB|KiB)/s$")
 for path in (root / "src").rglob("*.xaml"):
     if any(part in path.parts for part in ("obj", "bin", "Verification")):

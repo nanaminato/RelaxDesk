@@ -1,0 +1,33 @@
+{
+  "code": "en",
+  "displayName": "English",
+  "strings": {
+    "Microphone.DriverConflict": "Multiple Host virtual microphones are registered",
+    "Microphone.DriverStatusUnavailable": "Unable to verify the Host microphone driver status",
+    "Microphone.HostDesktopUnavailable": "The Host interactive desktop is unavailable for microphone redirection",
+    "Microphone.IsolationUnavailable": "Host microphone session isolation is unavailable",
+    "Microphone.RefreshStatus": "Refresh microphone status",
+    "Microphone.LocalDesktopUnavailable": "Microphone stopped because the local desktop is unavailable",
+    "Microphone.DriverNotStarted": "Host microphone driver did not start",
+    "Microphone.InputLevel": "Input level",
+    "Microphone.Recovering": "Reconnecting microphone…",
+    "Microphone.DeviceUnavailable": "Microphone input is unavailable. Reconnect it or choose another device.",
+    "Microphone.Devices": "Input device",
+    "Microphone.DefaultDevice": "System default",
+    "Microphone.DevicesUnavailable": "Unable to list input devices",
+    "Microphone.Enable": "Enable microphone",
+    "Microphone.Disable": "Stop microphone",
+    "Microphone.Muted": "Microphone muted",
+    "Microphone.Denied": "Host denied microphone access",
+    "Microphone.Busy": "Host microphone is busy",
+    "Microphone.DriverMissing": "Host microphone driver is missing",
+    "Microphone.DriverFailed": "Host microphone driver installation failed",
+    "Microphone.Permission": "Windows denied microphone access",
+    "Microphone.Timeout": "Microphone request timed out",
+    "Microphone.Failed": "Microphone could not be started",
+    "Microphone.Starting": "Starting microphone…",
+    "Microphone.Active": "Microphone transmitting",
+    "Microphone.Unsupported": "Microphone unavailable",
+    "Microphone.Off": "Microphone off"
+  }
+}

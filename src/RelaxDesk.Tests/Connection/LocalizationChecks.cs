@@ -12,14 +12,25 @@ internal static class LocalizationChecks
         void Check(bool value) { if (!value) throw new Exception($"Localization catalog check {checks + 1}"); checks++; }
         var assembly = typeof(LocalizationManager).Assembly;
         var packs = new Dictionary<string, Dictionary<string, string>>();
-        foreach (string name in assembly.GetManifestResourceNames().Where(name => name.EndsWith(".json", StringComparison.Ordinal)))
+        var displayNames = new Dictionary<string, string>();
+        const string prefix = "RelaxDesk.Core.Localization.Locales.";
+        foreach (string name in assembly.GetManifestResourceNames().Where(name =>
+            name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal)))
         {
             using var input = assembly.GetManifestResourceStream(name)!;
             using var json = JsonDocument.Parse(input);
             var root = json.RootElement;
-            var entries = root.GetProperty("strings").EnumerateObject().ToArray();
-            Check(entries.Select(entry => entry.Name).Distinct().Count() == entries.Length);
-            packs.Add(root.GetProperty("code").GetString()!, entries.ToDictionary(entry => entry.Name, entry => entry.Value.GetString()!));
+            string code = root.GetProperty("code").GetString()!;
+            string displayName = root.GetProperty("displayName").GetString()!;
+            Check(name[prefix.Length..^5].StartsWith(code + ".", StringComparison.Ordinal));
+            if (!packs.TryGetValue(code, out var entries))
+            {
+                packs.Add(code, entries = new Dictionary<string, string>(StringComparer.Ordinal));
+                displayNames.Add(code, displayName);
+            }
+            Check(displayNames[code] == displayName);
+            foreach (var entry in root.GetProperty("strings").EnumerateObject())
+                Check(entries.TryAdd(entry.Name, entry.Value.GetString()!));
         }
         Check(packs.Count == 5);
         var baseline = packs["en"];
@@ -27,6 +38,9 @@ internal static class LocalizationChecks
         Check(baseline.ContainsKey("Session.AllAccess") && baseline.ContainsKey("Session.ComponentUnavailable"));
         Check(!baseline.Keys.Any(key=>key.StartsWith("Ui.FileTransferWindow.")||key.StartsWith("Ui.FileClipboardWindow.")));
         var manager = new LocalizationManager([], null, CultureInfo.GetCultureInfo("en-US"));
+        Check(manager.AvailableLanguages.Count == packs.Count);
+        foreach (var language in manager.AvailableLanguages)
+            Check(!language.IsCustom && displayNames[language.Code] == language.DisplayName);
         foreach (var (code, entries) in packs)
         {
             Check(baseline.Keys.ToHashSet().SetEquals(entries.Keys));

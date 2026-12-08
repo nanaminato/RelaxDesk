@@ -184,9 +184,10 @@ public sealed class LocalizationManager
                 continue;
             }
             string fileStem = resourceName[prefix.Length..^5];
+            string languageCode = fileStem.Split('.', 2)[0];
             using var stream = assembly.GetManifestResourceStream(resourceName);
             if (stream is null) continue;
-            if (TryParsePack(stream, fileStem, isCustom: false, out var pack) && pack is not null)
+            if (TryParsePack(stream, languageCode, isCustom: false, out var pack) && pack is not null)
                 MergePack(pack);
         }
     }

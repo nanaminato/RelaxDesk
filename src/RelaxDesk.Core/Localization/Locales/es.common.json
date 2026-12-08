@@ -1,0 +1,19 @@
+{
+  "code": "es",
+  "displayName": "Español",
+  "strings": {
+    "Common.Language": "Idioma",
+    "Common.LanguageHint": "Elige el idioma de la interfaz.",
+    "Common.Cancel": "Cancelar",
+    "Common.Close": "Cerrar",
+    "Common.Save": "Guardar",
+    "Common.OpenSettings": "Abrir configuración",
+    "Common.View": "Ver",
+    "Common.Port": "Puerto",
+    "Ui.App.Text062": ". Conserve el registro session_end del host.",
+    "Ui.App.Text223": "Desconectado",
+    "Ui.App.Text484": "Desconectado: ",
+    "Common.Automatic": "Automático",
+    "Common.ListSeparator": ", "
+  }
+}
