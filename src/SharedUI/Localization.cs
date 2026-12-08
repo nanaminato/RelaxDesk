@@ -32,6 +32,10 @@ public static class LocalizedText
         return target;
     }
 
+    // Returns the localization key currently bound to a property, or null for literal/unbound values.
+    public static string? KeyOf(DependencyObject element, DependencyProperty property) =>
+        BindingOperations.GetBinding(element, property)?.Source is Message { Key.Length: > 0 } message ? message.Key : null;
+
     sealed class Message : INotifyPropertyChanged
     {
         public string Key { get; }

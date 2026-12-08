@@ -31,6 +31,7 @@
     "Host.ConfigureSystemService": "システム サービスを設定",
     "Host.ConnectionInfo": "接続情報",
     "Host.ConnectionInfoHint": "Host の待受先を選択します。Viewer には接続可能な実際の IP と下記のポートを入力します。",
+    "Host.AdvancedDisplayOptions": "詳細な表示オプション",
     "Host.MoreListenAddresses": "その他のアドレス",
     "Host.ListenAddress": "待受アドレス",
     "Host.ListenAutomatic": "自動 (IPv4 / IPv6)",

@@ -1,4 +1,4 @@
-using RelaxDesk.SharedUI;
+﻿using RelaxDesk.SharedUI;
 using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -93,6 +93,9 @@ internal sealed partial class HostWindow:Window
         start.Style = (Style)Resources["PrimaryButton"];
         allow.Style = (Style)Resources["PrimaryButton"];
         deny.Style = (Style)Resources["DangerButton"];
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
+            .AddValueChanged(state, (_, _) => UpdateStatusTone());
+        UpdateStatusTone();
         Closed += async (_, _) => { CloseRequest(); await Host.CloseLog(); };
         start.Click += async (_, _) =>
         {
@@ -104,6 +107,24 @@ internal sealed partial class HostWindow:Window
         Closing+=async(_,e)=>{if(ServiceSetupBusy||lockedAccessBusy){e.Cancel=true;LocalizedText.Bind(serviceSetupNotice,"Text","Ui.HostWindow.Text353");return;}CancelRecovery();if(!Host.Running&&serviceAgent is null&&serviceAttempt is null&&serviceWatch is null&&virtualDisplayGuard is null)return;e.Cancel=true;if(closing)return;closing=true;await DisconnectService();await StopSharing();Close();};
     }
     bool showingSettings;
+
+    // Maps the bound state message to a visual tone; text stays the single source of truth.
+    void UpdateStatusTone()
+    {
+        var (dot, halo) = LocalizedText.KeyOf(state, TextBlock.TextProperty) switch
+        {
+            "Ui.HostWindow.Text345" => ("#16A34A", "#DCFCE7"),
+            "Ui.HostWindow.Text408" => ("#2563EB", "#DBEAFE"),
+            "Ui.HostWindow.Text350" or "Ui.HostWindow.Text355" or "Ui.HostWindow.Text360" => ("#0EA5E9", "#E0F2FE"),
+            "Ui.HostWindow.Text402" or "Ui.HostWindow.Text405" => ("#D97706", "#FEF3C7"),
+            "Ui.HostWindow.Text287" or "Ui.HostWindow.Text175" or "Ui.HostWindow.Text311" or "Ui.HostWindow.Text413"
+                or "Ui.HostWindow.Text218" or "Admission.HostCleanupFailed" => ("#DC2626", "#FEE2E2"),
+            _ => ("#94A3B8", "#F1F5F9"),
+        };
+        StatusDot.Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(dot)!;
+        StatusHalo.Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(halo)!;
+        start.Style = (Style)Resources[Host.Running || RestartPending ? "DangerButton" : "PrimaryButton"];
+    }
     void ConfigureLanguageSelector()
     {
         var manager = LocalizationManager.Current;

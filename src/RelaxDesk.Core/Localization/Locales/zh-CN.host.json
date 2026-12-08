@@ -31,6 +31,7 @@
     "Host.ConfigureSystemService": "设置系统服务",
     "Host.ConnectionInfo": "连接信息",
     "Host.ConnectionInfoHint": "选择被控端的监听地址。连接端填写能访问到这台电脑的实际 IP 和下方端口。",
+    "Host.AdvancedDisplayOptions": "高级显示选项",
     "Host.MoreListenAddresses": "更多地址",
     "Host.ListenAddress": "监听地址",
     "Host.ListenAutomatic": "自动（IPv4 / IPv6）",

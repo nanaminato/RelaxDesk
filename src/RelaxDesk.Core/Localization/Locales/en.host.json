@@ -31,6 +31,7 @@
     "Host.ConfigureSystemService": "Configure system service",
     "Host.ConnectionInfo": "Connection Info",
     "Host.ConnectionInfoHint": "Choose where the Host listens. Viewer uses a reachable address of this computer and the port below.",
+    "Host.AdvancedDisplayOptions": "Advanced display options",
     "Host.MoreListenAddresses": "More addresses",
     "Host.ListenAddress": "Listen address",
     "Host.ListenAutomatic": "Automatic (IPv4 / IPv6)",

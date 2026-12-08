@@ -31,6 +31,7 @@
     "Host.ConfigureSystemService": "Configurar servicio del sistema",
     "Host.ConnectionInfo": "Información de conexión",
     "Host.ConnectionInfoHint": "Elige dónde escucha el Host. En el Viewer, usa una dirección accesible de este equipo y el puerto indicado.",
+    "Host.AdvancedDisplayOptions": "Opciones de pantalla avanzadas",
     "Host.MoreListenAddresses": "Más direcciones",
     "Host.ListenAddress": "Dirección de escucha",
     "Host.ListenAutomatic": "Automático (IPv4 / IPv6)",
