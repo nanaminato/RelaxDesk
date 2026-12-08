@@ -169,6 +169,27 @@ Old development logs, package hashes and intermediate acceptance reports have be
 
 The dialog shows averages from the most recent 10 seconds of available samples. Video measures local frame receipt to render submission. Control measures the full control-channel round trip, including queueing. Audio estimates how long new samples wait behind the existing WASAPI output buffer, using its padding at the time of a successful write. These timings do not measure physical display or speaker output and do not share a clock with the Host. Full diagnostic counters and percentiles remain available in the copyable reports.
 
+### Windows Viewer minimize bandwidth
+
+Run the WPF fixture from a signed-in Windows desktop using the current Viewer and Host builds with their native dependencies:
+
+```powershell
+& $viewer --video-settings-contracts $hostDll minimize-bandwidth
+& $viewer --video-settings-contracts $hostDll minimize-bandwidth-udp
+& $viewer --video-settings-contracts $hostDll static
+```
+
+The two bandwidth fixtures render a changing synthetic desktop and play synthetic Host system audio into a test sink. Each runs ten minimize/restore cycles. The foreground and minimized counts sum ten nominal 400 ms windows per state. Minimized sampling starts 150 ms after the Host's pause acknowledgement. The first pause also includes an extra four seconds with per-second checks for continuing audio, zero video frame bytes and the original carrier. Restore timing runs from the request to restore the WPF window to submission of a newer keyframe or independent frame. RDM2 byte counts include media headers and payloads. Control, QUIC keepalives, audio and network framing are outside that count.
+
+On 2026-12-08 both Windows loopback runs used DeflateBgra fallback and the software WPF renderer. The static fixture also passed, including a fresh frame after restoring an unchanged desktop.
+
+| Carrier | Foreground video bytes | Minimized video bytes | Restore p50 | Restore p95 |
+|---|---:|---:|---:|---:|
+| TCP/TLS | 8,206,150 | 0 | 24.30 ms | 30.74 ms |
+| QUIC Datagram | 8,279,356 | 0 | 28.83 ms | 32.02 ms |
+
+For physical LAN acceptance, use two Windows machines running the same build. Connect directly to the Host's LAN address and repeat separately with TCP/TLS and confirmed QUIC video. Turn on detailed Viewer diagnostics and play the same changing desktop and continuous system-audio source on the Host. Minimize for 30 seconds and repeat ten times per carrier. In the Viewer log, group by correlation ID and compare the cumulative `video_rx_bytes` at the pause acknowledgement and the restore request. This interval can contain frames already in flight at acknowledgement. Record packet-capture byte totals by direction for the peer endpoints to include keepalives, audio, and network overhead. Use `video_resume submit_ms` for restore p50/p95. Check playback and any explicitly enabled, authorized microphone throughout, and repeat the restore check with a static desktop and with one visible display window left open. Physical LAN, H.264 performance and virtual microphone endpoint continuity require those target devices.
+
 ### Live system audio frame counts
 
 The negotiated system audio path can use QUIC Datagram, a QUIC reliable stream, or a dedicated TCP/TLS attachment. PCM remains on the reliable TCP/TLS path. Use the connection statistics to identify the active carrier and see the [system audio benchmark](../benchmarks/2026-12-06-system-audio.md) for the current codec and transport fixtures.

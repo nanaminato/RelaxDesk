@@ -32,6 +32,18 @@ internal static class AudioChecks
         try{buffer.Push(sample with{Sequence=101});throw new Exception("Flush reset replay state");}catch(InvalidDataException){count++;}
         Check(new AudioJitterBuffer().BufferedFrames==0);
         Check(new AudioJitterBuffer().DiscontinuitySequence==0);
+        var clock = new AudioPlaybackClock();
+        clock.Presented(1_000_000, 1_000_000);
+        Check(clock.Decide(2_000_000, 1_000_000) == AudioTiming.Wait);
+        clock.SetVideoPaused(true);
+        clock.Presented(2_000_000, 2_000_000);
+        Check(clock.Decide(100_000_000, 2_000_000) == AudioTiming.Play);
+        Check(clock.EstimateSubmissionSkewMs(100_000_000, 2_000_000) is null);
+        clock.SetVideoPaused(false);
+        Check(clock.Decide(101_000_000, 3_000_000) == AudioTiming.Play);
+        clock.Presented(101_000_000, 3_000_000);
+        Check(clock.Decide(102_000_000, 3_000_000) == AudioTiming.Wait);
+        Check(clock.EstimateSubmissionSkewMs(101_000_000, 3_000_000) == 0);
         count += await CheckOpusStream();
         return count;
     }

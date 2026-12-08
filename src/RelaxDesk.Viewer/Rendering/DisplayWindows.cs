@@ -38,6 +38,7 @@ public sealed partial class ViewerWindow
     }
 
     readonly List<DisplayWindow> displayWindows = [];
+    Action? updateVideoPause;
     (BitmapSource? Bitmap, long Generation, int? MaximumHeight, int Width, int Height)? displayWindowFrame;
     DisplayGpuTarget[] displayGpuTargets = [];
     Action? displayGpuRepaint;
@@ -196,6 +197,7 @@ public sealed partial class ViewerWindow
             view.IndependentStop?.Cancel();
             if (Mouse.Captured == view.Surface) Mouse.Capture(null);
             displayWindows.Remove(view);
+            updateVideoPause?.Invoke();
             view.Native?.Dispose();
             PublishDisplayGpuTargets();
             RefreshDisplayMenu();
@@ -230,6 +232,8 @@ public sealed partial class ViewerWindow
             input.Handled = true;
         };
         displayWindows.Add(view);
+        window.StateChanged += (_, _) => updateVideoPause?.Invoke();
+        window.IsVisibleChanged += (_, _) => updateVideoPause?.Invoke();
         window.Show();
         view.Handle = new WindowInteropHelper(window).Handle;
         PublishDisplayGpuTargets();

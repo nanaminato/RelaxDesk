@@ -6,6 +6,19 @@ internal static class VideoSettingsChecks
     {
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}
         void Reject(Action action){bool failed=false;try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or ArgumentOutOfRangeException){failed=true;}Check(failed);}
+        var pause = VideoPauseProtocol.Change(1, paused: true);
+        var resumeDisplay = VideoPauseProtocol.Change(2, paused: false, "display-2", 1);
+        Check(VideoPauseProtocol.ValidRequest(pause) && VideoPauseProtocol.ValidRequest(resumeDisplay));
+        Check(!VideoPauseProtocol.ValidRequest(pause with { Sequence = 0 }));
+        Check(!VideoPauseProtocol.ValidRequest(pause with { Text = "unexpected" }));
+        Check(!VideoPauseProtocol.ValidRequest(resumeDisplay with { DisplayGeneration = 0 }));
+        Check(!VideoPauseProtocol.ValidRequest(resumeDisplay with { DisplayId = null }));
+        var pauseAck = VideoPauseProtocol.Response(pause);
+        using var pauseBytes = new MemoryStream();
+        await Wire.Write(pauseBytes, pauseAck);
+        pauseBytes.Position = 0;
+        Check(await Wire.Read(pauseBytes) == pauseAck && VideoPauseProtocol.ValidResponse(pauseAck));
+        Check(!VideoPauseProtocol.ValidResponse(pause));
         var initial=VideoSettingsProtocol.Default;
         var sender = new QuicSendStatistics(100, 2, RttMicroseconds: 62_500);
         Check(sender.IsValid && !(sender with { RttMicroseconds = 0 }).IsValid);

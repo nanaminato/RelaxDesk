@@ -439,6 +439,7 @@ public sealed partial class ViewerWindow : Window
         Task fileRecovery = Task.CompletedTask;
         Task fileFailureWatch = Task.CompletedTask;
         long videoReceivedBytes = 0;
+        long videoResumeRequestedAt = 0;
         StopLocalPreview(); connectionCard.IsEnabled = false; disconnect.IsEnabled = true; connect.IsEnabled = false; using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime); session = cancellation; sequence = 0; ResetInputState();
         void OnControlFallback() => Dispatcher.BeginInvoke(() =>
         {
@@ -487,7 +488,7 @@ public sealed partial class ViewerWindow : Window
         bool requestVideoScaling = !target.RgbLossless && highChroma is null && requestPointerSyncForVerification &&
             (!App.VerificationMode || allowVideoScalingForVerification);
         var initialVideo = PreferredVideoSettings(connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);
-        using var connection = new SessionClient { RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = smoke?.BitmapProbeChromaShortGop == true, Transport = smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var connection = new SessionClient { RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = smoke?.BitmapProbeChromaShortGop == true, Transport = smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=fileClipboardVerificationFactory is null,RequestClipboardPull=fileClipboardVerificationFactory is null,RequestQuicRecovery=smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: diagnosticId);
@@ -615,6 +616,15 @@ public sealed partial class ViewerWindow : Window
                         ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"
                     : null;
                 DisplayPresented(frame);ExerciseWindow(count);
+                videoPresentedForPauseVerification?.Invoke(frame);
+                if (videoResumeRequestedAt != 0 && receivedAt >= videoResumeRequestedAt && frame.KeyFrame)
+                {
+                    double resumeMs = Stopwatch.GetElapsedTime(videoResumeRequestedAt).TotalMilliseconds;
+                    videoResumeRequestedAt = 0;
+                    if (DiagnosticLogSetting.Viewer.Detailed)
+                        ViewerSessionLog.Record(FormattableString.Invariant($"video_resume submit_ms={resumeMs:F2} sequence={frame.Sequence}"),
+                            correlationId: diagnosticId);
+                }
                 audioSession?.VideoPresented(frame.Timestamp100ns);
                 VideoSettingsPresented(frame);
                 var runtimeFallback = videoSettingsSession?.PresentedRuntimeFallback ?? EncoderFallbackReason.None;
@@ -707,7 +717,46 @@ public sealed partial class ViewerWindow : Window
         {
             if (image.IsVisible && WindowState != WindowState.Minimized && decoded.Depth != 0) QueueBitmapSubmit();
         }
-        void BitmapWindowStateChanged(object? sender, EventArgs args) => RestorePendingBitmap();
+        bool videoPaused = false;
+        var independentPaused = new HashSet<DisplayWindow>();
+        long videoPauseSequence = 0;
+        long acknowledgedVideoPause = 0;
+        void UpdateVideoPause()
+        {
+            if (updateVideoPause is null || !connection.SupportsVideoPause || cancellation.IsCancellationRequested) return;
+            independentPaused.RemoveWhere(view => view.IndependentStop is null || !view.IndependentFrame || view.Closing);
+            foreach (var view in displayWindows)
+            {
+                if (!view.IndependentFrame || view.IndependentStop is null || view.Closing) continue;
+                bool hidden = view.Window.WindowState == WindowState.Minimized;
+                if (hidden ? independentPaused.Add(view) : independentPaused.Remove(view))
+                    SendVideoPause(hidden, view.Region.DisplayId, view.Region.Generation);
+            }
+            bool paused = WindowState == WindowState.Minimized &&
+                !displayWindows.Any(view => !view.Closing && !view.IndependentOnly && !view.IndependentFrame &&
+                    view.Window.IsVisible && view.Window.WindowState != WindowState.Minimized);
+            if (videoPaused == paused) return;
+            videoPaused = paused;
+            videoResumeRequestedAt = paused ? 0 : Stopwatch.GetTimestamp();
+            if (paused)
+                while (decoded.TryRead(out var obsolete)) obsolete.Frame.Dispose();
+            audioPlaybackClock?.SetVideoPaused(paused);
+            SendVideoPause(paused);
+        }
+        void SendVideoPause(bool paused, string? displayId = null, long displayGeneration = 0)
+        {
+            long revision = Interlocked.Increment(ref videoPauseSequence);
+            if (displayId is null && DiagnosticLogSetting.Viewer.Detailed)
+                ViewerSessionLog.Record($"video_pause requested={paused} revision={revision} video_rx_bytes={Interlocked.Read(ref videoReceivedBytes)}",
+                    correlationId: diagnosticId);
+            if (!outgoing.TryWrite(VideoPauseProtocol.Change(revision, paused, displayId, displayGeneration)))
+                cancellation.Cancel();
+        }
+        void BitmapWindowStateChanged(object? sender, EventArgs args)
+        {
+            UpdateVideoPause();
+            RestorePendingBitmap();
+        }
         void BitmapVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => RestorePendingBitmap();
         void RenderPendingBitmap(object? sender, EventArgs args) => SubmitDecodedFrame();
         void SubmitDecodedFrame()
@@ -733,7 +782,8 @@ public sealed partial class ViewerWindow : Window
             if (frame.Timing.ConversionMs > 0) metrics.Add("decode_color_conversion", frame.Timing.ConversionMs);
             metrics.Add("readback", frame.Timing.ReadbackMs); metrics.Add("decode_to_render_submit", Stopwatch.GetElapsedTime(frame.DecodedAt).TotalMilliseconds);
             metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(submission.ReceivedAt).TotalMilliseconds);
-            Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport, hardwareDecoded: frame.HardwareDecoded);
+            Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport,
+                receivedAt: submission.ReceivedAt, hardwareDecoded: frame.HardwareDecoded);
             if (!lockedConsoleInput && ThumbnailFrame is { } thumbnail)
             {
                 ThumbnailFrame = null;
@@ -835,6 +885,8 @@ public sealed partial class ViewerWindow : Window
             var clipboardOffers = clipboardTraffic is null || bitmapProbe is not null ? null :
                 StartRichClipboard(connection,clipboardTraffic,clipboardCounters,permissionGate,cancellation.Token,localRelayFixture);
             StartAudio(connection,audioTraffic,permissionGate,metrics,cancellation.Token);
+            updateVideoPause = UpdateVideoPause;
+            UpdateVideoPause();
             sessionSupportsMicrophone = bitmapProbe is null && connection.SupportsMicrophone;
             microphoneStatus = sessionSupportsMicrophone ? "Microphone.Off" : StatusResource(connection.MicrophoneUnavailable);
             microphoneConnection = connection;
@@ -1023,7 +1075,7 @@ public sealed partial class ViewerWindow : Window
                             _ = Dispatcher.BeginInvoke(() =>
                             {
                                 if (!ReferenceEquals(session, cancellation) || cancellation.IsCancellationRequested) return;
-                                if (!videoSettingsTest) ObserveAutomaticVideoQuality(quality);
+                                if (!videoSettingsTest && !videoPaused) ObserveAutomaticVideoQuality(quality);
                                 ObserveMicrophoneQuality(rtt);
                             });
                         }
@@ -1159,6 +1211,17 @@ public sealed partial class ViewerWindow : Window
                                 else{RefreshDisplayMenu();if(!outgoing.TryWrite(new("keyframe-v2",++sequence)))cancellation.Cancel();}
                             });
                         }
+                    }
+                    else if (packet.Kind == VideoPauseProtocol.Acknowledgement && connection.SupportsVideoPause)
+                    {
+                        if (!VideoPauseProtocol.ValidResponse(packet) ||
+                            packet.Sequence <= acknowledgedVideoPause || packet.Sequence > Volatile.Read(ref videoPauseSequence))
+                            throw new InvalidDataException("Invalid video pause acknowledgement");
+                        acknowledgedVideoPause = packet.Sequence;
+                        if (packet.DisplayId is null && DiagnosticLogSetting.Viewer.Detailed)
+                            ViewerSessionLog.Record($"video_pause acknowledged={packet.Up} revision={packet.Sequence} video_rx_bytes={Interlocked.Read(ref videoReceivedBytes)}",
+                                correlationId: diagnosticId);
+                        videoPauseAcknowledgedForVerification?.Invoke(packet.Up);
                     }
                     else if (packet.Kind == "component-unavailable-v5" && packet.Features is [var feature] && connection.Features.Contains(feature))
                     {
@@ -1454,6 +1517,7 @@ public sealed partial class ViewerWindow : Window
             displayGpuRepaint = null;
             independentDisplayClient = null;
             gpuMediaNotice?.Close();
+            updateVideoPause = null;
             StateChanged -= BitmapWindowStateChanged;
             image.IsVisibleChanged -= BitmapVisibilityChanged;
             CompositionTarget.Rendering -= RenderPendingBitmap;
