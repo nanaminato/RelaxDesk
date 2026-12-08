@@ -26,6 +26,14 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 
 在 Windows“应用和功能”中按角色卸载。不再使用系统服务时，先在 Host 中明确卸载服务，再卸载 Host 应用；卸载普通应用不会代替机器级服务维护。
 
+如果旧版缓存卸载器因程序文件缺失而失败，可使用包含缺失文件恢复修复的 RelaxPack 独立引导程序，按现有安装收据清理。请先关闭对应角色，并在安装时使用的 Windows 账户下以普通权限运行。以下命令适用于默认位置的 Host。Viewer 使用产品 ID `RelaxDesk.Viewer` 和对应的安装目录。
+
+```powershell
+./RelaxPack.Bootstrapper.exe --gui --uninstall-receipt --product-id RelaxDesk.Host --directory "$env:LOCALAPPDATA/Programs/RelaxDesk/Host"
+```
+
+卸载仍要求有效的安装收据，并校验剩余程序文件。安装目录内出现修改过的文件或额外文件时，先按提示检查再重试。
+
 ## 从源码构建标准 RelaxPack 安装包
 
 在 Windows x64 上从仓库根目录执行以下命令。发布时先用 `-SelfContained` 生成两个角色 ZIP，再交给独立的 RelaxPack CLI 和安装引擎。
