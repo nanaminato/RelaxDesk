@@ -51,6 +51,28 @@ internal sealed partial class HostWindow
                     var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
                     using var file = File.Create(Path.Combine(output, $"host-{width}-{settings}.png")); encoder.Save(file);
                 }
+                window.Width = 940; window.Height = 670;
+                window.ShowPage(true);
+                foreach (var (button, fileName, expectedVisible, expectedHidden) in new (System.Windows.Controls.Button, string, FrameworkElement, FrameworkElement)[]
+                {
+                    (window.settingsCatSecurity, "settings-security.png", window.settingsGroupSecurity, window.settingsGroupGeneral),
+                    (window.settingsCatSystem, "settings-system.png", window.settingsGroupSystem, window.settingsGroupSecurity)
+                })
+                {
+                    button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    window.UpdateLayout();
+                    if (!expectedVisible.IsVisible || expectedHidden.IsVisible)
+                        throw new IOException($"Settings category filter did not isolate {fileName}");
+                    if (window.MainScroll.ExtentWidth > window.MainScroll.ViewportWidth + 1)
+                        throw new IOException($"Settings category {fileName} exceeds horizontal viewport");
+                    var root = (FrameworkElement)window.Content;
+                    var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(root);
+                    var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using var file = File.Create(Path.Combine(output, fileName)); encoder.Save(file);
+                }
+                window.ShowPage(true);
                 string deviceId = new('A', 64);
                 await File.WriteAllTextAsync(trustFile, $"[\"{deviceId}\"]");
                 if (!(await store.Load()).SequenceEqual([deviceId]))

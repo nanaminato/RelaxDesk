@@ -87,6 +87,11 @@ internal sealed partial class HostWindow:Window
 
         connectionNavigation.Click += (_, _) => ShowPage(false);
         settingsNavigation.Click += (_, _) => ShowPage(true);
+        settingsCatAll.Click += (_, _) => SelectSettingsCategory(SettingsCategory.All);
+        settingsCatGeneral.Click += (_, _) => SelectSettingsCategory(SettingsCategory.General);
+        settingsCatDisplay.Click += (_, _) => SelectSettingsCategory(SettingsCategory.Display);
+        settingsCatSecurity.Click += (_, _) => SelectSettingsCategory(SettingsCategory.Security);
+        settingsCatSystem.Click += (_, _) => SelectSettingsCategory(SettingsCategory.System);
         loginLink.Click += (_, _) => ShowPage(true, loginSection);
         serviceLink.Click += (_, _) => ShowPage(true, serviceSection);
         ShowPage(false);
@@ -146,14 +151,39 @@ internal sealed partial class HostWindow:Window
         };
     }
 
+    enum SettingsCategory { All, General, Display, Security, System }
+
+    void SelectSettingsCategory(SettingsCategory category)
+    {
+        if (!showingSettings) ShowPage(true);
+        settingsCatAll.Style = (Style)Resources[category == SettingsCategory.All ? "SubNavButtonActive" : "SubNavButton"];
+        settingsCatGeneral.Style = (Style)Resources[category == SettingsCategory.General ? "SubNavButtonActive" : "SubNavButton"];
+        settingsCatDisplay.Style = (Style)Resources[category == SettingsCategory.Display ? "SubNavButtonActive" : "SubNavButton"];
+        settingsCatSecurity.Style = (Style)Resources[category == SettingsCategory.Security ? "SubNavButtonActive" : "SubNavButton"];
+        settingsCatSystem.Style = (Style)Resources[category == SettingsCategory.System ? "SubNavButtonActive" : "SubNavButton"];
+        settingsGroupGeneral.Visibility = category is SettingsCategory.All or SettingsCategory.General ? Visibility.Visible : Visibility.Collapsed;
+        settingsGroupDisplay.Visibility = category is SettingsCategory.All or SettingsCategory.Display ? Visibility.Visible : Visibility.Collapsed;
+        settingsGroupSecurity.Visibility = category is SettingsCategory.All or SettingsCategory.Security ? Visibility.Visible : Visibility.Collapsed;
+        settingsGroupSystem.Visibility = category is SettingsCategory.All or SettingsCategory.System ? Visibility.Visible : Visibility.Collapsed;
+        MainScroll.ScrollToTop();
+    }
+
     internal void ShowPage(bool settings, FrameworkElement? section = null)
     {
         showingSettings = settings;
         LocalizedText.Bind(PageTitle,"Text",settings ? "Host.PageTitleSettings" : "Host.PageTitleSharing");
         (settings ? connectionNavigation : settingsNavigation).Style = (Style)Resources["NavButton"];
         (settings ? settingsNavigation : connectionNavigation).Style = (Style)Resources["NavButtonActive"];
+        settingsSubNavigation.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         SharingContent.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
         SettingsContent.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+        if (settings)
+        {
+            var category = section == serviceSection ? SettingsCategory.System
+                : section == loginSection ? SettingsCategory.Security
+                : SettingsCategory.All;
+            SelectSettingsCategory(category);
+        }
         MainScroll.ScrollToTop();
         if (settings && section is not null)
             Dispatcher.InvokeAsync(() =>

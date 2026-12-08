@@ -1,59 +1,83 @@
 <UserControl x:Class="RelaxDesk.HostShell.ServiceSettingsView" x:ClassModifier="internal"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:ui="clr-namespace:RelaxDesk.SharedUI">
+             xmlns:ui="clr-namespace:RelaxDesk.SharedUI">
     <UserControl.Resources>
         <ResourceDictionary Source="/RelaxDesk.HostShell;component/Themes/ModernTheme.xaml" />
     </UserControl.Resources>
     <StackPanel>
+        <!-- Status Banner + Quick Actions -->
         <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,12">
             <StackPanel>
                 <TextBlock x:Name="CoordinationStatus" Text="{ui:Loc Ui.ServiceSettingsView.Text187}"
-                           TextWrapping="Wrap" FontSize="13" Foreground="#1E293B" FontWeight="Medium" />
+                           TextWrapping="Wrap" FontSize="13.5" Foreground="#0F172A" FontWeight="SemiBold" />
                 <TextBlock x:Name="Installation" Text="{ui:Loc Ui.ServiceSettingsView.Text185}"
-                           TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,6,0,0" />
+                           TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,4,0,0" />
+                <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
+                    <Button x:Name="EnableService" Content="{ui:Loc Ui.ServiceSetupUi.Text156}" Style="{StaticResource PrimaryButton}" Padding="16,7" FontSize="13" Margin="0,2,8,2" />
+                    <Button x:Name="ConnectService" Content="{ui:Loc Ui.ServiceSettingsView.Text488}" Style="{StaticResource CompactButton}" IsEnabled="False" Margin="0,2,8,2" />
+                    <Button x:Name="RefreshService" Content="{ui:Loc Ui.ServiceSettingsView.Text133}" Style="{StaticResource CompactButton}" Margin="0,2,0,2" />
+                </WrapPanel>
             </StackPanel>
         </Border>
 
-        <WrapPanel Margin="0,12,0,0" VerticalAlignment="Center">
-            <Button x:Name="EnableService" Content="{ui:Loc Ui.ServiceSetupUi.Text156}" Style="{StaticResource PrimaryButton}" Margin="0,4,8,4" />
-            <Button x:Name="ConnectService" Content="{ui:Loc Ui.ServiceSettingsView.Text488}" IsEnabled="False" Margin="0,4,8,4" />
-            <Button x:Name="RefreshService" Content="{ui:Loc Ui.ServiceSettingsView.Text133}" Margin="0,4,0,4" />
-        </WrapPanel>
+        <CheckBox x:Name="UseService" Style="{StaticResource ToggleSwitch}" Content="{ui:Loc Ui.ServiceSettingsView.Text096}"
+                  Margin="2,12,0,2" Foreground="#1E293B" FontSize="13" />
 
-        <CheckBox x:Name="UseService" Content="{ui:Loc Ui.ServiceSettingsView.Text096}"
-                  Margin="0,10,0,0" Foreground="#334155" FontSize="13" />
+        <Border Height="1" Background="#EDF2F7" Margin="0,12,0,12" />
 
-        <Border Height="1" Background="#E2E8F0" Margin="0,14,0,14" />
+        <!-- Unattended Locked Console Access -->
+        <StackPanel>
+            <TextBlock Text="{ui:Loc Host.LockedAccess.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" />
+            <TextBlock x:Name="LockedAccessStatus" TextWrapping="Wrap" FontSize="12.5" Foreground="#64748B" Margin="0,3,0,8" />
+            <ComboBox x:Name="LockedAccessDevice" DisplayMemberPath="Label" SelectedValuePath="Fingerprint"
+                      AutomationProperties.Name="{ui:Loc Host.TrustedDevices}" />
+            <WrapPanel Margin="0,8,0,0">
+                <Button x:Name="EnableLockedAccess" Content="{ui:Loc Host.LockedAccess.Enable}" Style="{StaticResource CompactButton}" Margin="0,2,8,2" />
+                <Button x:Name="DisableLockedAccess" Content="{ui:Loc Host.LockedAccess.Disable}" Style="{StaticResource CompactButton}" Margin="0,2,0,2" />
+            </WrapPanel>
+        </StackPanel>
 
-        <TextBlock Text="{ui:Loc Host.LockedAccess.Title}" FontWeight="SemiBold" />
-        <TextBlock x:Name="LockedAccessStatus" TextWrapping="Wrap" Margin="0,5,0,8" />
-        <ComboBox x:Name="LockedAccessDevice" DisplayMemberPath="Label" SelectedValuePath="Fingerprint" AutomationProperties.Name="{ui:Loc Host.TrustedDevices}" />
-        <WrapPanel Margin="0,6,0,10">
-            <Button x:Name="EnableLockedAccess" Content="{ui:Loc Host.LockedAccess.Enable}" Margin="0,4,8,4" />
-            <Button x:Name="DisableLockedAccess" Content="{ui:Loc Host.LockedAccess.Disable}" Margin="0,4,0,4" />
-        </WrapPanel>
-        <Border Height="1" Background="#E2E8F0" Margin="0,4,0,14" />
+        <Border Height="1" Background="#EDF2F7" Margin="0,14,0,12" />
 
-        <TextBlock Text="{ui:Loc Ui.ServiceSettingsView.Text154}" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,6" />
-        <ComboBox x:Name="Startup" SelectedIndex="0" MinWidth="260" MinHeight="34" Padding="10,6"
-                  VerticalContentAlignment="Center" HorizontalAlignment="Left">
-            <ComboBoxItem Content="{ui:Loc Ui.ServiceSettingsView.Text101}" />
-            <ComboBoxItem Content="{ui:Loc Ui.ServiceSettingsView.Text235}" />
-            <ComboBoxItem Content="{ui:Loc Ui.ServiceSettingsView.Text232}" />
-        </ComboBox>
+        <!-- Service Installation & Startup Policy -->
+        <StackPanel>
+            <TextBlock Text="{ui:Loc Host.ServiceMaintenanceSection}" FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,0,0,8" />
+            <TextBlock Text="{ui:Loc Ui.ServiceSettingsView.Text154}" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,5" />
+            <ComboBox x:Name="Startup" SelectedIndex="0" MinWidth="260" MinHeight="34" Padding="10,6"
+                      VerticalContentAlignment="Center" HorizontalAlignment="Left">
+                <ComboBoxItem Content="{ui:Loc Ui.ServiceSettingsView.Text101}" />
+                <ComboBoxItem Content="{ui:Loc Ui.ServiceSettingsView.Text235}" />
+                <ComboBoxItem Content="{ui:Loc Ui.ServiceSettingsView.Text232}" />
+            </ComboBox>
+            <WrapPanel Margin="0,10,0,0">
+                <Button x:Name="InstallService" Content="{ui:Loc Ui.ServiceSettingsView.Text173}" Style="{StaticResource CompactButton}" MinWidth="160" Margin="0,2,8,2" />
+                <Button x:Name="UninstallService" Content="{ui:Loc Ui.ServiceSettingsView.Text141}" Style="{StaticResource DangerButton}" Padding="14,7" FontSize="13" MinWidth="112" Margin="0,2,0,2" />
+            </WrapPanel>
+            <TextBlock x:Name="Progress" TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,8,0,0"
+                       Text="{ui:Loc Ui.ServiceSettingsView.Text431}" />
+        </StackPanel>
 
-        <WrapPanel Margin="0,10,0,0">
-            <Button x:Name="InstallService" Content="{ui:Loc Ui.ServiceSettingsView.Text173}" Margin="0,4,8,4" />
-            <Button x:Name="UninstallService" Content="{ui:Loc Ui.ServiceSettingsView.Text141}" Style="{StaticResource DangerButton}" Margin="0,4,0,4" />
-        </WrapPanel>
+        <Border Height="1" Background="#EDF2F7" Margin="0,14,0,12" />
 
-        <TextBlock x:Name="Progress" TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,10,0,0"
-                   Text="{ui:Loc Ui.ServiceSettingsView.Text431}" />
-        <WrapPanel Margin="0,12,0,0">
-            <Button x:Name="InstallMicrophone" Content="{ui:Loc Host.Microphone.Install}" Margin="0,4,8,4" />
-            <Button x:Name="RemoveMicrophone" Content="{ui:Loc Host.Microphone.Remove}" Margin="0,4,0,4" />
-        </WrapPanel>
-        <TextBlock x:Name="MicrophoneMaintenanceStatus" TextWrapping="Wrap" FontSize="12" Foreground="#64748B" />
+        <!-- Virtual Microphone Driver -->
+        <StackPanel>
+            <TextBlock Text="{ui:Loc Host.VirtualMicrophoneTitle}" FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,0,0,6" />
+            <WrapPanel>
+                <Button x:Name="InstallMicrophone" Content="{ui:Loc Host.Microphone.Install}" Style="{StaticResource CompactButton}" Margin="0,2,8,2" />
+                <Button x:Name="RemoveMicrophone" Content="{ui:Loc Host.Microphone.Remove}" Style="{StaticResource CompactButton}" Margin="0,2,0,2" />
+            </WrapPanel>
+            <TextBlock x:Name="MicrophoneMaintenanceStatus" TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,6,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </StackPanel>
     </StackPanel>
 </UserControl>

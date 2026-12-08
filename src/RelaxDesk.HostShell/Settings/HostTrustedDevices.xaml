@@ -44,9 +44,9 @@
         </Border>
 
         <WrapPanel Margin="0,14,0,0">
-            <Button x:Name="RememberConnected" Content="{ui:Loc Ui.HostTrustedDevices.Text103}" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,4,10,4" />
-            <Button x:Name="Forget" Content="{ui:Loc Ui.HostTrustedDevices.Text245}" Style="{StaticResource DangerButton}" IsEnabled="False" Margin="0,4,0,4" />
-            <Button x:Name="ClearTrusted" Content="{ui:Loc Admission.ClearTrustedDevices}" Margin="8,4,0,4" />
+            <Button x:Name="RememberConnected" Content="{ui:Loc Ui.HostTrustedDevices.Text103}" Style="{StaticResource PrimaryButton}" Padding="16,8" FontSize="13" IsEnabled="False" Margin="0,2,8,2" />
+            <Button x:Name="Forget" Content="{ui:Loc Ui.HostTrustedDevices.Text245}" Style="{StaticResource DangerButton}" Padding="14,8" FontSize="13" IsEnabled="False" Margin="0,2,8,2" />
+            <Button x:Name="ClearTrusted" Content="{ui:Loc Admission.ClearTrustedDevices}" Style="{StaticResource CompactButton}" Margin="0,2,0,2" />
         </WrapPanel>
 
         <TextBlock x:Name="Notice" TextWrapping="Wrap" FontSize="12" Foreground="#475569" Margin="0,10,0,0" />

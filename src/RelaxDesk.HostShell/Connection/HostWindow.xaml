@@ -16,15 +16,65 @@
             <TextBox x:Key="HostLogPanel" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                      MinHeight="300" MaxHeight="440" FontFamily="Cascadia Mono, Consolas" FontSize="12"
                      Background="#0F172A" Foreground="#E2E8F0" BorderBrush="#1E293B" Padding="14,12" Margin="0" />
-            <DropShadowEffect x:Key="CardShadow" BlurRadius="18" ShadowDepth="2" Direction="270" Color="#0F172A" Opacity="0.06" />
+            <DropShadowEffect x:Key="CardShadow" BlurRadius="14" ShadowDepth="1" Direction="270" Color="#0F172A" Opacity="0.045" />
             <Style x:Key="HostCard" TargetType="Border">
                 <Setter Property="Background" Value="White" />
                 <Setter Property="BorderBrush" Value="#E2E8F0" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="CornerRadius" Value="12" />
                 <Setter Property="Padding" Value="24,20" />
                 <Setter Property="Margin" Value="0,0,0,16" />
                 <Setter Property="Effect" Value="{StaticResource CardShadow}" />
+            </Style>
+            <Style x:Key="SettingsGroupHeading" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="#64748B" />
+                <Setter Property="Margin" Value="4,2,0,8" />
+            </Style>
+            <Style x:Key="SettingsGroupCard" TargetType="Border">
+                <Setter Property="Background" Value="White" />
+                <Setter Property="BorderBrush" Value="#E2E8F0" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0,0,0,18" />
+                <Setter Property="Effect" Value="{StaticResource CardShadow}" />
+            </Style>
+            <Style x:Key="SettingsRow" TargetType="Border">
+                <Setter Property="Padding" Value="20,15" />
+            </Style>
+            <Style x:Key="RowDivider" TargetType="Border">
+                <Setter Property="Height" Value="1" />
+                <Setter Property="Background" Value="#EDF2F7" />
+                <Setter Property="Margin" Value="20,0" />
+            </Style>
+            <Style x:Key="IconBadge" TargetType="Border">
+                <Setter Property="Width" Value="34" />
+                <Setter Property="Height" Value="34" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Background" Value="#F1F5F9" />
+                <Setter Property="Margin" Value="0,0,14,0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="RowTitle" TargetType="TextBlock">
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="#0F172A" />
+            </Style>
+            <Style x:Key="RowSubtitle" TargetType="TextBlock">
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Foreground" Value="#64748B" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="Margin" Value="0,2,0,0" />
+            </Style>
+            <Style x:Key="CollapsingNotice" TargetType="TextBlock" BasedOn="{StaticResource RowSubtitle}">
+                <Style.Triggers>
+                    <Trigger Property="Text" Value="">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </Trigger>
+                </Style.Triggers>
             </Style>
             <Style x:Key="SubPanel" TargetType="Border">
                 <Setter Property="Background" Value="#F8FAFC" />
@@ -67,7 +117,7 @@
                     <GradientStop Color="#14233C" Offset="1" />
                 </LinearGradientBrush>
             </Border.Background>
-            <DockPanel Margin="20,24,20,18">
+            <DockPanel Margin="16,24,16,18">
                 <StackPanel DockPanel.Dock="Top">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Viewbox Width="38" Height="38" Margin="0,0,12,0">
@@ -105,6 +155,17 @@
                     <StackPanel x:Name="Navigation">
                         <Button x:Name="connectionNavigation" Content="{ui:Loc Host.NavConnection}" Style="{StaticResource NavButtonActive}" />
                         <Button x:Name="settingsNavigation" Content="{ui:Loc Host.NavSettings}" Style="{StaticResource NavButton}" />
+                        <Border x:Name="settingsSubNavigation" Visibility="Collapsed"
+                                BorderBrush="#1E293B" BorderThickness="1.5,0,0,0"
+                                Margin="10,4,0,4" Padding="6,2,0,2">
+                            <StackPanel>
+                                <Button x:Name="settingsCatAll" Content="{ui:Loc Host.SettingsCategoryAll}" Style="{StaticResource SubNavButtonActive}" />
+                                <Button x:Name="settingsCatGeneral" Content="{ui:Loc Host.SettingsCategoryGeneral}" Style="{StaticResource SubNavButton}" />
+                                <Button x:Name="settingsCatDisplay" Content="{ui:Loc Host.SettingsCategoryDisplay}" Style="{StaticResource SubNavButton}" />
+                                <Button x:Name="settingsCatSecurity" Content="{ui:Loc Host.SettingsCategorySecurity}" Style="{StaticResource SubNavButton}" />
+                                <Button x:Name="settingsCatSystem" Content="{ui:Loc Host.SettingsCategorySystem}" Style="{StaticResource SubNavButton}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </StackPanel>
 
@@ -115,8 +176,8 @@
 
         <!-- Right Main Content -->
         <ScrollViewer x:Name="MainScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="32,26,32,28" MaxWidth="760">
-                <TextBlock x:Name="PageTitle" TextWrapping="Wrap" Text="{ui:Loc Host.PageTitleSharing}" FontSize="26" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,18" />
+            <StackPanel Margin="28,24,28,28" MaxWidth="760">
+                <TextBlock x:Name="PageTitle" TextWrapping="Wrap" Text="{ui:Loc Host.PageTitleSharing}" FontSize="24" FontWeight="Bold" Foreground="#0F172A" Margin="2,0,0,16" />
 
                 <StackPanel x:Name="SharingContent">
                     <!-- Status Hero Card: state + primary actions -->
@@ -219,145 +280,344 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Settings Content -->
+                <!-- Settings Content: grouped Fluent / Docker-style settings -->
                 <StackPanel x:Name="SettingsContent" Visibility="Collapsed">
-                    <Border Style="{StaticResource HostCard}">
-                        <DockPanel>
-                            <Button x:Name="openDirectorySettings" DockPanel.Dock="Right" Content="{ui:Loc Common.OpenSettings}"
-                                    AutomationProperties.Name="{ui:Loc Directory.Title}" VerticalAlignment="Center" MinWidth="104" />
-                            <TextBlock Text="{ui:Loc Directory.Title}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </Border>
-                    <Border Style="{StaticResource HostCard}">
-                        <DockPanel>
-                            <ComboBox x:Name="languageSelector" DockPanel.Dock="Right" MinWidth="170" VerticalAlignment="Center" Padding="8,6"
-                                      DisplayMemberPath="DisplayName" SelectedValuePath="Code" ToolTip="{ui:Loc Common.LanguageHint}" />
-                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Text="{ui:Loc Host.LanguageSection}" Style="{StaticResource SectionTitle}" />
-                                <TextBlock Text="{ui:Loc Host.LanguageOverview}" Style="{StaticResource Overview}" />
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border Style="{StaticResource HostCard}">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,14">
-                                <Border DockPanel.Dock="Right" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
-                                    <TextBlock x:Name="displayOverview" Text="{ui:Loc Host.PrimaryDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="#1D4ED8" />
+                    <!-- Group 1: General -->
+                    <StackPanel x:Name="settingsGroupGeneral">
+                        <TextBlock Text="{ui:Loc Host.SettingsCategoryGeneral}" Style="{StaticResource SettingsGroupHeading}" />
+                        <Border Style="{StaticResource SettingsGroupCard}">
+                            <StackPanel>
+                                <!-- Language Row -->
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource IconBadge}">
+                                            <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  Data="M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 M2,12 L22,12 M12,2 C15,5.5 15,18.5 12,22 M12,2 C9,5.5 9,18.5 12,22" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{ui:Loc Host.LanguageSection}" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="{ui:Loc Host.LanguageOverview}" Style="{StaticResource RowSubtitle}" />
+                                        </StackPanel>
+                                        <ComboBox x:Name="languageSelector" Grid.Column="2" MinWidth="164" VerticalAlignment="Center" Padding="10,6"
+                                                  DisplayMemberPath="DisplayName" SelectedValuePath="Code" ToolTip="{ui:Loc Common.LanguageHint}" />
+                                    </Grid>
                                 </Border>
-                                <TextBlock Text="{ui:Loc Host.SharingSettings}" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <local:HostDisplaySettings x:Name="displaySettings" />
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource HostCard}">
-                        <StackPanel>
-                            <TextBlock Text="{ui:Loc Host.VideoPolicyTitle}" Style="{StaticResource SectionTitle}" />
-                            <TextBlock Text="{ui:Loc Host.VideoPolicyHint}" Style="{StaticResource Overview}" Margin="0,0,0,12" />
-                            <UniformGrid Columns="3" Margin="0,0,0,12">
-                                <StackPanel Margin="0,0,12,0">
-                                    <TextBlock Text="{ui:Loc Host.VideoPolicyFrameRate}" Style="{StaticResource FieldLabel}" />
-                                    <TextBox x:Name="maximumVideoFrameRate" MaxLength="3"
-                                             AutomationProperties.Name="{ui:Loc Host.VideoPolicyFrameRate}" />
-                                </StackPanel>
-                                <StackPanel Margin="0,0,12,0">
-                                    <TextBlock Text="{ui:Loc Host.VideoPolicyBitrate}" Style="{StaticResource FieldLabel}" />
-                                    <TextBox x:Name="maximumVideoBitrate" MaxLength="9"
-                                             AutomationProperties.Name="{ui:Loc Host.VideoPolicyBitrate}" />
-                                </StackPanel>
-                                <StackPanel>
-                                    <TextBlock Text="{ui:Loc Host.VideoPolicyResolution}" Style="{StaticResource FieldLabel}" />
-                                    <ComboBox x:Name="maximumVideoHeight" SelectedValuePath="Tag"
-                                              AutomationProperties.Name="{ui:Loc Host.VideoPolicyResolution}">
-                                        <ComboBoxItem Content="{ui:Loc Host.VideoPolicyUnlimited}" />
-                                    </ComboBox>
-                                </StackPanel>
-                            </UniformGrid>
-                            <StackPanel Margin="0,0,0,12">
-                                <CheckBox x:Name="forceSoftwareVideoEncoder" Content="{ui:Loc Host.VideoPolicySoftwareEncoder}" />
-                                <CheckBox x:Name="allowH264444" Content="{ui:Loc Host.VideoPolicyAllowH264444}" IsChecked="True" />
-                                <CheckBox x:Name="allowRgbLossless" Content="{ui:Loc Host.VideoPolicyAllowRgb}" IsChecked="True" />
-                            </StackPanel>
-                            <DockPanel LastChildFill="True">
-                                <Button x:Name="saveVideoPolicy" DockPanel.Dock="Right" Content="{ui:Loc Common.Save}"
-                                        AutomationProperties.Name="{ui:Loc Host.VideoPolicySave}" Margin="12,0,0,0" />
-                                <TextBlock x:Name="videoPolicyNotice" Style="{StaticResource Overview}"
-                                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource HostCard}">
-                        <StackPanel>
-                            <TextBlock Text="{ui:Loc Host.SessionLimits}" Style="{StaticResource SectionTitle}" />
-                            <TextBlock Text="{ui:Loc Host.SessionLimitsHint}" Style="{StaticResource Overview}" TextWrapping="Wrap" />
-                            <Label Content="{ui:Loc Host.MaximumSessionMinutes}" Target="{Binding ElementName=maximumSessionMinutes}" />
-                            <TextBox x:Name="maximumSessionMinutes" MaxLength="4" />
-                            <Label Content="{ui:Loc Host.IdleSessionMinutes}" Target="{Binding ElementName=idleSessionMinutes}" />
-                            <TextBox x:Name="idleSessionMinutes" MaxLength="4" />
-                            <DockPanel Margin="0,12,0,0">
-                                <Button x:Name="saveSessionLimits" DockPanel.Dock="Right" Content="{ui:Loc Common.Save}"
-                                        AutomationProperties.Name="{ui:Loc Host.SessionLimits}" Margin="12,0,0,0" />
-                                <TextBlock x:Name="sessionLimitsNotice" Style="{StaticResource Overview}" TextWrapping="Wrap"
-                                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="loginSection" Style="{StaticResource HostCard}">
-                        <DockPanel>
-                            <Button x:Name="openLogin" DockPanel.Dock="Right" Content="{ui:Loc Common.OpenSettings}" VerticalAlignment="Center" MinWidth="104" AutomationProperties.Name="{ui:Loc Ui.HostWindow.xamlAutomationProperties.Text239}" />
-                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Text="{ui:Loc Host.LoginSettings}" Style="{StaticResource SectionTitle}" />
-                                <TextBlock x:Name="loginOverview" Text="{ui:Loc Host.LoadingLoginSettings}" Style="{StaticResource Overview}" />
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border Style="{StaticResource HostCard}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,16,0">
-                                <TextBlock Text="{ui:Loc Admission.TotpSettings}" Style="{StaticResource SectionTitle}" />
-                                <TextBlock Text="{ui:Loc Admission.TotpPolicyHint}" Style="{StaticResource Overview}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="authenticatorNotice" Style="{StaticResource Overview}" TextWrapping="Wrap"
-                                           Foreground="#991B1B" AutomationProperties.LiveSetting="Polite" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <CheckBox x:Name="authenticatorEnabled" Content="{ui:Loc Admission.TotpEnabled}" VerticalAlignment="Center"
-                                          Margin="0,0,12,0" />
-                                <Button x:Name="openAuthenticatorSettings" Content="{ui:Loc Common.OpenSettings}" Margin="0"
-                                        AutomationProperties.Name="{ui:Loc Admission.TotpSettings}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-                    <Border x:Name="serviceSection" Style="{StaticResource HostCard}">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,14">
-                                <Border DockPanel.Dock="Right" Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
-                                    <TextBlock x:Name="serviceOverview" Text="{ui:Loc Host.CheckingSystemService}" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
+                                <Border Style="{StaticResource RowDivider}" />
+                                <!-- Device Directory Row -->
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource IconBadge}">
+                                            <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  Data="M4,6 C4,4.9 7.6,4 12,4 C16.4,4 20,4.9 20,6 C20,7.1 16.4,8 12,8 C7.6,8 4,7.1 4,6 Z M4,6 L4,18 C4,19.1 7.6,20 12,20 C16.4,20 20,19.1 20,18 L20,6 M4,12 C4,13.1 7.6,14 12,14 C16.4,14 20,13.1 20,12" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{ui:Loc Directory.Title}" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="{ui:Loc Host.DirectoryOverview}" Style="{StaticResource RowSubtitle}" />
+                                        </StackPanel>
+                                        <Button x:Name="openDirectorySettings" Grid.Column="2" Content="{ui:Loc Common.OpenSettings}"
+                                                Style="{StaticResource CompactButton}" MinWidth="96" VerticalAlignment="Center"
+                                                AutomationProperties.Name="{ui:Loc Directory.Title}" />
+                                    </Grid>
                                 </Border>
-                                <TextBlock Text="{ui:Loc Host.SystemService}" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <local:ServiceSettingsView x:Name="serviceSettings" />
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource HostCard}">
-                        <DockPanel>
-                            <Button x:Name="openDevices" DockPanel.Dock="Right" Content="{ui:Loc Common.OpenSettings}" VerticalAlignment="Center" MinWidth="104" AutomationProperties.Name="{ui:Loc Ui.HostWindow.xamlAutomationProperties.Text237}" />
-                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Text="{ui:Loc Host.TrustedDevices}" Style="{StaticResource SectionTitle}" />
-                                <TextBlock x:Name="deviceOverview" Text="{ui:Loc Host.LoadingDevices}" Style="{StaticResource Overview}" />
                             </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border Style="{StaticResource HostCard}">
-                        <DockPanel>
-                            <Button x:Name="openLogs" DockPanel.Dock="Right" Content="{ui:Loc Common.View}" VerticalAlignment="Center" MinWidth="104" AutomationProperties.Name="{ui:Loc Ui.HostWindow.xamlAutomationProperties.Text240}" />
-                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Text="{ui:Loc Host.DiagnosticsAndLogs}" Style="{StaticResource SectionTitle}" Margin="0" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Group 2: Display & Video -->
+                    <StackPanel x:Name="settingsGroupDisplay">
+                        <TextBlock Text="{ui:Loc Host.SettingsCategoryDisplay}" Style="{StaticResource SettingsGroupHeading}" />
+                        <Border Style="{StaticResource SettingsGroupCard}">
+                            <StackPanel>
+                                <!-- Shared Display Row -->
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource IconBadge}">
+                                                <Path Width="17" Height="17" Stretch="Uniform" Stroke="#2563EB" StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      Data="M3,4 L21,4 A1,1 0 0 1 22,5 L22,16 A1,1 0 0 1 21,17 L3,17 A1,1 0 0 1 2,16 L2,5 A1,1 0 0 1 3,4 Z M8,21 L16,21 M12,17 L12,21" />
+                                            </Border>
+                                            <TextBlock Grid.Column="1" Text="{ui:Loc Host.SharingSettings}" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                            <Border Grid.Column="2" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="10,4" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                <TextBlock x:Name="displayOverview" Text="{ui:Loc Host.PrimaryDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="#1D4ED8" />
+                                            </Border>
+                                        </Grid>
+                                        <local:HostDisplaySettings x:Name="displaySettings" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource RowDivider}" />
+                                <!-- Video Policy Row -->
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource IconBadge}">
+                                                <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      Data="M4,6 L20,6 M4,12 L20,12 M4,18 L20,18 M8,4 L8,8 M15,10 L15,14 M10,16 L10,20" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{ui:Loc Host.VideoPolicyTitle}" Style="{StaticResource RowTitle}" />
+                                                <TextBlock Text="{ui:Loc Host.VideoPolicyHint}" Style="{StaticResource RowSubtitle}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="{ui:Loc Host.VideoPolicyFrameRate}" Style="{StaticResource FieldLabel}" TextWrapping="Wrap" />
+                                                <TextBox x:Name="maximumVideoFrameRate" MaxLength="3" Padding="10,7" Margin="0"
+                                                         AutomationProperties.Name="{ui:Loc Host.VideoPolicyFrameRate}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="{ui:Loc Host.VideoPolicyBitrate}" Style="{StaticResource FieldLabel}" TextWrapping="Wrap" />
+                                                <TextBox x:Name="maximumVideoBitrate" MaxLength="9" Padding="10,7" Margin="0"
+                                                         AutomationProperties.Name="{ui:Loc Host.VideoPolicyBitrate}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="4">
+                                                <TextBlock Text="{ui:Loc Host.VideoPolicyResolution}" Style="{StaticResource FieldLabel}" TextWrapping="Wrap" />
+                                                <ComboBox x:Name="maximumVideoHeight" SelectedValuePath="Tag"
+                                                          AutomationProperties.Name="{ui:Loc Host.VideoPolicyResolution}">
+                                                    <ComboBoxItem Content="{ui:Loc Host.VideoPolicyUnlimited}" />
+                                                </ComboBox>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Border Background="#F8FAFC" BorderBrush="#EDF2F7" BorderThickness="1" CornerRadius="10" Padding="14,4" Margin="0,0,0,12">
+                                            <StackPanel>
+                                                <CheckBox x:Name="forceSoftwareVideoEncoder" Style="{StaticResource ToggleSwitch}"
+                                                          Content="{ui:Loc Host.VideoPolicySoftwareEncoder}" Margin="0,7" FontSize="13" />
+                                                <Border Height="1" Background="#EDF2F7" />
+                                                <CheckBox x:Name="allowH264444" Style="{StaticResource ToggleSwitch}"
+                                                          Content="{ui:Loc Host.VideoPolicyAllowH264444}" IsChecked="True" Margin="0,7" FontSize="13" />
+                                                <Border Height="1" Background="#EDF2F7" />
+                                                <CheckBox x:Name="allowRgbLossless" Style="{StaticResource ToggleSwitch}"
+                                                          Content="{ui:Loc Host.VideoPolicyAllowRgb}" IsChecked="True" Margin="0,7" FontSize="13" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <DockPanel LastChildFill="True">
+                                            <Button x:Name="saveVideoPolicy" DockPanel.Dock="Right" Content="{ui:Loc Common.Save}"
+                                                    Style="{StaticResource PrimaryButton}" Padding="16,7" Margin="12,0,0,0" FontSize="13"
+                                                    AutomationProperties.Name="{ui:Loc Host.VideoPolicySave}" />
+                                            <TextBlock x:Name="videoPolicyNotice" Style="{StaticResource CollapsingNotice}"
+                                                       VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
-                        </DockPanel>
-                    </Border>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Group 3: Security & Access -->
+                    <StackPanel x:Name="settingsGroupSecurity">
+                        <TextBlock Text="{ui:Loc Host.SettingsCategorySecurity}" Style="{StaticResource SettingsGroupHeading}" />
+                        <Border Style="{StaticResource SettingsGroupCard}">
+                            <StackPanel>
+                                <!-- Login Credentials Row -->
+                                <Border x:Name="loginSection" Style="{StaticResource SettingsRow}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource IconBadge}">
+                                            <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  Data="M7,11 L7,7 A5,5 0 0 1 17,7 L17,11 M5,11 L19,11 A2,2 0 0 1 21,13 L21,19 A2,2 0 0 1 19,21 L5,21 A2,2 0 0 1 3,19 L3,13 A2,2 0 0 1 5,11 Z" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{ui:Loc Host.LoginSettings}" Style="{StaticResource RowTitle}" />
+                                            <TextBlock x:Name="loginOverview" Text="{ui:Loc Host.LoadingLoginSettings}" Style="{StaticResource RowSubtitle}" />
+                                        </StackPanel>
+                                        <Button x:Name="openLogin" Grid.Column="2" Content="{ui:Loc Common.OpenSettings}"
+                                                Style="{StaticResource CompactButton}" MinWidth="96" VerticalAlignment="Center"
+                                                AutomationProperties.Name="{ui:Loc Ui.HostWindow.xamlAutomationProperties.Text239}" />
+                                    </Grid>
+                                </Border>
+                                <Border Style="{StaticResource RowDivider}" />
+                                <!-- Authenticator (TOTP) Row -->
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource IconBadge}" VerticalAlignment="Top" Margin="0,2,14,0">
+                                            <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  Data="M12,2 L20,5.5 L20,11.5 C20,16.5 16.5,20.2 12,22 C7.5,20.2 4,16.5 4,11.5 L4,5.5 Z M9,12 L11,14 L15.5,9.5" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{ui:Loc Admission.TotpSettings}" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="{ui:Loc Admission.TotpPolicyHint}" Style="{StaticResource RowSubtitle}" />
+                                            <TextBlock x:Name="authenticatorNotice" Style="{StaticResource CollapsingNotice}"
+                                                       Foreground="#B91C1C" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox x:Name="authenticatorEnabled" Style="{StaticResource ToggleSwitch}"
+                                                      Content="{ui:Loc Admission.TotpEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="13" />
+                                            <Button x:Name="openAuthenticatorSettings" Content="{ui:Loc Common.OpenSettings}"
+                                                    Style="{StaticResource CompactButton}"
+                                                    AutomationProperties.Name="{ui:Loc Admission.TotpSettings}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <Border Style="{StaticResource RowDivider}" />
+                                <!-- Trusted Devices Row -->
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource IconBadge}">
+                                            <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  Data="M4,5 L16,5 A1.5,1.5 0 0 1 17.5,6.5 L17.5,14.5 A1.5,1.5 0 0 1 16,16 L4,16 A1.5,1.5 0 0 1 2.5,14.5 L2.5,6.5 A1.5,1.5 0 0 1 4,5 Z M7,19 L13,19 M15,9 L20,9 A1.5,1.5 0 0 1 21.5,10.5 L21.5,18.5 A1.5,1.5 0 0 1 20,20 L15,20" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{ui:Loc Host.TrustedDevices}" Style="{StaticResource RowTitle}" />
+                                            <TextBlock x:Name="deviceOverview" Text="{ui:Loc Host.LoadingDevices}" Style="{StaticResource RowSubtitle}" />
+                                        </StackPanel>
+                                        <Button x:Name="openDevices" Grid.Column="2" Content="{ui:Loc Common.OpenSettings}"
+                                                Style="{StaticResource CompactButton}" MinWidth="96" VerticalAlignment="Center"
+                                                AutomationProperties.Name="{ui:Loc Ui.HostWindow.xamlAutomationProperties.Text237}" />
+                                    </Grid>
+                                </Border>
+                                <Border Style="{StaticResource RowDivider}" />
+                                <!-- Session Limits Row -->
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource IconBadge}">
+                                                <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      Data="M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 M12,6 L12,12 L16,14" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{ui:Loc Host.SessionLimits}" Style="{StaticResource RowTitle}" />
+                                                <TextBlock Text="{ui:Loc Host.SessionLimitsHint}" Style="{StaticResource RowSubtitle}" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <Label Target="{Binding ElementName=maximumSessionMinutes}" Padding="0,0,0,4">
+                                                    <TextBlock Text="{ui:Loc Host.MaximumSessionMinutes}" Style="{StaticResource FieldLabel}" Margin="0" TextWrapping="Wrap" />
+                                                </Label>
+                                                <TextBox x:Name="maximumSessionMinutes" MaxLength="4" Padding="10,7" Margin="0" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <Label Target="{Binding ElementName=idleSessionMinutes}" Padding="0,0,0,4">
+                                                    <TextBlock Text="{ui:Loc Host.IdleSessionMinutes}" Style="{StaticResource FieldLabel}" Margin="0" TextWrapping="Wrap" />
+                                                </Label>
+                                                <TextBox x:Name="idleSessionMinutes" MaxLength="4" Padding="10,7" Margin="0" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <DockPanel>
+                                            <Button x:Name="saveSessionLimits" DockPanel.Dock="Right" Content="{ui:Loc Common.Save}"
+                                                    Style="{StaticResource PrimaryButton}" Padding="16,7" Margin="12,0,0,0" FontSize="13"
+                                                    AutomationProperties.Name="{ui:Loc Host.SessionLimits}" />
+                                            <TextBlock x:Name="sessionLimitsNotice" Style="{StaticResource CollapsingNotice}"
+                                                       VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Group 4: System & Maintenance -->
+                    <StackPanel x:Name="settingsGroupSystem">
+                        <TextBlock Text="{ui:Loc Host.SettingsCategorySystem}" Style="{StaticResource SettingsGroupHeading}" />
+                        <Border x:Name="serviceSection" Style="{StaticResource SettingsGroupCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource IconBadge}">
+                                            <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  Data="M12,15 A3,3 0 1 0 12,9 A3,3 0 1 0 12,15 Z M19.4,15 A1.65,1.65 0 0 0 19.7,16.8 L19.8,16.9 A2,2 0 1 1 17,19.7 L16.9,19.6 A1.65,1.65 0 0 0 15.1,19.3 A1.65,1.65 0 0 0 14.1,20.8 L14.1,21 A2,2 0 1 1 10.1,21 L10.1,20.9 A1.65,1.65 0 0 0 9,19.4 A1.65,1.65 0 0 0 7.2,19.7 L7.1,19.8 A2,2 0 1 1 4.3,17 L4.4,16.9 A1.65,1.65 0 0 0 4.7,15.1 A1.65,1.65 0 0 0 3.2,14.1 L3,14.1 A2,2 0 1 1 3,10.1 L3.1,10.1 A1.65,1.65 0 0 0 4.6,9 A1.65,1.65 0 0 0 4.3,7.2 L4.2,7.1 A2,2 0 1 1 7,4.3 L7.1,4.4 A1.65,1.65 0 0 0 8.9,4.7 L9,4.7 A1.65,1.65 0 0 0 10,3.2 L10,3 A2,2 0 1 1 14,3 L14,3.1 A1.65,1.65 0 0 0 15,4.6 A1.65,1.65 0 0 0 16.8,4.3 L16.9,4.2 A2,2 0 1 1 19.7,7 L19.6,7.1 A1.65,1.65 0 0 0 19.3,8.9 L19.3,9 A1.65,1.65 0 0 0 20.8,10 L21,10 A2,2 0 1 1 21,14 L20.9,14 A1.65,1.65 0 0 0 19.4,15 Z" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{ui:Loc Host.SystemService}" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                        <Border Grid.Column="2" Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,4" VerticalAlignment="Center" Margin="12,0,0,0">
+                                            <TextBlock x:Name="serviceOverview" Text="{ui:Loc Host.CheckingSystemService}" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <Border Style="{StaticResource RowDivider}" />
+                                <Border Padding="20,16">
+                                    <local:ServiceSettingsView x:Name="serviceSettings" />
+                                </Border>
+                                <Border Style="{StaticResource RowDivider}" />
+                                <!-- Diagnostics & Logs Row -->
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource IconBadge}">
+                                            <Path Width="17" Height="17" Stretch="Uniform" Stroke="#334155" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  Data="M4,5 L20,5 A1.5,1.5 0 0 1 21.5,6.5 L21.5,17.5 A1.5,1.5 0 0 1 20,19 L4,19 A1.5,1.5 0 0 1 2.5,17.5 L2.5,6.5 A1.5,1.5 0 0 1 4,5 Z M7,10 L10,12.5 L7,15 M12,15 L17,15" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{ui:Loc Host.DiagnosticsAndLogs}" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="{ui:Loc Host.DiagnosticsOverview}" Style="{StaticResource RowSubtitle}" />
+                                        </StackPanel>
+                                        <Button x:Name="openLogs" Grid.Column="2" Content="{ui:Loc Common.View}"
+                                                Style="{StaticResource CompactButton}" MinWidth="96" VerticalAlignment="Center"
+                                                AutomationProperties.Name="{ui:Loc Ui.HostWindow.xamlAutomationProperties.Text240}" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
