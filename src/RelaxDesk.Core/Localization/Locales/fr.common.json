@@ -1,0 +1,19 @@
+{
+  "code": "fr",
+  "displayName": "Français",
+  "strings": {
+    "Common.Language": "Langue",
+    "Common.LanguageHint": "Choisissez la langue d'affichage.",
+    "Common.Cancel": "Annuler",
+    "Common.Close": "Fermer",
+    "Common.Save": "Enregistrer",
+    "Common.OpenSettings": "Ouvrir les paramètres",
+    "Common.View": "Afficher",
+    "Common.Port": "Port",
+    "Ui.App.Text062": ". Conservez le journal session_end de l’hôte.",
+    "Ui.App.Text223": "Déconnecté",
+    "Ui.App.Text484": "Déconnecté : ",
+    "Common.Automatic": "Automatique",
+    "Common.ListSeparator": ", "
+  }
+}

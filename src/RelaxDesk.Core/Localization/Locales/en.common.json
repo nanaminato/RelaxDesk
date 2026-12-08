@@ -1,0 +1,19 @@
+{
+  "code": "en",
+  "displayName": "English",
+  "strings": {
+    "Common.Language": "Language",
+    "Common.LanguageHint": "Choose display language.",
+    "Common.Cancel": "Cancel",
+    "Common.Close": "Close",
+    "Common.Save": "Save",
+    "Common.OpenSettings": "Open Settings",
+    "Common.View": "View",
+    "Common.Port": "Port",
+    "Ui.App.Text062": ". Preserve the Host session_end log.",
+    "Ui.App.Text223": "Disconnected",
+    "Ui.App.Text484": "Disconnected: ",
+    "Common.Automatic": "Automatic",
+    "Common.ListSeparator": ", "
+  }
+}

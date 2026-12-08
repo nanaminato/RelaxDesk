@@ -1,0 +1,33 @@
+{
+  "code": "es",
+  "displayName": "Español",
+  "strings": {
+    "Microphone.DriverConflict": "Hay varios micrófonos virtuales registrados en el host",
+    "Microphone.DriverStatusUnavailable": "No se puede verificar el estado del controlador del micrófono del host",
+    "Microphone.HostDesktopUnavailable": "El escritorio interactivo del host no está disponible para redirigir el micrófono",
+    "Microphone.IsolationUnavailable": "El aislamiento de sesiones del micrófono del host no está disponible",
+    "Microphone.RefreshStatus": "Actualizar estado del micrófono",
+    "Microphone.LocalDesktopUnavailable": "El micrófono se detuvo porque el escritorio local no está disponible",
+    "Microphone.DriverNotStarted": "El controlador del micrófono del host no se inició",
+    "Microphone.InputLevel": "Nivel de entrada",
+    "Microphone.Recovering": "Reconectando el micrófono…",
+    "Microphone.DeviceUnavailable": "La entrada del micrófono no está disponible. Vuelve a conectarlo o elige otro dispositivo.",
+    "Microphone.Devices": "Dispositivo de entrada",
+    "Microphone.DefaultDevice": "Predeterminado del sistema",
+    "Microphone.DevicesUnavailable": "No se pudieron listar los dispositivos de entrada",
+    "Microphone.Enable": "Activar micrófono",
+    "Microphone.Disable": "Detener micrófono",
+    "Microphone.Muted": "Micrófono silenciado",
+    "Microphone.Denied": "El host denegó el acceso al micrófono",
+    "Microphone.Busy": "El micrófono del host está ocupado",
+    "Microphone.DriverMissing": "Falta el controlador del micrófono en el host",
+    "Microphone.DriverFailed": "No se pudo instalar el controlador del micrófono en el host",
+    "Microphone.Permission": "Windows denegó el acceso al micrófono",
+    "Microphone.Timeout": "La solicitud del micrófono agotó el tiempo de espera",
+    "Microphone.Failed": "No se pudo iniciar el micrófono",
+    "Microphone.Starting": "Iniciando micrófono…",
+    "Microphone.Active": "Micrófono transmitiendo",
+    "Microphone.Unsupported": "Micrófono no disponible",
+    "Microphone.Off": "Micrófono desactivado"
+  }
+}

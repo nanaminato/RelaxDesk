@@ -1,0 +1,19 @@
+{
+  "code": "ja",
+  "displayName": "日本語",
+  "strings": {
+    "Common.Language": "言語",
+    "Common.LanguageHint": "表示言語を選択します。",
+    "Common.Cancel": "キャンセル",
+    "Common.Close": "閉じる",
+    "Common.Save": "保存",
+    "Common.OpenSettings": "設定を開く",
+    "Common.View": "表示",
+    "Common.Port": "ポート",
+    "Ui.App.Text062": "。Hostのsession_endログを保存してください。",
+    "Ui.App.Text223": "切断済み",
+    "Ui.App.Text484": "切断：",
+    "Common.Automatic": "自動",
+    "Common.ListSeparator": "、"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "code": "ja",
+  "displayName": "日本語",
+  "strings": {
+    "Microphone.DriverConflict": "ホストに複数の仮想マイクが登録されています",
+    "Microphone.DriverStatusUnavailable": "ホストのマイクドライバーの状態を確認できません",
+    "Microphone.HostDesktopUnavailable": "ホストの対話型デスクトップを利用できないため、マイクをリダイレクトできません",
+    "Microphone.IsolationUnavailable": "ホストのマイクセッション分離を利用できません",
+    "Microphone.RefreshStatus": "マイクの状態を更新",
+    "Microphone.LocalDesktopUnavailable": "ローカルデスクトップを利用できないためマイクを停止しました",
+    "Microphone.DriverNotStarted": "ホストのマイクドライバーを起動できませんでした",
+    "Microphone.InputLevel": "入力レベル",
+    "Microphone.Recovering": "マイクを再接続しています…",
+    "Microphone.DeviceUnavailable": "マイク入力を使用できません。再接続するか、別のデバイスを選択してください。",
+    "Microphone.Devices": "入力デバイス",
+    "Microphone.DefaultDevice": "システム既定",
+    "Microphone.DevicesUnavailable": "入力デバイスを取得できません",
+    "Microphone.Enable": "マイクを有効にする",
+    "Microphone.Disable": "マイクを停止",
+    "Microphone.Muted": "マイクはミュート中",
+    "Microphone.Denied": "ホストがマイクへのアクセスを拒否しました",
+    "Microphone.Busy": "ホストのマイクは使用中です",
+    "Microphone.DriverMissing": "ホストにマイクドライバーがありません",
+    "Microphone.DriverFailed": "ホストのマイクドライバーをインストールできませんでした",
+    "Microphone.Permission": "Windows がマイクへのアクセスを拒否しました",
+    "Microphone.Timeout": "マイクの要求がタイムアウトしました",
+    "Microphone.Failed": "マイクを起動できませんでした",
+    "Microphone.Starting": "マイクを起動中…",
+    "Microphone.Active": "マイク音声を送信中",
+    "Microphone.Unsupported": "マイクを利用できません",
+    "Microphone.Off": "マイクはオフ"
+  }
+}
