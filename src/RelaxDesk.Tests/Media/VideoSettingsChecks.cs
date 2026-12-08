@@ -30,6 +30,18 @@ internal static class VideoSettingsChecks
             30, 8_000_000, EncoderRateMode.ConstantBitrate, 90, EncoderFallbackReason.HardwareFailed);
         var encoderPacket = new Packet(VideoEncoderStatusProtocol.Kind, 8, EncoderStatus: encoder);
         Check(VideoEncoderStatusProtocol.Valid(encoderPacket));
+        using var encoderBytes = new MemoryStream();
+        await Wire.Write(encoderBytes, encoderPacket);
+        Check(!System.Text.Encoding.UTF8.GetString(encoderBytes.ToArray(), sizeof(int), (int)encoderBytes.Length - sizeof(int))
+            .Contains("captureWidth", StringComparison.OrdinalIgnoreCase));
+        encoderBytes.SetLength(0);
+        var capturePacket = encoderPacket with { EncoderStatus = encoder with { CaptureWidth = 2560, CaptureHeight = 1440 } };
+        Check(VideoEncoderStatusProtocol.Valid(capturePacket));
+        await Wire.Write(encoderBytes, capturePacket);
+        encoderBytes.Position = 0;
+        Check(await Wire.Read(encoderBytes) == capturePacket);
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { CaptureWidth = 2560 } }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { CaptureWidth = 7680, CaptureHeight = 4320 } }));
         Check(VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { SoftwarePacingLimited = true } }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Hardware = true, SoftwarePacingLimited = true } }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { Sequence = 0 }));

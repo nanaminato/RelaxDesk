@@ -1809,6 +1809,7 @@ internal static class VideoHostSession
                 encoderPolicy: (videoPolicy.ForceSoftwareEncoder ? EncoderPolicyApplied.SoftwareOnly : EncoderPolicyApplied.None) |
                     (highChromaBlocked ? EncoderPolicyApplied.StandardChroma : EncoderPolicyApplied.None),
                 reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet),
+                reportCaptureSize: hello.Capabilities?.Contains(VideoEncoderStatusProtocol.CaptureSizeCapability) == true,
                 reportQueueWait: ticks => Interlocked.Add(ref captureBackpressureTicks, ticks), chromaPacer: chromaPacer),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
@@ -2171,7 +2172,7 @@ internal static class VideoHostSession
         return safe.Length == 0 ? "H.264 MFT" : safe;
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null)
+    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -2835,7 +2836,9 @@ internal static class VideoHostSession
                             QualityQp: codec == MediaCodec.H264 ? reportedQualityQp : null,
                             QualityBudgetExceeded: codec == MediaCodec.H264 && qualityBudgetExceeded,
                             SoftwarePacingLimited: codec == MediaCodec.H264 && !packet.HardwareEncoded && softwarePacingLimited,
-                            BitratePacingLimited: bitratePacingLimited);
+                            BitratePacingLimited: bitratePacingLimited,
+                            CaptureWidth: reportCaptureSize ? frame.Width : 0,
+                            CaptureHeight: reportCaptureSize ? frame.Height : 0);
                         if (status != lastEncoderStatus)
                         {
                             lastEncoderStatus = status;

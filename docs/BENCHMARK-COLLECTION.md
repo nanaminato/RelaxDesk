@@ -18,6 +18,34 @@ dotnet build/my-artifacts/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.dll --offi
 
 The suite saves a per-case stdout and stderr log alongside `result.json`. It exercises file integrity during Auto switching, WPF media recovery and statistics after fallback, and saves software text-quality measurements from a generated editor frame. It uses the loopback network and synthetic desktop sources and does not request Windows administrator consent.
 
+### Viewer performance details
+
+Open the connection statistics dialog and expand **Performance details** to see the live queues, drops and stage P50/P95. The keyframe request count is cumulative for the session and includes manual refreshes. A request alone does not show that recovery succeeded. The receive-to-render-submission samples start when the Viewer receives a frame and end when it submits that frame for rendering. Control RTT and physical input-to-photon have different measurement endpoints.
+
+The dimensions in the connection dialog refer to three stages of the main stream. Host capture is the captured frame before scaling or encoding. Transmitted frame is the media header size of the frame presented by the Viewer. Viewer video area is the destination rectangle in physical pixels, after zoom and clipping. It excludes the letterbox and measures layout rather than scanout. The Host includes capture dimensions in its encoder status only when the Viewer advertises support, so older Hosts report the capture size as unavailable. The diagnostic ZIP includes the same dimensions.
+
+For a two-PC statistics overhead comparison, keep the Host workload, transport, codec, source resolution, Viewer viewport, and frame-rate and bitrate limits fixed. Use the same repeatable Host workload for each 60-second sample. Alternate three pairs with the connection statistics dialog closed and open with Performance details expanded. Keep the Viewer visible in both modes. Sample Viewer CPU, working set and GPU engines with `scripts/measure-resources.ps1` using the Viewer PID. Capture the diagnostic bundle at the end of each interval and record the received and submitted frame deltas, application bytes, queue drops and stage P50/P95. Stage percentiles use the latest bounded session samples, so reconnect and use the same warmup before each interval. Record a static workload separately to capture idle traffic. Report physical input-to-photon from the separate camera procedure in [physical acceptance](PHYSICAL-ACCEPTANCE.md).
+
+For a scripted bitmap comparison on a direct TCP connection, use the office motion target and run the same Viewer probe with and without the trailing `--statistics-on`. Run `--office-motion-target --fps 30` on the Host desktop first and use an already approved and saved Viewer login. The probe uses a 30-second steady interval following its warmup. The enabled run opens the full statistics dialog from the first frame and fails if it does not refresh. The bitmap probe reports the state and update count, submitted FPS and bytes, stage percentiles, average Viewer CPU from probe initialization through reporting, and the ending working set.
+
+```powershell
+RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-software --office-motion --steady-state --fps 30
+RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-software --office-motion --steady-state --fps 30 --statistics-on
+```
+
+On 2026-12-08, two Windows PCs used direct LAN TCP/TLS and the same source build based on `ff92f9e8` with the statistics changes. The Host captured the 2560 × 1440 office motion target at a 30 FPS request, using H.264 software encoding. The Viewer used hardware decoding and WPF bitmap presentation. The six runs used closed, open, open, closed, closed, open order. Each submitted 885 marked frames in 30.005–30.031 seconds after about 3 seconds of warmup. The open dialog refreshed 33 times in every run. Both modes retained the same background session counters.
+
+| Per-run metric | Closed median (range) | Open median (range) |
+| --- | ---: | ---: |
+| Submitted FPS | 29.49 (29.47–29.49) | 29.49 (29.48–29.50) |
+| Viewer CPU, % of all logical processors | 0.96 (0.84–1.15) | 1.14 (0.94–1.17) |
+| Viewer ending working set, MiB | 451.38 (437.03–465.61) | 473.11 (471.84–476.31) |
+| Receive to render submission P50, ms | 6.63 (6.57–6.69) | 6.46 (6.44–6.54) |
+| Receive to render submission P95, ms | 7.62 (7.44–7.66) | 7.22 (7.05–7.25) |
+| Submission interval P95, ms | 37.44 (37.22–39.22) | 38.11 (37.35–40.04) |
+
+Opening the dialog increased the median ending working set by 21.73 MiB. The observed CPU ranges overlapped and median FPS was unchanged. The receive-to-submission differences are observations from three runs per mode on this renderer. Raw run logs and the summary are in `build/issue-7-two-pc/measurements.json` and its adjacent run directories. This experiment did not collect physical input-to-photon or GPU engine utilization.
+
 Omit `-ArtifactsDirectory` for conventional project build paths. For a final self-contained bundle, use `-PackageRoot <extracted-bundle>` instead; it launches EXEs without a globally installed SDK/runtime. Default renderer modes also include `gpu`, which requires actual supported window/Present conditions; explicitly select runnable modes when blocked. Selected modes are recorded and never presented as a complete four-mode comparison. `Frames` is 60–1800; renderer tests use a fixed received-media budget, not equal wall-clock duration or guaranteed submitted/displayed FPS.
 
 The Smoke driver reports only `Role`, PID and process creation UTC ticks for its owned Host/Viewer. Discovery does not require WMI process enumeration and does not collect command lines, pins, tokens or inputs. Sampling verifies PID plus creation time, skips mismatched identities, resets CPU deltas across identity changes and disposes process handles. Each direction of video/control remains production code with normal authentication/approval. New diagnostic lines are emitted only by Smoke, with no production protocol change.

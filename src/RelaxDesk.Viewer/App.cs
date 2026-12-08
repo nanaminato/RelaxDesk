@@ -28,6 +28,7 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
     internal bool BitmapProbeChromaRecovery { get; init; }
     internal bool BitmapProbeRemoteMotion { get; init; }
     internal bool BitmapProbeSteadyState { get; init; }
+    internal bool BitmapProbeStatistics { get; init; }
     internal ProductionMotionSource? BitmapProbeMotion { get; init; }
     internal ISessionTransport? BitmapProbeTransport { get; init; }
     public bool VideoSettingsTest { get; init; }
@@ -58,6 +59,8 @@ public sealed class App : Application
             smoke = JsonSerializer.Deserialize<ViewerSmokeSettings>(Console.ReadLine() ?? "") ?? throw new InvalidDataException("Smoke configuration missing");
             if (!IPAddress.TryParse(smoke.Host, out var address) || !IPAddress.IsLoopback(address)) throw new InvalidDataException("Render smoke is loopback-only");
         }
+        bool bitmapStatistics = args.FirstOrDefault() == "--remote-bitmap-probe" && args[^1] == "--statistics-on";
+        if (bitmapStatistics) args = args[..^1];
         int? motionFrameRate = null;
         if (args.FirstOrDefault() is ("--office-motion-target" or "--remote-bitmap-probe" or "--physical-host-bitmap-motion-tls") &&
             args.Length >= 3 && args[^2] == "--fps")
@@ -81,7 +84,7 @@ public sealed class App : Application
                 "h264-444-recovery" or "h264-444-gop-recovery" or "rgb" or "rgb-full";
         if (args.FirstOrDefault() == "--remote-bitmap-probe" && !remoteBitmap)
         {
-            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-hardware|h264-software|h264-444|h264-444-gop|h264-444-recovery|h264-444-gop-recovery|rgb|rgb-full> [--office-motion] [--steady-state] [--fps <30|60>]");
+            Console.Error.WriteLine("Usage: --remote-bitmap-probe <IP> <port> <user> <h264|h264-hardware|h264-software|h264-444|h264-444-gop|h264-444-recovery|h264-444-gop-recovery|rgb|rgb-full> [--office-motion] [--steady-state] [--fps <30|60>] [--statistics-on]");
             Environment.ExitCode = 2;
             return;
         }
@@ -121,7 +124,8 @@ public sealed class App : Application
                     BitmapProbeChromaShortGop = mode is "h264-444-gop" or "h264-444-gop-recovery",
                     BitmapProbeChromaRecovery = mode is "h264-444-recovery" or "h264-444-gop-recovery",
                     BitmapProbeRemoteMotion = markedMotion,
-                    BitmapProbeSteadyState = steadyBitmap
+                    BitmapProbeSteadyState = steadyBitmap,
+                    BitmapProbeStatistics = bitmapStatistics
                 }
                 : new(endpoint.Address, port, savedPin, saved.Password, Renderer: "gpu", Frames: 1, RequireGpu: true,
                     RequireUdp: udp, IdleSessionTest: udp, DesktopSample: udp, AutoRecoveryTest: recovery)
@@ -563,6 +567,7 @@ public sealed partial class ViewerWindow : Window
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             catch (Exception error) { Failed("video-settings", "video-settings-probe", error); cancellation.Cancel(); }
         }
+        SessionStatisticsWindow? statisticsProbe = null;
         void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null,
             long receivedAt = 0, bool hardwareDecoded = false)
         {
@@ -636,6 +641,11 @@ public sealed partial class ViewerWindow : Window
                 }
                 else if (warning is null) mediaNotice.Visibility = Visibility.Collapsed;
                 sessionToolbar?.SetMediaPath(frame, gpu, fallback, hardwareDecoded, runtimeFallback);
+                if (smoke?.BitmapProbeStatistics == true && statisticsProbe is null)
+                {
+                    OpenStatistics(expandPerformance: true);
+                    statisticsProbe = statisticsWindow;
+                }
                 UpdateDisplayWindows(frame, gpu);
                 if (videoSettingsTest)
                 {
@@ -848,7 +858,7 @@ public sealed partial class ViewerWindow : Window
             BeginStatistics(() =>
             {
                 string transport = connection.Video.TransportName;
-                return new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),transport,connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight),connection.ReadSessionPaths(),AttachmentPaths(),AudioStatistics());
+                return new(metrics.Snapshot(decoded.Dropped+Interlocked.Read(ref skipped),decoded.Depth),Volatile.Read(ref receivedFrames),Interlocked.Read(ref gpuFrames),Interlocked.Read(ref cpuFrames),Interlocked.Read(ref readbackBytes),Volatile.Read(ref rendererGenerations),transport,connection.VideoFallback,connection.ReadVideoNetworkStatistics(),connection.HostVideoQueue,outgoing.Depth,outgoing.CoalescedMoves-initialCoalescedMoves,connection.VideoTransportRevision,Interlocked.Read(ref droppedPointerMoves)-initialDroppedPointerMoves,Volatile.Read(ref viewportVideoWidth),Volatile.Read(ref viewportVideoHeight),connection.ReadSessionPaths(),AttachmentPaths(),AudioStatistics(),KeyframeRequests: Volatile.Read(ref keyframeRequests));
             }, new(connection.DirectControlEndpoint?.ToString() ?? SessionEndpoint, DateTimeOffset.UtcNow,
                     DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                     connection.InputVersion, connection.DisplayVersion, connection.VideoVersion, [.. connection.Features]));
@@ -1461,10 +1471,13 @@ public sealed partial class ViewerWindow : Window
                 bool faultsVerified = (!smoke.IdleSessionTest || (heartbeatReplies >= 4 && pacing.Elapsed.TotalSeconds >= 25 && (receivedFrames == 1 || smoke.DesktopSample))) && (!smoke.IdleRepaintTest || (idleRepaints >= 2 && resizeCount >= 2 && receivedFrames == 1)) && (!smoke.SimulateDeviceLoss || (simulatedLosses == 3 && gpuFrames >= 30 && cpuFrames > 0)) && (!smoke.SimulateGap || (keyframeRequests > 0 && rendererGenerations >= 2));
                 bool visibilityVerified = !smoke.FixedMediaBudget || !smoke.RequireGpu || (gpuFrames >= smoke.Frames * .9 && hiddenPresents == 0 && occludedPresents == 0);
                 bool recoveryVerified = !autoRecoveryTest || recoveryTcpFrames >= 5 && recoveryUdpFrames >= 5 && heartbeatReplies >= 2 && recoveryFrameIntervalMs is > 0;
+                bool statisticsVerified = smoke.BitmapProbeStatistics != true || statisticsProbe is { Updates: >= 2 };
+                if (bitmapProbe is not null)
+                    Console.WriteLine($"bitmap_probe_statistics open={smoke.BitmapProbeStatistics} updates={statisticsProbe?.Updates ?? 0}");
                 bool settingsVerified = (!videoSettingsTest || videoSettingsProbePassed) && (bitmapProbe is null || bitmapProbe.Report(keyframeRequests));
                 if (recoveryFrameIntervalMs is double recoveryMs)
                     Console.WriteLine(FormattableString.Invariant($"auto_recovery_first_tcp_to_first_udp_frame_ms={recoveryMs:F2}"));
-                if ((smoke.FixedMediaBudget ? receivedFrames == smoke.Frames && smokeFrames > 0 : smokeFrames >= smoke.Frames) && (!smoke.RequireGpu || (gpuFrames > 0 && readbackBytes == 0 && cpuFrames == 0)) && resources.Empty && faultsVerified && visibilityVerified && recoveryVerified && settingsVerified && (smoke.RequireUdp != true || connection.Video?.TransportName == "UDP")) Console.WriteLine("PASS WPF " + report + $" heartbeat_replies={heartbeatReplies} recovery_tcp_frames={recoveryTcpFrames} recovery_udp_frames={recoveryUdpFrames} native_live_resources=0");
+                if ((smoke.FixedMediaBudget ? receivedFrames == smoke.Frames && smokeFrames > 0 : smokeFrames >= smoke.Frames) && (!smoke.RequireGpu || (gpuFrames > 0 && readbackBytes == 0 && cpuFrames == 0)) && resources.Empty && faultsVerified && visibilityVerified && recoveryVerified && settingsVerified && statisticsVerified && (smoke.RequireUdp != true || connection.Video?.TransportName == "UDP")) Console.WriteLine("PASS WPF " + report + $" heartbeat_replies={heartbeatReplies} recovery_tcp_frames={recoveryTcpFrames} recovery_udp_frames={recoveryUdpFrames} native_live_resources=0");
                 else { Environment.ExitCode = 1; Console.Error.WriteLine("FAIL WPF " + report + $" resources_empty={resources.Empty}"); }
             }
             else Debug.WriteLine("viewer " + report);

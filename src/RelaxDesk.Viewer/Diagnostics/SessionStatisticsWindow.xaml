@@ -24,8 +24,15 @@
             <Border Background="White" BorderBrush="#D6DFED" BorderThickness="1" CornerRadius="8"
                     Margin="0,8,0,0">
                 <ScrollViewer x:Name="ReportScroll" VerticalScrollBarVisibility="Auto">
-                    <TextBlock x:Name="ReportText" Text="{ui:Loc Ui.SessionStatisticsWindow.Text368}" Foreground="#17243A"
-                               TextWrapping="Wrap" Margin="14" FontSize="13" />
+                    <StackPanel Margin="14">
+                        <TextBlock x:Name="ReportText" Text="{ui:Loc Ui.SessionStatisticsWindow.Text368}"
+                                   Foreground="#17243A" TextWrapping="Wrap" FontSize="13" />
+                        <Expander x:Name="PerformanceDetails" Header="{ui:Loc Viewer.PerformanceDetails}"
+                                  Margin="0,12,0,0" Visibility="Collapsed">
+                            <TextBlock x:Name="PerformanceText" Foreground="#17243A" TextWrapping="Wrap"
+                                       Margin="0,8,0,0" FontSize="13" />
+                        </Expander>
+                    </StackPanel>
                 </ScrollViewer>
             </Border>
         </Expander>

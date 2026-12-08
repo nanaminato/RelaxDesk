@@ -794,6 +794,7 @@ public sealed class SessionClient : IDisposable
             offeredCodecs.Contains("h264-444");
         if (requestChromaShortGop) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444ShortGop];
         bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly && Network == NetworkMode.Tcp;
+        if (RequestEncoderStatus) offeredCodecs = [.. offeredCodecs, VideoEncoderStatusProtocol.CaptureSizeCapability];
         if (requestRgbTiles) offeredCodecs = [.. offeredCodecs, LosslessRgbTiles.Capability, LosslessRgbDelta.Capability];
         if (requestIceRefresh) offeredCodecs = [.. offeredCodecs, IceVideoProtocol.RefreshCapability];
         // The consent-only handshake is compatible with Hosts that accept only video codecs in this list.

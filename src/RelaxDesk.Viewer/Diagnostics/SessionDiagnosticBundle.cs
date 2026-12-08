@@ -12,10 +12,14 @@ namespace RelaxDesk.Viewer;
 
 internal sealed record SessionDiagnosticSample(PipelineSnapshot Pipeline, long Received, long GpuFrames,
     long CpuFrames, long ReadbackBytes, int Width, int Height, SessionPaths? Paths, VideoQueueStatistics? HostQueue,
-    VideoNetworkStatistics? Network = null, double? ControlRttMilliseconds = null, PresentedVideoDiagnostic? PresentedVideo = null);
+    VideoNetworkStatistics? Network = null, double? ControlRttMilliseconds = null, PresentedVideoDiagnostic? PresentedVideo = null,
+    int KeyframeRequests = 0, VideoPixelSize? PresentationSize = null);
+
+internal sealed record VideoPixelSize(int Width, int Height);
 
 internal sealed record PresentedVideoDiagnostic(long Sequence, int Generation, MediaCodec Codec, int Width, int Height,
-    bool HardwareEncoded, bool? HardwareDecoded, bool Gpu, EncoderFallbackReason RuntimeFallback, PresentedEncoderDiagnostic? Encoder);
+    bool HardwareEncoded, bool? HardwareDecoded, bool Gpu, EncoderFallbackReason RuntimeFallback, PresentedEncoderDiagnostic? Encoder,
+    VideoPixelSize? CaptureSize = null);
 
 // Encoder names come from the remote endpoint. Share the reported settings without copying remote text.
 internal sealed record PresentedEncoderDiagnostic(int FrameRateLimit, int? TargetBitrate, EncoderRateMode RateMode,

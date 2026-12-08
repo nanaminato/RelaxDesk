@@ -85,7 +85,7 @@ public sealed partial class ViewerWindow
                 window.statisticsSource=()=>
                 {
                     Interlocked.Increment(ref snapshots);
-                    var sample=actual();
+                    var sample=actual() with { KeyframeRequests = 3 };
                     return Volatile.Read(ref switchPath) switch
                     {
                         // Keep the injected intervals independent of real Auto recovery probes.
@@ -119,10 +119,23 @@ public sealed partial class ViewerWindow
                 var panel=window.statisticsWindow??throw new IOException("Panel absent after clicking the toolbar readings");
                 await Until(() => panel.Updates >= 2 &&
                     panel.LatencySummary.Text.Contains("视频（收帧到提交渲染）：") &&
-                    !panel.LatencySummary.Text.Contains("控制（往返）：未采集"));
+                    !panel.LatencySummary.Text.Contains("控制（往返）：未采集") &&
+                    panel.DisplayText.Contains("Host 采集：") && !panel.DisplayText.Contains("Host 采集：未采集"));
                 if (!panel.LatencySummary.Text.Contains("声音（输出缓冲等待）：") ||
                     panel.DisplayText.Contains("Viewer 控制队列") || panel.DisplayText.Contains("阶段 P50"))
                     throw new IOException("Connection information did not show the compact latency summary");
+                if (!panel.DisplayText.Contains("传输帧：") || !panel.DisplayText.Contains("Viewer 画面区域：") ||
+                    panel.DisplayText.Contains("传输帧：未采集") || panel.DisplayText.Contains("Viewer 画面区域：未采集"))
+                    throw new IOException("Capture, transmitted frame and viewport sizes were not reported independently");
+                if (panel.PerformanceDetails.IsExpanded || panel.PerformanceDetails.Visibility != Visibility.Visible)
+                    throw new IOException("Performance details must be available and collapsed initially");
+                panel.PerformanceDetails.IsExpanded = true;
+                panel.UpdateLayout();
+                if (!panel.PerformanceText.IsVisible || !panel.PerformanceText.Text.Contains("阶段 P50") ||
+                    !panel.PerformanceText.Text.Contains("关键帧请求（会话累计）：3") ||
+                    !panel.PerformanceText.Text.Contains("收帧到提交渲染 P50 / P95"))
+                    throw new IOException("Live performance details are missing recovery or stage metrics");
+                panel.PerformanceDetails.IsExpanded = false;
                 if (panel.Owner != window || !panel.IsVisible ||
                     IsWindowEnabled(new System.Windows.Interop.WindowInteropHelper(window).Handle))
                     throw new IOException("Connection information did not open as an owned modal dialog");

@@ -10,7 +10,7 @@ using Microsoft.Win32;
 using RelaxDesk.Core;
 namespace RelaxDesk.Viewer;
 
-internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null);
+internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null, int KeyframeRequests = 0);
 internal sealed record ViewerAudioStatistics(AudioStreamSession Stream, string Codec, string Transport, long PayloadBytes,
     long Packets, long Plc, long Fec, long Late, double BufferedMs, int DeviceRecoveries, int TransportRecoveries,
     OpusAudioDatagrams.Statistics? Datagrams, AudioSendQueueStatistics? SendQueue);
@@ -26,6 +26,7 @@ internal sealed partial class SessionStatisticsWindow:Window
     readonly ViewerConnectionDetails connection;
     readonly Func<double> latestRtt;
     readonly Func<(string Text, PresentedVideoDiagnostic? Diagnostic)> videoPath;
+    readonly Func<VideoPixelSize?> presentationSize;
     readonly string localOs = LocalOsDescription();
     public Task Completion{get;private set;}=Task.CompletedTask;
     internal string DisplayText => ReportText.Text;
@@ -53,10 +54,11 @@ internal sealed partial class SessionStatisticsWindow:Window
         _ => Strings.Get("Ui.SessionStatistics.Text515")
     };
     public SessionStatisticsWindow(Window owner, Func<ViewerStatistics> source, ViewerConnectionDetails connection,
-        Func<double> latestRtt, Func<(string Text, PresentedVideoDiagnostic? Diagnostic)> videoPath)
+        Func<double> latestRtt, Func<(string Text, PresentedVideoDiagnostic? Diagnostic)> videoPath,
+        Func<VideoPixelSize?> presentationSize)
     {
         InitializeComponent();
-        Owner=owner;this.source=source;this.connection=connection;this.latestRtt=latestRtt;this.videoPath=videoPath;
+        Owner=owner;this.source=source;this.connection=connection;this.latestRtt=latestRtt;this.videoPath=videoPath;this.presentationSize=presentationSize;
         EndpointLabel.Text = connection.Endpoint;
         ReportScroll.MaxHeight = Math.Clamp(owner.ActualHeight - 190, 190, 460);
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyReport()));
@@ -211,8 +213,14 @@ internal sealed partial class SessionStatisticsWindow:Window
                 }
                 previousSampleTime = sampleTime;
                 var (mediaFormat, presentedVideo) = videoPath();
+                var presentedSize = presentedVideo is null ? null : presentationSize();
+                string FormatSize(VideoPixelSize? pixels) => pixels is { } value
+                    ? $"{value.Width} × {value.Height}" : Strings.Get("Ui.SessionStatistics.Text328");
+                string sizes = Strings.Format("Viewer.VideoPipelineSizes", FormatSize(presentedVideo?.CaptureSize),
+                    presentedVideo is { } video ? FormatSize(new(video.Width, video.Height)) : FormatSize(null),
+                    FormatSize(presentedSize));
                 string videoDetails = Strings.Format("Ui.SessionStatistics.Text384",size,connection.InputVersion,connection.DisplayVersion,connection.VideoVersion) +
-                    Strings.Format("Ui.SessionStatistics.Text130",features) + "\n" + mediaFormat + "\n";
+                    Strings.Format("Ui.SessionStatistics.Text130",features) + "\n" + mediaFormat + "\n" + sizes + "\n";
                 string header =
                     Strings.Format("Ui.SessionStatistics.Text499",DateTimeOffset.UtcNow,connection.ConnectedAt.UtcDateTime) +
                     Strings.Format("Ui.SessionStatistics.Text374",connection.ActivityId,BuildIdentity.Display,RuntimeInformation.ProcessArchitecture,localOs) +
@@ -225,20 +233,24 @@ internal sealed partial class SessionStatisticsWindow:Window
                 LocalizedText.Bind(LatencySummary, "Text", () => Strings.Format("Viewer.ConnectionAverageLatencies",
                     Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue")));
                 LocalizedText.Bind(ReportText, "Text", () => header);
-                DiagnosticReport = header + FormatMetrics();
+                string performance = Strings.Format("Viewer.PerformanceRecovery", sample.KeyframeRequests, Format("video_submit_latency")) +
+                    "\n\n" + FormatMetrics();
+                PerformanceDetails.Visibility = Visibility.Visible;
+                LocalizedText.Bind(PerformanceText, "Text", () => performance);
+                DiagnosticReport = header + performance;
                 // Build from the metrics, not by removing localized lines from the full report.
                 // No endpoint, login, activity ID, local system description or timestamps.
-                shareReportText = mediaSummary + videoDetails + FormatMetrics();
+                shareReportText = mediaSummary + videoDetails + performance;
                 ShareReportButton.IsEnabled = true;
                 bundleSample = new(pipeline, sample.Received, sample.GpuFrames, sample.CpuFrames,
                     sample.ReadbackBytes, sample.VideoWidth, sample.VideoHeight, sample.Paths, sample.HostQueue,
-                    sample.Network, double.IsFinite(currentRtt) && currentRtt >= 0 ? currentRtt : null, presentedVideo);
+                    sample.Network, double.IsFinite(currentRtt) && currentRtt >= 0 ? currentRtt : null, presentedVideo, sample.KeyframeRequests, presentedSize);
                 ExportBundleButton.IsEnabled = !exportingBundle;
                 Updates++;await Task.Delay(1000,lifetime.Token);
             }
         }
         catch(OperationCanceledException){}
-        catch(Exception e){DiagnosticReport="";LatencySummary.Text="";shareReportText=null;bundleSample=null;ShareReportButton.IsEnabled=ExportBundleButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
+        catch(Exception e){DiagnosticReport="";PerformanceDetails.Visibility=Visibility.Collapsed;LatencySummary.Text="";shareReportText=null;bundleSample=null;ShareReportButton.IsEnabled=ExportBundleButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
     }
 }
 
@@ -251,7 +263,7 @@ public sealed partial class ViewerWindow
     void BeginStatistics(Func<ViewerStatistics> source, ViewerConnectionDetails details)
     { EndStatistics(); statisticsSource=source; connectionDetails=details; }
     void EndStatistics(){statisticsSource=null;toolbarStatisticsSource=null;connectionDetails=null;RefreshStatisticsToolbar();var window=statisticsWindow;statisticsWindow=null;window?.Close();}
-    void OpenStatistics()
+    void OpenStatistics(bool expandPerformance = false)
     {
         if (statisticsSource is null || connectionDetails is null) return;
         if (statisticsWindow is { } existing) { if (existing.IsVisible) existing.Activate(); return; }
@@ -259,7 +271,9 @@ public sealed partial class ViewerWindow
         var counters = toolbarStatisticsSource;
         var window = new SessionStatisticsWindow(this, statisticsSource, connectionDetails,
             () => counters?.Invoke().ControlRtt ?? -1,
-            () => (sessionToolbar?.MediaPathText ?? "", sessionToolbar?.PresentedVideoForDiagnostics));
+            () => (sessionToolbar?.MediaPathText ?? "", sessionToolbar?.PresentedVideoForDiagnostics),
+            () => TryViewportLayout(out var layout) ? new(layout.DestinationWidth, layout.DestinationHeight) : null);
+        window.PerformanceDetails.IsExpanded = expandPerformance;
         statisticsWindow = window;
         window.Closed += (_, _) => { if (ReferenceEquals(statisticsWindow, window)) statisticsWindow = null; };
         _ = Dispatcher.BeginInvoke(() =>
@@ -267,7 +281,7 @@ public sealed partial class ViewerWindow
             if (ReferenceEquals(statisticsWindow, window)) window.ShowDialog();
         });
     }
-    void RefreshStatisticsToolbar() => sessionToolbar?.SetStatistics(statisticsSource is null ? null : OpenStatistics,
+    void RefreshStatisticsToolbar() => sessionToolbar?.SetStatistics(statisticsSource is null ? null : () => OpenStatistics(),
         toolbarStatisticsSource, paths =>
         {
             sessionPaths = paths;

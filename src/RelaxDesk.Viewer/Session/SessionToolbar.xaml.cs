@@ -40,13 +40,16 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         get
         {
             if (lastEncoderFrame is not { } frame) return null;
-            var encoder = lastMediaPath?.Status is { } info
+            var status = lastMediaPath?.Status;
+            var encoder = status is { } info
                 ? new PresentedEncoderDiagnostic(info.FrameRateLimit, info.TargetBitrate, info.RateMode, info.GopFrames,
                     info.QualityQp, info.Fallback, info.Policy, info.RateControlAdjusted, info.GopAdjusted,
                     info.QualityBudgetExceeded, info.SoftwarePacingLimited, info.BitratePacingLimited)
                 : null;
             return new(frame.Sequence, frame.Generation, frame.Codec, frame.Width, frame.Height, frame.Hardware,
-                frame.Codec == MediaCodec.H264444 ? false : frame.HardwareDecoded, frame.Gpu, frame.RuntimeFallback, encoder);
+                frame.Codec == MediaCodec.H264444 ? false : frame.HardwareDecoded, frame.Gpu, frame.RuntimeFallback, encoder,
+                status is { CaptureWidth: > 0, CaptureHeight: > 0 } source
+                    ? new(source.CaptureWidth, source.CaptureHeight) : null);
         }
     }
     internal int CpuLimitedHeight(int generation) =>

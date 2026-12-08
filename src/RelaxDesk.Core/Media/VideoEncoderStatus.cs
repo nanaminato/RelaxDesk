@@ -31,11 +31,16 @@ public readonly record struct VideoEncoderStatus(MediaCodec Codec, bool Hardware
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool SoftwarePacingLimited = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool BitratePacingLimited = false);
+    bool BitratePacingLimited = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    int CaptureWidth = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    int CaptureHeight = 0);
 
 public static class VideoEncoderStatusProtocol
 {
     public const string Kind = "video-encoder-status-v1";
+    public const string CaptureSizeCapability = "video-capture-size-v1";
     public const int NameLimit = 120;
 
     public static bool Valid(Packet packet) =>
@@ -46,6 +51,9 @@ public static class VideoEncoderStatusProtocol
         status.Name is { Length: > 0 and <= NameLimit } && !string.IsNullOrWhiteSpace(status.Name) &&
         !status.Name.Any(char.IsControl) &&
         status.Width > 0 && status.Height > 0 && (long)status.Width * status.Height <= 8_294_400 &&
+        (status is { CaptureWidth: 0, CaptureHeight: 0 } ||
+            status is { CaptureWidth: > 0 and <= 65536, CaptureHeight: > 0 and <= 65536 } &&
+            (long)status.CaptureWidth * status.CaptureHeight <= DisplayTopology.MaximumFramePixels) &&
         status.VideoGeneration is >= 1 and <= 1_000_000 && status.FrameRateLimit is >= 5 and <= 144 &&
         (status.TargetBitrate is null ||
             status.Codec == MediaCodec.H264 && status.TargetBitrate is >= VideoSettingsProtocol.MinimumBitrate and <= VideoSettingsProtocol.MaximumBitrate) &&

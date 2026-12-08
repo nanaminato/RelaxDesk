@@ -254,6 +254,9 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
             Console.WriteLine(FormattableString.Invariant(
                 $"bitmap_probe_window warmup_frames={measuredWarmupFrames} warmup_s={Stopwatch.GetElapsedTime(firstSubmit, sampleStart).TotalSeconds:F3} sample_s={elapsed:F3} sample_start_utc={sampleStartUtc:O} sample_end_utc={sampleStartUtc + measurement:O}"));
         }
+        if (steadyState && snapshot.CpuPercent is double cpu && snapshot.WorkingSetBytes is long workingSet)
+            Console.WriteLine(FormattableString.Invariant(
+                $"bitmap_probe_resources viewer_cpu_pct={cpu:F2} viewer_end_working_set_mib={workingSet / 1048576d:F2}"));
         Console.WriteLine(FormattableString.Invariant(
             $"bitmap_probe codec={expectedCodec} transport=TCP/TLS size={sample.Width}x{sample.Height} frames={snapshot.Frames} fps={snapshot.Frames / elapsed:F2} hardware_encode_frames={hardwareEncodeFrames} hardware_decode_frames={hardwareDecodeFrames} display_generation={sample.Display} video_generation={sample.Video} submitted_application_bytes={snapshot.ApplicationBytes}"));
         if (motion is not null)

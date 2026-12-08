@@ -486,6 +486,19 @@ public sealed partial class ViewerWindow
                     }
                     ToggleFollow();
                     await ObserveTransition("enable-720p", 720, 1280, 720);
+                    await Until(() => window.sessionToolbar?.PresentedVideoForDiagnostics is
+                        { Width: 1280, Height: 720, CaptureSize: { Width: 2560, Height: 1440 } });
+                    if (!window.TryViewportLayout(out var layout) || layout.DestinationWidth >= 1280 ||
+                        layout.DestinationHeight >= 720)
+                        throw new IOException("The resolution fixture did not produce a distinct Viewer presentation size");
+                    window.OpenStatistics();
+                    var statistics = window.statisticsWindow ?? throw new IOException("Resolution statistics dialog did not open");
+                    string sizes = RelaxDesk.Core.Localization.Strings.Format("Viewer.VideoPipelineSizes",
+                        "2560 × 1440", "1280 × 720", $"{layout.DestinationWidth} × {layout.DestinationHeight}");
+                    await Until(() => statistics.DisplayText.Contains(sizes, StringComparison.Ordinal));
+                    statistics.Close();
+                    await statistics.Completion;
+                    Console.WriteLine($"PASS three video sizes: {sizes}");
                     if (gpuMode && Volatile.Read(ref deferredFrames) == 0)
                         throw new IOException("GPU test did not exercise the deferred presentation path");
                     await Until(() => model.Ready);
