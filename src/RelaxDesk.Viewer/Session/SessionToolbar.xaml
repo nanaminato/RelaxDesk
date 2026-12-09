@@ -5,35 +5,90 @@
         xmlns:core="clr-namespace:RelaxDesk.Core;assembly=RelaxDesk.Core"
         xmlns:automation="clr-namespace:System.Windows.Automation;assembly=PresentationCore"
         WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False"
-        Background="Transparent" AllowsTransparency="True" Focusable="False">
+        Background="Transparent" AllowsTransparency="True" Focusable="False"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="12"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
     <Window.Resources>
+        <!-- Windows 11 dark-theme tokens (Fluent 2). Glyphs fall back to MDL2 on Windows 10. -->
+        <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+        <FontFamily x:Key="TextFont">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
+        <SolidColorBrush x:Key="BarBackground" Color="#F2202020" />
+        <SolidColorBrush x:Key="BarHandle" Color="#CC60CDFF" />
+        <SolidColorBrush x:Key="SurfaceStroke" Color="#33FFFFFF" />
+        <SolidColorBrush x:Key="DividerStroke" Color="#1FFFFFFF" />
+        <SolidColorBrush x:Key="TextPrimary" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="TextSecondary" Color="#C5FFFFFF" />
+        <SolidColorBrush x:Key="TextDisabled" Color="#5DFFFFFF" />
+        <SolidColorBrush x:Key="SubtleHover" Color="#0FFFFFFF" />
+        <SolidColorBrush x:Key="SubtlePressed" Color="#0AFFFFFF" />
+        <SolidColorBrush x:Key="AccentText" Color="#FF60CDFF" />
+        <SolidColorBrush x:Key="FlyoutBackground" Color="#FA2C2C2C" />
+        <SolidColorBrush x:Key="CriticalFill" Color="#FFC42B1C" />
+        <SolidColorBrush x:Key="CriticalPressed" Color="#FFA82A1D" />
+        <SolidColorBrush x:Key="SuccessFill" Color="#FF6CCB5F" />
+
         <Style x:Key="BarButton" TargetType="ButtonBase">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
-            <Setter Property="Width" Value="30" />
-            <Setter Property="Height" Value="28" />
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Focusable" Value="False" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="500" />
         </Style>
         <Style TargetType="Button" BasedOn="{StaticResource BarButton}">
-            <Setter Property="FontSize" Value="12" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Chrome" CornerRadius="6" Margin="1" Background="{TemplateBinding Background}">
+                        <Border x:Name="Chrome" CornerRadius="4" Background="{TemplateBinding Background}"
+                                BorderBrush="Transparent" BorderThickness="1">
+                            <ContentPresenter x:Name="Glyph" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtleHover}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtlePressed}" />
+                                <Setter TargetName="Glyph" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource TextPrimary}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource TextDisabled}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- Caption-style glyphs (minimize/close) are drawn smaller, like Windows 11 title bars. -->
+        <Style x:Key="CaptionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="FontSize" Value="10" />
+        </Style>
+        <Style x:Key="DisconnectButtonStyle" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome" CornerRadius="4" Background="{TemplateBinding Background}"
+                                BorderBrush="Transparent" BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#334A70" />
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource CriticalFill}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#3864AD" />
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource CriticalPressed}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="White" />
-                                <Setter TargetName="Chrome" Property="BorderThickness" Value="1" />
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource TextPrimary}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -44,26 +99,185 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Chrome" CornerRadius="6" Margin="1" Background="{TemplateBinding Background}">
+                        <Border x:Name="Chrome" CornerRadius="4" Background="{TemplateBinding Background}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#3864AD" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentText}" />
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#334A70" />
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtleHover}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtlePressed}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="BarDivider" TargetType="Border">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{StaticResource DividerStroke}" />
+        </Style>
+
+        <Style TargetType="ToolTip">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+            <Setter Property="FontFamily" Value="{StaticResource TextFont}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="HasDropShadow" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToolTip">
+                        <Border Background="{StaticResource FlyoutBackground}" BorderBrush="{StaticResource SurfaceStroke}"
+                                BorderThickness="1" CornerRadius="4" Padding="9,6,9,7" MaxWidth="420">
+                            <ContentPresenter>
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextWrapping" Value="Wrap" />
+                                    </Style>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Fluent flyout menu. Implicit item styles live in Style.Resources because the
+             menu is hosted in Border.Tag and is not part of this window's visual tree. -->
+        <Style x:Key="FluentContextMenu" TargetType="ContextMenu">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+            <Setter Property="FontFamily" Value="{StaticResource TextFont}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="HasDropShadow" Value="False" />
+            <Setter Property="Grid.IsSharedSizeScope" Value="True" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Margin="0,4,12,12" Background="{StaticResource FlyoutBackground}"
+                                BorderBrush="{StaticResource SurfaceStroke}" BorderThickness="1" CornerRadius="8"
+                                MinWidth="240" Padding="0,4">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.42" Color="Black" />
+                            </Border.Effect>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          CanContentScroll="False">
+                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                            </ScrollViewer>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Resources>
+                <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Separator">
+                                <Border Height="1" Margin="0,4" Background="{StaticResource DividerStroke}" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+                <Style TargetType="ProgressBar">
+                    <Setter Property="Foreground" Value="{StaticResource AccentText}" />
+                    <Setter Property="Background" Value="#33FFFFFF" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="Margin" Value="0,6,0,2" />
+                </Style>
+                <Style TargetType="MenuItem">
+                    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="MenuItem">
+                                <Border x:Name="Chrome" Margin="4,1" MinHeight="32" CornerRadius="4" Padding="10,0,8,0"
+                                        Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="26" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" SharedSizeGroup="MenuGesture" />
+                                            <ColumnDefinition Width="18" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="Check" Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="12"
+                                                   VerticalAlignment="Center" HorizontalAlignment="Left" Visibility="Collapsed" />
+                                        <ContentPresenter x:Name="Icon" ContentSource="Icon" VerticalAlignment="Center"
+                                                          HorizontalAlignment="Left" Width="16" Height="16" />
+                                        <ContentPresenter x:Name="Header" Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True"
+                                                          VerticalAlignment="Center" Margin="0,6,12,6" />
+                                        <TextBlock Grid.Column="2" Text="{TemplateBinding InputGestureText}" VerticalAlignment="Center"
+                                                   Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,8,0" />
+                                        <TextBlock x:Name="Chevron" Grid.Column="3" Text="&#xE76C;" FontFamily="{StaticResource IconFont}"
+                                                   FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                                   Foreground="{StaticResource TextSecondary}" Visibility="Collapsed" />
+                                        <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="2" VerticalOffset="-6"
+                                               AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
+                                               IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">
+                                            <Border Margin="0,0,12,12" Background="{StaticResource FlyoutBackground}"
+                                                    BorderBrush="{StaticResource SurfaceStroke}" BorderThickness="1"
+                                                    CornerRadius="8" MinWidth="200" Padding="0,4">
+                                                <Border.Effect>
+                                                    <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.42" Color="Black" />
+                                                </Border.Effect>
+                                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                              CanContentScroll="False">
+                                                    <ItemsPresenter Grid.IsSharedSizeScope="True"
+                                                                    KeyboardNavigation.DirectionalNavigation="Cycle"
+                                                                    KeyboardNavigation.TabNavigation="Cycle" />
+                                                </ScrollViewer>
+                                            </Border>
+                                        </Popup>
+                                    </Grid>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="Role" Value="SubmenuHeader">
+                                        <Setter TargetName="Chevron" Property="Visibility" Value="Visible" />
+                                    </Trigger>
+                                    <Trigger Property="Icon" Value="{x:Null}">
+                                        <Setter TargetName="Icon" Property="Visibility" Value="Collapsed" />
+                                    </Trigger>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="Icon" Property="Visibility" Value="Collapsed" />
+                                    </Trigger>
+                                    <Trigger Property="IsHighlighted" Value="True">
+                                        <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtleHover}" />
+                                    </Trigger>
+                                    <Trigger Property="IsSubmenuOpen" Value="True">
+                                        <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtleHover}" />
+                                    </Trigger>
+                                    <Trigger Property="IsPressed" Value="True">
+                                        <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtlePressed}" />
+                                    </Trigger>
+                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                        <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource SurfaceStroke}" />
+                                    </Trigger>
+                                    <Trigger Property="IsEnabled" Value="False">
+                                        <Setter Property="Foreground" Value="{StaticResource TextDisabled}" />
+                                        <Setter TargetName="Chevron" Property="Foreground" Value="{StaticResource TextDisabled}" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Style.Resources>
+        </Style>
     </Window.Resources>
-    <Border Background="#182B48" CornerRadius="0,0,10,10" BorderBrush="#435A7E" BorderThickness="1,0,1,1" ClipToBounds="True">
+    <Border x:Name="chrome" Background="{StaticResource BarBackground}" CornerRadius="0,0,8,8"
+            BorderBrush="{StaticResource SurfaceStroke}" BorderThickness="1,0,1,1" ClipToBounds="True">
         <Border.Tag>
-            <ContextMenu x:Name="ShortcutMenu" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13">
+            <ContextMenu x:Name="ShortcutMenu" Style="{StaticResource FluentContextMenu}">
                 <MenuItem x:Name="remoteKeys" Header="{ui:Loc Ui.SessionToolbar.Text476}">
+                    <MenuItem.Icon><TextBlock Text="&#xE765;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
                     <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text166}" Tag="{x:Static core:RemoteShortcut.Copy}" />
                     <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text415}" Tag="{x:Static core:RemoteShortcut.Paste}" />
                     <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text134}" Tag="{x:Static core:RemoteShortcut.Cut}" />
@@ -80,12 +294,21 @@
                     <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text303}" Tag="{x:Static core:RemoteShortcut.Desktop}" />
                     <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text470}" Tag="{x:Static core:RemoteShortcut.Run}" />
                 </MenuItem>
+                <MenuItem x:Name="secureAttention" Header="{ui:Loc Viewer.SecureAttentionShortcut}" Visibility="Collapsed">
+                    <MenuItem.Icon><TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem x:Name="textInput" Header="{ui:Loc Ui.SessionToolbar.Text334}" IsEnabled="False">
+                    <MenuItem.Icon><TextBlock Text="&#xE8D2;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem x:Name="protectedFolderCopy" Header="{ui:Loc Viewer.PrepareProtectedFolderCopy}" Visibility="Collapsed">
+                    <MenuItem.Icon><TextBlock Text="&#xE8C8;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
                 <Separator />
-                <MenuItem x:Name="secureAttention" Header="{ui:Loc Viewer.SecureAttentionShortcut}" Visibility="Collapsed" />
-                <MenuItem x:Name="textInput" Header="{ui:Loc Ui.SessionToolbar.Text334}" IsEnabled="False" />
-                <MenuItem x:Name="protectedFolderCopy" Header="{ui:Loc Viewer.PrepareProtectedFolderCopy}" Visibility="Collapsed" />
-                <MenuItem x:Name="displays" Header="{ui:Loc Ui.SessionToolbar.Text299}" IsEnabled="False" />
+                <MenuItem x:Name="displays" Header="{ui:Loc Ui.SessionToolbar.Text299}" IsEnabled="False">
+                    <MenuItem.Icon><TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
                 <MenuItem x:Name="zoom" Header="{ui:Loc Ui.SessionToolbar.Text387}">
+                    <MenuItem.Icon><TextBlock Text="&#xE71E;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
                     <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text490}" Tag="0" IsCheckable="True" />
                     <MenuItem Header="50%" Tag="50" IsCheckable="True" />
                     <MenuItem Header="75%" Tag="75" IsCheckable="True" />
@@ -99,37 +322,58 @@
                     <MenuItem StaysOpenOnClick="True">
                         <MenuItem.Header>
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{ui:Loc Ui.SessionToolbar.Text435}" VerticalAlignment="Center" />
-                                <TextBox x:Name="customZoom" Width="60" MaxLength="3" />
-                                <Button x:Name="applyCustomZoom" Content="{ui:Loc Ui.SessionToolbar.Text228}" Padding="8,2" Style="{StaticResource ModernButton}" />
+                                <TextBlock Text="{ui:Loc Ui.SessionToolbar.Text435}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBox x:Name="customZoom" Width="60" MaxLength="3" MinHeight="28" Margin="0" Padding="8,3"
+                                         VerticalContentAlignment="Center" Background="#0FFFFFFF" Foreground="White"
+                                         BorderBrush="#33FFFFFF" CaretBrush="White" />
+                                <Button x:Name="applyCustomZoom" Content="{ui:Loc Ui.SessionToolbar.Text228}" Padding="10,3"
+                                        Margin="6,0,0,0" MinHeight="28" Style="{StaticResource PrimaryButton}" />
                             </StackPanel>
                         </MenuItem.Header>
                     </MenuItem>
                 </MenuItem>
-                <MenuItem x:Name="audio" Header="{ui:Loc Ui.SessionToolbar.Text165}" IsEnabled="False" />
-                <MenuItem x:Name="microphone" Header="{ui:Loc Microphone.Unsupported}" IsEnabled="False" />
-                <MenuItem x:Name="statistics" Header="{ui:Loc Ui.SessionToolbar.Text489}" IsEnabled="False" />
+                <MenuItem x:Name="videoSettings" Header="{ui:Loc Ui.SessionToolbar.Text444}" IsEnabled="False">
+                    <MenuItem.Icon><TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem x:Name="refreshScreen" Header="{ui:Loc Viewer.RefreshRemoteScreen}" IsEnabled="False">
+                    <MenuItem.Icon><TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
+                <Separator />
+                <MenuItem x:Name="audio" Header="{ui:Loc Ui.SessionToolbar.Text165}" IsEnabled="False">
+                    <MenuItem.Icon><TextBlock Text="&#xE767;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem x:Name="microphone" Header="{ui:Loc Microphone.Unsupported}" IsEnabled="False">
+                    <MenuItem.Icon><TextBlock Text="&#xE720;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
+                <Separator />
+                <MenuItem x:Name="statistics" Header="{ui:Loc Ui.SessionToolbar.Text489}" IsEnabled="False">
+                    <MenuItem.Icon><TextBlock Text="&#xE9D9;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
                 <MenuItem x:Name="showStatisticsHud" Header="{ui:Loc Viewer.ShowStatisticsHud}" IsEnabled="False" IsCheckable="True" />
-                <MenuItem x:Name="refreshScreen" Header="{ui:Loc Viewer.RefreshRemoteScreen}" IsEnabled="False" />
-                <MenuItem x:Name="videoSettings" Header="{ui:Loc Ui.SessionToolbar.Text444}" IsEnabled="False" />
             </ContextMenu>
         </Border.Tag>
         <StackPanel x:Name="bar">
-            <DockPanel>
+            <DockPanel Height="39" Margin="3,0">
                 <ToggleButton x:Name="pin" DockPanel.Dock="Left" Content="&#xE718;" ToolTip="{ui:Loc Ui.SessionToolbar.Text157}" automation:AutomationProperties.Name="{ui:Loc Ui.SessionToolbar.Text157}" />
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Style="{StaticResource BarDivider}" />
                     <Button x:Name="ShortcutsButton" Content="&#xE712;" ToolTip="{ui:Loc Ui.SessionToolbar.Text091}" automation:AutomationProperties.Name="{ui:Loc Ui.SessionToolbar.Text091}" />
-                    <Button x:Name="minimize" Content="&#xE921;" ToolTip="{ui:Loc Ui.SessionToolbar.Text306}" automation:AutomationProperties.Name="{ui:Loc Ui.SessionToolbar.Text306}" />
-                    <Button x:Name="full" Content="&#xE922;" ToolTip="{ui:Loc Ui.SessionToolbar.Text128}" automation:AutomationProperties.Name="{ui:Loc Ui.SessionToolbar.Text116}" />
-                    <Button x:Name="DisconnectButton" Content="&#xE8BB;" ToolTip="{ui:Loc Viewer.Disconnect}" automation:AutomationProperties.Name="{ui:Loc Viewer.Disconnect}" />
+                    <Button x:Name="minimize" Style="{StaticResource CaptionButton}" Content="&#xE921;" ToolTip="{ui:Loc Ui.SessionToolbar.Text306}" automation:AutomationProperties.Name="{ui:Loc Ui.SessionToolbar.Text306}" />
+                    <Button x:Name="full" Content="&#xE740;" ToolTip="{ui:Loc Ui.SessionToolbar.Text128}" automation:AutomationProperties.Name="{ui:Loc Ui.SessionToolbar.Text116}" />
+                    <Button x:Name="DisconnectButton" Style="{StaticResource DisconnectButtonStyle}" Content="&#xE8BB;" ToolTip="{ui:Loc Viewer.Disconnect}" automation:AutomationProperties.Name="{ui:Loc Viewer.Disconnect}" />
                 </StackPanel>
-                <Border x:Name="dragRegion" Background="Transparent" Cursor="SizeWE" ToolTip="{ui:Loc Ui.SessionToolbar.Text190}">
-                    <TextBlock x:Name="endpoint" Foreground="White" VerticalAlignment="Center" Margin="8,0" MaxWidth="280"
-                               TextTrimming="CharacterEllipsis" TextAlignment="Center" />
+                <Border DockPanel.Dock="Left" Style="{StaticResource BarDivider}" />
+                <Border x:Name="dragRegion" Background="Transparent" Cursor="SizeWE" CornerRadius="4" ToolTip="{ui:Loc Ui.SessionToolbar.Text190}">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0">
+                        <Ellipse Width="7" Height="7" Fill="{StaticResource SuccessFill}" VerticalAlignment="Center" Margin="0,1,8,0" />
+                        <TextBlock x:Name="endpoint" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   MaxWidth="260" TextTrimming="CharacterEllipsis" TextAlignment="Center" />
+                    </StackPanel>
                 </Border>
             </DockPanel>
-            <TextBlock x:Name="statisticsHud" Visibility="Collapsed" Foreground="White"
-                       Height="24" Padding="8,3" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="statisticsHud" Visibility="Collapsed" Foreground="{StaticResource TextSecondary}" Background="#0AFFFFFF"
+                       FontSize="11" FontFamily="Cascadia Mono, Consolas, Segoe UI" Height="24" Padding="10,5,10,0"
+                       TextAlignment="Center" TextTrimming="CharacterEllipsis" />
         </StackPanel>
     </Border>
 </Window>

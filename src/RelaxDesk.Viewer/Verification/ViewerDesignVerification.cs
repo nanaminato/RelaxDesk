@@ -74,13 +74,19 @@ public sealed partial class ViewerWindow
                 await Task.Delay(200);
                 Snapshot(window.Toolbar.Surface, "fullscreen-bar");
                 Snapshot(window.Toolbar.Surface, "connection-bar");
-                Check(window.Toolbar.Surface.ActualHeight == 30);
+                Check(window.Toolbar.Surface.ActualHeight == SessionToolbar.ExpandedHeight);
                 Check(window.Toolbar.PinButton.IsVisible && window.WindowStyle == WindowStyle.None);
+                window.Toolbar.OpenSessionMenu();
+                await Task.Delay(300);
+                var menu = window.Toolbar.ShortcutMenu;
+                Check(menu.IsOpen && menu.ActualWidth >= 240 && menu.Items.OfType<MenuItem>().All(item => item.Template is not null));
+                Snapshot(menu, "session-menu");
+                menu.IsOpen = false;
                 window.ToggleFullScreen(); window.WindowState = WindowState.Maximized; window.StopLocalPreview();
                 Check(window.ConnectionPanelVisible && window.WindowState == WindowState.Normal && window.Height == compactHeight && window.Width == 560);
                 // Keyboard navigation should expose all controls without pointer input.
                 Check(window.connect.IsDefault && window.loginName.Focusable && window.optionsButton.Focusable);
-                Console.WriteLine($"PASS {checks} Viewer design checks: compact form, explicit credential opt-in, three tabs, display/transport, dropdown, 30-DIP session bar, fullscreen, disconnect geometry; rendered PNG previews, synthetic desktop only");
+                Console.WriteLine($"PASS {checks} Viewer design checks: compact form, explicit credential opt-in, three tabs, display/transport, dropdown, 40-DIP Fluent session bar, fullscreen, disconnect geometry; rendered PNG previews, synthetic desktop only");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally { window.StopLocalPreview(); window.Close(); }

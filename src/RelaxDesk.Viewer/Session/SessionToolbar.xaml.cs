@@ -23,8 +23,10 @@ internal sealed class ConnectionBarPreferences
 
 internal sealed partial class SessionToolbar : Window, IDisposable
 {
-    const double MaximumWidth = 460;
-    const double ExpandedHeight = 30;
+    const double MaximumWidth = 480;
+    internal const double ExpandedHeight = 40;
+    const string PinGlyph = "\uE718", PinnedGlyph = "\uE840";
+    const string FullScreenGlyph = "\uE740", BackToWindowGlyph = "\uE73F";
     readonly Window owner;
     readonly Action? releaseInput;
     string mediaPath = "";
@@ -482,8 +484,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         Height = ExpandedHeight;
         full.Click += (_, _) => { toggle(); Reveal(); };
         LocalizedText.Bind(full,"ToolTip","Ui.SessionToolbar.Text128");
-        pin.Checked += (_, _) => { LocalizedText.Bind(pin,"ToolTip","Ui.SessionToolbar.Text147"); Reveal(); };
-        pin.Unchecked += (_, _) => { LocalizedText.Bind(pin,"ToolTip","Ui.SessionToolbar.Text157"); Reveal(); };
+        pin.Checked += (_, _) => { pin.Content = PinnedGlyph; LocalizedText.Bind(pin,"ToolTip","Ui.SessionToolbar.Text147"); Reveal(); };
+        pin.Unchecked += (_, _) => { pin.Content = PinGlyph; LocalizedText.Bind(pin,"ToolTip","Ui.SessionToolbar.Text157"); Reveal(); };
         LocalizedText.Bind(pin,"ToolTip","Ui.SessionToolbar.Text157");
         pin.IsChecked = this.preferences.Pinned;
         pin.Checked += (_, _) => this.preferences.Pinned = true;
@@ -582,7 +584,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     public void SetFullScreen(bool value)
     {
         isFullScreen = value;
-        full.Content = value ? "\uE923" : "\uE922";
+        full.Content = value ? BackToWindowGlyph : FullScreenGlyph;
         LocalizedText.Bind(full,"ToolTip",()=>value ? Strings.Get("Ui.SessionToolbar.Text473") : Strings.Get("Ui.SessionToolbar.Text116"));
         System.Windows.Automation.AutomationProperties.SetName(full, value ? Strings.Get("Ui.SessionToolbar.Text473") : Strings.Get("Ui.SessionToolbar.Text116"));
         pin.Visibility = minimize.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
@@ -698,6 +700,9 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         int nextTop = (int)Math.Round(origin.Y);
         if (!force && (left, top, width, height) == (nextLeft, nextTop, nextWidth, nextHeight)) return;
         bar.Visibility = expanded ? Visibility.Visible : Visibility.Hidden;
+        // Collapsed, the 2-pixel strip acts as an accent hint marking where the bar can be revealed.
+        chrome.Background = (Brush)FindResource(expanded ? "BarBackground" : "BarHandle");
+        chrome.BorderThickness = expanded ? new Thickness(1, 0, 1, 1) : new Thickness(0);
         this.Width = nextWidth / dpi.DpiScaleX; this.Height = nextHeight / dpi.DpiScaleY;
         this.UpdateLayout();
         if (SetWindowPos(handle, 0, nextLeft, nextTop, nextWidth, nextHeight, 0x214))
