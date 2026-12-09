@@ -1,16 +1,17 @@
 using System.Security.Authentication;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 /// <summary>Binds a dedicated stream after the session transport authenticates its peer.</summary>
 public static class MicrophoneAttachment
 {
     public const string BindKind = "microphone-bind-v1";
-    const string Bound = "microphone-bound-v1";
+    private const string Bound = "microphone-bound-v1";
     public const string Challenge = "microphone-challenge-v1";
     public const string Proof = "microphone-proof-v1";
-    const int MessageLimit = 2048;
-    static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(8);
+    private const int MessageLimit = 2048;
+    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(8);
 
     public static async Task Connect(Stream authenticatedStream, string ticket, CancellationToken cancellation,
         Func<byte[], byte[]>? signChallenge = null)

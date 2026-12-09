@@ -1,3 +1,4 @@
+using RelaxDesk.Viewer.Connection;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
@@ -6,11 +7,14 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Devices;
 
 public sealed partial class ComputerManagerWindow
 {
@@ -130,7 +134,7 @@ public sealed partial class ComputerManagerWindow
                 device = fixtureStore.Load()!.Entries.Single();
                 Check(device.PreferredDisplay == displayIdentity, "preferred physical display persists in the device library");
                 var pendingPreset = VideoExperiencePresets.Apply(device.Preferences, VideoExperiencePreset.Compatibility);
-                var merged = MergeSessionPreferences(device.Preferences with { Network = 1 }, device.Preferences, pendingPreset);
+                var merged = ComputerManagerWindow.MergeSessionPreferences(device.Preferences with { Network = 1 }, device.Preferences, pendingPreset);
                 Check(merged is { ExperiencePreset: VideoExperiencePreset.Compatibility, Network: 1, Gpu: false,
                     DecodeMode: VideoDecodeMode.Software, EncoderPreference: VideoEncoderPreference.SoftwareOnly },
                     "session preset merge carries deferred video settings while preserving unrelated edits");
@@ -173,7 +177,7 @@ public sealed partial class ComputerManagerWindow
                 Check(fallbackPresence.State(fallback) == ComputerReachability.Online,
                     "directory offline but a pinned alternate answers the Host status request");
                 var measured = fallbackPresence.RoundTrip(fallback);
-                var card = new Card(fallback, null);
+                var card = new ComputerManagerWindow.Card(fallback, null);
                 card.SetStatus("Online", measured);
                 Check(measured is { } rtt && rtt > TimeSpan.Zero && card.Status.Contains("RTT", StringComparison.Ordinal),
                     "the card displays a measured round trip for a pinned alternate address");

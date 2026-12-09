@@ -2,12 +2,19 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class PhysicalH264444Probe
 {
-    const int Warmup = 5, Measured = 60;
+    private const int Warmup = 5, Measured = 60;
 
     public static void MeasureRetainedRefresh()
     {
@@ -83,7 +90,7 @@ internal static class PhysicalH264444Probe
         WindowsSessionAccess.EnsureAllowed();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
-            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+                    throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
         var selection = new WindowsDisplaySelection(null);
         using var capture = new GdiCaptureBackend(selection);
         using var encoder = codec.CreateEncoder();
@@ -112,7 +119,7 @@ internal static class PhysicalH264444Probe
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = deadline.Token;
         var codec = H264444Codec.Probe(decode: true, token) ??
-            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+                    throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
         var selection = new WindowsDisplaySelection(null);
         int width = selection.Bounds.Width, height = selection.Bounds.Height;
         using var certificate = SessionCertificate.Create();
@@ -204,7 +211,7 @@ internal static class PhysicalH264444Probe
         }
     }
 
-    static byte[] CaptureAndEncode(ICaptureBackend capture, H264444Codec.Encoder encoder, int width, int height,
+    private static byte[] CaptureAndEncode(ICaptureBackend capture, H264444Codec.Encoder encoder, int width, int height,
         PipelineMetrics? metrics, CancellationToken token, ref byte[]? readback, out bool cached, out long readbackAllocated,
         out bool reusedReadback)
     {
@@ -227,7 +234,7 @@ internal static class PhysicalH264444Probe
         return payload;
     }
 
-    static void Report(string name, int width, int height, PipelineSnapshot result)
+    private static void Report(string name, int width, int height, PipelineSnapshot result)
     {
         if (result.Frames != Measured || result.ApplicationBytes == 0 ||
             result.Stages.Any(stage => stage.Samples != Measured))

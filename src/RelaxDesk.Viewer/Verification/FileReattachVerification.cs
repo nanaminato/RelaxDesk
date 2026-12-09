@@ -5,14 +5,17 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Transfers;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    Action<SessionClient>? _fileConnectionForVerification;
+    private Action<SessionClient>? _fileConnectionForVerification;
 
     internal static void VerifyFileReattach(Application app, string hostPath, string output, bool controlFallback = false, bool ipv6 = false)
     {
@@ -70,7 +73,7 @@ public sealed partial class ViewerWindow
         window.SelectFileRateForVerification(2);
         SessionClient? connection = null;
         window._fileConnectionForVerification = observed => connection = observed;
-        Task<AttemptResult>? running = null;
+        Task<ViewerWindow.AttemptResult>? running = null;
 
         async Task Until(Func<bool> condition)
         {
@@ -87,7 +90,7 @@ public sealed partial class ViewerWindow
             try
             {
                 string pin = await ready.Task.WaitAsync(ct);
-                var target = new ConnectionTarget(loopback, port, true, pin, password,
+                var target = new ViewerWindow.ConnectionTarget(loopback, port, true, pin, password,
                     SessionCapabilities.All, Network: controlFallback ? NetworkMode.Auto : NetworkMode.Tcp,
                     FullControl: true, UserName: user, RgbLossless: true);
                 running = window.ConnectVideoAttempt(target, null, ct, () => { });
@@ -119,14 +122,14 @@ public sealed partial class ViewerWindow
                 if (oldVideo.TransportName != "TCP/TLS")
                     throw new IOException("Viewer did not establish the expected TCP video stream");
                 var originalQueue = window._fileQueue!;
-                var id = (await originalQueue.EnqueueUploads([source], "", ct)).Single();
-                await Until(() => originalQueue.Snapshot().Any(job => job.Id == id && job.CompletedBytes >= 128 * 1024));
+                var id = Enumerable.Single<Guid>((await originalQueue.EnqueueUploads([source], "", ct)));
+                await Until(() => Enumerable.Any<TransferJobSnapshot>(originalQueue.Snapshot(), job => job.Id == id && job.CompletedBytes >= 128 * 1024));
                 int frameAtCut = window._smokeFrames;
                 long cutAt = Stopwatch.GetTimestamp();
                 oldFile.Dispose();
                 await Until(() => window._fileQueue is { } queue && !ReferenceEquals(queue, originalQueue) &&
-                    queue.Snapshot().Any(job => job.Id == id && job.State == TransferJobState.Completed));
-                var restored = window._fileQueue!.Snapshot().Single(job => job.Id == id);
+                    Enumerable.Any<TransferJobSnapshot>(queue.Snapshot(), job => job.Id == id && job.State == TransferJobState.Completed));
+                var restored = Enumerable.Single<TransferJobSnapshot>(window._fileQueue!.Snapshot(), job => job.Id == id);
                 byte[] received = await File.ReadAllBytesAsync(Path.Combine(hostRoot, "transfer.bin"), ct);
                 bool matchingHash = SHA256.HashData(received).SequenceEqual(SHA256.HashData(payload));
                 if (restored.ResumedFrom <= 0 || restored.ResumedFrom >= payload.Length ||

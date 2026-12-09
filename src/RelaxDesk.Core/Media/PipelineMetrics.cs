@@ -1,5 +1,6 @@
 using System.Diagnostics;
-namespace RelaxDesk.Core;
+
+namespace RelaxDesk.Core.Media;
 
 public sealed record StageTiming(string Name,int Samples,double P50Milliseconds,double P95Milliseconds)
 {
@@ -24,11 +25,12 @@ public sealed record PipelineRate(double FramesPerSecond,double ApplicationMegab
 public sealed class PipelineMetrics
 {
     public const int StageLimit=32,SampleLimit=4096;
-    readonly Dictionary<string, Queue<(long At, double Milliseconds)>> _stages = [];
-    readonly TimeProvider _clock;readonly long _started;
-    readonly TimeSpan? _cpuStart;
-    long _bytes, _frames,_invalid;
-    readonly object _sync = new();
+    private readonly Dictionary<string, Queue<(long At, double Milliseconds)>> _stages = [];
+    private readonly TimeProvider _clock;
+    private readonly long _started;
+    private readonly TimeSpan? _cpuStart;
+    private long _bytes, _frames,_invalid;
+    private readonly object _sync = new();
     public PipelineMetrics(TimeProvider? clock=null)
     {
         this._clock=clock??TimeProvider.System;_started=this._clock.GetTimestamp();

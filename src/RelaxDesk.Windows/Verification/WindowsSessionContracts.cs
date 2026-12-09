@@ -1,11 +1,15 @@
 using System.Diagnostics;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class WindowsSessionContracts
 {
-    sealed class PauseClock : TimeProvider
+    private sealed class PauseClock : TimeProvider
     {
         public long Ticks;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;

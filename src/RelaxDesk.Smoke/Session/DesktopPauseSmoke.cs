@@ -1,8 +1,12 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Smoke.Session;
 
 internal static class DesktopPauseSmoke
 {
@@ -13,7 +17,7 @@ internal static class DesktopPauseSmoke
         int port = ((IPEndPoint)reserve.LocalEndpoint).Port;
         reserve.Stop();
         using var host = Process.Start(ChildProcess.Create(application, "127.0.0.1", port.ToString(), "test-desktop-pause"))
-            ?? throw new IOException("Host launch failed");
+                         ?? throw new IOException("Host launch failed");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var viewer = new SessionClient();
         var ct = timeout.Token;

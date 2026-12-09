@@ -2,17 +2,17 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Windows.Transport;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Session;
 
 internal sealed class HostMediaIdentity : IDisposable
 {
-    readonly byte[]? _pkcs12;
-    readonly byte[]? _password;
+    private readonly byte[]? _pkcs12;
+    private readonly byte[]? _password;
 
-    readonly (int First, int Last) _mediaPorts;
+    private readonly (int First, int Last) _mediaPorts;
 
     public HostMediaIdentity(bool persistent = false, (int First, int Last) mediaPorts = default, byte? mediaDscp = null)
     {
@@ -34,7 +34,7 @@ internal sealed class HostMediaIdentity : IDisposable
             : SessionCertificate.Create();
     }
 
-    static X509Certificate2 OpenPersistentCertificate()
+    private static X509Certificate2 OpenPersistentCertificate()
     {
         const string keyName = "RelaxDesk.PasswordServer.v1";
         var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;

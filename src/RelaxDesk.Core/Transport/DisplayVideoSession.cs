@@ -1,13 +1,15 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+
+namespace RelaxDesk.Core.Transport;
 
 // Owns the reliable streams for one authenticated session layout. Replace the
 // scope when the layout changes so no old stream can be published afterward.
 public sealed class DisplayVideoSession(DisplaySessionInfo layout, int? maximumVideoHeight = null) : IDisposable
 {
-    readonly DisplaySessionInfo _layout = DisplayProtocol.Validate(layout, allowUnavailable: true);
-    readonly object _sync = new();
-    readonly Dictionary<Stream, string?> _streams = new(ReferenceEqualityComparer.Instance);
-    bool _closed;
+    private readonly DisplaySessionInfo _layout = DisplayProtocol.Validate(layout, allowUnavailable: true);
+    private readonly object _sync = new();
+    private readonly Dictionary<Stream, string?> _streams = new(ReferenceEqualityComparer.Instance);
+    private bool _closed;
 
     public Task<Attachment> Open(Stream stream, string displayId, CancellationToken cancellation) =>
         Attach(stream, displayId, () => DisplayVideoChannel.Open(stream, _layout, displayId, maximumVideoHeight, cancellation));
@@ -15,7 +17,7 @@ public sealed class DisplayVideoSession(DisplaySessionInfo layout, int? maximumV
     public Task<Attachment> Accept(Stream stream, CancellationToken cancellation) =>
         Attach(stream, null, () => DisplayVideoChannel.Accept(stream, _layout, maximumVideoHeight, cancellation));
 
-    async Task<Attachment> Attach(Stream stream, string? displayId, Func<Task<DisplayVideoChannel>> bind)
+    private async Task<Attachment> Attach(Stream stream, string? displayId, Func<Task<DisplayVideoChannel>> bind)
     {
         lock (_sync)
         {
@@ -44,7 +46,7 @@ public sealed class DisplayVideoSession(DisplaySessionInfo layout, int? maximumV
         }
     }
 
-    void Remove(Stream stream)
+    private void Remove(Stream stream)
     {
         lock (_sync)
             if (!_streams.Remove(stream)) return;
@@ -72,8 +74,8 @@ public sealed class DisplayVideoSession(DisplaySessionInfo layout, int? maximumV
 
     public sealed class Attachment : IDisposable
     {
-        readonly DisplayVideoSession _owner;
-        readonly Stream _stream;
+        private readonly DisplayVideoSession _owner;
+        private readonly Stream _stream;
         public DisplayVideoChannel Channel { get; }
 
         internal Attachment(DisplayVideoSession owner, Stream stream, DisplayVideoChannel channel)

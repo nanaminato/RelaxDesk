@@ -1,5 +1,5 @@
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 
 namespace RelaxDesk.Mobile;
 

@@ -4,11 +4,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 internal static class SecureDesktopVerification
 {

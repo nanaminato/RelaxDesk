@@ -1,4 +1,8 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+
+namespace RelaxDesk.Core.Protocol;
 
 public static class FullControlProtocol
 {

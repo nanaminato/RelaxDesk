@@ -1,19 +1,19 @@
-using System.Security.Cryptography;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transfers;
 
 public sealed class IncomingTransferFile : IResumableIncomingTransferFile
 {
-    readonly string _destination, _temporary;
-    readonly bool _overwrite, _transient;
-    readonly IDisposable _directoryLease;
-    readonly Action _checkSpace;
-    readonly FileStream _stream;
-    readonly IncrementalHash _hash;
-    bool _committed, _disposed;
+    private readonly string _destination, _temporary;
+    private readonly bool _overwrite, _transient;
+    private readonly IDisposable _directoryLease;
+    private readonly Action _checkSpace;
+    private readonly FileStream _stream;
+    private readonly IncrementalHash _hash;
+    private bool _committed, _disposed;
     public long ExpectedBytes { get; }
     public long ReceivedBytes { get; private set; }
     public string PrefixHash => Convert.ToHexString(_hash.GetCurrentHash());
@@ -26,7 +26,7 @@ public sealed class IncomingTransferFile : IResumableIncomingTransferFile
         catch { _stream?.Dispose(); handle.Dispose(); File.Delete(_temporary); throw; }
     }
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool DuplicateHandle(nint sourceProcess, SafeFileHandle source, nint targetProcess,
+    private static extern bool DuplicateHandle(nint sourceProcess, SafeFileHandle source, nint targetProcess,
         out SafeFileHandle target, uint access, bool inherit, uint options);
 
     internal SafeFileHandle DuplicateReader()

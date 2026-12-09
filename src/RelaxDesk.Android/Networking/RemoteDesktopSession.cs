@@ -4,9 +4,16 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using Android.Views;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
 using RelaxDesk.Mobile.Media;
-using CoreRemoteInput = RelaxDesk.Core.RemoteInput;
+using CoreRemoteInput = RelaxDesk.Core.Input.RemoteInput;
 
 namespace RelaxDesk.Mobile;
 

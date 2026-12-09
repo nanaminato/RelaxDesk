@@ -1,12 +1,12 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 // Bound admitted encoded payload to the target plus a one-second burst.
 public sealed class QualityVideoBudget(TimeProvider? time = null)
 {
-    readonly TimeProvider _clock = time ?? TimeProvider.System;
-    long? _lastTimestamp;
-    int _previousBitrate;
-    double _availableBytes;
+    private readonly TimeProvider _clock = time ?? TimeProvider.System;
+    private long? _lastTimestamp;
+    private int _previousBitrate;
+    private double _availableBytes;
 
     public bool TryAdmit(int bytes, int bitrate)
     {

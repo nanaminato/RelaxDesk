@@ -1,18 +1,26 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Viewer.Verification;
 
 // Exercises real WPF layout and HWND ownership without decoder/GPU/scanout.
 internal static class HwndLifecycleVerification
 {
-    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] struct WindowPos { public nint Hwnd, After; public int X, Y, Width, Height; public uint Flags; }
-    [DllImport("user32.dll")] static extern bool GetClientRect(nint hwnd, out Rect rect);
-    [DllImport("user32.dll")] static extern nint SendMessage(nint hwnd, uint message, nint wParam, ref WindowPos position);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(nint hwnd);
-    [DllImport("user32.dll")] static extern bool IsWindow(nint hwnd);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPos { public nint Hwnd, After; public int X, Y, Width, Height; public uint Flags; }
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")]
+    private static extern nint SendMessage(nint hwnd, uint message, nint wParam, ref WindowPos position);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(nint hwnd);
     public static void Run(Application app)
     {
         var host = new NativeVideoHost();

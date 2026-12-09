@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Display;
 
 public sealed record DisplaySessionInfo(DisplayInfo[] Displays,string[] Allowed,string Selected,long Generation,bool Unavailable=false);
 public static class DisplayProtocol
@@ -28,13 +30,13 @@ public static class DisplayProtocol
 // explicitly supplied bounded input/release actions under the same lock.
 public sealed class DisplaySwitchSession
 {
-    readonly object _sync=new();
-    DisplaySessionInfo _state;
-    string? _pending;
-    bool _ready;
-    bool _suspended;
-    bool _configured=true;
-    readonly bool _topologyAware;
+    private readonly object _sync=new();
+    private DisplaySessionInfo _state;
+    private string? _pending;
+    private bool _ready;
+    private bool _suspended;
+    private bool _configured=true;
+    private readonly bool _topologyAware;
     public DisplaySwitchSession(DisplaySessionInfo initial,bool topologyAware=false){this._topologyAware=topologyAware;_state=DisplayProtocol.Validate(initial,topologyAware);}
     public DisplaySessionInfo Snapshot {get{lock(_sync)return DisplayProtocol.Validate(_state,_topologyAware);}}
     public long Generation {get{lock(_sync)return _state.Generation;}}

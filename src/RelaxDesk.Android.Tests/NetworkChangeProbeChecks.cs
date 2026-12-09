@@ -1,4 +1,4 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 
 internal static class NetworkChangeProbeChecks
 {

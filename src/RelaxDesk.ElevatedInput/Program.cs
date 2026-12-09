@@ -1,7 +1,14 @@
 using System.Security;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.ElevatedInput;
 using RelaxDesk.Session;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
 using RelaxDesk.Windows;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
 
 bool lockedConsole = args is ["--locked-console-input", ..];
 bool serviceInput = lockedConsole || args is ["--service-input", ..];

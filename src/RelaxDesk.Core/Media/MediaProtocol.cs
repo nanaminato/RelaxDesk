@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Threading.Channels;
-namespace RelaxDesk.Core;
+
+namespace RelaxDesk.Core.Media;
 
 public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2, H264444 = 3, DeflateBgraTiles = 4, DeflateBgraDelta = 5 }
 public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp100Ns, int Width, int Height,
@@ -11,8 +12,9 @@ public static class MediaProtocol
     public const int HeaderSize = 72, PayloadLimit = 32 * 1024 * 1024, MetadataLimit = 1024 * 1024;
     public const string H264444SixThreads = "h264-444-six-threads";
     public const string H264444ShortGop = "h264-444-short-gop-test";
-    const uint Magic = 0x324D4452; // RDM2
-    static void Validate(MediaFrame frame)
+    private const uint Magic = 0x324D4452; // RDM2
+
+    private static void Validate(MediaFrame frame)
     {
         if (frame.Codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta) ||
             (frame.Codec == MediaCodec.DeflateBgraDelta && (frame.KeyFrame || frame.HardwareEncoded)) ||
@@ -82,7 +84,7 @@ public static class MediaProtocol
         return frame;
     }
 
-    static MediaFrame ReadHeader(ReadOnlySpan<byte> header, bool displayGeneration, bool videoGeneration, out int metadata, out int payload)
+    private static MediaFrame ReadHeader(ReadOnlySpan<byte> header, bool displayGeneration, bool videoGeneration, out int metadata, out int payload)
     {
         int video = BinaryPrimitives.ReadInt32LittleEndian(header[28..]);
         long display = BinaryPrimitives.ReadInt64LittleEndian(header[64..]);
@@ -106,8 +108,8 @@ public static class MediaProtocol
 
 public sealed class LatestQueue<T>
 {
-    readonly Channel<T> _channel;
-    long _dropped;
+    private readonly Channel<T> _channel;
+    private long _dropped;
     public LatestQueue(int capacity = 2, Action<T>? onDrop = null) => _channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
     { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true }, item =>
     {
@@ -125,7 +127,7 @@ public sealed class LatestQueue<T>
 // A caller allowing sequence gaps must validate the exact reference used by the frame.
 public sealed class VideoContinuity
 {
-    long _sequence;
+    private long _sequence;
     public bool NeedsKeyFrame { get; private set; } = true;
     public void RequireKeyFrame() => NeedsKeyFrame = true;
     public bool Accept(MediaFrame frame, bool allowSequenceGap = false)

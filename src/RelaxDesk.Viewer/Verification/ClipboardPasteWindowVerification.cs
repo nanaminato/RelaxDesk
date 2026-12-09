@@ -2,15 +2,19 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
-using RelaxDesk.Windows;
+using RelaxDesk.Viewer.Clipboard;
+using RelaxDesk.Windows.Clipboard;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal static class ClipboardPasteWindowVerification
 {
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(nint window, int index);
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(nint window, int index);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
 
     internal static void Run(Application app)
     {

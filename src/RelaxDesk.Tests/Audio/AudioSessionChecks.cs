@@ -1,8 +1,8 @@
-using System.Net;
-using System.Net.Security;
-using System.Net.Sockets;
-using System.Security.Authentication;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Audio;
 
 internal static class AudioSessionChecks
 {

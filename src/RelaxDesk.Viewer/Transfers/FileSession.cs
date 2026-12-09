@@ -1,20 +1,26 @@
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Transfers;
+
+namespace RelaxDesk.Viewer.Connection;
 public sealed partial class ViewerWindow
 {
-    FileTransferClient? _fileClient;
-    FileTransferQueue? _fileQueue;
-    (string Pin, string Scope, TransferQueueRecovery Queue)? _interruptedFiles;
-    string[] RequestedFeatures()=>SessionCapabilities.All;
+    private FileTransferClient? _fileClient;
+    private FileTransferQueue? _fileQueue;
+    private (string Pin, string Scope, TransferQueueRecovery Queue)? _interruptedFiles;
+    private string[] RequestedFeatures()=>SessionCapabilities.All;
     internal void SelectFileRateForVerification(int index)=>fileRateLimit.SelectedIndex=index;
-    void RefreshFileLinkRateCeiling()
+
+    private void RefreshFileLinkRateCeiling()
     {
         long ceiling = _preferences.AutomaticVideoQuality && _videoSettingsSession is { } settings
             ? FileTransferClient.LinkRateForVideoBitrate(settings.Current.Bitrate) : 0;
         _fileClient?.SetLinkRateCeiling(ceiling);
     }
-    async Task StartFileSession(SessionClient connection, System.IO.Stream traffic, CancellationToken ct,
+
+    private async Task StartFileSession(SessionClient connection, System.IO.Stream traffic, CancellationToken ct,
         Action<System.IO.IOException> requestRecovery)
     {
         if(connection.Data is null)throw new System.IO.InvalidDataException("Current session requires the clipboard file channel");
@@ -33,7 +39,8 @@ public sealed partial class ViewerWindow
         catch (Exception error) when (error is System.IO.IOException or InvalidOperationException or UnauthorizedAccessException)
         { ViewerSessionLog.Record("file-queue-restore-failed", error); }
     }
-    async Task EndFileSession(SessionClient? recover = null)
+
+    private async Task EndFileSession(SessionClient? recover = null)
     {
         var queue = _fileQueue;
         var client = _fileClient;
@@ -62,7 +69,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    async Task DiscardInterruptedFiles()
+    private async Task DiscardInterruptedFiles()
     {
         if (_interruptedFiles is not { } interrupted) return;
         _interruptedFiles = null;

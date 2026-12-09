@@ -1,17 +1,18 @@
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 // Readers wait for their requested range. The range touching EOF stays
 // unavailable until the existing transfer sink verifies the final SHA-256.
 internal sealed class ClipboardReadSpool(long length)
 {
-    readonly object _sync = new();
-    SafeFileHandle? _handle;
-    long _received;
-    bool _complete;
-    Exception? _failure;
+    private readonly object _sync = new();
+    private SafeFileHandle? _handle;
+    private long _received;
+    private bool _complete;
+    private Exception? _failure;
 
     internal IIncomingTransferFile Attach(IncomingTransferFile sink)
     {
@@ -57,7 +58,7 @@ internal sealed class ClipboardReadSpool(long length)
         }
     }
 
-    sealed class Sink(ClipboardReadSpool spool, IncomingTransferFile sink) : IIncomingTransferFile
+    private sealed class Sink(ClipboardReadSpool spool, IncomingTransferFile sink) : IIncomingTransferFile
     {
         public async Task Write(long offset, byte[] data, CancellationToken ct)
         {

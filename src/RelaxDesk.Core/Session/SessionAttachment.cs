@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Session;
 
 /// <summary>Windows terminal services connection states (WTS_CONNECTSTATE_CLASS).</summary>
 public enum WtsConnectState
@@ -79,8 +79,8 @@ public static class SessionAttachmentPlanner
         };
     }
 
-    static SessionAttachmentDecision Refuse(string reason) => new(SessionAttachmentAction.Refused, null, reason);
-    static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    private static SessionAttachmentDecision Refuse(string reason) => new(SessionAttachmentAction.Refused, null, reason);
+    private static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>

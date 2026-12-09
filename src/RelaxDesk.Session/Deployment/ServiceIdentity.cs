@@ -1,18 +1,26 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security;
+using RelaxDesk.Session.Broker;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Deployment;
 
 public static class ServiceIdentity
 {
-    [StructLayout(LayoutKind.Sequential)] struct Status{public uint Type,State,Controls,Exit,SpecificExit,Checkpoint,Hint,Pid,Flags;}
-    [StructLayout(LayoutKind.Sequential)] struct Config{public uint Type,Start,Error;public nint Binary,Group;public uint Tag;public nint Dependencies,Account,Display;}
-    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern nint OpenSCManager(string? machine,string? database,uint access);
-    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern nint OpenService(nint manager,string name,uint access);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool QueryServiceStatusEx(nint service,int level,out Status status,uint size,out uint needed);
-    [DllImport("advapi32.dll",EntryPoint="QueryServiceConfigW",SetLastError=true)] static extern bool QueryServiceConfig(nint service,nint memory,uint size,out uint needed);
-    [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(nint handle);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Status{public uint Type,State,Controls,Exit,SpecificExit,Checkpoint,Hint,Pid,Flags;}
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Config{public uint Type,Start,Error;public nint Binary,Group;public uint Tag;public nint Dependencies,Account,Display;}
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern nint OpenSCManager(string? machine,string? database,uint access);
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern nint OpenService(nint manager,string name,uint access);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool QueryServiceStatusEx(nint service,int level,out Status status,uint size,out uint needed);
+    [DllImport("advapi32.dll",EntryPoint="QueryServiceConfigW",SetLastError=true)]
+    private static extern bool QueryServiceConfig(nint service,nint memory,uint size,out uint needed);
+    [DllImport("advapi32.dll")]
+    private static extern bool CloseServiceHandle(nint handle);
     public static void RequireBroker(uint pipePid,uint pipeSession)
     {
         if(pipePid==0||pipeSession!=0)throw new SecurityException("Broker must run in Session 0");

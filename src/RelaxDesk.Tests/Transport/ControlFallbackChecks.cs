@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Transport;
 
 internal static class ControlFallbackChecks
 {
@@ -39,7 +42,7 @@ internal static class ControlFallbackChecks
         await DirectClosedBeforeOffer();
     }
 
-    static async Task DirectClosedBeforeOffer()
+    private static async Task DirectClosedBeforeOffer()
     {
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = budget.Token;
@@ -85,7 +88,7 @@ internal static class ControlFallbackChecks
         Console.WriteLine("PASS a prepared direct control stream closed before the offer returns to the original Relay session");
     }
 
-    static async Task<(TcpClient Viewer, TcpClient Host)> OpenPair(CancellationToken ct)
+    private static async Task<(TcpClient Viewer, TcpClient Host)> OpenPair(CancellationToken ct)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -98,7 +101,7 @@ internal static class ControlFallbackChecks
         catch { viewer.Dispose(); throw; }
     }
 
-    sealed class LostWriteReceipt(Stream inner) : Stream
+    private sealed class LostWriteReceipt(Stream inner) : Stream
     {
         public override bool CanRead => true;
         public override bool CanWrite => true;

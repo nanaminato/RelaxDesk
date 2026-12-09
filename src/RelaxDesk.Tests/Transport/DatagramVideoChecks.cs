@@ -1,7 +1,10 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Transport;
 
 internal static class DatagramVideoChecks
 {
@@ -60,7 +63,7 @@ internal static class DatagramVideoChecks
         return 2;
     }
 
-    sealed class TestClock : TimeProvider
+    private sealed class TestClock : TimeProvider
     {
         public long Now;
         public override long TimestampFrequency => 1000;

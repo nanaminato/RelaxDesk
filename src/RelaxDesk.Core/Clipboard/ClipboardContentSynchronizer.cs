@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Clipboard;
 
 public readonly record struct ClipboardFormats(bool Text,bool Image,bool Html,bool Files=false)
 {
@@ -27,14 +29,15 @@ public interface IContentClipboard:IDisposable
 
 public sealed class ClipboardContentSynchronizer:IAsyncDisposable
 {
-    readonly AccessGate _gate;
-    readonly object _sync=new();
-    readonly CancellationTokenSource _stop;
-    readonly Task _worker;
-    readonly Action<string> _diagnostic;
-    ClipboardContentUpdate? _pending;
-    long _receivedRevision;string _receivedOrigin="";
-    int _disposed;
+    private readonly AccessGate _gate;
+    private readonly object _sync=new();
+    private readonly CancellationTokenSource _stop;
+    private readonly Task _worker;
+    private readonly Action<string> _diagnostic;
+    private ClipboardContentUpdate? _pending;
+    private long _receivedRevision;
+    private string _receivedOrigin="";
+    private int _disposed;
     public Task Completion=>_worker;
     public ClipboardContentSynchronizer(Func<IContentClipboard> create,AccessGate gate,Action<ClipboardContentUpdate> send,CancellationToken ct,Action<string>? diagnostic=null,int pollMilliseconds=250,Action? discardOutgoing=null, Func<ClipboardContentUpdate,long,ClipboardContentUpdate>? prepareOutgoing=null)
     {
@@ -77,7 +80,8 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
             {_pending=owned;_receivedRevision=update.Revision;_receivedOrigin=update.Origin;}
         });
     }
-    void Run(Func<IContentClipboard> create,Action<ClipboardContentUpdate> send,int interval,Action? discardOutgoing, Func<ClipboardContentUpdate,long,ClipboardContentUpdate>? prepareOutgoing)
+
+    private void Run(Func<IContentClipboard> create,Action<ClipboardContentUpdate> send,int interval,Action? discardOutgoing, Func<ClipboardContentUpdate,long,ClipboardContentUpdate>? prepareOutgoing)
     {
         IContentClipboard? clipboard=null;
         try

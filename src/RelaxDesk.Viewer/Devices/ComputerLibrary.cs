@@ -1,14 +1,16 @@
 using System.IO;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Devices;
 
 internal sealed class ComputerLibrary(string directory)
 {
-    readonly SavedComputerStore _store = new(Path.Combine(directory, "devices.json"));
-    readonly ViewerCredentialStore _credentials = new("RelaxDesk.Viewer.Device");
-    readonly ViewerCredentialStore _legacyCredentials = new();
+    private readonly SavedComputerStore _store = new(Path.Combine(directory, "devices.json"));
+    private readonly ViewerCredentialStore _credentials = new("RelaxDesk.Viewer.Device");
+    private readonly ViewerCredentialStore _legacyCredentials = new();
 
     public ViewerCredential? ReadCredential(SavedComputer device) => device.CredentialId is { } id &&
         _credentials.Read(id.ToString("N")) is { } value && value.UserName == device.UserName ? value : null;
@@ -33,7 +35,7 @@ internal sealed class ComputerLibrary(string directory)
         catch (Exception error) when (StorageError(error)) { return ViewerPreferences.OfficeDefaults; }
     }
 
-    SavedComputers Import(ConnectionEndpoint[] history)
+    private SavedComputers Import(ConnectionEndpoint[] history)
     {
         var defaults = DefaultPreferences();
         var now = DateTimeOffset.UtcNow;
@@ -137,13 +139,13 @@ internal sealed class ComputerLibrary(string directory)
         return result;
     }
 
-    void RemoveLegacyCredential(ConnectionEndpoint? endpoint)
+    private void RemoveLegacyCredential(ConnectionEndpoint? endpoint)
     {
         try { if (endpoint is not null) _legacyCredentials.Delete(endpoint.ToString()); }
         catch (Exception error) when (StorageError(error)) { ViewerSessionLog.Record("legacy-device-credential-cleanup", error); }
     }
 
-    void RemoveCredential(Guid? key)
+    private void RemoveCredential(Guid? key)
     {
         try { if (key is { } id) _credentials.Delete(id.ToString("N")); }
         catch (Exception error) when (StorageError(error)) { ViewerSessionLog.Record("device-credential-cleanup", error); }

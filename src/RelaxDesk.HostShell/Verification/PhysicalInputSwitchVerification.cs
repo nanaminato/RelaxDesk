@@ -5,26 +5,31 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 // Explicit, opt-in physical input test. It targets only these two owned windows.
 internal static class PhysicalInputSwitchVerification
 {
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out NativePoint point);
-    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-    [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int X, Y; }
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X, Y; }
 
-    sealed class Target : Window
+    private sealed class Target : Window
     {
         public readonly Button Button = new() { Content = "RelaxDesk physical input test", Margin = new Thickness(24), Height = 90 };
         public int Downs, Ups, KeyDowns, KeyUps;
         public Action? Updated;
-        bool _leftHeld;
+        private bool _leftHeld;
         public Target(string label, double left)
         {
             Title = "RelaxDesk input switch probe " + label;
@@ -36,7 +41,8 @@ internal static class PhysicalInputSwitchVerification
                 source.AddHook(CountNativeInput);
             };
         }
-        nint CountNativeInput(nint window, int message, nint key, nint flags, ref bool handled)
+
+        private nint CountNativeInput(nint window, int message, nint key, nint flags, ref bool handled)
         {
             // WPF can re-raise routed button events while synthesizing a double
             // click. Count each delivered native input message exactly once.
@@ -58,7 +64,7 @@ internal static class PhysicalInputSwitchVerification
         }
     }
 
-    static JsonDocument ReadTargetState(string path)
+    private static JsonDocument ReadTargetState(string path)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return JsonDocument.Parse(file);

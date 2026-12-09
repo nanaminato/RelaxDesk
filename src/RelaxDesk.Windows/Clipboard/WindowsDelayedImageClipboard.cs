@@ -1,25 +1,28 @@
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 public sealed partial class WindowsTextClipboard
 {
-    const uint DibV5 = 17;
-    const uint RenderFormat = 0x0305, RenderAllFormats = 0x0306, DestroyClipboard = 0x0307;
-    const nuint ImageSubclass = 1;
+    private const uint DibV5 = 17;
+    private const uint RenderFormat = 0x0305, RenderAllFormats = 0x0306, DestroyClipboard = 0x0307;
+    private const nuint ImageSubclass = 1;
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    delegate nint ClipboardWindowProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
-    [DllImport("comctl32.dll")] static extern bool SetWindowSubclass(nint hwnd, ClipboardWindowProc callback, nuint id, nuint data);
-    [DllImport("comctl32.dll")] static extern nint DefSubclassProc(nint hwnd, uint message, nuint wParam, nint lParam);
-    [DllImport("user32.dll")] static extern nint GetClipboardOwner();
+    private delegate nint ClipboardWindowProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
+    [DllImport("comctl32.dll")]
+    private static extern bool SetWindowSubclass(nint hwnd, ClipboardWindowProc callback, nuint id, nuint data);
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(nint hwnd, uint message, nuint wParam, nint lParam);
+    [DllImport("user32.dll")]
+    private static extern nint GetClipboardOwner();
 
-    ClipboardWindowProc? _imageWindowProc;
-    Func<Guid, Task<byte[]?>>? _pullImage;
-    Guid? _delayedImage;
-    byte[]? _renderedPng;
-    bool _pngPublished, _dibPublished;
-    (long Version, nint Owner) _imageSource;
+    private ClipboardWindowProc? _imageWindowProc;
+    private Func<Guid, Task<byte[]?>>? _pullImage;
+    private Guid? _delayedImage;
+    private byte[]? _renderedPng;
+    private bool _pngPublished, _dibPublished;
+    private (long Version, nint Owner) _imageSource;
 
     public void ConfigureImagePull(Func<Guid, Task<byte[]?>> pull)
     {
@@ -38,7 +41,7 @@ public sealed partial class WindowsTextClipboard
             GetClipboardOwner() == _imageSource.Owner;
     }
 
-    void RegisterDelayedImage(Guid id)
+    private void RegisterDelayedImage(Guid id)
     {
         if (_pullImage is null) throw new IOException("Delayed images were not negotiated");
         _delayedImage = id;
@@ -49,14 +52,14 @@ public sealed partial class WindowsTextClipboard
             throw new IOException("Could not register delayed clipboard image formats");
     }
 
-    void ForgetDelayedImage()
+    private void ForgetDelayedImage()
     {
         _delayedImage = null;
         _renderedPng = null;
         _pngPublished = _dibPublished = false;
     }
 
-    nint HandleClipboardMessage(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
+    private nint HandleClipboardMessage(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
     {
         try
         {
@@ -97,7 +100,7 @@ public sealed partial class WindowsTextClipboard
         return DefSubclassProc(hwnd, message, wParam, lParam);
     }
 
-    void RenderImageFormat(uint format)
+    private void RenderImageFormat(uint format)
     {
         bool png = format == _pngFormat;
         if (png ? _pngPublished : _dibPublished) return;

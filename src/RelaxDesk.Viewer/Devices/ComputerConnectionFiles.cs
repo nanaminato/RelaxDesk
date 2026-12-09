@@ -1,22 +1,23 @@
+using RelaxDesk.SharedUI;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.SharedUI;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Devices;
 
 public sealed partial class ComputerManagerWindow
 {
-    const string ConnectionFileExtension = ".relaxdesk.json";
-    static string ConnectionFileFilter => $"{Strings.Get("Devices.ConnectionFile")}|*{ConnectionFileExtension}";
+    private const string ConnectionFileExtension = ".relaxdesk.json";
+    private static string ConnectionFileFilter => $"{Strings.Get("Devices.ConnectionFile")}|*{ConnectionFileExtension}";
 
-    async void ImportConnectionClick(object sender, RoutedEventArgs args) => await Perform(ImportConnection);
+    private async void ImportConnectionClick(object sender, RoutedEventArgs args) => await Perform(ImportConnection);
 
-    async Task ImportConnection()
+    private async Task ImportConnection()
     {
         if (_collection is null) return;
         var picker = new OpenFileDialog { Filter = ConnectionFileFilter, Title = Strings.Get("Devices.ImportConnection") };
@@ -40,7 +41,7 @@ public sealed partial class ComputerManagerWindow
         await ImportConnectionFile(file);
     }
 
-    async Task ImportConnectionFile(ComputerConnectionFile file)
+    private async Task ImportConnectionFile(ComputerConnectionFile file)
     {
         if (_shutdown || ConfirmConnectionFile(file) is not { } fingerprint || _shutdown) return;
         var legacy = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
@@ -53,7 +54,7 @@ public sealed partial class ComputerManagerWindow
         _ = Refresh();
     }
 
-    string? ConfirmConnectionFile(ComputerConnectionFile file)
+    private string? ConfirmConnectionFile(ComputerConnectionFile file)
     {
         var dialog = CreateDialog("Devices.ImportConnection");
         var panel = (StackPanel)dialog.Content;
@@ -126,7 +127,7 @@ public sealed partial class ComputerManagerWindow
         return string.Join(Environment.NewLine, rows);
     }
 
-    async Task ExportConnection(SavedComputer device)
+    private async Task ExportConnection(SavedComputer device)
     {
         string name = string.Concat(device.Name.Select(character => Path.GetInvalidFileNameChars().Contains(character) ? '_' : character));
         var picker = new SaveFileDialog

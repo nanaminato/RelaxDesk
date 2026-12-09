@@ -1,16 +1,17 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transfers;
 
 // Locally selected root only. Parent handles prevent rename/reparse substitution;
 // final files open the reparse point itself, never its target. No elevated access.
 public sealed class WindowsFileRoot
 {
-    readonly string _root;
-    readonly string _identity;
+    private readonly string _root;
+    private readonly string _identity;
     public WindowsFileRoot(string selectedDirectory)
     {
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selectedDirectory));
@@ -19,7 +20,8 @@ public sealed class WindowsFileRoot
         if (!FinalName(locked.Last).Equals(Extended(_root), StringComparison.OrdinalIgnoreCase)) throw new IOException("Aliased transfer root unsupported");
         _identity = Stamp(Information(locked.Last));
     }
-    static string Stamp(FileInformation info) => $"{info.Volume:X8}:{info.IndexHigh:X8}{info.IndexLow:X8}:{info.Created.dwHighDateTime:X8}{info.Created.dwLowDateTime:X8}";
+
+    private static string Stamp(FileInformation info) => $"{info.Volume:X8}:{info.IndexHigh:X8}{info.IndexLow:X8}:{info.Created.dwHighDateTime:X8}{info.Created.dwLowDateTime:X8}";
     public bool SameIdentity() { using var lease=DirectoryLease.Acquire(_root,false);return Stamp(Information(lease.Last))==_identity; }
     internal static string Extended(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + path;
     internal string Resolve(string relative, bool allowRoot = false)
@@ -30,7 +32,8 @@ public sealed class WindowsFileRoot
         if (!full.Equals(_root, StringComparison.OrdinalIgnoreCase) && !full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new IOException("Transfer path outside authorized root");
         return full;
     }
-    void VerifyIdentity() { if(!SameIdentity())throw new IOException("Selected directory identity changed"); }
+
+    private void VerifyIdentity() { if(!SameIdentity())throw new IOException("Selected directory identity changed"); }
     public ClipboardFiles DescribeClipboard(string[] absolutePaths)
     {
         VerifyIdentity();string prefix=Path.EndsInDirectorySeparator(_root)?_root:_root+Path.DirectorySeparatorChar;
@@ -40,7 +43,8 @@ public sealed class WindowsFileRoot
     }
     public string[] ResolveClipboard(ClipboardFiles files)
     {if(!ClipboardFiles.Valid(files))throw new InvalidDataException("Invalid clipboard paths");VerifyIdentity();return files.Paths.Select(InspectClipboardPath).ToArray();}
-    string InspectClipboardPath(string relative)
+
+    private string InspectClipboardPath(string relative)
     {
         string full=Resolve(relative);var attributes=File.GetAttributes(full);
         if((attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("Clipboard links unsupported");
@@ -113,15 +117,20 @@ public sealed class WindowsFileRoot
         }
         catch { lease.Dispose(); throw; }
     }
-    void EnsureSpace(long bytes)
+
+    private void EnsureSpace(long bytes)
     {
         var drive = new DriveInfo(Path.GetPathRoot(_root)!);
         if (drive.AvailableFreeSpace < TransferLimits.MinimumFreeBytes || bytes > drive.AvailableFreeSpace - TransferLimits.MinimumFreeBytes) throw new TransferRejectedException("disk-full");
     }
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint disposition, uint flags, nint template);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateDirectory(string name,nint security);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder name, uint length, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint disposition, uint flags, nint template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateDirectory(string name,nint security);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder name, uint length, uint flags);
     [StructLayout(LayoutKind.Sequential)] internal struct FileInformation
     {
         public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
@@ -146,7 +155,7 @@ public sealed class WindowsFileRoot
     }
     internal sealed class DirectoryLease : IDisposable
     {
-        readonly List<SafeFileHandle> _handles = [];
+        private readonly List<SafeFileHandle> _handles = [];
         public SafeFileHandle Last => _handles[^1];
         public static DirectoryLease Acquire(string path, bool create)
         {

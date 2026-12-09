@@ -1,6 +1,6 @@
 using System.Windows.Controls;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Services;
 
 internal sealed partial class ServiceSettingsView : UserControl
 {

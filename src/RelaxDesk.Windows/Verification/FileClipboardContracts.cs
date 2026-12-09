@@ -2,13 +2,17 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class FileClipboardContracts
 {
-    sealed class BaselineClipboard:IContentClipboard
+    private sealed class BaselineClipboard:IContentClipboard
     {
         public bool TryRead(ClipboardFormats formats,out ClipboardContentSnapshot snapshot)
         {
@@ -23,14 +27,15 @@ public static class FileClipboardContracts
         public void Dispose(){}
     }
 
-    sealed class Local(string[] selected):ILocalFileClipboard
+    private sealed class Local(string[] selected):ILocalFileClipboard
     {
         public int Published;public long Version=1;public string[] Paths=selected;
         public Task<long> ClipboardVersion(CancellationToken ct){ct.ThrowIfCancellationRequested();return Task.FromResult(Version);}
         public Task<LocalClipboardFiles?> ReadFiles(CancellationToken ct){ct.ThrowIfCancellationRequested();return Task.FromResult<LocalClipboardFiles?>(new(Version,Paths.ToArray()));}
         public Task<bool> PublishFiles(string[] paths,long expected,CancellationToken ct){ct.ThrowIfCancellationRequested();if(expected!=Version)return Task.FromResult(false);Paths=ClipboardFileFormat.Decode(ClipboardFileFormat.Encode(paths));Published++;Version++;return Task.FromResult(true);}
     }
-    sealed class Publisher(WindowsFileRoot root):IFileClipboardPublisher
+
+    private sealed class Publisher(WindowsFileRoot root):IFileClipboardPublisher
     {
         public int Published;public long Version=3;public ClipboardFiles? Files;
         public Task<long> ClipboardVersion(CancellationToken ct){ct.ThrowIfCancellationRequested();return Task.FromResult(Version);}
@@ -87,7 +92,7 @@ public static class FileClipboardContracts
         Console.WriteLine($"PASS {count} actual Windows file clipboard contracts: Unicode DROPFILES/termination/bounds, scoped path/root identity, real TCP transfer/metadata acknowledgement, changed/revoked clipboard, recursive/empty files, local CF_HDROP buffer after commits, cancellation never publishes; generated fixtures={fixtures}; no system clipboard or Explorer paste");
     }
 
-    static async Task VerifyAutomaticClipboard(WindowsFileRoot root,string source,string destination,ClipboardFileSources sources)
+    private static async Task VerifyAutomaticClipboard(WindowsFileRoot root,string source,string destination,ClipboardFileSources sources)
     {
         static async Task Reject(Func<Task> operation)
         {

@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Display;
 
 // Zoom=0 fits the complete desktop. Otherwise Zoom is physical output pixels
 // per remote pixel in percent, independent of either computer's logical DPI.
@@ -27,8 +27,9 @@ public readonly record struct ViewportLayout(int SourceX,int SourceY,int SourceW
 }
 public static class VideoViewport
 {
-    static int Round(double value)=>(int)Math.Round(value,MidpointRounding.AwayFromZero);
-    static (int Source,int Count,int Destination,int Size) Axis(int client,int video,double scale,double pan)
+    private static int Round(double value)=>(int)Math.Round(value,MidpointRounding.AwayFromZero);
+
+    private static (int Source,int Count,int Destination,int Size) Axis(int client,int video,double scale,double pan)
     {
         if(video*scale<=client){int size=Math.Clamp(Round(video*scale),1,client);return(0,video,(client-size)/2,size);}
         int count=Math.Clamp(Round(client/scale),1,video);return(Round((video-count)*pan),count,0,client);

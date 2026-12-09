@@ -5,8 +5,10 @@ using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Viewer.Verification;
+
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {

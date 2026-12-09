@@ -1,8 +1,9 @@
 using System.Globalization;
 using System.Security;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Session.Broker;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.AdminInput;
 
 public sealed record AdminInputLaunchRequest
 {

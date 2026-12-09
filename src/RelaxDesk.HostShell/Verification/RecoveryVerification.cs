@@ -4,21 +4,22 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.HostShell.Connection;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 internal static class RecoveryVerification
 {
-    sealed class PauseClock : TimeProvider
+    private sealed class PauseClock : TimeProvider
     {
         public long Milliseconds { get; set; }
         public override long TimestampFrequency => 1000;
         public override long GetTimestamp() => Milliseconds;
     }
 
-    static void VerifyLocalInputPause()
+    private static void VerifyLocalInputPause()
     {
         const int f11 = 0x7A, f12 = 0x7B;
         var clock = new PauseClock();
@@ -39,7 +40,7 @@ internal static class RecoveryVerification
     }
 
     [DllImport("user32.dll")]
-    static extern nint SendMessageW(nint window, int message, nint wParam, nint lParam);
+    private static extern nint SendMessageW(nint window, int message, nint wParam, nint lParam);
 
     public static void Run(Application app,string host)
     {

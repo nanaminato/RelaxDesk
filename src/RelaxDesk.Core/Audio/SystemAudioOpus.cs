@@ -1,8 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 public static class SystemAudioOpus
 {
@@ -11,12 +10,12 @@ public static class SystemAudioOpus
 
 internal sealed class SystemAudioOpusSender : IDisposable
 {
-    readonly OpusEncoder _encoder = new(AudioProtocol.Rate, AudioProtocol.Channels, 2049); // OPUS_APPLICATION_AUDIO
-    readonly OpusAudioStream _wire = new();
-    readonly byte[] _pcm = new byte[SystemAudioFormat.PcmBytes];
-    int _filled, _bitrate, _lossPercent, _consecutiveDatagramDrops;
-    long _sequence, _timestamp;
-    bool _discontinuity = true;
+    private readonly OpusEncoder _encoder = new(AudioProtocol.Rate, AudioProtocol.Channels, 2049); // OPUS_APPLICATION_AUDIO
+    private readonly OpusAudioStream _wire = new();
+    private readonly byte[] _pcm = new byte[SystemAudioFormat.PcmBytes];
+    private int _filled, _bitrate, _lossPercent, _consecutiveDatagramDrops;
+    private long _sequence, _timestamp;
+    private bool _discontinuity = true;
 
     public void Reset()
     {
@@ -80,7 +79,7 @@ internal sealed class SystemAudioOpusSender : IDisposable
         }
     }
 
-    async ValueTask<bool> TrySendDatagram(OpusAudioDatagrams datagrams, int encoded, CancellationToken ct)
+    private async ValueTask<bool> TrySendDatagram(OpusAudioDatagrams datagrams, int encoded, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMilliseconds(60));
@@ -104,8 +103,8 @@ internal sealed class SystemAudioOpusSender : IDisposable
 
 public sealed class SystemAudioOpusReceiver : IDisposable
 {
-    readonly OpusDecoder _decoder = new(AudioProtocol.Rate, AudioProtocol.Channels);
-    readonly OpusAudioStream _wire = new();
+    private readonly OpusDecoder _decoder = new(AudioProtocol.Rate, AudioProtocol.Channels);
+    private readonly OpusAudioStream _wire = new();
 
     public async ValueTask<(AudioFrame Frame, int Bytes, bool Fec)> Read(Stream stream, CancellationToken ct, OpusAudioDatagrams? datagrams = null)
     {
@@ -118,7 +117,7 @@ public sealed class SystemAudioOpusReceiver : IDisposable
         return Decode(packet.Sequence, packet.Timestamp, packet.Discontinuity, _wire.Payload.Span[..packet.Bytes]);
     }
 
-    (AudioFrame Frame, int Bytes, bool Fec) Decode(long sequence, long timestamp, bool discontinuity,
+    private (AudioFrame Frame, int Bytes, bool Fec) Decode(long sequence, long timestamp, bool discontinuity,
         ReadOnlySpan<byte> payload, byte[]? repair = null)
     {
         if (discontinuity) _decoder.Reset();

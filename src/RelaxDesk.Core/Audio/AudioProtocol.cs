@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 public sealed record AudioFrame(long Sequence,long Timestamp100Ns,bool Discontinuity,byte[] Data)
 {
@@ -11,7 +11,7 @@ public sealed record AudioFrame(long Sequence,long Timestamp100Ns,bool Discontin
 public static class AudioProtocol
 {
     public const int Rate=48000,Channels=2,FrameBytes=4,MaximumFrames=4800,HeaderSize=40;
-    const uint Magic=0x31414452;
+    private const uint Magic=0x31414452;
     public static void Validate(AudioFrame frame)
     {
         if(frame.Sequence<=0||frame.Timestamp100Ns<0||frame.Data.Length is <=0 or >MaximumFrames*FrameBytes||frame.Data.Length%FrameBytes!=0)
@@ -76,8 +76,10 @@ public static class AudioProtocol
 // An optional audio failure must be handled by its owner, never a video queue.
 public sealed class AudioJitterBuffer
 {
-    readonly Queue<AudioFrame> _queue=new();readonly object _sync=new();
-    long _sequence,_timestamp,_discontinuitySequence;int _frames;
+    private readonly Queue<AudioFrame> _queue=new();
+    private readonly object _sync=new();
+    private long _sequence,_timestamp,_discontinuitySequence;
+    private int _frames;
     public const int CapacityFrames=9600;
     public long Dropped{get;private set;}
     public int BufferedFrames{get{lock(_sync)return _frames;}}

@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+
+namespace RelaxDesk.Core.Display;
 
 public sealed record DisplayWindowRegion(string DisplayId, long Generation, DisplayBounds DesktopBounds,
     DisplayBounds DisplayBounds, DisplayBounds VideoRegion)
@@ -19,7 +21,7 @@ public sealed record DisplayWindowRegion(string DisplayId, long Generation, Disp
         (ToDesktopAxis(localX, DisplayBounds.X - DesktopBounds.X, DisplayBounds.Width, DesktopBounds.Width),
          ToDesktopAxis(localY, DisplayBounds.Y - DesktopBounds.Y, DisplayBounds.Height, DesktopBounds.Height));
 
-    static int ToDesktopAxis(int local, int offset, int displaySize, int desktopSize)
+    private static int ToDesktopAxis(int local, int offset, int displaySize, int desktopSize)
     {
         long pixel = offset + (local * (long)(displaySize - 1) + 32767) / 65535;
         int span = Math.Max(1, desktopSize - 1);
@@ -72,9 +74,9 @@ public static class DisplayWindowLayout
         return windows.ToArray();
     }
 
-    static int Edge(long pixel, int fullSize, int encodedSize) =>
+    private static int Edge(long pixel, int fullSize, int encodedSize) =>
         (int)((pixel * encodedSize + fullSize / 2) / fullSize);
 
-    static bool Overlaps(DisplayBounds a, DisplayBounds b) =>
+    private static bool Overlaps(DisplayBounds a, DisplayBounds b) =>
         a.X < b.Right && b.X < a.Right && a.Y < b.Bottom && b.Y < a.Bottom;
 }

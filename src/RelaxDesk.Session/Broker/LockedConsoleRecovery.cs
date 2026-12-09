@@ -3,26 +3,26 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 internal sealed class LockedConsoleOccupiedException() : SecurityException("Another Windows session owns the active console");
 
 internal static class LockedConsoleRecovery
 {
     [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", SetLastError = true)]
-    static extern bool QuerySession(nint server, uint session, int info, out nint value, out uint bytes);
+    private static extern bool QuerySession(nint server, uint session, int info, out nint value, out uint bytes);
     [DllImport("wtsapi32.dll")]
-    static extern void WTSFreeMemory(nint value);
+    private static extern void WTSFreeMemory(nint value);
     [DllImport("wtsapi32.dll", EntryPoint = "WTSConnectSessionW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool ConnectSession(uint source, uint destination, string password, bool wait);
+    private static extern bool ConnectSession(uint source, uint destination, string password, bool wait);
     [DllImport("sas.dll")]
-    static extern void SendSAS(bool asUser);
+    private static extern void SendSAS(bool asUser);
 
-    static readonly SemaphoreSlim RecoveryGate = new(1);
+    private static readonly SemaphoreSlim RecoveryGate = new(1);
     internal const int ConsoleReconnectUnsupported = 7042;
-    const int TerminalBusy = 7024;
+    private const int TerminalBusy = 7024;
     internal enum Action { AlreadyAttached, Attach }
 
     internal sealed record Platform(Func<uint?> Console, Func<uint, string?> Owner, Func<uint, int?> State,
@@ -120,7 +120,7 @@ internal static class LockedConsoleRecovery
         }
     }
 
-    static string? ReadMatchingOwner(AuthenticatedAgent peer)
+    private static string? ReadMatchingOwner(AuthenticatedAgent peer)
     {
         if (peer.AuthenticationId is not { } authenticationId) return null;
         using var token = InteractiveSessionLauncher.QueryInteractiveUserToken(peer.Identity.SessionId);
@@ -132,14 +132,14 @@ internal static class LockedConsoleRecovery
         InteractiveSessionLauncher.ReadConsoleSessionId() == peer.Identity.SessionId &&
         ReadMatchingOwner(peer) == peer.Identity.User;
 
-    static int? ReadState(uint session)
+    private static int? ReadState(uint session)
     {
         nint value = 0;
         try { return QuerySession(0, session, 8, out value, out uint bytes) && value != 0 && bytes == 4 ? Marshal.ReadInt32(value) : null; }
         finally { if (value != 0) WTSFreeMemory(value); }
     }
 
-    static bool? ReadOccupied(uint session)
+    private static bool? ReadOccupied(uint session)
     {
         nint value = 0;
         try
@@ -165,7 +165,7 @@ internal static class LockedConsoleRecovery
         return true;
     }
 
-    static bool IsLocked(uint session)
+    private static bool IsLocked(uint session)
     {
         nint value = 0;
         try

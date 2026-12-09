@@ -1,11 +1,12 @@
 using System.Net.Sockets;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 internal sealed class TcpVideoStandbyWriter(Stream stream)
 {
-    static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
-    readonly SemaphoreSlim _writer = new(1);
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
+    private readonly SemaphoreSlim _writer = new(1);
 
     public async Task Write(Packet packet, CancellationToken cancellation)
     {

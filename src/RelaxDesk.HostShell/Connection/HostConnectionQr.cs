@@ -4,16 +4,16 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using QRCoder;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    Window? _connectionQrWindow;
+    private Window? _connectionQrWindow;
 
-    void ShowConnectionQr()
+    private void ShowConnectionQr()
     {
         if (_sharingFingerprint is null || Host.ListeningEndpoint is not { } endpoint || _connectionQrWindow is not null)
             return;

@@ -1,15 +1,20 @@
-using RelaxDesk.Core;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Runtime.InteropServices;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Viewer.Input;
+
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    [DllImport("imm32.dll")] static extern uint ImmGetVirtualKey(nint hwnd);
-    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
-    readonly HashSet<int> _localConnectionKeys = [];
+    [DllImport("imm32.dll")]
+    private static extern uint ImmGetVirtualKey(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint flags);
+
+    private readonly HashSet<int> _localConnectionKeys = [];
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
@@ -28,7 +33,8 @@ public sealed partial class ViewerWindow
         RemoveFullscreenKeyboard();
         base.OnClosed(e);
     }
-    void FilterBitmapKeyboard(ref MSG message, ref bool handled)
+
+    private void FilterBitmapKeyboard(ref MSG message, ref bool handled)
     {
         if (!handled && FilterDisplayWindowKeyboard(message, ref handled)) return;
         if (!handled && HandleConnectionKeys(message, Keyboard.Modifiers)) { handled = true; return; }
@@ -73,10 +79,10 @@ public sealed partial class ViewerWindow
         return true;
     }
 
-    static bool IsConnectionShortcut(int key, ModifierKeys modifiers) =>
+    private static bool IsConnectionShortcut(int key, ModifierKeys modifiers) =>
         modifiers == (ModifierKeys.Control | ModifierKeys.Alt) && key is 0x03 or 0x13 or 0x24;
 
-    void ExecuteConnectionShortcut(int key)
+    private void ExecuteConnectionShortcut(int key)
     {
         if (key == 0x24)
         {
@@ -85,7 +91,8 @@ public sealed partial class ViewerWindow
         }
         else ToggleFullScreen();
     }
-    void ForwardBitmapKey(KeyEventArgs args, bool up)
+
+    private void ForwardBitmapKey(KeyEventArgs args, bool up)
     {
         if (!IsActive || !image.IsVisible || !image.IsKeyboardFocusWithin || _session is null || _session.IsCancellationRequested) return;
         int code = KeyInterop.VirtualKeyFromKey(args.Key == Key.System ? args.SystemKey : args.Key);

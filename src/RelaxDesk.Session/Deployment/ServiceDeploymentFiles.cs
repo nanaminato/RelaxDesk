@@ -1,17 +1,17 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.ComponentModel;
 using System.Security;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Session.Broker;
 
 [assembly:InternalsVisibleTo("RelaxDesk.Smoke")]
 [assembly:InternalsVisibleTo("RelaxDesk.Host")]
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Deployment;
 
 internal sealed record ServiceFileEntry(string Path,string Sha256,long Bytes);
 internal sealed record ServiceRelease(string Id,string Version,ServiceFileEntry[] Files);
@@ -21,9 +21,9 @@ internal sealed record ServiceInstallState(int Format,string Owner,string Curren
 internal sealed class ServiceFilePolicy
 {
     internal const string SystemSid="S-1-5-18",AdminsSid="S-1-5-32-544",LocalServiceSid="S-1-5-19";
-    const FileSystemRights WriteRights=FileSystemRights.Write|FileSystemRights.Delete|FileSystemRights.DeleteSubdirectoriesAndFiles|FileSystemRights.ChangePermissions|FileSystemRights.TakeOwnership;
-    readonly string _owner;
-    readonly HashSet<string> _trusted;
+    private const FileSystemRights WriteRights=FileSystemRights.Write|FileSystemRights.Delete|FileSystemRights.DeleteSubdirectoriesAndFiles|FileSystemRights.ChangePermissions|FileSystemRights.TakeOwnership;
+    private readonly string _owner;
+    private readonly HashSet<string> _trusted;
     internal string Root{get;}
     internal bool Fixture{get;}
     internal static string MachineRoot=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RelaxDesk","Broker");
@@ -102,15 +102,18 @@ internal sealed class ServiceFilePolicy
         if(!Directory.Exists(parent))CreateDirectory(parent);else Check(parent);
         CreateDirectory(Root);
     }
-    void CheckBoundary()
+
+    private void CheckBoundary()
     {
         if(Fixture)return;
         if(!Root.Equals(MachineRoot,StringComparison.OrdinalIgnoreCase))throw new SecurityException("Unexpected machine service root");
         Check(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
         string parent=Path.GetDirectoryName(Root)!;if(Directory.Exists(parent))Check(parent);
     }
-    [StructLayout(LayoutKind.Sequential)] struct SecurityAttributes{public int Length;public nint Descriptor;public int Inherit;}
-    [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFile(string name,uint access,uint share,ref SecurityAttributes security,uint disposition,uint flags,nint template);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes{public int Length;public nint Descriptor;public int Inherit;}
+    [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern SafeFileHandle CreateFile(string name,uint access,uint share,ref SecurityAttributes security,uint disposition,uint flags,nint template);
     internal FileStream CreatePrivateFile(string path)
     {
         NoReparse(path);Check(Path.GetDirectoryName(path)!);
@@ -140,7 +143,7 @@ internal sealed class ServiceFilePolicy
 
     internal void AllowOwnerRead(string path, string user) => AllowOwnerRead(path, user, FileSystemRights.ReadAndExecute);
 
-    void AllowOwnerRead(string path, string user, FileSystemRights rights)
+    private void AllowOwnerRead(string path, string user, FileSystemRights rights)
     {
         Check(path);
         var rule = new FileSystemAccessRule(new SecurityIdentifier(user), rights, AccessControlType.Allow);

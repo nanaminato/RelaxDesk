@@ -1,6 +1,6 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public enum VideoExperiencePreset { Custom, Office, TextClarity, Motion, LowBandwidth, Compatibility }
 

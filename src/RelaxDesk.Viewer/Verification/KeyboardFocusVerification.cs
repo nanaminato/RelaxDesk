@@ -3,19 +3,27 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Viewer.Verification;
 
 // Owned-window message tests only. Never SendInput into another application.
 internal static class KeyboardFocusVerification
 {
     [DllImport("user32.dll")] internal static extern nint SendMessage(nint hwnd, int message, nint wParam, nint lParam);
-    [DllImport("user32.dll")] static extern nint GetFocus();
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);
-    [DllImport("imm32.dll")] static extern nint ImmGetContext(nint hwnd);
-    [DllImport("imm32.dll")] static extern bool ImmReleaseContext(nint hwnd, nint context);
+    [DllImport("user32.dll")]
+    private static extern nint GetFocus();
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("imm32.dll")]
+    private static extern nint ImmGetContext(nint hwnd);
+    [DllImport("imm32.dll")]
+    private static extern bool ImmReleaseContext(nint hwnd, nint context);
     internal static bool RejectsBackgroundPointer(Window owner)
     {
         using var viewport = new NativeVideoHost();

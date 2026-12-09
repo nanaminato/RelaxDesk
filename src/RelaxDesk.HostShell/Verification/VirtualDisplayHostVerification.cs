@@ -6,14 +6,18 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Win32;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.HostShell.Hosting;
+using RelaxDesk.Windows.Display;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 internal static partial class VirtualDisplayVerification
 {
-    static async Task VerifyHostSession(string hostPath, string display, string identity,
+    private static async Task VerifyHostSession(string hostPath, string display, string identity,
         Func<Task> switchPrivacy, CancellationToken token, string? viewerPath)
     {
         const string account = "display-lab";

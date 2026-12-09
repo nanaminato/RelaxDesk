@@ -1,38 +1,39 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using RelaxDesk.Core.Transport;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 public sealed class OpusAudioDatagrams
 {
     public const string Capability = "system-audio-datagram-v2";
-    const uint Magic = 0x31424452; // RDB1
-    const int HeaderBytes = 32;
-    const long FrameDuration = 200_000; // 20 ms in 100 ns units
-    const int Capacity = 10;
-    static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
-    static readonly TimeSpan Starvation = TimeSpan.FromMilliseconds(60);
-    static readonly TimeSpan MaximumAge = TimeSpan.FromMilliseconds(200);
-    static readonly TimeSpan Period = TimeSpan.FromMilliseconds(20);
-    readonly object _sync = new();
-    readonly SemaphoreSlim _activity = new(0, 1);
-    readonly SortedDictionary<long, (Packet Packet, long Arrival)> _pending = new();
-    readonly ulong _streamId;
-    readonly int _budget;
-    readonly SemaphoreSlim _probes = new(0, 1);
-    OpusAudioDatagrams? _successor;
-    long _latestProbe, _sourceClockSequence, _sourceClockTimestamp;
-    double _sourcePacketMs = 20;
-    readonly IQuicDatagrams _carrier;
-    readonly byte[] _sendBuffer;
-    readonly byte[] _heartbeat = new byte[HeaderBytes];
-    readonly TimeProvider _clock;
-    long _lastArrival, _lastArrivalMedia, _lastMediaSequence, _lastMediaTimestamp, _expected, _firstArrival, _previousTimestamp;
-    long _start, _lastPlayed, _losses, _duplicates, _reordered, _expired;
-    double _jitterMs, _targetMs = 40, _appliedTargetMs = 40;
-    TimeSpan _slotInterval = Period;
-    bool _haveArrival, _started, _playing, _retired;
+    private const uint Magic = 0x31424452; // RDB1
+    private const int HeaderBytes = 32;
+    private const long FrameDuration = 200_000; // 20 ms in 100 ns units
+    private const int Capacity = 10;
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan Starvation = TimeSpan.FromMilliseconds(60);
+    private static readonly TimeSpan MaximumAge = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan Period = TimeSpan.FromMilliseconds(20);
+    private readonly object _sync = new();
+    private readonly SemaphoreSlim _activity = new(0, 1);
+    private readonly SortedDictionary<long, (Packet Packet, long Arrival)> _pending = new();
+    private readonly ulong _streamId;
+    private readonly int _budget;
+    private readonly SemaphoreSlim _probes = new(0, 1);
+    private OpusAudioDatagrams? _successor;
+    private long _latestProbe, _sourceClockSequence, _sourceClockTimestamp;
+    private double _sourcePacketMs = 20;
+    private readonly IQuicDatagrams _carrier;
+    private readonly byte[] _sendBuffer;
+    private readonly byte[] _heartbeat = new byte[HeaderBytes];
+    private readonly TimeProvider _clock;
+    private long _lastArrival, _lastArrivalMedia, _lastMediaSequence, _lastMediaTimestamp, _expected, _firstArrival, _previousTimestamp;
+    private long _start, _lastPlayed, _losses, _duplicates, _reordered, _expired;
+    private double _jitterMs, _targetMs = 40, _appliedTargetMs = 40;
+    private TimeSpan _slotInterval = Period;
+    private bool _haveArrival, _started, _playing, _retired;
 
     public readonly record struct Packet(long Sequence, long Timestamp, bool Discontinuity, byte[] Payload, byte[]? Repair = null);
     public readonly record struct Statistics(long Lost, long Duplicate, long Reordered, long Expired, double TargetMs, int BufferedMs);
@@ -77,7 +78,7 @@ public sealed class OpusAudioDatagrams
 
     public int MaximumPayloadBytes { get; }
 
-    void WritePrefix(Span<byte> data)
+    private void WritePrefix(Span<byte> data)
     {
         BinaryPrimitives.WriteUInt32LittleEndian(data, Magic);
         BinaryPrimitives.WriteUInt64LittleEndian(data[4..], _streamId);
@@ -195,7 +196,7 @@ public sealed class OpusAudioDatagrams
         return true;
     }
 
-    void ObserveSourceClock(long sequence, long timestamp, bool boundary)
+    private void ObserveSourceClock(long sequence, long timestamp, bool boundary)
     {
         if (boundary || _sourceClockSequence == 0 || timestamp < _sourceClockTimestamp)
         {

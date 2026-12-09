@@ -1,7 +1,8 @@
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? Endpoint, DeviceRelayTarget? Relay,
     string UserName, ViewerPreferences Preferences, Guid? CredentialId, bool Favorite,
@@ -57,7 +58,7 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
         Preferences.Validate();
     }
 
-    static bool ValidAlias(DeviceRelayTarget? route) =>
+    private static bool ValidAlias(DeviceRelayTarget? route) =>
         route?.Directory?.Origin is { IsAbsoluteUri: true } origin &&
         DeviceDirectorySettings.Parse(origin.AbsoluteUri, route.Directory.ServerId.ToString()) is not null &&
         DeviceDirectoryProtocol.IsDeviceId(route.DeviceId) && DeviceDirectoryProtocol.IsHash(route.HostFingerprint) &&
@@ -70,11 +71,11 @@ public sealed record SavedComputers(int Format, SavedComputer[] Entries, bool Sa
 public sealed class SavedComputerStore(string file)
 {
     public const int CurrentFormat = 2;
-    readonly string _path = Path.GetFullPath(file);
-    const int MaximumBytes = 4 * 1024 * 1024;
-    const int MaximumEntries = 1000;
+    private readonly string _path = Path.GetFullPath(file);
+    private const int MaximumBytes = 4 * 1024 * 1024;
+    private const int MaximumEntries = 1000;
 
-    void Guard(string candidate)
+    private void Guard(string candidate)
     {
         for (string? current = candidate; current is not null; current = Path.GetDirectoryName(current))
         {
@@ -88,7 +89,7 @@ public sealed class SavedComputerStore(string file)
         }
     }
 
-    SavedComputers? Read(string candidate)
+    private SavedComputers? Read(string candidate)
     {
         Guard(candidate);
         if (!File.Exists(candidate)) return null;
@@ -99,12 +100,12 @@ public sealed class SavedComputerStore(string file)
         return value;
     }
 
-    static bool ValidDirectory(DeviceDirectorySettings? settings) =>
+    private static bool ValidDirectory(DeviceDirectorySettings? settings) =>
         settings?.Origin is { IsAbsoluteUri: true } origin &&
         DeviceDirectorySettings.Parse(origin.AbsoluteUri, settings.ServerId.ToString()) is not null &&
         (settings.CertificateSha256 is null || DeviceDirectoryProtocol.IsHash(settings.CertificateSha256));
 
-    static void Validate(SavedComputers value)
+    private static void Validate(SavedComputers value)
     {
         if (value.Format is not (1 or CurrentFormat)) throw new NotSupportedException("Unsupported device collection version");
         if (value.Entries is null || value.Entries.Length > MaximumEntries) throw new InvalidDataException("Invalid device collection");
@@ -120,7 +121,7 @@ public sealed class SavedComputerStore(string file)
         }
     }
 
-    SavedComputers? ReadCurrent(out bool recovered)
+    private SavedComputers? ReadCurrent(out bool recovered)
     {
         recovered = false;
         try
@@ -160,7 +161,7 @@ public sealed class SavedComputerStore(string file)
         return Write(result, recovered, replaceBackup, preserveBackup: current is { Format: 1 });
     }
 
-    FileStream AcquireWriteLock()
+    private FileStream AcquireWriteLock()
     {
         var directory = Path.GetDirectoryName(_path)!;
         Guard(_path);
@@ -170,7 +171,7 @@ public sealed class SavedComputerStore(string file)
         return new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
 
-    SavedComputers Write(SavedComputers result, bool recovered, bool replaceBackup, bool preserveBackup = false)
+    private SavedComputers Write(SavedComputers result, bool recovered, bool replaceBackup, bool preserveBackup = false)
     {
         Validate(result);
         string directory = Path.GetDirectoryName(_path)!;
@@ -202,7 +203,7 @@ public sealed class SavedComputerStore(string file)
         }
     }
 
-    static void WriteTemporary(string candidate, byte[] bytes)
+    private static void WriteTemporary(string candidate, byte[] bytes)
     {
         using var output = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         output.Write(bytes);

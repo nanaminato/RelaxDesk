@@ -3,14 +3,20 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Diagnostics;
+using RelaxDesk.Windows.Transfers;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    bool _relayControlMigrationForVerification;
+    private bool _relayControlMigrationForVerification;
 
     internal static void VerifyRelayDirectControl(Application app, bool reconnect = false, bool fileReattach = false,
         bool rejectApproval = false, bool baseline = false)
@@ -42,11 +48,11 @@ public sealed partial class ViewerWindow
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35));
             var ct = deadline.Token;
-            var target = new ConnectionTarget(route.DeviceId, 48200, true, route.HostFingerprint, password,
+            var target = new ViewerWindow.ConnectionTarget(route.DeviceId, 48200, true, route.HostFingerprint, password,
                 SessionCapabilities.All, FullControl: true, UserName: "relay-fixture", Relay: route, RgbLossless: true);
             int attempts = 0;
-            Task<AttemptResult>? attempt = null;
-            Task<AttemptResult> Connect(ConnectionTarget active, string? pin, CancellationToken token, Action connected)
+            Task<ViewerWindow.AttemptResult>? attempt = null;
+            Task<ViewerWindow.AttemptResult> Connect(ViewerWindow.ConnectionTarget active, string? pin, CancellationToken token, Action connected)
             {
                 if (++attempts > 1 && (active.Network != NetworkMode.Tcp || pin != route.HostFingerprint || active.Relay != route))
                     throw new IOException("WPF did not retry with the same pinned Relay identity and TCP");
@@ -87,13 +93,13 @@ public sealed partial class ViewerWindow
                     if (client.FilePath != SessionPath.PeerTcp)
                         throw new IOException("Fixture file attachment did not use direct TCP");
                     var queue = window._fileQueue ?? throw new IOException("Fixture session has no file queue");
-                    var job = (await queue.EnqueueUploads([source], "", ct)).Single();
-                    await Until(() => queue.Snapshot().Any(item => item.Id == job && item.CompletedBytes >= 128 * 1024));
+                    var job = Enumerable.Single<Guid>((await queue.EnqueueUploads([source], "", ct)));
+                    await Until(() => Enumerable.Any<TransferJobSnapshot>(queue.Snapshot(), item => item.Id == job && item.CompletedBytes >= 128 * 1024));
                     before = window._smokeFrames;
                     files.Dispose();
                     await Until(() => window._fileQueue is { } resumedQueue && !ReferenceEquals(resumedQueue, queue) &&
-                        resumedQueue.Snapshot().Any(item => item.Id == job && item.State == TransferJobState.Completed));
-                    var resumed = window._fileQueue!.Snapshot().Single(item => item.Id == job);
+                        Enumerable.Any<TransferJobSnapshot>(resumedQueue.Snapshot(), item => item.Id == job && item.State == TransferJobState.Completed));
+                    var resumed = Enumerable.Single<TransferJobSnapshot>(window._fileQueue!.Snapshot(), item => item.Id == job);
                     await Until(() => window._smokeFrames > before + 3 && Shows(SessionPath.PeerTcp));
                     if (resumed.ResumedFrom <= 0 || resumed.ResumedFrom >= new FileInfo(source).Length ||
                         !ReferenceEquals(client.Control, relay) || !ReferenceEquals(client.Video, video) ||

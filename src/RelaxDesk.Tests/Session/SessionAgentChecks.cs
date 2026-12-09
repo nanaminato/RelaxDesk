@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
 using System.Text;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Session;
 
 internal static class SessionAgentChecks
 {

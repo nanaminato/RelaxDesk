@@ -1,21 +1,21 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Capture;
 
 internal sealed class WindowsCursorShape
 {
     [StructLayout(LayoutKind.Sequential)]
-    struct CursorInfo { public uint Size, Flags; public nint Cursor; public int X, Y; }
+    private struct CursorInfo { public uint Size, Flags; public nint Cursor; public int X, Y; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct IconInfo { public int IsIcon, HotspotX, HotspotY; public nint Mask, Color; }
+    private struct IconInfo { public int IsIcon, HotspotX, HotspotY; public nint Mask, Color; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Bitmap { public int Type, Width, Height, RowBytes; public ushort Planes, BitsPerPixel; public nint Bits; }
+    private struct Bitmap { public int Type, Width, Height, RowBytes; public ushort Planes, BitsPerPixel; public nint Bits; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct BitmapInfo
+    private struct BitmapInfo
     {
         public uint Size;
         public int Width, Height;
@@ -25,17 +25,24 @@ internal sealed class WindowsCursorShape
         public uint ColorsUsed, ColorsImportant, Black, White;
     }
 
-    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
-    [DllImport("user32.dll")] static extern bool GetIconInfo(nint cursor, out IconInfo info);
-    [DllImport("gdi32.dll", EntryPoint = "GetObjectW")] static extern int GetBitmap(nint handle, int size, out Bitmap bitmap);
-    [DllImport("gdi32.dll")] static extern nint CreateCompatibleDC(nint dc);
-    [DllImport("gdi32.dll")] static extern bool DeleteDC(nint dc);
-    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint handle);
-    [DllImport("gdi32.dll")] static extern int GetDIBits(nint dc, nint bitmap, uint start, uint lines, [Out] byte[] bits, ref BitmapInfo info, uint usage);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")]
+    private static extern bool GetIconInfo(nint cursor, out IconInfo info);
+    [DllImport("gdi32.dll", EntryPoint = "GetObjectW")]
+    private static extern int GetBitmap(nint handle, int size, out Bitmap bitmap);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint handle);
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(nint dc, nint bitmap, uint start, uint lines, [Out] byte[] bits, ref BitmapInfo info, uint usage);
 
-    static readonly CaptureMetadata Hidden = new(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []);
-    nint _previousHandle;
-    CaptureMetadata? _previousShape;
+    private static readonly CaptureMetadata Hidden = new(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []);
+    private nint _previousHandle;
+    private CaptureMetadata? _previousShape;
 
     // null means the cursor query or shape read failed. A non-null invisible sample means Windows hid it.
     public CaptureMetadata? Sample()
@@ -96,16 +103,16 @@ internal sealed class WindowsCursorShape
         }
     }
 
-    static int MaskPitch(int width) => ((width + 31) / 32) * 4;
+    private static int MaskPitch(int width) => ((width + 31) / 32) * 4;
 
-    static bool HasAlpha(byte[] bits)
+    private static bool HasAlpha(byte[] bits)
     {
         for (int i = 3; i < bits.Length; i += 4)
             if (bits[i] != 0) return true;
         return false;
     }
 
-    static byte[]? ReadBits(nint dc, nint bitmap, int width, int height, int pitch, ushort depth)
+    private static byte[]? ReadBits(nint dc, nint bitmap, int width, int height, int pitch, ushort depth)
     {
         if (bitmap == 0) return null;
         var info = new BitmapInfo { Size = 40, Width = width, Height = -height, Planes = 1, BitsPerPixel = depth, White = 0x00ffffff };

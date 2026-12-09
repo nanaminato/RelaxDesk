@@ -1,19 +1,24 @@
-using RelaxDesk.Core;
 using RelaxDesk.SharedUI;
 using System.IO;
 using System.Windows.Controls;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Viewer.Session;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Diagnostics;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    ViewerPreferences _preferences = new();
-    ViewerPreferencesStore? _preferencesStore;
-    bool _loadingPreferences;
-    Task _preferencesOperation = Task.CompletedTask;
+    private ViewerPreferences _preferences = new();
+    private ViewerPreferencesStore? _preferencesStore;
+    private bool _loadingPreferences;
+    private Task _preferencesOperation = Task.CompletedTask;
 
-    void ConfigurePreferences()
+    private void ConfigurePreferences()
     {
         if (!App.VerificationMode && !_managedComputer)
         {
@@ -57,7 +62,7 @@ public sealed partial class ViewerWindow
         Closing += (_, _) => { SavePreferences(); _preferencesOperation.GetAwaiter().GetResult(); };
     }
 
-    void ApplyExperiencePreset(VideoExperiencePreset preset)
+    private void ApplyExperiencePreset(VideoExperiencePreset preset)
     {
         _preferences = VideoExperiencePresets.Apply(_preferences, preset);
         bool connected = _videoSettingsSession is not null && _settingsCodec is not null;
@@ -66,8 +71,9 @@ public sealed partial class ViewerWindow
         else SavePreferences();
     }
 
-    CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction,verticalSync];
-    void ApplyPreferences(bool applyViewport = true)
+    private CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction,verticalSync];
+
+    private void ApplyPreferences(bool applyViewport = true)
     {
         _preferences = VideoExperiencePresets.WithMatchingPreset(_preferences);
         _loadingPreferences = true;
@@ -92,7 +98,8 @@ public sealed partial class ViewerWindow
         }
         finally { _loadingPreferences = false; }
     }
-    void ConfigureVideoPreferenceChoices()
+
+    private void ConfigureVideoPreferenceChoices()
     {
         foreach (var preset in Enum.GetValues<VideoExperiencePreset>())
             experiencePreset.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = preset }, "Content", $"Viewer.Preset.{preset}"));
@@ -109,7 +116,8 @@ public sealed partial class ViewerWindow
         foreach (int rate in VideoBitrateChoices.BitsPerSecond)
             videoBitrate.Items.Add(new ComboBoxItem { Content = VideoBitrateChoices.Label(rate), Tag = rate });
     }
-    void ApplyVideoPreferenceValues()
+
+    private void ApplyVideoPreferenceValues()
     {
         bool previousLoading = _loadingPreferences; _loadingPreferences = true;
         try
@@ -132,7 +140,8 @@ public sealed partial class ViewerWindow
         }
         finally { _loadingPreferences = previousLoading; }
     }
-    void SavePreferences()
+
+    private void SavePreferences()
     {
         if (_loadingPreferences) return;
         var previousShortcuts = _preferences.WindowsShortcuts;

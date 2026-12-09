@@ -2,7 +2,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Rendezvous;
 
 public sealed record DeviceDirectoryPresenceState(string? DeviceId, bool Online);
 

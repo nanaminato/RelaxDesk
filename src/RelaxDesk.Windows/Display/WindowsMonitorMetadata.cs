@@ -1,23 +1,30 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Display;
 
 // GDI compatibility remains usable without the optional graphics DLL. This
 // metadata path is also used for frequent geometry checks; no DXGI factory.
 internal static class WindowsMonitorMetadata
 {
-    [StructLayout(LayoutKind.Sequential)] struct Rectangle{public int Left,Top,Right,Bottom;}
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rectangle{public int Left,Top,Right,Bottom;}
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
-    struct MonitorInfo{public uint Size;public Rectangle Bounds,Work;public uint Flags;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string Device;}
+    private struct MonitorInfo{public uint Size;public Rectangle Bounds,Work;public uint Flags;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string Device;}
     [StructLayout(LayoutKind.Explicit,Size=220)]
-    struct DisplayMode{[FieldOffset(68)]public ushort Size;[FieldOffset(84)]public uint Orientation;}
-    delegate bool MonitorCallback(nint monitor,nint dc,nint rectangle,nint data);
-    [DllImport("user32.dll",SetLastError=true)]static extern bool EnumDisplayMonitors(nint dc,nint clip,MonitorCallback callback,nint data);
-    [DllImport("user32.dll",EntryPoint="GetMonitorInfoW",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool GetMonitorInfo(nint monitor,ref MonitorInfo info);
-    [DllImport("user32.dll",EntryPoint="EnumDisplaySettingsExW",CharSet=CharSet.Unicode)]static extern bool EnumDisplaySettingsEx(string device,int mode,ref DisplayMode settings,uint flags);
-    [DllImport("shcore.dll")]static extern int GetScaleFactorForMonitor(nint monitor,out uint scale);
-    [DllImport("user32.dll",SetLastError=true)]static extern nint SetThreadDpiAwarenessContext(nint context);
+    private struct DisplayMode{[FieldOffset(68)]public ushort Size;[FieldOffset(84)]public uint Orientation;}
+
+    private delegate bool MonitorCallback(nint monitor,nint dc,nint rectangle,nint data);
+    [DllImport("user32.dll",SetLastError=true)]
+    private static extern bool EnumDisplayMonitors(nint dc,nint clip,MonitorCallback callback,nint data);
+    [DllImport("user32.dll",EntryPoint="GetMonitorInfoW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern bool GetMonitorInfo(nint monitor,ref MonitorInfo info);
+    [DllImport("user32.dll",EntryPoint="EnumDisplaySettingsExW",CharSet=CharSet.Unicode)]
+    private static extern bool EnumDisplaySettingsEx(string device,int mode,ref DisplayMode settings,uint flags);
+    [DllImport("shcore.dll")]
+    private static extern int GetScaleFactorForMonitor(nint monitor,out uint scale);
+    [DllImport("user32.dll",SetLastError=true)]
+    private static extern nint SetThreadDpiAwarenessContext(nint context);
     public static DisplayInfo[] Enumerate(bool allowEmpty=false)
     {
         nint previous=SetThreadDpiAwarenessContext(-4);if(previous==0)throw new DisplayMetadataUnavailableException();

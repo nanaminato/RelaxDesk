@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Smoke.Support;
+
+namespace RelaxDesk.Smoke.Session;
 
 internal static class SessionUnavailableSmoke
 {
@@ -17,7 +21,7 @@ internal static class SessionUnavailableSmoke
     public static Task VerifyPhysicalLock(string application) =>
         Verify(application, "dxgi", SessionEndReason.WindowsLocked, physicalLock: true);
 
-    static async Task Verify(string application, string backend, SessionEndReason expectedReason, bool expectPause = false, bool physicalLock = false)
+    private static async Task Verify(string application, string backend, SessionEndReason expectedReason, bool expectPause = false, bool physicalLock = false)
     {
         var reservation=new TcpListener(IPAddress.Loopback,0);reservation.Start();int port=((IPEndPoint)reservation.LocalEndpoint).Port;reservation.Stop();
         using var host=Process.Start(ChildProcess.Create(application,"127.0.0.1",port.ToString(),backend))??throw new IOException("Host launch failed");
@@ -57,7 +61,7 @@ internal static class SessionUnavailableSmoke
             await host.WaitForExitAsync(deadline.Token);await media;string output=await logs;
             bool detectedBySessionWatch = output.Contains("worker=windows-session", StringComparison.Ordinal);
             bool detectedDuringCapture = physicalLock && output.Contains("session_end worker=capture-encode", StringComparison.Ordinal) &&
-                output.Contains("reason=session-locked", StringComparison.Ordinal);
+                                         output.Contains("reason=session-locked", StringComparison.Ordinal);
             if(host.ExitCode!=0||frames==0||!(detectedBySessionWatch||detectedDuringCapture)||!output.Contains("WindowsSessionUnavailableException")||!output.Contains("native_live_resources=0"))throw new IOException("Session guard did not stop and clean the production pipeline: "+output);
             if (expectPause && !output.Contains("expected-desktop-transition-expired", StringComparison.Ordinal))
                 throw new IOException("Host did not report desktop transition expiry");

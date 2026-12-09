@@ -1,23 +1,24 @@
 using System.Runtime.CompilerServices;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Protocol;
 
 // Keep key/button/control ordering. Only adjacent absolute pointer moves may
 // be replaced. Never evict a move preceding a click: it establishes its position.
 public sealed class OutgoingControlQueue(int capacity = 256, TimeProvider? clock = null)
 {
-    readonly record struct Entry(Packet Packet, long Timestamp);
-    readonly Entry[] _packets = new Entry[capacity > 0 ? capacity : throw new ArgumentOutOfRangeException(nameof(capacity))];
-    readonly TimeProvider _time = clock ?? TimeProvider.System;
-    readonly object _sync = new();
-    readonly SemaphoreSlim _available = new(0);
-    int _head, _count;
-    long _coalescedMoves;
+    private readonly record struct Entry(Packet Packet, long Timestamp);
+
+    private readonly Entry[] _packets = new Entry[capacity > 0 ? capacity : throw new ArgumentOutOfRangeException(nameof(capacity))];
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+    private readonly object _sync = new();
+    private readonly SemaphoreSlim _available = new(0);
+    private int _head, _count;
+    private long _coalescedMoves;
     public OutgoingControlQueue Writer => this;
     public OutgoingControlQueue Reader => this;
     public int Depth { get { lock (_sync) return _count; } }
     public long CoalescedMoves => Interlocked.Read(ref _coalescedMoves);
-    static bool IsMove(Packet packet) => packet.Kind == "input" && packet.Code == 0||packet.Kind=="input-v2"&&packet.Input?.Kind=="move";
+    private static bool IsMove(Packet packet) => packet.Kind == "input" && packet.Code == 0||packet.Kind=="input-v2"&&packet.Input?.Kind=="move";
     public bool TryWrite(Packet packet)
     {
         lock (_sync)
@@ -62,7 +63,7 @@ public sealed class OutgoingControlQueue(int capacity = 256, TimeProvider? clock
         }
     }
 
-    Entry Take()
+    private Entry Take()
     {
         Entry packet = _packets[_head];
         _packets[_head] = default;

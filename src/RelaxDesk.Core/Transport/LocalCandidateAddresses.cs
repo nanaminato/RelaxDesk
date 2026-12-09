@@ -1,23 +1,24 @@
 using System.Net;
 using System.Net.NetworkInformation;
+using RelaxDesk.Core.Connection;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // One process-wide snapshot for short-lived, post-approval offers.
 internal sealed class LocalCandidateAddresses
 {
     internal static readonly Lazy<LocalCandidateAddresses> Shared = new(() => new());
-    static readonly TimeSpan QuietPeriod = TimeSpan.FromMilliseconds(500);
-    static readonly TimeSpan MaximumAge = TimeSpan.FromSeconds(30);
-    readonly object _sync = new();
-    readonly TimeProvider _clock;
-    readonly Func<IPAddress[]> _gather;
-    long? _changedAt;
-    long _collectedAt;
-    long _generation;
-    IPAddress[]? _cached;
+    private static readonly TimeSpan QuietPeriod = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan MaximumAge = TimeSpan.FromSeconds(30);
+    private readonly object _sync = new();
+    private readonly TimeProvider _clock;
+    private readonly Func<IPAddress[]> _gather;
+    private long? _changedAt;
+    private long _collectedAt;
+    private long _generation;
+    private IPAddress[]? _cached;
 
-    LocalCandidateAddresses() : this(TimeProvider.System, Gather)
+    private LocalCandidateAddresses() : this(TimeProvider.System, Gather)
     {
         NetworkChange.NetworkAddressChanged += (_, _) => Invalidate();
         NetworkChange.NetworkAvailabilityChanged += (_, _) => Invalidate();
@@ -59,7 +60,7 @@ internal sealed class LocalCandidateAddresses
         }
     }
 
-    static IPAddress[] Gather()
+    private static IPAddress[] Gather()
     {
         NetworkInterface[] interfaces;
         try { interfaces = NetworkInterface.GetAllNetworkInterfaces(); }

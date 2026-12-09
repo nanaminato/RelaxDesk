@@ -4,12 +4,18 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Channels;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Transfers;
+
+namespace RelaxDesk.Smoke.Transfers;
 
 internal static class LargeFileResumeSmoke
 {
-    sealed record Notice(string Kind, string? Id);
+    private sealed record Notice(string Kind, string? Id);
     public static async Task Run(string application, string output)
     {
         const long length = 1024L * 1024 * 1024 + 17;
@@ -104,11 +110,15 @@ internal static class LargeFileResumeSmoke
         }
         finally { if (!host.HasExited) { host.Kill(true); await host.WaitForExitAsync(); } }
     }
-    sealed class Pair : IAsyncDisposable
+
+    private sealed class Pair : IAsyncDisposable
     {
-        readonly SessionClient _transport; readonly CancellationTokenSource _stop; readonly Task _control, _media, _audio;
-        Exception? _workerFailure;
-        readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously); long _replies;
+        private readonly SessionClient _transport;
+        private readonly CancellationTokenSource _stop;
+        private readonly Task _control, _media, _audio;
+        private Exception? _workerFailure;
+        private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private long _replies;
         public Task Ready => _ready.Task;
         public readonly FileTransferClient Files;
         public Pair(SessionClient transport, CancellationToken ct, Action pong, Action frame)

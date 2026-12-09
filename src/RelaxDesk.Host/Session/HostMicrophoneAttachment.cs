@@ -1,6 +1,6 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Session;
 
 internal static partial class HostMicrophoneAttachment
 {

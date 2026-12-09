@@ -1,8 +1,9 @@
-<Window x:Class="RelaxDesk.Viewer.ViewerWindow"
+<Window x:Class="RelaxDesk.Viewer.Connection.ViewerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:core="clr-namespace:RelaxDesk.Core;assembly=RelaxDesk.Core"
         xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
+        xmlns:connection="clr-namespace:RelaxDesk.Core.Connection;assembly=RelaxDesk.Core"
         Title="{ui:Loc Viewer.WindowTitle}"
         Icon="/RelaxDesk.Viewer;component/Assets/viewer.ico"
         Width="560" Height="480" MinWidth="540" MinHeight="460"
@@ -126,7 +127,7 @@
                                         <ColumnDefinition />
                                     </Grid.ColumnDefinitions>
                                     <Label Style="{StaticResource FieldLabel}" Content="{ui:Loc Viewer.UserName}" Target="{Binding ElementName=loginName}" />
-                                    <TextBox x:Name="loginName" Grid.Column="1" MaxLength="{x:Static core:PasswordVerifier.MaximumUserNameLength}" />
+                                    <TextBox x:Name="loginName" Grid.Column="1" MaxLength="{x:Static connection:PasswordVerifier.MaximumUserNameLength}" />
                                 </Grid>
                                 <Grid Style="{StaticResource FieldRow}">
                                     <Grid.ColumnDefinitions>

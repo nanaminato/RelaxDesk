@@ -1,4 +1,6 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+
+namespace RelaxDesk.Tests.Connection;
 
 internal static class ConnectionErrorDetailsChecks
 {

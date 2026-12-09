@@ -2,33 +2,41 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using RelaxDesk.Viewer.Session;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
     [StructLayout(LayoutKind.Sequential)] internal struct ScreenRect { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int X, Y; }
-    [StructLayout(LayoutKind.Sequential)] struct MinMaxInfo
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
     {
         public NativePoint Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack;
     }
-    [StructLayout(LayoutKind.Sequential)] struct MonitorInfo
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
     {
         public uint Size; public ScreenRect Monitor, Work; public uint Flags;
     }
-    [DllImport("user32.dll")] static extern nint MonitorFromWindow(nint window, uint flags);
-    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint window, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(nint window, out ScreenRect rect);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
-    Rect _fullscreenRestoreBounds;
-    ResizeMode _fullscreenRestoreResize;
-    WindowStyle _fullscreenRestoreStyle;
-    bool _applyingFullscreenBounds;
-    bool _changingFullscreen;
-    nint _fullscreenMonitor;
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 
-    void InitializeFullscreenPresentation()
+    private Rect _fullscreenRestoreBounds;
+    private ResizeMode _fullscreenRestoreResize;
+    private WindowStyle _fullscreenRestoreStyle;
+    private bool _applyingFullscreenBounds;
+    private bool _changingFullscreen;
+    private nint _fullscreenMonitor;
+
+    private void InitializeFullscreenPresentation()
     {
         ((HwndSource)PresentationSource.FromVisual(this)).AddHook(FullscreenMessage);
         StateChanged += (_, _) =>
@@ -54,7 +62,8 @@ public sealed partial class ViewerWindow
         if (TryFullscreenMonitorBounds(out var bounds)) return bounds;
         throw new InvalidOperationException("The current display bounds are unavailable.");
     }
-    bool TryFullscreenMonitorBounds(out ScreenRect bounds)
+
+    private bool TryFullscreenMonitorBounds(out ScreenRect bounds)
     {
         var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
         nint monitor = _fullScreen ? _fullscreenMonitor : 0;
@@ -71,7 +80,8 @@ public sealed partial class ViewerWindow
         bounds = info.Monitor;
         return true;
     }
-    nint FullscreenMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+
+    private nint FullscreenMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
         if (!_fullScreen) return 0;
         if (message == 0x007E) // WM_DISPLAYCHANGE
@@ -82,7 +92,8 @@ public sealed partial class ViewerWindow
         info.MaxSize = info.MaxTrack = new() { X = bounds.Right - bounds.Left, Y = bounds.Bottom - bounds.Top };
         Marshal.StructureToPtr(info, lParam, false); handled = true; return 0;
     }
-    void ApplyFullscreenBounds()
+
+    private void ApplyFullscreenBounds()
     {
         if (!_fullScreen || WindowState == WindowState.Minimized || _applyingFullscreenBounds) return;
         _applyingFullscreenBounds = true;
@@ -96,7 +107,8 @@ public sealed partial class ViewerWindow
         }
         finally { _applyingFullscreenBounds = false; }
     }
-    void SetFullScreenPresentation(bool enabled)
+
+    private void SetFullScreenPresentation(bool enabled)
     {
         if (enabled == _fullScreen) return;
         _changingFullscreen = true;

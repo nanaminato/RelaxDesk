@@ -1,4 +1,7 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Transport;
 
 // The standby stream is already attached using the session's TCP media
 // ticket. Exactly one read at a time enters this channel.
@@ -7,15 +10,15 @@ internal sealed class AutoFallbackVideoChannel(
     Action closeUdp, Action<string?> reportFallback, bool allowRecovery = false, bool directTcpInitial = false,
     TcpVideoStandbyWriter? standbyWriter = null, Action? udpReadStopped = null) : IVideoFrameChannel
 {
-    Task<MediaFrame>? _standbyFrame;
-    IVideoFrameChannel? _udp = initialUdp;
-    TaskCompletionSource<IVideoFrameChannel> _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    Task<MediaFrame>? _pendingRecovery;
-    CancellationTokenSource? _recoveryDeadline;
-    long _lastTcpSequence;
-    long _lastUdpSequence;
-    int _transportRevision;
-    bool _standbyUnavailable;
+    private Task<MediaFrame>? _standbyFrame;
+    private IVideoFrameChannel? _udp = initialUdp;
+    private TaskCompletionSource<IVideoFrameChannel> _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task<MediaFrame>? _pendingRecovery;
+    private CancellationTokenSource? _recoveryDeadline;
+    private long _lastTcpSequence;
+    private long _lastUdpSequence;
+    private int _transportRevision;
+    private bool _standbyUnavailable;
 
     public string TransportName => Volatile.Read(ref _udp)?.TransportName ?? tcp.TransportName;
     public int TransportRevision => Volatile.Read(ref _transportRevision);
@@ -115,7 +118,7 @@ internal sealed class AutoFallbackVideoChannel(
         }
     }
 
-    async Task<MediaFrame> ReadTcp(CancellationToken cancellation)
+    private async Task<MediaFrame> ReadTcp(CancellationToken cancellation)
     {
         if (!allowRecovery && _standbyFrame is null) return await tcp.Read(cancellation);
         _standbyFrame ??= Observe(tcp.Read(CancellationToken.None));
@@ -159,7 +162,7 @@ internal sealed class AutoFallbackVideoChannel(
         return frame;
     }
 
-    async Task RequestFallback(CancellationToken cancellation)
+    private async Task RequestFallback(CancellationToken cancellation)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         request.CancelAfter(TimeSpan.FromSeconds(2));
@@ -168,7 +171,7 @@ internal sealed class AutoFallbackVideoChannel(
         else await standbyWriter.Write(packet, request.Token);
     }
 
-    void ResetRecovery()
+    private void ResetRecovery()
     {
         _pendingRecovery = null;
         _recoveryDeadline?.Dispose();
@@ -176,7 +179,7 @@ internal sealed class AutoFallbackVideoChannel(
         Volatile.Write(ref _offered, new(TaskCreationOptions.RunContinuationsAsynchronously));
     }
 
-    static Task<MediaFrame> Observe(Task<MediaFrame> read)
+    private static Task<MediaFrame> Observe(Task<MediaFrame> read)
     {
         _ = read.ContinueWith(static failed => { _ = failed.Exception; }, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);

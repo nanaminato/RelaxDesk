@@ -1,10 +1,13 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Media;
 
 internal static class MetricsChecks
 {
-    sealed class Clock:TimeProvider
+    private sealed class Clock:TimeProvider
     {
-        long _timestamp;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>_timestamp;
+        private long _timestamp;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>_timestamp;
         public void Advance(int milliseconds)=>_timestamp+=milliseconds;
     }
     internal static async Task<int> Run()

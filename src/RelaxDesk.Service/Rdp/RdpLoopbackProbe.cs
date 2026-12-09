@@ -4,10 +4,12 @@ using System.Net.Sockets;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
+using RelaxDesk.Core.Session;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Rdp;
 
-namespace RelaxDesk.Service;
+namespace RelaxDesk.Service.Rdp;
 
 /// <summary>
 /// Phase-1 technical validation for independent multi-user sessions on Windows
@@ -18,7 +20,7 @@ namespace RelaxDesk.Service;
 /// </summary>
 static class RdpLoopbackProbe
 {
-    sealed record Options(uint Session, string? OwnerSid, string? HostExe, string Placement, int TimeoutSeconds,
+    private sealed record Options(uint Session, string? OwnerSid, string? HostExe, string Placement, int TimeoutSeconds,
         bool DryRun, bool SkipCapabilities, bool KeepAlive, string? CredentialFile, uint? ExpectedConsole);
 
     public static async Task<int> Run(string[] arguments)
@@ -224,7 +226,7 @@ static class RdpLoopbackProbe
         }
     }
 
-    static async Task<WindowsSessionInventory?> WaitRestored(uint session, uint console, TimeSpan timeout)
+    private static async Task<WindowsSessionInventory?> WaitRestored(uint session, uint console, TimeSpan timeout)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (clock.Elapsed < timeout)
@@ -241,7 +243,7 @@ static class RdpLoopbackProbe
         return null;
     }
 
-    static async Task<string?> RunCapabilities(string host, uint session, string path)
+    private static async Task<string?> RunCapabilities(string host, uint session, string path)
     {
         try
         {
@@ -265,7 +267,7 @@ static class RdpLoopbackProbe
         catch (Exception error) { return $"capability-failed type={error.GetType().Name} message={error.Message}"; }
     }
 
-    static string Summarize(string json)
+    private static string Summarize(string json)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
@@ -290,9 +292,9 @@ static class RdpLoopbackProbe
         return $"denial={Get("session", "Denial")} input={Get("inputToken", "ordinary")} displays={displays} capture={capture} diagnostics={Trim(diagnostics)}";
     }
 
-    static string Trim(string value) => value.Length <= 220 ? value : value[..220] + "…";
+    private static string Trim(string value) => value.Length <= 220 ? value : value[..220] + "…";
 
-    static async Task RelaySelfTest()
+    private static async Task RelaySelfTest()
     {
         using var echo = new TcpListener(IPAddress.Loopback, 0);
         echo.Start(2);
@@ -332,7 +334,7 @@ static class RdpLoopbackProbe
         echo.Stop();
     }
 
-    static async Task<string> TcpProbe(int port)
+    private static async Task<string> TcpProbe(int port)
     {
         try
         {
@@ -345,11 +347,11 @@ static class RdpLoopbackProbe
         catch (OperationCanceledException) { return "timeout"; }
     }
 
-    static string Flatten(WindowsSessionInventory snapshot) =>
+    private static string Flatten(WindowsSessionInventory snapshot) =>
         string.Join(" ", snapshot.Sessions.OrderBy(entry => entry.SessionId).Select(entry =>
             $"[{entry.SessionId}:{(int)entry.State}:{entry.UserName ?? "none"}:lock={entry.Locked}]"));
 
-    static void PrepareDirectory(string directory, string userSid)
+    private static void PrepareDirectory(string directory, string userSid)
     {
         Directory.CreateDirectory(directory);
         var security = new DirectorySecurity();
@@ -364,7 +366,7 @@ static class RdpLoopbackProbe
         new DirectoryInfo(directory).SetAccessControl(security);
     }
 
-    static string? ResolveHost(string? explicitPath)
+    private static string? ResolveHost(string? explicitPath)
     {
         if (explicitPath is not null) return File.Exists(explicitPath) ? Path.GetFullPath(explicitPath) : null;
         var candidate = Path.Combine(AppContext.BaseDirectory, "RelaxDesk.Host.exe");
@@ -372,16 +374,16 @@ static class RdpLoopbackProbe
     }
 
 
-    static bool IsRunning(int pid)
+    private static bool IsRunning(int pid)
     {
         try { using var process = System.Diagnostics.Process.GetProcessById(pid); return !process.HasExited; }
         catch (ArgumentException) { return false; }
     }
 
-    static bool IsLoopback(IPAddress address) =>
+    private static bool IsLoopback(IPAddress address) =>
         IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
 
-    static int? ClientPid(string logPath)
+    private static int? ClientPid(string logPath)
     {
         try
         {
@@ -398,7 +400,7 @@ static class RdpLoopbackProbe
         return null;
     }
 
-    static string ReadTail(string path)    {
+    private static string ReadTail(string path)    {
         try
         {
             if (!File.Exists(path)) return "probe_log missing path=" + path;
@@ -408,14 +410,14 @@ static class RdpLoopbackProbe
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return "probe_log_unreadable"; }
     }
 
-    static string? TranscriptPath(string[] arguments)
+    private static string? TranscriptPath(string[] arguments)
     {
         for (int index = 0; index + 1 < arguments.Length; index++)
             if (arguments[index] == "--transcript") return arguments[index + 1];
         return null;
     }
 
-    sealed class TeeWriter(TextWriter original, TextWriter file) : TextWriter
+    private sealed class TeeWriter(TextWriter original, TextWriter file) : TextWriter
     {
         public override System.Text.Encoding Encoding => original.Encoding;
         public override void Write(char value) { original.Write(value); file.Write(value); }
@@ -424,13 +426,13 @@ static class RdpLoopbackProbe
         public override void Flush() { original.Flush(); file.Flush(); }
     }
 
-    static int Fail(string reason)
+    private static int Fail(string reason)
     {
         Console.WriteLine("probe_result failed reason=" + reason);
         return 1;
     }
 
-    static Options Parse(string[] arguments)
+    private static Options Parse(string[] arguments)
     {
         uint session = 0; uint? expectedConsole = null; string? owner = null, host = null, placement = "offscreen", credentialFile = null;
         int timeout = 30; bool dry = false, skip = false, keep = false;

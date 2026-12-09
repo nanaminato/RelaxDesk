@@ -2,30 +2,42 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Display;
 
 // Only a digest of the Windows monitor device path leaves this adapter. It is
 // an OS device-instance identifier, not hardware attestation or an EDID serial.
 internal static class DisplayDeviceIdentities
 {
-    const uint IndirectVirtualOutput = 17; // DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL
-    [StructLayout(LayoutKind.Sequential)]struct Luid{public uint Low;public int High;}
-    [StructLayout(LayoutKind.Sequential)]struct Source{public Luid Adapter;public uint Id,Mode,Status;}
-    [StructLayout(LayoutKind.Sequential)]struct Target{public Luid Adapter;public uint Id,Mode,Technology,Rotation,Scaling,RefreshNumerator,RefreshDenominator,ScanLine,Available,Status;}
-    [StructLayout(LayoutKind.Sequential)]struct DisplayPath{public Source Source;public Target Target;public uint Flags;}
-    [StructLayout(LayoutKind.Explicit,Size=64)]struct DisplayMode{[FieldOffset(0)]public uint Type;}
-    [StructLayout(LayoutKind.Sequential)]struct Header{public uint Type,Size;public Luid Adapter;public uint Id;}
-    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]struct SourceName{public Header Header;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string Name;}
-    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]struct TargetName
+    private const uint IndirectVirtualOutput = 17; // DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Luid{public uint Low;public int High;}
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Source{public Luid Adapter;public uint Id,Mode,Status;}
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Target{public Luid Adapter;public uint Id,Mode,Technology,Rotation,Scaling,RefreshNumerator,RefreshDenominator,ScanLine,Available,Status;}
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DisplayPath{public Source Source;public Target Target;public uint Flags;}
+    [StructLayout(LayoutKind.Explicit,Size=64)]
+    private struct DisplayMode{[FieldOffset(0)]public uint Type;}
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Header{public uint Type,Size;public Luid Adapter;public uint Id;}
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct SourceName{public Header Header;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string Name;}
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct TargetName
     {
         public Header Header;public uint Flags,Technology;public ushort Manufacturer,Product;public uint Connector;
         [MarshalAs(UnmanagedType.ByValTStr,SizeConst=64)]public string Friendly;
         [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)]public string Path;
     }
-    [DllImport("user32.dll")]static extern int GetDisplayConfigBufferSizes(uint flags,out uint paths,out uint modes);
-    [DllImport("user32.dll")]static extern int QueryDisplayConfig(uint flags,ref uint paths,[Out] DisplayPath[] pathArray,ref uint modes,[Out] DisplayMode[] modeArray,nint topology);
-    [DllImport("user32.dll",EntryPoint="DisplayConfigGetDeviceInfo")]static extern int SourceInfo(ref SourceName source);
-    [DllImport("user32.dll",EntryPoint="DisplayConfigGetDeviceInfo")]static extern int TargetInfo(ref TargetName target);
+    [DllImport("user32.dll")]
+    private static extern int GetDisplayConfigBufferSizes(uint flags,out uint paths,out uint modes);
+    [DllImport("user32.dll")]
+    private static extern int QueryDisplayConfig(uint flags,ref uint paths,[Out] DisplayPath[] pathArray,ref uint modes,[Out] DisplayMode[] modeArray,nint topology);
+    [DllImport("user32.dll",EntryPoint="DisplayConfigGetDeviceInfo")]
+    private static extern int SourceInfo(ref SourceName source);
+    [DllImport("user32.dll",EntryPoint="DisplayConfigGetDeviceInfo")]
+    private static extern int TargetInfo(ref TargetName target);
     public static Dictionary<string,string> Read(out int status, HashSet<string>? virtualDisplays = null)
     {
         var identities=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);status=0;

@@ -4,17 +4,19 @@ using System.Diagnostics.Metrics;
 using System.Net.WebSockets;
 using System.Text.Json;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Rendezvous;
 
 internal static class RelayEndpoints
 {
-    static readonly Meter Meter = new("RelaxDesk.Relay");
-    static readonly Counter<long> ForwardedBytes = Meter.CreateCounter<long>("relaxdesk.relay.forwarded_bytes", "By");
-    static readonly UpDownCounter<long> ActiveTunnels = Meter.CreateUpDownCounter<long>("relaxdesk.relay.active_tunnels");
-    static readonly Counter<long> ChannelEvents = Meter.CreateCounter<long>("relaxdesk.relay.channel_events");
+    private static readonly Meter Meter = new("RelaxDesk.Relay");
+    private static readonly Counter<long> ForwardedBytes = Meter.CreateCounter<long>("relaxdesk.relay.forwarded_bytes", "By");
+    private static readonly UpDownCounter<long> ActiveTunnels = Meter.CreateUpDownCounter<long>("relaxdesk.relay.active_tunnels");
+    private static readonly Counter<long> ChannelEvents = Meter.CreateCounter<long>("relaxdesk.relay.channel_events");
 
-    static void RecordEvent(string outcome) => ChannelEvents.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
+    private static void RecordEvent(string outcome) => ChannelEvents.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
 
     public static void Map(WebApplication app)
     {
@@ -40,7 +42,7 @@ internal static class RelayEndpoints
         app.MapGet(DeviceRelayProtocol.ViewerPath, Viewer);
     }
 
-    static async Task HostSignal(HttpContext context, RelayBroker relay)
+    private static async Task HostSignal(HttpContext context, RelayBroker relay)
     {
         string? token = Ticket(context);
         if (token is null || relay.Join(token) is not { } host)
@@ -66,7 +68,7 @@ internal static class RelayEndpoints
         finally { relay.Leave(host); }
     }
 
-    static async Task HostStream(HttpContext context, RelayBroker relay)
+    private static async Task HostStream(HttpContext context, RelayBroker relay)
     {
         string? token = Ticket(context);
         if (token is null || ChannelKind(context) is not { } kind || relay.ClaimTunnel(token, kind) is not { } tunnel)
@@ -81,7 +83,7 @@ internal static class RelayEndpoints
         catch (Exception error) when (IsDisconnect(error)) { tunnel.HostSocket.TrySetCanceled(); }
     }
 
-    static async Task Viewer(HttpContext context, RelayBroker relay, RelayLimits limits)
+    private static async Task Viewer(HttpContext context, RelayBroker relay, RelayLimits limits)
     {
         string? token = Ticket(context);
         if (token is null || ChannelKind(context) is not { } kind ||
@@ -113,7 +115,7 @@ internal static class RelayEndpoints
         finally { relay.FinishTunnel(token, tunnel); }
     }
 
-    static async Task Copy(WebSocket viewer, WebSocket host, SessionStreamKind kind, RelayLimits limits, CancellationToken cancellation)
+    private static async Task Copy(WebSocket viewer, WebSocket host, SessionStreamKind kind, RelayLimits limits, CancellationToken cancellation)
     {
         long bytes = 0;
         using var idle = new CancellationTokenSource(limits.Idle);
@@ -159,18 +161,18 @@ internal static class RelayEndpoints
         }
     }
 
-    static string? Ticket(HttpContext context)
+    private static string? Ticket(HttpContext context)
     {
         string? value = context.Request.Headers[DeviceRelayProtocol.TokenHeader];
         return context.WebSockets.IsWebSocketRequest && DeviceDirectoryProtocol.IsHash(value) ? value : null;
     }
 
-    static SessionStreamKind? ChannelKind(HttpContext context)
+    private static SessionStreamKind? ChannelKind(HttpContext context)
     {
         string? value = context.Request.Headers[DeviceRelayProtocol.ChannelHeader];
         return Enum.TryParse<SessionStreamKind>(value, out var kind) && kind.ToString() == value ? kind : null;
     }
 
-    static bool IsDisconnect(Exception error) =>
+    private static bool IsDisconnect(Exception error) =>
         error is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException;
 }

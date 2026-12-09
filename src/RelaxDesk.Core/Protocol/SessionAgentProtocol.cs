@@ -2,7 +2,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Protocol;
 
 public sealed record SessionAgentPacket(string Kind,string Nonce,long Sequence=0,string? Lease=null,int Version=1);
 
@@ -13,7 +13,7 @@ public static class SessionAgentProtocol
     public const int Limit=2048;
     public const string MicrophoneGrantRequest = "microphone-grant-request-v1", MicrophoneGrantIssued = "microphone-grant-issued-v1";
     public static readonly TimeSpan HeartbeatInterval=TimeSpan.FromSeconds(1),MessageTimeout=TimeSpan.FromSeconds(5);
-    static readonly JsonSerializerOptions Options=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
+    private static readonly JsonSerializerOptions Options=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
     public static bool Identifier(string? value)=>value is {Length:32}&&value.All(char.IsAsciiHexDigit);
 
     public static bool WindowsSessionEventRevokesLease(long eventType) =>
@@ -47,9 +47,9 @@ public sealed record SessionAgentIdentity(string User,uint SessionId,int Process
 
 public sealed class SessionAgentLease
 {
-    readonly object _sync=new();
-    readonly TaskCompletionSource _revoked=new(TaskCreationOptions.RunContinuationsAsynchronously);
-    long _sequence;
+    private readonly object _sync=new();
+    private readonly TaskCompletionSource _revoked=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private long _sequence;
     internal SessionAgentLease(SessionAgentIdentity identity,string nonce){Identity=identity;Nonce=nonce;Id=Guid.NewGuid().ToString("N");}
     public SessionAgentIdentity Identity{get;}
     public string Nonce{get;}
@@ -72,9 +72,9 @@ public sealed class SessionAgentLease
 /// <summary>Leases coordinate lifetimes only. They never grant screen, input, clipboard or file access.</summary>
 public sealed class SessionAgentRegistry(string approvedUser)
 {
-    readonly object _sync=new();
-    readonly Dictionary<uint,SessionAgentLease> _sessions=[];
-    bool _stopped;
+    private readonly object _sync=new();
+    private readonly Dictionary<uint,SessionAgentLease> _sessions=[];
+    private bool _stopped;
     public SessionAgentLease Acquire(SessionAgentIdentity identity,SessionAgentPacket packet)
     {
         if(string.IsNullOrWhiteSpace(approvedUser)||identity.User!=approvedUser||identity.SessionId==0||identity.ProcessId<=0||!SessionAgentProtocol.Identifier(packet.Nonce)||packet!=new SessionAgentPacket("register",packet.Nonce))throw new InvalidDataException("Session-agent identity/registration rejected");

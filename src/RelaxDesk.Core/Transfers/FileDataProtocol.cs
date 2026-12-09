@@ -1,7 +1,8 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using RelaxDesk.Core.Clipboard;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transfers;
 
 public sealed record TransferEntry(string Path, bool Directory, long Length);
 public sealed record TransferMessage(string Kind, string Id, long Sequence = 0, string? Path = null, long Offset = 0,

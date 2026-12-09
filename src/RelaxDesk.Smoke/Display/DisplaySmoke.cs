@@ -3,7 +3,10 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Smoke.Support;
+
+namespace RelaxDesk.Smoke.Display;
 
 internal static class DisplaySmoke
 {

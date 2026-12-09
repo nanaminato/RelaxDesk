@@ -1,23 +1,24 @@
 using RelaxDesk.SharedUI;
-using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.HostShell.Settings;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    ComboBox DisplayChoice => displaySettings.Choice;
-    Button RefreshDisplaysButton => displaySettings.Refresh;
-    TextBlock DisplayHint => displaySettings.Hint;
-    string? SelectedDisplay=>(DisplayChoice.SelectedItem as ComboBoxItem)?.Tag as string;
-    bool _enumeratingDisplays;
+    private ComboBox DisplayChoice => displaySettings.Choice;
+    private Button RefreshDisplaysButton => displaySettings.Refresh;
+    private TextBlock DisplayHint => displaySettings.Hint;
+    private string? SelectedDisplay=>(DisplayChoice.SelectedItem as ComboBoxItem)?.Tag as string;
+    private bool _enumeratingDisplays;
     internal bool DisplayConfigurationEnabled=>DisplayChoice.IsEnabled;
     internal int DisplayChoiceCount=>DisplayChoice.Items.Count;
     internal bool DisplayEnumerationFinished=>!_enumeratingDisplays;
-    void ConfigureDisplaySettings()
+
+    private void ConfigureDisplaySettings()
     {
         DisplayChoice.SelectionChanged += (_, _) =>
         {
@@ -26,7 +27,8 @@ internal sealed partial class HostWindow
         };
         RefreshDisplaysButton.Click+=async(_,_)=>await RefreshDisplays();Loaded+=async(_,_)=>await RefreshDisplays();
     }
-    async Task RefreshDisplays()
+
+    private async Task RefreshDisplays()
     {
         if(Host.Running||RestartPending||_enumeratingDisplays)return;_enumeratingDisplays=true;RefreshDisplaysButton.IsEnabled=false;
         try
@@ -48,5 +50,6 @@ internal sealed partial class HostWindow
         catch(Exception){LocalizedText.Bind(DisplayHint,"Text","Ui.DisplaySettings.Text288");}
         finally{_enumeratingDisplays=false;RefreshDisplaysButton.IsEnabled=!Host.Running&&!RestartPending;}
     }
-    void SetDisplayConfigurationEnabled(bool enabled){DisplayChoice.IsEnabled=enabled;RefreshDisplaysButton.IsEnabled=enabled&&!_enumeratingDisplays;}
+
+    private void SetDisplayConfigurationEnabled(bool enabled){DisplayChoice.IsEnabled=enabled;RefreshDisplaysButton.IsEnabled=enabled&&!_enumeratingDisplays;}
 }

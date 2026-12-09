@@ -2,18 +2,19 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using RelaxDesk.Viewer.Rendering;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool integerScroll = false, bool inverseMarkerRow = false,
     int framesPerSecond = OfficeMotionClock.DefaultFrameRate) : FrameworkElement
 {
     public const int TargetSequenceBits = 12;
     public const int TargetLastSequence = (1 << TargetSequenceBits) - 1;
-    const double CellSize = 0.055, MarkerX = 0.08, MarkerY = 0.08, MarkerHeight = 0.10;
-    readonly ImageSource _officeScene = OfficeTextQuality.RenderReferenceBitmap();
-    readonly double _scrollPerFrame = 0.018 * (OfficeMotionClock.DefaultFrameRate / (double)framesPerSecond);
-    int _sequence;
+    private const double CellSize = 0.055, MarkerX = 0.08, MarkerY = 0.08, MarkerHeight = 0.10;
+    private readonly ImageSource _officeScene = OfficeTextQuality.RenderReferenceBitmap();
+    private readonly double _scrollPerFrame = 0.018 * (OfficeMotionClock.DefaultFrameRate / (double)framesPerSecond);
+    private int _sequence;
 
     public int RenderCalls { get; private set; }
 
@@ -34,7 +35,7 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool inte
             .Select(cell => ((int)CellCenterX(width, cell), (int)(height * (MarkerY + MarkerHeight * (inverse ? 0.75 : 0.25)))))
             .ToArray();
 
-    static double CellCenterX(double width, int cell) => width * (MarkerX + CellSize * (cell + 0.5));
+    private static double CellCenterX(double width, int cell) => width * (MarkerX + CellSize * (cell + 0.5));
 
     protected override void OnRender(DrawingContext drawing)
     {
@@ -61,7 +62,7 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool inte
         }
     }
 
-    static bool IsWhite(int sequence, int cell, int bits) => cell == 0 || (cell <= bits && (sequence & (1 << (cell - 1))) != 0);
+    private static bool IsWhite(int sequence, int cell, int bits) => cell == 0 || (cell <= bits && (sequence & (1 << (cell - 1))) != 0);
 
     public static int ReadSequence(byte[] pixels, int width, (int X, int Y)[] centers, bool inverse = false)
     {

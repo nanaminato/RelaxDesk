@@ -1,23 +1,23 @@
+using RelaxDesk.SharedUI;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
-using RelaxDesk.SharedUI;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Rendering;
 
 // The native video HWND sits above the WPF visual tree. The notice needs
 // its own owned, input-transparent HWND to appear over the video surface.
 internal sealed class GpuMediaNotice : Window
 {
-    const int ExtendedStyle = -20;
-    const int Transparent = 0x20;
-    const int NoActivate = 0x08000000;
-    readonly FrameworkElement _viewport;
-    readonly Window _owner;
-    nint _handle;
+    private const int ExtendedStyle = -20;
+    private const int Transparent = 0x20;
+    private const int NoActivate = 0x08000000;
+    private readonly FrameworkElement _viewport;
+    private readonly Window _owner;
+    private nint _handle;
 
     public GpuMediaNotice(Window owner, FrameworkElement viewport, string warning)
     {
@@ -58,17 +58,17 @@ internal sealed class GpuMediaNotice : Window
         Position();
     }
 
-    static nint HitTest(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    private static nint HitTest(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
         if (message != 0x84) return 0; // WM_NCHITTEST
         handled = true;
         return -1; // HTTRANSPARENT
     }
 
-    void OwnerChanged(object? sender, EventArgs e) => Position();
-    void OwnerDeactivated(object? sender, EventArgs e) => Hide();
+    private void OwnerChanged(object? sender, EventArgs e) => Position();
+    private void OwnerDeactivated(object? sender, EventArgs e) => Hide();
 
-    void Position()
+    private void Position()
     {
         if (_handle == 0 || !_viewport.IsVisible || _owner.WindowState == WindowState.Minimized) return;
         MaxWidth = Math.Clamp(_viewport.ActualWidth - 32, 1, 620);
@@ -88,9 +88,9 @@ internal sealed class GpuMediaNotice : Window
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    static extern nint GetWindowLongPtr(nint hwnd, int index);
+    private static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("user32.dll")]
-    static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+    private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
 }

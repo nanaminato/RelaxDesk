@@ -1,13 +1,18 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Input;
 
 public static class ServiceDesktopWorker
 {
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    struct CursorPoint { public int X,Y; }
+    private struct CursorPoint { public int X,Y; }
     [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetPhysicalCursorPos")]
-    static extern bool GetCursorPos(out CursorPoint point);
+    private static extern bool GetCursorPos(out CursorPoint point);
     internal static ServiceInputDesktop AuthorizedDesktop(WindowsSessionSnapshot snapshot, uint? lockedConsoleSession)
     {
         if (lockedConsoleSession is not null && snapshot.SessionId == lockedConsoleSession &&

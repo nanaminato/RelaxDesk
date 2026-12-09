@@ -1,17 +1,21 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Capture;
 
 // Called only on the SYSTEM desktop thread after unlocked UAC authorization.
 // DXGI preserves composed consent UI; GDI is an explicit compatibility fallback.
 internal sealed class ServiceSecureCapture(WindowsDisplaySelection selection, Action<string>? diagnostic) : IDisposable
 {
-    readonly Dictionary<string,DxgiCaptureBackend> _captures=[];
-    bool _useGdi,_reported;
+    private readonly Dictionary<string,DxgiCaptureBackend> _captures=[];
+    private bool _useGdi,_reported;
     public byte[] Capture()
     {
-        if((long)selection.Bounds.Width*selection.Bounds.Height>RelaxDesk.Core.ServiceDesktopProtocol.MaximumPixels)
+        if((long)selection.Bounds.Width*selection.Bounds.Height>ServiceDesktopProtocol.MaximumPixels)
             throw new InvalidDataException("Secure output exceeds frame bound");
         if(_useGdi)return Gdi();
         byte[] output=new byte[checked(selection.Bounds.Width*selection.Bounds.Height*4)];
@@ -51,7 +55,8 @@ internal sealed class ServiceSecureCapture(WindowsDisplaySelection selection, Ac
             return Gdi();
         }
     }
-    byte[] Gdi(){using var desktop=new Desktop(selection);return desktop.Capture(includePointer:true);}
+
+    private byte[] Gdi(){using var desktop=new Desktop(selection);return desktop.Capture(includePointer:true);}
     public void Dispose(){foreach(var capture in _captures.Values)capture.Dispose();_captures.Clear();}
 }
 

@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Media;
 
 public enum RecoveryState { Healthy, Recovering, Recovered, Failed }
 
@@ -6,7 +8,7 @@ public enum RecoveryState { Healthy, Recovering, Recovered, Failed }
 // Owned by the capture/encode worker; no UI or device dependencies.
 public sealed class PipelineRecovery(int maximumAttempts = 3)
 {
-    readonly int _maximumAttempts = maximumAttempts > 0 ? maximumAttempts : throw new ArgumentOutOfRangeException(nameof(maximumAttempts));
+    private readonly int _maximumAttempts = maximumAttempts > 0 ? maximumAttempts : throw new ArgumentOutOfRangeException(nameof(maximumAttempts));
     public RecoveryState State { get; private set; } = RecoveryState.Healthy;
     public int Attempts { get; private set; }
     public SessionFailure? First { get; private set; }

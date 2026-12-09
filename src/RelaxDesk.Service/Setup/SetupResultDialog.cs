@@ -1,14 +1,15 @@
-using RelaxDesk.Core.Localization;
 using System.Runtime.InteropServices;
-using RelaxDesk.Session;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.Service;
+namespace RelaxDesk.Service.Setup;
 
 // Only the explicitly requested interactive setup command can reach this UI.
 // The SCM service entry point, broker and Host core have no UI dependency.
 internal static class SetupResultDialog
 {
-    [DllImport("user32.dll",EntryPoint="MessageBoxW",CharSet=CharSet.Unicode)] static extern int MessageBox(nint owner,string text,string title,uint flags);
+    [DllImport("user32.dll",EntryPoint="MessageBoxW",CharSet=CharSet.Unicode)]
+    private static extern int MessageBox(nint owner,string text,string title,uint flags);
     internal static void Show(ServiceSetupResult result,bool preview)
     {
         string message=preview?Strings.Get("Ui.SetupResultDialog.Text152"):result.PendingDelete?Strings.Get("Ui.SetupResultDialog.Text318"):result.Operation=="install"?
@@ -22,7 +23,8 @@ internal static class SetupResultDialog
         if(message.Length>1800)message=message[..1800];
         MessageBox(0,message+Strings.Get("Ui.SetupResultDialog.Text000"),Strings.Get("Ui.SetupResultDialog.Text046"),0x10010);
     }
-    static string Describe(Exception error)
+
+    private static string Describe(Exception error)
     {
         string details = $"{error.GetType().Name} · 0x{error.HResult:X8}\n{error.Message}";
         if (error.InnerException is AggregateException failures)

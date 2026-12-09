@@ -3,14 +3,14 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Rendering;
 
 internal sealed class BitmapFrameBuffer(PixelFormat format)
 {
-    WriteableBitmap? _bitmap;
-    WriteableBitmap? _spareBitmap;
-    bool _spareBitmapUnavailable;
-    bool _published;
+    private WriteableBitmap? _bitmap;
+    private WriteableBitmap? _spareBitmap;
+    private bool _spareBitmapUnavailable;
+    private bool _published;
 
     public int SurfacesCreated { get; private set; }
     public bool StagingUnavailable => _published && _spareBitmapUnavailable;
@@ -58,7 +58,7 @@ internal sealed class BitmapFrameBuffer(PixelFormat format)
         _published = true;
     }
 
-    WriteableBitmap EnsureBitmap(int width, int height)
+    private WriteableBitmap EnsureBitmap(int width, int height)
     {
         if (_bitmap is null || _bitmap.PixelWidth != width || _bitmap.PixelHeight != height)
         {
@@ -79,14 +79,14 @@ internal sealed class BitmapFrameBuffer(PixelFormat format)
         SurfacesCreated = 0;
     }
 
-    WriteableBitmap Create(int width, int height)
+    private WriteableBitmap Create(int width, int height)
     {
         var surface = new WriteableBitmap(width, height, 96, 96, format, null);
         SurfacesCreated++;
         return surface;
     }
 
-    WriteableBitmap? TryLockForWrite(WriteableBitmap current)
+    private WriteableBitmap? TryLockForWrite(WriteableBitmap current)
     {
         var immediate = new Duration(TimeSpan.Zero);
         if (current.TryLock(immediate)) return current;
@@ -95,7 +95,7 @@ internal sealed class BitmapFrameBuffer(PixelFormat format)
         return spare is not null && spare.TryLock(immediate) ? spare : null;
     }
 
-    WriteableBitmap? GetSpare(WriteableBitmap current)
+    private WriteableBitmap? GetSpare(WriteableBitmap current)
     {
         if (_spareBitmap is null && !_spareBitmapUnavailable)
         {

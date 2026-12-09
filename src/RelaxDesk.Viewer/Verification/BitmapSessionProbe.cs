@@ -1,45 +1,45 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMotionSource? motion = null,
     bool rgbFullFrames = false, bool verifyRgbRefresh = false, bool verifyRemoteMotion = false,
     VideoEncoderPreference? expectedEncoder = null, bool steadyState = false, bool chromaShortGop = false,
     bool verifyChromaRecovery = false)
 {
-    const int WarmupFrames = 5;
-    const int SampleFrames = 60;
-    static readonly TimeSpan SteadyWarmup = TimeSpan.FromSeconds(3);
-    static readonly TimeSpan SteadySample = TimeSpan.FromSeconds(30);
+    private const int WarmupFrames = 5;
+    private const int SampleFrames = 60;
+    private static readonly TimeSpan SteadyWarmup = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan SteadySample = TimeSpan.FromSeconds(30);
     public const int RequiredFrames = WarmupFrames + SampleFrames;
-    readonly RemoteMotionProbe? _remoteMotion = verifyRemoteMotion ? new(allowUnreadablePredictedMarkers: chromaShortGop) : null;
-    (int Width, int Height, long Display, int Video)? _format;
-    PipelineMetrics? _metrics;
-    int _submitted;
-    int _hardwareEncodeFrames;
-    int _hardwareDecodeFrames;
-    int _excludedSourceTimestamps;
-    int _rgbTiles, _rgbDeltas;
-    int _receivedDeltas, _framesUntilRefresh;
-    long _skippedReference, _refreshSequence;
-    long _firstSubmit;
-    long _sampleStart;
-    DateTimeOffset _sampleStartUtc;
-    int _measuredWarmupFrames;
-    long _lastSubmit;
-    int _chromaKeys, _chromaPredicted, _largestChromaKey;
-    double _maxKeyInterval, _maxAfterKeyInterval;
-    bool _previousChromaKey;
-    readonly object _chromaRecoverySync = new();
-    int _receivedChromaKeys;
-    long _chromaDropped, _chromaDroppedAt, _chromaRecoveryIdr, _chromaRecovered;
-    int _chromaDependentAfterDrop;
-    double _chromaRecoveryMilliseconds;
-    double _chromaRecoveryIdrMilliseconds, _chromaRecoveryDecodeMilliseconds;
+    private readonly RemoteMotionProbe? _remoteMotion = verifyRemoteMotion ? new(allowUnreadablePredictedMarkers: chromaShortGop) : null;
+    private (int Width, int Height, long Display, int Video)? _format;
+    private PipelineMetrics? _metrics;
+    private int _submitted;
+    private int _hardwareEncodeFrames;
+    private int _hardwareDecodeFrames;
+    private int _excludedSourceTimestamps;
+    private int _rgbTiles, _rgbDeltas;
+    private int _receivedDeltas, _framesUntilRefresh;
+    private long _skippedReference, _refreshSequence;
+    private long _firstSubmit;
+    private long _sampleStart;
+    private DateTimeOffset _sampleStartUtc;
+    private int _measuredWarmupFrames;
+    private long _lastSubmit;
+    private int _chromaKeys, _chromaPredicted, _largestChromaKey;
+    private double _maxKeyInterval, _maxAfterKeyInterval;
+    private bool _previousChromaKey;
+    private readonly object _chromaRecoverySync = new();
+    private int _receivedChromaKeys;
+    private long _chromaDropped, _chromaDroppedAt, _chromaRecoveryIdr, _chromaRecovered;
+    private int _chromaDependentAfterDrop;
+    private double _chromaRecoveryMilliseconds;
+    private double _chromaRecoveryIdrMilliseconds, _chromaRecoveryDecodeMilliseconds;
 
     public bool Complete { get; private set; }
     public bool ExpectsRgbDelta => expectedCodec == MediaCodec.DeflateBgra && !rgbFullFrames;

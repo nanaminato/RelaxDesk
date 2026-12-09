@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Input;
 
 public static class CursorDiagnostics
 {
@@ -16,5 +16,5 @@ public static class CursorDiagnostics
         return $"display_generation={update.DisplayGeneration} mode={update.Mode} type={update.PointerType} width={update.Width} height={update.Height} pitch={update.Pitch} hotspot_x={update.HotspotX} hotspot_y={update.HotspotY} compressed={update.Compressed} shape_bytes={update.Data?.Length ?? 0} shape_id={shape}";
     }
 
-    static string Fingerprint(ReadOnlySpan<byte> input) => Convert.ToHexString(SHA256.HashData(input).AsSpan(0, 16));
+    private static string Fingerprint(ReadOnlySpan<byte> input) => Convert.ToHexString(SHA256.HashData(input).AsSpan(0, 16));
 }

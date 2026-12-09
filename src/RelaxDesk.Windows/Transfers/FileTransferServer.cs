@@ -1,13 +1,16 @@
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Windows.Clipboard;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transfers;
 
 // One independently authorized operation at a time. Resumable resources remain
 // inside the process-local, bounded store; a new grant is mandatory to reattach.
 public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null)
 {
-    sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
+    private sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
     public static bool IsTransportInterrupted(Exception error) => error is TransportFailure;
     public async Task Run(Stream data, CancellationToken ct)
     {

@@ -3,9 +3,18 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
 
 // Current whole-session profile. Partial permissions and pre-v5 approvals are rejected.
+namespace RelaxDesk.Tests.Connection;
+
 internal static class UnifiedSessionChecks
 {
     public static async Task<int> Run(bool clipboardRecoveryOnly=false, bool audioRecoveryOnly=false)
@@ -19,7 +28,7 @@ internal static class UnifiedSessionChecks
         {try{FullControlProtocol.RequireCurrent(bad);throw new Exception("Old/partial profile accepted");}catch(InvalidDataException){count++;}}
         Check(!FullControlProtocol.IsRequest("full-control-request-v3"));
         foreach(string mode in audioRecoveryOnly ? new[]{"audio-recovery","audio-recovery-wrong-cert"} :
-            clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","alternate-transport","partial","old","input","display","video","video-over-cap","video-missing-reason","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
+                clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","alternate-transport","partial","old","input","display","video","video-over-cap","video-missing-reason","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
         {
             bool alternate = mode == "alternate-transport" || clipboardRecoveryOnly || audioRecoveryOnly;
             var transport = new RecordingTransport();
@@ -73,7 +82,7 @@ internal static class UnifiedSessionChecks
                     var proof = await Wire.Read(control, ct);
                     using var key = DeviceIdentity.Import(hello.DeviceKey!);
                     if (proof.Kind != FullControlProtocol.DeviceProof || !DeviceIdentity.Verify(key, nonce,
-                        certificate.GetCertHashString(HashAlgorithmName.SHA256), proof.Data!))
+                            certificate.GetCertHashString(HashAlgorithmName.SHA256), proof.Data!))
                         throw new AuthenticationException("Audio recovery fixture did not receive a valid device proof");
                 }
                 await Wire.Write(control,response,ct);
@@ -134,15 +143,15 @@ internal static class UnifiedSessionChecks
                 finally{foreach(var channel in channels)channel.Dispose();}
             });
             using(var client=alternate ? new SessionClient
-            {
-                Transport = transport,
-                RequestClipboardPull = true,
-                RequestClipboardRecovery = clipboardRecoveryOnly,
-                RequestAudioRecovery = audioRecoveryOnly,
-                OpenDeviceKey = audioRecoveryOnly ? () => ECDsa.Create(ECCurve.NamedCurves.nistP256) : null,
-                RequestQuicRecovery = true,
-                ConnectQuic = (_, _) => throw new InvalidOperationException("UDP on a relayed peer")
-            } : new SessionClient { RequestedInitialVideoSettings = offeredVideo })
+                  {
+                      Transport = transport,
+                      RequestClipboardPull = true,
+                      RequestClipboardRecovery = clipboardRecoveryOnly,
+                      RequestAudioRecovery = audioRecoveryOnly,
+                      OpenDeviceKey = audioRecoveryOnly ? () => ECDsa.Create(ECCurve.NamedCurves.nistP256) : null,
+                      RequestQuicRecovery = true,
+                      ConnectQuic = (_, _) => throw new InvalidOperationException("UDP on a relayed peer")
+                  } : new SessionClient { RequestedInitialVideoSettings = offeredVideo })
             {
                 bool rejected=false;
                 try
@@ -159,7 +168,7 @@ internal static class UnifiedSessionChecks
                     rejected = true;
                 }
                 catch (AuthenticationException error) when (offeredVideo is not null &&
-                    error.Message.Contains("inconsistent policy limits", StringComparison.Ordinal))
+                                                            error.Message.Contains("inconsistent policy limits", StringComparison.Ordinal))
                 {
                     Check(client.Data is null && client.ClipboardData is null && client.AudioData is null);
                     rejected = true;
@@ -244,7 +253,7 @@ internal static class UnifiedSessionChecks
         return count;
     }
 
-    static async Task<bool> ThrowsDuplicateConnection(SessionClient client, CancellationToken cancellation)
+    private static async Task<bool> ThrowsDuplicateConnection(SessionClient client, CancellationToken cancellation)
     {
         try { await client.ConnectByApproval("unused", 48200, cancellation); }
         catch (InvalidOperationException error) when (error.Message == "A session client can open only one control connection")
@@ -254,7 +263,7 @@ internal static class UnifiedSessionChecks
         return false;
     }
 
-    sealed class PendingTransport : ISessionTransport
+    private sealed class PendingTransport : ISessionTransport
     {
         public TaskCompletionSource Opening { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -266,7 +275,7 @@ internal static class UnifiedSessionChecks
         }
     }
 
-    sealed class RecordingTransport : ISessionTransport
+    private sealed class RecordingTransport : ISessionTransport
     {
         public List<SessionStreamKind> Opened { get; } = [];
 

@@ -1,4 +1,7 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Transport;
 
 /// <summary>One-way handoff from the initial QUIC control stream to its original authenticated TLS stream.</summary>
 public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool host, CancellationToken lifetime,
@@ -6,15 +9,15 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
 {
     public const string Capability = "control-fallback-v1";
     public const string KeepAliveCapability = "control-standby-keepalive-v1";
-    static readonly Packet Request = new("control-fallback-request-v1", Sequence: 1);
-    static readonly Packet Ready = new("control-fallback-ready-v1", Sequence: 1);
-    static readonly Packet KeepAlive = new("control-standby-ping-v1");
-    readonly SemaphoreSlim _writer = new(1);
-    readonly TaskCompletionSource _fault = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    Task<Packet>? _standbyPacket;
-    bool _requestConsumed;
-    int _switched;
-    int _standbyLost;
+    private static readonly Packet Request = new("control-fallback-request-v1", Sequence: 1);
+    private static readonly Packet Ready = new("control-fallback-ready-v1", Sequence: 1);
+    private static readonly Packet KeepAlive = new("control-standby-ping-v1");
+    private readonly SemaphoreSlim _writer = new(1);
+    private readonly TaskCompletionSource _fault = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task<Packet>? _standbyPacket;
+    private bool _requestConsumed;
+    private int _switched;
+    private int _standbyLost;
 
     public bool UsesPrimary => Volatile.Read(ref _switched) == 0;
 
@@ -114,7 +117,7 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
         }
     }
 
-    async Task MaintainStandby()
+    private async Task MaintainStandby()
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
         try
@@ -143,7 +146,7 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
         }
     }
 
-    async Task<Packet> ReadStandbyPacket(CancellationToken cancellation, bool idle = false)
+    private async Task<Packet> ReadStandbyPacket(CancellationToken cancellation, bool idle = false)
     {
         while (true)
         {
@@ -154,7 +157,7 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
         }
     }
 
-    async Task<Packet> ReadStandby(CancellationToken cancellation)
+    private async Task<Packet> ReadStandby(CancellationToken cancellation)
     {
         // The Host can commit before receiving a competing Viewer request.
         if (!host || _requestConsumed) _standbyPacket = null;
@@ -174,10 +177,10 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
         return packet;
     }
 
-    bool CanFallback(Exception error, CancellationToken cancellation) =>
+    private bool CanFallback(Exception error, CancellationToken cancellation) =>
         !cancellation.IsCancellationRequested && !lifetime.IsCancellationRequested &&
         (error is ObjectDisposedException || ConnectionRecovery.IsTransient(error));
 
-    static void ObserveFault(Task read) => _ = read.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
+    private static void ObserveFault(Task read) => _ = read.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
         TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 }

@@ -1,8 +1,9 @@
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {

@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Session;
 
 internal static class HostMediaPorts
 {
@@ -27,7 +27,7 @@ internal static class HostMediaPorts
         throw new ArgumentException($"{Variable} must be a UDP port or an ascending range of up to 32 UDP ports.");
     }
 
-    static bool Port(string text, out int port) =>
+    private static bool Port(string text, out int port) =>
         int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is >= 1 and <= 65535;
 
     public static void Verify()

@@ -1,24 +1,24 @@
 using System.Security.Cryptography;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public static class WindowsDeviceKey
 {
     // Keep the existing CNG key so previously enrolled fingerprints stay stable.
-    const string Name = "RelaxDesk.WorkIdentity.v1";
+    private const string Name = "RelaxDesk.WorkIdentity.v1";
 
     public static ECDsa Open() => Open(Name);
 
     public static ECDsa OpenDirectoryHost() => Open("RelaxDesk.DirectoryHostIdentity.v1");
 
-    static ECDsa Open(string name)
+    private static ECDsa Open(string name)
     {
         var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
         using var key = GetKey(name, provider);
         return new ECDsaCng(key);
     }
 
-    static CngKey GetKey(string name, CngProvider provider)
+    private static CngKey GetKey(string name, CngProvider provider)
     {
         if (CngKey.Exists(name, provider)) return CngKey.Open(name, provider);
         try

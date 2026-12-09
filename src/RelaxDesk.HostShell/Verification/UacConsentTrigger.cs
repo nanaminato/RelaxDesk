@@ -5,27 +5,32 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Input;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 // Opt-in acceptance helper. The medium child requests elevation only to run
 // this executable's harmless --version command. The UAC probe cancels it.
 internal static class UacConsentTrigger
 {
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
-    struct StartupInfo
+    private struct StartupInfo
     {
         public uint Size;public string? Reserved,Desktop,Title;public uint X,Y,XSize,YSize,XCount,YCount,Fill,Flags;
         public ushort Show,Reserved2;public nint Reserved3,Input,Output,Error;
     }
-    [StructLayout(LayoutKind.Sequential)] struct ProcessInformation{public nint Process,Thread;public uint Pid,Tid;}
-    [DllImport("advapi32.dll",SetLastError=true)]static extern bool GetTokenInformation(SafeAccessTokenHandle token,int kind,out nint linked,uint size,out uint returned);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation{public nint Process,Thread;public uint Pid,Tid;}
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool GetTokenInformation(SafeAccessTokenHandle token,int kind,out nint linked,uint size,out uint returned);
     [DllImport("advapi32.dll",EntryPoint="CreateProcessWithTokenW",CharSet=CharSet.Unicode,SetLastError=true)]
-    static extern bool CreateProcessWithToken(SafeAccessTokenHandle token,uint logonFlags,string application,string arguments,uint flags,nint environment,string? directory,ref StartupInfo startup,out ProcessInformation process);
-    [DllImport("kernel32.dll")]static extern uint WaitForSingleObject(nint handle,uint milliseconds);
-    [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetExitCodeProcess(nint process,out uint code);
-    [DllImport("kernel32.dll")]static extern bool CloseHandle(nint handle);
+    private static extern bool CreateProcessWithToken(SafeAccessTokenHandle token,uint logonFlags,string application,string arguments,uint flags,nint environment,string? directory,ref StartupInfo startup,out ProcessInformation process);
+    [DllImport("kernel32.dll")]
+    private static extern uint WaitForSingleObject(nint handle,uint milliseconds);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool GetExitCodeProcess(nint process,out uint code);
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(nint handle);
     public static int Request()
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();

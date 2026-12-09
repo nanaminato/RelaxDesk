@@ -1,11 +1,11 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Audio;
 
 public sealed class MicrophoneOpusEncoder : IDisposable
 {
     public static bool IsPackaged => OpusNative.IsPackaged;
-    readonly OpusEncoder _encoder = new(MicrophoneProtocol.SampleRate, 1, 2048);
+    private readonly OpusEncoder _encoder = new(MicrophoneProtocol.SampleRate, 1, 2048);
 
     public MicrophoneOpusEncoder(int bitrate = MicrophoneProtocol.DefaultBitrate)
     {
@@ -34,7 +34,7 @@ public sealed class MicrophoneOpusEncoder : IDisposable
 
 public sealed class MicrophoneOpusDecoder : IDisposable
 {
-    readonly OpusDecoder _decoder = new(MicrophoneProtocol.SampleRate, 1);
+    private readonly OpusDecoder _decoder = new(MicrophoneProtocol.SampleRate, 1);
 
     public void Reset() => _decoder.Reset();
 

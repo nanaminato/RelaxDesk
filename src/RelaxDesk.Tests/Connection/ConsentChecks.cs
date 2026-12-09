@@ -1,4 +1,6 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Connection;
 
 internal static class ConsentChecks
 {

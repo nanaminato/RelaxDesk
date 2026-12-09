@@ -1,10 +1,13 @@
 using System.Runtime.InteropServices;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Windows.Interop;
 
 internal static class NativeMethods
 {
-    const string Library = "RelaxDesk.Native.dll";
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern uint rd_abi_version();
+    private const string Library = "RelaxDesk.Native.dll";
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint rd_abi_version();
     internal static void CheckVersion()
     {
         if (rd_abi_version() != 5) throw new BadImageFormatException("RelaxDesk native ABI mismatch; rebuild native and managed outputs together");
@@ -64,7 +67,8 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_diagnostics(out nint json);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_codec_capabilities(out nint json);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_color_convert_nv12_roundtrip(byte[] srcBgra, uint width, uint height, int hardware, int optimized, [Out] byte[] nv12Out, uint nv12Capacity, [Out] byte[] reconBgraOut, uint bgraCapacity);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern nint rd_last_error();
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nint rd_last_error();
     internal static void Check(int result)
     {
         if (result < 0) throw new ExternalException($"{Marshal.PtrToStringUTF8(rd_last_error())}: HRESULT 0x{result:X8}", result);
@@ -86,7 +90,7 @@ internal static class NativeMethods
 internal abstract class ThreadOwned : IDisposable
 {
     protected ThreadOwned() => NativeMethods.CheckVersion();
-    readonly int _owner = Environment.CurrentManagedThreadId;
+    private readonly int _owner = Environment.CurrentManagedThreadId;
     protected nint Handle;
     protected void Verify()
     {

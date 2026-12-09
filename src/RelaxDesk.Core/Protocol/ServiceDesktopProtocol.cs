@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
+using RelaxDesk.Core.Display;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Protocol;
 
 public enum ServiceDesktopKind { Default = 0, Secure = 1, Transition = 2 }
 public sealed record ServiceDesktopFrame(long Sequence, long Epoch, ServiceDesktopKind Kind, int Width, int Height, byte[] Pixels, int PointerX=0, int PointerY=0);
@@ -13,7 +14,7 @@ public static class ServiceDesktopProtocol
     public const string ConsolePrimary = "console-primary-v1";
     public const string ConsoleTopologyReady = "service-console-topology-v1";
     public const int HeaderSize = 48, MaximumPixels = 8_294_400;
-    const uint Magic = 0x31445352;
+    private const uint Magic = 0x31445352;
     public static DisplaySessionInfo ValidateConsolePrimary(DisplaySessionInfo state)
     {
         state = DisplayProtocol.Validate(state, true);
@@ -88,7 +89,7 @@ public enum ServiceInputDesktop { UserDesktop, UacConsent, LockedConsole }
 // all input stamped while the previous image was visible.
 public sealed class ServiceDesktopEpoch
 {
-    ServiceInputDesktop? _desktop;
+    private ServiceInputDesktop? _desktop;
     public long Epoch { get; private set; } = 1;
     public bool Secure => _desktop is ServiceInputDesktop.UacConsent or ServiceInputDesktop.LockedConsole;
     public bool Observe(ServiceInputDesktop current)

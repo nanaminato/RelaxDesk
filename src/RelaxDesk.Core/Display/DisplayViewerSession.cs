@@ -1,13 +1,15 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+
+namespace RelaxDesk.Core.Display;
 
 public sealed class DisplayViewerSession
 {
-    readonly object _sync=new();
-    DisplaySessionInfo _state;
-    string? _pending;
-    bool _ready;
-    readonly DisplayTopologyAuthorization? _authorization;
-    readonly HashSet<string> _resumeTargets=[];
+    private readonly object _sync=new();
+    private DisplaySessionInfo _state;
+    private string? _pending;
+    private bool _ready;
+    private readonly DisplayTopologyAuthorization? _authorization;
+    private readonly HashSet<string> _resumeTargets=[];
     public DisplayViewerSession(DisplaySessionInfo initial,bool topologyAware=false)
     {_state=DisplayProtocol.Validate(initial);if(topologyAware){_authorization=new(_state);_resumeTargets.Add(_authorization.Preferred);}}
     public DisplaySessionInfo Snapshot{get{lock(_sync)return DisplayProtocol.Validate(_state,_authorization is not null);}}

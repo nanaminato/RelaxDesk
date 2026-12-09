@@ -3,8 +3,19 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Smoke.Network;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Transfers;
+using RelaxDesk.Windows.Transport;
+
+namespace RelaxDesk.Smoke.Transfers;
 
 internal static class FileTransferSmoke
 {
@@ -91,15 +102,15 @@ internal static class FileTransferSmoke
             {
                 try
                 {
-                using var decoder = new MediaDecoder(() => Interlocked.Exchange(ref keyFrameRequested, 1), preferHardware: false);
-                while (!running.IsCancellationRequested)
-                {
-                    var frame = client.Video.Read(running.Token).GetAwaiter().GetResult();
-                    if (decoder.Decode(frame) is null) continue;
-                    Interlocked.Increment(ref frames);
-                    if (frame.VideoGeneration == 2) configuredVideo.TrySetResult();
-                    if (client.Video.TransportName == "UDP") Interlocked.Increment(ref udpDecoded);
-                }
+                    using var decoder = new MediaDecoder(() => Interlocked.Exchange(ref keyFrameRequested, 1), preferHardware: false);
+                    while (!running.IsCancellationRequested)
+                    {
+                        var frame = client.Video.Read(running.Token).GetAwaiter().GetResult();
+                        if (decoder.Decode(frame) is null) continue;
+                        Interlocked.Increment(ref frames);
+                        if (frame.VideoGeneration == 2) configuredVideo.TrySetResult();
+                        if (client.Video.TransportName == "UDP") Interlocked.Increment(ref udpDecoded);
+                    }
                 }
                 catch (Exception error) { configuredVideo.TrySetException(error); throw; }
             }, running.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -107,31 +118,31 @@ internal static class FileTransferSmoke
             {
                 try
                 {
-                long sequence = 2;
-                while (true)
-                {
-                    if (Interlocked.Exchange(ref keyFrameRequested, 0) != 0)
-                        await Wire.Write(client.Control, new("keyframe-v2", ++sequence), running.Token);
-                    var timer = Stopwatch.StartNew(); await Wire.Write(client.Control, new("ping-v2", ++sequence), running.Token);
-                    var reply = await Wire.Read(client.Control, running.Token);
-                    while (reply.Kind == VideoSettingsProtocol.StateKind || reply.Kind == QuicRecoveryProtocol.OfferKind && autoRecovery)
+                    long sequence = 2;
+                    while (true)
                     {
-                        if (reply.Kind == VideoSettingsProtocol.StateKind)
+                        if (Interlocked.Exchange(ref keyFrameRequested, 0) != 0)
+                            await Wire.Write(client.Control, new("keyframe-v2", ++sequence), running.Token);
+                        var timer = Stopwatch.StartNew(); await Wire.Write(client.Control, new("ping-v2", ++sequence), running.Token);
+                        var reply = await Wire.Read(client.Control, running.Token);
+                        while (reply.Kind == VideoSettingsProtocol.StateKind || reply.Kind == QuicRecoveryProtocol.OfferKind && autoRecovery)
                         {
-                            if (configuredControl.Task.IsCompleted || reply != new Packet(VideoSettingsProtocol.StateKind,2,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:new(10,512_000,2)))
-                                throw new IOException("Unexpected mixed-transfer video settings state");
-                            configuredControl.TrySetResult();
+                            if (reply.Kind == VideoSettingsProtocol.StateKind)
+                            {
+                                if (configuredControl.Task.IsCompleted || reply != new Packet(VideoSettingsProtocol.StateKind,2,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:new(10,512_000,2)))
+                                    throw new IOException("Unexpected mixed-transfer video settings state");
+                                configuredControl.TrySetResult();
+                            }
+                            else
+                            {
+                                var result = await client.ProbeQuicRecovery(reply, running.Token);
+                                await Wire.Write(client.Control, result, running.Token);
+                            }
+                            reply = await Wire.Read(client.Control, running.Token);
                         }
-                        else
-                        {
-                            var result = await client.ProbeQuicRecovery(reply, running.Token);
-                            await Wire.Write(client.Control, result, running.Token);
-                        }
-                        reply = await Wire.Read(client.Control, running.Token);
+                        if (reply.Kind != "pong-v2" || reply.Sequence != sequence) throw new IOException("Control failed during transfer");
+                        rtt.Add(timer.Elapsed.TotalMilliseconds); await Task.Delay(25, running.Token);
                     }
-                    if (reply.Kind != "pong-v2" || reply.Sequence != sequence) throw new IOException("Control failed during transfer");
-                    rtt.Add(timer.Elapsed.TotalMilliseconds); await Task.Delay(25, running.Token);
-                }
                 }
                 catch (Exception error) { configuredControl.TrySetException(error); throw; }
             });

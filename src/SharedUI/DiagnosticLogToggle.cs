@@ -2,7 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Diagnostics;
 
 namespace RelaxDesk.SharedUI;
 

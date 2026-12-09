@@ -4,37 +4,57 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 public static class LocalAgentPipe
 {
     public const string Name="RelaxDesk.SessionBroker.v1",ServiceName="RelaxDeskBroker";
-    const string AdminPrefix = "RelaxDesk.AdminInput.";
+    private const string AdminPrefix = "RelaxDesk.AdminInput.";
     public const uint ClientAccess=0x0012019B; // Individual rights: excludes FILE_CREATE_PIPE_INSTANCE (4).
-    [StructLayout(LayoutKind.Sequential)] struct SecurityAttributes{public int Length;public nint Descriptor;public int Inherit;}
-    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text,uint revision,out nint descriptor,out uint bytes);
-    [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
-    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafePipeHandle CreateNamedPipe(string name,uint mode,uint pipeMode,uint instances,uint output,uint input,uint timeout,ref SecurityAttributes attributes);
-    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafePipeHandle CreateFile(string name,uint access,uint share,nint security,uint disposition,uint flags,nint template);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe,out uint pid);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetNamedPipeClientSessionId(SafePipeHandle pipe,out uint session);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint pid);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe,out uint session);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern SafeProcessHandle OpenProcess(uint access,bool inherit,uint pid);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes{public int Length;public nint Descriptor;public int Inherit;}
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text,uint revision,out nint descriptor,out uint bytes);
+    [DllImport("kernel32.dll")]
+    private static extern nint LocalFree(nint memory);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern SafePipeHandle CreateNamedPipe(string name,uint mode,uint pipeMode,uint instances,uint output,uint input,uint timeout,ref SecurityAttributes attributes);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern SafePipeHandle CreateFile(string name,uint access,uint share,nint security,uint disposition,uint flags,nint template);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe,out uint pid);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool GetNamedPipeClientSessionId(SafePipeHandle pipe,out uint session);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint pid);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe,out uint session);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern SafeProcessHandle OpenProcess(uint access,bool inherit,uint pid);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, [Out] char[] image, ref uint length);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern bool ProcessIdToSessionId(uint pid,out uint session);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(SafeProcessHandle process,uint access,out SafeAccessTokenHandle token);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(SafeAccessTokenHandle token,int information,out uint value,uint size,out uint returned);
-    [DllImport("advapi32.dll",EntryPoint="GetTokenInformation",SetLastError=true)] static extern bool QueryTokenBuffer(SafeAccessTokenHandle token,int information,nint buffer,uint size,out uint returned);
-    [DllImport("advapi32.dll")] static extern nint GetSidSubAuthorityCount(nint sid);
-    [DllImport("advapi32.dll")] static extern nint GetSidSubAuthority(nint sid,uint index);
+    private static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, [Out] char[] image, ref uint length);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool ProcessIdToSessionId(uint pid,out uint session);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool OpenProcessToken(SafeProcessHandle process,uint access,out SafeAccessTokenHandle token);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool GetTokenInformation(SafeAccessTokenHandle token,int information,out uint value,uint size,out uint returned);
+    [DllImport("advapi32.dll",EntryPoint="GetTokenInformation",SetLastError=true)]
+    private static extern bool QueryTokenBuffer(SafeAccessTokenHandle token,int information,nint buffer,uint size,out uint returned);
+    [DllImport("advapi32.dll")]
+    private static extern nint GetSidSubAuthorityCount(nint sid);
+    [DllImport("advapi32.dll")]
+    private static extern nint GetSidSubAuthority(nint sid,uint index);
     [DllImport("kernel32.dll")] internal static extern uint WaitForSingleObject(SafeProcessHandle process,uint milliseconds);
-    [DllImport("wtsapi32.dll",EntryPoint="WTSQuerySessionInformationW",SetLastError=true)] static extern bool QuerySession(nint server,uint session,int info,out nint memory,out uint bytes);
-    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(nint memory);
-    static void Check(bool result){if(!result)throw new Win32Exception(Marshal.GetLastWin32Error());}
+    [DllImport("wtsapi32.dll",EntryPoint="WTSQuerySessionInformationW",SetLastError=true)]
+    private static extern bool QuerySession(nint server,uint session,int info,out nint memory,out uint bytes);
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(nint memory);
+
+    private static void Check(bool result){if(!result)throw new Win32Exception(Marshal.GetLastWin32Error());}
     public static string CanonicalUser(string user)
     {
         var sid=new SecurityIdentifier(user);
@@ -45,7 +65,8 @@ public static class LocalAgentPipe
     {
         if(name!=Name&&!(name.StartsWith("RelaxDesk.Test.",StringComparison.Ordinal)&&SessionAgentProtocol.Identifier(name[15..])))throw new ArgumentException("Invalid local agent pipe name");
     }
-    static string AdminName(Guid grant) => grant == Guid.Empty
+
+    private static string AdminName(Guid grant) => grant == Guid.Empty
         ? throw new ArgumentException("A non-empty administrator grant is required", nameof(grant))
         : AdminPrefix + grant.ToString("N");
 
@@ -93,7 +114,7 @@ public static class LocalAgentPipe
         }
     }
 
-    static uint CoordinatorIntegrity(SafeAccessTokenHandle token)
+    private static uint CoordinatorIntegrity(SafeAccessTokenHandle token)
     {
         const int tokenIntegrityLevel = 25;
         _ = QueryTokenBuffer(token, tokenIntegrityLevel, 0, 0, out uint size);
@@ -212,7 +233,7 @@ public static class LocalAgentPipe
         }
     }
 
-    static void RequirePeer(uint pid, uint session, int expectedPid)
+    private static void RequirePeer(uint pid, uint session, int expectedPid)
     {
         bool ownKnown = ProcessIdToSessionId((uint)Environment.ProcessId, out uint ownSession);
         int ownError = ownKnown ? 0 : Marshal.GetLastWin32Error();
@@ -235,7 +256,7 @@ public static class LocalAgentPipe
         return CreateServerCore(name, SecurityDescriptor(user, server), first, 9);
     }
 
-    static NamedPipeServerStream CreateServerCore(string name, string sddl, bool first, uint instances, uint bufferSize=4096)
+    private static NamedPipeServerStream CreateServerCore(string name, string sddl, bool first, uint instances, uint bufferSize=4096)
     {
         Check(ConvertStringSecurityDescriptorToSecurityDescriptor(sddl,1,out var descriptor,out _));
         try
@@ -253,7 +274,7 @@ public static class LocalAgentPipe
         return await ConnectCore(name, 0x20000, ct);
     }
 
-    static async Task<NamedPipeClientStream> ConnectCore(string name, uint impersonationLevel, CancellationToken ct)
+    private static async Task<NamedPipeClientStream> ConnectCore(string name, uint impersonationLevel, CancellationToken ct)
     {
         while(true)
         {

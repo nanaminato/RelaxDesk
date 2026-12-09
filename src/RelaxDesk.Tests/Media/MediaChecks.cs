@@ -1,5 +1,10 @@
 using System.Buffers.Binary;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Media;
 
 internal static class MediaChecks
 {
@@ -103,11 +108,11 @@ internal static class MediaChecks
         for (int y = 0; y < 64; y++)
             sourceBgra.AsSpan(y * width * 4, 64 * 4).CopyTo(expectedAfterMove.AsSpan((y * width + 32) * 4, 64 * 4));
         for (int y = 0; y < 64; y++)
-            for (int x = 0; x < 32; x++)
-            {
-                int idx = (y * width + x) * 4;
-                expectedAfterMove[idx] = 200; expectedAfterMove[idx + 1] = 100; expectedAfterMove[idx + 2] = 50; expectedAfterMove[idx + 3] = 255;
-            }
+        for (int x = 0; x < 32; x++)
+        {
+            int idx = (y * width + x) * 4;
+            expectedAfterMove[idx] = 200; expectedAfterMove[idx + 1] = 100; expectedAfterMove[idx + 2] = 50; expectedAfterMove[idx + 3] = 255;
+        }
         var dirtyPatch = RegionCompensationProtocol.CreatePatch(expectedAfterMove, width, height, new(0, 0, 32, 64));
         var compensation = new RegionCompensationPacket(1, 2, 10, 1, width, height, [move], [dirtyPatch]);
         byte[] encodedComp = RegionCompensationProtocol.Encode(compensation);

@@ -5,15 +5,18 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
     [StructLayout(LayoutKind.Sequential)]
-    struct ProbeCursorInfo
+    private struct ProbeCursorInfo
     {
         public uint Size, Flags;
         public nint Cursor;
@@ -22,12 +25,12 @@ public sealed partial class ViewerWindow
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool GetCursorInfo(ref ProbeCursorInfo info);
+    private static extern bool GetCursorInfo(ref ProbeCursorInfo info);
 
     [DllImport("user32.dll", EntryPoint = "LoadCursorW")]
-    static extern nint LoadProbeCursor(nint instance, nint id);
+    private static extern nint LoadProbeCursor(nint instance, nint id);
 
-    sealed record ProbeCursorSample(string ExpectedMode, string? BitmapSha256, string Displayed);
+    private sealed record ProbeCursorSample(string ExpectedMode, string? BitmapSha256, string Displayed);
 
     // Explicit real-host probe. Requires an existing saved credential and pin;
     // stores bounded cursor-only metadata, never video, clipboard or credentials.

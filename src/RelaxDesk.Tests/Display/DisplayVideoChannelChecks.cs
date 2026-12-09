@@ -1,4 +1,9 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Display;
 
 internal static class DisplayVideoChannelChecks
 {
@@ -81,7 +86,7 @@ internal static class DisplayVideoChannelChecks
         return 18;
     }
 
-    static async Task Reject(Func<Task> operation)
+    private static async Task Reject(Func<Task> operation)
     {
         try { await operation(); }
         catch (InvalidDataException) { return; }

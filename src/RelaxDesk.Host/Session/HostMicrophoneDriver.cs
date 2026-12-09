@@ -1,8 +1,9 @@
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Windows.Audio;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Session;
 
 internal sealed record HostMicrophoneDriver(string PublicKey, string TlsFingerprint, Func<Task<bool>> IsTrusted)
 {

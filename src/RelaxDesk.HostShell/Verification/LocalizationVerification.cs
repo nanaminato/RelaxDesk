@@ -4,8 +4,10 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.HostShell.Verification;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
@@ -44,7 +46,7 @@ internal sealed partial class HostWindow
                     Check(Equals(window.serviceSettings.InstallService.Content,manager.Get("Ui.ServiceSettingsView.Text173")));
                     Check(Equals(window.serviceSettings.InstallMicrophone.Content, manager.Get("Host.Microphone.Install")));
                     Check(Equals(window.serviceSettings.RemoveMicrophone.Content, manager.Get("Host.Microphone.Remove")));
-                    Check(window.serviceSettings.MicrophoneMaintenanceStatus.Text == manager.Get(RelaxDesk.Windows.VirtualMicrophoneDevice.PlatformSupported
+                    Check(window.serviceSettings.MicrophoneMaintenanceStatus.Text == manager.Get(VirtualMicrophoneDevice.PlatformSupported
                         ? "Host.Microphone.PackageUnavailable" : "Host.Microphone.PlatformUnsupported"));
                     Check(Equals(window._trustedDeviceSettings.Forget.Content,manager.Get("Ui.HostTrustedDevices.Text245")));
                     Check(window.loginOverview.Text==(window._loginSettings.UserName.Text.Length==0

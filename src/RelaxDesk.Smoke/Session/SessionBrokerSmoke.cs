@@ -1,17 +1,23 @@
-using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
+using System.Security.Principal;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Smoke.Support;
+
+namespace RelaxDesk.Smoke.Session;
 
 internal static class SessionBrokerSmoke
 {
-    sealed class ProofClock : TimeProvider
+    private sealed class ProofClock : TimeProvider
     {
         internal long Ticks;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -19,8 +25,9 @@ internal static class SessionBrokerSmoke
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern nint CommandLineToArgvW(string command, out int count);
-    [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
+    private static extern nint CommandLineToArgvW(string command, out int count);
+    [DllImport("kernel32.dll")]
+    private static extern nint LocalFree(nint memory);
     public static async Task Run(string application)
     {
         int count=0;void Check(bool condition){if(!condition)throw new IOException($"Broker IPC check {count+1} failed");count++;}
@@ -28,20 +35,20 @@ internal static class SessionBrokerSmoke
         var requester = new SessionAgentIdentity("S-1-5-21-1-2-3-1001", 2, 10);
         await VerifyConsoleRecovery(requester, Check);
         Check(LockedConsoleRecovery.Decide(requester, requester.User, 2, 0, null, null) ==
-            LockedConsoleRecovery.Action.AlreadyAttached);
+              LockedConsoleRecovery.Action.AlreadyAttached);
         Check(LockedConsoleRecovery.Decide(requester, requester.User, 1, 4, 1, false) ==
-            LockedConsoleRecovery.Action.Attach);
+              LockedConsoleRecovery.Action.Attach);
         Check(LockedConsoleRecovery.Decide(requester, requester.User, 1, 4, 0, false) ==
-            LockedConsoleRecovery.Action.Attach);
+              LockedConsoleRecovery.Action.Attach);
         foreach (var (owner, console, sourceState, targetState, occupied) in
-            new (string?, uint, int?, int?, bool?)[]
-            {
-                (null, 1, 4, 1, false), ("other", 1, 4, 1, false),
-                (requester.User, 0, 4, 1, false), (requester.User, uint.MaxValue, 4, 1, false),
-                (requester.User, 1, 4, 1, true), (requester.User, 1, 4, 1, null),
-                (requester.User, 1, 4, 4, false), (requester.User, 1, 0, 1, false),
-                (requester.User, 2, 4, null, null)
-            })
+                 new (string?, uint, int?, int?, bool?)[]
+                 {
+                     (null, 1, 4, 1, false), ("other", 1, 4, 1, false),
+                     (requester.User, 0, 4, 1, false), (requester.User, uint.MaxValue, 4, 1, false),
+                     (requester.User, 1, 4, 1, true), (requester.User, 1, 4, 1, null),
+                     (requester.User, 1, 4, 4, false), (requester.User, 1, 0, 1, false),
+                     (requester.User, 2, 4, null, null)
+                 })
         {
             try
             {
@@ -298,10 +305,10 @@ internal static class SessionBrokerSmoke
             Check(!replacement.IsConnected);
         string fixtureExecutable = Path.GetFullPath(application);
         foreach (Exception failure in new Exception[]
-        {
-            new SecurityException("Missing protected deployment"),
-            new UnauthorizedAccessException("Protected deployment is unreadable")
-        })
+                 {
+                     new SecurityException("Missing protected deployment"),
+                     new UnauthorizedAccessException("Protected deployment is unreadable")
+                 })
         {
             var deniedGrant = Guid.NewGuid();
             try
@@ -456,10 +463,10 @@ internal static class SessionBrokerSmoke
         }
     }
 
-    static async Task VerifyConsoleRecovery(SessionAgentIdentity requester, Action<bool> check)
+    private static async Task VerifyConsoleRecovery(SessionAgentIdentity requester, Action<bool> check)
     {
         foreach (string scenario in new[] { "recover", "initial-handoff", "busy", "unsupported", "already-attached", "occupied", "revoked",
-            "other-console", "other-owner", "cancelled" })
+                     "other-console", "other-owner", "cancelled" })
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             uint? console = scenario == "initial-handoff" ? null : scenario == "already-attached" ? requester.SessionId : 1;
@@ -524,7 +531,7 @@ internal static class SessionBrokerSmoke
         }
     }
 
-    static async Task VerifyLockScreenHandoff(Action<bool> check)
+    private static async Task VerifyLockScreenHandoff(Action<bool> check)
     {
         string pipeName = "RelaxDesk.Test." + Guid.NewGuid().ToString("N");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -576,11 +583,11 @@ internal static class SessionBrokerSmoke
         check(await input.Send(new("move"), token, 1));
         var transition = await connection.Capture(display, token);
         check(transition.Kind == ServiceDesktopKind.Transition && connection.InputEpoch == 0 &&
-            !connection.TryConfirmDisplayed(1) && !connection.TryConfirmDisplayed(2));
+              !connection.TryConfirmDisplayed(1) && !connection.TryConfirmDisplayed(2));
         check(!await input.Send(new("move"), token, 1) && !await input.Send(new("move"), token, 2));
         var unlocked = await connection.Capture(display, token);
         check(unlocked.Kind == ServiceDesktopKind.Default && connection.InputEpoch == 0 &&
-            !connection.TryConfirmDisplayed(1) && connection.TryConfirmDisplayed(2) && connection.InputEpoch == 2);
+              !connection.TryConfirmDisplayed(1) && connection.TryConfirmDisplayed(2) && connection.InputEpoch == 2);
         check(!await input.Send(new("move"), token, 1) && await input.Send(new("move"), token, 2));
         await input.End(token);
         await inputWorker;

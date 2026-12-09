@@ -1,5 +1,6 @@
 using RelaxDesk.Core.Localization;
-namespace RelaxDesk.Core;
+
+namespace RelaxDesk.Core.Display;
 
 public sealed record DisplayBounds(int X,int Y,int Width,int Height)
 {

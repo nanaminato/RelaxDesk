@@ -2,28 +2,31 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Input;
 
 public sealed record WindowsInputToken(bool Elevated, bool UiAccess, int IntegrityRid);
 
 public static class WindowsInputPrivilege
 {
-    enum TokenInformation { Elevation = 20, IntegrityLevel = 25, UiAccess = 26 }
+    private enum TokenInformation { Elevation = 20, IntegrityLevel = 25, UiAccess = 26 }
 
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool GetTokenInformation(SafeAccessTokenHandle token, TokenInformation information,
+    private static extern bool GetTokenInformation(SafeAccessTokenHandle token, TokenInformation information,
         nint buffer, uint size, out uint required);
 
     [DllImport("advapi32.dll")]
-    static extern nint GetSidSubAuthorityCount(nint sid);
+    private static extern nint GetSidSubAuthorityCount(nint sid);
 
     [DllImport("advapi32.dll")]
-    static extern nint GetSidSubAuthority(nint sid, uint index);
+    private static extern nint GetSidSubAuthority(nint sid, uint index);
 
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint process);
 
     public static string ForegroundDiagnostic()
     {
@@ -41,7 +44,7 @@ public static class WindowsInputPrivilege
         return ReadToken(identity.AccessToken);
     }
 
-    static WindowsInputToken ReadToken(SafeAccessTokenHandle token) =>
+    private static WindowsInputToken ReadToken(SafeAccessTokenHandle token) =>
         new(Read(token, TokenInformation.Elevation, Marshal.ReadInt32) != 0,
             Read(token, TokenInformation.UiAccess, Marshal.ReadInt32) != 0,
             Read(token, TokenInformation.IntegrityLevel, ReadIntegrity));
@@ -82,7 +85,7 @@ public static class WindowsInputPrivilege
     internal static bool AllowsSystemHost(WindowsInputToken token) => WindowsDesktopSwitch.IsLocalSystemProcess && token.IntegrityRid >= 0x4000;
     internal static bool AllowsElevatedWorker(WindowsInputToken token) => token.Elevated && !token.UiAccess && token.IntegrityRid == 0x3000;
 
-    static int ReadIntegrity(nint buffer)
+    private static int ReadIntegrity(nint buffer)
     {
         nint sid = Marshal.ReadIntPtr(buffer);
         int count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
@@ -90,7 +93,7 @@ public static class WindowsInputPrivilege
         return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(count - 1)));
     }
 
-    static int Read(SafeAccessTokenHandle token, TokenInformation information, Func<nint, int> parse)
+    private static int Read(SafeAccessTokenHandle token, TokenInformation information, Func<nint, int> parse)
     {
         GetTokenInformation(token, information, 0, 0, out uint size);
         if (size is < 4 or > 4096) throw new IOException("Unable to read Windows token information.");

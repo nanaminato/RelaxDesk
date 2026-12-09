@@ -6,10 +6,14 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using RelaxDesk.Core;
-using RelaxDesk.Host;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Host.Session;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Session;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class MicrophoneSmoke
 {
@@ -57,7 +61,7 @@ internal static class MicrophoneSmoke
             throw new IOException("Missing WASAPI endpoint did not report bounded recovery without audio");
         }
         catch (MicrophoneDeviceUnavailableException) when (!deadline.IsCancellationRequested &&
-            elapsed.Elapsed >= TimeSpan.FromSeconds(10) && output.Length == 0)
+                                                           elapsed.Elapsed >= TimeSpan.FromSeconds(10) && output.Length == 0)
         {
             Console.WriteLine($"PASS WASAPI missing endpoint recovered no audio and timed out after {elapsed.Elapsed.TotalSeconds:F1} s");
         }
@@ -82,7 +86,7 @@ internal static class MicrophoneSmoke
         static string MissingEndpoint() => "{0.0.1.00000000}." + Guid.NewGuid().ToString("B");
     }
 
-    static bool CheckEndpoint(bool expectSignal, int? toneHz, int seconds, bool virtualEndpoint,
+    private static bool CheckEndpoint(bool expectSignal, int? toneHz, int seconds, bool virtualEndpoint,
         string? deviceId, bool raw, bool exclusive, bool formatOnly = false)
     {
         var duration = TimeSpan.FromSeconds(seconds);
@@ -148,7 +152,7 @@ internal static class MicrophoneSmoke
                 if (timings is not null)
                     Console.WriteLine($"{label} WASAPI buffer_frames={capture.CaptureBufferFrames} mmcss={capture.HasAudioScheduling}");
                 Console.WriteLine($"{label} WASAPI ready utc={DateTimeOffset.UtcNow:O} duration_seconds={seconds} mode={mode}" +
-                    (toneHz is int expectedFrequency ? $" tone_hz={expectedFrequency}" : ""));
+                                  (toneHz is int expectedFrequency ? $" tone_hz={expectedFrequency}" : ""));
                 var elapsed = Stopwatch.StartNew();
                 while (elapsed.Elapsed < duration)
                 {
@@ -169,7 +173,7 @@ internal static class MicrophoneSmoke
                     }
                 }
                 passed = notifications >= 2 && samples >= (seconds - 1) * MicrophoneProtocol.SampleRate &&
-                    (expectSignal ? nonzero > 0 : nonzero == 0 && discontinuities == 0);
+                         (expectSignal ? nonzero > 0 : nonzero == 0 && discontinuities == 0);
                 if (tone is not null) passed &= tone.Matches >= 25 * (seconds - 1) && tone.MaximumGap <= 25 && discontinuities == 0;
                 Console.WriteLine($"{label} WASAPI utc={DateTimeOffset.UtcNow:O} notifications={notifications} samples={samples} nonzero={nonzero} discontinuities={discontinuities} tone_frames={tone?.Matches ?? 0} max_tone_gap_frames={tone?.MaximumGap ?? 0} result={(passed ? "PASS" : "FAIL")}");
                 if (timings is not null)
@@ -209,12 +213,12 @@ internal static class MicrophoneSmoke
         return passed;
     }
 
-    sealed class ToneProbe
+    private sealed class ToneProbe
     {
-        readonly double[] _sine = new double[MicrophoneProtocol.SamplesPerFrame];
-        readonly double[] _cosine = new double[MicrophoneProtocol.SamplesPerFrame];
-        int _index, _consecutiveMisses;
-        double _real, _imaginary, _energy;
+        private readonly double[] _sine = new double[MicrophoneProtocol.SamplesPerFrame];
+        private readonly double[] _cosine = new double[MicrophoneProtocol.SamplesPerFrame];
+        private int _index, _consecutiveMisses;
+        private double _real, _imaginary, _energy;
         public int Matches { get; private set; }
         public int MaximumGap { get; private set; }
 
@@ -500,7 +504,7 @@ internal static class MicrophoneSmoke
             $"PASS synthetic microphone Opus + pinned TLS loopback frames={samples} codec_ms_p95={timings[(int)(samples * .95) - 1]:F3} cpu_ms={cpu:F1} payload_kbit_s={payload * 8d / (samples * 20):F1} working_set_mib={process.WorkingSet64 / 1048576d:F1} opus_bytes={new FileInfo(library).Length} tls_first_send_to_fixture_sink_ms={loopbackMs:F1}"));
     }
 
-    static async Task CheckAttachmentTargetChange()
+    private static async Task CheckAttachmentTargetChange()
     {
         var desktop = new WindowsSessionSnapshot(1, 0, true, "Default", "Default", Locked: false, ConsoleSessionId: 1);
         if (!HostMicrophoneTarget.AllowsCapture(desktop, desktop) ||
@@ -549,7 +553,7 @@ internal static class MicrophoneSmoke
             throw new IOException("Pending microphone attachment retained its lease after desktop loss");
     }
 
-    static void WriteProducerFixture(string path, List<byte[]> requests)
+    private static void WriteProducerFixture(string path, List<byte[]> requests)
     {
         using var writer = new BinaryWriter(File.Create(path));
         foreach (byte[] request in requests)
@@ -559,7 +563,7 @@ internal static class MicrophoneSmoke
         }
     }
 
-    static async Task CheckCaptureBoundary(string? fixturePath, bool bufferedBacklog = false)
+    private static async Task CheckCaptureBoundary(string? fixturePath, bool bufferedBacklog = false)
     {
         using var stream = new OpenMicrophoneFixture();
         using var encoder = new MicrophoneOpusEncoder();
@@ -604,7 +608,7 @@ internal static class MicrophoneSmoke
         if (fixturePath is not null) WriteProducerFixture(fixturePath, requests);
     }
 
-    static async Task CheckInvalidOpusFrame()
+    private static async Task CheckInvalidOpusFrame()
     {
         using var stream = new OpenMicrophoneFixture();
         using var encoder = new MicrophoneOpusEncoder();
@@ -637,7 +641,7 @@ internal static class MicrophoneSmoke
         throw new IOException("Repeated malformed Opus frames did not close the attachment");
     }
 
-    static async Task CheckIdleAttachment()
+    private static async Task CheckIdleAttachment()
     {
         using var stream = new OpenMicrophoneFixture();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -651,12 +655,12 @@ internal static class MicrophoneSmoke
         throw new IOException("An idle microphone attachment did not close and clear its sink");
     }
 
-    sealed class OpenMicrophoneFixture : MemoryStream
+    private sealed class OpenMicrophoneFixture : MemoryStream
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
             Position < Length ? base.ReadAsync(buffer, cancellationToken) : WaitForStop(cancellationToken);
 
-        static async ValueTask<int> WaitForStop(CancellationToken cancellationToken)
+        private static async ValueTask<int> WaitForStop(CancellationToken cancellationToken)
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return 0;

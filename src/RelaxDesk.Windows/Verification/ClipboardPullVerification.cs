@@ -4,19 +4,27 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class ClipboardPullVerification
 {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    delegate int ReadStream(nint stream, nint buffer, int length, out int read);
+    private delegate int ReadStream(nint stream, nint buffer, int length, out int read);
 
-    [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref STGMEDIUM medium);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClipboardFormat(string name);
-    [DllImport("kernel32.dll")] static extern nint GlobalLock(nint memory);
-    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint memory);
+    [DllImport("ole32.dll")]
+    private static extern void ReleaseStgMedium(ref STGMEDIUM medium);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern ushort RegisterClipboardFormat(string name);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalLock(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern bool GlobalUnlock(nint memory);
 
     public static async Task Run(string fixtures)
     {
@@ -80,7 +88,7 @@ public static class ClipboardPullVerification
         }
     }
 
-    static async Task VerifyFailedHash(string directory, CancellationToken ct)
+    private static async Task VerifyFailedHash(string directory, CancellationToken ct)
     {
         var spool = new ClipboardReadSpool(2);
         var root = new WindowsFileRoot(directory);
@@ -105,7 +113,7 @@ public static class ClipboardPullVerification
         Console.WriteLine("PASS failed SHA-256 blocks delivery of the final range");
     }
 
-    static async Task<TcpClient> Connect(TcpClient sink, CancellationToken ct)
+    private static async Task<TcpClient> Connect(TcpClient sink, CancellationToken ct)
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -119,7 +127,7 @@ public static class ClipboardPullVerification
         finally { listener.Stop(); }
     }
 
-    static Task RunSta(Action test)
+    private static Task RunSta(Action test)
     {
         var result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -138,7 +146,7 @@ public static class ClipboardPullVerification
         return result.Task;
     }
 
-    static void VerifyDirection(ClipboardFileSources source, string sourceDir, string destinationDir,
+    private static void VerifyDirection(ClipboardFileSources source, string sourceDir, string destinationDir,
         FileTransferClient client, AccessGate gate, CancellationToken ct, string direction, Func<ClipboardPasteProgress?>? sender = null)
     {
         const int length = 80 * 1024 * 1024;
@@ -301,7 +309,7 @@ public static class ClipboardPullVerification
         Console.WriteLine($"PASS {direction}: live progress and speed, cancelled before completion, channel reusable");
     }
 
-    static FORMATETC Format(string name, TYMED medium, int index) => new()
+    private static FORMATETC Format(string name, TYMED medium, int index) => new()
     {
         cfFormat = unchecked((short)RegisterClipboardFormat(name)),
         dwAspect = DVASPECT.DVASPECT_CONTENT,

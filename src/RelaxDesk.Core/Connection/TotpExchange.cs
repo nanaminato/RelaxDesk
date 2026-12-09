@@ -1,7 +1,8 @@
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public sealed record TotpAnswer(string Code, bool RememberDevice)
 {

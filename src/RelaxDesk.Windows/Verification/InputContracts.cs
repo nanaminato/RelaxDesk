@@ -1,7 +1,8 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Windows.Input;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class InputContracts
 {

@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 /// <summary>
 /// Narrow loopback relay. The Windows RDP client refuses a connection whose
@@ -13,15 +13,15 @@ namespace RelaxDesk.Core;
 public sealed class LoopbackTcpRelay : IAsyncDisposable
 {
     public const int MaxConnections = 8;
-    readonly TcpListener _listener;
-    readonly CancellationTokenSource _stop = new();
-    readonly List<Task> _transfers = new();
-    readonly object _sync = new();
-    readonly int _targetPort;
-    int _accepted, _active, _disposed, _lastTargetSourcePort, _listening = 1;
-    Task _accept = Task.CompletedTask;
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly List<Task> _transfers = new();
+    private readonly object _sync = new();
+    private readonly int _targetPort;
+    private int _accepted, _active, _disposed, _lastTargetSourcePort, _listening = 1;
+    private Task _accept = Task.CompletedTask;
 
-    LoopbackTcpRelay(TcpListener listener, int targetPort, int listenPort)
+    private LoopbackTcpRelay(TcpListener listener, int targetPort, int listenPort)
     {
         this._listener = listener;
         this._targetPort = targetPort;
@@ -52,7 +52,7 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
         return relay;
     }
 
-    async Task AcceptLoop(CancellationToken token)
+    private async Task AcceptLoop(CancellationToken token)
     {
         while (IsListening && !token.IsCancellationRequested)
         {
@@ -79,7 +79,7 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
         }
     }
 
-    async Task Transfer(TcpClient client, CancellationToken token)
+    private async Task Transfer(TcpClient client, CancellationToken token)
     {
         using (client)
         {
@@ -108,7 +108,7 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
         }
     }
 
-    static async Task Copy(NetworkStream from, NetworkStream to, CancellationToken token)
+    private static async Task Copy(NetworkStream from, NetworkStream to, CancellationToken token)
     {
         byte[] buffer = new byte[16 * 1024];
         try

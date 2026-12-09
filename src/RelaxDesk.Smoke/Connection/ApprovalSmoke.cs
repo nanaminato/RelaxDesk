@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Smoke.Support;
+
+namespace RelaxDesk.Smoke.Connection;
 
 internal static class ApprovalSmoke
 {

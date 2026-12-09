@@ -3,22 +3,27 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Windows;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Viewer.Session;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Verification;
+
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    DeviceRelayTarget? _relayTarget;
-    string SessionEndpoint => _relayTarget is { } route ? $"{Strings.Get("Directory.DeviceId")} {route.DeviceId}" : host.Text;
+    private DeviceRelayTarget? _relayTarget;
+    private string SessionEndpoint => _relayTarget is { } route ? $"{Strings.Get("Directory.DeviceId")} {route.DeviceId}" : host.Text;
 
-    bool _optionsExpanded, _desktopView, _managedClipboardBusy;
-    Rect _connectionBounds;
-    WindowState _connectionWindowState;
-    readonly ConnectionBarPreferences _connectionBarPreferences = new();
+    private bool _optionsExpanded, _desktopView, _managedClipboardBusy;
+    private Rect _connectionBounds;
+    private WindowState _connectionWindowState;
+    private readonly ConnectionBarPreferences _connectionBarPreferences = new();
 
-    void ConfigureInterface()
+    private void ConfigureInterface()
     {
         InitializeComponent();
         openDirectory.Click += (_, _) =>
@@ -63,7 +68,7 @@ public sealed partial class ViewerWindow
         ConfigureLanguageSelector();
     }
 
-    void SetRelayTarget(DeviceRelayTarget? target)
+    private void SetRelayTarget(DeviceRelayTarget? target)
     {
         _relayTarget = target;
         directEndpointRow.Visibility = target is null ? Visibility.Visible : Visibility.Collapsed;
@@ -78,7 +83,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    void ConfigureLanguageSelector()
+    private void ConfigureLanguageSelector()
     {
         var manager = LocalizationManager.Current;
         languageSelector.ItemsSource = manager.AvailableLanguages;
@@ -115,18 +120,20 @@ public sealed partial class ViewerWindow
         LocalizedText.Bind(optionsButton,"Content",expanded ? "Viewer.HideOptions" : "Viewer.ShowOptions");
         Height = Math.Min(expanded ? 610 : 480, SystemParameters.WorkArea.Height);
     }
-    SessionToolbar? _sessionToolbar;
+
+    private SessionToolbar? _sessionToolbar;
     internal SessionToolbar? Toolbar => _sessionToolbar;
     internal bool DesktopFillsClient => windowToolbar.Visibility == Visibility.Collapsed && connectionFooter.Visibility == Visibility.Collapsed;
     internal void AddToolbarTestSurface(NativeVideoHost surface) => renderPanel.Children.Add(surface);
     internal bool ConnectionPanelVisible => connectionOverlay.Visibility == Visibility.Visible;
     internal bool BasicConnectionReady => host.IsVisible && port.IsVisible && pinnedConnection.IsChecked != true;
     internal void SetConnectionText(string text) => invitation.Text = text;
-    Task<bool> ConfirmPasswordServer(string pin, CancellationToken cancellation) =>
+
+    private Task<bool> ConfirmPasswordServer(string pin, CancellationToken cancellation) =>
         ConfirmAdmissionDecision(Strings.Format("Ui.ViewerWindow.Text457", pin),
             "Ui.ViewerWindow.Text344", "Admission.Continue", cancellation);
 
-    Task<TotpAnswer?> RequestTotpCode(CancellationToken ct)
+    private Task<TotpAnswer?> RequestTotpCode(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var panel = new StackPanel { Width = 400, Margin = new Thickness(20) };
@@ -153,12 +160,13 @@ public sealed partial class ViewerWindow
         ct.ThrowIfCancellationRequested();
         return Task.FromResult<TotpAnswer?>(accepted ? new(input.Text.Trim(), remember.IsChecked == true) : null);
     }
-    Task<bool> ConfirmSessionTakeover(CancellationToken ct) => ConfirmSessionTakeover(ct, "Admission.TakeoverBody");
 
-    Task<bool> ConfirmSessionTakeover(CancellationToken ct, string body) =>
+    private Task<bool> ConfirmSessionTakeover(CancellationToken ct) => ConfirmSessionTakeover(ct, "Admission.TakeoverBody");
+
+    private Task<bool> ConfirmSessionTakeover(CancellationToken ct, string body) =>
         ConfirmAdmissionDecision(Strings.Get(body), "Admission.TakeoverTitle", "Admission.TakeoverAction", ct);
 
-    Task<bool> ConfirmAdmissionDecision(string body, string title, string action, CancellationToken ct)
+    private Task<bool> ConfirmAdmissionDecision(string body, string title, string action, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var panel = new StackPanel { Margin = new Thickness(20) };
@@ -177,10 +185,10 @@ public sealed partial class ViewerWindow
         return Task.FromResult(result);
     }
 
-    void ApplyInvitation()
+    private void ApplyInvitation()
     {
         if (string.IsNullOrWhiteSpace(invitation.Text)) return;
-        var code = RelaxDesk.Core.ConnectionInvitation.Parse(invitation.Text);
+        var code = ConnectionInvitation.Parse(invitation.Text);
         if (_smoke is not null && (code.Host != _smoke.Host || code.Port != _smoke.Port)) throw new InvalidOperationException("Smoke invitation endpoint mismatch");
         host.Text = code.Host; port.Text = code.Port.ToString(); fingerprint.Text = code.Fingerprint; token.Password = code.Token;
         pinnedConnection.IsChecked = true;
@@ -235,7 +243,8 @@ public sealed partial class ViewerWindow
         UpdateViewTitle();
         if (connected) { invitation.Clear(); token.Clear(); }
     }
-    void UpdateViewTitle()
+
+    private void UpdateViewTitle()
     {
         Title = _desktopView ? _previewing ? Strings.Get("Ui.ViewerWindow.Text044") : Strings.Format("Ui.ViewerWindow.Text058", _managedName ?? SessionEndpoint) : _managedName ?? Strings.Get("Viewer.WindowTitle");
         if (_desktopView && !_previewing && _sessionPaths is { } paths)
@@ -263,7 +272,8 @@ public sealed partial class ViewerWindow
         if (!_previewing) return;
         _previewTimer?.Stop(); _previewTimer = null; _previewing = false;EndViewport(); image.Source = null; disconnect.IsEnabled = false; ShowConnectedView(false); LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text506");
     }
-    bool IsLocalPointer(double x, double y) => _sessionToolbar?.BlocksPointer(x, y) == true;
+
+    private bool IsLocalPointer(double x, double y) => _sessionToolbar?.BlocksPointer(x, y) == true;
     internal void ToggleFullScreen()
     {
         ReleaseHeldInputs();

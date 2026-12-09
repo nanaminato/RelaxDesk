@@ -1,4 +1,5 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Protocol;
 using RelaxDesk.Mobile.Media;
 
 internal static class AndroidDisplaySessionTests

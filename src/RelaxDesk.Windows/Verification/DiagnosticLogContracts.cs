@@ -1,4 +1,6 @@
-namespace RelaxDesk.Windows;
+using RelaxDesk.Windows.Diagnostics;
+
+namespace RelaxDesk.Windows.Verification;
 
 public static class DiagnosticLogContracts
 {

@@ -1,16 +1,19 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Buffers.Binary;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class FileTransferContracts
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateHardLink(string name, string existing, nint security);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle handle, uint code, byte[] input, uint inputBytes, nint output, uint outputBytes, out uint returned, nint overlapped);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLink(string name, string existing, nint security);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, byte[] input, uint inputBytes, nint output, uint outputBytes, out uint returned, nint overlapped);
     internal static void CreateFixtureJunction(string path, string target)
     {
         Directory.CreateDirectory(path);

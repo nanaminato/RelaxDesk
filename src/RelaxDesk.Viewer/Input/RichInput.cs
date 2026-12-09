@@ -1,18 +1,19 @@
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media.Imaging;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Viewer.Input;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    int _inputVersion;
-    bool _inputAuthorized;
-    long _droppedPointerMoves;
-    readonly PressedRemoteInputs _richHeld=new();
+    private int _inputVersion;
+    private bool _inputAuthorized;
+    private long _droppedPointerMoves;
+    private readonly PressedRemoteInputs _richHeld=new();
     internal Func<int, bool>? LocalKeyDownOverride;
-    static readonly (int VirtualKey, int ScanCode, bool Extended)[] PointerModifiers =
+
+    private static readonly (int VirtualKey, int ScanCode, bool Extended)[] PointerModifiers =
     [
         (0xA0, 0x2A, false), // Left Shift
         (0xA1, 0x36, false), // Right Shift
@@ -21,12 +22,14 @@ public sealed partial class ViewerWindow
         (0xA4, 0x38, false), // Left Alt
         (0xA5, 0x38, true),  // Right Alt
     ];
-    bool IsLocalKeyDown(int virtualKey) =>
+
+    private bool IsLocalKeyDown(int virtualKey) =>
         LocalKeyDownOverride is { } probe ? probe(virtualKey) : (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
-    Action? PreparePointerModifiers(bool keepHeld) =>
+
+    private Action? PreparePointerModifiers(bool keepHeld) =>
         IsActive ? SynchronizePointerModifiers(keepHeld) : null;
 
-    Action? SynchronizePointerModifiers(bool keepHeld)
+    private Action? SynchronizePointerModifiers(bool keepHeld)
     {
         if (_smoke is not null || !_inputAuthorized || !_viewportInputReady || _session is null || _session.IsCancellationRequested)
             return null;
@@ -73,29 +76,33 @@ public sealed partial class ViewerWindow
             };
         return null;
     }
-    void FocusRemoteSurface()
+
+    private void FocusRemoteSurface()
     {
         if (!_desktopView || _previewing || _smoke is not null || !IsActive || WindowState == WindowState.Minimized) return;
         if (_session is null || _session.IsCancellationRequested || _sessionToolbar?.ShortcutMenu.IsOpen == true) return;
         if (_nativeView is { Visibility: Visibility.Visible }) _nativeView.FocusInput();
         else if (image.IsVisible) image.Focus();
     }
-    void SendRich(RemoteInput input) => SendRich(input, discardOnBacklog: false);
-    bool _lockedConsoleInput;
-    void SendSecureAttention()
+
+    private void SendRich(RemoteInput input) => SendRich(input, discardOnBacklog: false);
+    private bool _lockedConsoleInput;
+
+    private void SendSecureAttention()
     {
         if (_lockedConsoleInput) SendRich(new("sas"));
     }
-    void SendPointerMove(int x, int y) => Send(0, false, x, y, discardOnBacklog: true);
 
-    void SendRich(RemoteInput input, bool discardOnBacklog, bool heldRelease = false)
+    private void SendPointerMove(int x, int y) => Send(0, false, x, y, discardOnBacklog: true);
+
+    private void SendRich(RemoteInput input, bool discardOnBacklog, bool heldRelease = false)
     {
         if(_smoke is not null||!_inputAuthorized||_inputVersion!=InputProtocol.Version||_session is null||_session.IsCancellationRequested)return;
         if(_displaySession is not null&&!_displaySession.Ready)return;
         if(!_viewportInputReady)return;
         if(!InputProtocol.Valid(input)){_session.Cancel();return;}
         string? displayId = null;
-        if (input.Kind is not ("release" or "sas") && _displayWindows.FirstOrDefault(view =>
+        if (input.Kind is not ("release" or "sas") && Enumerable.FirstOrDefault<ViewerWindow.DisplayWindow>(_displayWindows, view =>
             view.IndependentOnly && view.Window.IsActive) is { } independent)
         {
             // Key/button releases from our held state still apply to the Host
@@ -111,13 +118,15 @@ public sealed partial class ViewerWindow
         }
         _richHeld.Update(input);
     }
-    void SendRawKey(int key,nint flags,bool up)
+
+    private void SendRawKey(int key,nint flags,bool up)
     {
         if(_inputVersion!=InputProtocol.Version){Send(RemoteKeyboardKeys.Resolve(key,flags),up);return;}
         try{foreach(var input in InputProtocol.KeyMessage(key,(long)flags,up))SendRich(input);}
         catch(System.IO.InvalidDataException){_session?.Cancel();}
     }
-    bool BitmapPosition(Point point,bool dragging,bool standaloneMove=false)
+
+    private bool BitmapPosition(Point point,bool dragging,bool standaloneMove=false)
     {
         var screen = videoPanel.PointToScreen(point);
         if (IsLocalPointer(screen.X, screen.Y))
@@ -133,7 +142,8 @@ public sealed partial class ViewerWindow
             Send(0,false,x,y);
         return true;
     }
-    void ConfigurePointerInput()
+
+    private void ConfigurePointerInput()
     {
         image.MouseMove+=(_,e)=>{if(IsActive)BitmapPosition(e.GetPosition(videoPanel),Mouse.Captured==image,standaloneMove:true);};
         image.MouseDown+=(_,e)=>
@@ -159,7 +169,8 @@ public sealed partial class ViewerWindow
             e.Handled = true;
         };
     }
-    bool SendBitmapWheel(Point point, int delta, int horizontalDelta = 0)
+
+    private bool SendBitmapWheel(Point point, int delta, int horizontalDelta = 0)
     {
         if ((delta == 0 && horizontalDelta == 0) || !BitmapPosition(point, dragging: Mouse.Captured == image)) return false;
         if (IsActive && !image.IsKeyboardFocusWithin) image.Focus();
@@ -172,11 +183,13 @@ public sealed partial class ViewerWindow
         finally { cleanup?.Invoke(); }
         return true;
     }
-    void SendPointerButton(MouseButton button,bool up)
+
+    private void SendPointerButton(MouseButton button,bool up)
     {
         int number=button switch{MouseButton.Left=>1,MouseButton.Right=>2,MouseButton.Middle=>3,MouseButton.XButton1=>4,MouseButton.XButton2=>5,_=>0};
         if(number==0)return;if(_inputVersion==2)SendRich(new("button",Button:number,Up:up));else if(number<=2)Send(number==1?256:257,up);
     }
-    void ResetInputState()
+
+    private void ResetInputState()
     {_inputAuthorized=false;_inputVersion=0;_lockedConsoleInput=false;_sessionToolbar?.SetSecureAttention(null);_richHeld.ReleaseAll();_heldInputs.ReleaseAll();CloseTextInput();}
 }

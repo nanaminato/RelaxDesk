@@ -1,5 +1,6 @@
 using RelaxDesk.Mobile.Media;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
 using System.IO.Compression;
 
 if (args is ["--mobile-quic-loopback", var peer, var certificate, var privateKey, var avcFixture, .. var options] &&

@@ -2,8 +2,13 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Transport;
+
+namespace RelaxDesk.Smoke.Network;
 
 internal static class QuicDatagramSmoke
 {
@@ -50,7 +55,7 @@ internal static class QuicDatagramSmoke
         }
     }
 
-    static async Task MeasureDelivery(X509Certificate2 certificate, int bytes, int dropEvery, bool shaped,
+    private static async Task MeasureDelivery(X509Certificate2 certificate, int bytes, int dropEvery, bool shaped,
         int? sendLimit = null, bool mixedMedia = false)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -161,14 +166,14 @@ internal static class QuicDatagramSmoke
         }
     }
 
-    static string P95(List<double> samples)
+    private static string P95(List<double> samples)
     {
         samples.Sort();
         return samples.Count == 0 ? "unavailable" :
             samples[(int)Math.Ceiling(samples.Count * .95) - 1].ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    static async Task VerifyDatagrams(X509Certificate2 certificate, byte[]? pfx, byte[]? password)
+    private static async Task VerifyDatagrams(X509Certificate2 certificate, byte[]? pfx, byte[]? password)
     {
         WindowsQuicDatagrams OpenListener() => pfx is null
             ? WindowsQuicDatagrams.Listen(IPAddress.Loopback, certificate)

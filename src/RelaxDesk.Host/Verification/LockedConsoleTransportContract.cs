@@ -3,14 +3,21 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Media;
+using RelaxDesk.Host.Session;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Windows.Display;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 // Loopback-only. The worker fixture sends synthetic frames and records input
 // revisions without submitting input to Windows or using installed service state.
@@ -169,12 +176,12 @@ internal static class LockedConsoleTransportContract
         }
     }
 
-    static void Require(bool condition, string message)
+    private static void Require(bool condition, string message)
     {
         if (!condition) throw new IOException(message);
     }
 
-    static byte[] Decode(MediaFrame frame)
+    private static byte[] Decode(MediaFrame frame)
     {
         Require(frame.Codec == MediaCodec.DeflateBgra, "Unexpected fixture codec");
         using var source = new MemoryStream(frame.Data);

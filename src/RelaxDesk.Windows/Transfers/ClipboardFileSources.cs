@@ -1,17 +1,21 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transfers;
 
 // A session exposes only the files explicitly copied in Explorer and their descendants.
 public sealed class ClipboardFileSources
 {
-    const string Prefix = "RelaxDesk-Offer-";
-    const int RetainedOffers = 8;
-    sealed record Source(WindowsFileRoot Root, TransferEntry Entry);
-    sealed record Offer(string Id, Dictionary<string, Source> Sources);
-    readonly object _sync = new();
-    readonly List<Offer> _offers = [];
-    string? _latest;
+    private const string Prefix = "RelaxDesk-Offer-";
+    private const int RetainedOffers = 8;
+
+    private sealed record Source(WindowsFileRoot Root, TransferEntry Entry);
+
+    private sealed record Offer(string Id, Dictionary<string, Source> Sources);
+
+    private readonly object _sync = new();
+    private readonly List<Offer> _offers = [];
+    private string? _latest;
 
     public TransferEntry[] Latest()
     {
@@ -54,7 +58,7 @@ public sealed class ClipboardFileSources
     // Session teardown: drop every snapshot so no path survives a disconnect.
     public void Clear() { lock (_sync) { _latest=null;_offers.Clear(); } }
 
-    Offer Find(string path)
+    private Offer Find(string path)
     {
         lock (_sync)
         {
@@ -66,7 +70,7 @@ public sealed class ClipboardFileSources
         }
     }
 
-    static Source FindSource(Offer offer, string relative)
+    private static Source FindSource(Offer offer, string relative)
     {
         int separator = relative.IndexOf('/');
         string name = separator < 0 ? relative : relative[..separator];

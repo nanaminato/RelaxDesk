@@ -1,13 +1,13 @@
 using System.Security.Cryptography;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 // Device identity is proof of possession, separate from local permission
 // to share. The signature is restricted to this TLS server certificate and
 // a fresh challenge for the current connection.
 public static class DeviceIdentity
 {
-    const string P256 = "1.2.840.10045.3.1.7";
+    private const string P256 = "1.2.840.10045.3.1.7";
 
     public static string Export(ECDsa key) => Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
 
@@ -61,7 +61,7 @@ public static class DeviceIdentity
         signature.Length == 64 && key.VerifyData(Transcript(challenge, tlsFingerprint, "RelaxDesk microphone proof v1\0"u8), signature,
             HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
-    static byte[] Transcript(byte[] challenge, string tlsFingerprint, ReadOnlySpan<byte> domain)
+    private static byte[] Transcript(byte[] challenge, string tlsFingerprint, ReadOnlySpan<byte> domain)
     {
         if (challenge.Length != 32 || tlsFingerprint.Length != 64 || !tlsFingerprint.All(char.IsAsciiHexDigit))
             throw new CryptographicException("Invalid device challenge");

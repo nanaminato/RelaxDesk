@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Settings;
 
 internal sealed partial class AuthenticatorWindow : Window
 {

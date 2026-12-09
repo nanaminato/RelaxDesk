@@ -3,21 +3,21 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transport;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transport;
 
 public enum QuicTlsProvider { Schannel, OpenSsl }
 
 public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStatistics, IQuicReliableStreams
 {
-    const string Library = "RelaxDesk.Native.dll";
-    const int Retry = unchecked((int)0x800704D5);
-    const int Timeout = unchecked((int)0x800705B4);
-    static string RuntimeDll => Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "msquic.dll");
+    private const string Library = "RelaxDesk.Native.dll";
+    private const int Retry = unchecked((int)0x800704D5);
+    private const int Timeout = unchecked((int)0x800705B4);
+    private static string RuntimeDll => Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "msquic.dll");
 
     [DllImport(Library, EntryPoint = "rd_quic_tls_provider", CallingConvention = CallingConvention.Cdecl)]
-    static extern int QueryTlsProvider([MarshalAs(UnmanagedType.LPWStr)] string runtime, out uint provider);
+    private static extern int QueryTlsProvider([MarshalAs(UnmanagedType.LPWStr)] string runtime, out uint provider);
 
     public static QuicTlsProvider? ReadTlsProvider()
     {
@@ -29,51 +29,51 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         catch (Exception error) when (QuicDatagramAttachment.Recoverable(error)) { return null; }
     }
 
-    sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid
+    private sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid
     {
         public Handle() : base(true) { }
         protected override bool ReleaseHandle() { CloseEndpoint(handle); return true; }
     }
 
     [DllImport(Library, EntryPoint = "rd_quic_open", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Open([MarshalAs(UnmanagedType.LPWStr)] string runtime,
+    private static extern int Open([MarshalAs(UnmanagedType.LPWStr)] string runtime,
         nint certificate, [MarshalAs(UnmanagedType.LPStr)] string address, ref ushort port, int server, out Handle endpoint);
 
     [DllImport(Library, EntryPoint = "rd_quic_open_pfx", CallingConvention = CallingConvention.Cdecl)]
-    static extern int OpenPfx([MarshalAs(UnmanagedType.LPWStr)] string runtime, nint certificate,
+    private static extern int OpenPfx([MarshalAs(UnmanagedType.LPWStr)] string runtime, nint certificate,
         [MarshalAs(UnmanagedType.LPStr)] string address, ref ushort port, byte[] pfx, uint length,
         byte[] password, out Handle endpoint);
 
     [DllImport(Library, EntryPoint = "rd_quic_send_dscp", CallingConvention = CallingConvention.Cdecl)]
-    static extern int SendDscp(Handle endpoint, byte requested, out byte effective);
+    private static extern int SendDscp(Handle endpoint, byte requested, out byte effective);
 
     [DllImport(Library, EntryPoint = "rd_quic_congestion_settings", CallingConvention = CallingConvention.Cdecl)]
-    static extern int CongestionSettings(Handle endpoint, out ushort algorithm, out uint initialWindowPackets, out byte pacing);
+    private static extern int CongestionSettings(Handle endpoint, out ushort algorithm, out uint initialWindowPackets, out byte pacing);
 
     [DllImport(Library, EntryPoint = "rd_quic_ready", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Ready(Handle endpoint, out ushort budget);
+    private static extern int Ready(Handle endpoint, out ushort budget);
 
     [DllImport(Library, EntryPoint = "rd_quic_video_send_limit", CallingConvention = CallingConvention.Cdecl)]
-    static extern int VideoSendLimit(Handle endpoint, uint limit);
+    private static extern int VideoSendLimit(Handle endpoint, uint limit);
 
     [DllImport(Library, EntryPoint = "rd_quic_send", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Send(Handle endpoint, byte[] data, ushort length);
+    private static extern int Send(Handle endpoint, byte[] data, ushort length);
 
     [DllImport(Library, EntryPoint = "rd_quic_receive", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Receive(Handle endpoint, [Out] byte[] data, ushort capacity, out ushort length, uint milliseconds);
+    private static extern int Receive(Handle endpoint, [Out] byte[] data, ushort capacity, out ushort length, uint milliseconds);
 
     [DllImport(Library, EntryPoint = "rd_quic_close", CallingConvention = CallingConvention.Cdecl)]
-    static extern void CloseEndpoint(nint endpoint);
+    private static extern void CloseEndpoint(nint endpoint);
 
     [StructLayout(LayoutKind.Sequential)]
-    struct NativePathStatistics
+    private struct NativePathStatistics
     {
         public uint Rtt, Variation;
         public ulong Received, Reordered, QueueDrops, Sent, SuspectedLost, SpuriousLost;
     }
 
     [DllImport(Library, EntryPoint = "rd_quic_statistics_v2", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Statistics(Handle endpoint, out NativePathStatistics snapshot);
+    private static extern int Statistics(Handle endpoint, out NativePathStatistics snapshot);
 
     public QuicPathStatistics? ReadPathStatistics()
     {
@@ -87,8 +87,8 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         catch (Exception error) when (error is ObjectDisposedException or EntryPointNotFoundException) { return null; }
     }
 
-    readonly Handle _handle;
-    readonly byte[] _input = new byte[QuicMediaAttachment.MaxDatagramBytes];
+    private readonly Handle _handle;
+    private readonly byte[] _input = new byte[QuicMediaAttachment.MaxDatagramBytes];
     public int Port { get; }
 
     public void SetVideoSendLimit(int limit)
@@ -114,7 +114,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         catch (EntryPointNotFoundException) { return null; }
     }
 
-    WindowsQuicDatagrams(IPAddress address, int port, X509Certificate2 certificate, bool server,
+    private WindowsQuicDatagrams(IPAddress address, int port, X509Certificate2 certificate, bool server,
         byte[]? pfx = null, byte[]? password = null)
     {
         ushort assigned = checked((ushort)port);
@@ -164,7 +164,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     public ValueTask SendRecoveredVideoAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
         SendAsync(data, cancellation, DatagramVideoChannel.HeartbeatInterval);
 
-    async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, TimeSpan? stallLimit)
+    private async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, TimeSpan? stallLimit)
     {
         if (data.Length is <= 0 or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(data));
         byte[] bytes = MemoryMarshal.TryGetArray(data, out var segment) && segment.Offset == 0 ? segment.Array! : data.ToArray();
@@ -197,7 +197,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         }
     }
 
-    static void RequireSuccess(int status, string operation)
+    private static void RequireSuccess(int status, string operation)
     {
         if (status < 0) throw new IOException($"QUIC DATAGRAM {operation} failed (0x{status:X8})")
         {

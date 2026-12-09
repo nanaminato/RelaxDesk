@@ -1,6 +1,6 @@
 using System.Windows.Controls;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostConsentView : UserControl
 {

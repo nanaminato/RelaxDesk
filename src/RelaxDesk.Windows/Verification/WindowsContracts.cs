@@ -1,11 +1,16 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Interop;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Windows.Verification;
 
 public static class WindowsContracts
 {
     [DllImport("user32.dll", EntryPoint = "LoadCursorW")]
-    static extern nint LoadCursor(nint instance, nint id);
+    private static extern nint LoadCursor(nint instance, nint id);
 
     public static unsafe void Run()
     {

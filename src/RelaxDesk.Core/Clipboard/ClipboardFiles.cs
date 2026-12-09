@@ -1,12 +1,13 @@
 using System.Text.Json;
+using RelaxDesk.Core.Transfers;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Clipboard;
 
 public sealed record ClipboardFiles(string[] Paths)
 {
     // A virtual list entry in the clipboard-only file scope, never a disk path.
     public const string LatestOfferPath="RelaxDesk-Offer-Latest";
-    const string OfferPrefix="RelaxDesk-Offer-";
+    private const string OfferPrefix="RelaxDesk-Offer-";
     public static bool IsOfferId(string path)=>path.StartsWith(OfferPrefix,StringComparison.Ordinal)&&
         Guid.TryParseExact(path.AsSpan(OfferPrefix.Length),"N",out var id)&&path.AsSpan(OfferPrefix.Length).SequenceEqual(id.ToString("N"));
 

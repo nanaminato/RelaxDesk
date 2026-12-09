@@ -1,15 +1,17 @@
 using RelaxDesk.Core.Localization;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Viewer.Diagnostics;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    SessionFailure? _lastPipelineFailure;
-    Action<string>? _pipelineFaultForVerification;
-    void InjectPipelineFault(string stage) { if (App.VerificationMode) _pipelineFaultForVerification?.Invoke(stage); }
-    bool PipelineAllowsReconnect => _lastPipelineFailure is null || _lastPipelineFailure.Stage is "media-read" or "control-read" or "control-write" or "file-read";
-    string? PipelineFailureText => _lastPipelineFailure?.Stage switch
+    private SessionFailure? _lastPipelineFailure;
+    private Action<string>? _pipelineFaultForVerification;
+    private void InjectPipelineFault(string stage) { if (App.VerificationMode) _pipelineFaultForVerification?.Invoke(stage); }
+    private bool PipelineAllowsReconnect => _lastPipelineFailure is null || _lastPipelineFailure.Stage is "media-read" or "control-read" or "control-write" or "file-read";
+
+    private string? PipelineFailureText => _lastPipelineFailure?.Stage switch
     {
         "cpu-decode" or "gpu-decode" => Strings.Get("Ui.ViewerPipelineDiagnostics.Text442"),
         "cpu-submit" => Strings.Get("Ui.ViewerPipelineDiagnostics.Text386"),

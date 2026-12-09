@@ -1,14 +1,14 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 /// <summary>Independent BGRA frames with exact back references to earlier tiles in the same frame.</summary>
 public static class LosslessRgbTiles
 {
     public const string Capability = "rgb-tiles-v1";
-    const int TileSide = 64;
-    const ushort Literal = ushort.MaxValue;
+    private const int TileSide = 64;
+    private const ushort Literal = ushort.MaxValue;
 
     public static byte[]? TryEncode(ReadOnlySpan<byte> pixels, int width, int height, int maximumBytes = MediaProtocol.PayloadLimit)
     {
@@ -106,37 +106,38 @@ public static class LosslessRgbTiles
         if (zip.ReadByte() != -1) throw new InvalidDataException("Oversized RGB tile frame");
     }
 
-    static void ValidateImage(int bytes, int width, int height)
+    private static void ValidateImage(int bytes, int width, int height)
     {
         if (width <= 0 || height <= 0 || (long)width * height > 8_294_400 || bytes != (long)width * height * 4)
             throw new InvalidDataException("Invalid RGB tile image dimensions");
     }
 
-    static int TileCount(int height, int columns) => columns * ((height + TileSide - 1) / TileSide);
+    private static int TileCount(int height, int columns) => columns * ((height + TileSide - 1) / TileSide);
 
-    readonly record struct Tile(int X, int Y, int Width, int Height)
+    private readonly record struct Tile(int X, int Y, int Width, int Height)
     {
         public int RowBytes => Width * 4;
         public int Bytes => RowBytes * Height;
     }
 
-    static Tile GetTile(int index, int columns, int width, int height)
+    private static Tile GetTile(int index, int columns, int width, int height)
     {
         int x = index % columns * TileSide, y = index / columns * TileSide;
         return new(x, y, Math.Min(TileSide, width - x), Math.Min(TileSide, height - y));
     }
 
-    static int Offset(int width, Tile tile, int row) => ((tile.Y + row) * width + tile.X) * 4;
-    static Span<byte> Row(Span<byte> pixels, int width, Tile tile, int row) =>
+    private static int Offset(int width, Tile tile, int row) => ((tile.Y + row) * width + tile.X) * 4;
+
+    private static Span<byte> Row(Span<byte> pixels, int width, Tile tile, int row) =>
         pixels.Slice(Offset(width, tile, row), tile.RowBytes);
 
-    static void Pack(ReadOnlySpan<byte> pixels, int width, Tile tile, Span<byte> destination)
+    private static void Pack(ReadOnlySpan<byte> pixels, int width, Tile tile, Span<byte> destination)
     {
         for (int row = 0; row < tile.Height; row++)
             pixels.Slice(Offset(width, tile, row), tile.RowBytes).CopyTo(destination[(row * tile.RowBytes)..]);
     }
 
-    static bool Matches(ReadOnlySpan<byte> pixels, int width, Tile a, Tile b)
+    private static bool Matches(ReadOnlySpan<byte> pixels, int width, Tile a, Tile b)
     {
         if (a.Width != b.Width || a.Height != b.Height) return false;
         for (int row = 0; row < a.Height; row++)

@@ -1,26 +1,27 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Net.WebSockets;
-using System.Security.Cryptography;
 using System.Security.Authentication;
+using System.Security.Cryptography;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
 {
-    readonly DeviceRelayTarget _target;
+    private readonly DeviceRelayTarget _target;
     internal DeviceRelayTarget Target => Volatile.Read(ref _selectedAlias)?.Target ?? _target;
-    DeviceRelayTarget[] _aliases = [];
-    DeviceRelayTransport? _selectedAlias;
-    readonly HttpClient _http;
-    readonly HttpMessageInvoker? _sockets;
-    readonly HttpMessageInvoker? _pinnedSockets;
-    readonly ECDsa _viewerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-    readonly TrafficAccountingCounters? _videoTraffic;
-    readonly TrafficAccountingCounters? _controlTraffic;
-    readonly Func<CancellationToken, Task>? _delayControlWriteForTests;
-    long _sequence;
-    string? _session;
+    private DeviceRelayTarget[] _aliases = [];
+    private DeviceRelayTransport? _selectedAlias;
+    private readonly HttpClient _http;
+    private readonly HttpMessageInvoker? _sockets;
+    private readonly HttpMessageInvoker? _pinnedSockets;
+    private readonly ECDsa _viewerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    private readonly TrafficAccountingCounters? _videoTraffic;
+    private readonly TrafficAccountingCounters? _controlTraffic;
+    private readonly Func<CancellationToken, Task>? _delayControlWriteForTests;
+    private long _sequence;
+    private string? _session;
 
     public DeviceRelayTransport(DeviceRelayTarget target, IReadOnlyList<DeviceRelayTarget>? alternatives = null) :
         this(target, DeviceDirectoryTls.Handler(target.Directory), null)
@@ -96,7 +97,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
         throw lastFailure ?? new IOException("No directory alias was reachable");
     }
 
-    async ValueTask<SessionStream> OpenSingle(SessionStreamKind kind, CancellationToken cancellation)
+    private async ValueTask<SessionStream> OpenSingle(SessionStreamKind kind, CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
@@ -152,7 +153,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     internal ChannelTrafficSnapshot ControlRelayTraffic => _controlTraffic is null ? new(0, 0) :
         new(Interlocked.Read(ref _controlTraffic.ReadBytes), Interlocked.Read(ref _controlTraffic.WrittenBytes));
 
-    async Task ReleaseReservation(string token)
+    private async Task ReleaseReservation(string token)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_target.Directory.Origin, DeviceRelayProtocol.CancelPath));

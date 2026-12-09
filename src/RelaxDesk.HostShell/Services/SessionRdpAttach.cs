@@ -1,11 +1,13 @@
-using System.IO;
 using System.Diagnostics;
+using System.IO;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
+using RelaxDesk.Session.Rdp;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Services;
 
 /// <summary>
 /// Attaches the shell's own disconnected session through a loopback RDP client
@@ -25,10 +27,10 @@ namespace RelaxDesk.HostShell;
 /// </summary>
 internal static class SessionRdpAttach
 {
-    static readonly SemaphoreSlim Gate = new(1);
-    static Attachment? _current;
-    static long _cooldownUntil, _nextPolicyCheck, _ownershipLostAt;
-    static int _suppressed;
+    private static readonly SemaphoreSlim Gate = new(1);
+    private static Attachment? _current;
+    private static long _cooldownUntil, _nextPolicyCheck, _ownershipLostAt;
+    private static int _suppressed;
 
     /// <summary>Test seams. Production defaults read and control the real session.</summary>
     internal static Func<WindowsSessionSnapshot> ReadSession { get; set; } = WindowsSessionAccess.Read;
@@ -41,7 +43,7 @@ internal static class SessionRdpAttach
 
     internal sealed class Attachment(Func<bool> alive, Action release, Func<bool>? ownsSession = null, Action? stopAccepting = null) : IDisposable
     {
-        int _disposed;
+        private int _disposed;
 
         public bool Alive
         {
@@ -63,15 +65,16 @@ internal static class SessionRdpAttach
         public void StopAccepting() => stopAccepting?.Invoke();
     }
 
-    static string SizePath => Path.Combine(
+    private static string SizePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "rdp-attach-size.json");
-    static string LogPath => Path.Combine(
+
+    private static string LogPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "rdp-attach.log");
 
-    static string YieldPath => Path.Combine(
+    private static string YieldPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "rdp-yield.json");
 
-    static bool MachinePolicyEnabled()
+    private static bool MachinePolicyEnabled()
     {
         try
         {
@@ -85,7 +88,7 @@ internal static class SessionRdpAttach
         }
     }
 
-    static bool Enabled() => PolicyEnabled();
+    private static bool Enabled() => PolicyEnabled();
 
     /// <summary>True while this shell holds a loopback attachment.</summary>
     internal static bool IsAttached => Volatile.Read(ref _current) is not null;
@@ -104,7 +107,7 @@ internal static class SessionRdpAttach
         Release(suppress ? "session_attach_stopped" : "session_attach_released");
     }
 
-    static void Release(string reason)
+    private static void Release(string reason)
     {
         var existing = Interlocked.Exchange(ref _current, null);
         Interlocked.Exchange(ref _ownershipLostAt, 0);
@@ -170,7 +173,7 @@ internal static class SessionRdpAttach
         return false;
     }
 
-    static long _nextSizeSample;
+    private static long _nextSizeSample;
 
     /// <summary>
     /// Keeps the last usable desktop size so the next attach restores it
@@ -191,7 +194,7 @@ internal static class SessionRdpAttach
         catch (Exception error) when (error is IOException or InvalidOperationException or System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException) { }
     }
 
-    static (int Width, int Height)? ReadDisplaySize()
+    private static (int Width, int Height)? ReadDisplaySize()
     {
         try
         {
@@ -204,7 +207,7 @@ internal static class SessionRdpAttach
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
 
-    static long _disconnectedSince;
+    private static long _disconnectedSince;
 
     /// <summary>Attaches the current session when it is disconnected. Idempotent.</summary>
     internal static async Task<bool> EnsureAsync(CancellationToken ct, bool direct = false)
@@ -366,7 +369,7 @@ internal static class SessionRdpAttach
         finally { Gate.Release(); }
     }
 
-    static Task<Attachment?> StartProductionClient(uint session, int port, string host, CancellationToken ct)
+    private static Task<Attachment?> StartProductionClient(uint session, int port, string host, CancellationToken ct)
     {
         var relay = LoopbackTcpRelay.Start(port);
         Process? client = null;
@@ -416,7 +419,7 @@ internal static class SessionRdpAttach
         }
     }
 
-    static string? ResolveHostClient()
+    private static string? ResolveHostClient()
     {
         string baseDirectory = AppContext.BaseDirectory;
         foreach (string candidate in new[]
@@ -433,10 +436,11 @@ internal static class SessionRdpAttach
 
     internal static Action<string>? Log { get; set; }
 
-    static void Record(string message) => Log?.Invoke(message);
+    private static void Record(string message) => Log?.Invoke(message);
 
-    static long _nextStateLog;
-    static void RecordState(string message)
+    private static long _nextStateLog;
+
+    private static void RecordState(string message)
     {
         long now = Environment.TickCount64;
         if (now < Interlocked.Read(ref _nextStateLog)) return;

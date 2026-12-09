@@ -1,36 +1,38 @@
-using RelaxDesk.Core;
-using RelaxDesk.Core.Localization;
-using RelaxDesk.Windows;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Text.Json;
-namespace RelaxDesk.HostShell;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Windows.Diagnostics;
+
+namespace RelaxDesk.HostShell.Hosting;
 
 internal sealed record HostEvent(string Kind, string? Address = null, string? SessionId = null, string[]? Features = null,int? ExitCode=null,int Generation=0,bool FullControl=false,string? DeviceFingerprint=null,string? RequestId=null,string? DesktopReason=null, string? ServerFingerprint=null, bool PasswordLogin=false, bool ReconnectOnly=false, string? ClientPlatform=null);
 
 internal sealed class HostProcess
 {
-    Process? _process;
-    Task? _completion;
-    StreamWriter? _commandInput;
-    bool _stopping;
-    readonly SemaphoreSlim _commands = new(1);
+    private Process? _process;
+    private Task? _completion;
+    private StreamWriter? _commandInput;
+    private bool _stopping;
+    private readonly SemaphoreSlim _commands = new(1);
     public string? SessionId { get; private set; }
     public bool Running => _process is not null;
     public IPEndPoint? ListeningEndpoint { get; private set; }
     public int Generation{get;private set;}
     internal void TerminateForVerification(){var child=_process??throw new InvalidOperationException("No owned child");child.Kill(true);}
     public bool Pending { get; private set; }
-    bool _fileRootConfigured;
+    private bool _fileRootConfigured;
     public event Action<HostEvent>? Changed;
     public event Action<string>? Diagnostic;
     public readonly List<string> Lines = [];
-    readonly List<string> _lifecycleLines = [];
+    private readonly List<string> _lifecycleLines = [];
     public string[] Snapshot(){lock(Lines)return Lines.ToArray();}
     internal string[] LifecycleSnapshot(){lock(_lifecycleLines)return _lifecycleLines.ToArray();}
     public Task Finished => _completion ?? Task.CompletedTask;
-    readonly Lazy<DiagnosticFileLog> _lifecycle = new(() => new(Path.Combine(
+
+    private readonly Lazy<DiagnosticFileLog> _lifecycle = new(() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "host-shell.log")));
     internal void RecordLifecycle(string message)
     {
@@ -43,7 +45,7 @@ internal sealed class HostProcess
         }
     }
     internal ValueTask CloseLog() => _lifecycle.IsValueCreated ? _lifecycle.Value.DisposeAsync() : ValueTask.CompletedTask;
-    public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,RelaxDesk.Core.PasswordVerifier? testVerifier=null,bool serviceInput=false, string? displayIdentity=null)
+    public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,PasswordVerifier? testVerifier=null,bool serviceInput=false, string? displayIdentity=null)
     {
         if(Running) throw new InvalidOperationException(Strings.Get("Ui.HostProcess.Text122"));
         if(!HostListenAddress.TryParseSelection(ip,out var address,out _)||port is <1 or >65535)throw new ArgumentException(Strings.Get("Ui.HostProcess.Text464"));
@@ -81,7 +83,8 @@ internal sealed class HostProcess
         _completion=Run(child,Generation);
         await Task.Yield();
     }
-    async Task Run(RestrictedHostLaunch.Child launch,int generation)
+
+    private async Task Run(RestrictedHostLaunch.Child launch,int generation)
     {
         using var input=launch.Input;
         using var output=launch.Output;
@@ -163,7 +166,8 @@ internal sealed class HostProcess
             Emit(new(_stopping ? "stopped" : "ended", ExitCode: exit));
         }
     }
-    async Task Send(Process child,string command)
+
+    private async Task Send(Process child,string command)
     {
         await _commands.WaitAsync();
         try
@@ -188,7 +192,8 @@ internal sealed class HostProcess
     public Task Disconnect(string? expectedSessionId=null)=>SessionCommand("DISCONNECT",expectedSessionId);
     public Task DisconnectForWindowsSessionChange() => SessionCommand("WINDOWS_SESSION_DISCONNECTED", null);
     public Task DisconnectForExternalRdpTakeover() => SessionCommand("EXTERNAL_RDP_TAKEOVER", null);
-    Task SessionCommand(string command,string? expectedSessionId)
+
+    private Task SessionCommand(string command,string? expectedSessionId)
     {
         var child=_process;string? id=expectedSessionId??SessionId;
         return child is null||id is null||id!=SessionId?Task.CompletedTask:Send(child,command+" "+id);

@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Interop;
+
+namespace RelaxDesk.Windows.Media;
 
 [StructLayout(LayoutKind.Sequential)]
 public struct DecodeTiming
@@ -23,13 +26,14 @@ public struct NativeResources
 
 public sealed class GpuVideoFrame : IDisposable
 {
-    sealed class Context : ThreadOwned
+    private sealed class Context : ThreadOwned
     {
         public Context(nint handle) => Handle = handle;
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_gpu_frame_destroy(handle);
     }
-    readonly Context _context;
+
+    private readonly Context _context;
     internal GpuVideoFrame(nint handle) => _context = new(handle);
     internal nint NativeFrame => _context.Value;
     public void Dispose() => _context.Dispose();
@@ -41,14 +45,15 @@ public enum VideoScalingFilter { Automatic, Linear, NearestNeighbor }
 // HWND creation/destruction stays on the WPF thread and brackets this object's lifetime.
 public sealed class D3D11Renderer : IDisposable
 {
-    sealed class Context : ThreadOwned
+    private sealed class Context : ThreadOwned
     {
         public Context(GpuVideoFrame frame, nint hwnd) => NativeMethods.Check(NativeMethods.rd_renderer_create(frame.NativeFrame, hwnd, out Handle));
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_renderer_destroy(handle);
     }
-    readonly Context _context;
-    static readonly byte[] HiddenPointerMetadata = CaptureMetadataCodec.Encode(new CaptureMetadata(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []));
+
+    private readonly Context _context;
+    private static readonly byte[] HiddenPointerMetadata = CaptureMetadataCodec.Encode(new CaptureMetadata(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []));
     public RenderTiming Timing { get; private set; }
     public bool OutputBlocked { get; private set; }
     public string Diagnostics() {NativeMethods.Check(NativeMethods.rd_renderer_diagnostics(_context.Value,out var json));return Marshal.PtrToStringUTF8(json)??"{}";}

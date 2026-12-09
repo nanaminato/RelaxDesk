@@ -1,5 +1,6 @@
 using System.Net;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 
 internal static class ConnectionQrChecks
 {

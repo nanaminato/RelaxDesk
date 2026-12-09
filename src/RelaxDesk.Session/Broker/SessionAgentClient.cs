@@ -1,19 +1,21 @@
 using System.IO.Pipes;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.AdminInput;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 public sealed class SessionAgentClient:IAsyncDisposable
 {
-    readonly NamedPipeClientStream _pipe;
-    readonly string _nonce,_lease;
-    readonly CancellationTokenSource _stop=new();
-    readonly Task _running;
-    int _healthy=1;
-    int _disposed;
-    int _secureAttentionPending;
-    bool _lockedConsole;
-    SessionAgentClient(NamedPipeClientStream pipe,string nonce,string lease){this._pipe=pipe;this._nonce=nonce;this._lease=lease;_running=Run();}
+    private readonly NamedPipeClientStream _pipe;
+    private readonly string _nonce,_lease;
+    private readonly CancellationTokenSource _stop=new();
+    private readonly Task _running;
+    private int _healthy=1;
+    private int _disposed;
+    private int _secureAttentionPending;
+    private bool _lockedConsole;
+    private SessionAgentClient(NamedPipeClientStream pipe,string nonce,string lease){this._pipe=pipe;this._nonce=nonce;this._lease=lease;_running=Run();}
     public bool Healthy=>Volatile.Read(ref _healthy)!=0;
     public Task Completion=>_running;
     public int? InputWorkerPid { get; private init; }
@@ -39,7 +41,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
         catch { pipe.Dispose(); throw; }
     }
 
-    static async Task ProveLockedConsoleDevice(NamedPipeClientStream pipe, string registrationNonce, string deviceKey,
+    private static async Task ProveLockedConsoleDevice(NamedPipeClientStream pipe, string registrationNonce, string deviceKey,
         string tlsFingerprint, Func<byte[], CancellationToken, Task<byte[]>> prove, Guid policyRevision, CancellationToken token,
         bool direct = false)
     {
@@ -99,7 +101,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
         return success && await finished == new SessionAgentPacket(SessionAgentProtocol.RdpDirectReady, id);
     }
 
-    static bool UseDirectGrant(SessionAgentPacket packet, string id, CancellationTokenSource deadline)
+    private static bool UseDirectGrant(SessionAgentPacket packet, string id, CancellationTokenSource deadline)
     {
         long remaining = packet.Sequence - Environment.TickCount64;
         if (packet != new SessionAgentPacket(SessionAgentProtocol.RdpDirectGrant, id, packet.Sequence) ||
@@ -121,7 +123,8 @@ public sealed class SessionAgentClient:IAsyncDisposable
         }
         catch { pipe.Dispose(); throw; }
     }
-    static async Task<SessionAgentClient> RequestInput(NamedPipeClientStream pipe, string nonce, string display, CancellationToken ct, bool lockedConsole = false)
+
+    private static async Task<SessionAgentClient> RequestInput(NamedPipeClientStream pipe, string nonce, string display, CancellationToken ct, bool lockedConsole = false)
     {
         await Wire.Write(pipe, new("service-input-display-v1", Text: display), ct);
         var response = await SessionAgentProtocol.Read(pipe, ct);
@@ -159,7 +162,8 @@ public sealed class SessionAgentClient:IAsyncDisposable
         if(name==LocalAgentPipe.Name||expectedPid<=0)throw new ArgumentException("Explicit test endpoint required");
         return ConnectInternal(name,expectedPid,ct);
     }
-    static async Task<SessionAgentClient> ConnectInternal(string name,int? expectedPid,CancellationToken ct)
+
+    private static async Task<SessionAgentClient> ConnectInternal(string name,int? expectedPid,CancellationToken ct)
     {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
         var pipe=await LocalAgentPipe.Connect(name,deadline.Token);
@@ -173,7 +177,8 @@ public sealed class SessionAgentClient:IAsyncDisposable
         }
         catch{pipe.Dispose();throw;}
     }
-    async Task Run()
+
+    private async Task Run()
     {
         try
         {

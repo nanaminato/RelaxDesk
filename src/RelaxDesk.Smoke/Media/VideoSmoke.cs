@@ -2,8 +2,15 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class VideoSmoke
 {
@@ -260,7 +267,7 @@ internal static class VideoSmoke
                 if (process.ExitCode != 0) throw new IOException("Host failed to exit after microphone fixture check");
                 string finalLog = await process.StandardOutput.ReadToEndAsync(timeout.Token);
                 if (!finalLog.Split('\n').Any(line => line.Contains("channel_traffic ", StringComparison.Ordinal) &&
-                    line.Contains($" microphone_rx={sentMicrophoneBytes} ", StringComparison.Ordinal)))
+                                                      line.Contains($" microphone_rx={sentMicrophoneBytes} ", StringComparison.Ordinal)))
                     throw new IOException($"Host microphone byte count did not match sent frames ({sentMicrophoneBytes} bytes)");
                 Console.WriteLine("PASS Host microphone TLS default-off, start/stop, idle timeout, simultaneous system audio/video, and teardown on control disconnect");
                 return;

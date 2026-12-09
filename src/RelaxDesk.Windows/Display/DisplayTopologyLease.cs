@@ -1,18 +1,18 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Display;
 
 public sealed class DisplayTopologyLease
 {
-    const uint AllPaths = 1, ActivePaths = 2;
-    const uint PathActive = 1, IndirectVirtual = 17, InvalidModeIndex = uint.MaxValue;
-    const uint Supplied = 0x20, Validate = 0x40, Apply = 0x80, AllowChanges = 0x400;
-    const uint DatabaseCurrent = 0x0F;
-    const int InsufficientBuffer = 122;
-    readonly DisplayPath[] _originalPaths;
-    readonly DisplayMode[] _originalModes;
-    DisplayPath? _virtualPath;
+    private const uint AllPaths = 1, ActivePaths = 2;
+    private const uint PathActive = 1, IndirectVirtual = 17, InvalidModeIndex = uint.MaxValue;
+    private const uint Supplied = 0x20, Validate = 0x40, Apply = 0x80, AllowChanges = 0x400;
+    private const uint DatabaseCurrent = 0x0F;
+    private const int InsufficientBuffer = 122;
+    private readonly DisplayPath[] _originalPaths;
+    private readonly DisplayMode[] _originalModes;
+    private DisplayPath? _virtualPath;
 
     public DisplayTopologyLease()
     {
@@ -90,7 +90,7 @@ public sealed class DisplayTopologyLease
         }
     }
 
-    static void ApplyTemporary(DisplayPath[] paths, DisplayMode[] modes)
+    private static void ApplyTemporary(DisplayPath[] paths, DisplayMode[] modes)
     {
         Check(SetDisplayConfig((uint)paths.Length, paths, (uint)modes.Length, modes, Supplied | Validate | AllowChanges),
             "The virtual display topology is unsupported");
@@ -108,7 +108,7 @@ public sealed class DisplayTopologyLease
         return paths.Length == 1 && identities.Count == 1 && identities.Values.Contains(identity);
     }
 
-    bool MatchesActivePaths(DisplayPath[] active, DisplayPath selected, bool privacy) =>
+    private bool MatchesActivePaths(DisplayPath[] active, DisplayPath selected, bool privacy) =>
         active.Count(path => SameTarget(path, selected)) == 1 &&
         (privacy ? active.Length == 1 : active.Length == _originalPaths.Length + 1 &&
             _originalPaths.All(original => active.Any(path => SameTarget(path, original))));
@@ -133,7 +133,7 @@ public sealed class DisplayTopologyLease
                 SameSourceGeometry(path.Source.ModeIndex, modes, original.Source.ModeIndex, _originalModes)));
     }
 
-    static bool SameSourceGeometry(uint current, DisplayMode[] modes, uint original, DisplayMode[] originalModes)
+    private static bool SameSourceGeometry(uint current, DisplayMode[] modes, uint original, DisplayMode[] originalModes)
     {
         if (current >= modes.Length || original >= originalModes.Length) return false;
         var observed = modes[current];
@@ -146,14 +146,14 @@ public sealed class DisplayTopologyLease
     public static void RestoreSavedConfiguration() =>
         Check(SetDisplayConfig(0, null, 0, null, DatabaseCurrent | Apply), "Windows could not restore its saved display configuration");
 
-    static bool SameTarget(DisplayPath left, DisplayPath right) =>
+    private static bool SameTarget(DisplayPath left, DisplayPath right) =>
         left.Target.Adapter == right.Target.Adapter && left.Target.Id == right.Target.Id;
 
     internal static bool IsRelaxDeskAdapter(uint low, int high) =>
         AdapterInstance(new(low, high))?.StartsWith($@"SWD\{VirtualDisplayDevice.HardwareId}\",
             StringComparison.OrdinalIgnoreCase) == true;
 
-    static string? AdapterInstance(Luid adapter)
+    private static string? AdapterInstance(Luid adapter)
     {
         var name = new AdapterName { Header = new() { Type = 4, Size = (uint)Marshal.SizeOf<AdapterName>(), Adapter = adapter } };
         if (GetAdapterName(ref name) != 0 || string.IsNullOrWhiteSpace(name.Path)) return null;
@@ -165,7 +165,7 @@ public sealed class DisplayTopologyLease
                 ? System.Text.Encoding.Unicode.GetString(data, 0, (int)size).TrimEnd('\0') : null;
     }
 
-    static (DisplayPath[] Paths, DisplayMode[] Modes) Read(uint flags)
+    private static (DisplayPath[] Paths, DisplayMode[] Modes) Read(uint flags)
     {
         for (int attempt = 0; attempt < 4; attempt++)
         {
@@ -181,26 +181,26 @@ public sealed class DisplayTopologyLease
         throw new InvalidOperationException("The display topology is changing.");
     }
 
-    static void Check(int result, string operation)
+    private static void Check(int result, string operation)
     {
         if (result != 0) throw new Win32Exception(result, $"{operation} (Windows error {result}).");
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    readonly record struct Luid(uint Low, int High);
+    private readonly record struct Luid(uint Low, int High);
     [StructLayout(LayoutKind.Sequential)]
-    struct Source { public Luid Adapter; public uint Id, ModeIndex, Status; }
+    private struct Source { public Luid Adapter; public uint Id, ModeIndex, Status; }
     [StructLayout(LayoutKind.Sequential)]
-    struct Target
+    private struct Target
     {
         public Luid Adapter;
         public uint Id, ModeIndex, Technology, Rotation, Scaling, RefreshNumerator, RefreshDenominator, ScanLine, Available, Status;
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct DisplayPath { public Source Source; public Target Target; public uint Flags; }
+    private struct DisplayPath { public Source Source; public Target Target; public uint Flags; }
     // A DISPLAYCONFIG_MODE_INFO is a 16-byte header and a 48-byte union.
     [StructLayout(LayoutKind.Explicit, Size = 64)]
-    struct DisplayMode
+    private struct DisplayMode
     {
         [FieldOffset(16)] public uint SourceWidth;
         [FieldOffset(20)] public uint SourceHeight;
@@ -209,34 +209,34 @@ public sealed class DisplayTopologyLease
         [FieldOffset(32)] public int SourceY;
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct DeviceInfoHeader { public uint Type, Size; public Luid Adapter; public uint Id; }
+    private struct DeviceInfoHeader { public uint Type, Size; public Luid Adapter; public uint Id; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct AdapterName
+    private struct AdapterName
     {
         public DeviceInfoHeader Header;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Path;
     }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct SourceName
+    private struct SourceName
     {
         public DeviceInfoHeader Header;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct PropertyKey { public Guid Format; public uint Id; }
+    private struct PropertyKey { public Guid Format; public uint Id; }
 
     [DllImport("user32.dll")]
-    static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
     [DllImport("user32.dll")]
-    static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] DisplayPath[] pathData,
+    private static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] DisplayPath[] pathData,
         ref uint modes, [Out] DisplayMode[] modeData, nint topology);
     [DllImport("user32.dll")]
-    static extern int SetDisplayConfig(uint paths, DisplayPath[]? pathData, uint modes, DisplayMode[]? modeData, uint flags);
+    private static extern int SetDisplayConfig(uint paths, DisplayPath[]? pathData, uint modes, DisplayMode[]? modeData, uint flags);
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
-    static extern int GetAdapterName(ref AdapterName name);
+    private static extern int GetAdapterName(ref AdapterName name);
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
-    static extern int GetSourceName(ref SourceName name);
+    private static extern int GetSourceName(ref SourceName name);
     [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_Interface_PropertyW", CharSet = CharSet.Unicode)]
-    static extern int GetInterfaceProperty(string devicePath, ref PropertyKey key, out uint type,
+    private static extern int GetInterfaceProperty(string devicePath, ref PropertyKey key, out uint type,
         [Out] byte[] value, ref uint size, uint flags);
 }

@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Audio;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class VirtualMicrophoneLabPolicy
 {
@@ -36,13 +38,13 @@ internal static class VirtualMicrophoneLabPolicy
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct CodeIntegrityInformation
+    private struct CodeIntegrityInformation
     {
         public uint Length;
         public uint Options;
     }
 
     [DllImport("ntdll.dll", ExactSpelling = true)]
-    static extern int NtQuerySystemInformation(uint informationClass, ref CodeIntegrityInformation information,
+    private static extern int NtQuerySystemInformation(uint informationClass, ref CodeIntegrityInformation information,
         uint informationLength, out uint returnLength);
 }

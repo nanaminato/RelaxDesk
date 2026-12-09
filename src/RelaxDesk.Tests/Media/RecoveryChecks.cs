@@ -1,6 +1,9 @@
 using System.Net.Sockets;
 using System.Security.Authentication;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Media;
 
 internal static class RecoveryChecks
 {

@@ -1,8 +1,9 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 public sealed class VideoFramePacer(TimeProvider? time=null)
 {
-    readonly TimeProvider _clock=time??TimeProvider.System;long? _last;
+    private readonly TimeProvider _clock=time??TimeProvider.System;
+    private long? _last;
     public TimeSpan Delay(int framesPerSecond)
     {
         if(framesPerSecond is <5 or >144)throw new ArgumentOutOfRangeException(nameof(framesPerSecond));

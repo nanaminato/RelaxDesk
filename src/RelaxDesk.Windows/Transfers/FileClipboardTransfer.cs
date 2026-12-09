@@ -1,21 +1,24 @@
+using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Windows.Clipboard;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transfers;
 
 // Confirmed file clipboard copy uses the ordinary scoped transfer queue. A
 // CF_HDROP publication occurs only after every job commits; no app paste/drag
 // injection and no virtual OLE file object is involved.
 public sealed class FileClipboardTransfer(FileTransferClient client,FileTransferQueue queue,ILocalFileClipboard local,Func<bool> allowed)
 {
-    ClipboardFiles? _uploaded;
-    string[]? _downloaded;
-    WindowsFileRoot? _downloadRoot;
+    private ClipboardFiles? _uploaded;
+    private string[]? _downloaded;
+    private WindowsFileRoot? _downloadRoot;
     public bool CanPrepareRemote=>_uploaded is not null;
     public bool CanPrepareLocal=>_downloaded is not null;
-    void Check(CancellationToken ct){ct.ThrowIfCancellationRequested();if(!allowed()||!queue.Enabled||!client.Active)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text260"));}
-    static string Stage()=>"RelaxDesk-Clipboard-"+Guid.NewGuid().ToString("N");
-    async Task<TransferJobSnapshot[]> Complete(Guid[] ids,CancellationToken ct)
+    private void Check(CancellationToken ct){ct.ThrowIfCancellationRequested();if(!allowed()||!queue.Enabled||!client.Active)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text260"));}
+    private static string Stage()=>"RelaxDesk-Clipboard-"+Guid.NewGuid().ToString("N");
+
+    private async Task<TransferJobSnapshot[]> Complete(Guid[] ids,CancellationToken ct)
     {
         var selected=ids.ToHashSet();
         try
@@ -45,7 +48,8 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
         if(await local.ClipboardVersion(ct)!=selection.Version)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text330"));
         await client.PrepareClipboard(_uploaded,version,ct);
     }
-    async Task<TransferEntry> Describe(string path,CancellationToken ct)
+
+    private async Task<TransferEntry> Describe(string path,CancellationToken ct)
     {
         int separator=path.LastIndexOf('/');string directory=separator<0?"":path[..separator];
         for(int offset=0;offset<=TransferPaths.MaximumEntries;offset+=TransferLimits.ListPage)

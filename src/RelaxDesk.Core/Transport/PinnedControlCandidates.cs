@@ -4,8 +4,9 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using RelaxDesk.Core.Connection;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 internal static class PinnedControlCandidates
 {

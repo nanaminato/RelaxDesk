@@ -1,17 +1,22 @@
 using RelaxDesk.SharedUI;
-using RelaxDesk.Core.Localization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Interop;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Session;
 
 // A separate owned HWND is required: WPF overlays cannot cover HwndHost's
 // native D3D surface. This window does not activate or reserve desktop pixels.
@@ -23,18 +28,21 @@ internal sealed class ConnectionBarPreferences
 
 internal sealed partial class SessionToolbar : Window, IDisposable
 {
-    const double MaximumWidth = 480;
+    private const double MaximumWidth = 480;
     internal const double ExpandedHeight = 40;
-    const string PinGlyph = "\uE718", PinnedGlyph = "\uE840";
-    const string FullScreenGlyph = "\uE740", BackToWindowGlyph = "\uE73F";
-    readonly Window _owner;
-    readonly Action? _releaseInput;
-    string _mediaPath = "";
-    readonly record struct PresentedEncoderFrame(long Sequence, int Generation, MediaCodec Codec, bool Hardware,
+    private const string PinGlyph = "\uE718", PinnedGlyph = "\uE840";
+    private const string FullScreenGlyph = "\uE740", BackToWindowGlyph = "\uE73F";
+    private readonly Window _owner;
+    private readonly Action? _releaseInput;
+    private string _mediaPath = "";
+
+    private readonly record struct PresentedEncoderFrame(long Sequence, int Generation, MediaCodec Codec, bool Hardware,
         int Width, int Height, bool Gpu, string? Fallback, bool? HardwareDecoded, EncoderFallbackReason RuntimeFallback);
-    readonly List<(long Sequence, VideoEncoderStatus Status)> _encoderHistory = new(8);
-    PresentedEncoderFrame? _lastEncoderFrame;
-    (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, bool? HardwareDecoded, VideoEncoderStatus? Status,
+
+    private readonly List<(long Sequence, VideoEncoderStatus Status)> _encoderHistory = new(8);
+    private PresentedEncoderFrame? _lastEncoderFrame;
+
+    private (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, bool? HardwareDecoded, VideoEncoderStatus? Status,
         EncoderFallbackReason RuntimeFallback)? _lastMediaPath;
     internal string MediaPathText => _mediaPath;
     internal PresentedVideoDiagnostic? PresentedVideoForDiagnostics
@@ -73,7 +81,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         if (_lastEncoderFrame is { } presented && frameSequence <= presented.Sequence) RefreshMediaPath(presented);
     }
 
-    void RefreshMediaPath(PresentedEncoderFrame frame)
+    private void RefreshMediaPath(PresentedEncoderFrame frame)
     {
         var codec = VideoEncoderStatusProtocol.BaseCodec(frame.Codec);
         VideoEncoderStatus? details = null;
@@ -152,25 +160,32 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         if (encoderFallback is not null) _mediaPath += Environment.NewLine + Strings.Get(encoderFallback);
         this.ToolTip = _mediaPath;
     }
-    readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    readonly ConnectionBarPreferences _preferences;
-    DateTime _keepUntil;
-    DateTime? _edgeSince;
-    bool _isFullScreen, _dragging;
-    int _dragStartX, _dragStartLeft;
-    int _anchorLeft, _anchorWidth;
+
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private readonly ConnectionBarPreferences _preferences;
+    private DateTime _keepUntil;
+    private DateTime? _edgeSince;
+    private bool _isFullScreen, _dragging;
+    private int _dragStartX, _dragStartLeft;
+    private int _anchorLeft, _anchorWidth;
     internal int ScreenLeft => _left;
     internal bool IsDragging => _dragging;
-    bool _disposed, _expanded, _pointerInside;
-    nint _handle;
-    int _left, _top, _width, _height;
+    private bool _disposed, _expanded, _pointerInside;
+    private nint _handle;
+    private int _left, _top, _width, _height;
     [StructLayout(LayoutKind.Sequential)] internal struct PixelPoint { public int X, Y; }
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out PixelPoint point);
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern nint GetStyle(nint hwnd, int index);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern nint SetStyle(nint hwnd, int index, nint value);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out PixelPoint point);
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetStyle(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetStyle(nint hwnd, int index, nint value);
     public bool Expanded => _expanded;
     internal bool IsDisposed => _disposed;
     internal Func<PixelPoint?>? TestPointer;
@@ -183,7 +198,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     internal ItemCollection RemoteKeyItems => remoteKeys.Items;
     internal MenuItem DisplaysAction=>displays;
     internal MenuItem ZoomAction=>zoom;
-    Action<int>? _setZoom;
+    private Action<int>? _setZoom;
     public void SetViewport(ViewportOptions options, Action<int> set)
     {
         _setZoom = set;
@@ -194,7 +209,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         customZoom.ToolTip = null;
     }
 
-    void ChooseZoom(int percent)
+    private void ChooseZoom(int percent)
     {
         ShortcutMenu.IsOpen = false;
         _setZoom?.Invoke(percent);
@@ -304,16 +319,16 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     internal MenuItem StatisticsAction=>statistics;
     internal MenuItem StatisticsHudAction => showStatisticsHud;
     internal TextBlock StatisticsHud => statisticsHud;
-    string _mediaRate = "";
-    string _connectionTiming = "";
+    private string _mediaRate = "";
+    private string _connectionTiming = "";
     internal string MediaRateText => _mediaRate;
     internal string ConnectionTimingText => _connectionTiming;
-    Action? _openStatistics;
-    Func<ToolbarStatistics>? _statisticsSource;
-    ToolbarStatistics? _previousStatistics;
-    Action<SessionPaths?>? _pathsChanged;
-    SessionPaths? _displayedPaths;
-    string _sessionAddress = "";
+    private Action? _openStatistics;
+    private Func<ToolbarStatistics>? _statisticsSource;
+    private ToolbarStatistics? _previousStatistics;
+    private Action<SessionPaths?>? _pathsChanged;
+    private SessionPaths? _displayedPaths;
+    private string _sessionAddress = "";
     public void SetStatistics(Action? open, Func<ToolbarStatistics>? source, Action<SessionPaths?>? onPathsChanged)
     {
         _openStatistics = open;
@@ -327,7 +342,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         else RefreshConnectionInfo();
     }
 
-    void RefreshConnectionInfo()
+    private void RefreshConnectionInfo()
     {
         if (_statisticsSource is null) return;
         var sample = _statisticsSource();
@@ -350,12 +365,12 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
     internal MenuItem AudioAction=>audio;
     internal MenuItem MicrophoneAction => microphone;
-    MicrophoneCaptureWorker? _microphoneMeterSource;
-    ProgressBar? _microphoneMeter;
-    string _microphoneMenuStatus = "Microphone.Unsupported";
-    string? _microphoneDisplayedStatus;
+    private MicrophoneCaptureWorker? _microphoneMeterSource;
+    private ProgressBar? _microphoneMeter;
+    private string _microphoneMenuStatus = "Microphone.Unsupported";
+    private string? _microphoneDisplayedStatus;
 
-    void UpdateMicrophoneStatus()
+    private void UpdateMicrophoneStatus()
     {
         string status = _microphoneMeterSource switch
         {
@@ -450,7 +465,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         foreach(int percent in new[]{0,25,50,75,100}){var item=LocalizedText.Bind(new MenuItem{IsCheckable=true,IsChecked=Math.Abs(volume-percent/100d)<0.001},"Header","Ui.SessionToolbar.Text505",percent);item.Click+=(_,_)=>adjust(percent/100d,muted);audio.Items.Add(item);}
     }
     internal MenuItem RefreshScreenAction => refreshScreen;
-    Action? _requestScreenRefresh;
+    private Action? _requestScreenRefresh;
 
     internal void SetScreenRefresh(Action? request)
     {
@@ -459,7 +474,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
 
     internal MenuItem TextInputAction=>textInput;
-    Action? _openTextInput;
+    private Action? _openTextInput;
     public void SetTextInput(Action? open){_openTextInput=open;textInput.IsEnabled=open is not null;}
 
     internal void SetProtectedFolderCopy(Func<bool> available, Action prepare)
@@ -467,7 +482,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         ShortcutMenu.Opened += (_, _) => protectedFolderCopy.Visibility = available() ? Visibility.Visible : Visibility.Collapsed;
         protectedFolderCopy.Click += (_, _) => { ShortcutMenu.IsOpen = false; prepare(); };
     }
-    Action? _sendSecureAttention;
+
+    private Action? _sendSecureAttention;
     internal void SetSecureAttention(Action? send)
     {
         _sendSecureAttention = send;
@@ -557,7 +573,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         RefreshEndpoint();
     }
 
-    void SetPaths(SessionPaths? paths)
+    private void SetPaths(SessionPaths? paths)
     {
         if (_displayedPaths == paths) return;
         _displayedPaths = paths;
@@ -565,7 +581,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         _pathsChanged?.Invoke(paths);
     }
 
-    void RefreshEndpoint()
+    private void RefreshEndpoint()
     {
         endpoint.Text = _displayedPaths is { } paths ? paths.Describe() + " · " + _sessionAddress : _sessionAddress;
         endpoint.ToolTip = _displayedPaths is { } active ? _sessionAddress + "\n" + active.Describe(includeTransport: true) : _sessionAddress;
@@ -600,9 +616,11 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         ShortcutMenu.Placement = _isFullScreen ? PlacementMode.Bottom : PlacementMode.RelativePoint;
         ShortcutMenu.IsOpen = true;
     }
-    void OwnerChanged(object? sender, EventArgs e) => UpdatePosition();
-    void OwnerClosed(object? sender, EventArgs e) => Dispose();
-    void Reveal()
+
+    private void OwnerChanged(object? sender, EventArgs e) => UpdatePosition();
+    private void OwnerClosed(object? sender, EventArgs e) => Dispose();
+
+    private void Reveal()
     {
         if (!_expanded) _releaseInput?.Invoke();
         _expanded = true; _edgeSince = null; _keepUntil = DateTime.UtcNow.AddSeconds(1);
@@ -630,7 +648,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     internal void Poll() => Tick(null, EventArgs.Empty);
     internal Action? PointerRegionChanged;
     internal Action? MenuClosed;
-    void Tick(object? sender, EventArgs e)
+
+    private void Tick(object? sender, EventArgs e)
     {
         if (_microphoneMeterSource is { } capture && _microphoneMeter is { } meter)
         {
@@ -640,7 +659,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         try { UpdatePointerRegion(); }
         finally { if (!_disposed) PointerRegionChanged?.Invoke(); }
     }
-    void UpdatePointerRegion()
+
+    private void UpdatePointerRegion()
     {
         if (_disposed) return;
         RefreshConnectionInfo();
@@ -676,7 +696,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         _pointerInside = inside;
         UpdatePosition();
     }
-    bool ViewerOwnsForeground()
+
+    private bool ViewerOwnsForeground()
     {
         nint foreground = GetForegroundWindow();
         nint viewer = new WindowInteropHelper(_owner).Handle;
@@ -684,7 +705,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         return _owner.IsActive || (foreground != 0 &&
             (foreground == _handle || (viewer != 0 && GetAncestor(foreground, rootOwner) == viewer)));
     }
-    void UpdatePosition(bool force = false)
+
+    private void UpdatePosition(bool force = false)
     {
         if (_disposed || _handle == 0 || !_isFullScreen || !_owner.IsLoaded || _owner.WindowState == WindowState.Minimized) return;
         var content = (FrameworkElement)_owner.Content;

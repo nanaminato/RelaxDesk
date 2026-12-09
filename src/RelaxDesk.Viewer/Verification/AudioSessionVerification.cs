@@ -4,17 +4,21 @@ using System.Net;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Viewer.Verification;
+
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    sealed class TestAudioSink(Func<int> generation,int ownGeneration):IAudioEndpoint
+    private sealed class TestAudioSink(Func<int> generation,int ownGeneration):IAudioEndpoint
     {
-        readonly int _owner=Environment.CurrentManagedThreadId;public int Writes,Flushes,Latest;public bool Disposed;
-        void Check(){if(_owner!=Environment.CurrentManagedThreadId||Disposed)throw new IOException("Sink apartment/lifetime violated");}
+        private readonly int _owner=Environment.CurrentManagedThreadId;public int Writes,Flushes,Latest;public bool Disposed;
+        private void Check(){if(_owner!=Environment.CurrentManagedThreadId||Disposed)throw new IOException("Sink apartment/lifetime violated");}
         public bool IsDefaultDevice(){Check();return generation()==ownGeneration;}
-        public Core.AudioFrame? Read()=>throw new InvalidOperationException();
+        public AudioFrame? Read()=>throw new InvalidOperationException();
         public int Write(ReadOnlySpan<byte> data){Check();if(data.Length>0){Volatile.Write(ref Latest,System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(data));Interlocked.Increment(ref Writes);}return data.Length;}
         public void Flush(){Check();Interlocked.Increment(ref Flushes);}
         public void Dispose(){Check();Disposed=true;}
@@ -44,14 +48,14 @@ public sealed partial class ViewerWindow
             {
                 running=window.ConnectVideo();await Until(()=>window._smokeFrames>0&&sinks.Count==1&&sinks.Last().Writes>0);
                 if(window._sessionToolbar?.AudioAction.IsEnabled!=true)throw new IOException("Granted audio UI missing");
-                void Click(string label)=>window._sessionToolbar!.AudioAction.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,label)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                void Click(string label)=>Enumerable.OfType<MenuItem>(window._sessionToolbar!.AudioAction.Items).Single(item=>Equals(item.Header,label)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Click("音量 25%");await Until(()=>sinks.Last().Latest==1028);
                 int flushes=sinks.Last().Flushes;Click("静音");await Until(()=>sinks.Last().Flushes>flushes);int writes=sinks.Last().Writes,frames=window._smokeFrames;await Task.Delay(120,timeout.Token);
-                if(sinks.Last().Writes!=writes||window._sessionPermissions?.Allows(Core.SessionCapabilities.SystemAudio)!=true)throw new IOException("Mute replayed samples or revoked instead of muting");
+                if(sinks.Last().Writes!=writes||window._sessionPermissions?.Allows(SessionCapabilities.SystemAudio)!=true)throw new IOException("Mute replayed samples or revoked instead of muting");
                 await Until(()=>window._smokeFrames>frames);Click("静音");await Until(()=>sinks.Last().Writes>writes&&sinks.Last().Latest==1028);
                 for(int i=1;i<=3;i++){Volatile.Write(ref generation,i);await Until(()=>sinks.Count==i+1&&sinks.Last().Writes>0);if(!sinks.SkipLast(1).All(sink=>sink.Disposed))throw new IOException("Device recovery leaked old sink");}
                 Volatile.Write(ref generation,4);await Until(()=>window._sessionToolbar.AudioAction.IsEnabled==false);
-                if(sinks.Count!=4||window._sessionPermissions?.Allows(Core.SessionCapabilities.SystemAudio)==true)throw new IOException("Audio recovery budget replenished");
+                if(sinks.Count!=4||window._sessionPermissions?.Allows(SessionCapabilities.SystemAudio)==true)throw new IOException("Audio recovery budget replenished");
                 frames=window._smokeFrames;await Until(()=>window._smokeFrames>frames);window.StopConnection();await running;
                 if(!sinks.All(sink=>sink.Disposed))throw new IOException("Audio sink teardown incomplete");
                 if(window._lastChannelTraffic is not { Audio.ReadBytes: > 0 } traffic)

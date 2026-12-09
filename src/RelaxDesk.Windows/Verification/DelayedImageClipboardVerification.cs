@@ -1,21 +1,29 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using RelaxDesk.Windows.Verification;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 public sealed partial class WindowsTextClipboard
 {
-    [DllImport("user32.dll")] static extern nint GetProcessWindowStation();
-    [DllImport("user32.dll")] static extern nint GetThreadDesktop(uint thread);
-    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]
+    private static extern nint GetProcessWindowStation();
+    [DllImport("user32.dll")]
+    private static extern nint GetThreadDesktop(uint thread);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern nint CreateWindowStation(string name, uint flags, uint access, nint security);
+    private static extern nint CreateWindowStation(string name, uint flags, uint access, nint security);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern nint CreateDesktop(string name, nint device, nint mode, uint flags, uint access, nint security);
-    [DllImport("user32.dll", SetLastError=true)] static extern bool SetProcessWindowStation(nint station);
-    [DllImport("user32.dll", SetLastError=true)] static extern bool SetThreadDesktop(nint desktop);
-    [DllImport("user32.dll")] static extern bool CloseWindowStation(nint station);
-    [DllImport("user32.dll")] static extern bool CloseDesktop(nint desktop);
+    private static extern nint CreateDesktop(string name, nint device, nint mode, uint flags, uint access, nint security);
+    [DllImport("user32.dll", SetLastError=true)]
+    private static extern bool SetProcessWindowStation(nint station);
+    [DllImport("user32.dll", SetLastError=true)]
+    private static extern bool SetThreadDesktop(nint desktop);
+    [DllImport("user32.dll")]
+    private static extern bool CloseWindowStation(nint station);
+    [DllImport("user32.dll")]
+    private static extern bool CloseDesktop(nint desktop);
 
     // Run as a dedicated process. A private window station has a separate
     // clipboard from WinSta0, so these native calls use only fixture data.
@@ -57,32 +65,32 @@ public sealed partial class WindowsTextClipboard
                 }
                 try
                 {
-                    Check(IsClipboardFormatAvailable(png) && IsClipboardFormatAvailable(DibV5), "both formats are advertised");
+                    Check(WindowsTextClipboard.IsClipboardFormatAvailable(png) && WindowsTextClipboard.IsClipboardFormatAvailable(WindowsTextClipboard.DibV5), "both formats are advertised");
                     Check(fetches == 0, "format availability did not fetch pixels");
 
                     var paste = Task.Run(() =>
                     {
                         if (desktop != 0 && !SetThreadDesktop(desktop)) throw new System.ComponentModel.Win32Exception();
-                        if (!OpenClipboard(0)) throw new System.ComponentModel.Win32Exception();
+                        if (!WindowsTextClipboard.OpenClipboard(0)) throw new System.ComponentModel.Win32Exception();
                         try
                         {
-                            Check(GetClipboardOwner() == clipboard._window, "fixture still owns the clipboard");
-                            Check(ReadMemory(UnicodeText, 256, out var text) &&
+                            Check(WindowsTextClipboard.GetClipboardOwner() == clipboard._window, "fixture still owns the clipboard");
+                            Check(WindowsTextClipboard.ReadMemory(WindowsTextClipboard.UnicodeText, 256, out var text) &&
                                 Encoding.Unicode.GetString(text!).TrimEnd('\0') == "eager text" && fetches == 0,
                                 "text remains available without fetching pixels");
-                            Check(ReadMemory(png, 4096, out var bytes) && bytes is not null &&
-                                ClipboardImageCodec.DecodePng(NormalizePng(bytes), out _, out _).SequenceEqual(pixels),
+                            Check(WindowsTextClipboard.ReadMemory(png, 4096, out var bytes) && bytes is not null &&
+                                ClipboardImageCodec.DecodePng(WindowsTextClipboard.NormalizePng(bytes), out _, out _).SequenceEqual(pixels),
                                 "GetClipboardData renders PNG");
-                            Check(ReadMemory(DibV5, 4096, out var dib) && dib is not null &&
+                            Check(WindowsTextClipboard.ReadMemory(WindowsTextClipboard.DibV5, 4096, out var dib) && dib is not null &&
                                 ClipboardImageCodec.DecodePng(ClipboardImageCodec.DibToPng(dib), out _, out _).SequenceEqual(pixels),
                                 "DIBV5 renders from the same PNG");
                         }
-                        finally { CloseClipboard(); }
+                        finally { WindowsTextClipboard.CloseClipboard(); }
                     });
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     while (!paste.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(10))
                     {
-                        PumpMessages();
+                        WindowsTextClipboard.PumpMessages();
                         Thread.Sleep(2);
                     }
                     paste.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
@@ -91,31 +99,31 @@ public sealed partial class WindowsTextClipboard
                 }
                 finally
                 {
-                    if (requireEmptyDesktopClipboard && OpenClipboard(clipboard._window))
+                    if (requireEmptyDesktopClipboard && WindowsTextClipboard.OpenClipboard(clipboard._window))
                     {
-                        try { if (GetClipboardOwner() == clipboard._window) EmptyClipboard(); }
-                        finally { CloseClipboard(); }
+                        try { if (WindowsTextClipboard.GetClipboardOwner() == clipboard._window) WindowsTextClipboard.EmptyClipboard(); }
+                        finally { WindowsTextClipboard.CloseClipboard(); }
                     }
                 }
 
                 bool Offer(bool first)
                 {
-                    if (!OpenClipboard(clipboard._window)) throw new System.ComponentModel.Win32Exception();
+                    if (!WindowsTextClipboard.OpenClipboard(clipboard._window)) throw new System.ComponentModel.Win32Exception();
                     try
                     {
-                        if (first ? requireEmptyDesktopClipboard && CountClipboardFormats() != 0 :
-                            GetClipboardOwner() != clipboard._window) return false;
-                        if (!EmptyClipboard()) throw new System.ComponentModel.Win32Exception();
-                        nint text = Allocate(Encoding.Unicode.GetBytes("eager text\0"));
-                        if (SetClipboardData(UnicodeText, text) == 0)
+                        if (first ? requireEmptyDesktopClipboard && WindowsTextClipboard.CountClipboardFormats() != 0 :
+                            WindowsTextClipboard.GetClipboardOwner() != clipboard._window) return false;
+                        if (!WindowsTextClipboard.EmptyClipboard()) throw new System.ComponentModel.Win32Exception();
+                        nint text = WindowsTextClipboard.Allocate(Encoding.Unicode.GetBytes("eager text\0"));
+                        if (WindowsTextClipboard.SetClipboardData(WindowsTextClipboard.UnicodeText, text) == 0)
                         {
-                            GlobalFree(text);
+                            WindowsTextClipboard.GlobalFree(text);
                             throw new System.ComponentModel.Win32Exception();
                         }
                         clipboard.RegisterDelayedImage(id);
                         return true;
                     }
-                    finally { CloseClipboard(); }
+                    finally { WindowsTextClipboard.CloseClipboard(); }
                 }
             }
             Check(fetches == 1, "destroying an unread offer did not transfer it");

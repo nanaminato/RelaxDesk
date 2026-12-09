@@ -1,19 +1,21 @@
 using System.Collections.Concurrent;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Input;
 
 // Desktop association belongs to an OS thread. Never move a CLR pool thread
 // onto Winlogon and return it to unrelated capture, clipboard or UI work.
 internal sealed class InputDesktopThread : IDisposable
 {
-    readonly BlockingCollection<(Action Work, TaskCompletionSource Completion)> _commands = new(64);
-    readonly Thread _thread;
+    private readonly BlockingCollection<(Action Work, TaskCompletionSource Completion)> _commands = new(64);
+    private readonly Thread _thread;
     public InputDesktopThread()
     {
         _thread = new Thread(Run) { IsBackground = true, Name = "RelaxDesk input desktop" };
         _thread.Start();
     }
-    void Run()
+
+    private void Run()
     {
         try
         {

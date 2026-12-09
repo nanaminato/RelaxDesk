@@ -1,6 +1,6 @@
 using RelaxDesk.Core.Localization;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public enum SessionPath { DirectTcp, DirectQuic, PeerTcp, PeerQuic, Relay }
 

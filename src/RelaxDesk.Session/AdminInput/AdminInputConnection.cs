@@ -1,8 +1,10 @@
 using System.IO.Pipes;
 using System.Security;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.Broker;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.AdminInput;
 
 public sealed class AdminInputConsentDeniedException() : IOException("Local connection consent was declined");
 
@@ -10,19 +12,19 @@ public sealed class AdminInputConsentDeniedException() : IOException("Local conn
 // worker. It supplies the PID from the launched process, never from the peer.
 public sealed class AdminInputConnection : IAsyncDisposable
 {
-    readonly NamedPipeServerStream _pipe;
-    readonly string _binding;
-    readonly CancellationTokenSource _closed = new();
-    readonly CancellationTokenSource _stoppingHeartbeat = new();
-    readonly SemaphoreSlim _writer = new(1);
-    readonly Task _heartbeat;
-    SessionAgentClient? _serviceLease;
-    Task? _serviceWatch;
-    long _sequence;
-    string? _selectedDisplay;
-    int _closing;
+    private readonly NamedPipeServerStream _pipe;
+    private readonly string _binding;
+    private readonly CancellationTokenSource _closed = new();
+    private readonly CancellationTokenSource _stoppingHeartbeat = new();
+    private readonly SemaphoreSlim _writer = new(1);
+    private readonly Task _heartbeat;
+    private SessionAgentClient? _serviceLease;
+    private Task? _serviceWatch;
+    private long _sequence;
+    private string? _selectedDisplay;
+    private int _closing;
 
-    AdminInputConnection(NamedPipeServerStream pipe, Guid grant)
+    private AdminInputConnection(NamedPipeServerStream pipe, Guid grant)
     {
         this._pipe = pipe;
         _binding = grant.ToString("N");
@@ -122,7 +124,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
         finally { Close(); }
     }
 
-    async Task<bool> Write(string kind, RemoteInput? input, CancellationToken cancellation, string? text = null,
+    private async Task<bool> Write(string kind, RemoteInput? input, CancellationToken cancellation, string? text = null,
         long desktopEpoch = 0, string? display = null, Func<bool>? stillAuthorized = null)
     {
         _stoppingHeartbeat.Token.ThrowIfCancellationRequested();
@@ -163,7 +165,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
              desktopEpoch > 0 && desktop.InputEpoch == desktopEpoch && desktop.Epoch == desktopEpoch);
     }
 
-    async Task RunHeartbeat()
+    private async Task RunHeartbeat()
     {
         using var delay = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, _stoppingHeartbeat.Token);
         try
@@ -178,7 +180,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
         catch { Close(); throw; }
     }
 
-    void Close()
+    private void Close()
     {
         if (Interlocked.Exchange(ref _closing, 1) != 0) return;
         _closed.Cancel();

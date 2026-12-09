@@ -6,9 +6,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Diagnostics;
 
 internal sealed record SessionDiagnosticSample(PipelineSnapshot Pipeline, long Received, long GpuFrames,
     long CpuFrames, long ReadbackBytes, int Width, int Height, SessionPaths? Paths, VideoQueueStatistics? HostQueue,
@@ -28,9 +30,10 @@ internal sealed record PresentedEncoderDiagnostic(int FrameRateLimit, int? Targe
 
 internal static partial class SessionDiagnosticBundle
 {
-    const int LogTailBytes = 128 * 1024;
-    const int MaxEvents = 128;
-    static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    private const int LogTailBytes = 128 * 1024;
+    private const int MaxEvents = 128;
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
         Converters =
@@ -40,7 +43,8 @@ internal static partial class SessionDiagnosticBundle
             new JsonStringEnumConverter<EncoderPolicyApplied>()
         }
     };
-    static readonly HashSet<string> ShareableEvents = new(StringComparer.Ordinal)
+
+    private static readonly HashSet<string> ShareableEvents = new(StringComparer.Ordinal)
     {
         "connect-start", "connection-error", "first-frame", "first-frame-failure", "pipeline-failure",
         "pipeline-failure-signaled", "media-decode-render-end", "control-write-end", "control-read-end",
@@ -81,13 +85,13 @@ internal static partial class SessionDiagnosticBundle
         }
     }
 
-    static void Add<T>(ZipArchive zip, string name, T value)
+    private static void Add<T>(ZipArchive zip, string name, T value)
     {
         using var output = zip.CreateEntry(name).Open();
         JsonSerializer.Serialize(output, value, JsonOptions);
     }
 
-    static object ReadCodecs(Func<string> readCodecCapabilities)
+    private static object ReadCodecs(Func<string> readCodecCapabilities)
     {
         try
         {
@@ -103,7 +107,7 @@ internal static partial class SessionDiagnosticBundle
         }
     }
 
-    static object ReadEvents(string logPath, string activityId)
+    private static object ReadEvents(string logPath, string activityId)
     {
         var records = new Queue<object>();
         try

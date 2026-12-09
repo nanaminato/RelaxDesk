@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Media;
 
 public static class VideoPauseProtocol
 {

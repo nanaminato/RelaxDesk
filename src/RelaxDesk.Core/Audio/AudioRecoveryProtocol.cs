@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Audio;
 
 public static class AudioRecoveryProtocol
 {
@@ -21,7 +23,7 @@ public static class AudioRecoveryProtocol
 
     public static bool IsDatagramOffer(Packet packet) => packet.Width is 1 or 2;
 
-    static bool ValidTicket(string? ticket) => ticket is { Length: 64 } && ticket.All(char.IsAsciiHexDigit);
+    private static bool ValidTicket(string? ticket) => ticket is { Length: 64 } && ticket.All(char.IsAsciiHexDigit);
     public static bool IsOffer(Packet packet, long previous) =>
         packet.Sequence > previous && packet.Width is >= 0 and <= 2 && ValidTicket(packet.Text) &&
         packet == new Packet(OfferKind, packet.Sequence, Width: packet.Width, Text: packet.Text);

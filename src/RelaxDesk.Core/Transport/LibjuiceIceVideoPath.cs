@@ -5,14 +5,15 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // libjuice owns the public UDP socket. Only opaque QUIC packets traverse ICE,
 // while MsQuic binds to a separate loopback socket and still verifies Host TLS.
 public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
 {
-    const string Library = "RelaxDesk.Libjuice";
-    static readonly Lazy<nint> LibraryHandle = new(() =>
+    private const string Library = "RelaxDesk.Libjuice";
+
+    private static readonly Lazy<nint> LibraryHandle = new(() =>
     {
         string? path = Environment.GetEnvironmentVariable("RELAXDESK_ICE_LIBRARY");
         if (path is null && OperatingSystem.IsWindows()) path = Path.Combine(AppContext.BaseDirectory, "juice.dll");
@@ -24,13 +25,13 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         (name, _, _) => name == Library ? LibraryHandle.Value : 0);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    delegate void ReceiveNative(nint agent, nint data, nuint size, nint user);
+    private delegate void ReceiveNative(nint agent, nint data, nuint size, nint user);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    delegate void GatheredNative(nint agent, nint user);
+    private delegate void GatheredNative(nint agent, nint user);
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Config
+    private struct Config
     {
         public int Mode;
         public nint StunHost;
@@ -43,38 +44,38 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         public nint OnReceive, User;
     }
 
-    sealed class Agent : SafeHandleZeroOrMinusOneIsInvalid
+    private sealed class Agent : SafeHandleZeroOrMinusOneIsInvalid
     {
         public Agent() : base(true) { }
         protected override bool ReleaseHandle() { Destroy(handle); return true; }
     }
 
     [DllImport(Library, EntryPoint = "juice_create", CallingConvention = CallingConvention.Cdecl)]
-    static extern Agent Create(ref Config config);
+    private static extern Agent Create(ref Config config);
     [DllImport(Library, EntryPoint = "juice_destroy", CallingConvention = CallingConvention.Cdecl)]
-    static extern void Destroy(nint agent);
+    private static extern void Destroy(nint agent);
     [DllImport(Library, EntryPoint = "juice_gather_candidates", CallingConvention = CallingConvention.Cdecl)]
-    static extern int GatherNative(Agent agent);
+    private static extern int GatherNative(Agent agent);
     [DllImport(Library, EntryPoint = "juice_get_local_description", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Description(Agent agent, [Out] byte[] data, nuint size);
+    private static extern int Description(Agent agent, [Out] byte[] data, nuint size);
     [DllImport(Library, EntryPoint = "juice_set_remote_description", CallingConvention = CallingConvention.Cdecl)]
-    static extern int SetRemote(Agent agent, [MarshalAs(UnmanagedType.LPUTF8Str)] string description);
+    private static extern int SetRemote(Agent agent, [MarshalAs(UnmanagedType.LPUTF8Str)] string description);
     [DllImport(Library, EntryPoint = "juice_get_state", CallingConvention = CallingConvention.Cdecl)]
-    static extern int State(Agent agent);
+    private static extern int State(Agent agent);
     [DllImport(Library, EntryPoint = "juice_send", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Send(Agent agent, byte[] data, nuint size);
+    private static extern int Send(Agent agent, byte[] data, nuint size);
 
-    readonly Socket _proxy = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-    readonly Agent _agent;
-    readonly ReceiveNative _receive;
-    readonly GatheredNative _gathered;
-    readonly TaskCompletionSource _gatheringComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    readonly Task _uploader;
-    readonly Action<string>? _inboundProbe;
-    readonly Action<string>? _outboundProbe;
-    int _inboundSamples, _outboundSamples;
-    IPEndPoint? _localPeer;
-    int _disposed;
+    private readonly Socket _proxy = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+    private readonly Agent _agent;
+    private readonly ReceiveNative _receive;
+    private readonly GatheredNative _gathered;
+    private readonly TaskCompletionSource _gatheringComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Task _uploader;
+    private readonly Action<string>? _inboundProbe;
+    private readonly Action<string>? _outboundProbe;
+    private int _inboundSamples, _outboundSamples;
+    private IPEndPoint? _localPeer;
+    private int _disposed;
 
     public IPEndPoint LocalProxy { get; }
     public static bool Available => LibraryHandle.Value != 0;
@@ -167,7 +168,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
 
     Task<IceCandidateSnapshot> IIceCandidateRefresh.GatherInitial(CancellationToken cancellation) => GatherInitial(cancellation);
 
-    async Task<IceCandidateSnapshot> GatherInitial(CancellationToken cancellation)
+    private async Task<IceCandidateSnapshot> GatherInitial(CancellationToken cancellation)
     {
         if (GatherNative(_agent) != 0) return new(null, true);
         // Use the available host candidates if STUN is slower than the discovery budget.
@@ -186,7 +187,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         return ReadDescription();
     }
 
-    string? ReadDescription()
+    private string? ReadDescription()
     {
         var buffer = new byte[IceVideoProtocol.NativeDescriptionBufferSize];
         if (Description(_agent, buffer, (nuint)buffer.Length) != 0) return null;
@@ -207,7 +208,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         }
     }
 
-    async Task ForwardLocal()
+    private async Task ForwardLocal()
     {
         var data = new byte[2048];
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
@@ -240,7 +241,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         catch (Exception error) when (error is ObjectDisposedException or SocketException) { }
     }
 
-    void ReceiveFromIce(nint _, nint data, nuint size, nint user)
+    private void ReceiveFromIce(nint _, nint data, nuint size, nint user)
     {
         var peer = Volatile.Read(ref _localPeer);
         if (peer is null || size is 0 or > 2048 || Volatile.Read(ref _disposed) != 0) return;
@@ -259,7 +260,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
-    static string PacketFingerprint(ReadOnlySpan<byte> payload)
+    private static string PacketFingerprint(ReadOnlySpan<byte> payload)
     {
         Span<byte> hash = stackalloc byte[32];
         System.Security.Cryptography.SHA256.HashData(payload, hash);

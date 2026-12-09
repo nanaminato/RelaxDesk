@@ -1,21 +1,33 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using RelaxDesk.Windows;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal static class SystemCursorVerification
 {
-    [StructLayout(LayoutKind.Sequential)] struct Header { public uint Size; public int Width, Height; public ushort Planes, Bits; public uint Compression, ImageBytes; public int XPixels, YPixels; public uint Colors, Important; }
-    [StructLayout(LayoutKind.Sequential)] struct IconInfo { [MarshalAs(UnmanagedType.Bool)] public bool Icon; public uint X, Y; public nint Mask, Color; }
-    [DllImport("gdi32.dll")] static extern nint CreateCompatibleDC(nint dc);
-    [DllImport("gdi32.dll")] static extern bool DeleteDC(nint dc);
-    [DllImport("gdi32.dll")] static extern nint CreateDIBSection(nint dc, ref Header header, uint usage, out nint bits, nint section, uint offset);
-    [DllImport("gdi32.dll")] static extern nint SelectObject(nint dc, nint value);
-    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint value);
-    [DllImport("gdi32.dll")] static extern bool GdiFlush();
-    [DllImport("user32.dll")] static extern bool DrawIconEx(nint dc, int x, int y, nint icon, int width, int height, uint step, nint brush, uint flags);
-    [DllImport("user32.dll")] static extern bool GetIconInfo(nint cursor, out IconInfo info);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Header { public uint Size; public int Width, Height; public ushort Planes, Bits; public uint Compression, ImageBytes; public int XPixels, YPixels; public uint Colors, Important; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IconInfo { [MarshalAs(UnmanagedType.Bool)] public bool Icon; public uint X, Y; public nint Mask, Color; }
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateDIBSection(nint dc, ref Header header, uint usage, out nint bits, nint section, uint offset);
+    [DllImport("gdi32.dll")]
+    private static extern nint SelectObject(nint dc, nint value);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint value);
+    [DllImport("gdi32.dll")]
+    private static extern bool GdiFlush();
+    [DllImport("user32.dll")]
+    private static extern bool DrawIconEx(nint dc, int x, int y, nint icon, int width, int height, uint step, nint brush, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool GetIconInfo(nint cursor, out IconInfo info);
 
     internal static int Run()
     {

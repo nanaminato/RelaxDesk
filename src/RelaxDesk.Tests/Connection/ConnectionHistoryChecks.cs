@@ -1,5 +1,8 @@
 using System.Text;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+
+namespace RelaxDesk.Tests.Connection;
+
 internal static class ConnectionHistoryChecks
 {
     internal static int Run()

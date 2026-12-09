@@ -1,9 +1,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Security.Principal;
-using RelaxDesk.Session;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Services;
 
 internal sealed record ServiceSetupPlan(string Package,string Owner,string Version,bool Uninstall,bool? Automatic,bool OnlyIssues=false)
 {
@@ -31,8 +32,8 @@ internal sealed class ServiceSetupBackend : IServiceSetupBackend
 {
     // Capture the ordinary user's SID before ShellExecute can ask for another
     // administrator account. Never substitute the elevated helper's identity.
-    readonly string _owner=CurrentOwner();
-    static string CurrentOwner(){using var identity=WindowsIdentity.GetCurrent();return identity.User!.Value;}
+    private readonly string _owner=CurrentOwner();
+    private static string CurrentOwner(){using var identity=WindowsIdentity.GetCurrent();return identity.User!.Value;}
     public Task<ServiceSetupPlan> Prepare(string host,bool uninstall,bool? automatic)=>Task.Run(()=>
     {
         string package=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(host))!,".."));

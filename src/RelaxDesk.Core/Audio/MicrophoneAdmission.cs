@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+
+namespace RelaxDesk.Core.Audio;
 
 // Every identity in this scope comes from Host-side authenticated session state
 // and a local Windows token. A Viewer never supplies the SID or logon LUID.
@@ -12,10 +14,10 @@ public sealed record MicrophoneScope(Guid ControlSession, uint WindowsSession, s
 // epoch. The endpoint still has to independently enforce reader isolation.
 public sealed class MicrophoneAdmission(TimeProvider? clock = null)
 {
-    readonly object _sync = new();
-    readonly TimeProvider _time = clock ?? TimeProvider.System;
-    static readonly TimeSpan AttachWindow = TimeSpan.FromSeconds(8);
-    MicrophoneOffer? _active;
+    private readonly object _sync = new();
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+    private static readonly TimeSpan AttachWindow = TimeSpan.FromSeconds(8);
+    private MicrophoneOffer? _active;
 
     public MicrophoneOffer? Offer(MicrophoneScope scope, bool hostApproved, bool viewerStarted)
     {
@@ -79,10 +81,10 @@ public sealed class MicrophoneAdmission(TimeProvider? clock = null)
 
 public sealed class MicrophoneOffer
 {
-    readonly SessionTicket _ticket;
-    readonly TimeProvider _clock;
-    readonly long _created;
-    readonly TimeSpan _window;
+    private readonly SessionTicket _ticket;
+    private readonly TimeProvider _clock;
+    private readonly long _created;
+    private readonly TimeSpan _window;
     public MicrophoneScope Scope { get; }
     public Guid Epoch { get; } = Guid.NewGuid();
     public TimeSpan Remaining => _window - _clock.GetElapsedTime(_created);

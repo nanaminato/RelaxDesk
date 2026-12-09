@@ -1,13 +1,19 @@
 using System.Buffers.Binary;
 using System.Net.Security;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Host;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Session;
 using RelaxDesk.Rendezvous;
+
+namespace RelaxDesk.Tests.Audio;
 
 internal static class MicrophoneChecks
 {
-    sealed class TestClock : TimeProvider
+    private sealed class TestClock : TimeProvider
     {
         public long Timestamp;
         public TimeSpan WallClockOffset;
@@ -16,7 +22,7 @@ internal static class MicrophoneChecks
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddMilliseconds(Timestamp) + WallClockOffset;
     }
 
-    sealed class StalledFrame(byte[] prefix) : MemoryStream(prefix)
+    private sealed class StalledFrame(byte[] prefix) : MemoryStream(prefix)
     {
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
@@ -259,7 +265,7 @@ internal static class MicrophoneChecks
         var reusedRead = await MicrophoneProtocol.Read(reusedWrite, headerBuffer, default);
         Array.Clear(headerBuffer, 0, MicrophoneProtocol.HeaderBytes);
         Check(reusedRead.Sequence == first.Sequence && reusedRead.Discontinuity &&
-            reusedRead.Opus.SequenceEqual(first.Opus) && headerBuffer[^1] == 0xCC);
+              reusedRead.Opus.SequenceEqual(first.Opus) && headerBuffer[^1] == 0xCC);
         var ownedBuffer = new MicrophoneJitterBuffer(prefill: 1);
         Check(ownedBuffer.PushOwned(reusedRead));
         Check(ownedBuffer.Take(out var owned) == MicrophonePlayout.Decode && ReferenceEquals(owned, reusedRead));
@@ -268,7 +274,7 @@ internal static class MicrophoneChecks
         Check(borrowedBuffer.Push(borrowed));
         borrowed.Opus[0] ^= 0xff;
         Check(borrowedBuffer.Take(out var copied) == MicrophonePlayout.Decode &&
-            copied!.Opus.SequenceEqual(first.Opus));
+              copied!.Opus.SequenceEqual(first.Opus));
         using (var stalledFrame = new StalledFrame(complete[..3]))
         using (var safety = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
         {
@@ -284,7 +290,7 @@ internal static class MicrophoneChecks
             catch (InvalidDataException) { Check(true); }
         }
         Check(parsed.Sequence == first.Sequence && parsed.Timestamp100Ns == first.Timestamp100Ns &&
-            parsed.Opus.SequenceEqual(first.Opus) && parsed.Discontinuity);
+              parsed.Opus.SequenceEqual(first.Opus) && parsed.Discontinuity);
 
         byte[] badHeader = stream.ToArray()[..MicrophoneProtocol.HeaderBytes];
         BinaryPrimitives.WriteInt32LittleEndian(badHeader.AsSpan(20), int.MaxValue);

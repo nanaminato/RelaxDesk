@@ -1,12 +1,17 @@
-using System.Net;
 using System.Buffers.Binary;
-using System.Net.Sockets;
-using System.Net.Security;
+using System.Net;
 using System.Net.Quic;
-using System.Security.Cryptography;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Authentication;
-using RelaxDesk.Core;
+using System.Security.Cryptography;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Transport;
 
 internal static class QuicMediaAttachmentChecks
 {
@@ -122,7 +127,7 @@ internal static class QuicMediaAttachmentChecks
         throw new IOException("A stalled RGB body did not time out");
     }
 
-    sealed class SlowRgbStream(TimeSpan delay) : MemoryStream
+    private sealed class SlowRgbStream(TimeSpan delay) : MemoryStream
     {
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
@@ -131,7 +136,7 @@ internal static class QuicMediaAttachmentChecks
         }
     }
 
-    static async Task VerifyRecoveryDeadline()
+    private static async Task VerifyRecoveryDeadline()
     {
         using var control = new MemoryStream();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -160,14 +165,14 @@ internal static class QuicMediaAttachmentChecks
         Console.WriteLine($"PASS QUIC recovery first-frame deadline after {deltas} UDP delta frames; TCP key frame and fallback request");
     }
 
-    sealed class ReadChannel(string name, Func<CancellationToken, Task<MediaFrame>> read) : IVideoFrameChannel
+    private sealed class ReadChannel(string name, Func<CancellationToken, Task<MediaFrame>> read) : IVideoFrameChannel
     {
         public string TransportName => name;
         public Task<MediaFrame> Read(CancellationToken cancellation) => read(cancellation);
         public Task Write(MediaFrame frame, CancellationToken cancellation) => throw new NotSupportedException();
     }
 
-    static async Task<int> VerifyDatagramBinding(CancellationToken cancellation)
+    private static async Task<int> VerifyDatagramBinding(CancellationToken cancellation)
     {
         int count = 0;
         void Check(bool condition)
@@ -209,7 +214,7 @@ internal static class QuicMediaAttachmentChecks
         return count;
     }
 
-    sealed class DatagramFixture(int capacity) : IQuicDatagrams
+    private sealed class DatagramFixture(int capacity) : IQuicDatagrams
     {
         public ReadOnlyMemory<byte> Incoming { get; set; }
         public byte[]? Sent { get; private set; }
@@ -226,7 +231,7 @@ internal static class QuicMediaAttachmentChecks
     }
 
     [SupportedOSPlatform("windows")]
-    static async Task VerifyPinnedQuic(CancellationToken cancellation)
+    private static async Task VerifyPinnedQuic(CancellationToken cancellation)
     {
         using var certificate = SessionCertificate.Create();
         byte[] expectedPin = certificate.GetCertHash(HashAlgorithmName.SHA256);
@@ -254,7 +259,7 @@ internal static class QuicMediaAttachmentChecks
                 TargetHost = "RelaxDesk",
                 ApplicationProtocols = [protocol],
                 RemoteCertificateValidationCallback = (_, peer, _, _) => peer is not null &&
-                    CryptographicOperations.FixedTimeEquals(peer.GetCertHash(HashAlgorithmName.SHA256), expectedPin)
+                                                                         CryptographicOperations.FixedTimeEquals(peer.GetCertHash(HashAlgorithmName.SHA256), expectedPin)
             }
         }, cancellation);
         await using var server = await pending;

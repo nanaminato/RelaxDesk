@@ -1,26 +1,34 @@
 using System.IO.Pipes;
 using System.Security.Principal;
 using System.Threading.Channels;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Session;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Deployment;
+using RelaxDesk.Session.Rdp;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 public sealed class SessionBrokerServer
 {
-    readonly string _approvedUser,_name,_serverUser;
-    readonly SessionAgentRegistry _registry;
-    readonly SessionAgentRegistry _inputRegistry;
-    readonly SessionAgentRegistry _microphoneRegistry;
-    readonly Func<NamedPipeServerStream, string, bool>? _isTrustedMicrophoneDevice;
-    readonly Action<string> _diagnostic;
-    readonly Channel<(uint Session, uint EventType, bool Revoke)> _sessionChanges =
-        Channel.CreateBounded<(uint, uint, bool)>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
-    readonly CancellationTokenSource _stop=new();
-    int _started;
-    RdpDirectAttempt? _directAttempt;
+    private readonly string _approvedUser,_name,_serverUser;
+    private readonly SessionAgentRegistry _registry;
+    private readonly SessionAgentRegistry _inputRegistry;
+    private readonly SessionAgentRegistry _microphoneRegistry;
+    private readonly Func<NamedPipeServerStream, string, bool>? _isTrustedMicrophoneDevice;
+    private readonly Action<string> _diagnostic;
 
-    bool DirectTransition(uint session) => Volatile.Read(ref _directAttempt) is { Consumed: true } attempt &&
-        attempt.Session == session && attempt.Valid;
+    private readonly Channel<(uint Session, uint EventType, bool Revoke)> _sessionChanges =
+        Channel.CreateBounded<(uint, uint, bool)>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
+
+    private readonly CancellationTokenSource _stop=new();
+    private int _started;
+    private RdpDirectAttempt? _directAttempt;
+
+    private bool DirectTransition(uint session) => Volatile.Read(ref _directAttempt) is { Consumed: true } attempt &&
+                                                   attempt.Session == session && attempt.Valid;
     public SessionBrokerServer(string approvedUser,string name=LocalAgentPipe.Name,Action<string>? diagnostic=null)
         : this(approvedUser, name, diagnostic, null) { }
 
@@ -109,7 +117,7 @@ public sealed class SessionBrokerServer
         return result.Append('\\', slashes * 2).Append('"').ToString();
     }
 
-    async Task Handle(NamedPipeServerStream pipe,CancellationToken ct)
+    private async Task Handle(NamedPipeServerStream pipe,CancellationToken ct)
     {
         SessionAgentLease? lease=null;
         System.Diagnostics.Process? inputWorker=null;
@@ -266,7 +274,7 @@ public sealed class SessionBrokerServer
         {using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(2));await SessionAgentProtocol.Write(pipe,packet,deadline.Token);}
     }
 
-    async Task RequestDirectRdp(NamedPipeServerStream pipe, AuthenticatedAgent requester, string id, CancellationToken ct)
+    private async Task RequestDirectRdp(NamedPipeServerStream pipe, AuthenticatedAgent requester, string id, CancellationToken ct)
     {
         var check = await VerifyLockedConsoleDevice(pipe, requester, ct, direct: true);
         var inventory = WindowsSessionTable.ReadSnapshot();
@@ -299,7 +307,7 @@ public sealed class SessionBrokerServer
         }
     }
 
-    async Task ConsumeDirectRdp(NamedPipeServerStream pipe, AuthenticatedAgent shell, string id, CancellationToken ct)
+    private async Task ConsumeDirectRdp(NamedPipeServerStream pipe, AuthenticatedAgent shell, string id, CancellationToken ct)
     {
         if (!_registry.IsCurrentAgent(shell.Identity) || Volatile.Read(ref _directAttempt) is not { } attempt ||
             attempt.Id != id || !attempt.Consume(shell))
@@ -327,7 +335,7 @@ public sealed class SessionBrokerServer
         await SessionAgentProtocol.Write(pipe, new(success ? SessionAgentProtocol.RdpDirectReady : SessionAgentProtocol.RdpDirectFailed, id), ct);
     }
 
-    async Task ServeMicrophoneGrant(NamedPipeServerStream pipe, SessionAgentPacket request, CancellationToken cancellation)
+    private async Task ServeMicrophoneGrant(NamedPipeServerStream pipe, SessionAgentPacket request, CancellationToken cancellation)
     {
         if (!BrokerMicrophoneGrant.ReaderIsolationVerified || _isTrustedMicrophoneDevice is null ||
             _name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
@@ -363,7 +371,7 @@ public sealed class SessionBrokerServer
         finally { _microphoneRegistry.Release(lease); }
     }
 
-    async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct, bool direct = false)
+    private async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct, bool direct = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));

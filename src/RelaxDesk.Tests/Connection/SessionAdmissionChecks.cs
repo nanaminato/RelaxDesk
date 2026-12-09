@@ -3,12 +3,19 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Host;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Session;
+
+namespace RelaxDesk.Tests.Connection;
 
 internal static class SessionAdmissionChecks
 {
-    sealed class Clock : TimeProvider
+    private sealed class Clock : TimeProvider
     {
         public long Tick;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -108,14 +115,14 @@ internal static class SessionAdmissionChecks
             using (var standbySlot = router.Register(TcpVideoFallbackProtocol.Bind, standbyTicket))
             {
                 Check(AttachmentRouter.IsAttachment(standbyBinding.First) && router.Route(standbyBinding) &&
-                    await standbySlot.Read(CancellationToken.None) == standbyBinding, "standby video routed to its one-use slot");
+                      await standbySlot.Read(CancellationToken.None) == standbyBinding, "standby video routed to its one-use slot");
                 standbySlot.Detach();
             }
             Check(!socketHandle.IsClosed && !router.Route(standbyBinding), "detached standby remains live and its slot cannot be replayed");
         }
 
         foreach (string mode in new[] { "confirm", "cancel", "reconnect", "rdp-confirm", "rdp-cancel", "rdp-reconnect", "wrong-password", "rate-limit", "locked-console",
-            "locked-console-unsupported", "locked-console-active", "totp-confirm", "totp-reject", "totp-cancel", "totp-reconnect" })
+                     "locked-console-unsupported", "locked-console-active", "totp-confirm", "totp-reject", "totp-cancel", "totp-reconnect" })
         {
             bool direct = mode.StartsWith("rdp-", StringComparison.Ordinal);
             bool reconnecting = mode is "reconnect" or "rdp-reconnect" or "totp-reconnect";
@@ -237,7 +244,7 @@ internal static class SessionAdmissionChecks
                     confirmRdpTakeover: direct ? _ => { prompted++; return Task.FromResult(mode == "rdp-confirm"); } : null);
                 if (mode != "locked-console-active") throw new IOException("Fixture must not authorize a desktop");
                 Check(viewer.Features.Length == 0 && viewer.Data is null && viewer.ClipboardData is null &&
-                    viewer.AudioData is null && viewer.Media is not null && viewer.SupportsLockedConsoleSas,
+                      viewer.AudioData is null && viewer.Media is not null && viewer.SupportsLockedConsoleSas,
                     "locked console opens only the authorized media channel and negotiates SAS");
                 Check(await RunLockedConsoleViewer(viewer, ct), "same locked console TLS session carries new desktop and input after unlock");
             }
@@ -260,7 +267,7 @@ internal static class SessionAdmissionChecks
             catch (HostAdmissionException error) when (direct && !reconnecting)
             {
                 Check(error.Reason == (mode == "rdp-cancel" ? "takeover-cancel-v5" : "admission-rdp-takeover-failed-v1") &&
-                    !ConnectionRecovery.CanRetryDesktop(error, true), "direct takeover failure or cancellation is terminal");
+                      !ConnectionRecovery.CanRetryDesktop(error, true), "direct takeover failure or cancellation is terminal");
             }
             catch (HostAdmissionException error) when (mode == "locked-console")
             { Check(error.Reason == "admission-desktop-unavailable-v5", "locked console proof alone does not approve a session"); }
@@ -274,7 +281,7 @@ internal static class SessionAdmissionChecks
         return checks;
     }
 
-    static async Task RunLockedConsoleHost(Stream control, Stream media, DisplaySessionInfo topology, CancellationToken ct)
+    private static async Task RunLockedConsoleHost(Stream control, Stream media, DisplaySessionInfo topology, CancellationToken ct)
     {
         var display = new DisplaySwitchSession(topology, true);
         var channel = new TcpTlsVideoChannel(media, true, true);
@@ -332,7 +339,7 @@ internal static class SessionAdmissionChecks
         }
     }
 
-    static async Task<bool> RunLockedConsoleViewer(SessionClient client, CancellationToken ct)
+    private static async Task<bool> RunLockedConsoleViewer(SessionClient client, CancellationToken ct)
     {
         var display = new DisplayViewerSession(client.DisplayState!, true);
         long sequence = 0;

@@ -1,18 +1,20 @@
-using RelaxDesk.Core.Localization;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Windows.Session;
+
+namespace RelaxDesk.ElevatedInput;
 
 internal static class LocalConnectionConsent
 {
-    const int Yes = 6, No = 7;
-    const uint ButtonClicked = 2, Timer = 4, ClickButton = 0x466;
+    private const int Yes = 6, No = 7;
+    private const uint ButtonClicked = 2, Timer = 4, ClickButton = 0x466;
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    delegate int DialogCallback(nint window, uint notification, nuint value, nint reserved, nint data);
+    private delegate int DialogCallback(nint window, uint notification, nuint value, nint reserved, nint data);
 
     [StructLayout(LayoutKind.Sequential, Pack = 1, CharSet = CharSet.Unicode)]
-    struct DialogConfiguration
+    private struct DialogConfiguration
     {
         public uint Size;
         public nint Parent, Instance;
@@ -34,13 +36,13 @@ internal static class LocalConnectionConsent
     }
 
     [DllImport("comctl32.dll", ExactSpelling = true)]
-    static extern int TaskDialogIndirect(in DialogConfiguration config, out int button, nint radio, nint verification);
+    private static extern int TaskDialogIndirect(in DialogConfiguration config, out int button, nint radio, nint verification);
 
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    static extern nint SendMessage(nint window, uint message, nuint parameter, nint data);
+    private static extern nint SendMessage(nint window, uint message, nuint parameter, nint data);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool PeekNamedPipe(SafePipeHandle pipe, nint buffer, uint size, nint bytesRead, out uint available, nint remaining);
+    private static extern bool PeekNamedPipe(SafePipeHandle pipe, nint buffer, uint size, nint bytesRead, out uint available, nint remaining);
 
     public static bool ValidFingerprint(string fingerprint) =>
         fingerprint is { Length: 64 } && fingerprint.All(c => char.IsAsciiDigit(c) || c is >= 'A' and <= 'F');

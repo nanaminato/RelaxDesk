@@ -1,12 +1,13 @@
 using System.Security.Cryptography;
 using System.Text;
-namespace RelaxDesk.Core;
+
+namespace RelaxDesk.Core.Connection;
 
 public sealed class SessionTicket
 {
-    readonly object _sync = new();
-    readonly DateTimeOffset _expires;
-    bool _used;
+    private readonly object _sync = new();
+    private readonly DateTimeOffset _expires;
+    private bool _used;
     public string Value { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     public SessionTicket(DateTimeOffset expires) => this._expires = expires;
     public bool Consume(string? supplied, DateTimeOffset now)

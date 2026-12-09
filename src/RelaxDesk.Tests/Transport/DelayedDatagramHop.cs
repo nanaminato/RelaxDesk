@@ -5,16 +5,18 @@ using System.Threading.Channels;
 
 // Test-only propagation delay on a nominated loopback path. Each direction has
 // a separate bounded queue so delay does not serialize the packet send rate.
+namespace RelaxDesk.Tests.Transport;
+
 internal sealed class DelayedDatagramHop : IAsyncDisposable
 {
-    readonly record struct Delivery(byte[] Data, IPEndPoint Destination, long ReceivedAt, TimeSpan Delay);
+    private readonly record struct Delivery(byte[] Data, IPEndPoint Destination, long ReceivedAt, TimeSpan Delay);
 
-    readonly UdpClient _socket = new(new IPEndPoint(IPAddress.Loopback, 0));
-    readonly CancellationTokenSource _stop = new();
-    readonly Task _worker;
-    int _delayMilliseconds;
-    int _delayedDownstream, _delayedUpstream, _dropped;
-    int _downstreamLossInterval, _injectedDownstreamDrops;
+    private readonly UdpClient _socket = new(new IPEndPoint(IPAddress.Loopback, 0));
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Task _worker;
+    private int _delayMilliseconds;
+    private int _delayedDownstream, _delayedUpstream, _dropped;
+    private int _downstreamLossInterval, _injectedDownstreamDrops;
 
     public DelayedDatagramHop(IPEndPoint host) => _worker = Forward(host);
     public IPEndPoint Endpoint => (IPEndPoint)_socket.Client.LocalEndPoint!;
@@ -25,7 +27,7 @@ internal sealed class DelayedDatagramHop : IAsyncDisposable
     public int Dropped => Volatile.Read(ref _dropped);
     public int InjectedDownstreamDrops => Volatile.Read(ref _injectedDownstreamDrops);
 
-    async Task Forward(IPEndPoint host)
+    private async Task Forward(IPEndPoint host)
     {
         var incoming = NewQueue();
         var outgoing = NewQueue();
@@ -71,12 +73,12 @@ internal sealed class DelayedDatagramHop : IAsyncDisposable
         }
     }
 
-    static Channel<Delivery> NewQueue() => Channel.CreateBounded<Delivery>(new BoundedChannelOptions(512)
+    private static Channel<Delivery> NewQueue() => Channel.CreateBounded<Delivery>(new BoundedChannelOptions(512)
     {
         SingleReader = true, SingleWriter = true
     });
 
-    async Task Deliver(ChannelReader<Delivery> reader, bool downstream)
+    private async Task Deliver(ChannelReader<Delivery> reader, bool downstream)
     {
         try
         {

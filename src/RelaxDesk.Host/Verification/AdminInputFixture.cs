@@ -1,8 +1,11 @@
 using System.Security.Principal;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Broker;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 internal static class AdminInputFixture
 {

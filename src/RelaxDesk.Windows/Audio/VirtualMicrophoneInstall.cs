@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Audio;
 
 internal static class VirtualMicrophoneInstall
 {
@@ -59,7 +59,7 @@ internal static class VirtualMicrophoneInstall
             return (published, false);
         });
 
-    static T WithMaintenanceLock<T>(Func<T> operation)
+    private static T WithMaintenanceLock<T>(Func<T> operation)
     {
         using var mutex = new Mutex(false, @"Global\RelaxDesk.VirtualMicrophone.LabInstall");
         try
@@ -72,7 +72,7 @@ internal static class VirtualMicrophoneInstall
         finally { mutex.ReleaseMutex(); }
     }
 
-    static bool RegisterAndInstall(string inf)
+    private static bool RegisterAndInstall(string inf)
     {
         const uint generateDeviceId = 1, hardwareIdProperty = 1, registerDevice = 0x19, removeDevice = 5;
         Guid mediaClass = new("4D36E96C-E325-11CE-BFC1-08002BE10318");
@@ -93,48 +93,48 @@ internal static class VirtualMicrophoneInstall
             "Install virtual microphone driver; failed to remove the new device");
     }
 
-    static void Check(bool success, string action)
+    private static void Check(bool success, string action)
     {
         if (!success) throw new Win32Exception(Marshal.GetLastWin32Error(), action);
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct DeviceInfo { public uint Size; public Guid Class; public uint Instance; public nuint Reserved; }
+    private struct DeviceInfo { public uint Size; public Guid Class; public uint Instance; public nuint Reserved; }
 
-    sealed class DeviceSet() : SafeHandleMinusOneIsInvalid(true)
+    private sealed class DeviceSet() : SafeHandleMinusOneIsInvalid(true)
     {
         protected override bool ReleaseHandle() => SetupDiDestroyDeviceInfoList(handle);
     }
 
     [DllImport("setupapi.dll", ExactSpelling = true, SetLastError = true)]
-    static extern DeviceSet SetupDiCreateDeviceInfoList(in Guid deviceClass, nint parent);
+    private static extern DeviceSet SetupDiCreateDeviceInfoList(in Guid deviceClass, nint parent);
 
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool SetupDiOpenDeviceInfoW(DeviceSet list, string name, nint parent, uint flags, ref DeviceInfo device);
+    private static extern bool SetupDiOpenDeviceInfoW(DeviceSet list, string name, nint parent, uint flags, ref DeviceInfo device);
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool SetupUninstallOEMInfW(string name, uint flags, nint reserved);
+    private static extern bool SetupUninstallOEMInfW(string name, uint flags, nint reserved);
 
     [DllImport("newdev.dll", ExactSpelling = true, SetLastError = true)]
-    static extern bool DiUninstallDevice(nint parent, DeviceSet list, ref DeviceInfo device,
+    private static extern bool DiUninstallDevice(nint parent, DeviceSet list, ref DeviceInfo device,
         uint flags, [MarshalAs(UnmanagedType.Bool)] out bool rebootRequired);
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool SetupDiCreateDeviceInfoW(DeviceSet list, string name, in Guid deviceClass, string description,
+    private static extern bool SetupDiCreateDeviceInfoW(DeviceSet list, string name, in Guid deviceClass, string description,
         nint parent, uint flags, ref DeviceInfo device);
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool SetupDiSetDeviceRegistryPropertyW(DeviceSet list, ref DeviceInfo device, uint property,
+    private static extern bool SetupDiSetDeviceRegistryPropertyW(DeviceSet list, ref DeviceInfo device, uint property,
         byte[] buffer, uint size);
 
     [DllImport("setupapi.dll", ExactSpelling = true, SetLastError = true)]
-    static extern bool SetupDiCallClassInstaller(uint function, DeviceSet list, ref DeviceInfo device);
+    private static extern bool SetupDiCallClassInstaller(uint function, DeviceSet list, ref DeviceInfo device);
 
     [DllImport("setupapi.dll", ExactSpelling = true)]
-    static extern bool SetupDiDestroyDeviceInfoList(nint list);
+    private static extern bool SetupDiDestroyDeviceInfoList(nint list);
 
     [DllImport("newdev.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool UpdateDriverForPlugAndPlayDevicesW(nint parent, string hardwareId, string inf,
+    private static extern bool UpdateDriverForPlugAndPlayDevicesW(nint parent, string hardwareId, string inf,
         uint flags, [MarshalAs(UnmanagedType.Bool)] out bool rebootRequired);
 }

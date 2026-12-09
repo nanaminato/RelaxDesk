@@ -1,13 +1,13 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 // The first observation establishes a baseline. An approved session may rebuild
 // when that route changes or disappears, retaining its verified pin.
 public sealed class DefaultNetworkChange(long? initial)
 {
-    readonly Lock _gate = new();
-    long? _current = initial;
-    bool _observed = initial is not null;
-    HashSet<string>? _currentLink;
+    private readonly Lock _gate = new();
+    private long? _current = initial;
+    private bool _observed = initial is not null;
+    private HashSet<string>? _currentLink;
     public static bool CanRetry(Exception failure, bool changeObserved, bool hasApprovedPin) =>
         changeObserved && hasApprovedPin && (failure is OperationCanceledException || ConnectionRecovery.IsTransient(failure));
     public bool Observe(long network, bool hasPresented)

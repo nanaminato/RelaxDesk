@@ -1,11 +1,14 @@
-using RelaxDesk.Core;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+
+namespace RelaxDesk.Windows.Connection;
 
 // Current-user preference only. No identity trust, credentials or permissions persist.
 public sealed class ConnectionHistoryStore(string file)
 {
-    readonly string _path=Path.GetFullPath(file);readonly SemaphoreSlim _operations=new(1);
-    void Guard()
+    private readonly string _path=Path.GetFullPath(file);
+    private readonly SemaphoreSlim _operations=new(1);
+
+    private void Guard()
     {
         if(Directory.Exists(_path))throw new IOException("History location is a directory");
         for(string? current=_path;current is not null;current=Path.GetDirectoryName(current))
@@ -14,14 +17,16 @@ public sealed class ConnectionHistoryStore(string file)
             catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
         }
     }
-    ConnectionEndpoint[] Read()
+
+    private ConnectionEndpoint[] Read()
     {
         Guard();if(!File.Exists(_path))return [];
         using var input=new FileStream(_path,FileMode.Open,FileAccess.Read,FileShare.Read);
         if(input.Length>ConnectionHistory.MaximumBytes)throw new InvalidDataException("History file too large");
         byte[] bytes=new byte[(int)input.Length];input.ReadExactly(bytes);return ConnectionHistory.Decode(bytes);
     }
-    async Task<T> Run<T>(Func<T> work,CancellationToken ct)
+
+    private async Task<T> Run<T>(Func<T> work,CancellationToken ct)
     {
         await _operations.WaitAsync(ct);try{return await Task.Run(()=>{ct.ThrowIfCancellationRequested();return work();},ct);}finally{_operations.Release();}
     }

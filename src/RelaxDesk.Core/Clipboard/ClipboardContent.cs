@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Clipboard;
 
 public sealed record ClipboardContent(string? Text=null,byte[]? Png=null,string? Html=null,bool Clear=false,ClipboardFiles? Files=null, Guid? ImageOffer=null)
 {
@@ -44,7 +44,8 @@ public static class ClipboardContentRules
 public sealed class ClipboardContentState
 {
     public string Origin{get;}=Guid.NewGuid().ToString("N");
-    long _clock,_revision;string _lastOrigin="",_digest="";
+    private long _clock,_revision;
+    private string _lastOrigin="",_digest="";
     public void Baseline(ClipboardContent content){if(!ClipboardContentRules.Valid(content))throw new InvalidDataException("Invalid clipboard baseline");_digest=ClipboardContentRules.Digest(content);}
     public ClipboardContentUpdate? ObserveLocal(ClipboardContent content, bool repeatImage = false)
     {

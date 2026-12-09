@@ -1,4 +1,6 @@
-namespace RelaxDesk.Windows;
+using RelaxDesk.Windows.Capture;
+
+namespace RelaxDesk.Windows.Media;
 
 public static class PointerCompositor
 {
@@ -45,7 +47,7 @@ public static class PointerCompositor
         }
     }
     // Keep reverse-video cursors neutral over ClearType and other colored edges.
-    static void InvertLuminance(byte[] bgra, int target)
+    private static void InvertLuminance(byte[] bgra, int target)
     {
         byte value = (byte)(255 - ((54 * bgra[target + 2] + 183 * bgra[target + 1] + 19 * bgra[target] + 128) >> 8));
         bgra[target] = bgra[target + 1] = bgra[target + 2] = value;

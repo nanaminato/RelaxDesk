@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using System.Text.Json.Serialization;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Rendezvous;
 
 await DirectoryServer.Create(args).RunAsync();
@@ -67,7 +68,7 @@ namespace RelaxDesk.Rendezvous
             return app;
         }
 
-        static RateLimitPartition<int> Window(int partition, int requests) =>
+        private static RateLimitPartition<int> Window(int partition, int requests) =>
             RateLimitPartition.GetFixedWindowLimiter(partition, _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = requests,

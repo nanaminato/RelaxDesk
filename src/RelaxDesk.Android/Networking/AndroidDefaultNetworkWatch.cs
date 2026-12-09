@@ -1,6 +1,7 @@
 using Android.Content;
 using Android.Net;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Mobile;
 

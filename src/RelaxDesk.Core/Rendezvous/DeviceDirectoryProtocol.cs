@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Rendezvous;
 
 public enum DeviceDirectoryOperation { Register, Heartbeat, Revoke, RelayHost }
 
@@ -33,7 +33,7 @@ public static class DeviceDirectoryProtocol
         signature.Length == 64 && key.VerifyData(Transcript(challenge, request), signature, HashAlgorithmName.SHA256,
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
-    static byte[] Transcript(DeviceDirectoryChallenge challenge, DeviceDirectoryChallengeRequest request)
+    private static byte[] Transcript(DeviceDirectoryChallenge challenge, DeviceDirectoryChallengeRequest request)
     {
         if (challenge.ServerId == Guid.Empty || !IsHash(challenge.Nonce) || !IsChallengeRequest(request))
             throw new CryptographicException("Invalid directory challenge");

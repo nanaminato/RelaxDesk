@@ -1,14 +1,20 @@
 using RelaxDesk.SharedUI;
-using RelaxDesk.Windows;
-using RelaxDesk.Core.Localization;
-using System.IO;
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
-using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using RelaxDesk.Core;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Viewer.Diagnostics;
 
 internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null, int KeyframeRequests = 0);
 internal sealed record ViewerAudioStatistics(AudioStreamSession Stream, string Codec, string Transport, long PayloadBytes,
@@ -22,19 +28,20 @@ internal sealed record ViewerConnectionDetails(string Endpoint, DateTimeOffset C
 
 internal sealed partial class SessionStatisticsWindow:Window
 {
-    readonly CancellationTokenSource _lifetime=new();readonly Func<ViewerStatistics> _source;
-    readonly ViewerConnectionDetails _connection;
-    readonly Func<double> _latestRtt;
-    readonly Func<(string Text, PresentedVideoDiagnostic? Diagnostic)> _videoPath;
-    readonly Func<VideoPixelSize?> _presentationSize;
-    readonly string _localOs = LocalOsDescription();
+    private readonly CancellationTokenSource _lifetime=new();
+    private readonly Func<ViewerStatistics> _source;
+    private readonly ViewerConnectionDetails _connection;
+    private readonly Func<double> _latestRtt;
+    private readonly Func<(string Text, PresentedVideoDiagnostic? Diagnostic)> _videoPath;
+    private readonly Func<VideoPixelSize?> _presentationSize;
+    private readonly string _localOs = LocalOsDescription();
     public Task Completion{get;private set;}=Task.CompletedTask;
     internal string DisplayText => ReportText.Text;
     internal string DiagnosticReport { get; private set; } = "";
-    string? _shareReportText;
-    SessionDiagnosticSample? _bundleSample;
-    bool _exportingBundle;
-    internal Action<string> WriteToClipboard { get; set; } = Clipboard.SetText;
+    private string? _shareReportText;
+    private SessionDiagnosticSample? _bundleSample;
+    private bool _exportingBundle;
+    internal Action<string> WriteToClipboard { get; set; } = System.Windows.Clipboard.SetText;
     internal Func<string?>? ChooseBundlePathForVerification { get; set; }
     internal bool DetailsExpanded { get => Details.IsExpanded; set => Details.IsExpanded = value; }
     internal int Updates{get;private set;}
@@ -66,14 +73,16 @@ internal sealed partial class SessionStatisticsWindow:Window
         Loaded+=(_,_)=>Completion=Refresh();Closed+=(_,_)=>{_lifetime.Cancel();_=Completion.ContinueWith(_=>_lifetime.Dispose(),TaskScheduler.Default);};
     }
 
-    void CopyDetails(object sender, RoutedEventArgs e) => CopyReport();
-    void CopyShareDetails(object sender, RoutedEventArgs e)
+    private void CopyDetails(object sender, RoutedEventArgs e) => CopyReport();
+
+    private void CopyShareDetails(object sender, RoutedEventArgs e)
     {
         if (_shareReportText is { } report) CopyReportText(report, "Viewer.StatisticsShareCopied");
     }
-    void CloseDetails(object sender, RoutedEventArgs e) => Close();
 
-    async void ExportDiagnosticBundle(object sender, RoutedEventArgs e)
+    private void CloseDetails(object sender, RoutedEventArgs e) => Close();
+
+    private async void ExportDiagnosticBundle(object sender, RoutedEventArgs e)
     {
         if (_exportingBundle || _bundleSample is not { } snapshot) return;
         string? destination = ChooseBundlePathForVerification is { } choose ? choose() : ChooseBundlePath();
@@ -98,7 +107,7 @@ internal sealed partial class SessionStatisticsWindow:Window
         }
     }
 
-    string? ChooseBundlePath()
+    private string? ChooseBundlePath()
     {
         var picker = new SaveFileDialog
         {
@@ -109,15 +118,15 @@ internal sealed partial class SessionStatisticsWindow:Window
         return picker.ShowDialog(this) == true ? picker.FileName : null;
     }
 
-    void CopyReport() => CopyReportText(DiagnosticReport.Length == 0 ? DisplayText : DiagnosticReport, "Ui.SessionStatistics.Text216");
+    private void CopyReport() => CopyReportText(DiagnosticReport.Length == 0 ? DisplayText : DiagnosticReport, "Ui.SessionStatistics.Text216");
 
-    void CopyReportText(string report, string successKey)
+    private void CopyReportText(string report, string successKey)
     {
         try { WriteToClipboard(report); LocalizedText.Bind(CopyStatus,"Text",successKey); }
         catch (ExternalException) { LocalizedText.Bind(CopyStatus,"Text","Ui.SessionStatistics.Text138"); }
     }
 
-    static string LocalOsDescription()
+    private static string LocalOsDescription()
     {
         string architecture = RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
         string build = Environment.OSVersion.Version.ToString();
@@ -134,7 +143,8 @@ internal sealed partial class SessionStatisticsWindow:Window
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { return $"Windows {architecture}（{build}）"; }
     }
-    async Task Refresh()
+
+    private async Task Refresh()
     {
         ViewerStatistics? previous=null;
         long previousSampleTime = 0;
@@ -252,40 +262,4 @@ internal sealed partial class SessionStatisticsWindow:Window
         catch(OperationCanceledException){}
         catch(Exception e){DiagnosticReport="";PerformanceDetails.Visibility=Visibility.Collapsed;LatencySummary.Text="";_shareReportText=null;_bundleSample=null;ShareReportButton.IsEnabled=ExportBundleButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
     }
-}
-
-public sealed partial class ViewerWindow
-{
-    Func<ViewerStatistics>? _statisticsSource;SessionStatisticsWindow? _statisticsWindow;
-    Func<ToolbarStatistics>? _toolbarStatisticsSource;
-    SessionPaths? _sessionPaths;
-    ViewerConnectionDetails? _connectionDetails;
-    void BeginStatistics(Func<ViewerStatistics> source, ViewerConnectionDetails details)
-    { EndStatistics(); _statisticsSource=source; _connectionDetails=details; }
-    void EndStatistics(){_statisticsSource=null;_toolbarStatisticsSource=null;_connectionDetails=null;RefreshStatisticsToolbar();var window=_statisticsWindow;_statisticsWindow=null;window?.Close();}
-    void OpenStatistics(bool expandPerformance = false)
-    {
-        if (_statisticsSource is null || _connectionDetails is null) return;
-        if (_statisticsWindow is { } existing) { if (existing.IsVisible) existing.Activate(); return; }
-        ReleaseHeldInputs();
-        var counters = _toolbarStatisticsSource;
-        var window = new SessionStatisticsWindow(this, _statisticsSource, _connectionDetails,
-            () => counters?.Invoke().ControlRtt ?? -1,
-            () => (_sessionToolbar?.MediaPathText ?? "", _sessionToolbar?.PresentedVideoForDiagnostics),
-            () => TryViewportLayout(out var layout) ? new(layout.DestinationWidth, layout.DestinationHeight) : null);
-        window.PerformanceDetails.IsExpanded = expandPerformance;
-        _statisticsWindow = window;
-        window.Closed += (_, _) => { if (ReferenceEquals(_statisticsWindow, window)) _statisticsWindow = null; };
-        _ = Dispatcher.BeginInvoke(() =>
-        {
-            if (ReferenceEquals(_statisticsWindow, window)) window.ShowDialog();
-        });
-    }
-    void RefreshStatisticsToolbar() => _sessionToolbar?.SetStatistics(_statisticsSource is null ? null : () => OpenStatistics(),
-        _toolbarStatisticsSource, paths =>
-        {
-            _sessionPaths = paths;
-            if (paths is { } active) ViewerSessionLog.Record($"connection-path video={active.Video} control={active.Control}");
-            UpdateViewTitle();
-        });
 }

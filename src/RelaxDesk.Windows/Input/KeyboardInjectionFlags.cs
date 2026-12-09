@@ -1,4 +1,4 @@
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Input;
 
 public static class KeyboardInjectionFlags
 {

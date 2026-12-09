@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Input;
 
 [StructLayout(LayoutKind.Sequential)] internal struct NativeMouseInput{public int X,Y;public uint Data,Flags,Time;public nuint Extra;}
 [StructLayout(LayoutKind.Sequential)] internal struct NativeKeyInput{public ushort Key,Scan;public uint Flags,Time;public nuint Extra;}
@@ -13,8 +15,8 @@ public readonly record struct InputGeometry(InputRectangle Surface,InputRectangl
 
 internal static class WindowsInputPlan
 {
-    static NativeInput Key(ushort key,ushort scan,uint flags)=>new(){Type=1,Value=new(){Keyboard=new(){Key=key,Scan=scan,Flags=flags}}};
-    static NativeInput Mouse(uint flags,uint data=0,int x=0,int y=0)=>new(){Type=0,Value=new(){Mouse=new(){Flags=flags,Data=data,X=x,Y=y}}};
+    private static NativeInput Key(ushort key,ushort scan,uint flags)=>new(){Type=1,Value=new(){Keyboard=new(){Key=key,Scan=scan,Flags=flags}}};
+    private static NativeInput Mouse(uint flags,uint data=0,int x=0,int y=0)=>new(){Type=0,Value=new(){Mouse=new(){Flags=flags,Data=data,X=x,Y=y}}};
     public static NativeInput[] Build(RemoteInput input,InputGeometry geometry)
     {
         if(!InputProtocol.Valid(input))throw new InvalidDataException("Invalid input plan");
@@ -65,22 +67,27 @@ internal static class WindowsInputPlan
 // and accepted-prefix accounting with a non-injecting sender, never SendInput.
 public sealed class WindowsInputSession : IDisposable
 {
-    [DllImport("user32.dll", SetLastError = true)]static extern uint SendInput(uint count,NativeInput[] input,int size);
-    [DllImport("user32.dll")]static extern int GetSystemMetrics(int index);
-    static readonly object DeferredSync=new();
-    static readonly Dictionary<long,NativeInput> Deferred=[];
-    readonly Dictionary<long,NativeInput> _held=[];
-    readonly Func<NativeInput[],uint> _send;
-    readonly Action _ensure;
-    readonly Func<InputGeometry> _geometry;
-    readonly Func<InputGeometry>? _moveGeometry;
-    readonly bool _production;
-    bool _disposed;
-    bool _releaseBeforeNextInput;
-    sealed class InputRejectedException(string message) : IOException(message);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint count,NativeInput[] input,int size);
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    private static readonly object DeferredSync=new();
+    private static readonly Dictionary<long,NativeInput> Deferred=[];
+    private readonly Dictionary<long,NativeInput> _held=[];
+    private readonly Func<NativeInput[],uint> _send;
+    private readonly Action _ensure;
+    private readonly Func<InputGeometry> _geometry;
+    private readonly Func<InputGeometry>? _moveGeometry;
+    private readonly bool _production;
+    private bool _disposed;
+    private bool _releaseBeforeNextInput;
+
+    private sealed class InputRejectedException(string message) : IOException(message);
     public int HeldCount=>_held.Count;
     public int LastRejectedWin32Error { get; private set; }
-    static uint SendNativeInput(NativeInput[] batch)
+
+    private static uint SendNativeInput(NativeInput[] batch)
     {
         WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsDesktopSwitch.EnsureExpectedInputDesktop();
@@ -115,9 +122,11 @@ public sealed class WindowsInputSession : IDisposable
     }
     internal WindowsInputSession(Func<NativeInput[],uint> send,Action ensure,Func<InputGeometry> geometry,bool production=false)
     {this._send=send;this._ensure=ensure;this._geometry=geometry;this._production=production;}
-    void Record(NativeInput input)
+
+    private void Record(NativeInput input)
     {long id=WindowsInputPlan.Identity(input);if(id==0)return;if(WindowsInputPlan.IsUp(input))_held.Remove(id);else _held[id]=input;}
-    void Apply(NativeInput[] batch)
+
+    private void Apply(NativeInput[] batch)
     {
         if(batch.Length==0)return;
         uint accepted=_send(batch);if(accepted>batch.Length)throw new IOException("Invalid native input result");
@@ -125,7 +134,8 @@ public sealed class WindowsInputSession : IDisposable
         if(accepted!=batch.Length){LastRejectedWin32Error=_production?Marshal.GetLastWin32Error():0;throw new InputRejectedException("Input unavailable or partial (UIPI/desktop restriction)");}
         LastRejectedWin32Error=0;
     }
-    void FlushDeferred()
+
+    private void FlushDeferred()
     {
         if(!_production)return;
         lock(DeferredSync)
@@ -136,7 +146,8 @@ public sealed class WindowsInputSession : IDisposable
             if(count!=batch.Length)throw new InputRejectedException("Deferred input cleanup unavailable");
         }
     }
-    readonly object _inputSync = new();
+
+    private readonly object _inputSync = new();
 
     public void InjectLegacy(int code,bool up,int x,int y)=>Inject(WindowsInputPlan.Legacy(code,up,x,y));
     public bool TryInjectOrdinaryLegacy(int code, bool up, int x, int y) => TryInjectOrdinary(WindowsInputPlan.Legacy(code, up, x, y));

@@ -1,8 +1,9 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Input;
 
 public enum RemoteCursorMode
 {

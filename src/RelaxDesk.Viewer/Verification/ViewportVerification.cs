@@ -4,20 +4,24 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="IsWindowVisible")]static extern bool ViewportWindowVisible(nint hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="IsWindowVisible")]
+    private static extern bool ViewportWindowVisible(nint hwnd);
     internal static void VerifyViewport(Application app)
     {
         var window=new ViewerWindow{Width=860,Height=640,ShowActivated=false};int count=0;NativeVideoHost? child=null;
         void Check(bool result){if(!result)throw new IOException($"WPF viewport check {count+1} failed");count++;}
         async Task Ready(){using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));while(!window._viewportInputReady)await Task.Delay(20,timeout.Token);await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);window.UpdateLayout();}
-        void Zoom(int percent)=>window._sessionToolbar!.ZoomAction.Items.OfType<MenuItem>().Single(item=>item.Tag is int value&&value==percent).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        void Zoom(int percent)=>Enumerable.OfType<MenuItem>(window._sessionToolbar!.ZoomAction.Items).Single(item=>item.Tag is int value&&value==percent).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         void Pixel(int x,int y,int b,int g,int r)
         {
             var dpi=VisualTreeHelper.GetDpi(window.videoPanel);var bitmap=new RenderTargetBitmap((int)Math.Round(window.videoPanel.ActualWidth*dpi.DpiScaleX),(int)Math.Round(window.videoPanel.ActualHeight*dpi.DpiScaleY),96*dpi.DpiScaleX,96*dpi.DpiScaleY,PixelFormats.Pbgra32);bitmap.Render(window.videoPanel);
@@ -39,7 +43,7 @@ public sealed partial class ViewerWindow
                 Zoom(200);await Ready();window.horizontalPan.Value=window.horizontalPan.Maximum;window.verticalPan.Value=window.verticalPan.Maximum;await Ready();
                 Check(window.TryViewportLayout(out view)&&view.SourceX>600&&view.SourceY>400);Pixel(20,20,180,160,40);
                 Check(view.TryNormalize(0,0,false,out int nx,out int ny)&&nx>32767&&ny>32767);
-                var custom=window._sessionToolbar!.ZoomAction.Items.OfType<MenuItem>().Single(item=>item.Header is StackPanel);var panel=(StackPanel)custom.Header;
+                var custom=Enumerable.OfType<MenuItem>(window._sessionToolbar!.ZoomAction.Items).Single(item=>item.Header is StackPanel);var panel=(StackPanel)custom.Header;
                 panel.Children.OfType<TextBox>().Single().Text="137";panel.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Ready();Check(window.CurrentViewport.Zoom==137);
                 Zoom(400);await Ready();Zoom(0);await Ready();Check(!window.horizontalPan.IsVisible&&!window.verticalPan.IsVisible);Check(window.TryViewportLayout(out view)&&view.SourceWidth==1200&&view.SourceHeight==800);
                 if(view.DestinationY>2)Pixel(0,0,0,0,0);else if(view.DestinationX>2)Pixel(0,0,0,0,0);

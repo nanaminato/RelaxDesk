@@ -2,9 +2,15 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Core.Transport;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Session;
 
 internal sealed record IncomingConnection(TcpClient? Socket, SslStream Stream, Packet First) : IDisposable
 {
@@ -19,8 +25,8 @@ internal sealed record IncomingConnection(TcpClient? Socket, SslStream Stream, P
 // enter its attachment slot. A new control connection never consumes a slot.
 internal sealed class AttachmentRouter
 {
-    readonly object _sync = new();
-    readonly Dictionary<(string Kind, string Ticket), Slot> _slots = new();
+    private readonly object _sync = new();
+    private readonly Dictionary<(string Kind, string Ticket), Slot> _slots = new();
 
     internal sealed class Slot(AttachmentRouter owner, string kind, string ticket,
         Packet? expected = null, SessionTicket? oneUse = null) : IDisposable
@@ -30,7 +36,8 @@ internal sealed class AttachmentRouter
             (expected is null || connection.First == expected) &&
             (oneUse is null || oneUse.Consume(connection.First.Text, DateTimeOffset.UtcNow)) &&
             Connection.TrySetResult(connection);
-        bool _closed, _detached;
+
+        private bool _closed, _detached;
         public void Detach()
         {
             lock (owner._sync)
@@ -68,7 +75,7 @@ internal sealed class AttachmentRouter
         return Register(expected.Kind, ticket.Value, expected, ticket);
     }
 
-    Slot Register(string kind, string ticket, Packet? expected = null, SessionTicket? oneUse = null)
+    private Slot Register(string kind, string ticket, Packet? expected = null, SessionTicket? oneUse = null)
     {
         lock (_sync)
         {

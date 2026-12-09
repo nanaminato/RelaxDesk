@@ -4,14 +4,16 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public static class DirectTcpCandidates
 {
-    const string Offer = "direct-tcp-candidates-v1";
-    const int Maximum = 8;
-    static readonly TimeSpan RankingWindow = TimeSpan.FromMilliseconds(40);
+    private const string Offer = "direct-tcp-candidates-v1";
+    private const int Maximum = 8;
+    private static readonly TimeSpan RankingWindow = TimeSpan.FromMilliseconds(40);
 
     public static Task Send(Stream control, IPEndPoint listener, bool dualMode, CancellationToken cancellation,
         string? mappedEndpoints = null, IReadOnlyList<IPEndPoint>? discoveredEndpoints = null,
@@ -51,7 +53,7 @@ public static class DirectTcpCandidates
             bytes[0] == 192 && bytes[1] == 168 ? AddressScope.Private : AddressScope.Global;
     }
 
-    static IEnumerable<T> Interleave<T>(IEnumerable<IEnumerable<T>> groups)
+    private static IEnumerable<T> Interleave<T>(IEnumerable<IEnumerable<T>> groups)
     {
         var items = groups.Select(group => group.Take(Maximum).ToArray()).ToArray();
         for (int index = 0; index < Maximum; index++)
@@ -59,7 +61,7 @@ public static class DirectTcpCandidates
                 if (index < group.Length) yield return group[index];
     }
 
-    static IEnumerable<IPEndPoint> ParseMappedEndpoints(string? value)
+    private static IEnumerable<IPEndPoint> ParseMappedEndpoints(string? value)
     {
         if (value is not { Length: > 0 and <= 640 }) yield break;
         int accepted = 0;
@@ -90,7 +92,7 @@ public static class DirectTcpCandidates
         return [.. endpoints];
     }
 
-    static bool TryEndpoint(string field, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? endpoint) =>
+    private static bool TryEndpoint(string field, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? endpoint) =>
         IPEndPoint.TryParse(field, out endpoint) && endpoint.Port != 0 && Usable(endpoint.Address) &&
         field == endpoint.ToString();
 

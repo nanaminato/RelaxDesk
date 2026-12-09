@@ -4,16 +4,16 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public sealed class AdmissionRateLimits(TimeProvider? clock = null)
 {
-    readonly TimeProvider _time = clock ?? TimeProvider.System;
-    readonly object _sync = new();
-    readonly Dictionary<(string Scope, string Key), (long Start, int Count)> _counters = new();
-    readonly Dictionary<string, (long Window, long Last, int Count)> _failures = new(StringComparer.Ordinal);
-    const int Capacity = 2048;
-    static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+    private readonly object _sync = new();
+    private readonly Dictionary<(string Scope, string Key), (long Start, int Count)> _counters = new();
+    private readonly Dictionary<string, (long Window, long Last, int Count)> _failures = new(StringComparer.Ordinal);
+    private const int Capacity = 2048;
+    private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
 
     public static string AddressKey(IPAddress address)
     {
@@ -106,7 +106,7 @@ public static class DeviceAdmissionCredential
             key.VerifyData(Payload(fingerprint, expires), signature[..count], HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
     }
 
-    static byte[] Payload(string fingerprint, long expires) =>
+    private static byte[] Payload(string fingerprint, long expires) =>
         Encoding.ASCII.GetBytes(FormattableString.Invariant($"RelaxDesk device-admission v1\n{fingerprint}\n{expires}"));
 }
 
@@ -121,8 +121,8 @@ public sealed class SingleSessionAdmission
         public Task Completion => Finished.Task;
     }
 
-    readonly object _sync = new();
-    Lease? _active, _reserved;
+    private readonly object _sync = new();
+    private Lease? _active, _reserved;
 
     public bool IsOccupied
     {

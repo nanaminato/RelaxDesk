@@ -1,23 +1,48 @@
-using System.Diagnostics;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Authentication;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading.Channels;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Host;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Host.Session;
+using RelaxDesk.Host.Verification;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Rdp;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Diagnostics;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
+using RelaxDesk.Windows.Transfers;
+using RelaxDesk.Windows.Transport;
+using RelaxDesk.Windows.Verification;
+
+namespace RelaxDesk.Host.Media;
 
 internal static class VideoHostSession
 {
-    sealed record DesktopBinding(long Epoch, long DisplayGeneration);
-    sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt, byte[]? Rgb = null, long PauseRevision = 0);
-    readonly record struct RetiringBitrateEncoder(H264Encoder Encoder, int Target, int Ceiling, int PreviousStatus, double InitMs) : IDisposable
+    private sealed record DesktopBinding(long Epoch, long DisplayGeneration);
+
+    private sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt, byte[]? Rgb = null, long PauseRevision = 0);
+
+    private readonly record struct RetiringBitrateEncoder(H264Encoder Encoder, int Target, int Ceiling, int PreviousStatus, double InitMs) : IDisposable
     {
         public void Dispose()
         {
@@ -28,11 +53,12 @@ internal static class VideoHostSession
                 $"adaptive_bitrate target={Target} ceiling={Ceiling} applied=True method=recreate previous_hresult=0x{PreviousStatus:X8} mft_init_ms={InitMs:F2} previous_dispose_ms={disposeMs:F2}"));
         }
     }
-    sealed class IceAttemptNetworkWatch : IDisposable
+
+    private sealed class IceAttemptNetworkWatch : IDisposable
     {
-        readonly object _sync = new();
-        readonly CancellationTokenSource _lifetime;
-        bool _disposed;
+        private readonly object _sync = new();
+        private readonly CancellationTokenSource _lifetime;
+        private bool _disposed;
 
         public IceAttemptNetworkWatch(CancellationToken session)
         {
@@ -43,8 +69,8 @@ internal static class VideoHostSession
 
         public CancellationToken Token => _lifetime.Token;
 
-        void AddressChanged(object? sender, EventArgs args) => Cancel();
-        void AvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args) => Cancel();
+        private void AddressChanged(object? sender, EventArgs args) => Cancel();
+        private void AvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args) => Cancel();
 
         public void Cancel()
         {
@@ -64,11 +90,13 @@ internal static class VideoHostSession
             }
         }
     }
-    sealed record RecoveredPath(WindowsQuicDatagrams Datagrams, DatagramVideoChannel Video, int Budget)
+
+    private sealed record RecoveredPath(WindowsQuicDatagrams Datagrams, DatagramVideoChannel Video, int Budget)
     {
         public QuicBitrateController Adaptation { get; } = new();
     }
-    sealed record RecoveryProbe(long Attempt)
+
+    private sealed record RecoveryProbe(long Attempt)
     {
         public TaskCompletionSource<Packet> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string?> IceDescription { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1084,7 +1112,7 @@ internal static class VideoHostSession
                     if (candidate is null) continue;
                     using var recoveryIce = iceRecovery
                         ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1,
-                            outboundProbe: RelaxDesk.Windows.DiagnosticLogSetting.Host.Detailed
+                            outboundProbe: DiagnosticLogSetting.Host.Detailed
                                 ? message => HostSessionLog.WriteSample($"{message} attempt={attempt}") : null)
                         : null;
                     try
@@ -2202,28 +2230,29 @@ internal static class VideoHostSession
                 throw new SessionInputCleanupException(inputReleaseError);
         }
     }
-    sealed class TestDesktopPauseClock : TimeProvider
+
+    private sealed class TestDesktopPauseClock : TimeProvider
     {
-        long _ticks;
+        private long _ticks;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Interlocked.Read(ref _ticks);
         public void Expire() => Interlocked.Exchange(ref _ticks, TimeSpan.FromSeconds(61).Ticks);
     }
 
-    static async Task Observe(Task task, string worker, FirstSessionFailure failures, CancellationToken ct)
+    private static async Task Observe(Task task, string worker, FirstSessionFailure failures, CancellationToken ct)
     {
         try { await task; }
         catch (Exception error) { if (!ct.IsCancellationRequested) failures.Record(worker, worker, 0, error); throw; }
     }
 
-    static string? SanitizeEncoderName(string? name)
+    private static string? SanitizeEncoderName(string? name)
     {
         if (name is null) return null;
         string safe = new string(name.Where(c => !char.IsControl(c)).Take(VideoEncoderStatusProtocol.NameLimit).ToArray()).Trim();
         return safe.Length == 0 ? "H.264 MFT" : safe;
     }
 
-    static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null)
+    private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -2232,7 +2261,7 @@ internal static class VideoHostSession
         long bitrateSampleKeyBytes = 0;
         int bitrateSampleViewerRequests = 0, bitrateSampleQueueForces = 0;
         bool awaitBitrateKeyFrame = false;
-        bool measureEncodedBitrate = RelaxDesk.Windows.DiagnosticLogSetting.Host.Detailed;
+        bool measureEncodedBitrate = DiagnosticLogSetting.Host.Detailed;
         void ReportRateControl(H264Encoder? current, int target)
         {
             if (measureEncodedBitrate && current?.ReadRateControl() is { } control)
@@ -3000,7 +3029,8 @@ internal static class VideoHostSession
             if (producerFailure is null && cleanupFailure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupFailure).Throw();
         }
     }
-    static ICaptureBackend CreateCapture(string backend,WindowsDisplaySelection? selection)
+
+    private static ICaptureBackend CreateCapture(string backend,WindowsDisplaySelection? selection)
     {
         if (backend == "gdi"||selection?.RequiresGdi==true){if(selection?.RequiresGdi==true)Console.WriteLine("capture_compatibility reason=rotated-or-all-displays path=gdi cpu_readback=True hdr_precision=system-sdr");return new GdiCaptureBackend(selection); }
         try { return new DxgiCaptureBackend(selection?.Device, reusePointerShape: true); }
@@ -3010,8 +3040,9 @@ internal static class VideoHostSession
         { HostSessionLog.Write($"capture_fallback from=dxgi to=gdi error_type={e.GetType().Name} hresult=0x{e.HResult:X8}"); return new GdiCaptureBackend(selection); }
     }
 
-    const int SyntheticPointerStepCount = 11;
-    static CaptureMetadata SyntheticPointerMetadata(int step)
+    private const int SyntheticPointerStepCount = 11;
+
+    private static CaptureMetadata SyntheticPointerMetadata(int step)
     {
         static byte[] ColorShape(byte seed, bool transparent = false)
         {

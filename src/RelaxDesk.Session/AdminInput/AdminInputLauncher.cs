@@ -2,8 +2,10 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.AdminInput;
 
 public sealed class AdminInputDeploymentException(Exception cause) : IOException("Administrator input deployment unavailable", cause);
 
@@ -18,7 +20,7 @@ public static class AdminInputLauncher
         => StartService(grant, selectDisplay, (choose, token) => SessionAgentClient.ConnectLockedConsoleInput(
             grant, deviceKey, tlsFingerprint, prove, choose, policyRevision, token), cancellation);
 
-    static async Task<AdminInputConnection> StartService(Guid grant, Func<CancellationToken, Task<string>> selectDisplay,
+    private static async Task<AdminInputConnection> StartService(Guid grant, Func<CancellationToken, Task<string>> selectDisplay,
         Func<Func<CancellationToken, Task<string>>, CancellationToken, Task<SessionAgentClient>>? connectLockedConsole, CancellationToken cancellation)
     {
         using var ownerIdentity = WindowsIdentity.GetCurrent();
@@ -146,7 +148,7 @@ public static class AdminInputLauncher
         }
     }
 
-    static async Task<Process?> WaitForLaunch(Task<Process?> launch, CancellationToken cancellation)
+    private static async Task<Process?> WaitForLaunch(Task<Process?> launch, CancellationToken cancellation)
     {
         try { return await launch.WaitAsync(cancellation); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -162,7 +164,7 @@ public static class AdminInputLauncher
         }
     }
 
-    static ProcessStartInfo CreateStartInfo(string executable, AdminInputLaunchRequest request)
+    private static ProcessStartInfo CreateStartInfo(string executable, AdminInputLaunchRequest request)
     {
         var start = new ProcessStartInfo(executable)
         {

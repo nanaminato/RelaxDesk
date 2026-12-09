@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Transport;
 
 /// <summary>Commits a previously authenticated direct stream while keeping Relay available as standby.</summary>
 public sealed class DirectControlMigration(Stream relay, Stream direct, bool host, CancellationToken lifetime,
@@ -11,13 +13,13 @@ public sealed class DirectControlMigration(Stream relay, Stream direct, bool hos
     public const string BoundKind = "direct-control-bound-v1";
     public const string PreparedKind = "direct-control-prepared-v1";
     public static readonly TimeSpan PrepareLimit = TimeSpan.FromSeconds(5);
-    static readonly Packet Offer = new("direct-control-offer-v1", 1);
-    static readonly Packet Accept = new("direct-control-accept-v1", 1);
-    static readonly Packet Commit = new("direct-control-commit-v1", 1);
-    readonly SemaphoreSlim _writer = new(1);
-    readonly TaskCompletionSource _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    bool _offered, _accepted;
-    ControlFallbackChannel? _active;
+    private static readonly Packet Offer = new("direct-control-offer-v1", 1);
+    private static readonly Packet Accept = new("direct-control-accept-v1", 1);
+    private static readonly Packet Commit = new("direct-control-commit-v1", 1);
+    private readonly SemaphoreSlim _writer = new(1);
+    private readonly TaskCompletionSource _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _offered, _accepted;
+    private ControlFallbackChannel? _active;
 
     public bool UsesDirect => Volatile.Read(ref _active)?.UsesPrimary == true;
 
@@ -88,7 +90,7 @@ public sealed class DirectControlMigration(Stream relay, Stream direct, bool hos
         return await _active!.Read(ct).ConfigureAwait(false);
     }
 
-    async Task WriteMarker(Packet marker, CancellationToken ct)
+    private async Task WriteMarker(Packet marker, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(PrepareLimit);

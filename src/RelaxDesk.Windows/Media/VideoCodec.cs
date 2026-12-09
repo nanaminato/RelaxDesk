@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Interop;
+
+namespace RelaxDesk.Windows.Media;
 
 public sealed record EncodedVideo(byte[] Data, bool KeyFrame, long Timestamp);
 public readonly record struct EncoderRateControl(uint Mode, uint MeanBitrate, uint MediaBitrate, int ModeStatus, int BitrateStatus);
@@ -14,7 +17,7 @@ public struct EncodeTiming
 
 public sealed class H264Encoder : IDisposable
 {
-    sealed class Context : ThreadOwned
+    private sealed class Context : ThreadOwned
     {
         public Context(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps, int bitrate, int gopSeconds,
             VideoRateControlPreference rateControl, int qualityQp)
@@ -36,7 +39,8 @@ public sealed class H264Encoder : IDisposable
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_encoder_destroy(handle);
     }
-    readonly Context _context;
+
+    private readonly Context _context;
     public bool Hardware { get; }
     public string Name => Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(_context.Value)) ?? "unknown";
     public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(_context.Value, out var timing)); return timing; } }
@@ -102,14 +106,15 @@ public sealed class H264Encoder : IDisposable
 // GPU decode/color conversion with one explicit readback for WPF Image; CPU decode remains selectable.
 public sealed class H264Decoder : IDisposable
 {
-    sealed class Context : ThreadOwned
+    private sealed class Context : ThreadOwned
     {
         public Context(int width, int height, bool hardware) => NativeMethods.Check(NativeMethods.rd_decoder_create((uint)width, (uint)height, hardware ? 1 : 0, out Handle));
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_decoder_destroy(handle);
     }
-    readonly Context _context;
-    readonly int _size;
+
+    private readonly Context _context;
+    private readonly int _size;
     public bool Hardware { get; }
     public H264Decoder(int width, int height, bool hardware = false)
     {

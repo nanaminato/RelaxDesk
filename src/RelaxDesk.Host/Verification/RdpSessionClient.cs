@@ -5,10 +5,10 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
+using RelaxDesk.Core.Session;
+using RelaxDesk.Session.Rdp;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 /// <summary>
 /// In-session RDP loopback client. Keeps a local RDP connection to this same
@@ -21,7 +21,7 @@ namespace RelaxDesk.Host;
 static class RdpSessionClient
 {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct StartupInfo
+    private struct StartupInfo
     {
         public uint Size; public string? Reserved; public string? Desktop; public string? Title;
         public uint X, Y, XSize, YSize, XCountChars, YCountChars, FillAttribute, Flags;
@@ -29,32 +29,44 @@ static class RdpSessionClient
         public nint Reserved3, StdInput, StdOutput, StdError;
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct ProcessInformation { public nint Process, Thread; public uint ProcessId, ThreadId; }
+    private struct ProcessInformation { public nint Process, Thread; public uint ProcessId, ThreadId; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct SecurityAttributes { public uint Length; public nint Descriptor; public int Inherit; }
+    private struct SecurityAttributes { public uint Length; public nint Descriptor; public int Inherit; }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern nint CreateDesktopExW(string name, string? device, nint deviceMode, uint flags, uint access,
+    private static extern nint CreateDesktopExW(string name, string? device, nint deviceMode, uint flags, uint access,
         ref SecurityAttributes attributes, uint heapSize);
-    [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(nint desktop);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool CloseDesktop(nint desktop);
     [DllImport("kernel32.dll", EntryPoint = "CreateProcessW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateProcess(string? application, string commandLine, nint processAttributes, nint threadAttributes,
+    private static extern bool CreateProcess(string? application, string commandLine, nint processAttributes, nint threadAttributes,
         bool inheritHandles, uint creationFlags, nint environment, string? currentDirectory,
         ref StartupInfo startup, out ProcessInformation process);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(nint handle);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(nint thread);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(nint process, uint exitCode);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
-    [DllImport("kernel32.dll")] static extern nint GetCurrentProcess();
-    [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out nint environment, nint token, bool inherit);
-    [DllImport("userenv.dll", SetLastError = true)] static extern bool DestroyEnvironmentBlock(nint environment);
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(nint process, uint access, out nint token);
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool ImpersonateLoggedOnUser(nint token);
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool RevertToSelf();
-    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(uint session, out nint token);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint handle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint ResumeThread(nint thread);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(nint process, uint exitCode);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+    [DllImport("userenv.dll", SetLastError = true)]
+    private static extern bool CreateEnvironmentBlock(out nint environment, nint token, bool inherit);
+    [DllImport("userenv.dll", SetLastError = true)]
+    private static extern bool DestroyEnvironmentBlock(nint environment);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(nint process, uint access, out nint token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool ImpersonateLoggedOnUser(nint token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool RevertToSelf();
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQueryUserToken(uint session, out nint token);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct Credential
+    private struct Credential
     {
         public uint Flags;
         public uint Type;
@@ -70,22 +82,30 @@ static class RdpSessionClient
         public string UserName;
     }
     [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CredWrite(ref Credential credential, uint flags);
-    [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(nint desktop);
-    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, nint parameter);
-    [DllImport("user32.dll")] static extern bool EnumChildWindows(nint parent, EnumProc callback, nint parameter);
-    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)]
-    static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint window, StringBuilder text, int maximum);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(nint window, StringBuilder text, int maximum);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint processId);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
+    private static extern bool CredWrite(ref Credential credential, uint flags);
     [DllImport("user32.dll", SetLastError = true)]
-    static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
-    delegate bool EnumProc(nint window, nint parameter);
+    private static extern bool SetThreadDesktop(nint desktop);
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumProc callback, nint parameter);
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(nint parent, EnumProc callback, nint parameter);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)]
+    private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(nint window, StringBuilder text, int maximum);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint window, StringBuilder text, int maximum);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 
-    const uint DesktopAllAccess = 0x000F01FF, CreateUnicodeEnvironment = 0x00000400, CreateNewProcessGroup = 0x00000200;
-    const uint SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
+    private delegate bool EnumProc(nint window, nint parameter);
+
+    private const uint DesktopAllAccess = 0x000F01FF, CreateUnicodeEnvironment = 0x00000400, CreateNewProcessGroup = 0x00000200;
+    private const uint SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
 
     public static async Task<int> RunAsync(int relayPort, string placement, string? logPath, int? width, int? height, int maxSeconds,
         bool useRdpFile = false, string? credentialFile = null)
@@ -180,7 +200,7 @@ static class RdpSessionClient
         }
     }
 
-    static nint CreatePrivateDesktop(string name, string? userSid)
+    private static nint CreatePrivateDesktop(string name, string? userSid)
     {
         // The desktop is created by the launching identity (LocalSystem helper
         // or the user itself) while mstsc runs with the session user token, so
@@ -216,7 +236,7 @@ static class RdpSessionClient
     /// Manager while impersonating that interactive logon. The temporary file
     /// is deleted and its contents are never logged.
     /// </summary>
-    static bool StoreCredential(uint session, string path, string log)
+    private static bool StoreCredential(uint session, string path, string log)
     {
         try
         {
@@ -264,13 +284,13 @@ static class RdpSessionClient
         }
     }
 
-    static string? CurrentSid()
+    private static string? CurrentSid()
     {
         using var identity = WindowsIdentity.GetCurrent();
         return identity.User?.Value;
     }
 
-    static void AllowUserRead(string path, string? userSid)
+    private static void AllowUserRead(string path, string? userSid)
     {
         try
         {
@@ -289,20 +309,20 @@ static class RdpSessionClient
             or ArgumentException or System.Security.Principal.IdentityNotMappedException) { }
     }
 
-    static int SafeExitCode(Process process, string log)
+    private static int SafeExitCode(Process process, string log)
     {
         try { return process.ExitCode; }
         catch (InvalidOperationException) { Log(log, "client_exit_code_unavailable"); return -1; }
     }
 
-    static void DismissCertificatePrompt(int pid, string log) =>
+    private static void DismissCertificatePrompt(int pid, string log) =>
         ClickDialogButton(pid, text => text.Contains("证书", StringComparison.Ordinal) ||
             text.Contains("身份", StringComparison.Ordinal) ||
             text.Contains("certificate", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("identity", StringComparison.OrdinalIgnoreCase),
             new[] { "是", "Yes" }, "client_certificate_prompt_accepted", log);
 
-    static void ClickDialogButton(int pid, Func<string, bool> matchesDialog, string[] labels, string logMessage, string log)
+    private static void ClickDialogButton(int pid, Func<string, bool> matchesDialog, string[] labels, string logMessage, string log)
     {
         nint dialog = 0;
         EnumWindows((window, _) =>
@@ -336,7 +356,7 @@ static class RdpSessionClient
         Log(log, logMessage);
     }
 
-    static string ChildText(nint parent)
+    private static string ChildText(nint parent)
     {
         var builder = new StringBuilder();
         EnumChildWindows(parent, (child, _) =>
@@ -354,7 +374,7 @@ static class RdpSessionClient
     /// generated .rdp file. Accept only that exact dialog; never click through
     /// credential or error dialogs.
     /// </summary>
-    static bool DismissSecurityPrompt(int pid, string log)
+    private static bool DismissSecurityPrompt(int pid, string log)
     {
         nint dialog = 0;
         EnumWindows((window, _) =>
@@ -386,7 +406,7 @@ static class RdpSessionClient
         return true;
     }
 
-    static List<string> WindowTitles(int pid)
+    private static List<string> WindowTitles(int pid)
     {
         var titles = new List<string>();
         EnumWindows((window, _) =>
@@ -405,7 +425,7 @@ static class RdpSessionClient
         return titles;
     }
 
-    static string Describe(nint window)
+    private static string Describe(nint window)
     {
         var text = new StringBuilder(256);
         var name = new StringBuilder(128);
@@ -416,7 +436,7 @@ static class RdpSessionClient
         return "[" + name + "]" + (label.Length == 0 ? "" : " " + label);
     }
 
-    static void MoveOffscreen(int pid, string log)
+    private static void MoveOffscreen(int pid, string log)
     {
         for (int attempt = 0; attempt < 40; attempt++)
         {
@@ -438,7 +458,7 @@ static class RdpSessionClient
         Log(log, "client_window_missing");
     }
 
-    static int Start(string application, string arguments, string? desktop, bool show, SafeFileHandle job)
+    private static int Start(string application, string arguments, string? desktop, bool show, SafeFileHandle job)
     {
         nint token = 0, environment = 0;
         try
@@ -473,7 +493,7 @@ static class RdpSessionClient
         }
     }
 
-    static void Log(string path, string message)
+    private static void Log(string path, string message)
     {
         string line = DateTimeOffset.UtcNow.ToString("O") + " " + message;
         Console.WriteLine(line);

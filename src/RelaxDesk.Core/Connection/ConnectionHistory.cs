@@ -1,9 +1,10 @@
-using System.Net;
-using System.Globalization;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-namespace RelaxDesk.Core;
+
+namespace RelaxDesk.Core.Connection;
 
 public sealed record ConnectionEndpoint(string Address,int Port)
 {
@@ -12,8 +13,10 @@ public sealed record ConnectionEndpoint(string Address,int Port)
 public static class ConnectionHistory
 {
     public const int Capacity=20,MaximumBytes=16*1024;
-    sealed record Document(int Format,ConnectionEndpoint[] Entries);
-    static readonly JsonSerializerOptions Options=new(){UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false};
+
+    private sealed record Document(int Format,ConnectionEndpoint[] Entries);
+
+    private static readonly JsonSerializerOptions Options=new(){UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false};
     public static ConnectionEndpoint Endpoint(string? address,int port)
     {
         return TryEndpoint(address, port, out var endpoint) ? endpoint : throw new InvalidDataException("Invalid connection endpoint");
@@ -42,7 +45,8 @@ public static class ConnectionHistory
         if (separator <= 0 || !int.TryParse(value.AsSpan(separator + 1), out int port)) return false;
         return TryEndpoint(value[..separator], port, out var endpoint) && endpoint.ToString() == value;
     }
-    static ConnectionEndpoint[] Validate(ConnectionEndpoint[] entries)
+
+    private static ConnectionEndpoint[] Validate(ConnectionEndpoint[] entries)
     {
         if(entries.Length>Capacity)throw new InvalidDataException("History limit exceeded");
         var result=entries.Select(entry=>entry is null?throw new InvalidDataException("Null history endpoint"):Endpoint(entry.Address,entry.Port)).ToArray();

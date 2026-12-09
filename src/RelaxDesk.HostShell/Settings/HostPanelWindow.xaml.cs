@@ -1,6 +1,6 @@
 using System.Windows;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Settings;
 
 internal sealed partial class HostPanelWindow : Window
 {

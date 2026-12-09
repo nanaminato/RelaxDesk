@@ -1,3 +1,4 @@
+using RelaxDesk.HostShell.Connection;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -8,13 +9,15 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Session;
+using RelaxDesk.HostShell.Services;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 internal static class ServiceSetupVerification
 {
-    sealed class Backend(string owner):IServiceSetupBackend
+    private sealed class Backend(string owner):IServiceSetupBackend
     {
         internal int Prepared,Runs;
         internal Exception? PreparationError,RunError;
@@ -42,9 +45,11 @@ internal static class ServiceSetupVerification
             return Task.FromResult(0);
         }
     }
-    static IEnumerable<T> Children<T>(DependencyObject parent)where T:DependencyObject
+
+    private static IEnumerable<T> Children<T>(DependencyObject parent)where T:DependencyObject
     {for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is T item)yield return item;foreach(var nested in Children<T>(child))yield return nested;}}
-    static async Task OneClick(HostWindow window,string owner,string output,Action<bool> check,Func<Func<bool>,Task> until)
+
+    private static async Task OneClick(HostWindow window,string owner,string output,Action<bool> check,Func<Func<bool>,Task> until)
     {
         int released=0;string name="RelaxDesk.Test."+Guid.NewGuid().ToString("N");
         var ready=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

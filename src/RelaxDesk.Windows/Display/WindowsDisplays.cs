@@ -1,18 +1,20 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Interop;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Display;
 
 public static class WindowsDisplays
 {
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
-    struct NativeDisplay
+    private struct NativeDisplay
     {
         [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string Name;
         public int X,Y,Width,Height,Rotation,DpiX,DpiY,Primary,Hdr;
     }
     [DllImport("RelaxDesk.Native.dll",CallingConvention=CallingConvention.Cdecl)]
-    static extern int rd_display_list([Out] NativeDisplay[] displays,uint capacity,out uint count,int includeHdr);
+    private static extern int rd_display_list([Out] NativeDisplay[] displays,uint capacity,out uint count,int includeHdr);
     public static DisplayInfo[] Enumerate(bool includeHdr=true,bool allowEmpty=false)
     {
         if(!includeHdr||allowEmpty)return WindowsMonitorMetadata.Enumerate(allowEmpty);
@@ -25,7 +27,8 @@ public static class WindowsDisplays
         DisplayDeviceIdentities.Read(out _, ids);
         return ids;
     }
-    static DisplayInfo[] EnumerateNative()
+
+    private static DisplayInfo[] EnumerateNative()
     {
         var buffer=new NativeDisplay[DisplayTopology.MaximumDisplays];NativeMethods.Check(rd_display_list(buffer,(uint)buffer.Length,out uint count,1));
         if(count is 0 or >DisplayTopology.MaximumDisplays)throw new InvalidDataException("Invalid native display count");
@@ -42,8 +45,8 @@ public sealed class WindowsDisplaySelection
     public DisplayBounds Bounds {get;}
     public DisplayBounds VirtualDesktop {get;}
     public bool RequiresGdi {get;}
-    readonly DisplayInfo[] _snapshot;
-    readonly Dictionary<string, (DisplayInfo Geometry, uint Bit)> _geometryById;
+    private readonly DisplayInfo[] _snapshot;
+    private readonly Dictionary<string, (DisplayInfo Geometry, uint Bit)> _geometryById;
     public DisplayInfo[] Topology=>_snapshot.ToArray();
     public WindowsDisplaySelection Select(string device)=>new(_snapshot,device);
     public WindowsDisplaySelection(string? device):this(WindowsDisplays.Enumerate(),device){}
@@ -128,7 +131,7 @@ public sealed class WindowsDisplaySelection
         throw new DisplayTopologyChangedException(validated.Select(WithoutHdr).ToArray());
     }
 
-    bool MatchesApproved(DisplayInfo[]? displays)
+    private bool MatchesApproved(DisplayInfo[]? displays)
     {
         if (displays is null || displays.Length != _geometryById.Count) return false;
         // The approved topology is validated and limited to 32 displays. A
@@ -142,7 +145,8 @@ public sealed class WindowsDisplaySelection
         }
         return true;
     }
-    static DisplayInfo WithoutHdr(DisplayInfo display) => display.Hdr is null ? display : display with { Hdr = null };
+
+    private static DisplayInfo WithoutHdr(DisplayInfo display) => display.Hdr is null ? display : display with { Hdr = null };
 }
 public sealed class DisplayTopologyChangedException(DisplayInfo[] displays):IOException("Display topology changed; old capture/input geometry is paused")
 {public DisplayInfo[] Displays{get;}=DisplayTopology.Validate(displays,true);}

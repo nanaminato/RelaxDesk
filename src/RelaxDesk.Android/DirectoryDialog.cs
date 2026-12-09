@@ -7,7 +7,8 @@ using Android.App;
 using Android.Content;
 using Android.Text;
 using Android.Widget;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Mobile;
 

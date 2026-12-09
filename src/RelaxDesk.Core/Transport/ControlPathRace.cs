@@ -2,13 +2,14 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 internal static class ControlPathRace
 {
     internal sealed record Selection(PinnedControlCandidates.Path? Direct, SslStream? Relay);
-    static readonly TimeSpan RelayDelay = TimeSpan.FromMilliseconds(550);
-    static readonly TimeSpan DirectPreference = TimeSpan.FromMilliseconds(40);
+
+    private static readonly TimeSpan RelayDelay = TimeSpan.FromMilliseconds(550);
+    private static readonly TimeSpan DirectPreference = TimeSpan.FromMilliseconds(40);
 
     internal static async Task<Selection> Open(
         Func<CancellationToken, Task<PinnedControlCandidates.Path?>> openDirect,

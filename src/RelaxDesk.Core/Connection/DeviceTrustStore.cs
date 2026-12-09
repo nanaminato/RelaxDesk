@@ -1,17 +1,16 @@
-using System.IO;
 using System.Net;
 using System.Text.Json;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public sealed record TrustedDevice(string Fingerprint, string? Address = null, string? Platform = null);
 
 public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate = null)
 {
-    const int MaximumEntries = 32;
-    const int MaximumBytes = 64 * 1024;
-    readonly string _path = Path.GetFullPath(file);
-    readonly SemaphoreSlim _operations = operationGate ?? new(1);
+    private const int MaximumEntries = 32;
+    private const int MaximumBytes = 64 * 1024;
+    private readonly string _path = Path.GetFullPath(file);
+    private readonly SemaphoreSlim _operations = operationGate ?? new(1);
 
     public static DeviceTrustStore CurrentUser() => ForLocalAppData(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
@@ -63,14 +62,14 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
         return Fingerprints(next.Length == previous.Length ? previous : Write(next));
     });
 
-    async Task<T> Run<T>(Func<T> action)
+    private async Task<T> Run<T>(Func<T> action)
     {
         await _operations.WaitAsync();
         try { return await Task.Run(action); }
         finally { _operations.Release(); }
     }
 
-    TrustedDevice[] Read()
+    private TrustedDevice[] Read()
     {
         Guard();
         if (!File.Exists(_path)) return [];
@@ -96,19 +95,19 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
         return devices;
     }
 
-    static string[] Fingerprints(TrustedDevice[] entries) => Array.ConvertAll(entries, entry => entry.Fingerprint);
+    private static string[] Fingerprints(TrustedDevice[] entries) => Array.ConvertAll(entries, entry => entry.Fingerprint);
 
-    static string? NormalizeAddress(string? value) => IPAddress.TryParse(value, out var address)
+    private static string? NormalizeAddress(string? value) => IPAddress.TryParse(value, out var address)
         ? (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString() : null;
 
-    static string? NormalizePlatform(string? value) => value is "Windows" or "Android" ? value : null;
+    private static string? NormalizePlatform(string? value) => value is "Windows" or "Android" ? value : null;
 
-    static void Validate(string? fingerprint)
+    private static void Validate(string? fingerprint)
     {
         if (!IsFingerprint(fingerprint)) throw new InvalidDataException("Invalid trusted device fingerprint");
     }
 
-    TrustedDevice[] Write(TrustedDevice[] entries)
+    private TrustedDevice[] Write(TrustedDevice[] entries)
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(entries);
         if (bytes.Length > MaximumBytes) throw new InvalidDataException("Device trust file too large");
@@ -131,7 +130,7 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    void Guard()
+    private void Guard()
     {
         if (Directory.Exists(_path)) throw new IOException("Device trust path is a directory");
         for (string? current = _path; current is not null; current = Path.GetDirectoryName(current))

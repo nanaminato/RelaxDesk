@@ -1,19 +1,20 @@
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Audio;
 
 public enum VirtualMicrophoneDeviceState { NotPresent, Started, NotStarted, MultipleInstances, Unknown }
 public enum VirtualMicrophoneDriverAction { Install, Upgrade, AlreadyCurrent, NewerInstalled, Repair, Unavailable }
 
 public static class VirtualMicrophoneDevice
 {
-    const string DriverService = "RelaxDeskVirtualMicrophone";
+    private const string DriverService = "RelaxDeskVirtualMicrophone";
     internal const string HardwareId = @"ROOT\RELAXDESKVIRTUALMICROPHONE";
     public static bool PlatformSupported => RuntimeInformation.OSArchitecture == Architecture.X64 &&
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041);
-    const uint EnumeratorFilter = 0x00000001, PresentFilter = 0x00000100;
-    static readonly Guid DeviceProperties = new("a45c254e-df1c-4efd-8020-67d146a850e0");
-    static readonly Guid DriverProperties = new("a8b865dd-2e3d-4094-ad97-e593a70c75d6");
+
+    private const uint EnumeratorFilter = 0x00000001, PresentFilter = 0x00000100;
+    private static readonly Guid DeviceProperties = new("a45c254e-df1c-4efd-8020-67d146a850e0");
+    private static readonly Guid DriverProperties = new("a8b865dd-2e3d-4094-ad97-e593a70c75d6");
 
     public static VirtualMicrophoneDriverAction SelectAction(Version packageVersion, VirtualMicrophoneDeviceState state,
         Version? installedVersion)
@@ -85,7 +86,7 @@ public static class VirtualMicrophoneDevice
         return (VirtualMicrophoneDeviceState.Unknown, 0, null, null, null);
     }
 
-    static unsafe bool? HasHardwareId(uint node)
+    private static unsafe bool? HasHardwareId(uint node)
     {
         var key = new DevicePropertyKey(DeviceProperties, 3);
         Span<char> value = stackalloc char[1024];
@@ -133,7 +134,7 @@ public static class VirtualMicrophoneDevice
         value.EndsWith(".inf", StringComparison.OrdinalIgnoreCase) &&
         !value[3..^4].ContainsAnyExceptInRange('0', '9');
 
-    static unsafe string? ReadStringProperty(uint node, Guid category, uint property)
+    private static unsafe string? ReadStringProperty(uint node, Guid category, uint property)
     {
         var key = new DevicePropertyKey(category, property);
         char* value = stackalloc char[64];
@@ -147,21 +148,21 @@ public static class VirtualMicrophoneDevice
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    readonly record struct DevicePropertyKey(Guid Format, uint Property);
+    private readonly record struct DevicePropertyKey(Guid Format, uint Property);
 
     [DllImport("cfgmgr32.dll", ExactSpelling = true)]
-    static extern unsafe int CM_Get_DevNode_PropertyW(uint node, in DevicePropertyKey key, out uint type,
+    private static extern unsafe int CM_Get_DevNode_PropertyW(uint node, in DevicePropertyKey key, out uint type,
         char* buffer, ref uint bytes, uint flags);
 
     [DllImport("cfgmgr32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
-    static extern int CM_Get_Device_ID_List_SizeW(out uint length, string filter, uint flags);
+    private static extern int CM_Get_Device_ID_List_SizeW(out uint length, string filter, uint flags);
 
     [DllImport("cfgmgr32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
-    static extern unsafe int CM_Get_Device_ID_ListW(string filter, char* buffer, uint length, uint flags);
+    private static extern unsafe int CM_Get_Device_ID_ListW(string filter, char* buffer, uint length, uint flags);
 
     [DllImport("cfgmgr32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
-    static extern int CM_Locate_DevNodeW(out uint node, string instanceId, uint flags);
+    private static extern int CM_Locate_DevNodeW(out uint node, string instanceId, uint flags);
 
     [DllImport("cfgmgr32.dll", ExactSpelling = true)]
-    static extern int CM_Get_DevNode_Status(out uint status, out uint problem, uint node, uint flags);
+    private static extern int CM_Get_DevNode_Status(out uint status, out uint problem, uint node, uint flags);
 }

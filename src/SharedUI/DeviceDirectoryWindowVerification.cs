@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.SharedUI;
 

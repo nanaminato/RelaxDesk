@@ -1,13 +1,16 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Verification;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class SoftwareH264EncodeProbe
 {
-    static readonly (int Width, int Height)[] FrameSizes =
+    private static readonly (int Width, int Height)[] FrameSizes =
         [(642, 358), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)];
 
-    enum PixelPattern { Random, Gray, NearGray, ColorFringes, Mixed }
+    private enum PixelPattern { Random, Gray, NearGray, ColorFringes, Mixed }
 
     public static void Run(string nativeCodec, bool measureTiming)
     {
@@ -19,7 +22,7 @@ internal static class SoftwareH264EncodeProbe
         else PrintPixelDigest();
     }
 
-    static void PrintPixelDigest()
+    private static void PrintPixelDigest()
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         int cases = 0;
@@ -27,9 +30,9 @@ internal static class SoftwareH264EncodeProbe
             foreach (int height in new[] { 2, 4, 6, 18 }) Record(width, height, PixelPattern.Random);
         foreach (var (width, height) in FrameSizes) Record(width, height, PixelPattern.Random);
         foreach (int width in new[] { 2, 4, 6, 30, 32, 34, 642, 1920 })
-            foreach (int height in new[] { 2, 4, 18 })
-                foreach (var pattern in new[] { PixelPattern.Gray, PixelPattern.NearGray, PixelPattern.ColorFringes, PixelPattern.Mixed })
-                    Record(width, height, pattern);
+        foreach (int height in new[] { 2, 4, 18 })
+        foreach (var pattern in new[] { PixelPattern.Gray, PixelPattern.NearGray, PixelPattern.ColorFringes, PixelPattern.Mixed })
+            Record(width, height, pattern);
         Console.WriteLine($"encode_color_cases={cases} nv12_sha256={Convert.ToHexString(hash.GetHashAndReset())}");
 
         void Record(int width, int height, PixelPattern pattern)
@@ -43,28 +46,28 @@ internal static class SoftwareH264EncodeProbe
         }
     }
 
-    static void FillChromaPattern(byte[] pixels, int width, int height, PixelPattern pattern)
+    private static void FillChromaPattern(byte[] pixels, int width, int height, PixelPattern pattern)
     {
         for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++)
+        for (int x = 0; x < width; x++)
+        {
+            int offset = (y * width + x) * 4;
+            int gray = 8 + pixels[offset] % 240;
+            pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = (byte)gray;
+            if (pattern == PixelPattern.NearGray || (pattern == PixelPattern.Mixed && x % 11 < 6))
             {
-                int offset = (y * width + x) * 4;
-                int gray = 8 + pixels[offset] % 240;
-                pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = (byte)gray;
-                if (pattern == PixelPattern.NearGray || (pattern == PixelPattern.Mixed && x % 11 < 6))
-                {
-                    pixels[offset] = (byte)(gray + x % 5 - 2);
-                    pixels[offset + 2] = (byte)(gray + y % 7 - 3);
-                }
-                else if (pattern is PixelPattern.ColorFringes or PixelPattern.Mixed)
-                {
-                    pixels[offset] = x % 2 == 0 ? (byte)255 : (byte)0;
-                    pixels[offset + 2] = x % 2 == 0 ? (byte)0 : (byte)255;
-                }
+                pixels[offset] = (byte)(gray + x % 5 - 2);
+                pixels[offset + 2] = (byte)(gray + y % 7 - 3);
             }
+            else if (pattern is PixelPattern.ColorFringes or PixelPattern.Mixed)
+            {
+                pixels[offset] = x % 2 == 0 ? (byte)255 : (byte)0;
+                pixels[offset + 2] = x % 2 == 0 ? (byte)0 : (byte)255;
+            }
+        }
     }
 
-    static void MeasureEncoding()
+    private static void MeasureEncoding()
     {
         const int frames = 20, warmup = 4;
         foreach (var (width, height) in FrameSizes)
@@ -77,8 +80,8 @@ internal static class SoftwareH264EncodeProbe
                 byte[] pixels = CodecVerification.Pattern(width, height, frame * 13);
                 var noise = new Random(width * 187 + height * 337 + frame);
                 for (int y = 10; y < height; y += 9)
-                    for (int x = 4; x < width; x += 11)
-                        noise.NextBytes(pixels.AsSpan((y * width + x) * 4, 3));
+                for (int x = 4; x < width; x += 11)
+                    noise.NextBytes(pixels.AsSpan((y * width + x) * 4, 3));
                 _ = encoder.EncodeBgra(pixels, frame * 333333L, forceKeyFrame: frame == 0)
                     ?? throw new IOException("Expected immediate software H.264 output");
                 if (frame < warmup) continue;
@@ -93,5 +96,5 @@ internal static class SoftwareH264EncodeProbe
         }
     }
 
-    static double Percentile(List<double> sorted, double fraction) => sorted[(int)Math.Ceiling(sorted.Count * fraction) - 1];
+    private static double Percentile(List<double> sorted, double fraction) => sorted[(int)Math.Ceiling(sorted.Count * fraction) - 1];
 }

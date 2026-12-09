@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Clipboard;
 
 public static class HtmlClipboardFormat
 {

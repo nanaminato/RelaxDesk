@@ -1,9 +1,14 @@
 using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Connection;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class VirtualMicrophoneProducerChecks
 {
@@ -29,7 +34,7 @@ internal static class VirtualMicrophoneProducerChecks
             store.Save(old with { MicrophoneDeviceId = "{fixture-input}", MicrophoneGain = 0.25, MicrophoneMuted = true });
             var restored = new ViewerPreferencesStore(preferencesFile).Load();
             Check(restored.MicrophoneDeviceId == "{fixture-input}" && restored.MicrophoneGain == 0.25 &&
-                restored.MicrophoneMuted && restored.FramesPerSecond == 60);
+                  restored.MicrophoneMuted && restored.FramesPerSecond == 60);
             try
             {
                 store.Save(restored with { MicrophoneGain = double.NaN });
@@ -73,9 +78,9 @@ internal static class VirtualMicrophoneProducerChecks
         Check(owner.Closed && operations.Count == 3);
         Check(operations.Select(bytes => bytes[4]).SequenceEqual(new byte[] { 1, 2, 3 }));
         Check(operations.All(bytes => bytes.AsSpan(0, 4).SequenceEqual("RMC1"u8) &&
-            BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(8)) == epoch));
+                                      BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(8)) == epoch));
         Check(operations[0].Length == 16 && operations[2].Length == 16 &&
-            operations[1].Length == 1936 && operations[1][16] == 0xfe && operations[1][17] == 0xff);
+              operations[1].Length == 1936 && operations[1][16] == 0xfe && operations[1][17] == 0xff);
 
         var rejected = new Handle();
         try { using var unused = new VirtualMicrophoneProducer(_ => throw new IOException("Bind rejected"), rejected, 1); }
@@ -150,9 +155,9 @@ internal static class VirtualMicrophoneProducerChecks
         try
         {
             MicrophoneReceiveWorker.Run(canceledInput,
-                _ => throw new InvalidOperationException("Canceled microphone wrote PCM"),
-                () => throw new InvalidOperationException("Canceled microphone checked authorization"),
-                canceled, () => throw new InvalidOperationException("Canceled microphone cleared an uninitialized sink"))
+                    _ => throw new InvalidOperationException("Canceled microphone wrote PCM"),
+                    () => throw new InvalidOperationException("Canceled microphone checked authorization"),
+                    canceled, () => throw new InvalidOperationException("Canceled microphone cleared an uninitialized sink"))
                 .GetAwaiter().GetResult();
             throw new InvalidOperationException("Canceled microphone attachment unexpectedly completed");
         }
@@ -164,7 +169,7 @@ internal static class VirtualMicrophoneProducerChecks
 
     }
 
-    static void Check(bool result, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(result))] string? expression = null)
+    private static void Check(bool result, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(result))] string? expression = null)
     {
         if (!result) throw new InvalidOperationException($"Virtual microphone producer contract failed: {expression}");
     }
@@ -234,7 +239,7 @@ internal static class VirtualMicrophoneProducerChecks
                 await Wire.Write(server, new(MicrophoneAttachment.Challenge, Data: nonce), ct);
                 var proof = await Wire.Read(server, ct, 2048);
                 Check(proof.Kind == MicrophoneAttachment.Proof && proof.Data is { } signature &&
-                    DeviceIdentity.VerifyMicrophone(viewer, nonce, tlsFingerprint, signature));
+                      DeviceIdentity.VerifyMicrophone(viewer, nonce, tlsFingerprint, signature));
                 Check(!connecting.IsCompleted);
             });
             await connecting;
@@ -266,7 +271,7 @@ internal static class VirtualMicrophoneProducerChecks
         }
     }
 
-    sealed class Handle : IDisposable
+    private sealed class Handle : IDisposable
     {
         public bool Closed { get; private set; }
         public void Dispose() => Closed = true;

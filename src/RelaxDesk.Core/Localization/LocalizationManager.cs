@@ -13,13 +13,13 @@ public sealed class LocalizationManager
     public const string DefaultLanguageCode = "en";
     public const long MaxTranslationFileBytes = 1024 * 1024; // 1 MiB
 
-    static readonly Lazy<LocalizationManager> SharedInstance = new(() => CreateDefault());
+    private static readonly Lazy<LocalizationManager> SharedInstance = new(() => CreateDefault());
     public static LocalizationManager Current => SharedInstance.Value;
 
-    readonly object _gate = new();
-    readonly Dictionary<string, LanguagePack> _packs = new(StringComparer.OrdinalIgnoreCase);
-    readonly string? _preferencePath;
-    string _currentCode = DefaultLanguageCode;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, LanguagePack> _packs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string? _preferencePath;
+    private string _currentCode = DefaultLanguageCode;
 
     public event EventHandler? LanguageChanged;
 
@@ -172,7 +172,7 @@ public sealed class LocalizationManager
         }
     }
 
-    void LoadEmbeddedPacks()
+    private void LoadEmbeddedPacks()
     {
         var assembly = typeof(LocalizationManager).Assembly;
         const string prefix = "RelaxDesk.Core.Localization.Locales.";
@@ -227,7 +227,7 @@ public sealed class LocalizationManager
         }
     }
 
-    void MergePack(LanguagePack incoming)
+    private void MergePack(LanguagePack incoming)
     {
         lock (_gate)
         {
@@ -248,7 +248,7 @@ public sealed class LocalizationManager
         }
     }
 
-    static bool TryParsePack(Stream stream, string fallbackCode, bool isCustom, out LanguagePack? pack)
+    private static bool TryParsePack(Stream stream, string fallbackCode, bool isCustom, out LanguagePack? pack)
     {
         pack = null;
         try
@@ -309,7 +309,7 @@ public sealed class LocalizationManager
         }
     }
 
-    string? TryLoadSavedLanguage()
+    private string? TryLoadSavedLanguage()
     {
         if (string.IsNullOrWhiteSpace(_preferencePath) || !File.Exists(_preferencePath))
             return null;
@@ -327,7 +327,7 @@ public sealed class LocalizationManager
         }
     }
 
-    void TrySaveLanguage(string code)
+    private void TrySaveLanguage(string code)
     {
         if (string.IsNullOrWhiteSpace(_preferencePath)) return;
         try
@@ -352,7 +352,7 @@ public sealed class LocalizationManager
         }
     }
 
-    sealed class LanguagePack(string code, string displayName, bool isCustom, Dictionary<string, string> strings)
+    private sealed class LanguagePack(string code, string displayName, bool isCustom, Dictionary<string, string> strings)
     {
         public string Code { get; } = code;
         public string DisplayName { get; set; } = displayName;

@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+
+namespace RelaxDesk.Tests.Audio;
 
 internal static class AudioChecks
 {
@@ -48,7 +50,7 @@ internal static class AudioChecks
         return count;
     }
 
-    static async Task<int> CheckOpusStream()
+    private static async Task<int> CheckOpusStream()
     {
         int assertions = 0;
         void Check(bool valid)

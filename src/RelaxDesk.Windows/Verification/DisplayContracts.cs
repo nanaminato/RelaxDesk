@@ -1,8 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class DisplayContracts
 {
@@ -68,7 +72,7 @@ public static class DisplayContracts
         Console.WriteLine($"PASS {count} Windows display contracts: real metadata enumeration displays={actual.Length} identities={identities.Count} identity_status={identityStatus} enum_ms={enumerationMs:F2} geometry_check_mean_ms={geometryMs:F3}; synthetic negative-origin/rotation/DPI/input guards and missing-output resource cleanup; no valid desktop capture, system input or physical monitor acceptance");
     }
 
-    static void CheckUnionViewportInput(WindowsDisplaySelection all, Action<bool> check)
+    private static void CheckUnionViewportInput(WindowsDisplaySelection all, Action<bool> check)
     {
         var bounds = all.Bounds;
         var fit = VideoViewport.Calculate(1500, 1200, bounds.Width, bounds.Height, new(0));

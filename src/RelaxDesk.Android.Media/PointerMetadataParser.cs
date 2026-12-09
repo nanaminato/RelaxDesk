@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
 
 namespace RelaxDesk.Mobile.Media;
 

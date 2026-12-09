@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 internal sealed class OpusHandle(bool encode) : SafeHandleZeroOrMinusOneIsInvalid(true)
 {
@@ -24,7 +24,7 @@ internal static unsafe class OpusNative
 {
     internal static bool IsPackaged => Availability.Value;
 
-    static readonly Lazy<bool> Availability = new(() =>
+    private static readonly Lazy<bool> Availability = new(() =>
     {
         if (OperatingSystem.IsWindows())
             return RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
@@ -37,12 +37,12 @@ internal static unsafe class OpusNative
         { return false; }
     });
 
-    const string Library = "opus";
-    const DllImportSearchPath Search = DllImportSearchPath.AssemblyDirectory;
+    private const string Library = "opus";
+    private const DllImportSearchPath Search = DllImportSearchPath.AssemblyDirectory;
 
     [DllImport(Library, EntryPoint = "opus_get_version_string", CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(Search)]
-    static extern nint GetVersion();
+    private static extern nint GetVersion();
 
     public static OpusHandle Open(bool encode, int rate, int channels, int application = 2048)
     {
@@ -62,11 +62,11 @@ internal static unsafe class OpusNative
 
     [DllImport(Library, EntryPoint = "opus_encoder_create", CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(Search)]
-    static extern nint CreateEncoder(int rate, int channels, int application, out int error);
+    private static extern nint CreateEncoder(int rate, int channels, int application, out int error);
 
     [DllImport(Library, EntryPoint = "opus_decoder_create", CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(Search)]
-    static extern nint CreateDecoder(int rate, int channels, out int error);
+    private static extern nint CreateDecoder(int rate, int channels, out int error);
 
     [DllImport(Library, EntryPoint = "opus_encoder_ctl", CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(Search)]

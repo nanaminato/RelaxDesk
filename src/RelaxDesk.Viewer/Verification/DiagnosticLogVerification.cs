@@ -4,9 +4,11 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Diagnostics;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal static class DiagnosticLogVerification
 {
@@ -22,7 +24,7 @@ internal static class DiagnosticLogVerification
                 string secret = "fixture-credential-" + Guid.NewGuid().ToString("N");
                 using var scope = DiagnosticCorrelation.Begin(); string id = DiagnosticCorrelation.Current;
                 ViewerSessionLog.Record("connection-error", new IOException(secret));
-                var traffic = new RelaxDesk.Core.SessionTrafficSnapshot(new(1, 2), 3, new(4, 5), new(6, 7), new(8, 9));
+                var traffic = new SessionTrafficSnapshot(new(1, 2), 3, new(4, 5), new(6, 7), new(8, 9));
                 ViewerSessionLog.Record("channel_traffic " + traffic.Report());
                 bool dispatched = false; await window.Dispatcher.InvokeAsync(() => dispatched = true);
                 if (!dispatched || !await log.Flush()) throw new IOException("Diagnostic path blocked WPF dispatcher");
@@ -44,7 +46,7 @@ internal static class DiagnosticLogVerification
                 if (!await log.Flush()) throw new IOException("Bundle log fixture did not flush");
                 string zipPath = Path.Combine(root, "diagnostics.zip");
                 var sample = new SessionDiagnosticSample(new(3, 6, 1, 0, 0, null, null, 0, []), 3, 2, 1, 0, 640, 360, null, null);
-                await Task.Run(() => SessionDiagnosticBundle.Write(zipPath, sample, id, log.FilePath,
+                await Task.Run(() => Diagnostics.SessionDiagnosticBundle.Write(zipPath, sample, id, log.FilePath,
                     () => throw new ExternalException(secret)));
                 using (var zip = ZipFile.OpenRead(zipPath))
                 {

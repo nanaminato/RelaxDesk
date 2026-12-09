@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using RelaxDesk.Windows;
+using RelaxDesk.Smoke.Session;
+
+namespace RelaxDesk.Smoke.Packaging;
 
 internal sealed partial class PackageCollector
 {
@@ -47,9 +49,9 @@ internal sealed partial class PackageCollector
         Check(await collector.Exec("small", application, ["--collector-output-fixture", "10"]) == 0, "Small actual child failed");
         var reportStep = JsonSerializer.SerializeToElement(collector._steps.Last(), JsonOptions);
         Check(reportStep.GetProperty("name").GetString() == "small" &&
-            reportStep.GetProperty("status").GetString() == "PASS" &&
-            reportStep.GetProperty("exit_code").GetInt32() == 0 &&
-            reportStep.GetProperty("elapsed_seconds").GetDouble() >= 0,
+              reportStep.GetProperty("status").GetString() == "PASS" &&
+              reportStep.GetProperty("exit_code").GetInt32() == 0 &&
+              reportStep.GetProperty("elapsed_seconds").GetDouble() >= 0,
             "Collector report changed its step fields");
         Check(await collector.Exec("overflow", application, ["--collector-output-fixture", (1024 * 1024 + 100).ToString()]) != 0 && collector._steps.Last().Status == "FAIL", "Truncated child incorrectly passed");
         Check(new FileInfo(Path.Combine(results, "overflow.stdout.txt")).Length <= 1024 * 1024 + 100, "Collector output file exceeded bound");
@@ -58,7 +60,7 @@ internal sealed partial class PackageCollector
         var applications = new OfficeApplications("host", "viewer", "shell", "service", "smoke", "tests");
         var cases = OfficeAcceptanceCases.Create(applications, fixture);
         Check(cases.Any(test => test.Name == "office-windows-session-end" && test.Application == applications.Smoke
-            && test.Arguments.SequenceEqual(new[] { applications.Host, "--session-unavailable" })), "Office acceptance omitted authenticated Windows session termination");
+                                                                          && test.Arguments.SequenceEqual(new[] { applications.Host, "--session-unavailable" })), "Office acceptance omitted authenticated Windows session termination");
         Check(cases.Any(test => test.Name == "office-auto-files" && test.Arguments.Contains("--file-transfer-auto")), "Office acceptance omitted file transfer during Auto recovery");
         Check(cases.Any(test => test.Name == "office-auto-recovery" && test.Arguments.Contains("auto-recovery-cpu")), "Office acceptance omitted WPF media recovery");
         Check(cases.Any(test => test.Name == "office-viewer-fallback-statistics" && test.Arguments.Contains("oversized")), "Office acceptance omitted WPF fallback diagnostics");

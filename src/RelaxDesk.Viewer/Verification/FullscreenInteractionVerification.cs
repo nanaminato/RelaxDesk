@@ -3,14 +3,17 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using RelaxDesk.Viewer.Session;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    static extern nint FullscreenTestMessage(nint window, int message, nint wParam, nint lParam);
-    [DllImport("user32.dll")] static extern nint WindowFromPoint(NativePoint point);
+    private static extern nint FullscreenTestMessage(nint window, int message, nint wParam, nint lParam);
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(ViewerWindow.NativePoint point);
     internal static void VerifyFullscreenInteraction(Application app, string output)
     {
         var window = new ViewerWindow();
@@ -41,15 +44,15 @@ public sealed partial class ViewerWindow
                 Check(window.WindowState == WindowState.Maximized, "shell restore must retain full-screen presentation");
                 var bar = window.Toolbar!;
                 var monitor = window.FullscreenMonitorBounds();
-                GetWindowRect(new WindowInteropHelper(window).Handle, out var actual);
+                ViewerWindow.GetWindowRect(new WindowInteropHelper(window).Handle, out var actual);
                 Check(actual.Equals(monitor), "HWND must exactly cover full monitor, not work area");
                 var content = (FrameworkElement)window.Content;
                 var origin = content.PointToScreen(new Point());
                 var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(window);
                 Check(Math.Abs(origin.X - monitor.Left) <= 1 && Math.Abs(origin.Y - monitor.Top) <= 1 &&
                     Math.Abs(content.ActualHeight * dpi.DpiScaleY - (monitor.Bottom - monitor.Top)) <= 1, "full-client pixel coverage");
-                var bottomHit = WindowFromPoint(new NativePoint { X = (monitor.Left + monitor.Right) / 2, Y = monitor.Bottom - 2 });
-                Check(bottomHit == new WindowInteropHelper(window).Handle || GetAncestor(bottomHit, 2) == new WindowInteropHelper(window).Handle,
+                var bottomHit = WindowFromPoint(new ViewerWindow.NativePoint { X = (monitor.Left + monitor.Right) / 2, Y = monitor.Bottom - 2 });
+                Check(bottomHit == new WindowInteropHelper(window).Handle || ViewerWindow.GetAncestor(bottomHit, 2) == new WindowInteropHelper(window).Handle,
                     "local taskbar edge must hit Viewer, without global Topmost");
                 Check(bar.Surface.IsVisible && bar.PinButton.IsChecked == true, "default pinned full-screen bar");
                 Check(FullscreenTestMessage(new WindowInteropHelper(bar.Surface).Handle, 0x21, 0, 0) == 3, "no-activate must not eat first click");
@@ -82,7 +85,7 @@ public sealed partial class ViewerWindow
                 Check(bar.IsDragging && bar.ScreenLeft == monitor.Left, "drag clamps left edge");
                 bar.MoveDrag(monitor.Right + 10000); bar.EndDrag();
                 int movedLeft = bar.ScreenLeft;
-                GetWindowRect(new WindowInteropHelper(bar.Surface).Handle, out var barBounds);
+                ViewerWindow.GetWindowRect(new WindowInteropHelper(bar.Surface).Handle, out var barBounds);
                 Check(barBounds.Right == monitor.Right && barBounds.Top == monitor.Top, "drag clamps right and anchors top");
                 window.ToggleFullScreen(); window.ToggleFullScreen(); await Task.Delay(100);
                 Check(bar.ScreenLeft == movedLeft && bar.PinButton.IsChecked == false, "position and pin survive full-screen toggles");

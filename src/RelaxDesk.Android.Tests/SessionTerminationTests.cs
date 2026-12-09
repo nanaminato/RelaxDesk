@@ -1,4 +1,4 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Mobile.Media;
 
 internal static class SessionTerminationTests

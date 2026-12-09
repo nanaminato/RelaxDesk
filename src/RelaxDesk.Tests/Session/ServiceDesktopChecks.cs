@@ -1,5 +1,10 @@
 using System.Buffers.Binary;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Session;
 
 internal static class ServiceDesktopChecks
 {
@@ -20,9 +25,9 @@ internal static class ServiceDesktopChecks
         Check(epoch.Observe(ServiceInputDesktop.UserDesktop) && epoch.Accept(4) && !epoch.Secure);
         try { epoch.Observe((ServiceInputDesktop)99); throw new Exception("Unapproved desktop accepted"); } catch (InvalidDataException) { count++; }
         foreach (var frame in new[] {
-            new ServiceDesktopFrame(1,1,ServiceDesktopKind.Default,0,0,[]),
-            new ServiceDesktopFrame(2,2,ServiceDesktopKind.Secure,2,3,Enumerable.Range(0,24).Select(i=>(byte)i).ToArray()),
-            new ServiceDesktopFrame(3,3,ServiceDesktopKind.Transition,0,0,[]) })
+                     new ServiceDesktopFrame(1,1,ServiceDesktopKind.Default,0,0,[]),
+                     new ServiceDesktopFrame(2,2,ServiceDesktopKind.Secure,2,3,Enumerable.Range(0,24).Select(i=>(byte)i).ToArray()),
+                     new ServiceDesktopFrame(3,3,ServiceDesktopKind.Transition,0,0,[]) })
         {
             using var stream = new MemoryStream(); await ServiceDesktopProtocol.Write(stream,frame,CancellationToken.None); stream.Position=0;
             var copy=await ServiceDesktopProtocol.Read(stream,frame.Sequence,CancellationToken.None);
@@ -61,13 +66,13 @@ internal static class ServiceDesktopChecks
         var console = initial with { Displays = [display, secondary] };
         Check(ServiceDesktopProtocol.ValidateConsolePrimary(console).Selected == display.Id);
         foreach (var invalid in new[]
-        {
-            console with { Generation = 2 },
-            console with { Allowed = [display.Id, secondary.Id] },
-            console with { Allowed = [secondary.Id], Selected = secondary.Id },
-            console with { Displays = [display with { Identity = null }, secondary] },
-            console with { Displays = [display, secondary with { Identity = display.Identity }] }
-        })
+                 {
+                     console with { Generation = 2 },
+                     console with { Allowed = [display.Id, secondary.Id] },
+                     console with { Allowed = [secondary.Id], Selected = secondary.Id },
+                     console with { Displays = [display with { Identity = null }, secondary] },
+                     console with { Displays = [display, secondary with { Identity = display.Identity }] }
+                 })
         {
             try { ServiceDesktopProtocol.ValidateConsolePrimary(invalid); throw new Exception("Invalid console primary accepted"); }
             catch (InvalidDataException) { count++; }

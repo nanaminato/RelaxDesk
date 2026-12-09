@@ -1,4 +1,3 @@
-using RelaxDesk.Core.Localization;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -7,16 +6,22 @@ using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Core;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Viewer.Verification;
+
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    sealed class StatisticsClipboard : IContentClipboard
+    private sealed class StatisticsClipboard : IContentClipboard
     {
-        readonly object _sync = new();
-        long _version = 1;
-        ClipboardContent _content = new(Text: "statistics baseline");
+        private readonly object _sync = new();
+        private long _version = 1;
+        private ClipboardContent _content = new(Text: "statistics baseline");
         public int Reads;
         public bool TryRead(ClipboardFormats formats, out ClipboardContentSnapshot snapshot)
         { lock(_sync) { Interlocked.Increment(ref Reads); snapshot = new(_version, _content.Own()); return true; } }
@@ -27,7 +32,7 @@ public sealed partial class ViewerWindow
         public void Dispose() { }
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern bool IsWindowEnabled(nint window);
+    private static extern bool IsWindowEnabled(nint window);
     public static void VerifyStatistics(Application app,string hostApplication,string fixtures,bool udp=false,bool oversized=false,bool hostWithoutUdp=false,bool viewerWithoutUdp=false)
     {
         // This verification asserts Chinese UI labels regardless of the Windows locale.
@@ -178,7 +183,7 @@ public sealed partial class ViewerWindow
                 if (!panel.DiagnosticReport.Contains("Viewer 控制队列") || !panel.DiagnosticReport.Contains("已合并鼠标移动") || !panel.DiagnosticReport.Contains("队列满时丢弃移动：0 条"))
                     throw new IOException("Control queue depth and coalesced mouse moves were not displayed");
                 if(!panel.DiagnosticReport.Contains("Present 调用不代表屏幕已显示")||!panel.DiagnosticReport.Contains("不含 TLS")||!panel.DiagnosticReport.Contains("P95 不相加")||!panel.DiagnosticReport.Contains("控制往返"))throw new IOException("Statistics units/provenance missing");
-                var snapshot=actual();if(snapshot.Pipeline.Frames<=0||snapshot.Pipeline.ApplicationBytes<=0||snapshot.Pipeline.Stages.All(stage=>stage.Name!="capture"))throw new IOException("Live frame/timing samples absent");
+                var snapshot=actual();if(snapshot.Pipeline.Frames<=0||snapshot.Pipeline.ApplicationBytes<=0||Enumerable.All<StageTiming>(snapshot.Pipeline.Stages, stage=>stage.Name!="capture"))throw new IOException("Live frame/timing samples absent");
                 if (snapshot.Transport != (udp ? "UDP" : "TCP/TLS") || (
                     (snapshot.HostQueue is not { IsValid: true } || !panel.DiagnosticReport.Contains("Host 已编码队列") || !panel.DiagnosticReport.Contains("队列丢弃"))))
                     throw new IOException("Host queue statistics missing or wrong negotiated transport");

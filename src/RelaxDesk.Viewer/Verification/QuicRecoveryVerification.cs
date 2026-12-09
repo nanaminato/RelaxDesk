@@ -1,9 +1,13 @@
 using System.IO;
 using System.Windows;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
@@ -13,7 +17,7 @@ public sealed partial class ViewerWindow
         var pin = new string('A', 64);
         var route = new DeviceRelayTarget(new(new Uri("https://localhost"), Guid.NewGuid()), "123456789", pin);
         var window = new ViewerWindow { ShowActivated = false };
-        var initial = new ConnectionTarget(route.DeviceId, 48200, true, pin, "synthetic-password",
+        var initial = new ViewerWindow.ConnectionTarget(route.DeviceId, 48200, true, pin, "synthetic-password",
             SessionCapabilities.All, FullControl: true, UserName: "fixture", Relay: route);
         int attempts = 0;
         window.Loaded += async (_, _) =>
@@ -29,16 +33,16 @@ public sealed partial class ViewerWindow
                 {
                     if (target.Network != NetworkMode.Auto || previousPin is not null)
                         throw new IOException("Initial attempt did not start in automatic mode");
-                    return Task.FromResult(new AttemptResult(new EndOfStreamException(), true, pin,
+                    return Task.FromResult(new ViewerWindow.AttemptResult(new EndOfStreamException(), true, pin,
                         SessionCapabilities.All, false, false, !routeChanged, routeChanged));
                 }
                 if (target.Network != NetworkMode.Tcp || previousPin != pin || window._connectionPhase != ConnectionPhase.Reconnecting)
                     throw new IOException("Recovery did not use pinned TCP with the original Relay route");
                 return Task.FromResult(attempt switch
                 {
-                    2 => new AttemptResult(new HostAdmissionException("admission-busy-v5"), false, pin,
+                    2 => new ViewerWindow.AttemptResult(new HostAdmissionException("admission-busy-v5"), false, pin,
                         SessionCapabilities.All, false, false, false),
-                    3 => new AttemptResult(new RemoteSessionEndedException(endReason), true, pin,
+                    3 => new ViewerWindow.AttemptResult(new RemoteSessionEndedException(endReason), true, pin,
                         SessionCapabilities.All, false, false, false),
                     _ => throw new IOException("Viewer retried an explicit Host end")
                 });

@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // Authenticated session application bytes; excludes connection/attachment handshakes,
 // TLS/QUIC/IP overhead. Video counts complete media envelopes, not UDP retransmits.

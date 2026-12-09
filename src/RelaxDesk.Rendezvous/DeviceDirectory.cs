@@ -1,21 +1,24 @@
 using System.Security.Cryptography;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Rendezvous;
 
 internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time, RelayBroker relay)
 {
-    const int MaxChallenges = 4096;
+    private const int MaxChallenges = 4096;
     internal static readonly TimeSpan ChallengeLifetime = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan LeaseLifetime = TimeSpan.FromSeconds(90);
 
-    sealed record Pending(DeviceDirectoryChallengeRequest Request, long Created);
-    sealed record Lease(DeviceDirectoryEntry Entry, long Renewed);
+    private sealed record Pending(DeviceDirectoryChallengeRequest Request, long Created);
 
-    readonly Lock _sync = new();
-    readonly Dictionary<string, Pending> _challenges = new(StringComparer.Ordinal);
-    readonly Dictionary<string, Lease> _leases = new(StringComparer.Ordinal);
-    long _lastSweep = time.GetTimestamp();
+    private sealed record Lease(DeviceDirectoryEntry Entry, long Renewed);
+
+    private readonly Lock _sync = new();
+    private readonly Dictionary<string, Pending> _challenges = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Lease> _leases = new(StringComparer.Ordinal);
+    private long _lastSweep = time.GetTimestamp();
 
     public Guid ServerId => registry.ServerId;
 
@@ -88,7 +91,7 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
         lock (_sync) return FindLive(deviceId, time.GetTimestamp())?.Entry;
     }
 
-    Lease? FindLive(string deviceId, long now)
+    private Lease? FindLive(string deviceId, long now)
     {
         if (!_leases.TryGetValue(deviceId, out var lease)) return null;
         if (time.GetElapsedTime(lease.Renewed, now) < LeaseLifetime) return lease;
@@ -96,7 +99,7 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
         return null;
     }
 
-    void Sweep(long now)
+    private void Sweep(long now)
     {
         if (time.GetElapsedTime(_lastSweep, now) < TimeSpan.FromSeconds(5)) return;
         _lastSweep = now;

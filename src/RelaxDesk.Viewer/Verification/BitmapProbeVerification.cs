@@ -1,13 +1,17 @@
 using System.Diagnostics;
 using System.IO;
+using RelaxDesk.Smoke.Network;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
@@ -138,12 +142,12 @@ public sealed partial class ViewerWindow
         }
     }
 
-    sealed class BitmapProbeTransport : ISessionTransport, IDisposable
+    private sealed class BitmapProbeTransport : ISessionTransport, IDisposable
     {
-        readonly int _hostPort;
-        readonly int _downstreamMbps;
-        readonly NetworkImpairmentRelay.SharedBudget _budget;
-        readonly NetworkImpairmentRelay _relay;
+        private readonly int _hostPort;
+        private readonly int _downstreamMbps;
+        private readonly NetworkImpairmentRelay.SharedBudget _budget;
+        private readonly NetworkImpairmentRelay _relay;
 
         public BitmapProbeTransport(int hostPort, int downstreamMbps)
         {

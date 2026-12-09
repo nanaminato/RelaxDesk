@@ -1,9 +1,10 @@
-<Window x:Class="RelaxDesk.Viewer.SessionToolbar" x:ClassModifier="internal"
+<Window x:Class="RelaxDesk.Viewer.Session.SessionToolbar" x:ClassModifier="internal"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
         xmlns:core="clr-namespace:RelaxDesk.Core;assembly=RelaxDesk.Core"
         xmlns:automation="clr-namespace:System.Windows.Automation;assembly=PresentationCore"
+        xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
+        xmlns:input="clr-namespace:RelaxDesk.Core.Input;assembly=RelaxDesk.Core"
         WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False"
         Background="Transparent" AllowsTransparency="True" Focusable="False"
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="12"
@@ -18,21 +19,21 @@
             <ContextMenu x:Name="ShortcutMenu" Style="{StaticResource FluentContextMenu}">
                 <MenuItem x:Name="remoteKeys" Header="{ui:Loc Ui.SessionToolbar.Text476}">
                     <MenuItem.Icon><TextBlock Text="&#xE765;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text166}" Tag="{x:Static core:RemoteShortcut.Copy}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text415}" Tag="{x:Static core:RemoteShortcut.Paste}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text134}" Tag="{x:Static core:RemoteShortcut.Cut}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text117}" Tag="{x:Static core:RemoteShortcut.SelectAll}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text244}" Tag="{x:Static core:RemoteShortcut.Undo}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text500}" Tag="{x:Static core:RemoteShortcut.Redo}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text097}" Tag="{x:Static core:RemoteShortcut.Save}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text342}" Tag="{x:Static core:RemoteShortcut.Find}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text160}" Tag="{x:Static core:RemoteShortcut.AddressBar}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text086}" Tag="{x:Static core:RemoteShortcut.TaskManager}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text125}" Tag="{x:Static core:RemoteShortcut.CloseWindow}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text129}" Tag="{x:Static core:RemoteShortcut.SwitchWindow}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text277}" Tag="{x:Static core:RemoteShortcut.Explorer}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text303}" Tag="{x:Static core:RemoteShortcut.Desktop}" />
-                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text470}" Tag="{x:Static core:RemoteShortcut.Run}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text166}" Tag="{x:Static input:RemoteShortcut.Copy}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text415}" Tag="{x:Static input:RemoteShortcut.Paste}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text134}" Tag="{x:Static input:RemoteShortcut.Cut}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text117}" Tag="{x:Static input:RemoteShortcut.SelectAll}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text244}" Tag="{x:Static input:RemoteShortcut.Undo}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text500}" Tag="{x:Static input:RemoteShortcut.Redo}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text097}" Tag="{x:Static input:RemoteShortcut.Save}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text342}" Tag="{x:Static input:RemoteShortcut.Find}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text160}" Tag="{x:Static input:RemoteShortcut.AddressBar}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text086}" Tag="{x:Static input:RemoteShortcut.TaskManager}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text125}" Tag="{x:Static input:RemoteShortcut.CloseWindow}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text129}" Tag="{x:Static input:RemoteShortcut.SwitchWindow}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text277}" Tag="{x:Static input:RemoteShortcut.Explorer}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text303}" Tag="{x:Static input:RemoteShortcut.Desktop}" />
+                    <MenuItem Header="{ui:Loc Ui.SessionToolbar.Text470}" Tag="{x:Static input:RemoteShortcut.Run}" />
                 </MenuItem>
                 <MenuItem x:Name="secureAttention" Header="{ui:Loc Viewer.SecureAttentionShortcut}" Visibility="Collapsed">
                     <MenuItem.Icon><TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>

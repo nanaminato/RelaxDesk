@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public sealed record ChannelTrafficSnapshot(long ReadBytes, long WrittenBytes)
 {
@@ -14,7 +14,7 @@ public sealed class TrafficAccountingCounters
 
 public sealed class TrafficAccountingStream(Stream inner, bool leaveOpen = false, TrafficAccountingCounters? sharedCounters = null) : Stream
 {
-    readonly TrafficAccountingCounters _counters = sharedCounters ?? new();
+    private readonly TrafficAccountingCounters _counters = sharedCounters ?? new();
     public long ReadBytes => Interlocked.Read(ref _counters.ReadBytes);
     public long WrittenBytes => Interlocked.Read(ref _counters.WrittenBytes);
     public ChannelTrafficSnapshot Snapshot() => new(ReadBytes, WrittenBytes);

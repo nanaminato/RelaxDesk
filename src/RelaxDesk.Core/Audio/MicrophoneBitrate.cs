@@ -1,10 +1,10 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 /// <summary>Adjusts voice bitrate after sustained changes in control RTT or the microphone send queue.</summary>
 public sealed class MicrophoneBitrate
 {
-    const int ReducedBitrate = 20_000, CongestedBitrate = 16_000;
-    int _high, _low, _backlog;
+    private const int ReducedBitrate = 20_000, CongestedBitrate = 16_000;
+    private int _high, _low, _backlog;
     public int Current { get; private set; } = MicrophoneProtocol.DefaultBitrate;
 
     public int Observe(double roundTripMilliseconds, bool senderBacklog = false)

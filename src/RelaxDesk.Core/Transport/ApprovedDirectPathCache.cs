@@ -1,22 +1,24 @@
 using System.Net;
 using System.Net.NetworkInformation;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 /// <summary>Volatile, identity-bound hints from successfully attached direct paths.</summary>
 public sealed class ApprovedDirectPathCache
 {
-    const int Capacity = 128;
-    static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
-    readonly object _sync = new();
-    readonly TimeProvider _clock;
-    readonly bool _allowLoopbackForTests;
-    readonly Dictionary<Guid, Entry> _entries = [];
-    long _generation;
-    long? _defaultNetwork;
-    string[]? _defaultLink;
+    private const int Capacity = 128;
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+    private readonly object _sync = new();
+    private readonly TimeProvider _clock;
+    private readonly bool _allowLoopbackForTests;
+    private readonly Dictionary<Guid, Entry> _entries = [];
+    private long _generation;
+    private long? _defaultNetwork;
+    private string[]? _defaultLink;
 
-    sealed record Entry(string Fingerprint, ConnectionEndpoint Endpoint, long Timestamp);
+    private sealed record Entry(string Fingerprint, ConnectionEndpoint Endpoint, long Timestamp);
 
     public ApprovedDirectPathCache() : this(TimeProvider.System) { }
     internal ApprovedDirectPathCache(TimeProvider clock, bool allowLoopbackForTests = false)
@@ -27,7 +29,7 @@ public sealed class ApprovedDirectPathCache
 
     public static ApprovedDirectPathCache Desktop { get; } = CreateDesktop();
 
-    static ApprovedDirectPathCache CreateDesktop()
+    private static ApprovedDirectPathCache CreateDesktop()
     {
         var cache = new ApprovedDirectPathCache();
         if (OperatingSystem.IsWindows())
@@ -125,12 +127,12 @@ public sealed class ApprovedDirectPathCache
         }
     }
 
-    void Invalidate()
+    private void Invalidate()
     {
         lock (_sync) InvalidateLocked();
     }
 
-    void InvalidateLocked()
+    private void InvalidateLocked()
     {
         _entries.Clear();
         _generation++;

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32.SafeHandles;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 internal sealed class MobileQuicOpenException(int status) : IOException("Could not open mobile QUIC")
 {
@@ -26,8 +26,9 @@ internal sealed class MobileQuicHandshakeException(uint? status) : IOException("
 
 public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, IQuicPathStatistics
 {
-    const string Library = "relaxdesk_quic_client";
-    static readonly Lazy<int> Supported = new(() =>
+    private const string Library = "relaxdesk_quic_client";
+
+    private static readonly Lazy<int> Supported = new(() =>
     {
         try { return Abi(); }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -36,38 +37,38 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     public static bool Available => Supported.Value is 1 or 2 or 3;
     public static bool ReliableStreamsAvailable => Supported.Value == 3;
 
-    sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid
+    private sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid
     {
         public Handle() : base(true) { }
         protected override bool ReleaseHandle() { MobileQuicDatagrams.Close(handle); return true; }
     }
 
     [DllImport(Library, EntryPoint = "rd_mobile_quic_abi", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Abi();
+    private static extern int Abi();
     [DllImport(Library, EntryPoint = "rd_mobile_quic_open", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string address, ushort port, byte[] certificate, uint size, out Handle handle);
+    private static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string address, ushort port, byte[] certificate, uint size, out Handle handle);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_budget", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Budget(Handle handle);
+    private static extern int Budget(Handle handle);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_failure_status", CallingConvention = CallingConvention.Cdecl)]
-    static extern int FailureStatus(Handle handle, out uint status);
+    private static extern int FailureStatus(Handle handle, out uint status);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_send", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Send(Handle handle, byte[] bytes, ushort size);
+    private static extern int Send(Handle handle, byte[] bytes, ushort size);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_receive", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Receive(Handle handle, [Out] byte[] bytes, ushort capacity);
+    private static extern int Receive(Handle handle, [Out] byte[] bytes, ushort capacity);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_close", CallingConvention = CallingConvention.Cdecl)]
-    static extern void Close(nint handle);
+    private static extern void Close(nint handle);
 
     [StructLayout(LayoutKind.Sequential)]
-    struct NativeStatistics
+    private struct NativeStatistics
     {
         public uint Rtt, Variation;
         public ulong Received, Reordered, QueueDrops, Sent, SuspectedLost, SpuriousLost;
     }
 
     [DllImport(Library, EntryPoint = "rd_mobile_quic_statistics", CallingConvention = CallingConvention.Cdecl)]
-    static extern int Statistics(Handle handle, out NativeStatistics result);
+    private static extern int Statistics(Handle handle, out NativeStatistics result);
 
-    static int _statisticsUnavailable;
+    private static int _statisticsUnavailable;
 
     public QuicPathStatistics? ReadPathStatistics()
     {
@@ -86,11 +87,11 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         catch (ObjectDisposedException) { return null; }
     }
 
-    readonly Handle _handle;
-    readonly byte[] _receive = new byte[QuicMediaAttachment.MaxDatagramBytes];
-    readonly byte[] _send = new byte[QuicMediaAttachment.MaxDatagramBytes];
+    private readonly Handle _handle;
+    private readonly byte[] _receive = new byte[QuicMediaAttachment.MaxDatagramBytes];
+    private readonly byte[] _send = new byte[QuicMediaAttachment.MaxDatagramBytes];
 
-    MobileQuicDatagrams(IPEndPoint endpoint, X509Certificate2 certificate)
+    private MobileQuicDatagrams(IPEndPoint endpoint, X509Certificate2 certificate)
     {
         byte[] der = certificate.RawData;
         int status = Open(endpoint.Address.ToString(), checked((ushort)endpoint.Port), der, (uint)der.Length, out _handle);
@@ -150,23 +151,23 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     }
 
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stop", CallingConvention = CallingConvention.Cdecl)]
-    static extern void Stop(Handle endpoint);
+    private static extern void Stop(Handle endpoint);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_open", CallingConvention = CallingConvention.Cdecl)]
-    static extern int OpenStream(Handle endpoint, out nint stream);
+    private static extern int OpenStream(Handle endpoint, out nint stream);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_read", CallingConvention = CallingConvention.Cdecl)]
-    static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
+    private static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_write", CallingConvention = CallingConvention.Cdecl)]
-    static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
+    private static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_wait", CallingConvention = CallingConvention.Cdecl)]
-    static extern int WaitStream(StreamHandle stream, int writable, NativeQuicReadyCallback? callback, nint context);
+    private static extern int WaitStream(StreamHandle stream, int writable, NativeQuicReadyCallback? callback, nint context);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_set_priority", CallingConvention = CallingConvention.Cdecl)]
-    static extern int SetStreamPriority(StreamHandle stream, ushort priority);
+    private static extern int SetStreamPriority(StreamHandle stream, ushort priority);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_stream_close", CallingConvention = CallingConvention.Cdecl)]
-    static extern void CloseStream(nint stream);
+    private static extern void CloseStream(nint stream);
 
-    sealed class StreamHandle : SafeHandleZeroOrMinusOneIsInvalid
+    private sealed class StreamHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
-        readonly Handle _owner;
+        private readonly Handle _owner;
         public StreamHandle(Handle owner, nint value) : base(true) { this._owner = owner; SetHandle(value); }
         protected override bool ReleaseHandle()
         {
@@ -207,7 +208,7 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     public void EnableReliableStreams() => throw new NotSupportedException();
     public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null) => throw new NotSupportedException();
 
-    int _disposed;
+    private int _disposed;
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;

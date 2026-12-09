@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Verification;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class H264444FilterProbe
 {
@@ -12,7 +16,7 @@ internal static class H264444FilterProbe
         const int width = 128, height = 128;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
-            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+                    throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
         using var encoder = codec.CreateEncoder(shortGop: true);
         var input = new byte[width * height * 4];
         byte[] metadata = CaptureMetadataCodec.Encode(new(0, 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []));
@@ -80,7 +84,7 @@ internal static class H264444FilterProbe
         Console.WriteLine($"PASS 4:4:4 high-resolution thread budget: logical_processors={Environment.ProcessorCount}, default={highResolutionThreads}, negotiated={negotiatedThreads}");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
-            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+                    throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
         using var encoder = codec.CreateEncoder(allowSixThreads: true);
         using var decoder = codec.CreateDecoder(allowSixThreads: true);
         int pattern = 0;
@@ -112,7 +116,7 @@ internal static class H264444FilterProbe
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var codec = H264444Codec.Probe(decode: true, deadline.Token) ??
-            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+                    throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
         foreach (var (width, height) in new[] { (2560, 1440), (3840, 2160) })
         {
             var data = CodecVerification.Pattern(width, height, 12);

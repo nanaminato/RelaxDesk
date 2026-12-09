@@ -1,8 +1,7 @@
 using RelaxDesk.Core.Localization;
-using System.IO;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transfers;
 
 public enum TransferJobState { Queued, Running, Paused, AwaitingOverwrite, Completed, Cancelled, Failed, Skipped, Retried, Interrupted }
 public enum FileCollisionChoice { Overwrite, KeepBoth, Skip }
@@ -36,27 +35,31 @@ public sealed class FileTransferQueue : IAsyncDisposable
         public required CancellationTokenSource Stop;
         public TaskCompletionSource<FileCollisionChoice>? Collision;
     }
-    readonly object _sync = new();
-    readonly FileTransferClient _client;
-    readonly CancellationTokenSource _stop;
-    readonly SemaphoreSlim _available = new(0);
-    readonly Queue<Job> _pending = new();
-    readonly List<Job> _jobs = [];
-    readonly Task _worker;
-    readonly TaskCompletionSource _shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    bool _disabled; int _disposed;
-    long _version;
+
+    private readonly object _sync = new();
+    private readonly FileTransferClient _client;
+    private readonly CancellationTokenSource _stop;
+    private readonly SemaphoreSlim _available = new(0);
+    private readonly Queue<Job> _pending = new();
+    private readonly List<Job> _jobs = [];
+    private readonly Task _worker;
+    private readonly TaskCompletionSource _shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _disabled;
+    private int _disposed;
+    private long _version;
     public event Action? Changed;
     public FileTransferQueue(FileTransferClient client, CancellationToken session)
     { this._client = client; _stop = CancellationTokenSource.CreateLinkedTokenSource(session); client.Closed += DataClosed; _worker = Task.Run(Run); }
-    void DataClosed() => StopQueue(Strings.Get("Ui.FileTransferQueue.Text269"), _client.SupportsResume);
+
+    private void DataClosed() => StopQueue(Strings.Get("Ui.FileTransferQueue.Text269"), _client.SupportsResume);
     public bool Enabled { get { lock (_sync) return !_disabled && !_stop.IsCancellationRequested; } }
     public bool Busy { get { lock (_sync) return _jobs.Any(job => job.State is TransferJobState.Running or TransferJobState.Paused); } }
     public TransferJobSnapshot[] Snapshot()
     {
         lock (_sync) return _jobs.Select(Copy).ToArray();
     }
-    static TransferJobSnapshot Copy(Job job) => new(job.Id, job.Directory ? Path.GetFileName(job.RemotePath) + "/" : Path.GetFileName(job.RemotePath), job.Download ? Strings.Get("Ui.ClipboardTransfer.Text072") : Strings.Get("Ui.FileTransferQueue.Text066"), job.RemotePath, job.LocalFolder, job.State, job.Completed, job.Total, job.State == TransferJobState.Paused ? 0 : job.Speed, job.Eta, job.Error, job.ResumedFrom,job.LocalPath) { IsDownload=job.Download, RejectionCode=job.RejectionCode };
+
+    private static TransferJobSnapshot Copy(Job job) => new(job.Id, job.Directory ? Path.GetFileName(job.RemotePath) + "/" : Path.GetFileName(job.RemotePath), job.Download ? Strings.Get("Ui.ClipboardTransfer.Text072") : Strings.Get("Ui.FileTransferQueue.Text066"), job.RemotePath, job.LocalFolder, job.State, job.Completed, job.Total, job.State == TransferJobState.Paused ? 0 : job.Speed, job.Eta, job.Error, job.ResumedFrom,job.LocalPath) { IsDownload=job.Download, RejectionCode=job.RejectionCode };
     public TransferQueueStatus Status()
     {
         lock (_sync)
@@ -66,13 +69,17 @@ public sealed class FileTransferQueue : IAsyncDisposable
                 _jobs.Where(job => job.State != TransferJobState.Retried).Sum(job => job.State == TransferJobState.Completed ? job.Total : job.Completed), _jobs.Where(job => job.State != TransferJobState.Retried).Sum(job => job.Total), current is null ? null : Copy(current));
         }
     }
-    void Update(Job job, Action<Job> change) { lock (_sync) { var before = job.State; change(job); if (before != job.State) _version++; } Changed?.Invoke(); }
-    static string Join(string folder, string name) => TransferPaths.Relative(folder.Length == 0 ? name : folder + "/" + name);
-    void CheckPlan(List<Job> plan)
+
+    private void Update(Job job, Action<Job> change) { lock (_sync) { var before = job.State; change(job); if (before != job.State) _version++; } Changed?.Invoke(); }
+    private static string Join(string folder, string name) => TransferPaths.Relative(folder.Length == 0 ? name : folder + "/" + name);
+
+    private void CheckPlan(List<Job> plan)
     { if (plan.Count >= TransferPaths.MaximumEntries) throw new IOException(Strings.Get("Ui.FileTransferQueue.Text372")); _stop.Token.ThrowIfCancellationRequested(); }
-    Job NewJob(WindowsFileRoot root, string local, string localFolder, string remote, bool download, bool directory, long size)
+
+    private Job NewJob(WindowsFileRoot root, string local, string localFolder, string remote, bool download, bool directory, long size)
         => new() { LocalRoot = root, LocalPath = local, LocalFolder = localFolder, RemotePath = remote, Download = download, Directory = directory, Total = size, Stop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token) };
-    Guid[] Add(List<Job> plan)
+
+    private Guid[] Add(List<Job> plan)
     {
         lock (_sync)
         {
@@ -153,7 +160,8 @@ public sealed class FileTransferQueue : IAsyncDisposable
         }
         Changed?.Invoke();
     }
-    static bool Active(Job job) => job.State is TransferJobState.Queued or TransferJobState.Running or TransferJobState.Paused or TransferJobState.AwaitingOverwrite or TransferJobState.Interrupted;
+
+    private static bool Active(Job job) => job.State is TransferJobState.Queued or TransferJobState.Running or TransferJobState.Paused or TransferJobState.AwaitingOverwrite or TransferJobState.Interrupted;
     public bool CanCancel(Guid id)
     {
         lock (_sync)
@@ -161,7 +169,8 @@ public sealed class FileTransferQueue : IAsyncDisposable
             var selected = _jobs.FirstOrDefault(job => job.Id == id); return selected is not null && _jobs.Any(job => Active(job) && (job.Id == id || selected.Directory && job.Download == selected.Download && job.RemotePath.StartsWith(selected.RemotePath + "/", StringComparison.Ordinal)));
         }
     }
-    static void CancelSources(IEnumerable<CancellationTokenSource> sources) { foreach (var source in sources) try { source.Cancel(); } catch (ObjectDisposedException) { } }
+
+    private static void CancelSources(IEnumerable<CancellationTokenSource> sources) { foreach (var source in sources) try { source.Cancel(); } catch (ObjectDisposedException) { } }
     public void Cancel(Guid id)
     {
         CancellationTokenSource[] sources;
@@ -190,7 +199,8 @@ public sealed class FileTransferQueue : IAsyncDisposable
     { lock (_sync) { _jobs.RemoveAll(job => job.State is TransferJobState.Completed or TransferJobState.Cancelled or TransferJobState.Failed or TransferJobState.Skipped or TransferJobState.Retried); _version++; } Changed?.Invoke(); }
     public void Disable(string reason) => StopQueue(reason, false);
     public void Interrupt() => StopQueue(Strings.Get("Ui.FileTransferQueue.Text268"), _client.SupportsResume);
-    void StopQueue(string reason, bool preserve)
+
+    private void StopQueue(string reason, bool preserve)
     {
         lock (_sync) { _disabled = true; foreach (var job in _jobs) { if (!preserve) job.EligibleForRecovery = false; if (Active(job)) job.Error = reason; } }
         try { _stop.Cancel(); } catch (ObjectDisposedException) { }
@@ -241,7 +251,8 @@ public sealed class FileTransferQueue : IAsyncDisposable
         }
         finally { _stop.Dispose(); _available.Dispose(); _shutdown.TrySetResult(); }
     }
-    async Task Run()
+
+    private async Task Run()
     {
         try
         {

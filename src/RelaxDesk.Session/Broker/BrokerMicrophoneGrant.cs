@@ -4,17 +4,19 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 internal sealed class BrokerMicrophoneGrant : IDisposable
 {
-    const uint Grant = 0x0022A104, Revoke = 0x0022A108;
+    private const uint Grant = 0x0022A104, Revoke = 0x0022A108;
     internal static bool ReaderIsolationVerified => false;
-    readonly SafeFileHandle _device;
+    private readonly SafeFileHandle _device;
 
-    BrokerMicrophoneGrant(SafeFileHandle device, long remoteHandle, ulong generation)
+    private BrokerMicrophoneGrant(SafeFileHandle device, long remoteHandle, ulong generation)
     {
         this._device = device;
         RemoteHandle = remoteHandle;
@@ -54,7 +56,7 @@ internal sealed class BrokerMicrophoneGrant : IDisposable
 
     public void Dispose() => RevokeAndClose(_device);
 
-    static void RevokeAndClose(SafeFileHandle handle)
+    private static void RevokeAndClose(SafeFileHandle handle)
     {
         if (handle.IsClosed) return;
         try
@@ -65,20 +67,20 @@ internal sealed class BrokerMicrophoneGrant : IDisposable
     }
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll", ExactSpelling = true)]
-    static extern nint GetCurrentProcess();
+    private static extern nint GetCurrentProcess();
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    static extern bool DuplicateHandle(nint sourceProcess, SafeFileHandle source, SafeProcessHandle targetProcess,
+    private static extern bool DuplicateHandle(nint sourceProcess, SafeFileHandle source, SafeProcessHandle targetProcess,
         out nint target, uint access, bool inherit, uint options);
     [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern SafeFileHandle CreateFileW(string path, uint access, uint share, nint security, uint disposition,
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, nint security, uint disposition,
         uint flags, nint template);
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    static extern bool DeviceIoControl(SafeFileHandle handle, uint code, in ulong input, uint inputBytes,
+    private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, in ulong input, uint inputBytes,
         out ulong output, uint outputBytes, out uint returned, nint overlapped);
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    static extern bool DeviceIoControl(SafeFileHandle handle, uint code, nint input, uint inputBytes,
+    private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, nint input, uint inputBytes,
         nint output, uint outputBytes, out uint returned, nint overlapped);
 }
 

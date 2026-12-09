@@ -1,23 +1,23 @@
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 // Compares sample rates in their own monotonic clock domains. The clocks do
 // not need a shared epoch. Packet arrival times never enter the estimate.
 public sealed class AudioDriftCorrector
 {
     public const int ScratchBytes = (AudioProtocol.MaximumFrames + 24) * AudioProtocol.FrameBytes;
-    const double Nominal = AudioProtocol.Rate;
-    const double TicksPerSecond = 10_000_000;
-    const double MaximumDeviation = 0.002;
-    double _sourceRate = Nominal, _outputRate = Nominal;
-    long _sourceStart = -1, _sourceFrames, _lastSequence;
-    long _outputStart = -1;
-    double _outputStartFrames;
-    double _phase;
+    private const double Nominal = AudioProtocol.Rate;
+    private const double TicksPerSecond = 10_000_000;
+    private const double MaximumDeviation = 0.002;
+    private double _sourceRate = Nominal, _outputRate = Nominal;
+    private long _sourceStart = -1, _sourceFrames, _lastSequence;
+    private long _outputStart = -1;
+    private double _outputStartFrames;
+    private double _phase;
 
     public double CorrectionPpm => (_outputRate / _sourceRate - 1) * 1_000_000;
-    short _left, _right;
+    private short _left, _right;
 
     public void Reset()
     {
@@ -44,7 +44,7 @@ public sealed class AudioDriftCorrector
         _outputStartFrames = frames;
     }
 
-    static double Smooth(double estimate, double measured) =>
+    private static double Smooth(double estimate, double measured) =>
         Math.Abs(measured / Nominal - 1) <= 0.003
             ? estimate + (Math.Clamp(measured, Nominal * (1 - MaximumDeviation), Nominal * (1 + MaximumDeviation)) - estimate) * 0.25
             : estimate;

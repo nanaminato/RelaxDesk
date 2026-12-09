@@ -5,8 +5,10 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using RelaxDesk.Viewer.Session;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
@@ -79,7 +81,7 @@ public sealed partial class ViewerWindow
                 window.Toolbar.OpenSessionMenu();
                 await Task.Delay(300);
                 var menu = window.Toolbar.ShortcutMenu;
-                Check(menu.IsOpen && menu.ActualWidth >= 240 && menu.Items.OfType<MenuItem>().All(item => item.Template is not null));
+                Check(menu.IsOpen && menu.ActualWidth >= 240 && Enumerable.OfType<MenuItem>(menu.Items).All(item => item.Template is not null));
                 Snapshot(menu, "session-menu");
                 menu.IsOpen = false;
                 window.ToggleFullScreen(); window.WindowState = WindowState.Maximized; window.StopLocalPreview();

@@ -3,8 +3,14 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Transport;
+
+namespace RelaxDesk.Smoke.Network;
 
 internal static class DirectQuicReconnectSmoke
 {
@@ -43,7 +49,7 @@ internal static class DirectQuicReconnectSmoke
         try
         {
             string pin = (await ReadEvent("listening")).GetProperty("serverFingerprint").GetString() ??
-                throw new IOException("Missing Host pin");
+                         throw new IOException("Missing Host pin");
             var connecting = viewer.ConnectWithPassword("127.0.0.1", port, pin, user, secret,
                 (_, _) => throw new IOException("Reconnect requested new certificate trust"), ct, reconnectOnly: true);
             var approval = await ReadEvent("approval-request");
@@ -136,10 +142,10 @@ internal static class DirectQuicReconnectSmoke
             Console.WriteLine(mode == "probe-failure"
                 ? "PASS Failed direct QUIC probe preserves TCP video and control"
                 : expectUpgrade
-                ? "PASS Direct TCP reconnect presents a first frame and upgrades video to QUIC on the original TCP control flow"
-                : offerUpgrade
-                    ? "PASS Legacy Host ignores the direct QUIC reconnect capability and preserves TCP video and control"
-                    : "PASS Explicit TCP reconnect does not negotiate a QUIC video upgrade");
+                    ? "PASS Direct TCP reconnect presents a first frame and upgrades video to QUIC on the original TCP control flow"
+                    : offerUpgrade
+                        ? "PASS Legacy Host ignores the direct QUIC reconnect capability and preserves TCP video and control"
+                        : "PASS Explicit TCP reconnect does not negotiate a QUIC video upgrade");
         }
         finally
         {

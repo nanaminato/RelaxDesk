@@ -2,10 +2,16 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Media;
+using RelaxDesk.Host.Session;
+using RelaxDesk.Windows.Display;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 internal static class DirectControlTicketContract
 {

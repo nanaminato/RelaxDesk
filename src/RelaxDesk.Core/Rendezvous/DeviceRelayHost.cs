@@ -4,8 +4,9 @@ using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text.Json;
+using RelaxDesk.Core.Transport;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Rendezvous;
 
 public static class DeviceRelayHost
 {
@@ -50,7 +51,7 @@ public static class DeviceRelayHost
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
     }
 
-    static async Task Serve(WebSocket signal, Uri origin, IPEndPoint target, CancellationToken cancellation, HttpMessageInvoker? sockets,
+    private static async Task Serve(WebSocket signal, Uri origin, IPEndPoint target, CancellationToken cancellation, HttpMessageInvoker? sockets,
         Func<CancellationToken, Task>? delayControlWriteForTests)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -85,7 +86,7 @@ public static class DeviceRelayHost
         }
     }
 
-    static async Task Attach(Uri origin, IPEndPoint target, DeviceRelayOffer offer, CancellationToken cancellation, HttpMessageInvoker? sockets,
+    private static async Task Attach(Uri origin, IPEndPoint target, DeviceRelayOffer offer, CancellationToken cancellation, HttpMessageInvoker? sockets,
         Func<CancellationToken, Task>? delayControlWriteForTests)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

@@ -1,10 +1,11 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Viewer.Input;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    void SendShortcut(RemoteShortcut shortcut)
+    private void SendShortcut(RemoteShortcut shortcut)
     {
         if (_session is null || _session.IsCancellationRequested || !IsActive) return;
         // Flush any physical modifiers before a complete, balanced chord.

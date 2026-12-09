@@ -4,9 +4,9 @@ using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Session;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Rdp;
 
 /// <summary>
 /// Read-only view of Windows terminal services sessions and the local RDP
@@ -14,13 +14,13 @@ namespace RelaxDesk.Session;
 /// </summary>
 public static class WindowsSessionTable
 {
-    const int UserName = 5, DomainName = 7, ConnectState = 8, ClientName = 10,
+    private const int UserName = 5, DomainName = 7, ConnectState = 8, ClientName = 10,
         ClientProtocolType = 16, SessionInfoEx = 25, IsRemoteSession = 29;
 
     // WTS_SESSION_INFOW: SessionId, then the station name pointer, then state.
     // The 4+8+4 fields are 8-byte aligned on x64 (24-byte stride).
     [StructLayout(LayoutKind.Sequential)]
-    struct WtsSessionInfo
+    private struct WtsSessionInfo
     {
         public uint SessionId;
         public nint WinStationName;
@@ -28,13 +28,17 @@ public static class WindowsSessionTable
     }
 
     [DllImport("wtsapi32.dll", EntryPoint = "WTSEnumerateSessionsW", SetLastError = true)]
-    static extern bool EnumerateSessions(nint server, uint reserved, uint version, out nint sessions, out int count);
+    private static extern bool EnumerateSessions(nint server, uint reserved, uint version, out nint sessions, out int count);
     [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", SetLastError = true)]
-    static extern bool QuerySession(nint server, uint session, int infoClass, out nint value, out uint bytes);
-    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(nint value);
-    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(uint session, out nint token);
-    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(nint handle);
+    private static extern bool QuerySession(nint server, uint session, int infoClass, out nint value, out uint bytes);
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(nint value);
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQueryUserToken(uint session, out nint token);
+    [DllImport("kernel32.dll")]
+    private static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint handle);
 
     public static bool IsLocalSystem
     {
@@ -132,7 +136,7 @@ public static class WindowsSessionTable
         finally { CloseHandle(token); }
     }
 
-    static bool? ReadLocked(uint session)
+    private static bool? ReadLocked(uint session)
     {
         nint memory = 0;
         try
@@ -144,7 +148,7 @@ public static class WindowsSessionTable
         finally { if (memory != 0) WTSFreeMemory(memory); }
     }
 
-    static string? ReadString(uint session, int infoClass)
+    private static string? ReadString(uint session, int infoClass)
     {
         nint memory = 0;
         try
@@ -155,7 +159,7 @@ public static class WindowsSessionTable
         finally { if (memory != 0) WTSFreeMemory(memory); }
     }
 
-    static int? ReadInt(uint session, int infoClass)
+    private static int? ReadInt(uint session, int infoClass)
     {
         nint memory = 0;
         try
@@ -166,7 +170,7 @@ public static class WindowsSessionTable
         finally { if (memory != 0) WTSFreeMemory(memory); }
     }
 
-    static int? ReadProtocol(uint session)
+    private static int? ReadProtocol(uint session)
     {
         nint memory = 0;
         try

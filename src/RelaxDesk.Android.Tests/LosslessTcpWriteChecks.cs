@@ -1,4 +1,5 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
 
 internal static class LosslessTcpWriteChecks
 {

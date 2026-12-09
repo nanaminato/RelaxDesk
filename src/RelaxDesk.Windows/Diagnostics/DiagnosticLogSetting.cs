@@ -1,4 +1,4 @@
-﻿namespace RelaxDesk.Windows;
+﻿namespace RelaxDesk.Windows.Diagnostics;
 
 public enum DiagnosticLogLevel { Off, Standard, Detailed }
 
@@ -7,11 +7,11 @@ public sealed class DiagnosticLogSetting(string path, bool defaultEnabled = fals
     public static DiagnosticLogSetting Host { get; } = ForRole("host", true);
     public static DiagnosticLogSetting Viewer { get; } = ForRole("viewer", false);
 
-    static DiagnosticLogSetting ForRole(string role, bool defaultEnabled) => new(Path.Combine(
+    private static DiagnosticLogSetting ForRole(string role, bool defaultEnabled) => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "RelaxDesk", "preferences", role + "-diagnostic-logging"), defaultEnabled);
 
-    string DisabledPath => path + ".off";
+    private string DisabledPath => path + ".off";
 
     // The Host logs by default so field failures are diagnosable; an explicit
     // "off" marker is the only way to disable it.
@@ -47,7 +47,7 @@ public sealed class DiagnosticLogSetting(string path, bool defaultEnabled = fals
         else File.Delete(detailed);
     }
 
-    static void Touch(string marker)
+    private static void Touch(string marker)
     {
         using var stream = new FileStream(marker, FileMode.OpenOrCreate, FileAccess.Write);
     }

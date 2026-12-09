@@ -3,32 +3,38 @@ using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.Windows.Interop;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Rendering;
 
 // Windows owns color/alpha and AND/XOR composition independently of the video
 // SwapChain or WPF bitmap. Cursor position follows the local mouse even while video is idle.
 internal sealed class RemoteSystemCursor : IDisposable
 {
-    sealed class SafeCursorHandle : SafeHandleZeroOrMinusOneIsInvalid
+    private sealed class SafeCursorHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
         public SafeCursorHandle(nint existingHandle) : base(ownsHandle: true) => SetHandle(existingHandle);
         protected override bool ReleaseHandle() => DestroyCursor(handle);
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct IconInfo { [MarshalAs(UnmanagedType.Bool)] public bool Icon; public uint X, Y; public nint Mask, Color; }
-    [DllImport("gdi32.dll", SetLastError = true)] static extern nint CreateBitmap(int width, int height, uint planes, uint bits, byte[] data);
-    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint value);
-    [DllImport("user32.dll", SetLastError = true)] static extern nint CreateIconIndirect(ref IconInfo info);
-    [DllImport("user32.dll")] static extern bool DestroyCursor(nint cursor);
+    private struct IconInfo { [MarshalAs(UnmanagedType.Bool)] public bool Icon; public uint X, Y; public nint Mask, Color; }
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern nint CreateBitmap(int width, int height, uint planes, uint bits, byte[] data);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint value);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern nint CreateIconIndirect(ref IconInfo info);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyCursor(nint cursor);
     [StructLayout(LayoutKind.Sequential)]
-    struct BitmapHeader { public uint Size; public int Width, Height; public ushort Planes, Bits; public uint Compression, ImageBytes; public int XPixels, YPixels; public uint Colors, Important; }
-    [DllImport("gdi32.dll", SetLastError = true)] static extern nint CreateDIBSection(nint dc, ref BitmapHeader header, uint usage, out nint bits, nint section, uint offset);
+    private struct BitmapHeader { public uint Size; public int Width, Height; public ushort Planes, Bits; public uint Compression, ImageBytes; public int XPixels, YPixels; public uint Colors, Important; }
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern nint CreateDIBSection(nint dc, ref BitmapHeader header, uint usage, out nint bits, nint section, uint offset);
 
-    readonly SafeCursorHandle _safeHandle;
-    Cursor? _wpfCursor;
+    private readonly SafeCursorHandle _safeHandle;
+    private Cursor? _wpfCursor;
 
     internal nint Handle => _safeHandle.IsClosed ? 0 : _safeHandle.DangerousGetHandle();
     internal int Width { get; }

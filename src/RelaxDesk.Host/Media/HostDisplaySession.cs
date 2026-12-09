@@ -1,22 +1,22 @@
 using System.Diagnostics;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Windows.Display;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Media;
 
 internal sealed class HostDisplaySession
 {
-    readonly object _sync=new();
-    readonly bool _synthetic,_scripted,_fixedTopology;
-    readonly DisplayInfo[] _originalCatalog;
-    readonly DisplayTopologyAuthorization? _authorization;
-    readonly DisplayRefreshBudget _refreshBudget=new();
-    readonly DisplayMetadataRecovery _metadataRecovery=new();
-    readonly long _refreshStart=Stopwatch.GetTimestamp();
-    WindowsDisplaySelection? _active;
-    DisplayInfo[] _catalog;
-    bool _needsRefresh;
-    long _scriptStart;
+    private readonly object _sync=new();
+    private readonly bool _synthetic,_scripted,_fixedTopology;
+    private readonly DisplayInfo[] _originalCatalog;
+    private readonly DisplayTopologyAuthorization? _authorization;
+    private readonly DisplayRefreshBudget _refreshBudget=new();
+    private readonly DisplayMetadataRecovery _metadataRecovery=new();
+    private readonly long _refreshStart=Stopwatch.GetTimestamp();
+    private WindowsDisplaySelection? _active;
+    private DisplayInfo[] _catalog;
+    private bool _needsRefresh;
+    private long _scriptStart;
     public int Version{get;}
     public bool TopologyEnabled=>Version==DisplayProtocol.TopologyVersion;
     public DisplaySwitchSession Switch {get;}
@@ -96,7 +96,8 @@ internal sealed class HostDisplaySession
     }
     public void Invalidate(Action release)
     {lock(_sync){Switch.SuspendTopology(release);Volatile.Write(ref _needsRefresh,true);}}
-    void RecordMetadataFailure()
+
+    private void RecordMetadataFailure()
     {lock(_sync)if(!TopologyEnabled||!_metadataRecovery.Failure(Stopwatch.GetElapsedTime(_refreshStart)))throw new IOException("Display metadata recovery exceeded three seconds");}
     public DisplayBounds Bounds{get{var state=Switch.Snapshot;return DisplayTopology.Select(state.Displays,state.Selected);}}
 }

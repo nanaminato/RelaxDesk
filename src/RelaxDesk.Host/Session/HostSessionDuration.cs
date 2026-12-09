@@ -1,13 +1,13 @@
 using System.Globalization;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Session;
 
 internal sealed class HostSessionDeadline : IDisposable
 {
-    readonly CancellationTokenSource? _maximum, _idle;
-    readonly CancellationTokenSource _lifetime;
-    readonly TimeSpan? _maximumDuration;
+    private readonly CancellationTokenSource? _maximum, _idle;
+    private readonly CancellationTokenSource _lifetime;
+    private readonly TimeSpan? _maximumDuration;
 
     public HostSessionDeadline(CancellationToken stop, CancellationToken replacement, TimeSpan? maximumDuration, TimeSpan? idleDuration)
     {

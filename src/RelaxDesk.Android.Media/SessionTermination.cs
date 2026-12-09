@@ -1,6 +1,6 @@
 using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 
 namespace RelaxDesk.Mobile.Media;
 

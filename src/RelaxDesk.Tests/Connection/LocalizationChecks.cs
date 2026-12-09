@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RelaxDesk.Core.Localization;
 
+namespace RelaxDesk.Tests.Connection;
+
 internal static class LocalizationChecks
 {
     public static int Run()
@@ -15,7 +17,7 @@ internal static class LocalizationChecks
         var displayNames = new Dictionary<string, string>();
         const string prefix = "RelaxDesk.Core.Localization.Locales.";
         foreach (string name in assembly.GetManifestResourceNames().Where(name =>
-            name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal)))
+                     name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal)))
         {
             using var input = assembly.GetManifestResourceStream(name)!;
             using var json = JsonDocument.Parse(input);

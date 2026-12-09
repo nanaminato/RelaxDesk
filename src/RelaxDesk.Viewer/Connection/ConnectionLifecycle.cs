@@ -1,24 +1,34 @@
 using RelaxDesk.SharedUI;
-using RelaxDesk.Core.Localization;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    CancellationTokenSource? _connectionRun;
-    ConnectionPhase _connectionPhase;
-    int _connectionGeneration;
-    sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false, IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints=null, Guid DeviceProfileId=default, ConnectionPathPreference PathPreference=ConnectionPathPreference.Automatic, ConnectionEndpoint? RequiredDirectEndpoint=null, bool RecoverUdpAfterTcpReconnect=false, IReadOnlyList<DeviceRelayTarget>? DirectoryAliases=null)
+    private CancellationTokenSource? _connectionRun;
+    private ConnectionPhase _connectionPhase;
+    private int _connectionGeneration;
+
+    private sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false, IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints=null, Guid DeviceProfileId=default, ConnectionPathPreference PathPreference=ConnectionPathPreference.Automatic, ConnectionEndpoint? RequiredDirectEndpoint=null, bool RecoverUdpAfterTcpReconnect=false, IReadOnlyList<DeviceRelayTarget>? DirectoryAliases=null)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
-    sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
+
+    private sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
         bool RequiresTcpRecovery, bool RouteChanged = false);
-    void StopConnection() { _connectionRun?.Cancel(); _session?.Cancel(); }
-    void SetConnectionPhase(ConnectionPhase phase)
+
+    private void StopConnection() { _connectionRun?.Cancel(); _session?.Cancel(); }
+
+    private void SetConnectionPhase(ConnectionPhase phase)
     {
         _connectionPhase = phase;
         ManagedPhaseChanged?.Invoke(phase);
@@ -34,7 +44,8 @@ public sealed partial class ViewerWindow
             _ => status.Text
         });
     }
-    async Task ConnectVideo(bool fullControl = false,
+
+    private async Task ConnectVideo(bool fullControl = false,
         Func<ConnectionTarget, string?, CancellationToken, Action, Task<AttemptResult>>? attemptForVerification = null)
     {
         if (_connectionRun is not null) return;
@@ -55,7 +66,7 @@ public sealed partial class ViewerWindow
                 return;
             }
             string pin = _smoke?.SavedUserName is not null ? _smoke.Fingerprint :
-                RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(relay is null ? endpoint.ToString() : RelayStorageKey(relay)) ?? "";
+                PasswordLoginSettings.ReadServerPin(relay is null ? endpoint.ToString() : RelayStorageKey(relay)) ?? "";
             target = target with { UserName = name, Pin = pin,
                 FullControl = true, Relay = relay, Network = relay is not null && target.Network != NetworkMode.Tcp ? NetworkMode.Auto : target.Network };
             token.Clear();
@@ -67,7 +78,7 @@ public sealed partial class ViewerWindow
         await RunConnection(target, attemptForVerification);
     }
 
-    async Task RunConnection(ConnectionTarget target,
+    private async Task RunConnection(ConnectionTarget target,
         Func<ConnectionTarget, string?, CancellationToken, Action, Task<AttemptResult>>? attemptForVerification = null)
     {
         bool remember = rememberCredentials.IsChecked == true, credentialSaved = false;

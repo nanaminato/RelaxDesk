@@ -1,6 +1,6 @@
 using System.IO.Compression;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 public static class DeflateBgra
 {

@@ -5,7 +5,7 @@ using Android.Hardware;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using ZXing;
 using Camera = Android.Hardware.Camera;
 using Orientation = Android.Widget.Orientation;

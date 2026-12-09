@@ -1,9 +1,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
-using RelaxDesk.Windows;
+using RelaxDesk.HostShell.Hosting;
+using RelaxDesk.Windows.Input;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 internal static class RestrictedHostLaunchVerification
 {
@@ -77,7 +78,7 @@ internal static class RestrictedHostLaunchVerification
         return 0;
     }
 
-    static (int ExitCode, string Stdout, string Stderr) RunRestrictedChild(string executable, params string[] arguments)
+    private static (int ExitCode, string Stdout, string Stderr) RunRestrictedChild(string executable, params string[] arguments)
     {
         var start = new ProcessStartInfo(executable);
         foreach (string argument in arguments) start.ArgumentList.Add(argument);

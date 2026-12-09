@@ -3,11 +3,12 @@ using System.Security.Cryptography;
 using System.Windows.Media.Imaging;
 using OtpNet;
 using QRCoder;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.HostShell.Settings;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {

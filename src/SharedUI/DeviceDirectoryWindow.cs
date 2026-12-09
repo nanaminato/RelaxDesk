@@ -6,33 +6,33 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.SharedUI;
 
 internal sealed partial class DeviceDirectoryWindow : Window
 {
-    readonly CheckBox _enabled = new();
-    readonly CheckBox _useSystemProxy = new() { Margin = new(0, 8, 0, 0), IsChecked = true };
-    readonly TextBox _origin = new() { MaxLength = 256 };
-    readonly TextBox _namespaceId = new() { MaxLength = 40 };
-    readonly TextBox _deviceId = new() { MaxLength = 9 };
-    readonly TextBox _fingerprint = new() { IsReadOnly = true, Visibility = Visibility.Collapsed };
-    readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
-    readonly Button _lookup, _save, _connect;
-    readonly ComboBox? _serverPicker;
-    readonly IReadOnlyList<DeviceDirectorySettings>? _knownServers;
-    readonly Func<DeviceDirectorySettings, Task>? _rememberServer;
-    readonly Action<DeviceDirectorySettings?> _writeSettings;
-    readonly Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>> _lookupDevice;
-    readonly Action<DeviceDirectorySettings?>? _saved;
-    readonly Action<DeviceRelayTarget>? _selected;
-    readonly Func<DeviceDirectorySettings, CancellationToken, Task<DirectoryCertificate?>> _verifyEndpoint;
-    readonly Func<DeviceDirectorySettings, DirectoryCertificate, bool> _confirmCertificate;
-    DeviceDirectorySettings? _remembered;
-    DeviceRelayTarget? _relayTarget;
-    CancellationTokenSource? _query;
+    private readonly CheckBox _enabled = new();
+    private readonly CheckBox _useSystemProxy = new() { Margin = new(0, 8, 0, 0), IsChecked = true };
+    private readonly TextBox _origin = new() { MaxLength = 256 };
+    private readonly TextBox _namespaceId = new() { MaxLength = 40 };
+    private readonly TextBox _deviceId = new() { MaxLength = 9 };
+    private readonly TextBox _fingerprint = new() { IsReadOnly = true, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
+    private readonly Button _lookup, _save, _connect;
+    private readonly ComboBox? _serverPicker;
+    private readonly IReadOnlyList<DeviceDirectorySettings>? _knownServers;
+    private readonly Func<DeviceDirectorySettings, Task>? _rememberServer;
+    private readonly Action<DeviceDirectorySettings?> _writeSettings;
+    private readonly Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>> _lookupDevice;
+    private readonly Action<DeviceDirectorySettings?>? _saved;
+    private readonly Action<DeviceRelayTarget>? _selected;
+    private readonly Func<DeviceDirectorySettings, CancellationToken, Task<DirectoryCertificate?>> _verifyEndpoint;
+    private readonly Func<DeviceDirectorySettings, DirectoryCertificate, bool> _confirmCertificate;
+    private DeviceDirectorySettings? _remembered;
+    private DeviceRelayTarget? _relayTarget;
+    private CancellationTokenSource? _query;
 
     internal DeviceDirectoryWindow(Window owner, Action<DeviceDirectorySettings?> writeSettings, DeviceDirectorySettings? current,
         bool viewer, Action<DeviceDirectorySettings?>? saved = null,
@@ -143,7 +143,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         UpdateControls();
     }
 
-    static void Field(Panel panel, TextBox input, string key)
+    private static void Field(Panel panel, TextBox input, string key)
     {
         var label = new Label { Target = input, Margin = new(0, 5, 0, 0) };
         LocalizedText.Bind(label, nameof(Content), key);
@@ -151,10 +151,10 @@ internal sealed partial class DeviceDirectoryWindow : Window
         panel.Children.Add(input);
     }
 
-    static Button ActionButton(string key) => LocalizedText.Bind(
+    private static Button ActionButton(string key) => LocalizedText.Bind(
         new Button { MinWidth = 90, Padding = new(10, 4, 10, 4), Margin = new(0, 8, 6, 0) }, nameof(Content), key);
 
-    void UpdateControls()
+    private void UpdateControls()
     {
         bool idle = _query is null;
         _enabled.IsEnabled = _save.IsEnabled = idle;
@@ -163,9 +163,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
         _connect.IsEnabled = idle && _relayTarget is not null;
     }
 
-    void SetStatus(string key) => LocalizedText.Bind(_status, nameof(TextBlock.Text), key);
+    private void SetStatus(string key) => LocalizedText.Bind(_status, nameof(TextBlock.Text), key);
 
-    void ResetLookup()
+    private void ResetLookup()
     {
         _status.Text = "";
         _relayTarget = null;
@@ -174,7 +174,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         UpdateControls();
     }
 
-    DeviceDirectorySettings? ReadSettings()
+    private DeviceDirectorySettings? ReadSettings()
     {
         var settings = DeviceDirectorySettings.Parse(_origin.Text, _namespaceId.Text);
         if (settings is null) return null;
@@ -187,13 +187,13 @@ internal sealed partial class DeviceDirectoryWindow : Window
         };
     }
 
-    bool ConfirmCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate) =>
+    private bool ConfirmCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate) =>
         MessageBox.Show(this, Strings.Format("Directory.CertificatePrompt", settings.Origin.AbsoluteUri, certificate.Sha256,
             certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")),
             Strings.Get("Directory.CertificateTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning,
             MessageBoxResult.Cancel) == MessageBoxResult.OK;
 
-    async Task<DeviceDirectorySettings?> VerifySettings(DeviceDirectorySettings settings, CancellationToken cancellation)
+    private async Task<DeviceDirectorySettings?> VerifySettings(DeviceDirectorySettings settings, CancellationToken cancellation)
     {
         var certificate = await _verifyEndpoint(settings, cancellation);
         cancellation.ThrowIfCancellationRequested();
@@ -212,7 +212,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         return null;
     }
 
-    bool TrySaveSettings(DeviceDirectorySettings? settings)
+    private bool TrySaveSettings(DeviceDirectorySettings? settings)
     {
         try { _writeSettings(settings); }
         catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException)
@@ -224,7 +224,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         return true;
     }
 
-    async Task Save()
+    private async Task Save()
     {
         if (_query is not null) return;
         var settings = _enabled.IsChecked == true ? ReadSettings() : null;
@@ -275,7 +275,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         DialogResult = true;
     }
 
-    async Task Lookup()
+    private async Task Lookup()
     {
         if (_query is not null) return;
         var settings = ReadSettings();
@@ -317,7 +317,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         }
     }
 
-    async Task<bool> Remember(DeviceDirectorySettings settings)
+    private async Task<bool> Remember(DeviceDirectorySettings settings)
     {
         if (_rememberServer is null) return true;
         try
@@ -334,7 +334,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         }
     }
 
-    static async Task<DeviceDirectoryEntry?> LookupOnServer(DeviceDirectorySettings settings, string id, CancellationToken cancellation)
+    private static async Task<DeviceDirectoryEntry?> LookupOnServer(DeviceDirectorySettings settings, string id, CancellationToken cancellation)
     {
         using var client = new DeviceDirectoryClient(settings);
         return await client.Lookup(id, cancellation);

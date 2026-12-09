@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Android.Content;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Mobile;
 

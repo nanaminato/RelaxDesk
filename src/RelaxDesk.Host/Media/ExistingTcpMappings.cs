@@ -5,13 +5,13 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Microsoft.CSharp.RuntimeBinder;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Media;
 
 internal static class ExistingTcpMappings
 {
-    static readonly Lock Sync = new();
-    static Task<Mapping[]>? _lookup;
-    static long _started;
+    private static readonly Lock Sync = new();
+    private static Task<Mapping[]>? _lookup;
+    private static long _started;
 
     internal sealed record Mapping(bool Enabled, string Protocol, string InternalClient, int InternalPort,
         string ExternalAddress, int ExternalPort);
@@ -55,7 +55,7 @@ internal static class ExistingTcpMappings
             .OfType<IPEndPoint>().Distinct().Take(4).ToArray();
     }
 
-    static Mapping[] ReadMappings()
+    private static Mapping[] ReadMappings()
     {
         List<Mapping> mappings = [];
         try
@@ -88,7 +88,7 @@ internal static class ExistingTcpMappings
         return [.. mappings];
     }
 
-    static void Release(object value)
+    private static void Release(object value)
     {
         if (Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
     }

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Audio;
 
 public sealed record MicrophoneDevice(string Id, string Name);
 public sealed record MicrophoneCapture(long Timestamp100Ns, bool Discontinuity, short[] Samples);
@@ -10,7 +10,7 @@ internal readonly record struct MicrophonePacketTiming(long ReadStarted, long Bu
 
 public sealed partial class WindowsAudio
 {
-    static object CreateEnumerator() =>
+    private static object CreateEnumerator() =>
         Activator.CreateInstance(Type.GetTypeFromCLSID(new("BCDE0395-E52F-467C-8E3D-C4579291692E"))!)!;
 
     // A null identifier follows the system default communications capture
@@ -135,7 +135,7 @@ public sealed partial class WindowsAudio
 
     // Read the public property-store values before GetMixFormat, which can
     // itself fail when the audio engine has not selected a device format.
-    static void ReportStoredFormats(IMMDevice endpoint, Action<string> report)
+    private static void ReportStoredFormats(IMMDevice endpoint, Action<string> report)
     {
         int opened = endpoint.OpenPropertyStore(0, out var store);
         if (opened < 0) { report($"OpenPropertyStore HRESULT=0x{opened:X8}"); return; }
@@ -166,9 +166,9 @@ public sealed partial class WindowsAudio
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct PropertyBlob { public uint Length; public nint Data; }
+    private struct PropertyBlob { public uint Length; public nint Data; }
 
-    static string? FriendlyName(IMMDevice endpoint)
+    private static string? FriendlyName(IMMDevice endpoint)
     {
         if (endpoint.OpenPropertyStore(0, out var store) < 0) return null;
         try
@@ -182,10 +182,10 @@ public sealed partial class WindowsAudio
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct PropertyKey { public Guid Category; public uint Property; }
+    private struct PropertyKey { public Guid Category; public uint Property; }
 
     [StructLayout(LayoutKind.Explicit, Size = 24)]
-    struct PropertyValue
+    private struct PropertyValue
     {
         [FieldOffset(0)] public ushort Type;
         [FieldOffset(8)] public nint Value;
@@ -193,17 +193,17 @@ public sealed partial class WindowsAudio
     }
 
     [DllImport("ole32.dll")]
-    static extern int PropVariantClear(ref PropertyValue value);
+    private static extern int PropVariantClear(ref PropertyValue value);
 
     [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMMDeviceCollection
+    private interface IMMDeviceCollection
     {
         [PreserveSig] int GetCount(out uint count);
         [PreserveSig] int Item(uint index, out IMMDevice device);
     }
 
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IPropertyStore
+    private interface IPropertyStore
     {
         [PreserveSig] int GetCount(out uint count);
         [PreserveSig] int GetAt(uint index, out PropertyKey key);

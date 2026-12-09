@@ -7,23 +7,31 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Diagnostics;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Viewer.Rendering;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    static readonly TimeSpan IndependentRecoveryWindow = TimeSpan.FromSeconds(5);
-    static readonly TimeSpan IndependentFirstFrameTimeout = TimeSpan.FromSeconds(5);
-    SessionClient? _independentDisplayClient;
-    long _independentDisplayClock;
-    Action<string>? _independentGpuStartForVerification;
-    Action<string, MediaFrame>? _independentBitmapHardwareDecodeForVerification;
-    Action<string>? _independentMetricsForVerification;
-    int CurrentIndependentVideoGeneration => _videoSettingsSession?.Current.Generation ?? VideoSettingsProtocol.Default.Generation;
+    private static readonly TimeSpan IndependentRecoveryWindow = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan IndependentFirstFrameTimeout = TimeSpan.FromSeconds(5);
+    private SessionClient? _independentDisplayClient;
+    private long _independentDisplayClock;
+    private Action<string>? _independentGpuStartForVerification;
+    private Action<string, MediaFrame>? _independentBitmapHardwareDecodeForVerification;
+    private Action<string>? _independentMetricsForVerification;
+    private int CurrentIndependentVideoGeneration => _videoSettingsSession?.Current.Generation ?? VideoSettingsProtocol.Default.Generation;
 
-    sealed class IndependentDisplayMetrics
+    private sealed class IndependentDisplayMetrics
     {
         public PipelineMetrics Pipeline { get; } = new();
         public long DecodedFrames { get; private set; }
@@ -43,7 +51,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    void RequestIndependentDisplay(DisplayWindow window, int generation)
+    private void RequestIndependentDisplay(DisplayWindow window, int generation)
     {
         if (_independentDisplayClient?.DirectControlEndpoint is null) return;
         var region = window.Region;
@@ -54,7 +62,7 @@ public sealed partial class ViewerWindow
         window.IndependentVideoGeneration = generation;
     }
 
-    void RefreshIndependentDisplaySettings(int generation)
+    private void RefreshIndependentDisplaySettings(int generation)
     {
         if (generation != CurrentIndependentVideoGeneration || _session is not { IsCancellationRequested: false } active) return;
         foreach (var window in _displayWindows.Where(view => view.IndependentOnly && !view.Closing &&
@@ -71,7 +79,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    async Task RebindIndependentDisplay(DisplayWindow window, int generation, CancellationToken cancellation)
+    private async Task RebindIndependentDisplay(DisplayWindow window, int generation, CancellationToken cancellation)
     {
         if (window.RebindingIndependentGeneration == generation) return;
         window.RebindingIndependentGeneration = generation;
@@ -121,7 +129,7 @@ public sealed partial class ViewerWindow
             _displaySession?.Generation == window.Region.Generation;
     }
 
-    async Task ReceiveIndependentDisplay(SessionClient connection, Packet offer, CancellationToken sessionToken)
+    private async Task ReceiveIndependentDisplay(SessionClient connection, Packet offer, CancellationToken sessionToken)
     {
         var window = _displayWindows.FirstOrDefault(view =>
             view.IndependentRequest is { } request && request.Sequence == offer.Sequence);
@@ -412,11 +420,11 @@ public sealed partial class ViewerWindow
         }
     }
 
-    bool CanPresentIndependentFrame(DisplayWindow window, long displayGeneration, int videoGeneration) =>
+    private bool CanPresentIndependentFrame(DisplayWindow window, long displayGeneration, int videoGeneration) =>
         _displayWindows.Contains(window) && !window.Closing && _displaySession?.Generation == displayGeneration &&
         CurrentIndependentVideoGeneration == videoGeneration;
 
-    void MarkIndependentPresented(DisplayWindow window)
+    private void MarkIndependentPresented(DisplayWindow window)
     {
         if (window.IndependentFrame) return;
         window.IndependentFrame = true;
@@ -424,14 +432,14 @@ public sealed partial class ViewerWindow
         _updateVideoPause?.Invoke();
     }
 
-    static void SignalIndependentBindingChange(DisplayWindow window)
+    private static void SignalIndependentBindingChange(DisplayWindow window)
     {
         var changed = window.IndependentBindingChanged;
         window.IndependentBindingChanged = null;
         changed?.TrySetResult();
     }
 
-    void PresentIndependentGpu(DisplayWindow window, nint hwnd, DisplayWindowRegion region, IVideoFrameChannel channel,
+    private void PresentIndependentGpu(DisplayWindow window, nint hwnd, DisplayWindowRegion region, IVideoFrameChannel channel,
         ViewerPreferences renderPreferences, int videoGeneration, IndependentDisplayMetrics? metrics,
         Action markFirstDecoded, Action markFirstSubmit, CancellationToken cancellation)
     {

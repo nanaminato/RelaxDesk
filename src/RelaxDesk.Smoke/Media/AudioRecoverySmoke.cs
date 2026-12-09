@@ -4,8 +4,14 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Transport;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class AudioRecoverySmoke
 {
@@ -188,7 +194,7 @@ internal static class AudioRecoverySmoke
                         if (message.Width != 2 || readAudio.IsCompleted || Interlocked.Read(ref packets) < 5)
                             throw new IOException("Reliable audio did not survive creation of the new QUIC path");
                         using var upgraded = await viewer.ReattachAudio(message, ct) ??
-                            throw new IOException("Audio did not bind to recovered QUIC");
+                                             throw new IOException("Audio did not bind to recovered QUIC");
                         using var decoder = new SystemAudioOpusReceiver();
                         var sample = await decoder.Read(upgraded, ct, viewer.AudioDatagrams);
                         if (sample.Bytes == 0 || !sample.Frame.Discontinuity || video.TransportName != "UDP" || replies == 0)
@@ -264,7 +270,7 @@ internal static class AudioRecoverySmoke
                         successful.Sequence != unsuccessful.Sequence + 1 || readAudio.IsCompleted)
                         throw new IOException("Failed qualification caused a rapid retry");
                     using var upgraded = await viewer.ReattachAudio(successful, ct) ??
-                        throw new IOException("Healthy audio datagrams did not reattach");
+                                         throw new IOException("Healthy audio datagrams did not reattach");
                     using var decoder = new SystemAudioOpusReceiver();
                     var upgradedPath = viewer.AudioDatagrams ?? throw new IOException("Missing upgraded generation");
                     var first = await decoder.Read(upgraded, ct, upgradedPath);
@@ -384,7 +390,7 @@ internal static class AudioRecoverySmoke
         }
     }
 
-    sealed class AudioDatagramCut(IQuicDatagrams inner) : IQuicDatagrams
+    private sealed class AudioDatagramCut(IQuicDatagrams inner) : IQuicDatagrams
     {
         public volatile bool DropAudio;
         public Task<int> WaitForBudget(CancellationToken ct) => inner.WaitForBudget(ct);

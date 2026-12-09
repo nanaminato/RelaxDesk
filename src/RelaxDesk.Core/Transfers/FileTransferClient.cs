@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using RelaxDesk.Core.Clipboard;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transfers;
 
 public interface IIncomingTransferFile : IAsyncDisposable
 {
@@ -15,7 +16,7 @@ public interface IResumableIncomingTransferFile : IIncomingTransferFile
 }
 public sealed class TransferControl
 {
-    int _paused;
+    private int _paused;
     public bool Paused { get => Volatile.Read(ref _paused) != 0; set => Interlocked.Exchange(ref _paused, value ? 1 : 0); }
 }
 public sealed record TransferProgress(long Completed, long Total, double BytesPerSecond, double? RemainingSeconds);
@@ -28,14 +29,15 @@ public sealed class TransferRejectedException(string code) : IOException("File o
 // chunks bound memory/disk work and allow pause/cancel at each acknowledged chunk.
 public sealed class FileTransferClient : IAsyncDisposable
 {
-    sealed class ChannelInterrupted(Exception cause) : IOException("File data transport interrupted", cause);
-    readonly Stream _data;
-    readonly SemaphoreSlim _operation = new(1);
-    readonly CancellationTokenSource _lifetime;
-    readonly CancellationToken _sessionToken;
-    readonly Task _heartbeat;
-    long _rate; // Zero disables upload/download pacing; chunk and authorization bounds still apply.
-    long _linkRateCeiling; // Zero means no link-adaptive cap.
+    private sealed class ChannelInterrupted(Exception cause) : IOException("File data transport interrupted", cause);
+
+    private readonly Stream _data;
+    private readonly SemaphoreSlim _operation = new(1);
+    private readonly CancellationTokenSource _lifetime;
+    private readonly CancellationToken _sessionToken;
+    private readonly Task _heartbeat;
+    private long _rate; // Zero disables upload/download pacing; chunk and authorization bounds still apply.
+    private long _linkRateCeiling; // Zero means no link-adaptive cap.
     public bool SupportsResume { get; }
     public bool SupportsClipboardFiles{get;}
     public long UploadedBytes => Interlocked.Read(ref _uploadedBytes);
@@ -48,13 +50,15 @@ public sealed class FileTransferClient : IAsyncDisposable
             return user == 0 ? link : link == 0 ? user : Math.Min(user, link);
         }
     }
-    long _uploadedBytes, _downloadedBytes;
-    long _sent, _received;
-    int _disposed, _failed;
+
+    private long _uploadedBytes, _downloadedBytes;
+    private long _sent, _received;
+    private int _disposed, _failed;
     public event Action? Closed;
     public event Action<IOException>? TransportInterrupted;
     public bool Active => Volatile.Read(ref _disposed) == 0 && !_lifetime.IsCancellationRequested;
-    void FailChannel(Exception error)
+
+    private void FailChannel(Exception error)
     {
         if (Interlocked.Exchange(ref _failed, 1) != 0) return;
         try { _lifetime.Cancel(); } catch (ObjectDisposedException) { }
@@ -95,7 +99,8 @@ public sealed class FileTransferClient : IAsyncDisposable
     // This is not a link-capacity estimate and excludes JSON/base64/TLS/IP overhead.
     public static long LinkRateForVideoBitrate(int videoBitrateBitsPerSecond) =>
         videoBitrateBitsPerSecond <= 0 ? 0 : Math.Clamp(videoBitrateBitsPerSecond / 32L, MinimumLinkRateBytesPerSecond, MaximumRateBytesPerSecond);
-    async Task Pace(int bytes, Stopwatch clock, CancellationToken ct)
+
+    private async Task Pace(int bytes, Stopwatch clock, CancellationToken ct)
     {
         long currentRate = EffectiveRateLimitBytesPerSecond;
         double remaining = bytes - clock.Elapsed.TotalSeconds * currentRate;
@@ -113,13 +118,15 @@ public sealed class FileTransferClient : IAsyncDisposable
             { await Ping(ct); heartbeatClock.Restart(); }
         }
     }
-    async Task Send(TransferMessage message, CancellationToken ct = default)
+
+    private async Task Send(TransferMessage message, CancellationToken ct = default)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct); deadline.CancelAfter(TimeSpan.FromSeconds(15));
         try { await FileDataProtocol.Write(_data, message with { Sequence = ++_sent }, deadline.Token); }
         catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { throw new ChannelInterrupted(error); }
     }
-    async Task<TransferMessage> Read(CancellationToken ct = default)
+
+    private async Task<TransferMessage> Read(CancellationToken ct = default)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct); deadline.CancelAfter(TimeSpan.FromSeconds(30));
         TransferMessage message;
@@ -128,7 +135,8 @@ public sealed class FileTransferClient : IAsyncDisposable
         if (message.Sequence != ++_received) throw new InvalidDataException("Replayed/out-of-order file response");
         return message;
     }
-    async Task<TransferMessage> Response(string id, string kind, CancellationToken ct = default)
+
+    private async Task<TransferMessage> Response(string id, string kind, CancellationToken ct = default)
     {
         var message = await Read(ct);
         if (message.Id != id) throw new InvalidDataException("File response request mismatch");
@@ -136,11 +144,13 @@ public sealed class FileTransferClient : IAsyncDisposable
         if (message.Kind != kind) throw new InvalidDataException("Unexpected file response");
         return message;
     }
-    async Task Ping(CancellationToken ct = default)
+
+    private async Task Ping(CancellationToken ct = default)
     {
         string id = Guid.NewGuid().ToString("N"); await Send(new("ping", id), ct); await Response(id, "pong", ct);
     }
-    async Task Abort(string id)
+
+    private async Task Abort(string id)
     {
         try
         {
@@ -158,7 +168,8 @@ public sealed class FileTransferClient : IAsyncDisposable
         }
         catch (Exception error) { FailChannel(error); }
     }
-    async Task WaitPause(TransferControl? control, CancellationToken ct)
+
+    private async Task WaitPause(TransferControl? control, CancellationToken ct)
     {
         var interval = Stopwatch.StartNew();
         while (control?.Paused == true)
@@ -168,7 +179,8 @@ public sealed class FileTransferClient : IAsyncDisposable
             await Task.Delay(100, ct);
         }
     }
-    static void Report(Action<TransferProgress>? progress, long completed, long total, Stopwatch clock, long baseline = 0)
+
+    private static void Report(Action<TransferProgress>? progress, long completed, long total, Stopwatch clock, long baseline = 0)
     {
         double speed = (completed - baseline) / Math.Max(.001, clock.Elapsed.TotalSeconds);
         progress?.Invoke(new(completed, total, speed, speed > 0 ? (total - completed) / speed : null));
@@ -247,7 +259,8 @@ public sealed class FileTransferClient : IAsyncDisposable
         try{ct.ThrowIfCancellationRequested();string id=Guid.NewGuid().ToString("N");await Send(new("clipboard-set",id,Offset:expectedVersion,Clipboard:files.Own()));await Response(id,"result");}
         catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}finally{_operation.Release();}
     }
-    async Task CommitAcknowledged(string id)
+
+    private async Task CommitAcknowledged(string id)
     {
         try { await Send(new("committed", id)); } catch (Exception error) { FailChannel(error); } // The atomic commit is already known successful.
     }

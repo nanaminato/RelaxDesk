@@ -1,23 +1,26 @@
-using System.Net;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using System.Net.Http.Json;
-using System.Text.Json;
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
 using RelaxDesk.Rendezvous;
+
+namespace RelaxDesk.Tests.Rendezvous;
 
 internal static class DeviceDirectoryChecks
 {
-    const string Route = "/v1/directory";
+    private const string Route = "/v1/directory";
 
     public static async Task Run(string? hostPath = null, IceRelayFixture? ice = null, TimeSpan? soakDuration = null)
     {
@@ -27,7 +30,7 @@ internal static class DeviceDirectoryChecks
         finally { folder.Delete(recursive: true); }
     }
 
-    static void CheckRelayCapacity()
+    private static void CheckRelayCapacity()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -51,7 +54,7 @@ internal static class DeviceDirectoryChecks
             throw new IOException("Relay capacity or per-Host isolation failed");
         const SessionStreamKind control = SessionStreamKind.Control;
         var pending = broker.StartTunnel(firstSession, control, 1, DeviceRelayProtocol.SignViewer(key, firstSession, control, 1), out _)
-            ?? throw new IOException("First waiting channel rejected");
+                      ?? throw new IOException("First waiting channel rejected");
         if (broker.StartTunnel(secondSession, control, 1, null, out bool unauthorized) is not null || unauthorized ||
             broker.StartTunnel(secondSession, control, 1, DeviceRelayProtocol.SignViewer(key, secondSession, control, 1), out bool atCapacity) is not null || !atCapacity)
             throw new IOException("Relay did not distinguish a full queue from invalid proof");
@@ -64,7 +67,7 @@ internal static class DeviceDirectoryChecks
         Console.WriteLine("PASS configurable Relay Host and session capacity with cleanup");
     }
 
-    static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice, TimeSpan? soakDuration)
+    private static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice, TimeSpan? soakDuration)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(80) + (soakDuration ?? TimeSpan.Zero));
         var ct = deadline.Token;
@@ -76,10 +79,10 @@ internal static class DeviceDirectoryChecks
         }
         string validNamespace = Guid.NewGuid().ToString("D");
         Check(DeviceDirectorySettings.Parse(" https://directory.example:8443 ", validNamespace)?.Origin.Port == 8443 &&
-            DeviceDirectorySettings.Parse("http://directory.example", validNamespace) is null &&
-            DeviceDirectorySettings.Parse("https://directory.example/path", validNamespace) is null &&
-            DeviceDirectorySettings.Parse("https://user@directory.example", validNamespace) is null &&
-            DeviceDirectorySettings.Parse("https://directory.example", Guid.Empty.ToString()) is null,
+              DeviceDirectorySettings.Parse("http://directory.example", validNamespace) is null &&
+              DeviceDirectorySettings.Parse("https://directory.example/path", validNamespace) is null &&
+              DeviceDirectorySettings.Parse("https://user@directory.example", validNamespace) is null &&
+              DeviceDirectorySettings.Parse("https://directory.example", Guid.Empty.ToString()) is null,
             "Directory settings accept only an HTTPS origin and a valid server namespace");
 
         using var hostKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -97,14 +100,14 @@ internal static class DeviceDirectoryChecks
         var time = new ManualTime();
 
         WebApplication CreateServer(bool verifyQuota = false, bool soak = false) => DirectoryServer.Create(
-            ["--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
-             "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
-             "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
-             verifyQuota ? "131072" : "17179869184",
-             "--Relay:PairTimeoutSeconds", verifyQuota ? "1" : "12",
-             "--Relay:IdleSeconds", verifyQuota || ice?.DirectTcpSoak == true || ice?.ControlIdleSoak == true || ice?.BackgroundIdleSoak == true ? "30" : "3600",
-             "--Relay:MaxSessions", verifyQuota || soak ? "3" : "128",
-             "--Relay:MaxPendingChannels", verifyQuota ? "1" : "256"], time);
+        ["--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
+            "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
+            "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
+            verifyQuota ? "131072" : "17179869184",
+            "--Relay:PairTimeoutSeconds", verifyQuota ? "1" : "12",
+            "--Relay:IdleSeconds", verifyQuota || ice?.DirectTcpSoak == true || ice?.ControlIdleSoak == true || ice?.BackgroundIdleSoak == true ? "30" : "3600",
+            "--Relay:MaxSessions", verifyQuota || soak ? "3" : "128",
+            "--Relay:MaxPendingChannels", verifyQuota ? "1" : "256"], time);
 
         SocketsHttpHandler HandlerFor(X509Certificate2 trusted) => new()
         {
@@ -209,15 +212,15 @@ internal static class DeviceDirectoryChecks
                 using var payload = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(ct));
                 var result = payload.RootElement;
                 Check(result.EnumerateObject().Select(field => field.Name).ToHashSet().SetEquals(["serverId", "entry"]) &&
-                    result.GetProperty("entry").EnumerateObject().Select(field => field.Name).ToHashSet()
-                        .SetEquals(["deviceId", "publicKey", "hostFingerprint"]),
+                      result.GetProperty("entry").EnumerateObject().Select(field => field.Name).ToHashSet()
+                          .SetEquals(["deviceId", "publicKey", "hostFingerprint"]),
                     "Public lookup must expose only directory identity and certificate binding");
             }
             try { await wrongNamespace.Lookup(hostId, ct); throw new InvalidOperationException("Wrong lookup namespace accepted"); }
             catch (AuthenticationException) { checks++; }
 
             using (var overwrite = await wire.PostAsJsonAsync(Route + "/challenge",
-                new { register.Operation, PublicKey = DeviceIdentity.Export(otherKey), register.HostFingerprint, DeviceId = hostId }, ct))
+                       new { register.Operation, PublicKey = DeviceIdentity.Export(otherKey), register.HostFingerprint, DeviceId = hostId }, ct))
                 Check(overwrite.StatusCode == HttpStatusCode.BadRequest, "Registration cannot nominate an existing device ID");
 
             var heartbeat = new DeviceDirectoryChallengeRequest(DeviceDirectoryOperation.Heartbeat, hostPublicKey);
@@ -236,14 +239,14 @@ internal static class DeviceDirectoryChecks
             var forgedRevoke = await Challenge(revoke);
             Check(await Prove(forgedRevoke, otherKey, revoke) == HttpStatusCode.Unauthorized, "Different key cannot revoke device");
             Check((await directory.Register(hostKey, updatedFingerprint, ct))?.DeviceId == hostId &&
-                (await directory.Lookup(hostId, ct))?.HostFingerprint == updatedFingerprint, "Owner can rotate TLS pin without changing ID");
+                  (await directory.Lookup(hostId, ct))?.HostFingerprint == updatedFingerprint, "Owner can rotate TLS pin without changing ID");
             var pendingBeforeRevoke = await Challenge(register);
             Check((await directory.Revoke(hostKey, ct))?.DeviceId == hostId &&
-                await directory.Lookup(hostId, ct) is null, "Revocation removes online entry");
+                  await directory.Lookup(hostId, ct) is null, "Revocation removes online entry");
             Check(await Prove(pendingBeforeRevoke, hostKey, register) == HttpStatusCode.Unauthorized &&
-                await directory.Heartbeat(hostKey, ct) is null, "Revocation invalidates pending registration and future heartbeats");
+                  await directory.Heartbeat(hostKey, ct) is null, "Revocation invalidates pending registration and future heartbeats");
             previousRelayGrant = (await directory.AuthorizeRelayHost(otherKey, ct))?.RelayToken
-                ?? throw new IOException("Expected an unused Relay grant before restart");
+                                 ?? throw new IOException("Expected an unused Relay grant before restart");
             await server.StopAsync(ct);
         }
 
@@ -264,9 +267,9 @@ internal static class DeviceDirectoryChecks
             }
             catch (WebSocketException) { checks++; }
             string freshGrant = (await directory.AuthorizeRelayHost(otherKey, ct))?.RelayToken
-                ?? throw new IOException("Registered Host could not obtain a fresh Relay grant after restart");
+                                ?? throw new IOException("Registered Host could not obtain a fresh Relay grant after restart");
             using (var signal = await DeviceRelayProtocol.Open(https, DeviceRelayProtocol.HostSignalPath,
-                freshGrant, ct, invoker: sockets))
+                       freshGrant, ct, invoker: sockets))
                 Check(signal.State == WebSocketState.Open, "Host reconnects to Relay after restart with a fresh grant");
             using var presenceStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             List<DeviceDirectoryPresenceState> presence = [];
@@ -342,7 +345,7 @@ internal static class DeviceDirectoryChecks
         }
         if (outcomes.GetValueOrDefault("paired") < 2 || outcomes.GetValueOrDefault("unauthorized") < 1 ||
             verifyQuota && (outcomes.GetValueOrDefault("quota") != 1 || outcomes.GetValueOrDefault("pair_timeout") != 1 ||
-                outcomes.GetValueOrDefault("idle_timeout") != 1))
+                            outcomes.GetValueOrDefault("idle_timeout") != 1))
             throw new IOException("Relay did not publish expected bounded channel outcomes");
         if (Interlocked.Read(ref activeTunnels) != 0 || !activeSamples.Any(count => count >= (hostPath is null ? 3 : 2)))
             throw new IOException("Relay active tunnel metric missed concurrent tunnels or did not drain after shutdown");
@@ -378,7 +381,7 @@ internal static class DeviceDirectoryChecks
         await rotated.StopAsync(ct);
     }
 
-    static async Task CheckProxySelection(DeviceDirectorySettings settings, ECDsa hostKey, CancellationToken ct)
+    private static async Task CheckProxySelection(DeviceDirectorySettings settings, ECDsa hostKey, CancellationToken ct)
     {
         using var proxy = new TcpListener(IPAddress.Loopback, 0);
         proxy.Start();
@@ -391,7 +394,7 @@ internal static class DeviceDirectoryChecks
             var directAuthorization = await directDirectory.AuthorizeRelayHost(hostKey, ct);
             using (var directSockets = new HttpMessageInvoker(DeviceDirectoryTls.Handler(direct)))
             using (var directSignal = await DeviceRelayProtocol.Open(settings.Origin, DeviceRelayProtocol.HostSignalPath,
-                directAuthorization!.RelayToken!, ct, invoker: directSockets))
+                       directAuthorization!.RelayToken!, ct, invoker: directSockets))
                 if (directSignal.State != WebSocketState.Open || proxy.Pending())
                     throw new IOException("Direct HTTPS and WSS must bypass the default proxy");
 
@@ -425,9 +428,9 @@ internal static class DeviceDirectoryChecks
         }
     }
 
-    sealed class ManualTime : TimeProvider
+    private sealed class ManualTime : TimeProvider
     {
-        long _now;
+        private long _now;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Interlocked.Read(ref _now);
         public void Advance(TimeSpan duration) => Interlocked.Add(ref _now, duration.Ticks);

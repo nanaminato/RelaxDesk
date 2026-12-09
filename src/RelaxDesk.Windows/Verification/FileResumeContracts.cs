@@ -1,26 +1,29 @@
-using System.Net;
 using System.Buffers.Binary;
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class FileResumeContracts
 {
-    sealed class Clock : TimeProvider
+    private sealed class Clock : TimeProvider
     {
-        DateTimeOffset _now = DateTimeOffset.UtcNow;
+        private DateTimeOffset _now = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan elapsed) => _now += elapsed;
     }
-    sealed class Link : IAsyncDisposable
+
+    private sealed class Link : IAsyncDisposable
     {
         public readonly TcpClient Client, Server;
         public readonly FileTransferClient Files;
-        readonly CancellationTokenSource _stop = new(TimeSpan.FromSeconds(30));
-        readonly Task _worker;
+        private readonly CancellationTokenSource _stop = new(TimeSpan.FromSeconds(30));
+        private readonly Task _worker;
         public Exception? Error;
         public Link(TcpClient client, TcpClient server, WindowsFileRoot root, FileTransferResumeStore store, string? dropKind = null)
         {
@@ -39,10 +42,13 @@ public static class FileResumeContracts
         public Task Ended => _worker;
         public async ValueTask DisposeAsync() { _stop.Cancel(); Client.Dispose(); await _worker; await Files.DisposeAsync(); _stop.Dispose(); }
     }
-    sealed class DropEnvelope(Stream inner, string kind) : Stream
+
+    private sealed class DropEnvelope(Stream inner, string kind) : Stream
     {
-        readonly byte[] _header = new byte[4]; byte[]? _body; int _copied;
-        bool _writingBody;
+        private readonly byte[] _header = new byte[4];
+        private byte[]? _body;
+        private int _copied;
+        private bool _writingBody;
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
             int size = await inner.ReadAsync(buffer, ct); if (size == 0) return 0;

@@ -1,12 +1,12 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Display;
 
 // The immutable grant is a set of Windows device-instance digests. Names,
 // bounds, orientation and DPI may change; an unrelated device never joins it.
 public sealed class DisplayTopologyAuthorization
 {
-    readonly HashSet<string> _identities;
-    readonly bool _allowAll;
-    string _preferred;
+    private readonly HashSet<string> _identities;
+    private readonly bool _allowAll;
+    private string _preferred;
     public DisplayTopologyAuthorization(DisplaySessionInfo initial)
     {
         initial=DisplayProtocol.Validate(initial);_allowAll=initial.Allowed.Contains("all");
@@ -20,7 +20,8 @@ public sealed class DisplayTopologyAuthorization
     public static string Target(DisplaySessionInfo state,string id)=>id=="all"?"all":state.Displays.Single(d=>d.Id==id).Identity??throw new InvalidDataException("Unknown display identity");
     public void Prefer(DisplaySessionInfo state,string id)
     {if(!state.Allowed.Contains(id,StringComparer.Ordinal))throw new InvalidDataException("Display outside scope");_preferred=Target(state,id);}
-    static bool Fits(DisplayInfo[] displays,string id)
+
+    private static bool Fits(DisplayInfo[] displays,string id)
     {try{_=DisplayTopology.Union(displays);_=DisplayTopology.Select(displays,id);return true;}catch(Exception e)when(e is IOException or InvalidDataException){return false;}}
     public DisplaySessionInfo Reconcile(DisplayInfo[] displays,long generation)
     {

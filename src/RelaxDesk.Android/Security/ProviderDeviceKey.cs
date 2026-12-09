@@ -1,6 +1,6 @@
 using System.Formats.Asn1;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 
 namespace RelaxDesk.Mobile;
 

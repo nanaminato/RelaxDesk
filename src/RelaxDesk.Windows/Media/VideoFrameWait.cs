@@ -1,16 +1,16 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Media;
 
 // One timer per capture worker. The cancellation handle is borrowed from the session.
 public sealed class VideoFrameWait : IDisposable
 {
-    const uint HighResolution = 0x00000002;
-    const uint TimerModifyState = 0x00000002;
-    const uint Synchronize = 0x00100000;
-    readonly WaitHandle _cancellation;
-    readonly WaitHandle[]? _waits;
+    private const uint HighResolution = 0x00000002;
+    private const uint TimerModifyState = 0x00000002;
+    private const uint Synchronize = 0x00100000;
+    private readonly WaitHandle _cancellation;
+    private readonly WaitHandle[]? _waits;
 
     public VideoFrameWait(CancellationToken stop)
     {
@@ -35,16 +35,16 @@ public sealed class VideoFrameWait : IDisposable
 
     public void Dispose() => _waits?[1].Dispose();
 
-    sealed class TimerHandle : WaitHandle
+    private sealed class TimerHandle : WaitHandle
     {
         public TimerHandle(SafeWaitHandle native) => SafeWaitHandle = native;
     }
 
     [DllImport("kernel32.dll", ExactSpelling = true)]
-    static extern SafeWaitHandle CreateWaitableTimerExW(nint attributes, nint name, uint flags, uint access);
+    private static extern SafeWaitHandle CreateWaitableTimerExW(nint attributes, nint name, uint flags, uint access);
 
     [DllImport("kernel32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool SetWaitableTimer(SafeWaitHandle timer, in long dueTime, int period, nint callback,
+    private static extern bool SetWaitableTimer(SafeWaitHandle timer, in long dueTime, int period, nint callback,
         nint callbackArgument, [MarshalAs(UnmanagedType.Bool)] bool resume);
 }

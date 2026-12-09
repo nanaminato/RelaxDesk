@@ -1,15 +1,17 @@
+using RelaxDesk.SharedUI;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using System.Globalization;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.SharedUI;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Viewer.Session;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {

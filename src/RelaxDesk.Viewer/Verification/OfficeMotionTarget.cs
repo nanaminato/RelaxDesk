@@ -1,8 +1,8 @@
 using System.Windows;
 using System.Windows.Input;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal static class OfficeMotionTarget
 {

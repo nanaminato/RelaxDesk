@@ -1,12 +1,15 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Windows.Interop;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class ViewportContracts
 {
-    [StructLayout(LayoutKind.Sequential)]struct NativeLayout{public int SourceX,SourceY,SourceWidth,SourceHeight,DestinationX,DestinationY,DestinationWidth,DestinationHeight;}
-    [DllImport("RelaxDesk.Native.dll",CallingConvention=CallingConvention.Cdecl)]static extern int rd_viewport_calculate(int width,int height,int videoWidth,int videoHeight,int zoom,double x,double y,out NativeLayout layout);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeLayout{public int SourceX,SourceY,SourceWidth,SourceHeight,DestinationX,DestinationY,DestinationWidth,DestinationHeight;}
+    [DllImport("RelaxDesk.Native.dll",CallingConvention=CallingConvention.Cdecl)]
+    private static extern int rd_viewport_calculate(int width,int height,int videoWidth,int videoHeight,int zoom,double x,double y,out NativeLayout layout);
     public static void Run()
     {
         int count=0;var random=new Random(3701);

@@ -1,7 +1,15 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Media;
+
 internal static class VideoSettingsChecks
 {
-    sealed class Clock:TimeProvider{long _value;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>_value;public void Advance(int ms)=>_value+=ms;}
+    private sealed class Clock:TimeProvider{
+        private long _value;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>_value;public void Advance(int ms)=>_value+=ms;}
     internal static async Task<int> Run()
     {
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}

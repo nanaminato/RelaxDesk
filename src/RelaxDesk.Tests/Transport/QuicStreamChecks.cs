@@ -4,8 +4,13 @@ using System.Net.Security;
 using System.Runtime.Versioning;
 using System.Security.Authentication;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Host;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Session;
+
+namespace RelaxDesk.Tests.Transport;
 
 internal static class QuicStreamChecks
 {
@@ -49,7 +54,7 @@ internal static class QuicStreamChecks
             await ProbeStreams();
     }
 
-    sealed class RelayErrorHandler(Func<HttpResponseMessage> response) : HttpMessageHandler
+    private sealed class RelayErrorHandler(Func<HttpResponseMessage> response) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -58,7 +63,7 @@ internal static class QuicStreamChecks
         }
     }
 
-    static async Task CheckRelayRecoveryErrors()
+    private static async Task CheckRelayRecoveryErrors()
     {
         var route = new DeviceRelayTarget(new(new Uri("https://localhost"), Guid.NewGuid()), "123456789", new string('A', 64));
         async Task Check(Func<HttpResponseMessage> response, bool retry, HttpStatusCode? upgradeStatus = null)
@@ -94,7 +99,7 @@ internal static class QuicStreamChecks
     }
 
     [SupportedOSPlatform("windows")]
-    static async Task ProbeStreams()
+    private static async Task ProbeStreams()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(22));
         var ct = deadline.Token;
@@ -121,7 +126,7 @@ internal static class QuicStreamChecks
                 {
                     TargetHost = "RelaxDesk", ApplicationProtocols = [alpn],
                     RemoteCertificateValidationCallback = (_, peer, _, _) => peer is not null &&
-                        CryptographicOperations.FixedTimeEquals(peer.GetCertHash(HashAlgorithmName.SHA256), pin)
+                                                                             CryptographicOperations.FixedTimeEquals(peer.GetCertHash(HashAlgorithmName.SHA256), pin)
                 }
             }, ct);
             return (viewer, await pending);

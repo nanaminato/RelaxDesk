@@ -3,11 +3,15 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Session;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Transport;
 
 static class LoopbackRelayChecks
 {
-    sealed class UnexpectedTransport : ISessionTransport
+    private sealed class UnexpectedTransport : ISessionTransport
     {
         public ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation) =>
             throw new InvalidOperationException("Direct-only called the configured fallback transport");
@@ -53,7 +57,7 @@ static class LoopbackRelayChecks
 
             using var earlyRelay = new SslStream(new MemoryStream());
             var early = await ControlPathRace.Open(_ => Task.FromResult<PinnedControlCandidates.Path?>(null),
-                _ => Task.FromResult(earlyRelay), budget.Token, (_, token) => Task.Delay(Timeout.InfiniteTimeSpan, token))
+                    _ => Task.FromResult(earlyRelay), budget.Token, (_, token) => Task.Delay(Timeout.InfiniteTimeSpan, token))
                 .WaitAsync(budget.Token);
             Check(early.Relay == earlyRelay && early.Direct is null,
                 "A direct probe with no reachable candidates delayed Relay");
@@ -65,11 +69,11 @@ static class LoopbackRelayChecks
             var path = new PinnedControlCandidates.Path(directStream, IPAddress.Loopback, 48200, new("127.0.0.1", 48200));
             var selection = ControlPathRace.Open(token => ready.Task.WaitAsync(token), _ => Task.FromResult(losingRelay),
                 budget.Token, (duration, token) =>
-            {
-                if (duration.TotalMilliseconds == 550) return Task.CompletedTask;
-                preferenceStarted.SetResult();
-                return Task.Delay(Timeout.InfiniteTimeSpan, token);
-            });
+                {
+                    if (duration.TotalMilliseconds == 550) return Task.CompletedTask;
+                    preferenceStarted.SetResult();
+                    return Task.Delay(Timeout.InfiniteTimeSpan, token);
+                });
             await preferenceStarted.Task.WaitAsync(budget.Token);
             ready.SetResult(path);
             var selected = await selection.WaitAsync(budget.Token);
@@ -142,10 +146,10 @@ static class LoopbackRelayChecks
             Check(rejected, $"invalid relay endpoint accepted: {port}/{listen}");
         }
         using (var directOnly = new SessionClient
-        {
-            PathPreference = ConnectionPathPreference.DirectOnly,
-            Transport = new UnexpectedTransport()
-        })
+               {
+                   PathPreference = ConnectionPathPreference.DirectOnly,
+                   Transport = new UnexpectedTransport()
+               })
         using (var relayOnly = new SessionClient { PathPreference = ConnectionPathPreference.RelayOnly })
         {
             foreach (var client in new[] { directOnly, relayOnly })
@@ -169,19 +173,19 @@ static class LoopbackRelayChecks
         int inactivePort = ((IPEndPoint)inactive.LocalEndpoint).Port;
         inactive.Stop();
         using (var specified = new SessionClient
-        {
-            PathPreference = ConnectionPathPreference.SpecifiedDirect,
-            RequiredDirectEndpoint = new("127.0.0.1", inactivePort),
-            AdditionalDirectEndpoints = [new("127.0.0.1", alternatePort)],
-            Transport = new UnexpectedTransport()
-        })
+               {
+                   PathPreference = ConnectionPathPreference.SpecifiedDirect,
+                   RequiredDirectEndpoint = new("127.0.0.1", inactivePort),
+                   AdditionalDirectEndpoints = [new("127.0.0.1", alternatePort)],
+                   Transport = new UnexpectedTransport()
+               })
         {
             bool rejected = false;
             try { await specified.ConnectByPinnedApproval("127.0.0.1", alternatePort, new string('A', 64), requiredDeadline.Token); }
             catch (RequiredConnectionPathUnavailableException error)
             {
                 rejected = error.Preference == ConnectionPathPreference.SpecifiedDirect &&
-                    error.InnerException is SocketException;
+                           error.InnerException is SocketException;
             }
             Check(rejected && !alternate.Pending(), "A specified but unreachable address fell back to another entrance");
         }
@@ -189,12 +193,12 @@ static class LoopbackRelayChecks
         int alternateDials = 0;
         using var preferredStream = new MemoryStream();
         using (var preferred = await DirectTcpSessionTransport.RaceFamilies([[IPAddress.IPv6Loopback], [IPAddress.Loopback]],
-            (addresses, _) =>
-            {
-                if (addresses[0].Equals(IPAddress.IPv6Loopback)) return Task.FromResult(preferredStream);
-                alternateDials++;
-                return Task.FromResult(new MemoryStream());
-            }, default))
+                   (addresses, _) =>
+                   {
+                       if (addresses[0].Equals(IPAddress.IPv6Loopback)) return Task.FromResult(preferredStream);
+                       alternateDials++;
+                       return Task.FromResult(new MemoryStream());
+                   }, default))
             Check(ReferenceEquals(preferred, preferredStream) && alternateDials == 0,
                 "A completed preferred-family probe still dialed the alternate family");
 
@@ -236,7 +240,7 @@ static class LoopbackRelayChecks
             mappedOffer.Position = 0;
             var mapped = await DirectTcpCandidates.Receive(mappedOffer, directDeadline.Token);
             Check(mapped.SequenceEqual([IPEndPoint.Parse("203.0.113.24:443"), IPEndPoint.Parse("[2001:db8::24]:8443"),
-                IPEndPoint.Parse("203.0.113.25:9443"), .. configured]),
+                    IPEndPoint.Parse("203.0.113.25:9443"), .. configured]),
                 "Mapped TCP endpoints lost external ports, duplicated candidates, or displaced the LAN candidate");
 
             string pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
@@ -274,7 +278,7 @@ static class LoopbackRelayChecks
             int rejectedHintChecks = 0;
             wrong = Serve(impostor, wrongCertificate, 17);
             using (var expired = await PinnedControlCandidates.Probe([invalidControl], pin, directDeadline.Token,
-                _ => Interlocked.Increment(ref rejectedHintChecks) <= 2))
+                       _ => Interlocked.Increment(ref rejectedHintChecks) <= 2))
                 Check(expired is null && rejectedHintChecks == 3, "A stale certificate rejection prevented fallback");
             await wrong;
 
@@ -285,7 +289,7 @@ static class LoopbackRelayChecks
                 byte[] marker = new byte[1];
                 if (pinned is not null) await pinned.ReadExactlyAsync(marker, directDeadline.Token);
                 Check(marker[0] == 42 && controlPath!.Address.Equals(IPAddress.Loopback) &&
-                    controlPath.Port == validControl.Port, "Verified direct control did not retain the selected TLS stream");
+                      controlPath.Port == validControl.Port, "Verified direct control did not retain the selected TLS stream");
             }
             await right;
 
@@ -297,11 +301,11 @@ static class LoopbackRelayChecks
             var stale = Serve(staleListener, certificate, 17);
             var configuredServer = ServeConfigured();
             using (var chosenControl = await PinnedControlCandidates.Probe([cachedControl, validControl], pin, directDeadline.Token, source =>
-            {
-                if (source != cachedControl || Interlocked.Increment(ref staleChecks) == 1) return true;
-                staleEvaluated.TrySetResult();
-                return false;
-            }))
+                   {
+                       if (source != cachedControl || Interlocked.Increment(ref staleChecks) == 1) return true;
+                       staleEvaluated.TrySetResult();
+                       return false;
+                   }))
             {
                 Check(chosenControl?.Source == validControl && staleChecks == 2,
                     "The stale verified cache hint prevented the configured endpoint from winning");
@@ -440,7 +444,7 @@ static class LoopbackRelayChecks
         Console.WriteLine($"PASS {count} loopback relay and RDP connection file checks");
     }
 
-    static async Task Echo(TcpListener listener, CancellationToken token)
+    private static async Task Echo(TcpListener listener, CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {

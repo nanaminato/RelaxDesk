@@ -1,4 +1,6 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+
+namespace RelaxDesk.Tests.Connection;
 
 internal static class TotpAdmissionChecks
 {
@@ -18,10 +20,10 @@ internal static class TotpAdmissionChecks
 
         // RFC 6238 Appendix B SHA-1 vectors reduced to six digits.
         foreach (var (seconds, code) in new (long, string)[]
-        {
-            (59, "287082"), (1111111109, "081804"), (1111111111, "050471"),
-            (1234567890, "005924"), (2000000000, "279037"), (20000000000, "353130")
-        })
+                 {
+                     (59, "287082"), (1111111109, "081804"), (1111111111, "050471"),
+                     (1234567890, "005924"), (2000000000, "279037"), (20000000000, "353130")
+                 })
         {
             clock.Seconds = seconds;
             Check(admission.VerifyAndConsume(seed, code, step => step == seconds / 30));

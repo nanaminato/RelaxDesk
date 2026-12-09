@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 internal static class LockedConsoleAuthorization
 {
@@ -26,10 +28,10 @@ internal static class LockedConsoleAuthorization
 internal sealed class LockedConsoleChallenge(SessionAgentIdentity requester, string deviceKey, string tlsFingerprint,
     TimeProvider clock)
 {
-    static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(10);
-    readonly byte[] _nonce = RandomNumberGenerator.GetBytes(32);
-    readonly long _issued = clock.GetTimestamp();
-    int _used;
+    private static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(10);
+    private readonly byte[] _nonce = RandomNumberGenerator.GetBytes(32);
+    private readonly long _issued = clock.GetTimestamp();
+    private int _used;
 
     public byte[] Nonce => (byte[])_nonce.Clone();
 

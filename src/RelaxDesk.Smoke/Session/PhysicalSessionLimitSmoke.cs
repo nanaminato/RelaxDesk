@@ -2,7 +2,13 @@ using System.Diagnostics;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Smoke.Support;
+
+namespace RelaxDesk.Smoke.Session;
 
 internal static class PhysicalSessionLimitSmoke
 {

@@ -3,23 +3,35 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
-using RelaxDesk.Session;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.Service;
+namespace RelaxDesk.Service.Hosting;
 
 internal static class NativeService
 {
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate void ServiceMain(uint argc,nint argv);
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate uint Handler(uint control,uint eventType,nint eventData,nint context);
-    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct Entry{[MarshalAs(UnmanagedType.LPWStr)]public string? Name;public ServiceMain? Main;}
-    [StructLayout(LayoutKind.Sequential)] struct Status{public uint Type,State,Controls,Exit,SpecificExit,Checkpoint,Hint;}
-    [DllImport("advapi32.dll",EntryPoint="StartServiceCtrlDispatcherW",SetLastError=true)] static extern bool StartDispatcher([In] Entry[] entries);
-    [DllImport("advapi32.dll",EntryPoint="RegisterServiceCtrlHandlerExW",CharSet=CharSet.Unicode,SetLastError=true)] static extern nint RegisterHandler(string name,Handler handler,nint context);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool SetServiceStatus(nint service,ref Status status);
-    [DllImport("advapi32.dll",EntryPoint="RegisterEventSourceW",CharSet=CharSet.Unicode)] static extern nint RegisterEventSource(string? server,string source);
-    [DllImport("advapi32.dll",EntryPoint="ReportEventW",CharSet=CharSet.Unicode)] static extern bool ReportEvent(nint source,ushort type,ushort category,uint eventId,nint user,ushort strings,uint bytes,[In] string[] text,nint data);
-    [DllImport("advapi32.dll")] static extern bool DeregisterEventSource(nint source);
-    static void Log(string text,bool error=false)
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void ServiceMain(uint argc,nint argv);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate uint Handler(uint control,uint eventType,nint eventData,nint context);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct Entry{[MarshalAs(UnmanagedType.LPWStr)]public string? Name;public ServiceMain? Main;}
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Status{public uint Type,State,Controls,Exit,SpecificExit,Checkpoint,Hint;}
+    [DllImport("advapi32.dll",EntryPoint="StartServiceCtrlDispatcherW",SetLastError=true)]
+    private static extern bool StartDispatcher([In] Entry[] entries);
+    [DllImport("advapi32.dll",EntryPoint="RegisterServiceCtrlHandlerExW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern nint RegisterHandler(string name,Handler handler,nint context);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool SetServiceStatus(nint service,ref Status status);
+    [DllImport("advapi32.dll",EntryPoint="RegisterEventSourceW",CharSet=CharSet.Unicode)]
+    private static extern nint RegisterEventSource(string? server,string source);
+    [DllImport("advapi32.dll",EntryPoint="ReportEventW",CharSet=CharSet.Unicode)]
+    private static extern bool ReportEvent(nint source,ushort type,ushort category,uint eventId,nint user,ushort strings,uint bytes,[In] string[] text,nint data);
+    [DllImport("advapi32.dll")]
+    private static extern bool DeregisterEventSource(nint source);
+
+    private static void Log(string text,bool error=false)
     {
         nint source=RegisterEventSource(null,LocalAgentPipe.ServiceName);if(source==0)return;
         try{_=ReportEvent(source,error?(ushort)1:(ushort)4,0,1,0,1,0,[text],0);}finally{DeregisterEventSource(source);}

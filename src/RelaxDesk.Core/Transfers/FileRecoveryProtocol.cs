@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Transfers;
 
 public static class FileRecoveryProtocol
 {
@@ -8,7 +10,7 @@ public static class FileRecoveryProtocol
     public const string ApprovedKind = "file-recovery-approved-v1";
     public static readonly TimeSpan AttachTimeout = TimeSpan.FromSeconds(8);
 
-    static bool ValidTicket(string? ticket) => ticket is { Length: 64 } && ticket.All(char.IsAsciiHexDigit);
+    private static bool ValidTicket(string? ticket) => ticket is { Length: 64 } && ticket.All(char.IsAsciiHexDigit);
     public static bool IsOffer(Packet packet) =>
         ValidTicket(packet.Text) && packet == new Packet(OfferKind, 1, Text: packet.Text);
     public static bool IsBinding(Packet packet) =>

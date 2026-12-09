@@ -1,19 +1,24 @@
 using System.Text.Json;
 using RelaxDesk.Core;
-namespace RelaxDesk.Host;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Host.Diagnostics;
+
+namespace RelaxDesk.Host.Session;
 
 // The UI bridge is local stdio only. Every action except STOP names the current
 // session so delayed UI commands cannot affect a new connection.
 internal sealed class ShellBridge : IDisposable
 {
-    readonly CancellationTokenSource _stop;
-    readonly object _sync = new();
-    Session? _current;
-    Session? _pendingConsent;
+    private readonly CancellationTokenSource _stop;
+    private readonly object _sync = new();
+    private Session? _current;
+
+    private Session? _pendingConsent;
     // The UI queues this before editing the trust file. Serializing it with
     // the commit point prevents a later confirmation from kicking another session.
-    readonly HashSet<string> _revoked = new(StringComparer.Ordinal);
-    bool _revocationOverflow;
+    private readonly HashSet<string> _revoked = new(StringComparer.Ordinal);
+    private bool _revocationOverflow;
 
     public bool IsDeviceRevoked(string fingerprint)
     {
@@ -58,7 +63,8 @@ internal sealed class ShellBridge : IDisposable
             return _current = scope;
         }
     }
-    async Task ReadCommands()
+
+    private async Task ReadCommands()
     {
         try
         {
@@ -127,17 +133,17 @@ internal sealed class ShellBridge : IDisposable
 
     internal sealed class Session : IDisposable
     {
-        readonly ShellBridge _owner;
+        private readonly ShellBridge _owner;
         internal readonly ConsentRequest Consent = new();
         internal readonly CancellationTokenSource Lifetime;
         internal bool Requested;
         internal bool Remember;
         internal string? Device;
-        bool _disposed;
-        int _windowsDisconnected;
+        private bool _disposed;
+        private int _windowsDisconnected;
         internal bool WindowsDisconnected => Volatile.Read(ref _windowsDisconnected) != 0;
         internal void MarkWindowsDisconnected() => Volatile.Write(ref _windowsDisconnected, 1);
-        int _externalRdpTakeover;
+        private int _externalRdpTakeover;
         internal bool ExternalRdpTakeover => Volatile.Read(ref _externalRdpTakeover) != 0;
         internal void MarkExternalRdpTakeover() => Volatile.Write(ref _externalRdpTakeover, 1);
         public string Id => Consent.Id;

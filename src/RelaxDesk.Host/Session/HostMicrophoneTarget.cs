@@ -1,11 +1,11 @@
 using System.ComponentModel;
 using System.Security;
 using System.Security.Principal;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Session;
 
 internal static class HostMicrophoneTarget
 {

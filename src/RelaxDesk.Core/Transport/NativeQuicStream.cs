@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 public delegate void NativeQuicReadyCallback(nint context);
@@ -9,18 +9,18 @@ public delegate void NativeQuicReadyCallback(nint context);
 public sealed class NativeQuicStream<THandle>(THandle stream, Func<THandle, byte[], uint, int> read,
     Func<THandle, byte[], uint, int> write, NativeQuicStream<THandle>.ArmWait armWait) : Stream where THandle : SafeHandle
 {
-    const int ChunkSize = 16 * 1024;
+    private const int ChunkSize = 16 * 1024;
 
     public delegate int ArmWait(THandle handle, int writable, NativeQuicReadyCallback? callback, nint context);
 
-    static readonly NativeQuicReadyCallback OnReady = context =>
+    private static readonly NativeQuicReadyCallback OnReady = context =>
         ((TaskCompletionSource)GCHandle.FromIntPtr(context).Target!).TrySetResult();
 
-    readonly object _sync = new();
-    readonly TaskCompletionSource?[] _waiters = new TaskCompletionSource?[2];
-    bool _disposed;
+    private readonly object _sync = new();
+    private readonly TaskCompletionSource?[] _waiters = new TaskCompletionSource?[2];
+    private bool _disposed;
 
-    async Task WaitReady(int direction, CancellationToken cancellation)
+    private async Task WaitReady(int direction, CancellationToken cancellation)
     {
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var context = GCHandle.Alloc(ready);

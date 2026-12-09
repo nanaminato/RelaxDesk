@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Audio;
 
 // This ABI carries only framing and PCM. The caller identity and Windows
 // target must come from the privileged producer handle and verified token.
@@ -28,7 +28,7 @@ internal static class VirtualMicrophoneProducerProtocol
             BinaryPrimitives.WriteInt16LittleEndian(request[(HeaderBytes + i * sizeof(short))..], samples[i]);
     }
 
-    static void Header(Span<byte> request, byte operation, ulong generation)
+    private static void Header(Span<byte> request, byte operation, ulong generation)
     {
         if (generation == 0) throw new ArgumentOutOfRangeException(nameof(generation));
         BinaryPrimitives.WriteUInt32LittleEndian(request, Magic);

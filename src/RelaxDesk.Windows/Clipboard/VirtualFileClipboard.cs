@@ -2,9 +2,10 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 [ComVisible(true), Guid("3D8B0590-F691-11D2-8EA9-006097DF5BD4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IDataObjectAsyncCapability
@@ -19,32 +20,41 @@ public interface IDataObjectAsyncCapability
 [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
 internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapability
 {
-    const int InvalidFormat = unchecked((int)0x80040064);
-    const int InvalidIndex = unchecked((int)0x80040068);
-    const int NotImplemented = unchecked((int)0x80004001);
-    const int AdvisoryUnsupported = unchecked((int)0x80040003);
-    const int ReadFailure = unchecked((int)0x8003001E);
+    private const int InvalidFormat = unchecked((int)0x80040064);
+    private const int InvalidIndex = unchecked((int)0x80040068);
+    private const int NotImplemented = unchecked((int)0x80004001);
+    private const int AdvisoryUnsupported = unchecked((int)0x80040003);
+    private const int ReadFailure = unchecked((int)0x8003001E);
 
-    [DllImport("ole32.dll")] static extern int OleInitialize(nint reserved);
+    [DllImport("ole32.dll")]
+    private static extern int OleInitialize(nint reserved);
     [DllImport("ole32.dll")] internal static extern void OleUninitialize();
-    [DllImport("ole32.dll")] static extern int OleSetClipboard([MarshalAs(UnmanagedType.Interface)] IDataObject? data);
-    [DllImport("ole32.dll")] static extern int OleIsCurrentClipboard([MarshalAs(UnmanagedType.Interface)] IDataObject data);
-    [DllImport("shell32.dll")] static extern int SHCreateStdEnumFmtEtc(uint count, FORMATETC[] formats, out IEnumFORMATETC result);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClipboardFormat(string name);
-    [DllImport("kernel32.dll")] static extern nint GlobalAlloc(uint flags, nuint bytes);
-    [DllImport("kernel32.dll")] static extern nint GlobalLock(nint memory);
-    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint memory);
-    [DllImport("kernel32.dll")] static extern nint GlobalFree(nint memory);
+    [DllImport("ole32.dll")]
+    private static extern int OleSetClipboard([MarshalAs(UnmanagedType.Interface)] IDataObject? data);
+    [DllImport("ole32.dll")]
+    private static extern int OleIsCurrentClipboard([MarshalAs(UnmanagedType.Interface)] IDataObject data);
+    [DllImport("shell32.dll")]
+    private static extern int SHCreateStdEnumFmtEtc(uint count, FORMATETC[] formats, out IEnumFORMATETC result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern ushort RegisterClipboardFormat(string name);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalAlloc(uint flags, nuint bytes);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalLock(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern bool GlobalUnlock(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalFree(nint memory);
 
-    readonly ClipboardFilePull _pull;
-    readonly ClipboardFiles _selection;
-    readonly short _descriptor = Register("FileGroupDescriptorW");
-    readonly short _contents = Register("FileContents");
-    readonly short _effect = Register("Preferred DropEffect");
-    readonly object _manifestLock = new();
-    ClipboardFilePull.Item[]? _manifest;
-    int _asyncMode = 1, _operation;
-    int _valid = 1;
+    private readonly ClipboardFilePull _pull;
+    private readonly ClipboardFiles _selection;
+    private readonly short _descriptor = Register("FileGroupDescriptorW");
+    private readonly short _contents = Register("FileContents");
+    private readonly short _effect = Register("Preferred DropEffect");
+    private readonly object _manifestLock = new();
+    private ClipboardFilePull.Item[]? _manifest;
+    private int _asyncMode = 1, _operation;
+    private int _valid = 1;
 
     internal VirtualFileClipboard(ClipboardFilePull pull, ClipboardFiles selection)
     {
@@ -62,20 +72,20 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
         if (Current) Marshal.ThrowExceptionForHR(OleSetClipboard(null));
     }
 
-    void Check()
+    private void Check()
     {
         if (Volatile.Read(ref _valid) == 0) throw new IOException("Clipboard selection was replaced");
         _pull.Check();
     }
 
-    static short Register(string format)
+    private static short Register(string format)
     {
         ushort id = RegisterClipboardFormat(format);
         if (id == 0) throw new IOException("Virtual clipboard format unavailable");
         return unchecked((short)id);
     }
 
-    FORMATETC Format(short id, TYMED medium, int index = -1)
+    private FORMATETC Format(short id, TYMED medium, int index = -1)
         => new() { cfFormat = id, tymed = medium, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = index };
 
     public int QueryGetData(ref FORMATETC format)
@@ -115,7 +125,7 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
         }
     }
 
-    static byte[] Descriptors(ClipboardFilePull.Item[] items)
+    private static byte[] Descriptors(ClipboardFilePull.Item[] items)
     {
         const int descriptorSize = 592;
         byte[] bytes = new byte[4 + items.Length * descriptorSize];
@@ -134,7 +144,7 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
         return bytes;
     }
 
-    static STGMEDIUM GlobalData(byte[] bytes)
+    private static STGMEDIUM GlobalData(byte[] bytes)
     {
         nint memory = GlobalAlloc(0x42, (nuint)bytes.Length);
         if (memory == 0) throw new OutOfMemoryException();
@@ -185,8 +195,8 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
     internal sealed class ContentStream(ClipboardFilePull pull, ClipboardFilePull.Item item, Action check) : IStream
     {
-        ClipboardReadSpool? _file;
-        long _position;
+        private ClipboardReadSpool? _file;
+        private long _position;
 
         public void Read(byte[] buffer, int count, nint read)
         {

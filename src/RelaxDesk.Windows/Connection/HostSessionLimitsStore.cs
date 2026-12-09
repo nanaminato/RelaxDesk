@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public sealed record HostSessionLimits(int MaximumMinutes = 0, int IdleMinutes = 0)
 {

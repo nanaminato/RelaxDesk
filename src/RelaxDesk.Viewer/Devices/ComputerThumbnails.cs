@@ -1,16 +1,16 @@
 using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Devices;
 
 internal sealed class ComputerThumbnails(string directory)
 {
-    readonly object _sync = new();
-    int _generation;
+    private readonly object _sync = new();
+    private int _generation;
 
-    string PathFor(Guid id) => Path.Combine(directory, id.ToString("N") + ".png");
+    private string PathFor(Guid id) => Path.Combine(directory, id.ToString("N") + ".png");
 
     public ImageSource? Load(Guid id)
     {
@@ -80,7 +80,7 @@ internal sealed class ComputerThumbnails(string directory)
         }
     });
 
-    static void Guard(string path)
+    private static void Guard(string path)
     {
         for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
         {

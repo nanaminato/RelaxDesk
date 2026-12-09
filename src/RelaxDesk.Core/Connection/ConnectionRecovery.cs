@@ -1,6 +1,8 @@
 using System.Net.Sockets;
 using System.Security.Authentication;
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Connection;
 
 public enum ConnectionPhase { Idle, Connecting, Authenticating, AwaitingApproval, Negotiating, Connected, Reconnecting, Disconnected, Failed }
 public sealed class HostAdmissionException(string reason) : AuthenticationException(reason)

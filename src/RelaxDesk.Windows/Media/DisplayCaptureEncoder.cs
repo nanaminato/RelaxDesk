@@ -1,32 +1,35 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Capture;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Media;
 
 // One capture and codec pair per display. The caller owns the capture backend
 // and keeps this encoder on the same thread for its entire lifetime.
 public sealed class DisplayCaptureEncoder : IDisposable
 {
-    readonly ICaptureBackend _capture;
-    readonly DisplayWindowRegion _region;
-    H264Encoder? _encoder;
-    bool _preferHardware;
-    readonly bool _failHardwareForVerification;
-    readonly int _fps, _bitrate, _gopSeconds, _bitrateFrameLimit, _qualityQp;
-    VideoRateControlPreference _rateControl;
-    QualityVideoBudget? _qualityBudget;
-    readonly Action<string>? _diagnostic;
-    readonly bool _failDuringEncodeForVerification;
-    bool _awaitingKeyframe = true;
-    bool _disposed;
-    readonly SoftwareEncodeRate _softwareEncodeRate = new();
-    readonly bool _scaled;
-    readonly int _videoGeneration;
-    byte[]? _readbackBuffer;
-    byte[]? _scaledBuffer;
-    long _sequence;
-    readonly long _origin = Stopwatch.GetTimestamp();
+    private readonly ICaptureBackend _capture;
+    private readonly DisplayWindowRegion _region;
+    private H264Encoder? _encoder;
+    private bool _preferHardware;
+    private readonly bool _failHardwareForVerification;
+    private readonly int _fps, _bitrate, _gopSeconds, _bitrateFrameLimit, _qualityQp;
+    private VideoRateControlPreference _rateControl;
+    private QualityVideoBudget? _qualityBudget;
+    private readonly Action<string>? _diagnostic;
+    private readonly bool _failDuringEncodeForVerification;
+    private bool _awaitingKeyframe = true;
+    private bool _disposed;
+    private readonly SoftwareEncodeRate _softwareEncodeRate = new();
+    private readonly bool _scaled;
+    private readonly int _videoGeneration;
+    private byte[]? _readbackBuffer;
+    private byte[]? _scaledBuffer;
+    private long _sequence;
+    private readonly long _origin = Stopwatch.GetTimestamp();
 
     public int EffectiveFramesPerSecond => Math.Min(_bitrateFrameLimit, _softwareEncodeRate.Limit);
     internal EncoderRateControl? ReadRateControl() => _encoder?.ReadRateControl();
@@ -61,7 +64,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
         if (capture is DxgiCaptureBackend dxgi) dxgi.SetFrameRateHint(fps);
     }
 
-    H264Encoder OpenEncoder()
+    private H264Encoder OpenEncoder()
     {
         H264Encoder created;
         try
@@ -79,7 +82,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
         return created;
     }
 
-    H264Encoder CreateEncoder(bool hardware)
+    private H264Encoder CreateEncoder(bool hardware)
     {
         var created = new H264Encoder(hardware ? _capture as DxgiCaptureBackend : null,
             _region.VideoRegion.Width, _region.VideoRegion.Height, hardware, _fps, _bitrate, _gopSeconds,

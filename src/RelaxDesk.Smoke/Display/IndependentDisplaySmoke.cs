@@ -1,12 +1,20 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
+
+namespace RelaxDesk.Smoke.Display;
 
 internal static class IndependentDisplaySmoke
 {
-    const int Width = 3840, Height = 2160;
+    private const int Width = 3840, Height = 2160;
 
     public static void RunQualityBudget()
     {
@@ -38,10 +46,10 @@ internal static class IndependentDisplaySmoke
         Console.WriteLine("PASS independent CQ reached its 100 kbit/s budget and recovered with a CBR keyframe and a 6 FPS ceiling");
     }
 
-    sealed class BudgetCapture(int width, int height) : ICaptureBackend
+    private sealed class BudgetCapture(int width, int height) : ICaptureBackend
     {
-        readonly byte[] _pixels = new byte[width * height * 4];
-        static readonly CaptureMetadata Metadata = new(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []);
+        private readonly byte[] _pixels = new byte[width * height * 4];
+        private static readonly CaptureMetadata Metadata = new(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []);
 
         public string Name => "quality-budget-fixture";
         public CapturedFrame Capture(int timeoutMilliseconds = 100) => new(width, height, _pixels, Metadata);
@@ -51,11 +59,11 @@ internal static class IndependentDisplaySmoke
             var colors = new byte[width / 8 * (height / 8)];
             new Random(42).NextBytes(colors);
             for (int y = 0; y < height; y++)
-                for (int x = 0; x < width; x++)
-                {
-                    int index = (y * width + x) * 4;
-                    _pixels[index] = _pixels[index + 1] = _pixels[index + 2] = colors[y / 8 * (width / 8) + x / 8];
-                }
+            for (int x = 0; x < width; x++)
+            {
+                int index = (y * width + x) * 4;
+                _pixels[index] = _pixels[index + 1] = _pixels[index + 2] = colors[y / 8 * (width / 8) + x / 8];
+            }
         }
 
         public void Clear() => Array.Clear(_pixels);
@@ -66,7 +74,7 @@ internal static class IndependentDisplaySmoke
         => Run(physical: new WindowsDisplaySelection(null), softwareScaled: softwareScaled, failHardware: failHardware,
             failDuringEncode: failDuringEncode).GetAwaiter().GetResult();
 
-    static MediaFrame[] CapturePhysical(WindowsDisplaySelection selection, DisplayWindowRegion region, bool softwareScaled,
+    private static MediaFrame[] CapturePhysical(WindowsDisplaySelection selection, DisplayWindowRegion region, bool softwareScaled,
         CancellationToken cancellation, bool failHardware, bool failDuringEncode)
     {
         WindowsSessionAccess.EnsureAllowed();
@@ -74,11 +82,11 @@ internal static class IndependentDisplaySmoke
         bool verifySoftwarePacing = softwareScaled && !failDuringEncode;
         int fps = verifySoftwarePacing ? 144 : 30;
         using (ICaptureBackend capture = verifySoftwarePacing || selection.RequiresGdi
-            ? new GdiCaptureBackend(selection) : new DxgiCaptureBackend(selection.Device))
+                   ? new GdiCaptureBackend(selection) : new DxgiCaptureBackend(selection.Device))
         using (var encoder = new DisplayCaptureEncoder(capture, region,
-            hardware: capture is DxgiCaptureBackend, fps, bitrate: 8_000_000, videoGeneration: 1,
-            gopSeconds: 0, diagnostic: message => fallback = message, failHardwareForVerification: failHardware,
-            failDuringEncodeForVerification: failDuringEncode))
+                   hardware: capture is DxgiCaptureBackend, fps, bitrate: 8_000_000, videoGeneration: 1,
+                   gopSeconds: 0, diagnostic: message => fallback = message, failHardwareForVerification: failHardware,
+                   failDuringEncodeForVerification: failDuringEncode))
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             MediaFrame? frame = null;
@@ -184,7 +192,7 @@ internal static class IndependentDisplaySmoke
             {
                 byte[]? decoded = decoder?.Decode(frame.Data, frame.Timestamp100Ns);
                 if (physical is null ? !DecodedColorMatches(frame, red) :
-                    !frame.KeyFrame || decoded?.Length != frame.Width * frame.Height * 4)
+                        !frame.KeyFrame || decoded?.Length != frame.Width * frame.Height * 4)
                     throw new IOException($"Decoded frame did not match its bound display: {displayId}");
             }
             if (failDuringEncode)
@@ -192,7 +200,7 @@ internal static class IndependentDisplaySmoke
         }
     }
 
-    static MediaFrame Encode(bool red)
+    private static MediaFrame Encode(bool red)
     {
         using var encoder = new H264Encoder(null, Width, Height, hardware: false, fps: 30, bitrate: 8_000_000);
         var pixels = new byte[Width * Height * 4];
@@ -206,7 +214,7 @@ internal static class IndependentDisplaySmoke
             encoded.Data, DisplayGeneration: 1, VideoGeneration: 1);
     }
 
-    static bool DecodedColorMatches(MediaFrame frame, bool red)
+    private static bool DecodedColorMatches(MediaFrame frame, bool red)
     {
         using var decoder = new H264Decoder(Width, Height, hardware: false);
         var pixels = decoder.Decode(frame.Data, frame.Timestamp100Ns) ?? throw new IOException("Missing decoded independent frame");

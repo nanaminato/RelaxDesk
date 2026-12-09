@@ -1,4 +1,4 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Mobile.Media;
 
 internal static class AndroidQueueBurstTests

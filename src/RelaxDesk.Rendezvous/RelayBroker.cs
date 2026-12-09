@@ -2,6 +2,9 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Rendezvous;
 
@@ -33,11 +36,11 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    readonly Lock _sync = new();
-    readonly Dictionary<string, (string DeviceId, long Created)> _grants = [];
-    readonly Dictionary<string, Host> _hosts = [];
-    readonly Dictionary<string, Group> _groups = [];
-    readonly Dictionary<string, Tunnel> _pending = [];
+    private readonly Lock _sync = new();
+    private readonly Dictionary<string, (string DeviceId, long Created)> _grants = [];
+    private readonly Dictionary<string, Host> _hosts = [];
+    private readonly Dictionary<string, Group> _groups = [];
+    private readonly Dictionary<string, Tunnel> _pending = [];
 
     public string? Authorize(string deviceId)
     {
@@ -165,7 +168,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         tunnel.Done.TrySetResult();
     }
 
-    void RemoveHost(Host host)
+    private void RemoveHost(Host host)
     {
         _hosts.Remove(host.Id);
         host.Offers.Writer.TryComplete();
@@ -173,7 +176,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
             if (ReferenceEquals(group.Host, host)) RemoveGroup(token);
     }
 
-    void RemoveGroup(string token)
+    private void RemoveGroup(string token)
     {
         if (!_groups.Remove(token, out var group)) return;
         foreach (var (ticket, tunnel) in _pending)
@@ -181,7 +184,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         _ = group.Lifetime.CancelAsync();
     }
 
-    void Sweep()
+    private void Sweep()
     {
         foreach (var (token, grant) in _grants)
             if (time.GetElapsedTime(grant.Created) >= TimeSpan.FromSeconds(30)) _grants.Remove(token);
@@ -189,5 +192,5 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
             if (!group.ControlOpened && time.GetElapsedTime(group.Created) >= TimeSpan.FromSeconds(25)) RemoveGroup(token);
     }
 
-    static string Token() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private static string Token() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 }

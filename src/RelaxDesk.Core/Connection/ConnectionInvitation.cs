@@ -1,11 +1,12 @@
-using RelaxDesk.Core.Localization;
 using System.Net;
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Localization;
+
+namespace RelaxDesk.Core.Connection;
 
 // One-session secret. Never log or persist the complete invitation.
 public sealed record ConnectionInvitation(string Host, int Port, string Fingerprint, string Token)
 {
-    static bool Hex(string value, int length) => value.Length == length && value.All(c => char.IsAsciiHexDigit(c));
+    private static bool Hex(string value, int length) => value.Length == length && value.All(c => char.IsAsciiHexDigit(c));
     public static ConnectionInvitation Parse(string text)
     {
         if (text.Length > 1024 || !Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != "relaxdesk" || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || uri.AbsolutePath != "/"

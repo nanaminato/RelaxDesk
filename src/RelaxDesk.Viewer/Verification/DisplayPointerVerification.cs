@@ -4,10 +4,14 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
@@ -46,7 +50,7 @@ public sealed partial class ViewerWindow
                     var regions = independent ? DisplayWindowLayout.CalculateIndependent(info) : DisplayWindowLayout.Calculate(info);
                     var blank = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
                     owner.OpenDisplayWindow(regions.Single(region => region.DisplayId == extension.Id), gpu ? null : blank, independent);
-                    var view = owner._displayWindows.Single();
+                    var view = Enumerable.Single<ViewerWindow.DisplayWindow>(owner._displayWindows);
                     view.IndependentFrame = independent;
                     view.IndependentVideoGeneration = owner.CurrentIndependentVideoGeneration;
                     await Activate(view.Window);
@@ -104,7 +108,7 @@ public sealed partial class ViewerWindow
         };
         app.Run(owner);
 
-        async Task VerifyVideoChange(DisplayWindow view)
+        async Task VerifyVideoChange(ViewerWindow.DisplayWindow view)
         {
             var model = owner._videoSettingsSession!;
             var hostVideo = new HostVideoSettings();
@@ -155,11 +159,11 @@ public sealed partial class ViewerWindow
         {
             window.Activate();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Require(window.IsActive && GetForegroundWindow() == new WindowInteropHelper(window).Handle,
+            Require(window.IsActive && ViewerWindow.GetForegroundWindow() == new WindowInteropHelper(window).Handle,
                 "The owned verification window did not become foreground");
         }
 
-        static void SendPointer(DisplayWindow view)
+        static void SendPointer(ViewerWindow.DisplayWindow view)
         {
             var center = new Point(view.Surface.ActualWidth / 2, view.Surface.ActualHeight / 2);
             if (view.Native is { } native)

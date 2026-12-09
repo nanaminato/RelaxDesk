@@ -1,18 +1,21 @@
 using System.IO.Pipes;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.Broker;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.AdminInput;
 
 public sealed class ServiceDesktopConnection : IDisposable
 {
-    readonly NamedPipeServerStream _pipe;
-    readonly string _binding;
-    readonly SemaphoreSlim _reader = new(1);
-    readonly object _desktopState = new();
-    readonly Action _failed;
-    long _sequence, _epoch, _inputEpoch;
-    int _closed, _kind = (int)ServiceDesktopKind.Transition;
+    private readonly NamedPipeServerStream _pipe;
+    private readonly string _binding;
+    private readonly SemaphoreSlim _reader = new(1);
+    private readonly object _desktopState = new();
+    private readonly Action _failed;
+    private long _sequence, _epoch, _inputEpoch;
+    private int _closed, _kind = (int)ServiceDesktopKind.Transition;
     public long Epoch => Interlocked.Read(ref _epoch);
     public long InputEpoch => Interlocked.Read(ref _inputEpoch);
     public DisplaySessionInfo? ConsoleTopology { get; private set; }
@@ -29,7 +32,8 @@ public sealed class ServiceDesktopConnection : IDisposable
     {
         if (!TryConfirmDisplayed(displayedEpoch)) throw new IOException("Unobserved desktop epoch cannot accept input");
     }
-    ServiceDesktopConnection(NamedPipeServerStream pipe, Guid grant, Action failed)
+
+    private ServiceDesktopConnection(NamedPipeServerStream pipe, Guid grant, Action failed)
     { this._pipe = pipe; _binding = grant.ToString("N"); this._failed = failed; }
 
     internal static async Task<ServiceDesktopConnection> Accept(NamedPipeServerStream pipe, Guid grant,

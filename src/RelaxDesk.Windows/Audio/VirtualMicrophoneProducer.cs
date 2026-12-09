@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Audio;
 
 // Only the broker may open the producer handle. The kernel dispatcher must
 // verify the handle context and must revoke the epoch on file cleanup.
@@ -14,13 +14,15 @@ internal sealed class VirtualMicrophoneProducer : IDisposable
     // CTL_CODE(FILE_DEVICE_UNKNOWN, 0x840, METHOD_BUFFERED, FILE_WRITE_ACCESS).
     internal const uint SubmitControlCode = 0x0022A100;
 
-    readonly Request _submit;
-    readonly IDisposable _owner;
-    readonly ulong _generation;
-    readonly Lock _sync = new();
-    readonly byte[] _request = new byte[VirtualMicrophoneProducerProtocol.HeaderBytes +
-        MicrophoneProtocol.SamplesPerFrame * sizeof(short)];
-    bool _disposed;
+    private readonly Request _submit;
+    private readonly IDisposable _owner;
+    private readonly ulong _generation;
+    private readonly Lock _sync = new();
+
+    private readonly byte[] _request = new byte[VirtualMicrophoneProducerProtocol.HeaderBytes +
+                                                MicrophoneProtocol.SamplesPerFrame * sizeof(short)];
+
+    private bool _disposed;
 
     internal VirtualMicrophoneProducer(SafeFileHandle brokerHandle, ulong generation)
         : this(bytes => Send(brokerHandle, bytes), brokerHandle, generation) { }
@@ -58,7 +60,7 @@ internal sealed class VirtualMicrophoneProducer : IDisposable
         }
     }
 
-    void Lifecycle(byte operation)
+    private void Lifecycle(byte operation)
     {
         var header = _request.AsSpan(0, VirtualMicrophoneProducerProtocol.HeaderBytes);
         VirtualMicrophoneProducerProtocol.Lifecycle(header, operation, _generation);
@@ -77,7 +79,7 @@ internal sealed class VirtualMicrophoneProducer : IDisposable
         }
     }
 
-    static unsafe void Send(SafeFileHandle handle, ReadOnlySpan<byte> bytes)
+    private static unsafe void Send(SafeFileHandle handle, ReadOnlySpan<byte> bytes)
     {
         fixed (byte* payload = bytes)
         {
@@ -88,6 +90,6 @@ internal sealed class VirtualMicrophoneProducer : IDisposable
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern unsafe bool DeviceIoControl(SafeFileHandle handle, uint code, byte* input, uint inputBytes,
+    private static extern unsafe bool DeviceIoControl(SafeFileHandle handle, uint code, byte* input, uint inputBytes,
         nint output, uint outputBytes, out uint returned, nint overlapped);
 }

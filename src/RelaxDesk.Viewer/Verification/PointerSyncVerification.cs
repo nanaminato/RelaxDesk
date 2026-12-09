@@ -4,10 +4,12 @@ using System.Net;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Input;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {

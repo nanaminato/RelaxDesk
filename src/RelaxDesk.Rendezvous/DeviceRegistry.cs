@@ -2,15 +2,16 @@ using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using RelaxDesk.Core;
+using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Rendezvous;
 
 internal sealed class DeviceRegistry : IDisposable
 {
-    const int MaxDevices = 100_000;
-    readonly FileStream _storeLock;
-    readonly SqliteConnection _database;
-    readonly Func<int> _nextId;
+    private const int MaxDevices = 100_000;
+    private readonly FileStream _storeLock;
+    private readonly SqliteConnection _database;
+    private readonly Func<int> _nextId;
 
     public Guid ServerId { get; }
 
@@ -75,13 +76,13 @@ internal sealed class DeviceRegistry : IDisposable
     public void Revoke(string publicKey) =>
         Execute("UPDATE devices SET revoked = 1 WHERE public_key = $key", ("$key", publicKey));
 
-    int Execute(string sql, params (string Name, string Value)[] parameters)
+    private int Execute(string sql, params (string Name, string Value)[] parameters)
     {
         using var command = Command(sql, parameters);
         return command.ExecuteNonQuery();
     }
 
-    SqliteCommand Command(string sql, params (string Name, string Value)[] parameters)
+    private SqliteCommand Command(string sql, params (string Name, string Value)[] parameters)
     {
         var command = _database.CreateCommand();
         command.CommandText = sql;

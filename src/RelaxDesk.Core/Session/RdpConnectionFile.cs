@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Session;
 
 /// <summary>
 /// Builds the minimal .rdp file used to reconnect an existing Windows session

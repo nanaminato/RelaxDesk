@@ -1,12 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public sealed class HostVideoPolicyStore(string file)
 {
-    static readonly JsonSerializerOptions Options = new()
+    private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNameCaseInsensitive = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -15,7 +15,7 @@ public sealed class HostVideoPolicyStore(string file)
         WriteIndented = true
     };
 
-    readonly string _path = Path.GetFullPath(file);
+    private readonly string _path = Path.GetFullPath(file);
 
     public static HostVideoPolicyStore CurrentUser() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

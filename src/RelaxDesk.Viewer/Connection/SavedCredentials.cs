@@ -1,25 +1,26 @@
 using RelaxDesk.SharedUI;
 using System.ComponentModel;
-using RelaxDesk.Core;
-using System.Windows;
-using System.Windows.Controls;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    ViewerCredentialStore? _credentialStore;
-    bool _loadingCredential;
-    string? _credentialEndpoint;
-    static string RelayStorageKey(DeviceRelayTarget route) =>
+    private ViewerCredentialStore? _credentialStore;
+    private bool _loadingCredential;
+    private string? _credentialEndpoint;
+
+    private static string RelayStorageKey(DeviceRelayTarget route) =>
         $"relay:{route.Directory.Origin.AbsoluteUri}:{route.Directory.ServerId:D}:{route.DeviceId}";
 
-    string? CurrentCredentialEndpoint() => _relayTarget is { } route ? RelayStorageKey(route) :
+    private string? CurrentCredentialEndpoint() => _relayTarget is { } route ? RelayStorageKey(route) :
         int.TryParse(port.Text, out int number) && ConnectionHistory.TryEndpoint(host.Text.Trim(), number, out var endpoint)
             ? endpoint.ToString() : null;
 
-    void ConfigureSavedCredentials()
+    private void ConfigureSavedCredentials()
     {
         if (!App.VerificationMode) _credentialStore = new();
         host.TextChanged += (_, _) => LoadSavedCredential(endpointChanged: true);
@@ -41,9 +42,10 @@ public sealed partial class ViewerWindow
         };
         Loaded += (_, _) => LoadSavedCredential(endpointChanged: true);
     }
-    static bool CredentialError(Exception error) => error is Win32Exception or System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException;
 
-    void LoadSavedCredential(bool endpointChanged)
+    private static bool CredentialError(Exception error) => error is Win32Exception or System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException;
+
+    private void LoadSavedCredential(bool endpointChanged)
     {
         if (_loadingCredential || _connectionRun is not null) return;
         string? endpoint = CurrentCredentialEndpoint();
@@ -61,7 +63,8 @@ public sealed partial class ViewerWindow
         catch (Exception error) when (CredentialError(error)) { LocalizedText.Bind(status,"Text","Ui.SavedCredentials.Text099"); }
         finally { _loadingCredential = false; }
     }
-    void SaveConnectedCredential(ConnectionTarget target, bool remember)
+
+    private void SaveConnectedCredential(ConnectionTarget target, bool remember)
     {
         if (target.UserName is null) return;
         string endpoint = target.Relay is { } route ? RelayStorageKey(route) :

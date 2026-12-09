@@ -4,36 +4,26 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Clipboard;
 
-namespace RelaxDesk.Viewer;
-
-public sealed partial class ViewerWindow
-{
-    void ShowClipboardPaste(ClipboardPasteProgress paste, bool sending, CancellationToken session)
-    {
-        _ = Dispatcher.BeginInvoke(() =>
-        {
-            if (!session.IsCancellationRequested && IsVisible)
-                new ClipboardPasteWindow(this, paste, sending, session).Show();
-        });
-    }
-}
+namespace RelaxDesk.Viewer.Clipboard;
 
 internal sealed class ClipboardPasteWindow : Window
 {
-    const int ExtendedStyle = -20, NoActivate = 0x08000000, MouseActivate = 0x0021;
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(nint window, int index);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetWindowLong(nint window, int index, int style);
+    private const int ExtendedStyle = -20, NoActivate = 0x08000000, MouseActivate = 0x0021;
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(nint window, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static extern int SetWindowLong(nint window, int index, int style);
 
-    readonly ClipboardPasteProgress _paste;
-    readonly bool _sending;
-    readonly CancellationToken _session;
-    readonly DispatcherTimer _timer;
-    readonly ProgressBar _bar = new() { Height = 8, Maximum = 100, Margin = new(0, 12, 0, 10) };
-    readonly TextBlock _detail = new() { TextWrapping = TextWrapping.Wrap };
-    readonly Button _cancel = new() { MinWidth = 94, Padding = new(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 0, 0) };
-    long _finishedAt = -1;
+    private readonly ClipboardPasteProgress _paste;
+    private readonly bool _sending;
+    private readonly CancellationToken _session;
+    private readonly DispatcherTimer _timer;
+    private readonly ProgressBar _bar = new() { Height = 8, Maximum = 100, Margin = new(0, 12, 0, 10) };
+    private readonly TextBlock _detail = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button _cancel = new() { MinWidth = 94, Padding = new(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 0, 0) };
+    private long _finishedAt = -1;
 
     internal ClipboardPasteWindow(Window owner, ClipboardPasteProgress paste, bool sending, CancellationToken session)
     {
@@ -71,16 +61,16 @@ internal sealed class ClipboardPasteWindow : Window
         Refresh();
     }
 
-    static nint KeepFocus(nint window, int message, nint wParam, nint lParam, ref bool handled)
+    private static nint KeepFocus(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
         if (message != MouseActivate) return 0;
         handled = true;
         return 3; // MA_NOACTIVATE delivers the click without changing focus.
     }
 
-    static string Text(string key) => Strings.Get("Ui.ClipboardPaste." + key);
+    private static string Text(string key) => Strings.Get("Ui.ClipboardPaste." + key);
 
-    void Refresh()
+    private void Refresh()
     {
         if (_session.IsCancellationRequested) { if (IsVisible) Close(); return; }
         var state = _paste.Current;

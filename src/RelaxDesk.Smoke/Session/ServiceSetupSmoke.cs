@@ -1,18 +1,23 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.AccessControl;
-using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text.Json;
-using System.Runtime.InteropServices;
-using System.Buffers.Binary;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Session;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Deployment;
+using RelaxDesk.Smoke.Support;
+
+namespace RelaxDesk.Smoke.Session;
 
 internal static class ServiceSetupSmoke
 {
-    [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle OpenDirectory(string path,uint access,uint share,nint security,uint disposition,uint flags,nint template);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern bool DeviceIoControl(SafeFileHandle file,uint code,byte[] input,uint length,nint output,uint bytes,out uint returned,nint overlapped);
+    [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern SafeFileHandle OpenDirectory(string path,uint access,uint share,nint security,uint disposition,uint flags,nint template);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool DeviceIoControl(SafeFileHandle file,uint code,byte[] input,uint length,nint output,uint bytes,out uint returned,nint overlapped);
     internal static void Junction(string path,string target)
     {
         Directory.CreateDirectory(path);using var handle=OpenDirectory(@"\\?\"+Path.GetFullPath(path),0x40000000,0,0,3,0x02200000,0);
@@ -23,21 +28,23 @@ internal static class ServiceSetupSmoke
         substitute.CopyTo(buffer,16);printable.CopyTo(buffer,16+substitute.Length+2);
         if(!DeviceIoControl(handle,0x900A4,buffer,(uint)buffer.Length,0,0,out _,0))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Fixture junction unavailable");
     }
-    sealed class FakeServices:IServiceRegistrationStore
+
+    private sealed class FakeServices:IServiceRegistrationStore
     {
         internal ServiceRegistration? Current;
         internal int Writes,Stops,Starts,Creates;
         internal bool HoldDeletion,FailNextStart;
         public ServiceRegistration? Read()=>Current;
         public void Create(string command,string owner){if(Current is not null)throw new IOException("Collision");Creates++;Writes++;Current=new(command,@"NT AUTHORITY\LocalService",16,3,1,BrokerServiceSecurity.Descriptor(owner));}
-        void Expected(ServiceRegistration expected){if(Current is null||Current.Command!=expected.Command||Current.Startup!=expected.Startup)throw new SecurityException("Concurrent fixture modification");}
+        private void Expected(ServiceRegistration expected){if(Current is null||Current.Command!=expected.Command||Current.Startup!=expected.Startup)throw new SecurityException("Concurrent fixture modification");}
         public void Configure(ServiceRegistration expected,string command,uint startup){Expected(expected);Writes++;Current=Current! with{Command=command,Startup=startup};}
         public async Task Stop(ServiceRegistration expected,CancellationToken ct){await Task.Yield();Expected(expected);ct.ThrowIfCancellationRequested();Writes++;Stops++;Current=Current! with{State=1};}
         public async Task Start(ServiceRegistration expected,CancellationToken ct){await Task.Yield();Expected(expected);ct.ThrowIfCancellationRequested();Writes++;Starts++;if(FailNextStart){FailNextStart=false;throw new IOException("Injected startup failure");}Current=Current! with{State=4};}
         public void Delete(ServiceRegistration expected){Expected(expected);Writes++;Current=Current! with{PendingDelete=true,State=1};}
         public async Task<bool> WaitDeleted(CancellationToken ct){await Task.Yield();ct.ThrowIfCancellationRequested();if(HoldDeletion)return false;Current=null;return true;}
     }
-    sealed class InputTaskFixture : IAdminInputTaskRegistration
+
+    private sealed class InputTaskFixture : IAdminInputTaskRegistration
     {
         public HashSet<string> Registered { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -111,8 +118,8 @@ internal static class ServiceSetupSmoke
             .GetAccessRules(true, false, typeof(SecurityIdentifier)).OfType<FileSystemAccessRule>()
             .Single(rule => rule.IdentityReference.Equals(parentReader));
         Check(parentRule.AccessControlType == AccessControlType.Allow && parentRule.InheritanceFlags == InheritanceFlags.None &&
-            parentRule.FileSystemRights == (FileSystemRights.ReadPermissions | FileSystemRights.ReadAttributes |
-                FileSystemRights.Traverse | FileSystemRights.Synchronize));
+              parentRule.FileSystemRights == (FileSystemRights.ReadPermissions | FileSystemRights.ReadAttributes |
+                                              FileSystemRights.Traverse | FileSystemRights.Synchronize));
         var inputTasks = new InputTaskFixture();
         var setup=new ServiceSetupTransaction(files,services,()=>true,point=>{if(point==fault)throw new IOException("Injected "+point);},inputTasks);
         var plan=await setup.Install(first,own,null,false,true,CancellationToken.None);

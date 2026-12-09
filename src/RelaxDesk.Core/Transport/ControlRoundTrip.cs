@@ -1,9 +1,11 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public sealed class ControlRoundTrip(TimeProvider? time=null)
 {
-    readonly TimeProvider _clock=time??TimeProvider.System;readonly object _sync=new();
-    readonly Dictionary<long,long> _sent=new();long _newest;
+    private readonly TimeProvider _clock=time??TimeProvider.System;
+    private readonly object _sync=new();
+    private readonly Dictionary<long,long> _sent=new();
+    private long _newest;
     public const int Capacity=4;
     public void Sent(long sequence)
     {

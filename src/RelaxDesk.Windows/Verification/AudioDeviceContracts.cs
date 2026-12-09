@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class AudioDeviceContracts
 {

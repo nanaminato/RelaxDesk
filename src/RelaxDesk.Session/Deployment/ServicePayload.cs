@@ -1,15 +1,14 @@
 using System.Reflection.PortableExecutable;
-using System.Security;
 using System.Text.Json;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Deployment;
 
 internal sealed class ServicePayload
 {
     internal string Source{get;}
     internal string Version{get;}
     internal ServiceFileEntry[] Entries{get;}
-    ServicePayload(string source,string version,ServiceFileEntry[] entries){Source=source;Version=version;Entries=entries;}
+    private ServicePayload(string source,string version,ServiceFileEntry[] entries){Source=source;Version=version;Entries=entries;}
     internal static bool IsWorkerFile(string path) => path.StartsWith("ElevatedInput/", StringComparison.Ordinal);
     internal static ServicePayload Read(string packageRoot)
     {

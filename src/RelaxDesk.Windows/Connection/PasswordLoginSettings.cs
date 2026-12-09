@@ -1,16 +1,16 @@
-using RelaxDesk.Core.Localization;
-using System.Text.Json;
 using System.Net;
+using System.Text.Json;
 using Microsoft.Win32;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Localization;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public static class PasswordLoginSettings
 {
-    const string HostKey = @"Software\RelaxDesk\HostLogin";
-    const string DeviceCredentialKey = @"Software\RelaxDesk\DeviceCredentialsV6";
-    const string ViewerKey = @"Software\RelaxDesk\VerifiedServerPinsV6";
+    private const string HostKey = @"Software\RelaxDesk\HostLogin";
+    private const string DeviceCredentialKey = @"Software\RelaxDesk\DeviceCredentialsV6";
+    private const string ViewerKey = @"Software\RelaxDesk\VerifiedServerPinsV6";
 
     public static PasswordVerifier? Read()
     {

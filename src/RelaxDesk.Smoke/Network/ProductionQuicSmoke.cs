@@ -2,8 +2,16 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Transport;
+
+namespace RelaxDesk.Smoke.Network;
 
 internal static class ProductionQuicSmoke
 {
@@ -38,7 +46,7 @@ internal static class ProductionQuicSmoke
         await Verify(host, NetworkMode.Udp, false, null, null, noHostUdp: true);
     }
 
-    static async Task Verify(string host, NetworkMode mode, bool hideUdp, string? transport, string? fallback, bool interrupt = false, bool silent = false, bool simulateLoss = false, bool shapeUdp = false, bool persistentLoss = false, bool noLocalUdp = false, bool incompleteFrames = false, bool oversized = false, bool noHostUdp = false, bool verifyBitratePacing = false, bool delayUdp = false)
+    private static async Task Verify(string host, NetworkMode mode, bool hideUdp, string? transport, string? fallback, bool interrupt = false, bool silent = false, bool simulateLoss = false, bool shapeUdp = false, bool persistentLoss = false, bool noLocalUdp = false, bool incompleteFrames = false, bool oversized = false, bool noHostUdp = false, bool verifyBitratePacing = false, bool delayUdp = false)
     {
         var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
@@ -47,7 +55,7 @@ internal static class ProductionQuicSmoke
         bool h264 = noHostUdp || interrupt || simulateLoss || shapeUdp || persistentLoss || hideUdp && mode == NetworkMode.Auto;
         bool exerciseAudio = oversized || hideUdp && mode == NetworkMode.Auto;
         using var process = Process.Start(ChildProcess.Create(host, "127.0.0.1", port.ToString(), noHostUdp ? "test-udp-unavailable" : oversized ? "test-oversized-udp" : exerciseAudio ? "test-audio" : silent ? "test-video-settings-static" : h264 ? "test-software" : "test-deflate"))
-            ?? throw new IOException("Host launch failed");
+                            ?? throw new IOException("Host launch failed");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(hideUdp && mode == NetworkMode.Auto ? 70 :
             delayUdp ? 40 : simulateLoss || oversized ? 30 : persistentLoss ? 25 : 18));
         InterruptibleDatagrams? liveDatagrams = null;
@@ -119,7 +127,7 @@ internal static class ProductionQuicSmoke
             await process.StandardInput.FlushAsync(ct);
             try { await handshake; }
             catch (UdpMediaUnavailableException error) when (transport is null &&
-                error.Reason == (noHostUdp ? UdpMediaFailure.HostUnavailable : UdpMediaFailure.AttachmentFailed))
+                                                             error.Reason == (noHostUdp ? UdpMediaFailure.HostUnavailable : UdpMediaFailure.AttachmentFailed))
             {
                 viewer.Dispose();
                 await process.WaitForExitAsync(ct);
@@ -365,14 +373,14 @@ internal static class ProductionQuicSmoke
                 var shapedStatistics = viewer.ReadVideoNetworkStatistics();
                 if (relay.Shaped < 16 || relay.ReorderedPairs == 0 || later.Sequence <= frame.Sequence ||
                     viewer.Video.TransportName != "UDP" || shapedStatistics is not
-                    { Frames.FrameArrivalJitterMs: > 0, Quic.ReorderedPackets: > 0 })
+                        { Frames.FrameArrivalJitterMs: > 0, Quic.ReorderedPackets: > 0 })
                     throw new IOException("Shaped UDP did not deliver advancing frames and jitter statistics");
                 Console.WriteLine($"PASS shaped UDP {UdpLossRelay.ShapedBytesPerSecond} B/s cap, 8/20 ms delay pulses, shaped_packets={relay.Shaped}, reordered_pairs={relay.ReorderedPairs}, QUIC_reordered={shapedStatistics.Value.Quic!.Value.ReorderedPackets}, advancing H.264 and jitter statistics");
             }
             if (relay is not null && simulateLoss)
             {
                 if (verifyBitratePacing && (viewer.VideoSettings != new VideoSettings(48, 800_000, 1) ||
-                    observedEncoder is not { BitratePacingLimited: false, TargetBitrate: 800_000 }))
+                                            observedEncoder is not { BitratePacingLimited: false, TargetBitrate: 800_000 }))
                     throw new IOException("Initial QUIC frame rate was not using the negotiated bitrate");
                 relay.EnableLoss();
                 long sequence = 1;
@@ -419,13 +427,13 @@ internal static class ProductionQuicSmoke
                 healthyDeadline.CancelAfter(TimeSpan.FromSeconds(14));
                 do { adjustment = await process.StandardOutput.ReadLineAsync(healthyDeadline.Token); }
                 while (adjustment is not null && !adjustment.Contains(verifyBitratePacing
-                    ? "target=680000 ceiling=800000 applied=True" : "target=6800000 ceiling=8000000 applied=True", StringComparison.Ordinal));
+                           ? "target=680000 ceiling=800000 applied=True" : "target=6800000 ceiling=8000000 applied=True", StringComparison.Ordinal));
                 if (adjustment is null || viewer.Video.TransportName != "UDP" || (await viewer.Video.Read(ct)).Sequence <= frame.Sequence)
                     throw new IOException("The running H.264 encoder did not recover bitrate on the healthy UDP path");
                 if (verifyBitratePacing)
                 {
                     for (int attempt = 0; attempt < 12 &&
-                        observedEncoder is not { TargetBitrate: >= 680_000, FrameRateLimit: > 37, VideoGeneration: 1 }; attempt++)
+                                          observedEncoder is not { TargetBitrate: >= 680_000, FrameRateLimit: > 37, VideoGeneration: 1 }; attempt++)
                     {
                         await Task.Delay(100, ct);
                         await Wire.Write(viewer.Control, new("ping-v2", ++sequence), ct);
@@ -548,9 +556,10 @@ internal static class ProductionQuicSmoke
             if (!process.HasExited) process.Kill(true);
         }
     }
-    sealed class InterruptibleDatagrams(WindowsQuicDatagrams inner) : IQuicDatagrams, IQuicPathStatistics
+
+    private sealed class InterruptibleDatagrams(WindowsQuicDatagrams inner) : IQuicDatagrams, IQuicPathStatistics
     {
-        int _heartbeats, _videoFragments;
+        private int _heartbeats, _videoFragments;
         public int Heartbeats => Volatile.Read(ref _heartbeats);
         public int VideoFragments => Volatile.Read(ref _videoFragments);
         public bool Interrupted { get; set; }

@@ -1,13 +1,15 @@
 using System.Security.Authentication;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // Binding for the reliable-stream transport probe. The admission owner issues
 // these per connection after approval; the QUIC certificate alone grants no channel.
 internal sealed class QuicStreamClaims(IReadOnlyDictionary<SessionStreamKind, SessionTicket> tickets)
 {
-    const string Claim = "quic-stream-bind-v1";
-    const string Accepted = "quic-stream-bound-v1";
+    private const string Claim = "quic-stream-bind-v1";
+    private const string Accepted = "quic-stream-bound-v1";
 
     public static async Task Bind(Stream stream, SessionStreamKind kind, string ticket, CancellationToken cancellation)
     {

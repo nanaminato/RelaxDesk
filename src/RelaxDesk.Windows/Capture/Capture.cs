@@ -1,5 +1,9 @@
 using System.Diagnostics;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Interop;
+using RelaxDesk.Windows.Session;
+
+namespace RelaxDesk.Windows.Capture;
 
 public enum CaptureChangeKind { DesktopChanged, PointerOnly, Unchanged, Unknown }
 
@@ -37,8 +41,8 @@ public interface ICaptureBackend : IDisposable
 
 public sealed class GdiCaptureBackend : ICaptureBackend
 {
-    readonly Desktop _desktop;
-    CapturedFrame? _cached;
+    private readonly Desktop _desktop;
+    private CapturedFrame? _cached;
     public GdiCaptureBackend(WindowsDisplaySelection? selection=null)=>_desktop=new(selection);
     public string Name => "gdi";
     public CapturedFrame? Capture(int timeoutMilliseconds = 100)
@@ -58,21 +62,23 @@ public sealed class GdiCaptureBackend : ICaptureBackend
 
 public sealed class DxgiCaptureBackend : ICaptureBackend
 {
-    CapturedFrame? _cached;
-    byte[]? _cachedReadback;
-    byte[]? _pointerShape;
-    readonly bool _reusePointerShape;
-    uint _frameRateHint;
-    bool _captureCopyMetricsAvailable = true;
-    bool? _usesWindowsGraphicsCapture;
-    WindowsCursorShape? _windowsCursor;
-    sealed class Context : ThreadOwned
+    private CapturedFrame? _cached;
+    private byte[]? _cachedReadback;
+    private byte[]? _pointerShape;
+    private readonly bool _reusePointerShape;
+    private uint _frameRateHint;
+    private bool _captureCopyMetricsAvailable = true;
+    private bool? _usesWindowsGraphicsCapture;
+    private WindowsCursorShape? _windowsCursor;
+
+    private sealed class Context : ThreadOwned
     {
         public Context(string? device) {if(device is null)NativeMethods.Check(NativeMethods.rd_capture_create(out Handle));else NativeMethods.Check(NativeMethods.rd_capture_create_display(device,out Handle));}
         internal nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_capture_destroy(handle);
     }
-    readonly Context _context;
+
+    private readonly Context _context;
     public DxgiCaptureBackend(string? device=null, bool reusePointerShape=false)
     {
         WindowsDesktopSwitch.SyncThreadToInputDesktop();
@@ -101,7 +107,8 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
         if (_cached.Metadata.PointerType == CaptureMetadata.HostManagedPointer) return _cached.Metadata;
         return (_windowsCursor ??= new()).Sample();
     }
-    byte[] Blob(uint kind, byte[]? previous = null)
+
+    private byte[] Blob(uint kind, byte[]? previous = null)
     {
         NativeMethods.Check(NativeMethods.rd_capture_blob(_context.Value, kind, out var data, out var bytes));
         return NativeMethods.Copy(data, bytes, previous);

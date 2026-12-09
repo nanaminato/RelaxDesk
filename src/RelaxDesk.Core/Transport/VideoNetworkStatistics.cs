@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public readonly record struct QuicPathStatistics(uint RttMicroseconds, uint RttVariationMicroseconds,
     ulong ReceivedPackets, ulong ReorderedPackets, ulong ReceiverQueueDrops, QuicSendStatistics? Send = null);

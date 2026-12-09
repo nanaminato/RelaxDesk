@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Media;
 
 public sealed record VideoSettings(int FramesPerSecond,int Bitrate,int Generation,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -42,21 +44,22 @@ public static class VideoSettingsProtocol
     public static bool ValidCommand(Packet p, bool allowScaling = false)=>p.Sequence>0&&p.VideoVersion==Version&&
         p.VideoSettings is{} settings&&(allowScaling||settings.MaximumHeight is null)&&Valid(settings)&&
         p==new Packet(RequestKind,p.Sequence,VideoVersion:Version,VideoSettings:settings);
-    static bool Valid(VideoSettings settings){try{Validate(settings);return true;}catch(InvalidDataException){return false;}}
+
+    private static bool Valid(VideoSettings settings){try{Validate(settings);return true;}catch(InvalidDataException){return false;}}
 }
 
 public sealed class HostVideoSettings
 {
-    readonly TimeProvider _clock;
-    readonly object _sync = new();
-    readonly VideoPolicy _policy;
-    VideoSettings _current;
-    VideoSettings? _pending;
-    long? _lastRequest;
-    long _pendingSequence;
-    VideoPolicyLimits _pendingLimits;
-    int _generationBeforeUnsolicitedFallback;
-    VideoPolicyLimits _currentLimits;
+    private readonly TimeProvider _clock;
+    private readonly object _sync = new();
+    private readonly VideoPolicy _policy;
+    private VideoSettings _current;
+    private VideoSettings? _pending;
+    private long? _lastRequest;
+    private long _pendingSequence;
+    private VideoPolicyLimits _pendingLimits;
+    private int _generationBeforeUnsolicitedFallback;
+    private VideoPolicyLimits _currentLimits;
     public VideoPolicyLimits InitialLimits { get; }
     public HostVideoSettings(TimeProvider? time = null, VideoPolicy? policy = null, VideoSettings? initialRequest = null)
     {
@@ -134,13 +137,18 @@ public sealed class HostVideoSettings
 public sealed class ViewerVideoSettings(VideoSettings initial, TimeProvider? time = null,
     VideoPolicyLimits initialLimits = VideoPolicyLimits.None, bool allowScaling = false)
 {
-    readonly object _sync=new();readonly TimeProvider _clock=time??TimeProvider.System;
-    VideoSettings _current=VideoSettingsProtocol.Validate(initial);VideoSettings? _pending;
-    VideoPolicyLimits _limits = initialLimits;
-    VideoPolicy _knownHostPolicy = RememberHostLimits(new(), initial, initialLimits);
-    bool _acknowledged,_initialPresented,_discardedUnconfirmedKeyFrame;long? _lastAck;int _lastPresented;long _pendingSequence;
-    (int Generation, EncoderFallbackReason Reason) _runtimeFallback;
-    EncoderFallbackReason _presentedRuntimeFallback;
+    private readonly object _sync=new();
+    private readonly TimeProvider _clock=time??TimeProvider.System;
+    private VideoSettings _current=VideoSettingsProtocol.Validate(initial);
+    private VideoSettings? _pending;
+    private VideoPolicyLimits _limits = initialLimits;
+    private VideoPolicy _knownHostPolicy = RememberHostLimits(new(), initial, initialLimits);
+    private bool _acknowledged,_initialPresented,_discardedUnconfirmedKeyFrame;
+    private long? _lastAck;
+    private int _lastPresented;
+    private long _pendingSequence;
+    private (int Generation, EncoderFallbackReason Reason) _runtimeFallback;
+    private EncoderFallbackReason _presentedRuntimeFallback;
     public VideoSettings Current{get{lock(_sync)return _current;}}
     public VideoPolicyLimits Limits{get{lock(_sync)return _limits;}}
     public VideoSettings ApplyKnownHostLimits(VideoSettings desired)
@@ -149,7 +157,7 @@ public sealed class ViewerVideoSettings(VideoSettings initial, TimeProvider? tim
     }
 
     // Host policy is fixed for the session. A later grant below a ceiling carries no flag.
-    static VideoPolicy RememberHostLimits(VideoPolicy known, VideoSettings granted, VideoPolicyLimits clamped) =>
+    private static VideoPolicy RememberHostLimits(VideoPolicy known, VideoSettings granted, VideoPolicyLimits clamped) =>
         clamped == VideoPolicyLimits.None ? known : known with
         {
             MaximumFramesPerSecond = clamped.HasFlag(VideoPolicyLimits.FrameRate) ? granted.FramesPerSecond : known.MaximumFramesPerSecond,

@@ -2,7 +2,7 @@ using Android.Content;
 using Android.Graphics;
 using Android.Views;
 using RelaxDesk.Mobile.Media;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
 
 namespace RelaxDesk.Mobile;
 

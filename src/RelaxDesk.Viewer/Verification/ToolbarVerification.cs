@@ -1,21 +1,30 @@
-using RelaxDesk.Core.Localization;
+using RelaxDesk.Viewer.Connection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Input;
+using System.Windows.Interop;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Viewer.Session;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal static class ToolbarVerification
 {
-    [DllImport("user32.dll")] static extern nint WindowFromPoint(SessionToolbar.PixelPoint p);
-    [DllImport("user32.dll")] static extern bool IsChild(nint parent, nint child);
-    [DllImport("user32.dll")] static extern nint GetWindow(nint window, uint command);
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(SessionToolbar.PixelPoint p);
+    [DllImport("user32.dll")]
+    private static extern bool IsChild(nint parent, nint child);
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, uint command);
 
-    [DllImport("user32.dll")] static extern nint SendMessageW(nint window, int message, nint wParam, nint lParam);
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageW(nint window, int message, nint wParam, nint lParam);
 
-    static bool IsAboveOwner(nint toolbar, nint owner)
+    private static bool IsAboveOwner(nint toolbar, nint owner)
     {
         const uint previousInZOrder = 3;
         var visited = new HashSet<nint>();
@@ -40,7 +49,7 @@ internal static class ToolbarVerification
                 child = new NativeVideoHost(); window.AddToolbarTestSurface(child); window.UpdateLayout();
                 if (child.Handle == 0 || !window.DesktopFillsClient) throw new Exception("Native surface or full-client layout missing");
                 var bar = window.Toolbar ?? throw new Exception("Toolbar missing");
-                if (bar.RemoteKeyItems.OfType<MenuItem>().Any(item => item.Tag is RelaxDesk.Core.RemoteShortcut && item.IsEnabled))
+                if (Enumerable.OfType<MenuItem>(bar.RemoteKeyItems).Any(item => item.Tag is RemoteShortcut && item.IsEnabled))
                     throw new Exception("Offline preview exposed remote shortcuts");
                 Point client = ((FrameworkElement)window.Content).PointToScreen(new Point(20, 200));
                 SessionToolbar.PixelPoint? pointer = new() { X = (int)client.X, Y = (int)client.Y };
@@ -101,7 +110,7 @@ internal static class ToolbarVerification
                 if (bar.Surface.IsVisible) throw new Exception("Toolbar remained visible while minimized");
                 window.WindowState = WindowState.Normal; window.Activate(); await Task.Delay(250);
                 if (bar.Surface.IsVisible) throw new Exception("Windowed session must not show floating toolbar");
-                var shortcuts = new List<RelaxDesk.Core.RemoteShortcut>();
+                var shortcuts = new List<RemoteShortcut>();
                 int releaseRequests=0;
                 using (var testBar = new SessionToolbar(window, () => { }, () => { }, shortcuts.Add,()=>releaseRequests++))
                 {
@@ -110,15 +119,15 @@ internal static class ToolbarVerification
                     testBar.SetEndpoint(workStatus);
                     if (testBar.EndpointText != workStatus || !Equals(testBar.EndpointToolTip, workStatus))
                         throw new Exception("Session mode/status must lead the compact toolbar and remain readable in its tooltip");
-                    var media = new RelaxDesk.Core.MediaFrame(RelaxDesk.Core.MediaCodec.H264, 1, 1, 64, 64, true, true, 0, 0, [], []);
+                    var media = new MediaFrame(MediaCodec.H264, 1, 1, 64, 64, true, true, 0, 0, [], []);
                     if (testBar.MediaPathText != "等待首帧") throw new Exception("New session retained an old media path");
                     testBar.SetMediaPath(media, true);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 硬件编码 · GPU 显示") throw new Exception("Hardware path label missing");
-                    var hardware = new RelaxDesk.Core.VideoEncoderStatus(RelaxDesk.Core.MediaCodec.H264, true,
+                    var hardware = new VideoEncoderStatus(MediaCodec.H264, true,
                         "Hardware test MFT", 64, 64, 1, 30, 8_000_000,
-                        RelaxDesk.Core.EncoderRateMode.ConstantBitrate, 90, RelaxDesk.Core.EncoderFallbackReason.None);
+                        EncoderRateMode.ConstantBitrate, 90, EncoderFallbackReason.None);
                     var software = hardware with { Hardware = false, Name = "Software test MFT",
-                        Fallback = RelaxDesk.Core.EncoderFallbackReason.HardwareFailed };
+                        Fallback = EncoderFallbackReason.HardwareFailed };
                     testBar.SetMediaPath(media with { VideoGeneration = 1 }, true);
                     testBar.SetEncoderStatus(1, hardware);
                     testBar.SetEncoderStatus(4, software);
@@ -135,27 +144,27 @@ internal static class ToolbarVerification
                     if (testBar.MediaPathText.Contains(runtimeReason, StringComparison.Ordinal))
                         throw new Exception("Diagnostic status alone supplied the runtime fallback reason");
                     testBar.SetMediaPath(media with { Sequence = 5, VideoGeneration = 2, HardwareEncoded = false }, false,
-                        runtimeFallback: RelaxDesk.Core.EncoderFallbackReason.HardwareFailed);
+                        runtimeFallback: EncoderFallbackReason.HardwareFailed);
                     if (!testBar.MediaPathText.Contains(runtimeReason, StringComparison.Ordinal) ||
                         testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal) ||
                         testBar.PresentedVideoForDiagnostics is not { Generation: 2, HardwareEncoded: false,
-                            RuntimeFallback: RelaxDesk.Core.EncoderFallbackReason.HardwareFailed, Encoder: null })
+                            RuntimeFallback: EncoderFallbackReason.HardwareFailed, Encoder: null })
                         throw new Exception("Presented fallback reason depended on diagnostic status for the new generation");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, true);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · GPU 显示") throw new Exception("Host software fallback not visible");
                     testBar.SetMediaPath(media with { HardwareEncoded = false }, false);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 软件编码 · CPU 显示") throw new Exception("Viewer CPU fallback not visible");
-                    testBar.SetMediaPath(media with { Codec = RelaxDesk.Core.MediaCodec.DeflateBgraDelta, HardwareEncoded = false }, false);
+                    testBar.SetMediaPath(media with { Codec = MediaCodec.DeflateBgraDelta, HardwareEncoded = false }, false);
                     if (testBar.MediaPathText != "RGB 像素无损 · CPU 显示" || testBar.PresentedVideoForDiagnostics is not
-                        { Codec: RelaxDesk.Core.MediaCodec.DeflateBgraDelta, HardwareDecoded: null })
+                        { Codec: MediaCodec.DeflateBgraDelta, HardwareDecoded: null })
                         throw new Exception("Image codec was mislabeled or the diagnostic path lost the frame subtype");
                     testBar.SetMediaPath(media with { Sequence = 6, VideoGeneration = 1, HardwareEncoded = false }, false);
                     for (int sequence = 7; sequence <= 16; sequence++) testBar.SetEncoderStatus(sequence, hardware);
                     if (testBar.PresentedVideoForDiagnostics is not { Sequence: 6, Encoder.TargetBitrate: 8_000_000 } ||
                         !testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal))
                         throw new Exception("Future encoder status history displaced the displayed frame's details");
-                    testBar.SetMediaPath(media with { Codec = RelaxDesk.Core.MediaCodec.DeflateBgra, VideoGeneration = 2 }, false,
-                        runtimeFallback: RelaxDesk.Core.EncoderFallbackReason.QualityBudgetExceeded);
+                    testBar.SetMediaPath(media with { Codec = MediaCodec.DeflateBgra, VideoGeneration = 2 }, false,
+                        runtimeFallback: EncoderFallbackReason.QualityBudgetExceeded);
                     if (!testBar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncoderUnavailable"), StringComparison.Ordinal) ||
                         testBar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded"), StringComparison.Ordinal))
                         throw new Exception("RGB fallback was mislabeled as CBR");
@@ -192,7 +201,7 @@ internal static class ToolbarVerification
                         throw new Exception("Fullscreen shortcut menu did not stay open independently of remote actions");
                     foreach (var item in testBar.RemoteKeyItems.OfType<MenuItem>().Where(item => item.IsEnabled))
                         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    if (!shortcuts.SequenceEqual(Enum.GetValues<RelaxDesk.Core.RemoteShortcut>())) throw new Exception("Shortcut menu misrouted/duplicated an action");
+                    if (!shortcuts.SequenceEqual(Enum.GetValues<RemoteShortcut>())) throw new Exception("Shortcut menu misrouted/duplicated an action");
                     await Task.Delay(1800);
                     if (testBar.Expanded) throw new Exception("Toolbar did not contract after the menu closed");
                     bar.FullScreenButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -225,51 +234,5 @@ internal static class ToolbarVerification
             finally { child?.Dispose(); window.StopLocalPreview(); window.Close(); }
         };
         app.Run(window);
-    }
-}
-
-public sealed partial class ViewerWindow
-{
-    [System.Runtime.InteropServices.DllImport("user32.dll", ExactSpelling = true)]
-    static extern nint SendMessageW(nint window, uint message, nint wParam, nint lParam);
-
-    internal void VerifyMicrophoneSessionNotifications()
-    {
-        const uint sessionChange = 0x02B1;
-        RegisterMicrophoneSessionNotifications();
-        try
-        {
-            if (_microphoneNotificationHandle == 0)
-                throw new InvalidOperationException("The test window could not register for Windows session notifications");
-            nint notificationWindow = _microphoneNotificationHandle;
-            nint localSession = (nint)_microphoneNotificationSession;
-            foreach (int reason in new[] { 2, 4, 6, 7, 9, 11 })
-            {
-                using var pending = new CancellationTokenSource();
-                _microphoneLifetime = pending;
-                _microphoneTerminalStatus = null;
-                SendMessageW(notificationWindow, sessionChange, reason, localSession + 1);
-                SendMessageW(notificationWindow, sessionChange, 8, localSession); // Unlock
-                if (pending.IsCancellationRequested) throw new InvalidOperationException("An unrelated session or unlock canceled the microphone");
-                SendMessageW(notificationWindow, sessionChange, reason, localSession);
-                if (!pending.IsCancellationRequested || _microphoneTerminalStatus != "Microphone.LocalDesktopUnavailable")
-                    throw new InvalidOperationException($"Session event {reason} did not stop the microphone");
-                SendMessageW(notificationWindow, sessionChange, 8, localSession);
-                if (!ReferenceEquals(_microphoneLifetime, pending) || !pending.IsCancellationRequested)
-                    throw new InvalidOperationException("Unlock restarted the microphone");
-            }
-            RemoveMicrophoneSessionNotifications();
-            using var afterUnsubscribe = new CancellationTokenSource();
-            _microphoneLifetime = afterUnsubscribe;
-            SendMessageW(notificationWindow, sessionChange, 7, localSession);
-            if (afterUnsubscribe.IsCancellationRequested) throw new InvalidOperationException("Microphone notification remained subscribed");
-            Console.WriteLine("PASS microphone HWND notification cancellation and unlock behavior (synthetic notifications)");
-        }
-        finally
-        {
-            _microphoneLifetime = null;
-            _microphoneTerminalStatus = null;
-            RemoveMicrophoneSessionNotifications();
-        }
     }
 }

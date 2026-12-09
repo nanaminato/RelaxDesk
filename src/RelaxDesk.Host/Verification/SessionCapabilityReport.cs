@@ -1,9 +1,13 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 /// <summary>
 /// In-session capability report used by the RDP loopback validation. Runs as
@@ -42,7 +46,7 @@ static class SessionCapabilityReport
         Console.WriteLine("capability_report=" + Path.GetFullPath(path));
     }
 
-    static void Capture(Dictionary<string, object?> report, string name, Func<object?> read)
+    private static void Capture(Dictionary<string, object?> report, string name, Func<object?> read)
     {
         try { report[name] = read(); }
         catch (Exception error)
@@ -51,9 +55,9 @@ static class SessionCapabilityReport
         }
     }
 
-    static object Parse(string json) => JsonSerializer.Deserialize<JsonElement>(json);
+    private static object Parse(string json) => JsonSerializer.Deserialize<JsonElement>(json);
 
-    static object Sample(ICaptureBackend backend, string kind)
+    private static object Sample(ICaptureBackend backend, string kind)
     {
         using (backend)
         {

@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transfers;
 
 // Process-local only. Authorization is checked by the current data worker before
 // every lookup; a ticket never grants a new session access to this directory.
@@ -10,17 +10,17 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
     public const int MaximumEntries = 8;
     public const long MaximumRetainedBytes = 64L * 1024 * 1024 * 1024;
     public static readonly TimeSpan Retention = TimeSpan.FromMinutes(5);
-    readonly string _directory;
-    readonly object _sync = new();
-    readonly List<Entry> _entries = [];
-    readonly TimeProvider _clock;
-    readonly Action<string>? _diagnostic;
+    private readonly string _directory;
+    private readonly object _sync = new();
+    private readonly List<Entry> _entries = [];
+    private readonly TimeProvider _clock;
+    private readonly Action<string>? _diagnostic;
     public int CleanupFailures { get; private set; }
-    readonly CancellationTokenSource _stop = new();
-    readonly Task _cleanup;
-    bool _disposed;
-    string _scope = Guid.NewGuid().ToString("N");
-    WindowsFileRoot _root;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Task _cleanup;
+    private bool _disposed;
+    private string _scope = Guid.NewGuid().ToString("N");
+    private WindowsFileRoot _root;
     internal sealed class Entry
     {
         public required string Path;
@@ -103,7 +103,8 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
         }
         await Release(entry);
     }
-    async Task Release(Entry entry)
+
+    private async Task Release(Entry entry)
     {
         void Failed(Exception error) { CleanupFailures++; _diagnostic?.Invoke($"file_resume_cleanup_failed error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
         if (entry.Upload is { } upload) { entry.Upload = null; try { await upload.DisposeAsync(); } catch (Exception error) { Failed(error); } }
@@ -121,7 +122,8 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
         }
         foreach (var entry in abandoned) await Release(entry);
     }
-    async Task Prune()
+
+    private async Task Prune()
     {
         Entry[] expired;
         lock (_sync) { expired = _entries.Where(entry => !entry.Active && entry.Expires <= _clock.GetUtcNow()).ToArray(); foreach (var entry in expired) _entries.Remove(entry); }

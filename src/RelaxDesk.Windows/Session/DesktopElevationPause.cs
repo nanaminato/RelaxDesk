@@ -1,17 +1,17 @@
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Session;
 
 // An explicitly armed local transition can preserve the session while video
 // and input are paused. It grants no access to the non-Default desktop.
 public sealed class DesktopElevationPause(TimeProvider? clock = null)
 {
-    static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
-    readonly object _sync = new();
-    readonly TimeProvider _time = clock ?? TimeProvider.System;
-    TaskCompletionSource? _parked;
-    bool _autoParked;
-    uint _origin;
-    bool _startedOnPhysicalConsole;
-    long _started;
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+    private readonly object _sync = new();
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+    private TaskCompletionSource? _parked;
+    private bool _autoParked;
+    private uint _origin;
+    private bool _startedOnPhysicalConsole;
+    private long _started;
 
     public bool IsPaused { get { lock (_sync) return _parked is not null; } }
 
@@ -109,7 +109,7 @@ public sealed class DesktopElevationPause(TimeProvider? clock = null)
         }
     }
 
-    void RequireSameSession(WindowsSessionSnapshot snapshot)
+    private void RequireSameSession(WindowsSessionSnapshot snapshot)
     {
         if (snapshot.SessionId is null)
             throw new WindowsSessionUnavailableException("session-query-failed");

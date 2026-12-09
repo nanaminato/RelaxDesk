@@ -1,4 +1,7 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Input;
 
 internal static class ShortcutChecks
 {

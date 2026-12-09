@@ -1,8 +1,11 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Input;
 
 static class InputChecks
 {
-    sealed class QueueClock : TimeProvider
+    private sealed class QueueClock : TimeProvider
     {
         public long Now;
         public override long TimestampFrequency => 1000;

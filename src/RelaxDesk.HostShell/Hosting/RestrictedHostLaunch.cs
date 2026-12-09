@@ -6,23 +6,24 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Hosting;
 
 // Launch the ordinary Host in an elevated Windows Administrator logon session.
 internal static class RestrictedHostLaunch
 {
-    const int TokenOwnerInfo = 4;
-    const int TokenDefaultDaclInfo = 6;
-    const int TokenIntegrityLevelInfo = 25;
-    const int TokenLogonSidInfo = 28;
+    private const int TokenOwnerInfo = 4;
+    private const int TokenDefaultDaclInfo = 6;
+    private const int TokenIntegrityLevelInfo = 25;
+    private const int TokenLogonSidInfo = 28;
 
     [StructLayout(LayoutKind.Sequential)]
-    struct SidAttributes { public nint Sid; public uint Attributes; }
+    private struct SidAttributes { public nint Sid; public uint Attributes; }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct StartupInfo
+    private struct StartupInfo
     {
         public int Size;
         public string? Reserved, Desktop, Title;
@@ -32,50 +33,55 @@ internal static class RestrictedHostLaunch
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct StartupInfoEx { public StartupInfo Startup; public nint Attributes; }
+    private struct StartupInfoEx { public StartupInfo Startup; public nint Attributes; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct ProcessInfo { public nint Process, Thread; public int ProcessId, ThreadId; }
+    private struct ProcessInfo { public nint Process, Thread; public int ProcessId, ThreadId; }
 
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool CreateRestrictedToken(SafeAccessTokenHandle original, uint flags, int disableCount,
+    private static extern bool CreateRestrictedToken(SafeAccessTokenHandle original, uint flags, int disableCount,
         [In] SidAttributes[] disabled, int deleteCount, nint deleted, int restrictCount, nint restricted,
         out SafeAccessTokenHandle token);
 
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, nint buffer, uint length, out uint returned);
+    private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, nint buffer, uint length, out uint returned);
 
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool SetTokenInformation(SafeAccessTokenHandle token, int kind, nint value, int length);
+    private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int kind, nint value, int length);
 
     [DllImport("advapi32.dll", EntryPoint = "ConvertSidToStringSidW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool ConvertSidToStringSid(nint sid, out nint text);
+    private static extern bool ConvertSidToStringSid(nint sid, out nint text);
 
     [DllImport("advapi32.dll", EntryPoint = "ConvertStringSecurityDescriptorToSecurityDescriptorW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out nint descriptor, out uint bytes);
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out nint descriptor, out uint bytes);
 
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool GetSecurityDescriptorDacl(nint descriptor, out bool present, out nint dacl, out bool defaulted);
+    private static extern bool GetSecurityDescriptorDacl(nint descriptor, out bool present, out nint dacl, out bool defaulted);
 
-    [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool InitializeProcThreadAttributeList(nint list, int count, int flags, ref nuint bytes);
+    [DllImport("kernel32.dll")]
+    private static extern nint LocalFree(nint memory);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool UpdateProcThreadAttribute(nint list, uint flags, nuint attribute, nint value,
+    private static extern bool InitializeProcThreadAttributeList(nint list, int count, int flags, ref nuint bytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool UpdateProcThreadAttribute(nint list, uint flags, nuint attribute, nint value,
         nuint bytes, nint previous, nint returned);
 
-    [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(nint list);
+    [DllImport("kernel32.dll")]
+    private static extern void DeleteProcThreadAttributeList(nint list);
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateProcessAsUser(SafeAccessTokenHandle token, string application, StringBuilder commandLine,
+    private static extern bool CreateProcessAsUser(SafeAccessTokenHandle token, string application, StringBuilder commandLine,
         nint processAttributes, nint threadAttributes, bool inherit, uint flags, nint environment, string directory,
         ref StartupInfoEx startup, out ProcessInfo process);
 
-    [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(nint thread);
-    [DllImport("kernel32.dll")] static extern bool TerminateProcess(nint process, uint code);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(nint handle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint ResumeThread(nint thread);
+    [DllImport("kernel32.dll")]
+    private static extern bool TerminateProcess(nint process, uint code);
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(nint handle);
 
     internal sealed record Child(Process Process, StreamWriter Input, StreamReader Output, StreamReader Error);
 
@@ -106,11 +112,11 @@ internal static class RestrictedHostLaunch
 
     // Preserve groups used by the interactive desktop and the current logon.
     // Administrative and site-specific group grants are deny-only in the child.
-    static bool StandardGroup(string sid) => sid is "S-1-1-0" or "S-1-2-0" or "S-1-2-1" or "S-1-5-4" or
-        "S-1-5-11" or "S-1-5-14" or "S-1-5-15" or "S-1-5-32-545" or "S-1-5-113" ||
-        sid.StartsWith("S-1-5-5-", StringComparison.Ordinal);
+    private static bool StandardGroup(string sid) => sid is "S-1-1-0" or "S-1-2-0" or "S-1-2-1" or "S-1-5-4" or
+                                                         "S-1-5-11" or "S-1-5-14" or "S-1-5-15" or "S-1-5-32-545" or "S-1-5-113" ||
+                                                     sid.StartsWith("S-1-5-5-", StringComparison.Ordinal);
 
-    static nint CopySid(SecurityIdentifier sid)
+    private static nint CopySid(SecurityIdentifier sid)
     {
         var bytes = new byte[sid.BinaryLength];
         sid.GetBinaryForm(bytes, 0);
@@ -119,14 +125,14 @@ internal static class RestrictedHostLaunch
         return address;
     }
 
-    static string? SidToString(nint sid)
+    private static string? SidToString(nint sid)
     {
         if (sid == 0 || !ConvertSidToStringSid(sid, out nint text)) return null;
         try { return Marshal.PtrToStringUni(text); }
         finally { LocalFree(text); }
     }
 
-    static string? ReadLogonSid(SafeAccessTokenHandle token)
+    private static string? ReadLogonSid(SafeAccessTokenHandle token)
     {
         _ = GetTokenInformation(token, TokenLogonSidInfo, 0, 0, out uint needed);
         if (needed == 0 || needed > 4096) return null;
@@ -140,7 +146,7 @@ internal static class RestrictedHostLaunch
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    static string? ReadTokenOwnerSid(SafeAccessTokenHandle token)
+    private static string? ReadTokenOwnerSid(SafeAccessTokenHandle token)
     {
         _ = GetTokenInformation(token, TokenOwnerInfo, 0, 0, out uint needed);
         if (needed < (uint)IntPtr.Size || needed > 4096) return null;
@@ -153,7 +159,7 @@ internal static class RestrictedHostLaunch
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    static SafeAccessTokenHandle RestrictedToken()
+    private static SafeAccessTokenHandle RestrictedToken()
     {
         using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query | TokenAccessLevels.Duplicate |
             TokenAccessLevels.AssignPrimary | TokenAccessLevels.AdjustDefault | TokenAccessLevels.Impersonate);
@@ -221,7 +227,7 @@ internal static class RestrictedHostLaunch
         }
     }
 
-    static void Check(bool succeeded)
+    private static void Check(bool succeeded)
     {
         if (!succeeded) throw new Win32Exception(Marshal.GetLastWin32Error());
     }

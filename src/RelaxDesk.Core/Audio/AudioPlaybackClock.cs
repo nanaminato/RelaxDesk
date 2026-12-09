@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 public enum AudioTiming { Wait,Play,Drop }
 
@@ -6,8 +6,10 @@ public enum AudioTiming { Wait,Play,Drop }
 // This is not a hardware Present/speaker timestamp or physical sync proof.
 public sealed class AudioPlaybackClock
 {
-    readonly object _sync=new();bool _anchored;long _video,_local;
-    bool _videoPaused, _awaitingVideo;
+    private readonly object _sync=new();
+    private bool _anchored;
+    private long _video,_local;
+    private bool _videoPaused, _awaitingVideo;
     public void SetVideoPaused(bool paused)
     {
         lock (_sync)

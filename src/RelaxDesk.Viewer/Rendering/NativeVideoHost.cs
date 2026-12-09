@@ -1,9 +1,14 @@
 using System.Runtime.InteropServices;
-using System.Windows.Interop;
 using System.Windows.Input;
-using RelaxDesk.Windows;
-using RelaxDesk.Core;
-namespace RelaxDesk.Viewer;
+using System.Windows.Interop;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Viewer.Input;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Viewer.Rendering;
 
 public sealed class NativeVideoHost : HwndHost
 {
@@ -18,45 +23,68 @@ public sealed class NativeVideoHost : HwndHost
     public Func<int, int, bool>? LocalPointerOverlay;
     public Action? RenderInvalidated;
     public Action? PointerRegionChanged;
-    [StructLayout(LayoutKind.Sequential)] struct MouseTracking { public uint Size, Flags; public nint Window; public uint HoverTime; }
-    [DllImport("user32.dll")] static extern bool TrackMouseEvent(ref MouseTracking tracking);
-    sealed record VideoSize(int Width,int Height);
-    VideoSize? _videoSize;
-    volatile bool _hostPointer;
-    RemoteCursorMode _syncedCursorMode = RemoteCursorMode.Default;
-    nint _syncedCursorHandle;
-    bool _usingSyncedCursor;
-    RemoteSystemCursor? _systemCursor;
-    CaptureMetadata? _systemCursorShape;
-    bool _systemCursorVisible;
-    CaptureMetadata? _cursorMetadata;
-    static readonly nint ArrowCursor = LoadCursor(0, 32512);
-    ViewportOptions _viewport=new();
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseTracking { public uint Size, Flags; public nint Window; public uint HoverTime; }
+    [DllImport("user32.dll")]
+    private static extern bool TrackMouseEvent(ref MouseTracking tracking);
+
+    private sealed record VideoSize(int Width,int Height);
+
+    private VideoSize? _videoSize;
+    private volatile bool _hostPointer;
+    private RemoteCursorMode _syncedCursorMode = RemoteCursorMode.Default;
+    private nint _syncedCursorHandle;
+    private bool _usingSyncedCursor;
+    private RemoteSystemCursor? _systemCursor;
+    private CaptureMetadata? _systemCursorShape;
+    private bool _systemCursorVisible;
+    private CaptureMetadata? _cursorMetadata;
+    private static readonly nint ArrowCursor = LoadCursor(0, 32512);
+    private ViewportOptions _viewport=new();
     public void SetViewport(ViewportOptions options){if(!options.Valid)throw new ArgumentException("Invalid viewport");Volatile.Write(ref _viewport,options);RenderInvalidated?.Invoke();}
-    nint _previousIme;
-    bool _keyboardAttached, _keyboardOwned, _focusingKeyboard, _mouseTracking;
-    Action<string[]>? _filesDropped;
-    [DllImport("shell32.dll")] static extern void DragAcceptFiles(nint hwnd,bool accept);
-    [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern uint DragQueryFile(nint drop,uint index,System.Text.StringBuilder? path,uint characters);
-    [DllImport("shell32.dll")] static extern void DragFinish(nint drop);
+    private nint _previousIme;
+    private bool _keyboardAttached, _keyboardOwned, _focusingKeyboard, _mouseTracking;
+    private Action<string[]>? _filesDropped;
+    [DllImport("shell32.dll")]
+    private static extern void DragAcceptFiles(nint hwnd,bool accept);
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
+    private static extern uint DragQueryFile(nint drop,uint index,System.Text.StringBuilder? path,uint characters);
+    [DllImport("shell32.dll")]
+    private static extern void DragFinish(nint drop);
     internal void SetFilesDrop(Action<string[]>? handler){_filesDropped=handler;if(Handle!=0)DragAcceptFiles(Handle,handler is not null);}
-    [DllImport("user32.dll")] static extern nint GetFocus();
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
-    [DllImport("user32.dll", EntryPoint = "LoadCursorW")] static extern nint LoadCursor(nint instance, nint id);
-    [DllImport("user32.dll")] static extern nint GetCursor();
-    [DllImport("user32.dll")] static extern nint SetCursor(nint cursor);
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
-    [DllImport("user32.dll")] static extern nint WindowFromPoint(Point point);
-    [DllImport("imm32.dll")] static extern nint ImmAssociateContext(nint hwnd, nint context);
-    [DllImport("imm32.dll")] static extern uint ImmGetVirtualKey(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern nint GetFocus();
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll", EntryPoint = "LoadCursorW")]
+    private static extern nint LoadCursor(nint instance, nint id);
+    [DllImport("user32.dll")]
+    private static extern nint GetCursor();
+    [DllImport("user32.dll")]
+    private static extern nint SetCursor(nint cursor);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(Point point);
+    [DllImport("imm32.dll")]
+    private static extern nint ImmAssociateContext(nint hwnd, nint context);
+    [DllImport("imm32.dll")]
+    private static extern uint ImmGetVirtualKey(nint hwnd);
     public void SetVideoSize(int width, int height) { Volatile.Write(ref _videoSize,new(width,height)); }
-    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
-    [DllImport("user32.dll")] static extern bool GetClientRect(nint hwnd, out Rect rect);
-    [DllImport("user32.dll")] static extern nint SetFocus(nint hwnd);
-    [DllImport("user32.dll")] static extern nint SetCapture(nint hwnd);
-    [DllImport("user32.dll")] static extern bool ReleaseCapture();
-    [DllImport("user32.dll")] static extern nint GetCapture();
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")]
+    private static extern nint SetFocus(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern nint SetCapture(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")]
+    private static extern nint GetCapture();
     public void ReleaseInputCapture() { if (GetCapture() == Handle) ReleaseCapture(); }
     protected override HandleRef BuildWindowCore(HandleRef parent)
     {
@@ -79,7 +107,8 @@ public sealed class NativeVideoHost : HwndHost
         if (_previousIme != 0) { ImmAssociateContext(hwnd.Handle, _previousIme); _previousIme = 0; }
         GraphicsDiagnostics.DestroyChildWindow(hwnd.Handle);
     }
-    void FocusRemoteKeyboard()
+
+    private void FocusRemoteKeyboard()
     {
         // Calling Keyboard.Focus(this) when the child HWND already owns focus moves
         // Win32 focus back to the parent WPF window (WM_KILLFOCUS), which would
@@ -97,10 +126,13 @@ public sealed class NativeVideoHost : HwndHost
     }
     internal void FocusInput() => FocusRemoteKeyboard();
     internal bool OwnsKeyboard => Handle != 0 && _keyboardOwned && GetFocus() == Handle;
-    readonly HashSet<int> _pointerButtons=[];
-    [StructLayout(LayoutKind.Sequential)] struct Point { public int X,Y; }
-    [DllImport("user32.dll")] static extern bool ClientToScreen(nint hwnd,ref Point point);
-    [DllImport("user32.dll")] static extern bool ScreenToClient(nint hwnd,ref Point point);
+    private readonly HashSet<int> _pointerButtons=[];
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X,Y; }
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(nint hwnd,ref Point point);
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(nint hwnd,ref Point point);
     internal void SetHostPointer(bool value, CaptureMetadata? pointer = null)
     {
         var previousMetadata = _cursorMetadata;
@@ -173,14 +205,14 @@ public sealed class NativeVideoHost : HwndHost
     internal RemoteCursorMode ActiveCursorModeForTest => _usingSyncedCursor ? _syncedCursorMode :
         (_hostPointer ? (_systemCursorVisible ? RemoteCursorMode.Shape : RemoteCursorMode.HostManaged) : RemoteCursorMode.Default);
 
-    void ClearSystemCursor()
+    private void ClearSystemCursor()
     {
         if (_systemCursor is null) return;
         if (GetCursor() == _systemCursor.Handle) SetCursor(ArrowCursor);
         _systemCursor.Dispose(); _systemCursor = null;
     }
 
-    void UpdateCursor(nint hwnd, Point point)
+    private void UpdateCursor(nint hwnd, Point point)
     {
         bool overRemote = GetForegroundWindow() == GetAncestor(hwnd, 2) &&
             LocalPointerOverlay?.Invoke(point.X, point.Y) != true &&
@@ -202,7 +234,8 @@ public sealed class NativeVideoHost : HwndHost
         }
         if (GetCursor() != desired) SetCursor(desired);
     }
-    bool SendRichPosition(nint hwnd,nint packed,bool dragging,bool screen=false,bool standaloneMove=false)
+
+    private bool SendRichPosition(nint hwnd,nint packed,bool dragging,bool screen=false,bool standaloneMove=false)
     {
         var point=new Point{X=(short)((long)packed&65535),Y=(short)((long)packed>>16)};
         if(screen&&!ScreenToClient(hwnd,ref point))return false;
@@ -217,7 +250,8 @@ public sealed class NativeVideoHost : HwndHost
         if(width<=0||height<=0||width>8192||height>8192||vw<=0||vh<=0)return false;
         return VideoViewport.Calculate(width,height,vw,vh,Volatile.Read(ref _viewport)).TryNormalize(x,y,dragging,out nx,out ny);
     }
-    bool SendLegacyPosition(nint hwnd,nint packed,bool dragging,bool screen=false,bool standaloneMove=false)
+
+    private bool SendLegacyPosition(nint hwnd,nint packed,bool dragging,bool screen=false,bool standaloneMove=false)
     {
         var point=new Point{X=(short)((long)packed&65535),Y=(short)((long)packed>>16)};
         if(screen&&!ScreenToClient(hwnd,ref point))return false;
@@ -226,7 +260,8 @@ public sealed class NativeVideoHost : HwndHost
         else Input?.Invoke(0,false,nx,ny);
         return true;
     }
-    bool RouteRichPointer(nint hwnd,int message,nint wParam,nint lParam)
+
+    private bool RouteRichPointer(nint hwnd,int message,nint wParam,nint lParam)
     {
         if(message is <0x200 or >0x20E)return false;
         if(GetForegroundWindow()!=GetAncestor(hwnd,2))return true;
@@ -263,8 +298,9 @@ public sealed class NativeVideoHost : HwndHost
     }
     protected override bool TabIntoCore(TraversalRequest request) { SetFocus(Handle); _keyboardOwned = GetFocus() == Handle; return _keyboardOwned; }
     protected override bool TranslateAcceleratorCore(ref MSG message, ModifierKeys modifiers) => RouteKeyboard(message) || base.TranslateAcceleratorCore(ref message, modifiers);
-    void FilterKeyboard(ref MSG message, ref bool handled) { if (!handled && RouteKeyboard(message)) handled = true; }
-    bool RouteKeyboard(MSG message)
+    private void FilterKeyboard(ref MSG message, ref bool handled) { if (!handled && RouteKeyboard(message)) handled = true; }
+
+    private bool RouteKeyboard(MSG message)
     {
         nint root = Handle == 0 ? 0 : GetAncestor(Handle, 2);
         if (Input is null && RichInput is null || !_keyboardOwned || Handle == 0 || GetFocus() != Handle || GetForegroundWindow() != root || (message.hwnd != Handle && message.hwnd != root)) return false;

@@ -7,10 +7,17 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal static class PhysicalChromaVerification
 {
@@ -253,7 +260,7 @@ internal static class PhysicalChromaVerification
         }
     }
 
-    static (CapturedFrame Frame, byte[] Pixels, double ReadbackMs) ReadMotionFrame(DxgiCaptureBackend capture,
+    private static (CapturedFrame Frame, byte[] Pixels, double ReadbackMs) ReadMotionFrame(DxgiCaptureBackend capture,
         DisplayBounds bounds, (int X, int Y)[] markerCenters, int sequence, int captureWaitMilliseconds, CancellationToken ct,
         ref byte[]? readback)
     {

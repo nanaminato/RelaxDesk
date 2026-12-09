@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Verification;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class H264444EncodeProbe
 {
@@ -10,7 +13,7 @@ internal static class H264444EncodeProbe
         const int measured = 30;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var codec = H264444Codec.Probe(decode: false, deadline.Token) ??
-            throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
+                    throw new InvalidOperationException("A compatible FFmpeg 4:4:4 executable is required");
         foreach (var (width, height) in new[] { (1920, 1080), (2560, 1440) })
         {
             var metrics = new PipelineMetrics();

@@ -1,8 +1,8 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transfers;
 
 public static class TransferPaths
 {
-    static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
     public const int MaximumLength = 512, MaximumEntries = 10000;
     public static string Relative(string path, bool allowRoot = false)
     {

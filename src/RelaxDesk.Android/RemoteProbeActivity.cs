@@ -6,7 +6,7 @@ using Android.OS;
 using Android.Text;
 using Android.Views;
 using Android.Widget;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using System.Security.Authentication;
 using Orientation = Android.Widget.Orientation;
 

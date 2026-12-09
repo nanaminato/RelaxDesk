@@ -1,12 +1,15 @@
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 public static class ServiceWorkerDiagnostics
 {
-    [DllImport("advapi32.dll",EntryPoint="RegisterEventSourceW",CharSet=CharSet.Unicode)]static extern nint RegisterEventSource(string? server,string source);
-    [DllImport("advapi32.dll",EntryPoint="ReportEventW",CharSet=CharSet.Unicode)]static extern bool ReportEvent(nint source,ushort type,ushort category,uint id,nint user,ushort count,uint bytes,string[] text,nint data);
-    [DllImport("advapi32.dll")]static extern bool DeregisterEventSource(nint source);
+    [DllImport("advapi32.dll",EntryPoint="RegisterEventSourceW",CharSet=CharSet.Unicode)]
+    private static extern nint RegisterEventSource(string? server,string source);
+    [DllImport("advapi32.dll",EntryPoint="ReportEventW",CharSet=CharSet.Unicode)]
+    private static extern bool ReportEvent(nint source,ushort type,ushort category,uint id,nint user,ushort count,uint bytes,string[] text,nint data);
+    [DllImport("advapi32.dll")]
+    private static extern bool DeregisterEventSource(nint source);
     public static void Message(string message)
     {
         nint source=RegisterEventSource(null,LocalAgentPipe.ServiceName);if(source==0)return;

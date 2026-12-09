@@ -1,20 +1,22 @@
 using System.Globalization;
 using System.Text;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 // An allowlisted diagnostic snapshot, not an Exception.ToString redactor.
 // Never retains messages, Data, Source, stack paths, endpoints or credentials.
 public sealed class ConnectionErrorDetails
 {
-    static readonly HashSet<string> Stages = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> Stages = new(StringComparer.Ordinal)
     { "configuration", "connect", "authenticating", "awaiting-approval", "negotiating", "session-setup", "control-read", "control-write", "media-read", "media-close", "media-validate", "cpu-decode", "gpu-decode", "gpu-renderer-init", "gpu-present", "cpu-submit", "viewer-update", "legacy", "unknown" };
-    readonly (string Type, int Code, int? NativeCode)[] _causes;
+
+    private readonly (string Type, int Code, int? NativeCode)[] _causes;
     public string Stage { get; }
     public string CorrelationId { get; }
     public DateTimeOffset RecordedUtc { get; }
     public bool CausesTruncated { get; }
-    ConnectionErrorDetails(string stage, string correlation, DateTimeOffset recorded, (string, int, int?)[] causes, bool truncated)
+
+    private ConnectionErrorDetails(string stage, string correlation, DateTimeOffset recorded, (string, int, int?)[] causes, bool truncated)
     { Stage = stage; CorrelationId = correlation; RecordedUtc = recorded.ToUniversalTime(); this._causes = causes; CausesTruncated = truncated; }
     public static ConnectionErrorDetails Capture(Exception error, string stage, string? correlation, DateTimeOffset? now = null)
     {

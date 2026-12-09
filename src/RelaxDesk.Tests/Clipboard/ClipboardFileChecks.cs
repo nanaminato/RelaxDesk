@@ -1,21 +1,29 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Threading.Channels;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+
+namespace RelaxDesk.Tests.Clipboard;
 
 static class ClipboardFileChecks
 {
-    sealed class InputStream:Stream
+    private sealed class InputStream:Stream
     {
-        readonly Channel<byte[]> _input=Channel.CreateBounded<byte[]>(4);byte[] _current=[];int _position;
+        private readonly Channel<byte[]> _input=Channel.CreateBounded<byte[]>(4);
+        private byte[] _current=[];
+        private int _position;
         public void Feed(byte[] bytes){if(!_input.Writer.TryWrite(bytes))throw new IOException("Test stream full");}
         public override bool CanRead=>true;public override bool CanWrite=>true;public override bool CanSeek=>false;public override long Length=>throw new NotSupportedException();public override long Position{get=>throw new NotSupportedException();set=>throw new NotSupportedException();}
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken ct=default){if(_position==_current.Length){_current=await _input.Reader.ReadAsync(ct);_position=0;}int count=Math.Min(buffer.Length,_current.Length-_position);_current.AsMemory(_position,count).CopyTo(buffer);_position+=count;return count;}
         public override void Flush(){}public override int Read(byte[] b,int o,int c)=>throw new NotSupportedException();public override void Write(byte[] b,int o,int c){}public override long Seek(long o,SeekOrigin s)=>throw new NotSupportedException();public override void SetLength(long v)=>throw new NotSupportedException();
     }
-    sealed class Memory:IContentClipboard
+
+    private sealed class Memory:IContentClipboard
     {
-        readonly object _sync=new();long _version=1;public int Writes;public ClipboardContent Current=new(Text:"baseline");
+        private readonly object _sync=new();
+        private long _version=1;public int Writes;public ClipboardContent Current=new(Text:"baseline");
         public bool TryRead(ClipboardFormats formats,out ClipboardContentSnapshot snapshot){lock(_sync){snapshot=new(_version,formats.Select(Current));return true;}}
         public bool TryWrite(ClipboardContent content,long expected,out long written){lock(_sync){written=_version;if(_version!=expected)return false;Current=content.Own();written=++_version;Interlocked.Increment(ref Writes);return true;}}
         public void Dispose(){}

@@ -1,4 +1,6 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+
+namespace RelaxDesk.Tests.Media;
 
 internal static class AutomaticVideoQualityChecks
 {
@@ -58,7 +60,7 @@ internal static class AutomaticVideoQualityChecks
         Check(cpuPolicy.Observe(CpuSample(0), scaled, 60, 16_000_000, allowScaling: true) is null);
         Check(cpuPolicy.Observe(CpuSample(1), scaled, 60, 16_000_000, allowScaling: true) is null);
         Check(cpuPolicy.Observe(CpuSample(2), scaled, 60, 16_000_000, allowScaling: true) ==
-            scaled with { MaximumHeight = 720 });
+              scaled with { MaximumHeight = 720 });
         for (int i = 3; i <= 10; i++)
             Check(cpuPolicy.Observe(CpuSample(i, 720), scaled with { MaximumHeight = 720 }, 60, 16_000_000, allowScaling: true) is null);
         var cpuReduced = scaled with { MaximumHeight = 720 };

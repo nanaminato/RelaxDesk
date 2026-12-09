@@ -1,15 +1,15 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public enum NetworkProbeAction { None, Ping, Reconnect }
 
 public sealed class NetworkChangeProbe(TimeProvider? clock = null)
 {
-    static readonly TimeSpan QuietPeriod = TimeSpan.FromMilliseconds(500);
-    static readonly TimeSpan ReplyLimit = TimeSpan.FromSeconds(4);
-    readonly TimeProvider _time = clock ?? TimeProvider.System;
-    readonly Lock _sync = new();
-    long? _changedAt, _queuedAt;
-    long _sequence;
+    private static readonly TimeSpan QuietPeriod = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan ReplyLimit = TimeSpan.FromSeconds(4);
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+    private readonly Lock _sync = new();
+    private long? _changedAt, _queuedAt;
+    private long _sequence;
 
     public bool ChangePending
     {

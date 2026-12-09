@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Clipboard;
 
 public sealed record ClipboardSnapshot(long Version, string? Text);
 
@@ -12,15 +14,15 @@ public interface ITextClipboard : IDisposable
 
 public sealed class ClipboardSynchronizer : IAsyncDisposable
 {
-    readonly object _sync = new();
-    readonly AccessGate _gate;
-    readonly CancellationTokenSource _stop;
-    readonly Task _worker;
-    readonly Action<string> _diagnostic;
-    ClipboardTextUpdate? _pending;
-    long _receivedRevision;
-    string _receivedOrigin = "";
-    int _disposed;
+    private readonly object _sync = new();
+    private readonly AccessGate _gate;
+    private readonly CancellationTokenSource _stop;
+    private readonly Task _worker;
+    private readonly Action<string> _diagnostic;
+    private ClipboardTextUpdate? _pending;
+    private long _receivedRevision;
+    private string _receivedOrigin = "";
+    private int _disposed;
     public Task Completion => _worker;
     public ClipboardSynchronizer(Func<ITextClipboard> create, AccessGate gate, Action<ClipboardTextUpdate> send,
         CancellationToken ct, Action<string>? diagnostic = null, int pollMilliseconds = 250)
@@ -44,7 +46,8 @@ public sealed class ClipboardSynchronizer : IAsyncDisposable
             }
         });
     }
-    void Run(Func<ITextClipboard> create, Action<ClipboardTextUpdate> send, int interval)
+
+    private void Run(Func<ITextClipboard> create, Action<ClipboardTextUpdate> send, int interval)
     {
         ITextClipboard? clipboard = null;
         try

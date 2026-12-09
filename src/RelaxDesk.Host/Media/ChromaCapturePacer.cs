@@ -1,15 +1,15 @@
 using System.Diagnostics;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Media;
 
 // Overlap preparing a new independent frame with the tail of the current TCP write.
 internal sealed class ChromaCapturePacer
 {
-    static readonly long SendOverlapMargin = Stopwatch.Frequency * 8 / 1000;
-    static readonly long MaximumDelay = Stopwatch.Frequency / 10;
-    static readonly long PollInterval = Stopwatch.Frequency / 200;
-    long _preparationTicks, _captureNotBefore;
-    double _sendTicksPerByte;
+    private static readonly long SendOverlapMargin = Stopwatch.Frequency * 8 / 1000;
+    private static readonly long MaximumDelay = Stopwatch.Frequency / 10;
+    private static readonly long PollInterval = Stopwatch.Frequency / 200;
+    private long _preparationTicks, _captureNotBefore;
+    private double _sendTicksPerByte;
 
     public void Prepared(long elapsedTicks)
     {

@@ -1,4 +1,7 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Media;
 
 public enum EncoderFallbackReason
 {

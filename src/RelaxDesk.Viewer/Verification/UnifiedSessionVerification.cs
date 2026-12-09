@@ -4,14 +4,19 @@ using System.Net;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Viewer;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Viewer.Verification;
+
+namespace RelaxDesk.Viewer.Connection;
 public sealed partial class ViewerWindow
 {
-    sealed class CopyClipboard(Action<LocalClipboardFiles> copied,Action<ClipboardFiles,long> received):IContentClipboard,ILocalFileClipboard
+    private sealed class CopyClipboard(Action<LocalClipboardFiles> copied,Action<ClipboardFiles,long> received):IContentClipboard,ILocalFileClipboard
     {
-        readonly object _sync=new();long _version=1;string[] _paths=[];
+        private readonly object _sync=new();
+        private long _version=1;
+        private string[] _paths=[];
         public string[] Published=[];public bool Disposed;
         public bool TryRead(ClipboardFormats formats,out ClipboardContentSnapshot value){lock(_sync){value=new(_version,null);return true;}}
         public bool TryWrite(ClipboardContent content,long expected,out long written)
@@ -23,7 +28,8 @@ public sealed partial class ViewerWindow
         public void Copy(string source){lock(_sync){_paths=[source];_version++;copied(new(_version,_paths.ToArray()));}}
         public void Dispose()=>Disposed=true;
     }
-    Func<System.Security.Cryptography.ECDsa>? _sessionDeviceKeyForVerification;
+
+    private Func<System.Security.Cryptography.ECDsa>? _sessionDeviceKeyForVerification;
 
     internal void ConfigureManagedSessionFixture()
     {

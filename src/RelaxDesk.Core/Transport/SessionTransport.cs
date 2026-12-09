@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public enum SessionStreamKind
 {
@@ -32,8 +32,8 @@ public interface ISessionTransport
 internal sealed class DirectTcpSessionTransport : ISessionTransport
 {
     internal static readonly DirectTcpSessionTransport Instance = new();
-    static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
-    static readonly TimeSpan AlternateFamilyDelay = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan AlternateFamilyDelay = TimeSpan.FromMilliseconds(200);
 
     public async ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
     {
@@ -107,7 +107,7 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
         }
     }
 
-    static async Task<TcpClient> Dial(IPAddress[] addresses, int port, CancellationToken cancellation)
+    private static async Task<TcpClient> Dial(IPAddress[] addresses, int port, CancellationToken cancellation)
     {
         SocketException? lastFailure = null;
         foreach (var address in addresses)

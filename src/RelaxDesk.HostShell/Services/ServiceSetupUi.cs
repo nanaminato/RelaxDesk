@@ -1,25 +1,25 @@
 using RelaxDesk.SharedUI;
-using RelaxDesk.Core.Localization;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Windows;
-using RelaxDesk.Session;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Session.Deployment;
+using RelaxDesk.HostShell.Services;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    Button EnableService => serviceSettings.EnableService;
-    Button InstallService => serviceSettings.InstallService;
-    Button UninstallService => serviceSettings.UninstallService;
-    Button RefreshService => serviceSettings.RefreshService;
-    ComboBox ServiceStartup => serviceSettings.Startup;
-    TextBlock ServiceInstallation => serviceSettings.Installation;
-    TextBlock ServiceSetupNotice => serviceSettings.Progress;
-    MachineServiceStatus? _serviceSnapshot;
-    bool _serviceStatusUnavailable;
+    private Button EnableService => serviceSettings.EnableService;
+    private Button InstallService => serviceSettings.InstallService;
+    private Button UninstallService => serviceSettings.UninstallService;
+    private Button RefreshService => serviceSettings.RefreshService;
+    private ComboBox ServiceStartup => serviceSettings.Startup;
+    private TextBlock ServiceInstallation => serviceSettings.Installation;
+    private TextBlock ServiceSetupNotice => serviceSettings.Progress;
+    private MachineServiceStatus? _serviceSnapshot;
+    private bool _serviceStatusUnavailable;
     internal IServiceSetupBackend SetupBackend{get;set;}=new ServiceSetupBackend();
     internal Func<ServiceSetupPlan,bool>? SetupConfirmation{get;set;}
     internal bool ServiceSetupBusy{get;private set;}
@@ -30,9 +30,10 @@ internal sealed partial class HostWindow
     internal Button EnableServiceButton=>EnableService;
     internal Button UninstallServiceButton=>UninstallService;
     internal ComboBox ServiceStartupChoice=>ServiceStartup;
-    bool _serviceInspecting,_serviceSetupClosed,_serviceInspectAgain,_lockedAccessBusy;
-    int _serviceSetupGeneration;
-    void ConfigureServiceSetup()
+    private bool _serviceInspecting,_serviceSetupClosed,_serviceInspectAgain,_lockedAccessBusy;
+    private int _serviceSetupGeneration;
+
+    private void ConfigureServiceSetup()
     {
         EnableService.Click += async (_, _) => await EnableSystemService();
         InstallService.Click+=async(_,_)=>await RunServiceSetup(false);
@@ -46,7 +47,8 @@ internal sealed partial class HostWindow
         Loaded+=async(_,_)=>await InspectServiceInstallation();
         Closed+=(_,_)=>_serviceSetupClosed=true;
     }
-    void UpdateServiceSetupControls()
+
+    private void UpdateServiceSetupControls()
     {
         bool idle=!Host.Running&&!_checkingInputDeployment&&!RestartPending&&!_serviceConnecting&&!_serviceCleaning&&!_closing&&!ServiceSetupBusy&&!_lockedAccessBusy;
         EnableService.IsEnabled=idle&&!ServiceReady;LocalizedText.Bind(EnableService,"Content",ServiceReady?"Ui.ServiceSetupUi.Text419":ServiceSetupBusy?"Ui.ServiceSetupUi.Text352":"Ui.ServiceSetupUi.Text156");
@@ -66,21 +68,22 @@ internal sealed partial class HostWindow
                 { State: 1 } => "Ui.ServiceSetupUi.Text217",
                 _ => "Ui.ServiceSetupUi.Text351"
             };
-        LocalizedText.Bind(serviceOverview,"Text",overviewKey);
+        LocalizedText.Bind<TextBlock>(serviceOverview,"Text",overviewKey);
         UpdateLockedAccessControls();
     }
-    void UpdateLockedAccessDevices()
+
+    private void UpdateLockedAccessDevices()
     {
         var selected = serviceSettings.LockedAccessDevice.SelectedValue as string;
-        serviceSettings.LockedAccessDevice.ItemsSource = _trusted.Select(fingerprint => new TrustedDeviceChoice(fingerprint, TrustedDeviceLabel(fingerprint))).ToArray();
+        serviceSettings.LockedAccessDevice.ItemsSource = Enumerable.Select<string, HostWindow.TrustedDeviceChoice>(_trusted, fingerprint => new HostWindow.TrustedDeviceChoice(fingerprint, TrustedDeviceLabel(fingerprint))).ToArray();
         serviceSettings.LockedAccessDevice.SelectedValue =
             new[] { selected, _serviceSnapshot?.LockedConsoleDevice, _activeDeviceFingerprint }
-                .FirstOrDefault(device => device is not null && _trusted.Contains(device)) ??
+                .FirstOrDefault(device => device is not null && MemoryExtensions.Contains(_trusted, device)) ??
             (_trusted.Length == 1 ? _trusted[0] : null);
         UpdateLockedAccessControls();
     }
 
-    void UpdateLockedAccessControls()
+    private void UpdateLockedAccessControls()
     {
         var device = serviceSettings.LockedAccessDevice.SelectedValue as string;
         bool available = !_lockedAccessBusy && !ServiceSetupBusy && !_serviceStatusUnavailable && !_closing;
@@ -88,15 +91,15 @@ internal sealed partial class HostWindow
             _serviceSnapshot is { Installed: true, PendingDelete: false, WorkerDeployment: AdminWorkerDeployment.Verified } &&
             DeviceTrustStore.IsFingerprint(LoginFingerprint.Text);
         serviceSettings.LockedAccessDevice.IsEnabled = available && _trusted.Length > 0;
-        serviceSettings.EnableLockedAccess.IsEnabled = canAuthorize && device is not null && _trusted.Contains(device);
+        serviceSettings.EnableLockedAccess.IsEnabled = canAuthorize && device is not null && MemoryExtensions.Contains(_trusted, device);
         serviceSettings.DisableLockedAccess.IsEnabled = available && _serviceSnapshot is { LockedConsoleEnabled: true };
-        LocalizedText.Bind(serviceSettings.LockedAccessStatus, "Text",
+        LocalizedText.Bind<TextBlock>(serviceSettings.LockedAccessStatus, "Text",
             _lockedAccessBusy ? "Host.LockedAccess.Applying" :
-            _serviceSnapshot is { LockedConsoleEnabled: true, LockedConsoleDevice: { } authorized } && _trusted.Contains(authorized)
+            _serviceSnapshot is { LockedConsoleEnabled: true, LockedConsoleDevice: { } authorized } && MemoryExtensions.Contains(_trusted, authorized)
                 ? "Host.LockedAccess.On" : "Host.LockedAccess.Setup");
     }
 
-    async Task ChangeLockedAccess(bool enable)
+    private async Task ChangeLockedAccess(bool enable)
     {
         if (!(enable ? serviceSettings.EnableLockedAccess : serviceSettings.DisableLockedAccess).IsEnabled) return;
         string? device = enable ? serviceSettings.LockedAccessDevice.SelectedValue as string : null;
@@ -152,7 +155,8 @@ internal sealed partial class HostWindow
         }
     }
     internal Task EnableSystemService()=>RunServiceSetup(false,true);
-    async Task CompleteServiceEnable()
+
+    private async Task CompleteServiceEnable()
     {
         ServiceRequired=true;LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text366");
         _serviceConnectingOperation=ConnectServiceCore(SetupBackend.Connect,true);await _serviceConnectingOperation;
@@ -222,7 +226,7 @@ internal sealed partial class HostWindow
             var plan=await SetupBackend.Prepare(_application,uninstall,simpleEnable?null:automatic);
             if(simpleEnable)plan=plan with{OnlyIssues=true};
             string action=uninstall?Strings.Get("Ui.ServiceSetupUi.Text142"):Strings.Format("Ui.ServiceSetupUi.Text172",(automatic is null?Strings.Get("Ui.ServiceSetupUi.Text102"):automatic.Value?Strings.Get("Ui.ServiceSetupUi.Text231"):Strings.Get("Ui.ServiceSetupUi.Text234")));
-            bool accepted=simpleEnable||(SetupConfirmation?.Invoke(plan)??MessageBox.Show(this,Strings.Format("Ui.ServiceSetupUi.Text056",action,plan.Owner,plan.Version), Strings.Get("Ui.ServiceSetupUi.Text045"),MessageBoxButton.OKCancel,MessageBoxImage.Warning)==MessageBoxResult.OK);
+            bool accepted=simpleEnable||(SetupConfirmation?.Invoke(plan)??MessageBox.Show((Window)this,Strings.Format("Ui.ServiceSetupUi.Text056",action,plan.Owner,plan.Version), Strings.Get("Ui.ServiceSetupUi.Text045"),MessageBoxButton.OKCancel,MessageBoxImage.Warning)==MessageBoxResult.OK);
             if(!accepted){LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text209");return;}
             await DisconnectService();
             step = Strings.Get("Ui.ServiceSetupUi.Text155");

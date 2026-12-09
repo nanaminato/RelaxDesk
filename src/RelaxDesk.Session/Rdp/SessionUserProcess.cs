@@ -1,9 +1,8 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security;
-using System.Security.Principal;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Rdp;
 
 /// <summary>
 /// Starts a helper process inside an existing interactive Windows session using
@@ -13,19 +12,20 @@ namespace RelaxDesk.Session;
 /// </summary>
 public static class SessionUserProcess
 {
-    const uint TokenDuplicate = 0x0002, TokenQuery = 0x0008, TokenAdjustPrivileges = 0x0020,
+    private const uint TokenDuplicate = 0x0002, TokenQuery = 0x0008, TokenAdjustPrivileges = 0x0020,
         MaximumAllowed = 0x02000000, TokenAssignPrimary = 0x0001, TokenAdjustDefault = 0x0080;
-    const int SecurityImpersonation = 2, TokenPrimary = 1;
-    const uint CreateUnicodeEnvironment = 0x00000400, CreateNoWindow = 0x08000000;
+
+    private const int SecurityImpersonation = 2, TokenPrimary = 1;
+    private const uint CreateUnicodeEnvironment = 0x00000400, CreateNoWindow = 0x08000000;
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Luid { public uint Low; public int High; }
+    private struct Luid { public uint Low; public int High; }
     [StructLayout(LayoutKind.Sequential)]
-    struct LuidAndAttributes { public Luid Luid; public uint Attributes; }
+    private struct LuidAndAttributes { public Luid Luid; public uint Attributes; }
     [StructLayout(LayoutKind.Sequential)]
-    struct TokenPrivileges { public uint Count; public LuidAndAttributes Privilege; }
+    private struct TokenPrivileges { public uint Count; public LuidAndAttributes Privilege; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct StartupInfo
+    private struct StartupInfo
     {
         public uint Size;
         public string? Reserved;
@@ -36,34 +36,39 @@ public static class SessionUserProcess
         public nint Reserved3, StdInput, StdOutput, StdError;
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct ProcessInformation { public nint Process, Thread; public uint ProcessId, ThreadId; }
+    private struct ProcessInformation { public nint Process, Thread; public uint ProcessId, ThreadId; }
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool LookupPrivilegeValue(string? system, string name, out long luid);
+    private static extern bool LookupPrivilegeValue(string? system, string name, out long luid);
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool AdjustTokenPrivileges(nint token, bool disableAll, ref TokenPrivileges state, uint length,
+    private static extern bool AdjustTokenPrivileges(nint token, bool disableAll, ref TokenPrivileges state, uint length,
         out TokenPrivileges previous, out uint required);
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool OpenProcessToken(nint process, uint access, out nint token);
+    private static extern bool OpenProcessToken(nint process, uint access, out nint token);
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool DuplicateTokenEx(nint existing, uint access, nint attributes, int impersonationLevel, int tokenType, out nint duplicate);
+    private static extern bool DuplicateTokenEx(nint existing, uint access, nint attributes, int impersonationLevel, int tokenType, out nint duplicate);
     [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateProcessAsUser(nint token, string application, string commandLine, nint processAttributes,
+    private static extern bool CreateProcessAsUser(nint token, string application, string commandLine, nint processAttributes,
         nint threadAttributes, bool inheritHandles, uint creationFlags, nint environment, string? currentDirectory,
         ref StartupInfo startup, out ProcessInformation process);
     [DllImport("advapi32.dll", EntryPoint = "CreateProcessWithTokenW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateProcessWithToken(nint token, uint logonFlags, string application, string commandLine,
+    private static extern bool CreateProcessWithToken(nint token, uint logonFlags, string application, string commandLine,
         uint creationFlags, nint environment, string? currentDirectory, ref StartupInfo startup, out ProcessInformation process);
-    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(uint session, out nint token);
-    [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out nint environment, nint token, bool inherit);
-    [DllImport("userenv.dll", SetLastError = true)] static extern bool DestroyEnvironmentBlock(nint environment);
-    [DllImport("kernel32.dll")] static extern nint GetCurrentProcess();
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(nint handle);
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQueryUserToken(uint session, out nint token);
+    [DllImport("userenv.dll", SetLastError = true)]
+    private static extern bool CreateEnvironmentBlock(out nint environment, nint token, bool inherit);
+    [DllImport("userenv.dll", SetLastError = true)]
+    private static extern bool DestroyEnvironmentBlock(nint environment);
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint handle);
 
-    sealed class PrivilegeScope : IDisposable
+    private sealed class PrivilegeScope : IDisposable
     {
-        readonly nint _token;
-        readonly List<(long Luid, TokenPrivileges Previous)> _enabled = new();
+        private readonly nint _token;
+        private readonly List<(long Luid, TokenPrivileges Previous)> _enabled = new();
         public PrivilegeScope(params string[] names)
         {
             if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenAdjustPrivileges, out _token))
@@ -88,7 +93,7 @@ public static class SessionUserProcess
 
         public void Dispose() => Release();
 
-        void Release()
+        private void Release()
         {
             foreach (var (luid, _) in _enabled)
             {

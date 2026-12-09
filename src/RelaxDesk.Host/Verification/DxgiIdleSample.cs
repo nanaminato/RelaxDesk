@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 internal static class DxgiIdleSample
 {

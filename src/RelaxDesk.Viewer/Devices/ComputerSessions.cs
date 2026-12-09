@@ -1,14 +1,16 @@
+using RelaxDesk.Viewer.Connection;
 using System.Windows;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Devices;
 
 internal sealed class ComputerSessions
 {
-    readonly Dictionary<Guid, Entry> _sessions = [];
+    private readonly Dictionary<Guid, Entry> _sessions = [];
 
-    sealed class Entry(SavedComputer device)
+    private sealed class Entry(SavedComputer device)
     {
         public SavedComputer Device { get; } = device;
         public ViewerWindow? Window { get; set; }

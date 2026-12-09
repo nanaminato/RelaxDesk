@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class DesktopCaptureCadenceProbe
 {

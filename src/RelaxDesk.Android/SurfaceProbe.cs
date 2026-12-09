@@ -3,7 +3,8 @@ using Android.Media;
 using PlatformCodec = Android.Media.MediaCodec;
 using Android.Views;
 using RelaxDesk.Mobile.Media;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Mobile;
 

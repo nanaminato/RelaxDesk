@@ -1,7 +1,11 @@
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public enum VideoDecodeMode { Auto, HardwarePreferred, Software }
 
@@ -61,8 +65,9 @@ public sealed record ViewerPreferences
 
 public sealed class ViewerPreferencesStore(string file)
 {
-    readonly string _path = Path.GetFullPath(file);
-    void Guard()
+    private readonly string _path = Path.GetFullPath(file);
+
+    private void Guard()
     {
         for (string? current = _path; current is not null; current = Path.GetDirectoryName(current))
         {

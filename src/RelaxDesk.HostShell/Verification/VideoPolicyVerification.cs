@@ -1,11 +1,12 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.HostShell.Verification;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {

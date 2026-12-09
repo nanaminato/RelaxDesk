@@ -2,19 +2,27 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Transport;
+
+namespace RelaxDesk.Smoke.Network;
 
 internal static class QuicAdaptiveQualitySmoke
 {
-    const int FpsCeiling = 30, BitrateCeiling = 8_000_000;
-    static readonly TimeSpan[] Durations = [TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(42)];
-    static readonly string[] Phases = ["baseline", "impaired", "recovery"];
+    private const int FpsCeiling = 30, BitrateCeiling = 8_000_000;
+    private static readonly TimeSpan[] Durations = [TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(42)];
+    private static readonly string[] Phases = ["baseline", "impaired", "recovery"];
 
-    sealed class MediaLink(NetworkImpairmentRelay.SharedBudget budget, TimeSpan delay, double lossProbability) : IAsyncDisposable
+    private sealed class MediaLink(NetworkImpairmentRelay.SharedBudget budget, TimeSpan delay, double lossProbability) : IAsyncDisposable
     {
-        readonly List<UdpLossRelay> _udp = [];
-        bool _impaired, _disposed;
+        private readonly List<UdpLossRelay> _udp = [];
+        private bool _impaired, _disposed;
         public NetworkImpairmentRelay.Link? Tcp { get; set; }
 
         public IPEndPoint RouteUdp(IPEndPoint endpoint)
@@ -82,7 +90,7 @@ internal static class QuicAdaptiveQualitySmoke
         int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
         reservation.Stop();
         using var host = Process.Start(ChildProcess.Create(application, "127.0.0.1", port.ToString(), "test-window-resolution"))
-            ?? throw new IOException("Host launch failed");
+                         ?? throw new IOException("Host launch failed");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(125));
         var ct = deadline.Token;
         using var budget = new NetworkImpairmentRelay.SharedBudget(bitsPerSecond / 8);
@@ -136,7 +144,7 @@ internal static class QuicAdaptiveQualitySmoke
         }
     }
 
-    static async Task Measure(SessionClient client, MediaLink link, ViewerVideoSettings settings,
+    private static async Task Measure(SessionClient client, MediaLink link, ViewerVideoSettings settings,
         AutomaticVideoQuality quality, bool adaptive, bool useHostRtt, bool auto, bool expectFailover, CancellationToken ct)
     {
         var total = Stopwatch.StartNew();
@@ -187,7 +195,7 @@ internal static class QuicAdaptiveQualitySmoke
                     if (hostRtt is double measured) metrics.Add("host_quic_rtt", measured);
                     double qualityRtt = useHostRtt ? hostRtt ?? rtt : rtt;
                     if (adaptive && settings.Ready && quality.Observe(new(total.Elapsed.TotalSeconds, qualityRtt, frames, bytes, 0,
-                            client.VideoTransportRevision, hostQueue, network?.HostSend, UsesDatagramVideo: network is not null),
+                                client.VideoTransportRevision, hostQueue, network?.HostSend, UsesDatagramVideo: network is not null),
                             settings.Current, FpsCeiling, BitrateCeiling, allowScaling: true) is { } target)
                     {
                         var requested = settings.Request(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
@@ -291,7 +299,7 @@ internal static class QuicAdaptiveQualitySmoke
         }
         if (expectFailover && !usedStandby) throw new IOException("The C profile did not produce a decodable TCP fallback");
         if (auto && (!ReferenceEquals(controlStream, client.Control) ||
-                usedStandby && (client.Video.TransportName != "UDP" || decodedRevision != client.VideoTransportRevision)))
+                     usedStandby && (client.Video.TransportName != "UDP" || decodedRevision != client.VideoTransportRevision)))
             throw new IOException("Auto did not restore a decodable QUIC path on the original control stream");
     }
 }

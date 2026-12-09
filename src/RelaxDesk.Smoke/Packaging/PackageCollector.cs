@@ -1,28 +1,34 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
-using System.Text;
+using RelaxDesk.Smoke.Support;
 
 // Self-contained entry: no SDK, dotnet CLI, Python, Git or .ps1 execution needed.
+namespace RelaxDesk.Smoke.Packaging;
+
 internal sealed partial class PackageCollector
 {
-    record Step(
+    private record Step(
         [property: System.Text.Json.Serialization.JsonPropertyName("name")] string Name,
         [property: System.Text.Json.Serialization.JsonPropertyName("status")] string Status,
         [property: System.Text.Json.Serialization.JsonPropertyName("exit_code")] int ExitCode,
         [property: System.Text.Json.Serialization.JsonPropertyName("elapsed_seconds")] double ElapsedSeconds);
-    static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-    readonly string _root, _output;
-    readonly List<Step> _steps = [];
-    string App(string relative) => Path.Combine(_root, relative);
-    PackageCollector(string root, string? sourceOutput = null)
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private readonly string _root, _output;
+    private readonly List<Step> _steps = [];
+    private string App(string relative) => Path.Combine(_root, relative);
+
+    private PackageCollector(string root, string? sourceOutput = null)
     {
         this._root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         _output = sourceOutput is null ? App($"logs/home-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}") : Path.GetFullPath(sourceOutput);
     }
-    async Task Save(string name, object value) => await File.WriteAllTextAsync(Path.Combine(_output, name), JsonSerializer.Serialize(value, JsonOptions));
+
+    private async Task Save(string name, object value) => await File.WriteAllTextAsync(Path.Combine(_output, name), JsonSerializer.Serialize(value, JsonOptions));
     internal static async Task Verify(string root)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
@@ -67,7 +73,8 @@ internal sealed partial class PackageCollector
         }
         return (text.ToString(), truncated);
     }
-    async Task<int> Exec(string name, string application, string[] arguments, int seconds = 120, int[]? blocked = null, string? dotnetHost = null)
+
+    private async Task<int> Exec(string name, string application, string[] arguments, int seconds = 120, int[]? blocked = null, string? dotnetHost = null)
     {
         var clock = Stopwatch.StartNew(); int code = -1;
         var info = ChildProcess.Create(application, arguments); info.WorkingDirectory = _root;
@@ -94,12 +101,14 @@ internal sealed partial class PackageCollector
         string state = code == 0 ? "PASS" : blocked?.Contains(code) == true ? "BLOCKED" : "FAIL";
         _steps.Add(new(name, state, code, clock.Elapsed.TotalSeconds)); Console.WriteLine($"{name} : {state} ({code})"); return code;
     }
-    static bool Eligible(string? edition, JsonElement e, bool diagnostic) => !diagnostic && edition?.StartsWith("Core", StringComparison.OrdinalIgnoreCase) == true
+
+    private static bool Eligible(string? edition, JsonElement e, bool diagnostic) => !diagnostic && edition?.StartsWith("Core", StringComparison.OrdinalIgnoreCase) == true
         && e.GetProperty("environment").GetString() == "local-console" && e.GetProperty("session_id").GetInt32() == e.GetProperty("active_console_session").GetInt32()
         && e.GetProperty("station_visible").GetBoolean() && e.GetProperty("window_station").GetString() == "WinSta0"
         && e.GetProperty("input_desktop").GetString() == "Default" && e.GetProperty("thread_desktop").GetString() == "Default"
         && e.GetProperty("input_desktop_error").GetInt32() == 0 && e.GetProperty("connection_state").GetInt32() == 0;
-    async Task Office(OfficeApplications applications, string? coreDotnet = null)
+
+    private async Task Office(OfficeApplications applications, string? coreDotnet = null)
     {
         var cases = OfficeAcceptanceCases.Create(applications, Path.Combine(_output, "office-fixtures"));
         await Save("office-suite.json", new { source = "synthetic-contracts", count = cases.Length, core_dotnet_override = coreDotnet, cases,
@@ -161,7 +170,8 @@ internal sealed partial class PackageCollector
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
-    async Task<int> Collect(bool diagnostic, int frames)
+
+    private async Task<int> Collect(bool diagnostic, int frames)
     {
         Directory.CreateDirectory(_output); bool eligible = false; string status = "FAIL";
         string host = App("Host/RelaxDesk.Host.exe"), viewer = App("Viewer/RelaxDesk.Viewer.exe"), smoke = App("Tools/Smoke/RelaxDesk.Smoke.exe"), probe = App("Tools/Native/RelaxDesk.NativeProbe.exe");

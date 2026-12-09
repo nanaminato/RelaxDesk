@@ -1,10 +1,12 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Core.Input;
 
 // The caller owns peer authentication and closes the stream on revocation.
 // One stream represents one grant. Sequence numbers belong to this stream.
 public static class AdminInputChannel
 {
-    static readonly TimeSpan IdleLimit = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan IdleLimit = TimeSpan.FromSeconds(5);
     public const string Ready = "admin-input-ready-v2";
 
     public static bool ValidDisplay(string? display) => display is { Length: > 0 and <= 256 } && !display.Any(char.IsControl);

@@ -1,14 +1,14 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Clipboard;
 
 // Structural bounds/CRC validation only. Pixel decoding is performed by the
 // Windows adapter before clipboard mutation, using the in-box PNG decoder.
 public static class ClipboardPng
 {
-    static ReadOnlySpan<byte> Signature=>[137,80,78,71,13,10,26,10];
-    static readonly uint[] Table=Enumerable.Range(0,256).Select(index=>{uint value=(uint)index;for(int i=0;i<8;i++)value=(value&1)!=0?0xEDB88320^(value>>1):value>>1;return value;}).ToArray();
+    private static ReadOnlySpan<byte> Signature=>[137,80,78,71,13,10,26,10];
+    private static readonly uint[] Table=Enumerable.Range(0,256).Select(index=>{uint value=(uint)index;for(int i=0;i<8;i++)value=(value&1)!=0?0xEDB88320^(value>>1):value>>1;return value;}).ToArray();
     public static uint Crc(ReadOnlySpan<byte> data){uint crc=uint.MaxValue;foreach(byte value in data)crc=Table[(crc^value)&255]^(crc>>8);return ~crc;}
     public static bool Valid(ReadOnlySpan<byte> png)=>Inspect(png,null);
     public static bool ValidPixelStream(ReadOnlySpan<byte> png)
@@ -42,7 +42,8 @@ public static class ClipboardPng
     }
     public static byte[] WithoutMetadata(ReadOnlySpan<byte> png)
     {using var output=new MemoryStream();output.Write(Signature);if(!Inspect(png,output))throw new InvalidDataException("Invalid clipboard PNG");return output.ToArray();}
-    static bool Inspect(ReadOnlySpan<byte> png,Stream? canonical)
+
+    private static bool Inspect(ReadOnlySpan<byte> png,Stream? canonical)
     {
         if(png.Length is <57 or >ClipboardContentRules.MaximumPngBytes||!png.StartsWith(Signature))return false;
         int offset=8,chunks=0,paletteEntries=0;bool header=false,palette=false,data=false,dataEnded=false,transparency=false;byte color=0,depth=0;

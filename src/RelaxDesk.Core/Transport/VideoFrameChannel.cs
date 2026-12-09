@@ -1,6 +1,7 @@
 using System.Diagnostics;
+using RelaxDesk.Core.Media;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // Frame delivery stays independent of capture, encoding and presentation.
 // The connection owns authentication, attachment and stream lifetime.
@@ -13,9 +14,9 @@ public interface IVideoFrameChannel
 
 public sealed class TcpTlsVideoChannel(Stream stream, bool displayGeneration, bool videoGeneration) : IVideoFrameChannel
 {
-    static readonly TimeSpan LosslessReadIdle = TimeSpan.FromSeconds(2);
-    static readonly TimeSpan LosslessReadLimit = TimeSpan.FromSeconds(20);
-    int _readingLossless;
+    private static readonly TimeSpan LosslessReadIdle = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan LosslessReadLimit = TimeSpan.FromSeconds(20);
+    private int _readingLossless;
     internal bool ReadingLossless => Volatile.Read(ref _readingLossless) != 0;
     public string TransportName => "TCP/TLS";
     public Task<MediaFrame> Read(CancellationToken cancellation) =>
@@ -23,7 +24,7 @@ public sealed class TcpTlsVideoChannel(Stream stream, bool displayGeneration, bo
     public Task Write(MediaFrame frame, CancellationToken cancellation) =>
         MediaProtocol.Write(stream, frame, cancellation);
 
-    async Task ReadLosslessBody(MediaFrame frame, CancellationToken cancellation)
+    private async Task ReadLosslessBody(MediaFrame frame, CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         long started = Stopwatch.GetTimestamp();

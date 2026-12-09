@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
+using RelaxDesk.Core.Rendezvous;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // Converts binary WebSocket messages to an ordered stream, independent of message boundaries.
 internal sealed class RelaySocketStream(WebSocket socket, Func<CancellationToken, Task>? beforeWrite = null) : Stream

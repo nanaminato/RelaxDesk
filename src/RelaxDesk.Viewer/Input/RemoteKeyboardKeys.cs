@@ -1,11 +1,11 @@
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Input;
 
 internal static class RemoteKeyboardKeys
 {
     [DllImport("user32.dll")]
-    static extern short GetKeyState(int virtualKey);
+    private static extern short GetKeyState(int virtualKey);
 
     public static bool IsLocalWindowsShortcut(int key, nint flags) =>
         IsWindowsShortcut(key, (GetKeyState(0x5B) | GetKeyState(0x5C)) < 0,

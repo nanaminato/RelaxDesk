@@ -1,29 +1,31 @@
 using RelaxDesk.SharedUI;
-using RelaxDesk.Core.Localization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Windows.Session;
+using RelaxDesk.HostShell.Services;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    CheckBox UseService => serviceSettings.UseService;
-    Button ConnectServiceButton => serviceSettings.ConnectService;
-    TextBlock ServiceStatusText => serviceSettings.CoordinationStatus;
-    SessionAgentClient? _serviceAgent;
-    CancellationTokenSource? _serviceAttempt,_serviceWatch;
-    Task? _serviceConnectingOperation,_serviceObserver;
-    int _serviceGeneration;
-    bool _serviceConnecting,_serviceCleaning;
-    bool _directTransition;
+    private CheckBox UseService => serviceSettings.UseService;
+    private Button ConnectServiceButton => serviceSettings.ConnectService;
+    private TextBlock ServiceStatusText => serviceSettings.CoordinationStatus;
+    private SessionAgentClient? _serviceAgent;
+    private CancellationTokenSource? _serviceAttempt,_serviceWatch;
+    private Task? _serviceConnectingOperation,_serviceObserver;
+    private int _serviceGeneration;
+    private bool _serviceConnecting,_serviceCleaning;
+    private bool _directTransition;
 
-    async Task RunDirectRdpAttempt(string attempt)
+    private async Task RunDirectRdpAttempt(string attempt)
     {
         if (_directTransition || !ServiceReady || !Host.Running || _serviceWatch is not { } watch ||
-            !RelaxDesk.Core.SessionAgentProtocol.Identifier(attempt)) return;
+            !SessionAgentProtocol.Identifier(attempt)) return;
         bool prepared = false, accepted = false;
         _directTransition = true;
         try
@@ -48,7 +50,8 @@ internal sealed partial class HostWindow
     internal bool ServiceRequired{get=>UseService.IsChecked==true;set=>UseService.IsChecked=value;}
     internal bool ServiceReady=>_serviceAgent?.Healthy==true&&!_serviceConnecting&&!_serviceCleaning;
     internal string ServiceStatus=>ServiceStatusText.Text;
-    void ConfigureServiceSettings()
+
+    private void ConfigureServiceSettings()
     {
         ConfigureServiceSetup();
         SessionRdpAttach.Log = message => Host.RecordLifecycle("shell_" + message);
@@ -56,14 +59,15 @@ internal sealed partial class HostWindow
         UseService.Checked+=(_,_)=>{if(!ServiceReady)LocalizedText.Bind(ServiceStatusText,"Text","Ui.ServiceCoordination.Text316");UpdateServiceControls();};
         UseService.Unchecked+=async(_,_)=>{if(Host.Running){UseService.IsChecked=true;return;}await DisconnectService();LocalizedText.Bind(ServiceStatusText,"Text","Ui.ServiceCoordination.Text222");UpdateServiceControls();};
     }
-    void UpdateServiceControls()
+
+    private void UpdateServiceControls()
     {
         UseService.IsEnabled=!Host.Running&&!_serviceConnecting&&!_serviceCleaning&&!_closing&&!ServiceSetupBusy&&_virtualDisplayGuard is null&&!_openingVirtualDisplay;
         ConnectServiceButton.IsEnabled=ServiceRequired&&!Host.Running&&!_serviceConnecting&&!_serviceCleaning&&!ServiceReady&&!_closing&&!ServiceSetupBusy;
         bool sharing = Host.Running || RestartPending;
         UpdateStopSharingShortcut();
         UpdateLocalInputPause();
-        LocalizedText.Bind(start,"Content",()=>sharing ? Strings.Get("Host.StopSharing") : Strings.Get("Host.StartSharing"));
+        LocalizedText.Bind<Button>(start,"Content",()=>sharing ? Strings.Get("Host.StopSharing") : Strings.Get("Host.StartSharing"));
         start.Style = (Style)FindResource(sharing ? "DangerButton" : "PrimaryButton");
         start.IsEnabled = !_closing && !_stoppingSharing && (sharing ||
             !_openingVirtualDisplay && !_savingLogin && !_checkingInputDeployment && !_serviceConnecting && !_serviceCleaning && !ServiceSetupBusy && (!ServiceRequired || ServiceReady));
@@ -77,7 +81,8 @@ internal sealed partial class HostWindow
         if(_serviceConnectingOperation is {IsCompleted:false})return _serviceConnectingOperation;
         return _serviceConnectingOperation=ConnectServiceCore(connect??SessionAgentClient.Connect);
     }
-    async Task ConnectServiceCore(Func<CancellationToken,Task<SessionAgentClient>> connect,bool setupCompletion=false)
+
+    private async Task ConnectServiceCore(Func<CancellationToken,Task<SessionAgentClient>> connect,bool setupCompletion=false)
     {
         if(!ServiceRequired||Host.Running||_serviceCleaning||ServiceReady||_closing||ServiceSetupBusy&&!setupCompletion)return;
         int generation=++_serviceGeneration;_serviceConnecting=true;_serviceAttempt=new();UpdateServiceControls();
@@ -102,7 +107,8 @@ internal sealed partial class HostWindow
         finally
         {if(candidate is not null)await candidate.DisposeAsync();_serviceAttempt.Dispose();_serviceAttempt=null;_serviceConnecting=false;UpdateServiceControls();}
     }
-    async Task ObserveService(SessionAgentClient agent,int generation,WindowsSessionSnapshot original,
+
+    private async Task ObserveService(SessionAgentClient agent,int generation,WindowsSessionSnapshot original,
         Func<CancellationToken,Task<SessionAgentClient>> connect,CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && generation == _serviceGeneration)

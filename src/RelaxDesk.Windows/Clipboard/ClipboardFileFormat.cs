@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 public sealed record LocalClipboardFiles(long Version,string[] Paths)
 {
@@ -12,8 +12,9 @@ public sealed record LocalClipboardFiles(long Version,string[] Paths)
 public static class ClipboardFileFormat
 {
     public const int MaximumBytes=512*1024;
-    static readonly UnicodeEncoding Unicode=new(false,false,true);
-    static string[] Validate(string[] paths)
+    private static readonly UnicodeEncoding Unicode=new(false,false,true);
+
+    private static string[] Validate(string[] paths)
     {
         if(paths.Length is 0 or >ClipboardFiles.MaximumEntries)throw new InvalidDataException("Clipboard file count exceeds bound");
         foreach(string path in paths)

@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Windows.Session;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 // The legacy interface uses CF_UNICODETEXT; the rich interface is in the
 // WindowsContentClipboard partial. Virtual files use OLE on the rich clipboard STA.
@@ -10,37 +12,57 @@ public sealed class ClipboardWorkerBusyException() : IOException("Previous clipb
 
 public sealed partial class WindowsTextClipboard : ITextClipboard
 {
-    const uint UnicodeText = 13;
-    static int _activeWorker;
-    readonly int _thread = Environment.CurrentManagedThreadId;
-    nint _window;
-    ClipboardSnapshot? _cached;
-    [StructLayout(LayoutKind.Sequential)] struct Message { public nint Window; public uint Id; public nuint WParam; public nint LParam; public uint Time; public int X, Y; public uint Private; }
-    [DllImport("user32.dll")] static extern bool PeekMessage(out Message message, nint hwnd, uint minimum, uint maximum, uint remove);
-    [DllImport("user32.dll")] static extern bool TranslateMessage(ref Message message);
-    [DllImport("user32.dll")] static extern nint DispatchMessage(ref Message message);
-    static void PumpMessages()
+    private const uint UnicodeText = 13;
+    private static int _activeWorker;
+    private readonly int _thread = Environment.CurrentManagedThreadId;
+    private nint _window;
+    private ClipboardSnapshot? _cached;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Message { public nint Window; public uint Id; public nuint WParam; public nint LParam; public uint Time; public int X, Y; public uint Private; }
+    [DllImport("user32.dll")]
+    private static extern bool PeekMessage(out Message message, nint hwnd, uint minimum, uint maximum, uint remove);
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref Message message);
+    [DllImport("user32.dll")]
+    private static extern nint DispatchMessage(ref Message message);
+
+    private static void PumpMessages()
     {
         // A clipboard owner must service WM_DESTROYCLIPBOARD from other apps.
         // No WPF Dispatcher and no UI-thread callbacks are involved.
         for (int i = 0; i < 64 && PeekMessage(out var message, 0, 0, 0, 1); i++)
         { TranslateMessage(ref message); DispatchMessage(ref message); }
     }
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern nint CreateWindowEx(uint exStyle, string className, string title, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
-    [DllImport("user32.dll")] static extern bool DestroyWindow(nint hwnd);
-    [DllImport("user32.dll")] static extern bool OpenClipboard(nint hwnd);
-    [DllImport("user32.dll")] static extern bool CloseClipboard();
-    [DllImport("user32.dll")] static extern bool EmptyClipboard();
-    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
-    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
-    [DllImport("user32.dll")] static extern int CountClipboardFormats();
-    [DllImport("user32.dll")] static extern nint GetClipboardData(uint format);
-    [DllImport("user32.dll")] static extern nint SetClipboardData(uint format, nint data);
-    [DllImport("kernel32.dll")] static extern nuint GlobalSize(nint memory);
-    [DllImport("kernel32.dll")] static extern nint GlobalAlloc(uint flags, nuint bytes);
-    [DllImport("kernel32.dll")] static extern nint GlobalLock(nint memory);
-    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint memory);
-    [DllImport("kernel32.dll")] static extern nint GlobalFree(nint memory);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateWindowEx(uint exStyle, string className, string title, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern bool OpenClipboard(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern bool CloseClipboard();
+    [DllImport("user32.dll")]
+    private static extern bool EmptyClipboard();
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")]
+    private static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")]
+    private static extern int CountClipboardFormats();
+    [DllImport("user32.dll")]
+    private static extern nint GetClipboardData(uint format);
+    [DllImport("user32.dll")]
+    private static extern nint SetClipboardData(uint format, nint data);
+    [DllImport("kernel32.dll")]
+    private static extern nuint GlobalSize(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalAlloc(uint flags, nuint bytes);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalLock(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern bool GlobalUnlock(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalFree(nint memory);
     public WindowsTextClipboard(WindowsFileRoot? fileRoot=null,Action<ClipboardFiles?>? receiveFileOffer=null,
         ClipboardFileSources? fileSources=null, Action<LocalClipboardFiles>? localFilesChanged=null,
         Action<ClipboardFiles, long>? remoteFilesReceived=null, ClipboardFilePull? remoteFilePull=null)
@@ -59,7 +81,8 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
         }
         catch { if (_window != 0) DestroyWindow(_window); Interlocked.Exchange(ref _activeWorker, 0); throw; }
     }
-    void Verify()
+
+    private void Verify()
     {
         if (_thread != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Clipboard adapter is thread-affine");
         ObjectDisposedException.ThrowIf(_window == 0, this);

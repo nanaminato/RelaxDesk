@@ -1,7 +1,9 @@
-using RelaxDesk.Core;
-using RelaxDesk.Session;
+using RelaxDesk.Core.Session;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Rdp;
 
-namespace RelaxDesk.Service;
+namespace RelaxDesk.Service.Rdp;
 
 /// <summary>
 /// Machine-scope watcher that keeps one explicitly enabled Windows session
@@ -98,13 +100,14 @@ static class RdpAttachWatch
         }
     }
 
-    sealed class Attachment : IAsyncDisposable
+    private sealed class Attachment : IAsyncDisposable
     {
-        readonly LoopbackTcpRelay _relay;
-        readonly string _hostExe, _logPath;
-        readonly uint _session;
-        int _helperPid;
-        Attachment(LoopbackTcpRelay relay, string hostExe, string logPath, uint session)
+        private readonly LoopbackTcpRelay _relay;
+        private readonly string _hostExe, _logPath;
+        private readonly uint _session;
+        private int _helperPid;
+
+        private Attachment(LoopbackTcpRelay relay, string hostExe, string logPath, uint session)
         {
             this._relay = relay; this._hostExe = hostExe; this._logPath = logPath; this._session = session;
         }
@@ -168,7 +171,7 @@ static class RdpAttachWatch
         }
     }
 
-    static void Log(string path, string message)
+    private static void Log(string path, string message)
     {
         string line = DateTimeOffset.UtcNow.ToString("O") + " " + message;
         try

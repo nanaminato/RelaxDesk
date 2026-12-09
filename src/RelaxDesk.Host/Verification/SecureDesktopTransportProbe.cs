@@ -4,10 +4,21 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Session;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 // Explicit local acceptance only: a single certificate-pinned loopback session,
 // a fresh random password/device key, no persistent credentials or LAN listener.
@@ -125,18 +136,20 @@ internal static class SecureDesktopTransportProbe
                 lifetime.Token,null,selected);
         }
     }
-    sealed class ProbeDecoder : IDisposable
+
+    private sealed class ProbeDecoder : IDisposable
     {
-        readonly System.Collections.Concurrent.BlockingCollection<Action> _work = new();
-        readonly Thread _thread;
-        readonly MediaDecoder _decoder;
+        private readonly System.Collections.Concurrent.BlockingCollection<Action> _work = new();
+        private readonly Thread _thread;
+        private readonly MediaDecoder _decoder;
         public ProbeDecoder(Action keyframe)
         {
             _decoder = new(keyframe, preferHardware:false);
             _thread = new Thread(() => { foreach(var action in _work.GetConsumingEnumerable()) action(); }) { IsBackground=true, Name="UAC probe decoder" };
             _thread.Start();
         }
-        T Invoke<T>(Func<T> action)
+
+        private T Invoke<T>(Func<T> action)
         {
             var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             _work.Add(() => {try{result.SetResult(action());}catch(Exception error){result.SetException(error);}});

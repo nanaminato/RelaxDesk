@@ -2,7 +2,7 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Rendezvous;
 
 public sealed record DirectoryCertificate(string Sha256, DateTime NotBefore, DateTime NotAfter);
 

@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Protocol;
+
+namespace RelaxDesk.Tests.Clipboard;
 
 internal static class ClipboardChecks
 {
@@ -88,9 +91,12 @@ internal static class ClipboardChecks
         Check(messages.All(message => !message.Contains("busy test") && !message.Contains("远端")));
         return count;
     }
-    sealed class MemoryClipboard : ITextClipboard
+
+    private sealed class MemoryClipboard : ITextClipboard
     {
-        readonly object _sync = new(); long _version = 1; string _text = "pre-existing content";
+        private readonly object _sync = new();
+        private long _version = 1;
+        private string _text = "pre-existing content";
         public int Reads, Writes, WriteAttempts; public bool BusyWrites, Disposed;
         public string Text { get { lock(_sync) return _text; } }
         public void Copy(string value) { lock(_sync) { _text = value; _version++; } }

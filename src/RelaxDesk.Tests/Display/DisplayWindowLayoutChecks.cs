@@ -1,4 +1,7 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+
+namespace RelaxDesk.Tests.Display;
 
 internal static class DisplayWindowLayoutChecks
 {
@@ -47,8 +50,8 @@ internal static class DisplayWindowLayoutChecks
         var independent = state with { Displays = dual4K, Selected = "primary", Allowed = ["primary", "left"] };
         var streams = DisplayWindowLayout.CalculateIndependent(independent);
         Check(streams.Length == 2 && streams.All(region => region.Generation == 7 &&
-            region.VideoRegion == new DisplayBounds(0, 0, 3840, 2160) &&
-            region.DesktopBounds == new DisplayBounds(-3840, 0, 7680, 2160)));
+                                                           region.VideoRegion == new DisplayBounds(0, 0, 3840, 2160) &&
+                                                           region.DesktopBounds == new DisplayBounds(-3840, 0, 7680, 2160)));
         Check(DisplayWindowLayout.CalculateIndependent(independent, 1080).All(region =>
             region.VideoRegion == new DisplayBounds(0, 0, 1920, 1080)));
         Check(DisplayWindowLayout.CalculateIndependent(independent with { Allowed = ["primary"] }) is [{ DisplayId: "primary" }]);
@@ -56,18 +59,18 @@ internal static class DisplayWindowLayoutChecks
         var primaryWindow = streams.Single(region => region.DisplayId == "primary");
         var primaryFit = VideoViewport.Calculate(3840, 2160, 3840, 2160, new(100));
         Check(primaryWindow.TryMapInput(7, primaryFit, 0, 0, false, out x, out y) &&
-            HostPixel(x, -3840, 7680) == 0 && y == 0);
+              HostPixel(x, -3840, 7680) == 0 && y == 0);
         Check(!primaryWindow.TryMapInput(6, primaryFit, 0, 0, false, out _, out _));
         try { _ = DisplayWindowLayout.Calculate(state with { Displays = dual4K }); }
         catch (IOException) { checks++; return Report(checks); }
         throw new InvalidOperationException("An oversized display union was accepted");
     }
 
-    static int Report(int checks)
+    private static int Report(int checks)
     {
         Console.WriteLine($"PASS {checks} per-display region/input contracts; no window, capture, or physical monitor claims");
         return checks;
     }
 
-    static long HostPixel(int normalized, int origin, int size) => origin + (normalized * (long)(size - 1) + 32767) / 65535;
+    private static long HostPixel(int normalized, int origin, int size) => origin + (normalized * (long)(size - 1) + 32767) / 65535;
 }

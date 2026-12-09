@@ -1,15 +1,22 @@
 using System.Threading.Channels;
-using System.Windows.Controls;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using System.Windows.Threading;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Windows.Transfers;
+using RelaxDesk.Viewer.Clipboard;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    ClipboardContentSession? _richClipboardSession;
-    Task? _clipboardPullServer;
-    ChannelWriter<Packet> StartRichClipboard(SessionClient connection,System.IO.Stream traffic,TrafficAccountingCounters counters,AccessGate gate,CancellationToken ct, bool localRelayFixture = false)
+    private ClipboardContentSession? _richClipboardSession;
+    private Task? _clipboardPullServer;
+
+    private ChannelWriter<Packet> StartRichClipboard(SessionClient connection,System.IO.Stream traffic,TrafficAccountingCounters counters,AccessGate gate,CancellationToken ct, bool localRelayFixture = false)
     {
         if(connection.ClipboardData is null)throw new System.IO.InvalidDataException("Current session requires the clipboard channel");
         if (_fileClipboardVerificationFactory is not null && !localRelayFixture &&
@@ -65,14 +72,15 @@ public sealed partial class ViewerWindow
             pollMilliseconds: pull is null ? 250 : 20, reattach:connection.SupportsClipboardRecovery?Reattach:null, delayedImages: connection.SupportsClipboardImagePull);
         _richClipboardSession=active;
         _clipboardOfferPolling=PollClipboardOffers(active,gate,_fileClipboardLifetime.Token);
-        _=active.Completion.ContinueWith(_=>Dispatcher.BeginInvoke(()=>
+        _=active.Completion.ContinueWith<DispatcherOperation>(_=>Dispatcher.BeginInvoke(()=>
         {
             if(!ReferenceEquals(_richClipboardSession,active)||ct.IsCancellationRequested)return;
             DisableClipboard();
         }),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return offers.Writer;
     }
-    static async Task ServeClipboardPull(System.IO.Stream stream, ClipboardFileSources sources, AccessGate gate, CancellationToken ct, Action<ClipboardPasteProgress> pasteStarted)
+
+    private static async Task ServeClipboardPull(System.IO.Stream stream, ClipboardFileSources sources, AccessGate gate, CancellationToken ct, Action<ClipboardPasteProgress> pasteStarted)
     {
         using var close = ct.Register(stream.Dispose);
         try { await new FileTransferServer(null, gate, fileSources: sources, pasteStarted: pasteStarted).Run(stream, ct).ConfigureAwait(false); }
@@ -83,7 +91,7 @@ public sealed partial class ViewerWindow
         finally { sources.Clear(); }
     }
 
-    async Task EndRichClipboard()
+    private async Task EndRichClipboard()
     {
         await EndFileClipboard();
         var previous = _richClipboardSession;

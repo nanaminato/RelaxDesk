@@ -2,19 +2,19 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
     internal const int StopSharingHotKeyId = 1;
     internal const int HotKeyMessage = 0x0312;
     // Alt, Control, Shift, and no key-repeat notifications.
-    const uint StopSharingModifiers = 0x4007;
-    const uint EscapeVirtualKey = 0x1B;
-    HwndSource? _shortcutSource;
-    bool _stopShortcutRegistered;
+    private const uint StopSharingModifiers = 0x4007;
+    private const uint EscapeVirtualKey = 0x1B;
+    private HwndSource? _shortcutSource;
+    private bool _stopShortcutRegistered;
 
-    void ConfigureStopSharingShortcut()
+    private void ConfigureStopSharingShortcut()
     {
         SourceInitialized += (_, _) =>
         {
@@ -32,7 +32,7 @@ internal sealed partial class HostWindow
         };
     }
 
-    void UpdateStopSharingShortcut()
+    private void UpdateStopSharingShortcut()
     {
         if (_shortcutSource is not { IsDisposed: false } source) return;
         if (_sharingRequested || Host.Running || RestartPending)
@@ -45,7 +45,7 @@ internal sealed partial class HostWindow
         else ReleaseStopSharingShortcut();
     }
 
-    void ReleaseStopSharingShortcut()
+    private void ReleaseStopSharingShortcut()
     {
         if (!_stopShortcutRegistered) return;
         if (_shortcutSource is { IsDisposed: false } source)
@@ -54,7 +54,7 @@ internal sealed partial class HostWindow
         start.ToolTip = null;
     }
 
-    nint HandleStopSharingShortcut(nint window, int message, nint keyId, nint modifiers, ref bool handled)
+    private nint HandleStopSharingShortcut(nint window, int message, nint keyId, nint modifiers, ref bool handled)
     {
         if (message != HotKeyMessage || keyId != StopSharingHotKeyId || !_stopShortcutRegistered) return 0;
         handled = true;
@@ -64,9 +64,9 @@ internal sealed partial class HostWindow
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+    private static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool UnregisterHotKey(nint window, int id);
+    private static extern bool UnregisterHotKey(nint window, int id);
 }

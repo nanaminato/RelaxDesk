@@ -1,26 +1,29 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 // Shares the text adapter's HWND, thread affinity and process-wide blocked-call
 // lease. Session integration must select one synchronizer, never two workers.
 public sealed partial class WindowsTextClipboard:IContentClipboard
 {
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterClipboardFormat(string name);
-    readonly ClipboardFilePull? _remoteFilePull;
-    VirtualFileClipboard? _virtualFiles;
-    uint _pngFormat,_htmlFormat,_markerFormat;
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    private static extern uint RegisterClipboardFormat(string name);
 
-    void ClearVirtualFiles()
+    private readonly ClipboardFilePull? _remoteFilePull;
+    private VirtualFileClipboard? _virtualFiles;
+    private uint _pngFormat,_htmlFormat,_markerFormat;
+
+    private void ClearVirtualFiles()
     {
         var previous = _virtualFiles;
         _virtualFiles = null;
         previous?.Invalidate();
     }
 
-    bool PublishVirtualFiles(ClipboardFiles files, long expectedVersion, out long writtenVersion)
+    private bool PublishVirtualFiles(ClipboardFiles files, long expectedVersion, out long writtenVersion)
     {
         writtenVersion = expectedVersion;
         if (!ClipboardFilePull.ValidOffer(files)) throw new InvalidDataException("Invalid remote file selection");
@@ -37,20 +40,22 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         _richCached = null;
         return true;
     }
-    ClipboardContentSnapshot? _richCached;
-    ClipboardFormats _cachedFormats;
-    string? _publishedMarker;
-    string? _publishedFileMarker;
-    bool _publishedText,_publishedHtml,_publishedPng;
-    string _publishedTextDigest="",_publishedHtmlDigest="",_publishedPngDigest="";
-    string? _observedIdentity;
-    long _fileClipboardVersion;
-    string[]? _observedFilePaths;
-    string[] _publishedFilePaths=[];
-    static readonly UTF8Encoding StrictUtf8=new(false,true);
-    static string TextDigest(string value)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(StrictUtf8.GetBytes(value)));
-    uint Format(ref uint value,string name){if(value==0)value=RegisterClipboardFormat(name);if(value==0)throw new IOException("Clipboard format registration unavailable");return value;}
-    static bool ReadMemory(uint format,int maximum,out byte[]? bytes)
+
+    private ClipboardContentSnapshot? _richCached;
+    private ClipboardFormats _cachedFormats;
+    private string? _publishedMarker;
+    private string? _publishedFileMarker;
+    private bool _publishedText,_publishedHtml,_publishedPng;
+    private string _publishedTextDigest="",_publishedHtmlDigest="",_publishedPngDigest="";
+    private string? _observedIdentity;
+    private long _fileClipboardVersion;
+    private string[]? _observedFilePaths;
+    private string[] _publishedFilePaths=[];
+    private static readonly UTF8Encoding StrictUtf8=new(false,true);
+    private static string TextDigest(string value)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(StrictUtf8.GetBytes(value)));
+    private uint Format(ref uint value,string name){if(value==0)value=RegisterClipboardFormat(name);if(value==0)throw new IOException("Clipboard format registration unavailable");return value;}
+
+    private static bool ReadMemory(uint format,int maximum,out byte[]? bytes)
     {
         bytes=null;if(!IsClipboardFormatAvailable(format))return true;
         nint memory=GetClipboardData(format);if(memory==0)return false;nuint length=GlobalSize(memory);if(length==0||length>(nuint)maximum)return true;
@@ -59,13 +64,14 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     }
     // Marker format is local only and never travels over the session. It lets a
     // reader prove that the current clipboard state came from this adapter.
-    string? ReadMarker()
+    private string? ReadMarker()
     {
         if(!ReadMemory(Format(ref _markerFormat,"RelaxDesk.ClipboardSnapshot"),256,out var raw)||raw is null)return null;
         int end=Array.IndexOf(raw,(byte)0);if(end>=0)raw=raw[..end];
         try{return StrictUtf8.GetString(raw);}catch(System.Text.DecoderFallbackException){return null;}
     }
-    static byte[] NormalizePng(byte[] allocated)
+
+    private static byte[] NormalizePng(byte[] allocated)
     {
         int offset=8,end=0;
         while(offset<=allocated.Length-12)
@@ -76,7 +82,8 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         if(end==0||allocated.Length-end>64||allocated.AsSpan(end).ContainsAnyExcept((byte)0))throw new InvalidDataException("Invalid PNG clipboard allocation");
         var pixels=ClipboardImageCodec.DecodePng(allocated.AsSpan(0,end).ToArray(),out int width,out int height);return ClipboardImageCodec.Encode(pixels,width,height);
     }
-    void TrackClipboard(long sequence,string? identity)
+
+    private void TrackClipboard(long sequence,string? identity)
     {
         // Keep the original sequence as an opaque file-publication token
         // while the visible content remains equivalent.
@@ -85,7 +92,8 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         _observedClipboardVersion=sequence;
         _observedIdentity=identity;
     }
-    static bool IsStagedFile(string path)
+
+    private static bool IsStagedFile(string path)
     {
         string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RelaxDesk");
         foreach(string name in new[]{"Clipboard","Transfers"})
@@ -104,7 +112,8 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         Verify();RunFileCommand(formats);
         return ReadContent(formats,out snapshot);
     }
-    bool ReadContent(ClipboardFormats formats,out ClipboardContentSnapshot snapshot)
+
+    private bool ReadContent(ClipboardFormats formats,out ClipboardContentSnapshot snapshot)
     {
         snapshot=new(0,null);if(!formats.Any)return true;
         PumpMessages();Desktop.EnsureInteractiveDesktop();uint sequence=GetClipboardSequenceNumber();if(sequence==0)return false;
@@ -220,7 +229,8 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         }
         finally{CloseClipboard();}
     }
-    static nint Allocate(byte[] bytes)
+
+    private static nint Allocate(byte[] bytes)
     {
         nint memory=GlobalAlloc(0x42,(nuint)bytes.Length);if(memory==0)throw new IOException("Clipboard allocation unavailable");
         nint pointer=GlobalLock(memory);if(pointer==0){GlobalFree(memory);throw new IOException("Clipboard memory lock unavailable");}

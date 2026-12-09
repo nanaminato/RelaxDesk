@@ -6,14 +6,18 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern nint PointerTestMessage(nint hwnd, int message, nint wParam, nint lParam);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint PointerTestMessage(nint hwnd, int message, nint wParam, nint lParam);
 
     internal static void VerifyPointerPresentation(Application app)
     {

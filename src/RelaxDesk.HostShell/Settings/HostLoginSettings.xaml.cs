@@ -1,8 +1,8 @@
 using RelaxDesk.SharedUI;
 using System.Windows.Controls;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Settings;
 
 internal sealed partial class HostLoginSettings : UserControl
 {

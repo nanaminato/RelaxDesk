@@ -1,7 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Clipboard;
 
 public sealed record ClipboardTextUpdate(string Origin, long Revision, string Text)
 {
@@ -13,7 +17,7 @@ public static class ClipboardTextProtocol
     // Clipboard text has no user-facing byte cap. The bound only keeps the
     // UTF-8 payload addressable as a single int-sized transport field.
     public const int MaximumBytes = int.MaxValue - 32 * 1024 * 1024;
-    static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     public static bool ValidText(string? text)
     {
         if (text is null || text.Contains('\0')) return false;
@@ -41,8 +45,8 @@ public static class ClipboardTextProtocol
 public sealed class ClipboardSyncState
 {
     public string Origin { get; } = Guid.NewGuid().ToString("N");
-    long _clock, _revision;
-    string _lastOrigin = "", _digest = "";
+    private long _clock, _revision;
+    private string _lastOrigin = "", _digest = "";
     public void Baseline(string text)
     {
         if (!ClipboardTextProtocol.ValidText(text)) throw new InvalidDataException("Unsupported clipboard text");

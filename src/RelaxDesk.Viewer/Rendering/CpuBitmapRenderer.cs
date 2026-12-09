@@ -1,21 +1,23 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Input;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Viewer;
+using System.Windows.Media;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Viewer.Rendering;
 
 public sealed class CpuBitmapRenderer(Image image)
 {
-    readonly BitmapFrameBuffer _buffers = new(PixelFormats.Bgr32);
-    DecodedMedia? _retained;
-    byte[]? _composited;
-    bool _pointerVisible = true;
-    bool _syncedCursorActive;
-    RemoteCursorMode _syncedMode = RemoteCursorMode.Default;
-    Cursor? _syncedShapeCursor;
+    private readonly BitmapFrameBuffer _buffers = new(PixelFormats.Bgr32);
+    private DecodedMedia? _retained;
+    private byte[]? _composited;
+    private bool _pointerVisible = true;
+    private bool _syncedCursorActive;
+    private RemoteCursorMode _syncedMode = RemoteCursorMode.Default;
+    private Cursor? _syncedShapeCursor;
 
     internal RemoteCursorMode SyncedModeForTest => _syncedMode;
     internal Cursor? ActiveWpfCursorForTest => image.Cursor;
@@ -54,7 +56,7 @@ public sealed class CpuBitmapRenderer(Image image)
         }
     }
 
-    void RefreshSyncedCursor()
+    private void RefreshSyncedCursor()
     {
         var desired = !_pointerVisible ? Cursors.Arrow : _syncedMode switch
         {
@@ -72,7 +74,7 @@ public sealed class CpuBitmapRenderer(Image image)
 
     internal bool IsRetaining(DecodedMedia frame) => ReferenceEquals(_retained, frame);
 
-    void Retain(DecodedMedia frame)
+    private void Retain(DecodedMedia frame)
     {
         if (IsRetaining(frame)) return;
         _retained?.Dispose();

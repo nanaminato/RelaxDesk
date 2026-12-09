@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // Samples are consecutive windows of cumulative MsQuic sender counters.
 // One worker records samples. The encoder reads the latest scale.
@@ -13,19 +13,20 @@ public sealed class QuicBitrateController
     // Below this budget per frame, lower the frame rate instead of starving each frame.
     public const int MinimumBitsPerFrame = 16_000;
     public const int MinimumFramesPerSecond = 5;
-    const int FullScale = 1000;
-    const int MinimumScale = 25;
-    const int MinimumPackets = 16, MaximumSamplesPerWindow = 4;
+    private const int FullScale = 1000;
+    private const int MinimumScale = 25;
+
+    private const int MinimumPackets = 16, MaximumSamplesPerWindow = 4;
     // RTT growth above the path floor indicates queueing. It blocks upgrades but
     // never cuts the target by itself, so it cannot fight QUIC congestion control.
-    const uint RttInflationMicroseconds = 40_000;
-    QuicSendStatistics? _previous;
-    int _badWindows, _healthyWindows, _severeWindows, _samplesInWindow;
-    int _scale = FullScale;
+    private const uint RttInflationMicroseconds = 40_000;
+    private QuicSendStatistics? _previous;
+    private int _badWindows, _healthyWindows, _severeWindows, _samplesInWindow;
+    private int _scale = FullScale;
     public int AudioBitrate { get; private set; } = 128_000;
     public int AudioLossPercent { get; private set; }
-    uint _minimumRtt = uint.MaxValue;
-    bool _windowDelayed;
+    private uint _minimumRtt = uint.MaxValue;
+    private bool _windowDelayed;
 
     // Never exceeds the ceiling; never below min(PolicyFloor, ceiling).
     public int Target(int ceiling)
@@ -91,7 +92,7 @@ public sealed class QuicBitrateController
         }
     }
 
-    void ObserveRtt(uint rtt)
+    private void ObserveRtt(uint rtt)
     {
         if (rtt == 0) return;
         if (rtt < _minimumRtt) _minimumRtt = rtt;

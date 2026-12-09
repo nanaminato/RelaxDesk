@@ -1,13 +1,13 @@
 using System.Diagnostics;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Rendering;
 
 // Decoder-worker metrics. Only fresh decoded frames participate in the comparison.
 internal sealed class SharedGpuDisplayMetrics(Action<string> report)
 {
-    sealed class Output
+    private sealed class Output
     {
         public PipelineMetrics Timing { get; } = new();
         public long Attempts { get; set; }
@@ -18,16 +18,16 @@ internal sealed class SharedGpuDisplayMetrics(Action<string> report)
         public ulong Busy { get; set; }
     }
 
-    (long Display, int Video, int Width, int Height) _generation;
-    DisplayGpuTarget[]? _publishedTargets;
-    DisplayGpuTarget[] _targets = [];
-    Dictionary<nint, Output> _windows = [];
-    Output _canvas = new();
-    PipelineMetrics _skew = new();
-    long _groupNumber, _decodedFrames, _receivedAt;
-    ulong _decodeReadbackBytes;
-    int _submittedWindows;
-    long _firstWindow, _lastWindow;
+    private (long Display, int Video, int Width, int Height) _generation;
+    private DisplayGpuTarget[]? _publishedTargets;
+    private DisplayGpuTarget[] _targets = [];
+    private Dictionary<nint, Output> _windows = [];
+    private Output _canvas = new();
+    private PipelineMetrics _skew = new();
+    private long _groupNumber, _decodedFrames, _receivedAt;
+    private ulong _decodeReadbackBytes;
+    private int _submittedWindows;
+    private long _firstWindow, _lastWindow;
 
     public void BeginFrame(DecodedSurface surface, long received, DisplayGpuTarget[] published)
     {
@@ -61,7 +61,7 @@ internal sealed class SharedGpuDisplayMetrics(Action<string> report)
         _lastWindow = completedAt;
     }
 
-    long Record(Output output, bool submitted, RenderTiming before, RenderTiming after)
+    private long Record(Output output, bool submitted, RenderTiming before, RenderTiming after)
     {
         long completedAt = submitted ? Stopwatch.GetTimestamp() : 0;
         output.Attempts++;
@@ -104,7 +104,7 @@ internal sealed class SharedGpuDisplayMetrics(Action<string> report)
             $"{name} {group} render_attempts={output.Attempts} gpu_presents={output.Presents} render_readback_bytes={output.ReadbackBytes} hidden={output.Hidden} occluded={output.Occluded} busy={output.Busy} {Describe(output.Timing, "receive_to_submit")}"));
     }
 
-    static string Describe(PipelineMetrics metrics, string name)
+    private static string Describe(PipelineMetrics metrics, string name)
     {
         var stage = metrics.Snapshot(0, 0).Stages.SingleOrDefault();
         return stage is null ? $"{name}_samples=0" : FormattableString.Invariant(

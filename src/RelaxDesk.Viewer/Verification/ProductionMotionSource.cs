@@ -2,23 +2,25 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal sealed class ProductionMotionSource : IDisposable
 {
-    const int SequenceBits = OfficeMotionCaptureFixture.TargetSequenceBits;
-    readonly OfficeMotionCaptureFixture _fixture;
-    readonly long[] _requestedAt = new long[1 << SequenceBits];
-    readonly OfficeMotionClock _clock;
-    readonly Window _source;
-    readonly OfficeMotionDisplayState _displayState;
-    readonly byte[] _pixel = new byte[4];
-    DisplayBounds? _desktop;
-    (int X, int Y)[] _markers = [];
-    int _painted, _firstMatched, _lastMatched, _matched, _repeated, _beforeSource;
+    private const int SequenceBits = OfficeMotionCaptureFixture.TargetSequenceBits;
+    private readonly OfficeMotionCaptureFixture _fixture;
+    private readonly long[] _requestedAt = new long[1 << SequenceBits];
+    private readonly OfficeMotionClock _clock;
+    private readonly Window _source;
+    private readonly OfficeMotionDisplayState _displayState;
+    private readonly byte[] _pixel = new byte[4];
+    private DisplayBounds? _desktop;
+    private (int X, int Y)[] _markers = [];
+    private int _painted, _firstMatched, _lastMatched, _matched, _repeated, _beforeSource;
 
     public ProductionMotionSource(int framesPerSecond, bool integerScroll = false)
     {
@@ -44,7 +46,7 @@ internal sealed class ProductionMotionSource : IDisposable
         _clock.Start();
     }
 
-    void Paint()
+    private void Paint()
     {
         int sequence = ++_painted;
         _requestedAt[sequence] = Stopwatch.GetTimestamp();

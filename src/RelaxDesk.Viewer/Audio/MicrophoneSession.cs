@@ -2,39 +2,43 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    SessionClient? _microphoneConnection;
-    CancellationTokenSource? _microphoneLifetime;
-    Task _microphoneOperation = Task.CompletedTask;
-    TaskCompletionSource<Packet>? _microphoneReply;
-    long _microphoneRequest;
-    long _microphoneReplySequence;
-    bool _microphoneStopQueued;
-    string _microphoneStatus = "Microphone.Unsupported";
-    string? _microphoneTerminalStatus;
-    MicrophoneCaptureWorker? _microphoneCapture;
-    MicrophoneBitrate? _microphoneBitrate;
-    long _microphoneQueueDrops;
-    double _microphoneGain = 1;
-    bool _microphoneMuted;
-    string? _microphoneDeviceId;
-    HwndSource? _microphoneNotificationSource;
-    nint _microphoneNotificationHandle;
-    uint _microphoneNotificationSession;
+    private SessionClient? _microphoneConnection;
+    private CancellationTokenSource? _microphoneLifetime;
+    private Task _microphoneOperation = Task.CompletedTask;
+    private TaskCompletionSource<Packet>? _microphoneReply;
+    private long _microphoneRequest;
+    private long _microphoneReplySequence;
+    private bool _microphoneStopQueued;
+    private string _microphoneStatus = "Microphone.Unsupported";
+    private string? _microphoneTerminalStatus;
+    private MicrophoneCaptureWorker? _microphoneCapture;
+    private MicrophoneBitrate? _microphoneBitrate;
+    private long _microphoneQueueDrops;
+    private double _microphoneGain = 1;
+    private bool _microphoneMuted;
+    private string? _microphoneDeviceId;
+    private HwndSource? _microphoneNotificationSource;
+    private nint _microphoneNotificationHandle;
+    private uint _microphoneNotificationSession;
 
     [DllImport("wtsapi32.dll", SetLastError = true)]
-    static extern bool WTSRegisterSessionNotification(nint hwnd, uint flags);
+    private static extern bool WTSRegisterSessionNotification(nint hwnd, uint flags);
 
     [DllImport("wtsapi32.dll")]
-    static extern bool WTSUnRegisterSessionNotification(nint hwnd);
+    private static extern bool WTSUnRegisterSessionNotification(nint hwnd);
 
-    void RegisterMicrophoneSessionNotifications()
+    private void RegisterMicrophoneSessionNotifications()
     {
         if (_microphoneNotificationSource is not null) return;
         if (PresentationSource.FromVisual(this) is not HwndSource source || source.Handle == 0) return;
@@ -46,7 +50,7 @@ public sealed partial class ViewerWindow
         source.AddHook(HandleMicrophoneSessionNotification);
     }
 
-    void RemoveMicrophoneSessionNotifications()
+    private void RemoveMicrophoneSessionNotifications()
     {
         if (_microphoneNotificationSource is not { } source) return;
         _microphoneNotificationSource = null;
@@ -56,7 +60,7 @@ public sealed partial class ViewerWindow
         if (!source.IsDisposed) source.RemoveHook(HandleMicrophoneSessionNotification);
     }
 
-    nint HandleMicrophoneSessionNotification(nint hwnd, int message, nint reason, nint sessionId, ref bool handled)
+    private nint HandleMicrophoneSessionNotification(nint hwnd, int message, nint reason, nint sessionId, ref bool handled)
     {
         const int destroy = 0x0002, sessionChange = 0x02B1, remoteControlChanged = 0x9;
         if (message == destroy) RemoveMicrophoneSessionNotifications();
@@ -71,13 +75,13 @@ public sealed partial class ViewerWindow
         return 0;
     }
 
-    void RefreshMicrophoneMenu() => _sessionToolbar?.SetMicrophoneSupport(_sessionSupportsMicrophone,
+    private void RefreshMicrophoneMenu() => _sessionToolbar?.SetMicrophoneSupport(_sessionSupportsMicrophone,
         _microphoneMuted && _microphoneStatus == "Microphone.Active" ? "Microphone.Muted" : _microphoneStatus,
         ToggleMicrophone, _microphoneLifetime is not null, _microphoneGain, _microphoneMuted, AdjustMicrophone,
         _microphoneDeviceId, SelectMicrophoneDevice, _microphoneCapture,
         _microphoneConnection?.MicrophoneUnavailable is not null);
 
-    void SelectMicrophoneDevice(string? deviceId)
+    private void SelectMicrophoneDevice(string? deviceId)
     {
         _microphoneDeviceId = deviceId;
         _microphoneCapture?.SelectDevice(deviceId);
@@ -85,7 +89,7 @@ public sealed partial class ViewerWindow
         RefreshMicrophoneMenu();
     }
 
-    void AdjustMicrophone(double gain, bool muted)
+    private void AdjustMicrophone(double gain, bool muted)
     {
         _microphoneGain = gain;
         _microphoneMuted = muted;
@@ -94,7 +98,7 @@ public sealed partial class ViewerWindow
         RefreshMicrophoneMenu();
     }
 
-    void ToggleMicrophone()
+    private void ToggleMicrophone()
     {
         if (_microphoneLifetime is { } pending)
         {
@@ -107,7 +111,7 @@ public sealed partial class ViewerWindow
         _microphoneOperation = StartMicrophone(connection, owner);
     }
 
-    async Task StartMicrophone(SessionClient connection, CancellationTokenSource owner)
+    private async Task StartMicrophone(SessionClient connection, CancellationTokenSource owner)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(owner.Token);
         _microphoneLifetime = lifetime;
@@ -184,7 +188,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    async Task EndMicrophone()
+    private async Task EndMicrophone()
     {
         _microphoneConnection = null;
         _microphoneLifetime?.Cancel();
@@ -194,13 +198,13 @@ public sealed partial class ViewerWindow
         _microphoneStatus = "Microphone.Unsupported";
     }
 
-    void QueueMicrophoneStop(long request)
+    private void QueueMicrophoneStop(long request)
     {
         if (!_microphoneStopQueued && _session is { IsCancellationRequested: false })
             _microphoneStopQueued = _outgoing.TryWrite(new(MicrophoneControl.Stop, request));
     }
 
-    void ObserveMicrophoneQuality(double roundTripMilliseconds)
+    private void ObserveMicrophoneQuality(double roundTripMilliseconds)
     {
         if (_microphoneCapture is not { } capture || _microphoneBitrate is not { } bitrate) return;
         int previous = bitrate.Current;
@@ -210,7 +214,7 @@ public sealed partial class ViewerWindow
         if (next != previous) capture.SetBitrate(next);
     }
 
-    void HandleMicrophoneReply(Packet packet)
+    private void HandleMicrophoneReply(Packet packet)
     {
         if (_microphoneReply is not { } reply) return;
         if (MicrophoneControl.IsOffer(packet, _microphoneRequest) || MicrophoneControl.IsStatus(packet, _microphoneRequest))
@@ -223,7 +227,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    static string StatusResource(string? status) => status switch
+    private static string StatusResource(string? status) => status switch
     {
         "stopped" => "Microphone.Off",
         "denied" => "Microphone.Denied",

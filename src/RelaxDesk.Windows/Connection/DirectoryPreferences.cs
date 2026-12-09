@@ -1,12 +1,12 @@
 using Microsoft.Win32;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Rendezvous;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public sealed class DirectoryPreferences(bool host)
 {
-    const string KeyPath = @"Software\RelaxDesk\DeviceDirectory";
-    readonly string _valueName = host ? "Host" : "Viewer";
+    private const string KeyPath = @"Software\RelaxDesk\DeviceDirectory";
+    private readonly string _valueName = host ? "Host" : "Viewer";
 
     public DeviceDirectorySettings? Read()
     {

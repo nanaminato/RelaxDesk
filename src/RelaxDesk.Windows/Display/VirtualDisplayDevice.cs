@@ -1,15 +1,15 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Display;
 
 // The handle owns the software device. Closing it removes only this instance.
 public sealed class VirtualDisplayDevice : IDisposable
 {
     public const string HardwareId = "RelaxDeskVirtualDisplay";
-    nint _handle;
+    private nint _handle;
 
-    VirtualDisplayDevice(nint handle) => this._handle = handle;
+    private VirtualDisplayDevice(nint handle) => this._handle = handle;
 
     public static Task<(VirtualDisplayDevice Device, string InstanceId)> Create(CancellationToken cancellation) =>
         Task.Run(() =>
@@ -37,8 +37,8 @@ public sealed class VirtualDisplayDevice : IDisposable
 
     [DllImport("RelaxDesk.Native.dll", EntryPoint = "rd_virtual_display_create",
         CharSet = CharSet.Unicode, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    static extern int CreateNative(string id, StringBuilder instance, uint capacity, out nint device);
+    private static extern int CreateNative(string id, StringBuilder instance, uint capacity, out nint device);
 
     [DllImport("cfgmgr32.dll", ExactSpelling = true)]
-    static extern void SwDeviceClose(nint device);
+    private static extern void SwDeviceClose(nint device);
 }

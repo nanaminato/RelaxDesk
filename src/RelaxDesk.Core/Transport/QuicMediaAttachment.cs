@@ -1,15 +1,17 @@
 using System.Security.Authentication;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // Run on a reliable stream of the same authenticated QUIC connection that
 // will carry video DATAGRAMs. The TCP/TLS control session owns the ticket.
 public static class QuicMediaAttachment
 {
-    const int MessageLimit = 1024;
+    private const int MessageLimit = 1024;
     public const int MinDatagramBytes = 512;
     public const int MaxDatagramBytes = 1200;
-    static readonly TimeSpan BindTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan BindTimeout = TimeSpan.FromSeconds(3);
 
     public static async Task<int> Connect(Stream quic, string ticket, int receiveBudget, CancellationToken cancellation)
     {
@@ -41,6 +43,6 @@ public static class QuicMediaAttachment
         return selected;
     }
 
-    static bool ValidBudget(int bytes) => bytes is >= MinDatagramBytes and <= MaxDatagramBytes;
-    static bool ValidTicket(string? ticket) => ticket is { Length: 64 } && ticket.All(char.IsAsciiHexDigit);
+    private static bool ValidBudget(int bytes) => bytes is >= MinDatagramBytes and <= MaxDatagramBytes;
+    private static bool ValidTicket(string? ticket) => ticket is { Length: 64 } && ticket.All(char.IsAsciiHexDigit);
 }

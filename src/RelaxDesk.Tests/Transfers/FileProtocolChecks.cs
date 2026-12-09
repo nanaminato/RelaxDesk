@@ -1,5 +1,9 @@
 using System.Buffers.Binary;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Transfers;
 
 internal static class FileProtocolChecks
 {
@@ -53,7 +57,7 @@ internal static class FileProtocolChecks
             Check(await accounting.ReadAsync(readBuf) == 3 && accounting.Read(readBuf.AsSpan()) == 3);
             Check(accounting.Snapshot() == new ChannelTrafficSnapshot(6, 6) && accounting.Snapshot().TotalBytes == 12);
             Check(new SessionTrafficSnapshot(new(1, 2), 3, new(4, 5), new(6, 7), new(8, 9)).Report() ==
-                "control_rx_bytes=1 control_tx_bytes=2 video_rx_bytes=3 file_channel_rx_bytes=4 file_channel_tx_bytes=5 clipboard_rx_bytes=6 clipboard_tx_bytes=7 audio_channel_rx_bytes=8 audio_channel_tx_bytes=9");
+                  "control_rx_bytes=1 control_tx_bytes=2 video_rx_bytes=3 file_channel_rx_bytes=4 file_channel_tx_bytes=5 clipboard_rx_bytes=6 clipboard_tx_bytes=7 audio_channel_rx_bytes=8 audio_channel_tx_bytes=9");
         }
         foreach (bool createDirectory in new[] { false, true })
         {

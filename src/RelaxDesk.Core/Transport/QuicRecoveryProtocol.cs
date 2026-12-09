@@ -1,6 +1,7 @@
 using System.Security.Authentication;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public static class QuicRecoveryProtocol
 {

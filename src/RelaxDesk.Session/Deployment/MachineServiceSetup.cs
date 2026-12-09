@@ -1,9 +1,10 @@
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
-using RelaxDesk.Core;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Broker;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Deployment;
 
 public sealed record ServiceSetupResult(string Operation,bool Changed,string Root,string Owner,string? Version,uint Startup,bool Running,bool PendingDelete,bool RetainedFiles);
 public sealed record MachineServiceStatus(bool Installed,uint State,uint Startup,bool PendingDelete,
@@ -83,33 +84,39 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
         }
         finally { mutex.ReleaseMutex(); }
     }
-    void Point(string name)=>checkpoint?.Invoke(name);
-    static string Command(ServiceFilePolicy files,string release,string owner)=>"\""+Path.Combine(files.ReleasePath(release),"RelaxDesk.Service.exe")+"\" --service --owner-sid "+LocalAgentPipe.CanonicalUser(owner);
-    string WorkerPath(ServiceRelease release) => Path.Combine(files.ReleasePath(release.Id), "ElevatedInput", "RelaxDesk.ElevatedInput.exe");
-    void RemoveWorkerTask(ServiceRelease release, string owner)
+
+    private void Point(string name)=>checkpoint?.Invoke(name);
+    private static string Command(ServiceFilePolicy files,string release,string owner)=>"\""+Path.Combine(files.ReleasePath(release),"RelaxDesk.Service.exe")+"\" --service --owner-sid "+LocalAgentPipe.CanonicalUser(owner);
+    private string WorkerPath(ServiceRelease release) => Path.Combine(files.ReleasePath(release.Id), "ElevatedInput", "RelaxDesk.ElevatedInput.exe");
+
+    private void RemoveWorkerTask(ServiceRelease release, string owner)
     {
         if (release.Files.Any(entry => ServicePayload.IsWorkerFile(entry.Path))) inputTasks?.Remove(WorkerPath(release), owner);
     }
-    void ValidateRegistration(ServiceRegistration registration,ServiceInstallState? state)
+
+    private void ValidateRegistration(ServiceRegistration registration,ServiceInstallState? state)
     {
         if(state is null)throw new SecurityException("Existing service has no owned machine installation");
         if(registration.PendingDelete){if(!state.PendingDelete)throw new SecurityException("Unowned pending service deletion");return;}
         BrokerServiceSecurity.Validate(registration.Security,state.Owner);
         if(registration.Type!=16||!MachineServiceSetup.IsAllowedServiceAccount(registration.Account)||registration.Startup is not (2 or 3)||!state.Releases.Any(release=>registration.Command.Equals(Command(files,release.Id,state.Owner),StringComparison.OrdinalIgnoreCase)))throw new SecurityException("Existing service configuration is not owned");
     }
-    void Preflight(ServiceInstallState? state,string owner)
+
+    private void Preflight(ServiceInstallState? state,string owner)
     {
         if(state is null)return;if(state.Owner!=owner)throw new SecurityException("Approved service user is immutable; explicitly uninstall before changing it");
         foreach(var release in state.Releases)if(Directory.Exists(files.ReleasePath(release.Id))){files.Check(files.ReleasePath(release.Id));_=files.Tree(files.ReleasePath(release.Id)).Count();}
     }
-    Mutex Lock()
+
+    private Mutex Lock()
     {
         string suffix=files.Fixture?Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(files.Root))):"Machine";
         var mutex=new Mutex(false,(files.Fixture?"Local":"Global")+@"\RelaxDesk.Broker.Setup."+suffix);
         try{if(!mutex.WaitOne(0))throw new IOException("Another service setup operation is running");}
         catch(AbandonedMutexException){return mutex;}catch{mutex.Dispose();throw;}return mutex;
     }
-    void DemandAdmin()
+
+    private void DemandAdmin()
     {
         if(!administrator())throw new UnauthorizedAccessException("Explicit administrator elevation is required; setup does not request elevation or change policies");
         if(!files.Fixture&&Environment.ProcessPath is {} process&&ServiceFilePolicy.Child(Path.GetFullPath(process),files.Root))throw new IOException("Run maintenance from the external complete bundle, not an installed service executable");
@@ -118,7 +125,7 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
         Task.Run(()=>InstallCore(package,owner,automatic,start,whatIf,ct),ct);
 
     // Keep the Windows mutex on its acquiring thread across SCM polling.
-    ServiceSetupResult InstallCore(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct)
+    private ServiceSetupResult InstallCore(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct)
     {
         owner=LocalAgentPipe.CanonicalUser(owner);
         if(!whatIf)DemandAdmin();
@@ -208,7 +215,8 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
         }
         finally{mutex.ReleaseMutex();}
     }
-    static void EnsureInstallable(ServiceInstallState? state, ServiceRegistration? registration)
+
+    private static void EnsureInstallable(ServiceInstallState? state, ServiceRegistration? registration)
     {
         if (registration?.PendingDelete == true)
             throw new IOException("The Windows service is still pending deletion. Close the Services window, then uninstall the service from Service settings.");
@@ -220,7 +228,7 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
     internal Task<ServiceSetupResult> Uninstall(string owner,bool whatIf,CancellationToken ct)=>
         Task.Run(()=>UninstallCore(owner,whatIf,ct),ct);
 
-    ServiceSetupResult UninstallCore(string owner,bool whatIf,CancellationToken ct)
+    private ServiceSetupResult UninstallCore(string owner,bool whatIf,CancellationToken ct)
     {
         owner=LocalAgentPipe.CanonicalUser(owner);if(!whatIf)DemandAdmin();
         var initial=files.ReadState()??throw new IOException("Owned machine service installation not found");Preflight(initial,owner);

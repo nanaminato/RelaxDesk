@@ -1,21 +1,21 @@
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal sealed class OfficeMotionClock(Dispatcher dispatcher, Action paint, int framesPerSecond = OfficeMotionClock.DefaultFrameRate) : IDisposable
 {
     public const int DefaultFrameRate = 30;
-    readonly CancellationTokenSource _stop = new();
-    Task? _worker;
+    private readonly CancellationTokenSource _stop = new();
+    private Task? _worker;
 
     public void Start() => _worker ??= Task.Factory.StartNew(Run, CancellationToken.None,
         TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     public void Stop() => _stop.Cancel();
 
-    void Run()
+    private void Run()
     {
         var token = _stop.Token;
         using var timer = new VideoFrameWait(token);

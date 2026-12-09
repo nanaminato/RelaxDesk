@@ -1,13 +1,13 @@
-using RelaxDesk.Core.Localization;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
+using RelaxDesk.Core.Localization;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public sealed record PasswordVerifier(string UserName, byte[] Salt, byte[] Hash)
 {
-    const int Iterations = 600_000;
+    private const int Iterations = 600_000;
     public const int MinimumNewUserNameLength = 6;
     public const int MaximumUserNameLength = 64;
     public const int MinimumPasswordLength = 8;
@@ -48,7 +48,7 @@ public sealed record PasswordVerifier(string UserName, byte[] Salt, byte[] Hash)
         finally { CryptographicOperations.ZeroMemory(candidate); }
     }
 
-    static byte[] Derive(byte[] password, byte[] salt) =>
+    private static byte[] Derive(byte[] password, byte[] salt) =>
         Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
 
     public override string ToString() => "PasswordVerifier [redacted]";

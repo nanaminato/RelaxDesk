@@ -1,8 +1,11 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Audio;
 
 internal static class AudioDatagramChecks
 {
-    sealed class CaptureCarrier : IQuicDatagrams
+    private sealed class CaptureCarrier : IQuicDatagrams
     {
         public byte[] Last { get; private set; } = [];
         public Task<int> WaitForBudget(CancellationToken cancellation) => Task.FromResult(512);
@@ -15,7 +18,7 @@ internal static class AudioDatagramChecks
         public void Dispose() { }
     }
 
-    sealed class Clock : TimeProvider
+    private sealed class Clock : TimeProvider
     {
         public long Now { get; set; }
         public override long TimestampFrequency => 1000;
@@ -133,8 +136,8 @@ internal static class AudioDatagramChecks
         await newPath.WaitForProbe(1, default);
         Check(newPath.ReadStatistics().BufferedMs == 0);
         Check(AudioRecoveryProtocol.UpgradeDelay(0).TotalSeconds == 15 &&
-            AudioRecoveryProtocol.UpgradeDelay(1).TotalSeconds == 30 &&
-            AudioRecoveryProtocol.UpgradeDelay(20).TotalSeconds == 60);
+              AudioRecoveryProtocol.UpgradeDelay(1).TotalSeconds == 30 &&
+              AudioRecoveryProtocol.UpgradeDelay(20).TotalSeconds == 60);
         return assertions;
     }
 }

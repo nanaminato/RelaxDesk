@@ -2,7 +2,14 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Core.Protocol;
 
 public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height = 0, byte[]? Data = null, string? Text = null, int X = 0, int Y = 0, int Code = 0, bool Up = false, double CaptureMs = 0, double EncodeMs = 0, string[]? Capabilities = null, string[]? Features = null, string? Origin = null, long Revision = 0, string? DataTicket = null, bool FileResume = false, string? FileScope = null,int InputVersion=0,RemoteInput? Input=null,string? ClipboardTicket=null,int DisplayVersion=0,DisplaySessionInfo? DisplayState=null,string? DisplayId=null,long DisplayGeneration=0,string? AudioTicket=null,int VideoVersion=0,VideoSettings? VideoSettings=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] NetworkMode? Network=null,
@@ -48,8 +55,9 @@ internal sealed partial class PacketJsonContext : JsonSerializerContext;
 public static class Wire
 {
     public const int Limit = 32 * 1024 * 1024;
-    const int CombinedWriteLimit = 4096;
-    static readonly PacketJsonContext StrictAdmission = new(new JsonSerializerOptions
+    private const int CombinedWriteLimit = 4096;
+
+    private static readonly PacketJsonContext StrictAdmission = new(new JsonSerializerOptions
     {
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
         AllowDuplicateProperties = false
@@ -65,7 +73,7 @@ public static class Wire
         }
     }
 
-    static async Task WriteBody(Stream stream, byte[] body, CancellationToken ct)
+    private static async Task WriteBody(Stream stream, byte[] body, CancellationToken ct)
     {
         if (body.Length > Limit) throw new InvalidDataException("Packet too large");
         if (body.Length <= CombinedWriteLimit)
@@ -121,18 +129,19 @@ public static class Wire
 }
 public sealed class AccessGate
 {
-    readonly object _sync = new();
-    bool _approved;
-    volatile bool _inputAllowed, _inputRevoked;
+    private readonly object _sync = new();
+    private bool _approved;
+
+    private volatile bool _inputAllowed, _inputRevoked;
     // For an already admitted asynchronous write, after it acquires the IPC writer.
     public bool InputAuthorized => _inputAllowed && !_inputRevoked;
-    readonly HashSet<string> _features = [];
+    private readonly HashSet<string> _features = [];
     public bool Approved { get { lock (_sync) return _approved; } }
     private long _sequence;
-    int _inputVersion;
-    int _displayVersion;
-    int _videoVersion;
-    bool _videoScaling;
+    private int _inputVersion;
+    private int _displayVersion;
+    private int _videoVersion;
+    private bool _videoScaling;
     public void Approve(IEnumerable<string>? grantedFeatures = null,int inputVersion=0,int displayVersion=0,int videoVersion=0, bool allowInput=true, bool videoScaling=false)
     {
         if(inputVersion is not (0 or InputProtocol.Version))throw new InvalidDataException("Unsupported input version");
@@ -152,7 +161,7 @@ public sealed class AccessGate
 
     public bool Accept(Packet p) => AcceptInput(p, discardRevoked: false);
 
-    bool AcceptInput(Packet p, bool discardRevoked)
+    private bool AcceptInput(Packet p, bool discardRevoked)
     {
         lock (_sync)
         {

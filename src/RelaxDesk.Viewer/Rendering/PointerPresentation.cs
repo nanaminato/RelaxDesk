@@ -4,34 +4,40 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Viewer.Rendering;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    volatile bool _remotePointerVisible;
-    Action<bool>? _pointerPresentationChanged;
-    DispatcherTimer? _pointerPresentationTimer;
-    bool _remotePointerSyncActive;
-    string? _cursorDiagnosticSessionId;
-    RemotePointerUpdate _currentPointerUpdate = new(RemoteCursorMode.Default);
-    byte[] _currentPointerRawShape = [];
-    RemoteSystemCursor? _activeRemoteCursor;
-    (double ScaleX, double ScaleY) _activeCursorScale = (1.0, 1.0);
-    CpuBitmapRenderer? _activeCpuRenderer;
-    Action<RemotePointerUpdate>? _pointerUpdateForVerification;
+    private volatile bool _remotePointerVisible;
+    private Action<bool>? _pointerPresentationChanged;
+    private DispatcherTimer? _pointerPresentationTimer;
+    private bool _remotePointerSyncActive;
+    private string? _cursorDiagnosticSessionId;
+    private RemotePointerUpdate _currentPointerUpdate = new(RemoteCursorMode.Default);
+    private byte[] _currentPointerRawShape = [];
+    private RemoteSystemCursor? _activeRemoteCursor;
+    private (double ScaleX, double ScaleY) _activeCursorScale = (1.0, 1.0);
+    private CpuBitmapRenderer? _activeCpuRenderer;
+    private Action<RemotePointerUpdate>? _pointerUpdateForVerification;
     internal (double ScaleX, double ScaleY)? CursorScaleOverrideForVerification;
     internal RemoteSystemCursor? ActiveRemoteCursorForTest => _activeRemoteCursor;
     internal RemoteCursorMode CurrentSyncedCursorModeForTest => _currentPointerUpdate.Mode;
 
-    [StructLayout(LayoutKind.Sequential)] struct CursorPoint { public int X, Y; }
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out CursorPoint point);
-    [DllImport("user32.dll")] static extern nint WindowFromPoint(CursorPoint point);
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorPoint { public int X, Y; }
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(CursorPoint point);
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
 
-    void ConfigurePointerPresentation()
+    private void ConfigurePointerPresentation()
     {
         // WPF and the native video child do not share mouse tracking. In particular,
         // crossing into non-client areas or another HWND can leave the last hit stale.
@@ -51,7 +57,7 @@ public sealed partial class ViewerWindow
         image.MouseLeave += (_, _) => SetPointerPresentation(false);
     }
 
-    void BeginRemotePointerSync(bool active, CpuBitmapRenderer cpu, string? diagnosticSessionId = null)
+    private void BeginRemotePointerSync(bool active, CpuBitmapRenderer cpu, string? diagnosticSessionId = null)
     {
         EndRemotePointerSync();
         _activeCpuRenderer = cpu;
@@ -69,7 +75,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    void EndRemotePointerSync()
+    private void EndRemotePointerSync()
     {
         var previous = _activeRemoteCursor;
         _activeRemoteCursor = null;
@@ -91,7 +97,7 @@ public sealed partial class ViewerWindow
         ApplySyncedPointerOnUi(new(RemoteCursorMode.Default, DisplayGeneration: _displaySession?.Generation ?? 0), []);
     }
 
-    (double ScaleX, double ScaleY) ResolveRemoteCursorScale()
+    private (double ScaleX, double ScaleY) ResolveRemoteCursorScale()
     {
         if (CursorScaleOverrideForVerification is { } overridden)
             return overridden;
@@ -161,7 +167,7 @@ public sealed partial class ViewerWindow
         previous?.Dispose();
     }
 
-    void RebuildSyncedShapeCursor(RemotePointerUpdate update, byte[] rawShape, bool forceRebuild)
+    private void RebuildSyncedShapeCursor(RemotePointerUpdate update, byte[] rawShape, bool forceRebuild)
     {
         var scale = ResolveRemoteCursorScale();
         if (!forceRebuild &&
@@ -218,14 +224,14 @@ public sealed partial class ViewerWindow
         previous?.Dispose();
     }
 
-    void RefreshPointerPresentation()
+    private void RefreshPointerPresentation()
     {
         if (!GetCursorPos(out var point)) { SetPointerPresentation(false); return; }
         RefreshPointerPresentation(new Point(point.X, point.Y), WindowFromPoint(point),
             GetForegroundWindow() == new WindowInteropHelper(this).Handle);
     }
 
-    void RefreshPointerPresentation(Point point, nint hit, bool foreground)
+    private void RefreshPointerPresentation(Point point, nint hit, bool foreground)
     {
         bool visible = false;
         if (_desktopView && IsVisible && WindowState != WindowState.Minimized && foreground && !IsLocalPointer(point.X, point.Y))
@@ -243,7 +249,7 @@ public sealed partial class ViewerWindow
         SetPointerPresentation(visible);
     }
 
-    bool IsBitmapHit(Point local)
+    private bool IsBitmapHit(Point local)
     {
         DependencyObject? hit = videoPanel.InputHitTest(local) as DependencyObject;
         while (hit is not null)
@@ -254,7 +260,7 @@ public sealed partial class ViewerWindow
         return false;
     }
 
-    void SetPointerPresentation(bool visible)
+    private void SetPointerPresentation(bool visible)
     {
         if (_remotePointerVisible == visible) return;
         _remotePointerVisible = visible;

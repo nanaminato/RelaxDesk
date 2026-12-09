@@ -1,15 +1,15 @@
 using System.Security.Cryptography;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transfers;
 
 // Owned by one logical queue job, never persisted/logged. The caller either
 // reuses it after fresh authorization or disposes it to delete local partials.
 public sealed class TransferResumeState : IAsyncDisposable
 {
-    readonly bool _immutableUploadSource;
-    Stream? _sourceIdentity;
-    IncrementalHash? _currentHash, _previousHash;
-    long _currentOffset, _previousOffset;
+    private readonly bool _immutableUploadSource;
+    private Stream? _sourceIdentity;
+    private IncrementalHash? _currentHash, _previousHash;
+    private long _currentOffset, _previousOffset;
     public long LastPrefixReadBytes { get; internal set; }
     public TransferResumeState(bool immutableUploadSource = false) { this._immutableUploadSource = immutableUploadSource; }
     internal IncrementalHash UploadHash(Stream source, long offset, out bool cached)

@@ -1,15 +1,16 @@
-using RelaxDesk.Core;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Windows.Capture;
+
+namespace RelaxDesk.Windows.Verification;
 
 public static class CaptureRefreshContracts
 {
-    sealed class FakeCapture:ICaptureBackend
+    private sealed class FakeCapture:ICaptureBackend
     {
         public string Name => "isolated-capture";
         public bool Fresh, Fail, WaitForFirstFrame, HasCache = true;
         public int CachedReads;
         public List<int> CaptureWaits { get; } = [];
-        readonly CapturedFrame _frame=new(1,1,[1,2,3,4],new(0,1,[],[],0,0,false,0,0,0,0,0,0,[]));
+        private readonly CapturedFrame _frame=new(1,1,[1,2,3,4],new(0,1,[],[],0,0,false,0,0,0,0,0,0,[]));
         public CapturedFrame? Capture(int timeoutMilliseconds = 100)
         {
             CaptureWaits.Add(timeoutMilliseconds);

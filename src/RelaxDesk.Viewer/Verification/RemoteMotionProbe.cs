@@ -1,14 +1,14 @@
 using System.IO;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal sealed class RemoteMotionProbe(bool allowUnreadablePredictedMarkers = false)
 {
-    readonly byte[] _sample = new byte[4];
-    (int X, int Y)[]? _markers, _inverseMarkers;
-    int _first, _last, _matched, _repeated, _missing, _beforeTarget, _unreadablePredicted, _consecutiveUnreadable;
+    private readonly byte[] _sample = new byte[4];
+    private (int X, int Y)[]? _markers, _inverseMarkers;
+    private int _first, _last, _matched, _repeated, _missing, _beforeTarget, _unreadablePredicted, _consecutiveUnreadable;
 
     public bool Observe(DecodedMedia decoded, BitmapSource? bitmap)
     {

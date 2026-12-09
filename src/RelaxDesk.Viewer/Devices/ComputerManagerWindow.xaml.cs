@@ -1,3 +1,5 @@
+using RelaxDesk.Viewer.Connection;
+using RelaxDesk.SharedUI;
 using System.ComponentModel;
 using System.IO;
 using System.Net.NetworkInformation;
@@ -6,27 +8,31 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.SharedUI;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Diagnostics;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Devices;
 
 public sealed partial class ComputerManagerWindow : Window
 {
-    readonly ComputerLibrary _library;
-    readonly ComputerThumbnails _thumbnails;
-    readonly ComputerPresence _presence = new();
-    readonly ComputerSessions _sessions = new();
-    readonly CancellationTokenSource _lifetime = new();
-    readonly SemaphoreSlim _writes = new(1, 1);
-    readonly Dictionary<Guid, Card> _cards = [];
-    readonly Dictionary<Guid, Window> _prompts = [];
-    SavedComputers? _collection;
-    Guid? _detailId;
-    bool _shutdown, _exiting, _loadingLibrary;
-    Task _refreshLoop = Task.CompletedTask;
+    private readonly ComputerLibrary _library;
+    private readonly ComputerThumbnails _thumbnails;
+    private readonly ComputerPresence _presence = new();
+    private readonly ComputerSessions _sessions = new();
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _writes = new(1, 1);
+    private readonly Dictionary<Guid, Card> _cards = [];
+    private readonly Dictionary<Guid, Window> _prompts = [];
+    private SavedComputers? _collection;
+    private Guid? _detailId;
+    private bool _shutdown, _exiting, _loadingLibrary;
+    private Task _refreshLoop = Task.CompletedTask;
 
     public static readonly DependencyProperty ListViewProperty =
         DependencyProperty.Register(nameof(ListView), typeof(bool), typeof(ComputerManagerWindow));
@@ -35,7 +41,7 @@ public sealed partial class ComputerManagerWindow : Window
     public ComputerManagerWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "RelaxDesk", "preferences")) { }
 
-    readonly bool _periodicStatusRefresh;
+    private readonly bool _periodicStatusRefresh;
 
     internal ComputerManagerWindow(string directory, bool periodicStatusRefresh = true)
     {
@@ -83,23 +89,23 @@ public sealed partial class ComputerManagerWindow : Window
         Closing += FinishClosing;
     }
 
-    void PresenceNetworkChanged(object? sender, EventArgs args) => QueuePresenceInvalidation();
-    void PresenceAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args) => QueuePresenceInvalidation();
+    private void PresenceNetworkChanged(object? sender, EventArgs args) => QueuePresenceInvalidation();
+    private void PresenceAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args) => QueuePresenceInvalidation();
 
-    void QueuePresenceInvalidation() => _ = Dispatcher.InvokeAsync(() =>
+    private void QueuePresenceInvalidation() => _ = Dispatcher.InvokeAsync(() =>
     {
         if (_shutdown) return;
         _presence.Invalidate();
         UpdateStatuses();
     });
 
-    async void Initialize(object sender, RoutedEventArgs args)
+    private async void Initialize(object sender, RoutedEventArgs args)
     {
         Loaded -= Initialize;
         await Perform(LoadLibrary);
     }
 
-    async Task LoadLibrary()
+    private async Task LoadLibrary()
     {
         if (_loadingLibrary || _collection is not null) return;
         _loadingLibrary = true;
@@ -115,7 +121,7 @@ public sealed partial class ComputerManagerWindow : Window
         finally { _loadingLibrary = false; }
     }
 
-    async void FinishClosing(object? sender, CancelEventArgs args)
+    private async void FinishClosing(object? sender, CancelEventArgs args)
     {
         if (_exiting) return;
         args.Cancel = true;
@@ -133,7 +139,7 @@ public sealed partial class ComputerManagerWindow : Window
         _ = Dispatcher.BeginInvoke(Close);
     }
 
-    void Apply(SavedComputers value)
+    private void Apply(SavedComputers value)
     {
         _collection = value;
         saveThumbnails.IsChecked = value.SaveThumbnails;
@@ -150,7 +156,7 @@ public sealed partial class ComputerManagerWindow : Window
         Render();
     }
 
-    void Render()
+    private void Render()
     {
         if (devices is null || _collection is null) return;
         bool showSettings = settings.IsChecked == true;
@@ -174,7 +180,7 @@ public sealed partial class ComputerManagerWindow : Window
             showRecent ? "Devices.NoRecent" : showFavorites ? "Devices.NoFavorites" : "Devices.Empty");
     }
 
-    void UpdateStatuses()
+    private void UpdateStatuses()
     {
         foreach (var card in _cards.Values)
         {
@@ -190,7 +196,7 @@ public sealed partial class ComputerManagerWindow : Window
         }
     }
 
-    async Task RefreshPeriodically()
+    private async Task RefreshPeriodically()
     {
         try
         {
@@ -201,10 +207,10 @@ public sealed partial class ComputerManagerWindow : Window
         catch (OperationCanceledException) when (_shutdown) { }
     }
 
-    Task Refresh() => _collection is null || _shutdown ? Task.CompletedTask :
+    private Task Refresh() => _collection is null || _shutdown ? Task.CompletedTask :
         _presence.Refresh(_collection.Entries.Where(device => _sessions.Phase(device.Id) != ConnectionPhase.Connected).ToArray(), UpdateStatuses, _lifetime.Token);
 
-    async Task Write(Func<Task<SavedComputers>> operation)
+    private async Task Write(Func<Task<SavedComputers>> operation)
     {
         if (_shutdown) return;
         await _writes.WaitAsync();
@@ -212,7 +218,7 @@ public sealed partial class ComputerManagerWindow : Window
         finally { _writes.Release(); }
     }
 
-    async Task Perform(Func<Task> operation)
+    private async Task Perform(Func<Task> operation)
     {
         if (_shutdown) return;
         notice.Text = "";
@@ -225,7 +231,7 @@ public sealed partial class ComputerManagerWindow : Window
         }
     }
 
-    async Task Edit(SavedComputer? device)
+    private async Task Edit(SavedComputer? device)
     {
         if (_collection is null) return;
         ViewerCredential? credential = device is null ? null :
@@ -251,7 +257,7 @@ public sealed partial class ComputerManagerWindow : Window
         _ = Perform(Refresh);
     }
 
-    async Task<ViewerCredential?> ReadCredential(SavedComputer device)
+    private async Task<ViewerCredential?> ReadCredential(SavedComputer device)
     {
         try { return await Task.Run(() => _library.ReadCredential(device) ?? _library.ReadLegacyCredential(device)); }
         catch (Exception error) when (ComputerLibrary.StorageError(error))
@@ -262,7 +268,7 @@ public sealed partial class ComputerManagerWindow : Window
         }
     }
 
-    async Task Connect(Guid id, string? providedPassword = null)
+    private async Task Connect(Guid id, string? providedPassword = null)
     {
         if (_collection?.Entries.FirstOrDefault(entry => entry.Id == id) is not { } device) return;
         ViewerCredential? remember = null;
@@ -284,7 +290,7 @@ public sealed partial class ComputerManagerWindow : Window
             });
     }
 
-    async Task SaveThumbnail(SavedComputer device, DecodedMedia frame)
+    private async Task SaveThumbnail(SavedComputer device, DecodedMedia frame)
     {
         if (_collection?.SaveThumbnails != true || !_cards.TryGetValue(device.Id, out var card) || card.Device.TrustKey != device.TrustKey) return;
         try
@@ -296,7 +302,7 @@ public sealed partial class ComputerManagerWindow : Window
         catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-thumbnail-save", error); }
     }
 
-    async Task<(ViewerCredential Credential, bool Remember)?> RequestCredential(SavedComputer device, CancellationToken cancellation)
+    private async Task<(ViewerCredential Credential, bool Remember)?> RequestCredential(SavedComputer device, CancellationToken cancellation)
     {
         var completion = new TaskCompletionSource<(ViewerCredential Credential, bool Remember)?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var dialog = CreateDialog("Devices.Password");
@@ -343,7 +349,7 @@ public sealed partial class ComputerManagerWindow : Window
         return await completion.Task;
     }
 
-    Window CreateDialog(string title)
+    private Window CreateDialog(string title)
     {
         var dialog = new Window
         {
@@ -354,21 +360,21 @@ public sealed partial class ComputerManagerWindow : Window
         return LocalizedText.Bind(dialog, "Title", title);
     }
 
-    static StackPanel DialogButtons(Panel panel)
+    private static StackPanel DialogButtons(Panel panel)
     {
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
         panel.Children.Add(buttons);
         return buttons;
     }
 
-    static void AddAction(Panel panel, string key, Action action, bool isDefault = false)
+    private static void AddAction(Panel panel, string key, Action action, bool isDefault = false)
     {
         var button = LocalizedText.Bind(new Button { IsDefault = isDefault }, "Content", key);
         button.Click += (_, _) => action();
         panel.Children.Add(button);
     }
 
-    async Task Rename(SavedComputer device)
+    private async Task Rename(SavedComputer device)
     {
         var dialog = CreateDialog("Devices.Rename");
         var panel = (StackPanel)dialog.Content;
@@ -383,7 +389,7 @@ public sealed partial class ComputerManagerWindow : Window
             await ChangeDevice(device.Id, entry => entry with { Name = name.Text.Trim() });
     }
 
-    static ViewerPreferences MergeSessionPreferences(ViewerPreferences saved, ViewerPreferences before, ViewerPreferences after) =>
+    private static ViewerPreferences MergeSessionPreferences(ViewerPreferences saved, ViewerPreferences before, ViewerPreferences after) =>
         VideoExperiencePresets.WithMatchingPreset(saved with
         {
             ExperiencePreset = before.ExperiencePreset != after.ExperiencePreset ? after.ExperiencePreset : saved.ExperiencePreset,
@@ -407,10 +413,10 @@ public sealed partial class ComputerManagerWindow : Window
             Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
         });
 
-    Task ChangeDevice(Guid id, Func<SavedComputer, SavedComputer> change) => Write(() => _library.Change(current =>
+    private Task ChangeDevice(Guid id, Func<SavedComputer, SavedComputer> change) => Write(() => _library.Change(current =>
         current with { Entries = current.Entries.Select(entry => entry.Id == id ? change(entry) : entry).ToArray() }));
 
-    async Task Delete(SavedComputer device)
+    private async Task Delete(SavedComputer device)
     {
         if (MessageBox.Show(this, Strings.Format("Devices.DeleteConfirm", device.Name), Strings.Get("Devices.Delete"),
                 MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
@@ -420,7 +426,7 @@ public sealed partial class ComputerManagerWindow : Window
         await _thumbnails.Delete(device.Id);
     }
 
-    ContextMenu? ShowDeviceMenu(FrameworkElement control, PlacementMode placement, bool keyboard = false)
+    private ContextMenu? ShowDeviceMenu(FrameworkElement control, PlacementMode placement, bool keyboard = false)
     {
         if (control.DataContext is not Card card) return null;
         var device = card.Device;
@@ -467,7 +473,7 @@ public sealed partial class ComputerManagerWindow : Window
         return menu;
     }
 
-    void UpdateDetails()
+    private void UpdateDetails()
     {
         if (detailPanel is null) return;
         if (settings.IsChecked == true || ActualWidth < 790 || _detailId is not { } id || !_cards.TryGetValue(id, out var card))
@@ -488,36 +494,40 @@ public sealed partial class ComputerManagerWindow : Window
             $"{Label("Viewer.FrameRateLimit")} · {options.FramesPerSecond} FPS";
     }
 
-    void CloseDetails(object sender, RoutedEventArgs args)
+    private void CloseDetails(object sender, RoutedEventArgs args)
     {
         _detailId = null;
         UpdateDetails();
     }
 
-    async void EditDetails(object sender, RoutedEventArgs args)
+    private async void EditDetails(object sender, RoutedEventArgs args)
     {
         if (detailPanel.DataContext is Card card) await Perform(() => Edit(card.Device));
     }
 
-    void RefreshLanguage(object? sender, EventArgs args) => Dispatcher.BeginInvoke(() =>
+    private void RefreshLanguage(object? sender, EventArgs args) => Dispatcher.BeginInvoke(() =>
     {
         languages.SelectedValue = LocalizationManager.Current.CurrentLanguageCode;
         UpdateStatuses();
         Render();
     });
-    void LanguageChanged(object sender, SelectionChangedEventArgs args)
+
+    private void LanguageChanged(object sender, SelectionChangedEventArgs args)
     {
         if (languages.SelectedItem is LanguageOption option && LocalizationManager.Current.CurrentLanguageCode != option.Code)
             LocalizationManager.Current.SetLanguage(option.Code);
     }
-    void PageClick(object sender, RoutedEventArgs args) => Render();
-    void SearchChanged(object sender, TextChangedEventArgs args) => Render();
-    void SortChanged(object sender, SelectionChangedEventArgs args) => Render();
-    async void AddClick(object sender, RoutedEventArgs args) => await Perform(() => Edit(null));
-    async void RefreshClick(object sender, RoutedEventArgs args) => await Perform(_collection is null ? LoadLibrary : Refresh);
-    async void ViewClick(object sender, RoutedEventArgs args) => await Perform(() =>
+
+    private void PageClick(object sender, RoutedEventArgs args) => Render();
+    private void SearchChanged(object sender, TextChangedEventArgs args) => Render();
+    private void SortChanged(object sender, SelectionChangedEventArgs args) => Render();
+    private async void AddClick(object sender, RoutedEventArgs args) => await Perform(() => Edit(null));
+    private async void RefreshClick(object sender, RoutedEventArgs args) => await Perform(_collection is null ? LoadLibrary : Refresh);
+
+    private async void ViewClick(object sender, RoutedEventArgs args) => await Perform(() =>
         Write(() => _library.Change(current => current with { ListView = !current.ListView })));
-    async void ThumbnailSettingClick(object sender, RoutedEventArgs args)
+
+    private async void ThumbnailSettingClick(object sender, RoutedEventArgs args)
     {
         bool enabled = saveThumbnails.IsChecked == true;
         await Perform(async () =>
@@ -527,14 +537,16 @@ public sealed partial class ComputerManagerWindow : Window
         });
         saveThumbnails.IsChecked = _collection?.SaveThumbnails == true;
     }
-    async void ClearThumbnailsClick(object sender, RoutedEventArgs args) => await Perform(ClearThumbnails);
-    async Task ClearThumbnails()
+
+    private async void ClearThumbnailsClick(object sender, RoutedEventArgs args) => await Perform(ClearThumbnails);
+
+    private async Task ClearThumbnails()
     {
         await _thumbnails.Delete();
         foreach (var card in _cards.Values) card.Thumbnail = null;
     }
 
-    async void DeviceClick(object sender, RoutedEventArgs args)
+    private async void DeviceClick(object sender, RoutedEventArgs args)
     {
         if (((FrameworkElement)sender).DataContext is Card card)
         {
@@ -542,29 +554,32 @@ public sealed partial class ComputerManagerWindow : Window
             else await Perform(() => Connect(card.Device.Id));
         }
     }
-    void DeviceMenu(object sender, RoutedEventArgs args) => ShowDeviceMenu((FrameworkElement)sender, PlacementMode.Bottom, keyboard: ((FrameworkElement)sender).IsKeyboardFocused);
-    void DeviceMenuKeyDown(object sender, KeyEventArgs args)
+
+    private void DeviceMenu(object sender, RoutedEventArgs args) => ShowDeviceMenu((FrameworkElement)sender, PlacementMode.Bottom, keyboard: ((FrameworkElement)sender).IsKeyboardFocused);
+
+    private void DeviceMenuKeyDown(object sender, KeyEventArgs args)
     {
         if (args.Key != Key.Apps && (args.Key != Key.F10 || !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) return;
         args.Handled = true;
         ShowDeviceMenu((FrameworkElement)sender, PlacementMode.Bottom, keyboard: true);
     }
-    void DeviceRightClick(object sender, MouseButtonEventArgs args)
+
+    private void DeviceRightClick(object sender, MouseButtonEventArgs args)
     {
         args.Handled = true;
         ShowDeviceMenu((FrameworkElement)sender, PlacementMode.MousePoint);
     }
 
-    sealed class Card(SavedComputer device, ImageSource? thumbnail) : INotifyPropertyChanged
+    private sealed class Card(SavedComputer device, ImageSource? thumbnail) : INotifyPropertyChanged
     {
         public SavedComputer Device { get; } = device;
         public string Name => Device.Name;
         public string Address => Device.Address;
         public string FavoriteMark => Device.Favorite ? "★" : "";
-        string _status = "";
+        private string _status = "";
         public string Status => _status;
         public Brush StatusColor { get; private set; } = Brushes.SlateGray;
-        ImageSource? _preview = thumbnail;
+        private ImageSource? _preview = thumbnail;
         public ImageSource? Thumbnail
         {
             get => _preview;

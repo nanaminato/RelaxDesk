@@ -1,16 +1,16 @@
+using RelaxDesk.SharedUI;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows.Controls;
-using RelaxDesk.Core;
-using RelaxDesk.SharedUI;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    void ConfigureVideoPolicy(HostVideoPolicyStore store)
+    private void ConfigureVideoPolicy(HostVideoPolicyStore store)
     {
         foreach (int height in new[] { 720, 1080, 1440, 2160 })
             maximumVideoHeight.Items.Add(new ComboBoxItem { Tag = height, Content = $"{height}p" });
@@ -56,7 +56,7 @@ internal sealed partial class HostWindow
         };
     }
 
-    static int? ParseVideoLimit(string text)
+    private static int? ParseVideoLimit(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         if (!int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int value))

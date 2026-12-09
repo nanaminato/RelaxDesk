@@ -36,11 +36,11 @@ public static class LocalizedText
     public static string? KeyOf(DependencyObject element, DependencyProperty property) =>
         BindingOperations.GetBinding(element, property)?.Source is Message { Key.Length: > 0 } message ? message.Key : null;
 
-    sealed class Message : INotifyPropertyChanged
+    private sealed class Message : INotifyPropertyChanged
     {
         public string Key { get; }
         public object?[] Arguments { get; }
-        readonly Func<string>? _translate;
+        private readonly Func<string>? _translate;
         public string Value => _translate?.Invoke() ?? Strings.Format(Key, Arguments);
         public event PropertyChangedEventHandler? PropertyChanged;
         public Message(string key, object?[] arguments)
@@ -49,7 +49,8 @@ public static class LocalizedText
             WeakEventManager<LocalizationManager, EventArgs>.AddHandler(LocalizationManager.Current, nameof(LocalizationManager.LanguageChanged), Changed);
         }
         public Message(Func<string> factory) : this(string.Empty, []) => _translate = factory;
-        void Changed(object? sender, EventArgs args)
+
+        private void Changed(object? sender, EventArgs args)
         {
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher is not null && !dispatcher.CheckAccess())
@@ -65,14 +66,14 @@ public sealed class Loc : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    Loc()
+    private Loc()
     {
         LocalizationManager.Current.LanguageChanged += (_, _) => RaiseChanged();
     }
 
     public string this[string key] => LocalizationManager.Current.Get(key);
 
-    void RaiseChanged()
+    private void RaiseChanged()
     {
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is not null && !dispatcher.CheckAccess())

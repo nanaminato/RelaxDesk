@@ -1,4 +1,6 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Hosting;
+
+namespace RelaxDesk.Tests.Session;
 
 internal static class WorkerRestartChecks
 {

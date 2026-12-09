@@ -4,8 +4,9 @@ using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
+using RelaxDesk.Session.Broker;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Deployment;
 
 internal sealed record ServiceRegistration(string Command,string Account,uint Type,uint Startup,uint State,RawSecurityDescriptor Security,bool PendingDelete=false);
 internal interface IServiceRegistrationStore
@@ -37,31 +38,49 @@ internal static class BrokerServiceSecurity
 
 internal sealed class WindowsServiceRegistrationStore:IServiceRegistrationStore
 {
-    [StructLayout(LayoutKind.Sequential)] struct Status{public uint Type,State,Controls,Exit,SpecificExit,Checkpoint,Hint,Pid,Flags;}
-    [StructLayout(LayoutKind.Sequential)] struct Config{public uint Type,Start,Error;public nint Binary,Group;public uint Tag;public nint Dependencies,Account,Display;}
-    sealed class ServiceHandle:SafeHandleZeroOrMinusOneIsInvalid
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Status{public uint Type,State,Controls,Exit,SpecificExit,Checkpoint,Hint,Pid,Flags;}
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Config{public uint Type,Start,Error;public nint Binary,Group;public uint Tag;public nint Dependencies,Account,Display;}
+
+    private sealed class ServiceHandle:SafeHandleZeroOrMinusOneIsInvalid
     {private ServiceHandle():base(true){}protected override bool ReleaseHandle()=>CloseServiceHandle(handle);}
-    [DllImport("advapi32.dll",EntryPoint="OpenSCManagerW",CharSet=CharSet.Unicode,SetLastError=true)] static extern ServiceHandle OpenSCManager(string? machine,string? database,uint access);
-    [DllImport("advapi32.dll",EntryPoint="OpenServiceW",CharSet=CharSet.Unicode,SetLastError=true)] static extern ServiceHandle OpenService(ServiceHandle manager,string name,uint access);
-    [DllImport("advapi32.dll",EntryPoint="CreateServiceW",CharSet=CharSet.Unicode,SetLastError=true)] static extern ServiceHandle CreateService(ServiceHandle manager,string name,string display,uint access,uint type,uint startup,uint error,string command,string? group,nint tag,string? dependencies,string account,string? password);
-    [DllImport("advapi32.dll",EntryPoint="ChangeServiceConfigW",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool ChangeServiceConfig(ServiceHandle service,uint type,uint startup,uint error,string command,string? group,nint tag,string? dependencies,string account,string? password,string? display);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool QueryServiceStatusEx(ServiceHandle service,int level,out Status status,uint size,out uint needed);
-    [DllImport("advapi32.dll",EntryPoint="QueryServiceConfigW",SetLastError=true)] static extern bool QueryServiceConfig(ServiceHandle service,nint memory,uint size,out uint needed);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool QueryServiceObjectSecurity(ServiceHandle service,uint information,byte[]? buffer,uint size,out uint needed);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool SetServiceObjectSecurity(ServiceHandle service,uint information,byte[] descriptor);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool ControlService(ServiceHandle service,uint control,out NativeStatus status);
-    [StructLayout(LayoutKind.Sequential)] struct NativeStatus{public uint Type,State,Controls,Exit,SpecificExit,Checkpoint,Hint;}
-    [DllImport("advapi32.dll",EntryPoint="StartServiceW",SetLastError=true)] static extern bool StartService(ServiceHandle service,uint count,nint arguments);
-    [DllImport("advapi32.dll",SetLastError=true)] static extern bool DeleteService(ServiceHandle service);
-    [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(nint service);
-    static void Check(bool result){if(!result)throw new Win32Exception(Marshal.GetLastWin32Error());}
+    [DllImport("advapi32.dll",EntryPoint="OpenSCManagerW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern ServiceHandle OpenSCManager(string? machine,string? database,uint access);
+    [DllImport("advapi32.dll",EntryPoint="OpenServiceW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern ServiceHandle OpenService(ServiceHandle manager,string name,uint access);
+    [DllImport("advapi32.dll",EntryPoint="CreateServiceW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern ServiceHandle CreateService(ServiceHandle manager,string name,string display,uint access,uint type,uint startup,uint error,string command,string? group,nint tag,string? dependencies,string account,string? password);
+    [DllImport("advapi32.dll",EntryPoint="ChangeServiceConfigW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern bool ChangeServiceConfig(ServiceHandle service,uint type,uint startup,uint error,string command,string? group,nint tag,string? dependencies,string account,string? password,string? display);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool QueryServiceStatusEx(ServiceHandle service,int level,out Status status,uint size,out uint needed);
+    [DllImport("advapi32.dll",EntryPoint="QueryServiceConfigW",SetLastError=true)]
+    private static extern bool QueryServiceConfig(ServiceHandle service,nint memory,uint size,out uint needed);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool QueryServiceObjectSecurity(ServiceHandle service,uint information,byte[]? buffer,uint size,out uint needed);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool SetServiceObjectSecurity(ServiceHandle service,uint information,byte[] descriptor);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool ControlService(ServiceHandle service,uint control,out NativeStatus status);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeStatus{public uint Type,State,Controls,Exit,SpecificExit,Checkpoint,Hint;}
+    [DllImport("advapi32.dll",EntryPoint="StartServiceW",SetLastError=true)]
+    private static extern bool StartService(ServiceHandle service,uint count,nint arguments);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    private static extern bool DeleteService(ServiceHandle service);
+    [DllImport("advapi32.dll")]
+    private static extern bool CloseServiceHandle(nint service);
+
+    private static void Check(bool result){if(!result)throw new Win32Exception(Marshal.GetLastWin32Error());}
     internal static bool Administrator{get{using var identity=WindowsIdentity.GetCurrent();return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);}}
-    static void DemandAdmin(){if(!Administrator)throw new UnauthorizedAccessException("Machine service changes require an explicitly elevated administrator; setup never elevates itself");}
-    static ServiceHandle Manager(uint access){var handle=OpenSCManager(null,null,access);if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new Win32Exception(error);}return handle;}
+    private static void DemandAdmin(){if(!Administrator)throw new UnauthorizedAccessException("Machine service changes require an explicitly elevated administrator; setup never elevates itself");}
+    private static ServiceHandle Manager(uint access){var handle=OpenSCManager(null,null,access);if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new Win32Exception(error);}return handle;}
     internal static int[] AbiSizes=>[Marshal.SizeOf<Status>(),Marshal.SizeOf<Config>(),Marshal.SizeOf<NativeStatus>()];
     public ServiceRegistration? Read()=>ReadService(LocalAgentPipe.ServiceName,true);
     internal ServiceRegistration? ReadWindowsProbe()=>ReadService("EventLog",false);
-    ServiceRegistration? ReadService(string name,bool strict)
+
+    private ServiceRegistration? ReadService(string name,bool strict)
     {
         using var manager=Manager(1);using var service=OpenService(manager,name,1|4|0x20000);
         if(service.IsInvalid)
@@ -83,8 +102,10 @@ internal sealed class WindowsServiceRegistrationStore:IServiceRegistrationStore
         }
         finally{Marshal.FreeHGlobal(memory);}
     }
-    static bool Same(ServiceRegistration a,ServiceRegistration b)=>a.Command.Equals(b.Command,StringComparison.OrdinalIgnoreCase)&&a.Account.Equals(b.Account,StringComparison.OrdinalIgnoreCase)&&a.Type==b.Type&&a.Startup==b.Startup&&!a.PendingDelete&&!b.PendingDelete;
-    ServiceHandle OpenExpected(ServiceRegistration expected,uint access)
+
+    private static bool Same(ServiceRegistration a,ServiceRegistration b)=>a.Command.Equals(b.Command,StringComparison.OrdinalIgnoreCase)&&a.Account.Equals(b.Account,StringComparison.OrdinalIgnoreCase)&&a.Type==b.Type&&a.Startup==b.Startup&&!a.PendingDelete&&!b.PendingDelete;
+
+    private ServiceHandle OpenExpected(ServiceRegistration expected,uint access)
     {
         DemandAdmin();var actual=Read();if(actual is null||!Same(actual,expected))throw new SecurityException("Service configuration changed concurrently");
         using var manager=Manager(1);var service=OpenService(manager,LocalAgentPipe.ServiceName,access);if(service.IsInvalid){int error=Marshal.GetLastWin32Error();service.Dispose();throw new Win32Exception(error);}return service;

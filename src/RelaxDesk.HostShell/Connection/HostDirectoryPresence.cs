@@ -1,21 +1,21 @@
-using System.Runtime.InteropServices;
-using System.Net;
-using System.Windows;
-using RelaxDesk.Core;
 using RelaxDesk.SharedUI;
-using RelaxDesk.Windows;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Windows;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    readonly DirectoryPreferences _directoryPreferences = new(host: true);
-    DeviceDirectorySettings? _directorySettings;
-    CancellationTokenSource? _directoryRun;
-    string? _sharingFingerprint;
-    string? _publishedDeviceId;
+    private readonly DirectoryPreferences _directoryPreferences = new(host: true);
+    private DeviceDirectorySettings? _directorySettings;
+    private CancellationTokenSource? _directoryRun;
+    private string? _sharingFingerprint;
+    private string? _publishedDeviceId;
 
-    void ConfigureDirectoryPresence()
+    private void ConfigureDirectoryPresence()
     {
         connectionQrButton.Click += (_, _) => ShowConnectionQr();
         _directorySettings = _directoryPreferences.Read();
@@ -36,14 +36,14 @@ internal sealed partial class HostWindow
         Closed += (_, _) => DirectoryListening(null);
     }
 
-    void DirectoryListening(string? fingerprint)
+    private void DirectoryListening(string? fingerprint)
     {
         if (fingerprint == _sharingFingerprint) return;
         _sharingFingerprint = DeviceDirectoryProtocol.IsHash(fingerprint) ? fingerprint : null;
         RestartDirectoryPresence();
     }
 
-    void RestartDirectoryPresence()
+    private void RestartDirectoryPresence()
     {
         _directoryRun?.Cancel();
         _directoryRun = null;
@@ -56,7 +56,7 @@ internal sealed partial class HostWindow
         _ = PublishDirectory(_directorySettings, fingerprint, endpoint, cancellation);
     }
 
-    async Task PublishDirectory(DeviceDirectorySettings settings, string fingerprint, IPEndPoint endpoint, CancellationTokenSource cancellation)
+    private async Task PublishDirectory(DeviceDirectorySettings settings, string fingerprint, IPEndPoint endpoint, CancellationTokenSource cancellation)
     {
         using (cancellation)
         using (var client = new DeviceDirectoryClient(settings))
@@ -85,7 +85,7 @@ internal sealed partial class HostWindow
         }
     }
 
-    void ShowDirectoryState(string key, string? id = null)
+    private void ShowDirectoryState(string key, string? id = null)
     {
         if (_publishedDeviceId != id || _sharingFingerprint is null) _connectionQrWindow?.Close();
         _publishedDeviceId = id;

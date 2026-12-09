@@ -1,8 +1,8 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Input;
 
 public sealed class PressedInputs
 {
-    readonly List<int> _held = [];
+    private readonly List<int> _held = [];
     public bool Contains(int code) => _held.Contains(code);
     public void Update(int code, bool up)
     {

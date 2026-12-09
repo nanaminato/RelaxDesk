@@ -1,31 +1,48 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 // Real Windows clipboard integration. It mutates the shared interactive
 // clipboard, so it is a dedicated smoke entry and refuses to run unless the
 // caller explicitly allows replacing existing content.
 public static class WindowsFileClipboardVerification
 {
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
-    const uint CfUnicodeText = 13, CfHDrop = 15;
-    [DllImport("user32.dll")] static extern bool OpenClipboard(nint owner);
-    [DllImport("user32.dll")] static extern bool CloseClipboard();
-    [DllImport("user32.dll")] static extern bool EmptyClipboard();
-    [DllImport("user32.dll")] static extern nint SetClipboardData(uint format, nint memory);
-    [DllImport("user32.dll")] static extern nint GetClipboardData(uint format);
-    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
-    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
-    [DllImport("kernel32.dll")] static extern nint GlobalAlloc(uint flags, nuint bytes);
-    [DllImport("kernel32.dll")] static extern nint GlobalLock(nint memory);
-    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint memory);
-    [DllImport("kernel32.dll")] static extern nint GlobalFree(nint memory);
-    [DllImport("kernel32.dll")] static extern nuint GlobalSize(nint memory);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    private static extern uint RegisterClipboardFormat(string name);
 
-    static nint Allocate(byte[] bytes)
+    private const uint CfUnicodeText = 13, CfHDrop = 15;
+    [DllImport("user32.dll")]
+    private static extern bool OpenClipboard(nint owner);
+    [DllImport("user32.dll")]
+    private static extern bool CloseClipboard();
+    [DllImport("user32.dll")]
+    private static extern bool EmptyClipboard();
+    [DllImport("user32.dll")]
+    private static extern nint SetClipboardData(uint format, nint memory);
+    [DllImport("user32.dll")]
+    private static extern nint GetClipboardData(uint format);
+    [DllImport("user32.dll")]
+    private static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalAlloc(uint flags, nuint bytes);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalLock(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern bool GlobalUnlock(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalFree(nint memory);
+    [DllImport("kernel32.dll")]
+    private static extern nuint GlobalSize(nint memory);
+
+    private static nint Allocate(byte[] bytes)
     {
         nint memory = GlobalAlloc(0x42, (nuint)bytes.Length);
         if (memory == 0) throw new IOException("Window clipboard test allocation failed");
@@ -35,7 +52,7 @@ public static class WindowsFileClipboardVerification
         finally { GlobalUnlock(memory); }
     }
 
-    static void PublishRaw(uint format, byte[] bytes)
+    private static void PublishRaw(uint format, byte[] bytes)
     {
         nint memory = Allocate(bytes);
         try
@@ -51,10 +68,10 @@ public static class WindowsFileClipboardVerification
         finally { if (memory != 0) GlobalFree(memory); }
     }
 
-    static void PublishRawText(string text) => PublishRaw(CfUnicodeText, Encoding.Unicode.GetBytes(text + "\0"));
-    static void PublishRawFiles(string[] paths) => PublishRaw(CfHDrop, ClipboardFileFormat.Encode(paths));
+    private static void PublishRawText(string text) => PublishRaw(CfUnicodeText, Encoding.Unicode.GetBytes(text + "\0"));
+    private static void PublishRawFiles(string[] paths) => PublishRaw(CfHDrop, ClipboardFileFormat.Encode(paths));
 
-    static unsafe string? ReadRawText()
+    private static unsafe string? ReadRawText()
     {
         for (int attempt = 0; attempt < 50; attempt++)
         {
@@ -81,13 +98,13 @@ public static class WindowsFileClipboardVerification
         return null;
     }
 
-    static void RestoreText(string? text)
+    private static void RestoreText(string? text)
     {
         if (text is null) { try { if (OpenClipboard(0)) { try { EmptyClipboard(); } finally { CloseClipboard(); } } } catch { } return; }
         try { PublishRawText(text); } catch { }
     }
 
-    static async Task Until(Func<bool> condition, string operation)
+    private static async Task Until(Func<bool> condition, string operation)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (!condition())
@@ -97,7 +114,7 @@ public static class WindowsFileClipboardVerification
         }
     }
 
-    static byte[] Noise(int width, int height)
+    private static byte[] Noise(int width, int height)
     {
         var pixels = new byte[checked(width * height * 4)];
         var random = new Random(1337);
@@ -140,7 +157,7 @@ public static class WindowsFileClipboardVerification
                 Check(clipboard.TryRead(formats, out var echoedText) && echoedText.Echo &&
                     echoedText.Content is { Text: "RelaxDesk clipboard test", Html: "<b>test</b>" },
                     "own text write is reported as an echo");
-                Check(!Execute(clipboard, clipboard.PublishFiles([file], textVersion - 1, default)), "reject stale publication");
+                Check(!Execute<bool>(clipboard, clipboard.PublishFiles([file], textVersion - 1, default)), "reject stale publication");
 
                 // The old 64 KiB text cap rejected ordinary large code/source
                 // copies. A 300 KB UTF-16 payload must survive unchanged.
@@ -179,29 +196,29 @@ public static class WindowsFileClipboardVerification
                 // private marker is stripped. Different paths are a new copy.
                 Check(clipboard.TryWrite(new ClipboardContent(Text: "before files"), GetClipboardSequenceNumber(), out _),
                     "publish text before files");
-                Check(Execute(clipboard, clipboard.PublishFiles([file, empty], GetClipboardSequenceNumber(), default)),
+                Check(Execute<bool>(clipboard, clipboard.PublishFiles([file, empty], GetClipboardSequenceNumber(), default)),
                     "publish native file list");
                 Check(clipboard.TryRead(formats, out var fileEcho) &&
                     fileEcho.Echo && fileEcho.Content is null && !fileEcho.LocalFileSelection,
                     "own file publication is suppressed as an echo");
-                long fileBaseline=Execute(clipboard,clipboard.ClipboardVersion(default));
+                long fileBaseline=Execute<long>(clipboard,clipboard.ClipboardVersion(default));
                 PublishRawFiles([file, empty]);
                 Check(clipboard.TryRead(formats,out var unmarked)&&unmarked.Echo&&localCopies.IsEmpty,
                     "unmarked matching file list stays suppressed");
-                Check(Execute(clipboard,clipboard.ClipboardVersion(default))==fileBaseline,
+                Check(Execute<long>(clipboard,clipboard.ClipboardVersion(default))==fileBaseline,
                     "unchanged paths keep the file publication baseline");
                 PublishRawFiles([empty]);
-                Check(!Execute(clipboard,clipboard.PublishFiles([file],fileBaseline,default)),
+                Check(!Execute<bool>(clipboard,clipboard.PublishFiles([file],fileBaseline,default)),
                     "changed paths reject stale publication");
                 Check(clipboard.TryRead(formats, out var localFile) && !localFile.Echo && localFile.LocalFileSelection,
                     "different file paths are a real local copy");
                 Check(localCopies.Count == 1, "local file copy reported exactly once");
-                Check(Execute(clipboard, clipboard.PublishFiles([file], GetClipboardSequenceNumber(), default)),
+                Check(Execute<bool>(clipboard, clipboard.PublishFiles([file], GetClipboardSequenceNumber(), default)),
                     "republish native file list");
                 Check(clipboard.TryRead(formats, out var secondEcho) && secondEcho.Echo && localCopies.Count == 1,
                     "own file publication is not reported as another local copy");
-                var first = Execute(clipboard, clipboard.ReadFiles(default));
-                var second = Execute(clipboard, clipboard.ReadFiles(default));
+                var first = Execute<LocalClipboardFiles?>(clipboard, clipboard.ReadFiles(default));
+                var second = Execute<LocalClipboardFiles?>(clipboard, clipboard.ReadFiles(default));
                 Check(first is not null && second is not null && first.Paths.SequenceEqual([file]) &&
                     second.Paths.SequenceEqual(first.Paths) && first.Version == second.Version,
                     "read the same native CF_HDROP twice");
@@ -255,7 +272,7 @@ public static class WindowsFileClipboardVerification
         }
     }
 
-    static async Task SynchronizerEchoTest()
+    private static async Task SynchronizerEchoTest()
     {
         var gate = new AccessGate();
         gate.Approve([SessionCapabilities.ClipboardText]);
@@ -286,7 +303,7 @@ public static class WindowsFileClipboardVerification
         Console.WriteLine("PASS real adapter synchronizer: no echo, local copy sent once, stale remote rejected");
     }
 
-    static void Check(bool condition, string operation)
+    private static void Check(bool condition, string operation)
     {
         if (!condition) throw new IOException($"Windows clipboard integration failed: {operation}");
     }

@@ -2,14 +2,14 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 /// <summary>Lossless tile copies from the last frame sent on the same ordered stream.</summary>
 public static class LosslessRgbDelta
 {
     public const string Capability = "rgb-delta-v1";
-    const int Side = 64;
-    const int TileBytes = Side * Side * 4;
+    private const int Side = 64;
+    private const int TileBytes = Side * Side * 4;
 
     public static byte[]? TryEncode(ReadOnlySpan<byte> current, ReadOnlySpan<byte> previous, int width, int height, long sequence)
     {
@@ -67,7 +67,7 @@ public static class LosslessRgbDelta
 
     // Sample textured rows and use exact short matches to discover integer scroll
     // offsets. Tile-wide verification is required before any copy is emitted.
-    static List<(int X, int Y)> FindOffsets(ReadOnlySpan<uint> current, ReadOnlySpan<uint> previous, int width, int height)
+    private static List<(int X, int Y)> FindOffsets(ReadOnlySpan<uint> current, ReadOnlySpan<uint> previous, int width, int height)
     {
         var offsets = new List<(int, int)> { (0, 0) };
         if (width < 32 || height < 16) return offsets;
@@ -105,7 +105,7 @@ public static class LosslessRgbDelta
         return offsets;
     }
 
-    static List<(int X, int Y)> FindVerticalOffsets(ReadOnlySpan<uint> current, ReadOnlySpan<uint> previous, int width, int height)
+    private static List<(int X, int Y)> FindVerticalOffsets(ReadOnlySpan<uint> current, ReadOnlySpan<uint> previous, int width, int height)
     {
         const int sampleWidth = 8, rowSpacing = 7;
         int range = Math.Min(256, height / 4);
@@ -178,10 +178,10 @@ public static class LosslessRgbDelta
         return true;
     }
 
-    static ReadOnlySpan<byte> Row(ReadOnlySpan<byte> pixels, int width, int x, int y, int count) =>
+    private static ReadOnlySpan<byte> Row(ReadOnlySpan<byte> pixels, int width, int x, int y, int count) =>
         pixels.Slice((y * width + x) * 4, count * 4);
 
-    static void Validate(int current, int previous, int width, int height)
+    private static void Validate(int current, int previous, int width, int height)
     {
         if (width <= 0 || height <= 0 || (long)width * height > 8_294_400 ||
             current != (long)width * height * 4 || previous != current)

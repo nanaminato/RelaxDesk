@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public static class HostListenAddress
 {
@@ -86,7 +86,7 @@ public static class HostListenAddress
         }
     }
 
-    static bool UnsupportedStack(SocketException error) => error.SocketErrorCode is
+    private static bool UnsupportedStack(SocketException error) => error.SocketErrorCode is
         SocketError.AddressFamilyNotSupported or SocketError.ProtocolNotSupported or
         SocketError.ProtocolOption or SocketError.OperationNotSupported or SocketError.InvalidArgument or
         SocketError.AddressNotAvailable;

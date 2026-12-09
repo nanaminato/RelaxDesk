@@ -3,10 +3,23 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Host;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Host.Media;
+using RelaxDesk.Host.Verification;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Session;
+using RelaxDesk.Windows.Transfers;
+
+namespace RelaxDesk.Host.Session;
 
 internal static class HostConnection
 {

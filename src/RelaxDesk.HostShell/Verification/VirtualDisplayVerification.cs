@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Text;
-using RelaxDesk.Windows;
+using RelaxDesk.HostShell.Hosting;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Display;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 internal static partial class VirtualDisplayVerification
 {
@@ -38,7 +40,7 @@ internal static partial class VirtualDisplayVerification
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 
-    static async Task VerifyOwnerTermination()
+    private static async Task VerifyOwnerTermination()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var token = timeout.Token;
@@ -68,7 +70,7 @@ internal static partial class VirtualDisplayVerification
         }
     }
 
-    static async Task RunLease(bool disconnect, bool privacy, bool awaitTermination = false, string? hostPath = null,
+    private static async Task RunLease(bool disconnect, bool privacy, bool awaitTermination = false, string? hostPath = null,
         string? viewerPath = null, bool terminateGuard = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
@@ -149,7 +151,7 @@ internal static partial class VirtualDisplayVerification
         }
     }
 
-    static void VerifyNativeCapture(string display, CancellationToken token, string stage)
+    private static void VerifyNativeCapture(string display, CancellationToken token, string stage)
     {
         using var capture = new DxgiCaptureBackend(display);
         for (int attempt = 0; attempt < 15; attempt++)

@@ -1,57 +1,65 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Viewer.Rendering;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    ViewportOptions _viewport=new(100,0,0);
-    bool _viewportInputReady,_updatingViewport;
-    int _viewportVideoWidth,_viewportVideoHeight;
-    ViewportOptions CurrentViewport=>Volatile.Read(ref _viewport);
-    void ConfigureViewport()
+    private ViewportOptions _viewport=new(100,0,0);
+    private bool _viewportInputReady,_updatingViewport;
+    private int _viewportVideoWidth,_viewportVideoHeight;
+    private ViewportOptions CurrentViewport=>Volatile.Read(ref _viewport);
+
+    private void ConfigureViewport()
     {
         videoPanel.SizeChanged+=(_,_)=>ViewportBoundsChanged();DpiChanged+=(_,_)=>ViewportBoundsChanged();
         horizontalPan.ValueChanged+=(_,_)=>PanViewport();verticalPan.ValueChanged+=(_,_)=>PanViewport();
     }
-    void SetViewportZoom(int zoom)
+
+    private void SetViewportZoom(int zoom)
     {
         var next=new ViewportOptions(zoom);if(!next.Valid)return;
         ReleaseHeldInputs();_viewportInputReady=false;Volatile.Write(ref _viewport,next);ApplyViewport();
         _sessionToolbar?.SetViewport(next,SetViewportZoom);RefreshDisplayMenu();
         SavePreferences();
     }
-    void PanViewport()
+
+    private void PanViewport()
     {
         if(_updatingViewport)return;var current=CurrentViewport;
         var next=current with{PanX=horizontalPan.Maximum>0?horizontalPan.Value/horizontalPan.Maximum:.5,PanY=verticalPan.Maximum>0?verticalPan.Value/verticalPan.Maximum:.5};
         ReleaseHeldInputs();_viewportInputReady=false;Volatile.Write(ref _viewport,next);ApplyViewport();RefreshDisplayMenu();
     }
-    void ResetViewportPan()
+
+    private void ResetViewportPan()
     {_viewportInputReady=false;Volatile.Write(ref _viewport,CurrentViewport with{PanX=0,PanY=0});ApplyViewport();}
-    void ViewportBoundsChanged()
+
+    private void ViewportBoundsChanged()
     {
         if(_updatingViewport)return;ReleaseHeldInputs();_viewportInputReady=false;
         Volatile.Write(ref _viewport,CurrentViewport with{});ApplyViewport();RefreshDisplayMenu();
         ScheduleWindowResolution();
     }
-    void SetViewportVideoSize(int width,int height)
+
+    private void SetViewportVideoSize(int width,int height)
     {
         if(_viewportVideoWidth==width&&_viewportVideoHeight==height)return;
         _viewportVideoWidth=width;_viewportVideoHeight=height;ResetViewportPan();
     }
-    bool TryViewportLayout(out ViewportLayout layout)
+
+    private bool TryViewportLayout(out ViewportLayout layout)
     {
         layout=default;var dpi=VisualTreeHelper.GetDpi(videoPanel);int width=(int)Math.Round(videoPanel.ActualWidth*dpi.DpiScaleX),height=(int)Math.Round(videoPanel.ActualHeight*dpi.DpiScaleY);
         if(width is <1 or >8192||height is <1 or >8192||_viewportVideoWidth<=0||_viewportVideoHeight<=0)return false;
         layout=VideoViewport.Calculate(width,height,_viewportVideoWidth,_viewportVideoHeight,CurrentViewport);return true;
     }
-    void ApplyViewport()
+
+    private void ApplyViewport()
     {
         if(_updatingViewport)return;_updatingViewport=true;
         try
@@ -87,12 +95,14 @@ public sealed partial class ViewerWindow
         }
         finally{_updatingViewport=false;}
     }
-    void ViewportDrawn(ViewportOptions options)
+
+    private void ViewportDrawn(ViewportOptions options)
     {
         if(_viewportVideoWidth<=0||_viewportVideoHeight<=0||!ReferenceEquals(CurrentViewport,options))return;
         _viewportInputReady=true;RefreshDisplayMenu();
     }
-    void EndViewport()
+
+    private void EndViewport()
     {
         _viewportInputReady=false;_viewportVideoWidth=_viewportVideoHeight=0;
         _updatingViewport=true;horizontalPan.Visibility=verticalPan.Visibility=Visibility.Collapsed;_updatingViewport=false;

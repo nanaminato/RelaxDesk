@@ -1,8 +1,9 @@
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public interface IQuicReliableStreams
 {
@@ -19,9 +20,9 @@ public static class QuicAttachment
     public const ushort AudioPriority = 32768;
     public const ushort FilePriority = 0;
 
-    const string Choice = "quic-file-choice-v1";
-    const string Selected = "quic-file-selected-v1";
-    static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(2);
+    private const string Choice = "quic-file-choice-v1";
+    private const string Selected = "quic-file-selected-v1";
+    private static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(2);
 
     public static async Task<SslStream?> Select(Stream control, bool host,
         Func<CancellationToken, Task<SslStream>> open, CancellationToken cancellation, string? attachmentKind = null,
@@ -60,7 +61,7 @@ public static class QuicAttachment
         finally { stream?.Dispose(); }
     }
 
-    static bool ReadChoice(Packet packet, string kind)
+    private static bool ReadChoice(Packet packet, string kind)
     {
         if (packet.Code is not (0 or 1) || packet != new Packet(kind, Code: packet.Code))
             throw new AuthenticationException("Invalid QUIC file selection");

@@ -1,11 +1,11 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.Win32;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public readonly record struct TotpPolicySnapshot(DeviceAdmissionPolicy Policy, Guid Revision);
 

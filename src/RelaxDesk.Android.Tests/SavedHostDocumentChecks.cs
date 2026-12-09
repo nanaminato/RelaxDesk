@@ -1,5 +1,6 @@
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Mobile;
 
 internal static class SavedHostDocumentChecks

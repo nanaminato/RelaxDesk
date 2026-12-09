@@ -1,4 +1,4 @@
-<UserControl x:Class="RelaxDesk.HostShell.ServiceSettingsView" x:ClassModifier="internal"
+<UserControl x:Class="RelaxDesk.HostShell.Services.ServiceSettingsView" x:ClassModifier="internal"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:RelaxDesk.SharedUI">

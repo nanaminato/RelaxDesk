@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public interface IIceVideoPath : IDisposable
 {
@@ -24,14 +24,14 @@ public static class IceVideoProtocol
 {
     public const string DescriptionKind = "ice-video-description-v1";
     public const string RefreshCapability = "ice-refresh-v2";
-    const string InitialKind = "ice-video-initial-v2";
-    const string RefreshKind = "ice-video-refresh-v2";
-    const int DescriptionLimit = 4096;
-    const int CandidateLimit = 24;
+    private const string InitialKind = "ice-video-initial-v2";
+    private const string RefreshKind = "ice-video-refresh-v2";
+    private const int DescriptionLimit = 4096;
+    private const int CandidateLimit = 24;
     internal const int NativeDescriptionBufferSize = 16 * 1024;
-    const string EndOfCandidates = "a=end-of-candidates\r\n";
+    private const string EndOfCandidates = "a=end-of-candidates\r\n";
     public static readonly TimeSpan GatherLimit = TimeSpan.FromSeconds(1);
-    static readonly TimeSpan RefreshLimit = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan RefreshLimit = TimeSpan.FromMilliseconds(400);
     public static readonly TimeSpan NominationLimit = TimeSpan.FromSeconds(3);
 
     public static async Task<bool> Exchange(Stream authenticatedControl, IIceVideoPath path, CancellationToken cancellation,
@@ -118,7 +118,7 @@ public static class IceVideoProtocol
         }
     }
 
-    static string? UpdateDescription(string? initial, string? update)
+    private static string? UpdateDescription(string? initial, string? update)
     {
         if (update is null) return initial;
         if (initial is null) return update;
@@ -157,7 +157,7 @@ public static class IceVideoProtocol
         return description;
     }
 
-    static string DescribeGather(string? description, bool timedOut)
+    private static string DescribeGather(string? description, bool timedOut)
     {
         var candidates = description?.Split("\r\n").Where(line => line.StartsWith("a=candidate:", StringComparison.Ordinal)).ToArray() ?? [];
         int reflected = candidates.Count(line => line.EndsWith(" typ srflx", StringComparison.Ordinal));
@@ -165,7 +165,7 @@ public static class IceVideoProtocol
         return $"result={(timedOut ? "timeout" : description is null ? "no-usable-description" : "ready")} host={candidates.Length - reflected} srflx={reflected} ipv4={candidates.Length - ipv6} ipv6={ipv6}";
     }
 
-    static string? FilterDescription(string? value, int inputLimit)
+    private static string? FilterDescription(string? value, int inputLimit)
     {
         if (value is not { Length: > 0 } || value.Length >= inputLimit ||
             value.Any(c => !char.IsAscii(c) || char.IsControl(c) && c is not ('\r' or '\n')))
@@ -201,9 +201,9 @@ public static class IceVideoProtocol
         }
     }
 
-    sealed record Candidate(IPAddress Address, ushort Port, uint Priority, bool Reflected, string Description);
+    private sealed record Candidate(IPAddress Address, ushort Port, uint Priority, bool Reflected, string Description);
 
-    static Candidate? NormalizeCandidate(string line)
+    private static Candidate? NormalizeCandidate(string line)
     {
         const string prefix = "a=candidate:";
         if (!line.StartsWith(prefix, StringComparison.Ordinal) || line.Length >= 256) return null;

@@ -4,16 +4,16 @@ using System.Security;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
 
-namespace RelaxDesk.Service;
+namespace RelaxDesk.Service.Hosting;
 
 internal static class MicrophoneDeviceTrust
 {
-    static readonly Guid LocalAppData = new("F1B32785-6FBA-4FCF-9D55-7B8E7F157091");
+    private static readonly Guid LocalAppData = new("F1B32785-6FBA-4FCF-9D55-7B8E7F157091");
 
     [DllImport("shell32.dll", ExactSpelling = true)]
-    static extern int SHGetKnownFolderPath(in Guid folder, uint flags, SafeAccessTokenHandle token, out nint path);
+    private static extern int SHGetKnownFolderPath(in Guid folder, uint flags, SafeAccessTokenHandle token, out nint path);
 
     internal static bool IsTrusted(NamedPipeServerStream pipe, string owner, string fingerprint)
     {

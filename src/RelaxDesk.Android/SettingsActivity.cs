@@ -6,7 +6,8 @@ using Android.Graphics;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Transport;
 using Orientation = Android.Widget.Orientation;
 
 namespace RelaxDesk.Mobile;

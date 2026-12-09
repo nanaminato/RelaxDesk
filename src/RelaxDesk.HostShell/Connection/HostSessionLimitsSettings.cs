@@ -1,14 +1,14 @@
+using RelaxDesk.SharedUI;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
-using RelaxDesk.SharedUI;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    void ConfigureSessionLimits(HostSessionLimitsStore store)
+    private void ConfigureSessionLimits(HostSessionLimitsStore store)
     {
         try
         {

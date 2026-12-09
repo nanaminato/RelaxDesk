@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Security.Cryptography;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 public readonly record struct RegionRect(int Left, int Top, int Right, int Bottom)
 {
@@ -64,7 +64,7 @@ public static class RegionCompensationProtocol
     public const int MaxTotalUncompressedBytes = 4 * 1024 * 1024;
     public const int MaxTotalMoveBytes = 4 * 1024 * 1024;
     public const int MaxCompressedPayloadBytes = 2 * 1024 * 1024;
-    const uint Magic = 0x31524452; // RDR1
+    private const uint Magic = 0x31524452; // RDR1
 
     // Quantize dirty rectangles to 64 or 128-pixel tiles and merge touching/overlapping tiles
     // when the merged bounding box does not inflate pixel area beyond 25%.
@@ -243,7 +243,7 @@ public static class RegionCompensationProtocol
         return packet;
     }
 
-    static void ValidatePacket(RegionCompensationPacket packet)
+    private static void ValidatePacket(RegionCompensationPacket packet)
     {
         if (packet.DisplayGeneration is < 0 or > 1_000_000 ||
             packet.VideoEpoch is < 0 or > 1_000_000 ||
@@ -278,7 +278,7 @@ public static class RegionCompensationProtocol
             throw new InvalidDataException("Region compensation total budget exceeded");
     }
 
-    static uint DigestPrefix(ReadOnlySpan<byte> data)
+    private static uint DigestPrefix(ReadOnlySpan<byte> data)
     {
         Span<byte> hash = stackalloc byte[32];
         SHA256.HashData(data, hash);
@@ -287,11 +287,11 @@ public static class RegionCompensationProtocol
 
     public sealed class ReceiverState(Action requestFullRefresh, bool enabled = false)
     {
-        long _currentDisplayGeneration;
-        int _currentVideoEpoch;
-        long _currentBaseFrame;
-        long _lastRegionVersion;
-        int _surfaceWidth, _surfaceHeight;
+        private long _currentDisplayGeneration;
+        private int _currentVideoEpoch;
+        private long _currentBaseFrame;
+        private long _lastRegionVersion;
+        private int _surfaceWidth, _surfaceHeight;
         public bool Enabled { get; set; } = enabled;
         public long BaseFrameSequence => _currentBaseFrame;
         public long LastRegionVersion => _lastRegionVersion;

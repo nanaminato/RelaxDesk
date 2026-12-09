@@ -1,6 +1,9 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 // Both peers pull from the same scoped file protocol. Listing a selection
 // never opens a file-content stream.
@@ -8,13 +11,13 @@ public sealed class ClipboardFilePull
 {
     internal sealed record Item(string Name, TransferEntry Entry);
 
-    readonly FileTransferClient _client;
-    readonly AccessGate _gate;
-    readonly CancellationToken _lifetime;
-    readonly Action<string> _diagnostic;
-    readonly string _stagingDirectory;
-    readonly Action<ClipboardPasteProgress>? _pasteStarted;
-    readonly List<WeakReference<ClipboardReadSpool>> _openFiles = [];
+    private readonly FileTransferClient _client;
+    private readonly AccessGate _gate;
+    private readonly CancellationToken _lifetime;
+    private readonly Action<string> _diagnostic;
+    private readonly string _stagingDirectory;
+    private readonly Action<ClipboardPasteProgress>? _pasteStarted;
+    private readonly List<WeakReference<ClipboardReadSpool>> _openFiles = [];
 
     public ClipboardFilePull(FileTransferClient client, AccessGate gate, CancellationToken lifetime,
         Action<string> diagnostic, string? stagingDirectory = null, Action<ClipboardPasteProgress>? pasteStarted = null)
@@ -29,7 +32,7 @@ public sealed class ClipboardFilePull
         lifetime.Register(CloseFiles);
     }
 
-    void CloseFiles()
+    private void CloseFiles()
     {
         lock (_openFiles)
         {
@@ -105,7 +108,7 @@ public sealed class ClipboardFilePull
         return spool;
     }
 
-    async Task Download(Item item, ClipboardReadSpool spool)
+    private async Task Download(Item item, ClipboardReadSpool spool)
     {
         var paste = new ClipboardPasteProgress(item.Name, item.Entry.Length);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();

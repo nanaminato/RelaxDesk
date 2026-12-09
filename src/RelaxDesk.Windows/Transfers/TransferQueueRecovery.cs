@@ -1,16 +1,18 @@
 using RelaxDesk.Core.Localization;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Transfers;
+
+namespace RelaxDesk.Windows.Transfers;
 
 // A bounded, in-memory manifest with ownership of its one interrupted file.
 // It has no network authority and expires even while the UI is hidden.
 public sealed class TransferQueueRecovery : IAsyncDisposable
 {
-    readonly object _sync = new();
-    FileTransferQueue.Job[]? _jobs;
-    readonly CancellationTokenSource _expiry = new();
-    readonly Task _timer;
-    int _disposed;
-    readonly DateTimeOffset _expires = DateTimeOffset.UtcNow + FileTransferResumeStore.Retention;
+    private readonly object _sync = new();
+    private FileTransferQueue.Job[]? _jobs;
+    private readonly CancellationTokenSource _expiry = new();
+    private readonly Task _timer;
+    private int _disposed;
+    private readonly DateTimeOffset _expires = DateTimeOffset.UtcNow + FileTransferResumeStore.Retention;
     public bool CleanupFailed { get; private set; }
     internal TransferQueueRecovery(FileTransferQueue.Job[] jobs)
     {
@@ -30,12 +32,13 @@ public sealed class TransferQueueRecovery : IAsyncDisposable
             var result = _jobs; _jobs = null; _expiry.Cancel(); return result;
         }
     }
-    public async Task ForgetRemote(RelaxDesk.Core.FileTransferClient client, CancellationToken ct)
+    public async Task ForgetRemote(FileTransferClient client, CancellationToken ct)
     {
-        RelaxDesk.Core.TransferResumeState[] states; lock (_sync) states = (_jobs ?? []).Select(job => job.Resume).OfType<RelaxDesk.Core.TransferResumeState>().ToArray();
+        TransferResumeState[] states; lock (_sync) states = (_jobs ?? []).Select(job => job.Resume).OfType<TransferResumeState>().ToArray();
         foreach (var state in states) if (!ct.IsCancellationRequested) await client.Forget(state, ct);
     }
-    async Task Release()
+
+    private async Task Release()
     {
         FileTransferQueue.Job[] remaining; lock (_sync) { remaining = _jobs ?? []; _jobs = null; }
         foreach (var job in remaining) try { await FileTransferQueue.ReleaseResources(job); } catch (Exception) { CleanupFailed = true; }

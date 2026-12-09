@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Android.Media;
 using Android.OS;
 using Android.Views;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Mobile.Media;
 using PlatformCodec = Android.Media.MediaCodec;
 

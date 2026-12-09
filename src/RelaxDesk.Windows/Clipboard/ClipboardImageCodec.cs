@@ -1,16 +1,19 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 // CPU-only in-box WIC codecs. No clipboard calls, GPU, WPF, rendering, network
 // fetch, color-profile expansion or external codec selection.
 public static class ClipboardImageCodec
 {
-    [DllImport("RelaxDesk.Native.dll",CallingConvention=CallingConvention.Cdecl)]static extern int rd_clipboard_image_decode(byte[] data,uint bytes,uint format,uint width,uint height,byte[] bgra,uint capacity);
-    [DllImport("RelaxDesk.Native.dll",CallingConvention=CallingConvention.Cdecl)]static extern int rd_clipboard_image_encode(byte[] bgra,uint bytes,uint width,uint height,byte[] png,uint capacity,out uint written);
-    static void Check(int result){if(result<0)throw new IOException($"Clipboard image conversion unavailable (HRESULT 0x{result:X8})");}
+    [DllImport("RelaxDesk.Native.dll",CallingConvention=CallingConvention.Cdecl)]
+    private static extern int rd_clipboard_image_decode(byte[] data,uint bytes,uint format,uint width,uint height,byte[] bgra,uint capacity);
+    [DllImport("RelaxDesk.Native.dll",CallingConvention=CallingConvention.Cdecl)]
+    private static extern int rd_clipboard_image_encode(byte[] bgra,uint bytes,uint width,uint height,byte[] png,uint capacity,out uint written);
+
+    private static void Check(int result){if(result<0)throw new IOException($"Clipboard image conversion unavailable (HRESULT 0x{result:X8})");}
     public static byte[] Encode(byte[] bgra,int width,int height)
     {
         Dimensions(width,height);if(bgra.Length!=(long)width*height*4)throw new InvalidDataException("Invalid clipboard pixel buffer");
@@ -27,7 +30,8 @@ public static class ClipboardImageCodec
         byte[] canonical=ClipboardPng.WithoutMetadata(png);if(!ClipboardPng.ValidPixelStream(canonical))throw new InvalidDataException("Invalid PNG pixel stream");width=checked((int)BinaryPrimitives.ReadUInt32BigEndian(canonical.AsSpan(16)));height=checked((int)BinaryPrimitives.ReadUInt32BigEndian(canonical.AsSpan(20)));
         byte[] pixels=new byte[checked(width*height*4)];Check(rd_clipboard_image_decode(canonical,(uint)canonical.Length,1,(uint)width,(uint)height,pixels,(uint)pixels.Length));return pixels;
     }
-    static void Dimensions(int width,int height)
+
+    private static void Dimensions(int width,int height)
     {if(width is <1 or >ClipboardContentRules.MaximumDimension||height is <1 or >ClipboardContentRules.MaximumDimension||(long)width*height>ClipboardContentRules.MaximumPixels)throw new InvalidDataException("Clipboard bitmap dimensions exceed bound");}
     public static byte[] PngToDib(byte[] png)
     {

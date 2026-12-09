@@ -1,8 +1,10 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text.Json;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Windows.Verification;
 
 public static class CodecVerification
 {
@@ -122,7 +124,7 @@ public static class CodecVerification
         }
     }
 
-    static void StampTemporalMarker(byte[] pixels, int width, int index)
+    private static void StampTemporalMarker(byte[] pixels, int width, int index)
     {
         for (int y = 8; y < 72; y++) for (int x = 16; x < 80; x++)
         {

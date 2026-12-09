@@ -1,17 +1,17 @@
-using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
-using System.Runtime.InteropServices;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Hosting;
 
 internal static partial class VirtualDisplayGuard
 {
-    const int RestoreHotKey = 1;
-    const int HotKeyMessage = 0x0312;
+    private const int RestoreHotKey = 1;
+    private const int HotKeyMessage = 0x0312;
 
     internal static bool IsUnlockedConsole()
     {
@@ -162,11 +162,11 @@ internal static partial class VirtualDisplayGuard
         return exitCode;
     }
 
-    static bool ShouldStop() =>
+    private static bool ShouldStop() =>
         PeekMessage(out _, 0, HotKeyMessage, HotKeyMessage, 1) || !IsUnlockedConsole();
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Message
+    private struct Message
     {
         public nint Window;
         public uint Id;
@@ -179,11 +179,11 @@ internal static partial class VirtualDisplayGuard
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+    private static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool UnregisterHotKey(nint window, int id);
+    private static extern bool UnregisterHotKey(nint window, int id);
     [DllImport("user32.dll", EntryPoint = "PeekMessageW")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool PeekMessage(out Message message, nint window, uint first, uint last, uint remove);
+    private static extern bool PeekMessage(out Message message, nint window, uint first, uint last, uint remove);
 }

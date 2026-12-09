@@ -1,13 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Media;
 
 // Optional independently installed FFmpeg executable. All frames and probes use bounded pipes.
 public sealed partial class H264444Codec
@@ -15,9 +14,9 @@ public sealed partial class H264444Codec
 
 
     public const string PathVariable = "RELAXDESK_FFMPEG_444";
-    readonly string _executable;
+    private readonly string _executable;
 
-    H264444Codec(string executable) => this._executable = executable;
+    private H264444Codec(string executable) => this._executable = executable;
 
     public static H264444Codec? Probe(bool decode, CancellationToken cancellation)
     {
@@ -60,16 +59,16 @@ public sealed partial class H264444Codec
 
     public sealed class Encoder : IDisposable
     {
-        readonly string _executable;
-        readonly bool _measureWorkerCpu;
-        readonly bool _allowSixThreads;
-        readonly bool _shortGop;
-        Process? _process;
-        Task<Process?>? _refreshWorker;
-        CancellationTokenSource? _refreshWorkerStop;
-        byte[]? _packedPixels;
-        int _width;
-        int _height;
+        private readonly string _executable;
+        private readonly bool _measureWorkerCpu;
+        private readonly bool _allowSixThreads;
+        private readonly bool _shortGop;
+        private Process? _process;
+        private Task<Process?>? _refreshWorker;
+        private CancellationTokenSource? _refreshWorkerStop;
+        private byte[]? _packedPixels;
+        private int _width;
+        private int _height;
 
         internal Encoder(string executable, bool measureWorkerCpu, bool allowSixThreads, bool shortGop)
         {
@@ -139,7 +138,7 @@ public sealed partial class H264444Codec
             }
         }
 
-        Process Start(int frameWidth, int frameHeight, bool warmForRefresh = false)
+        private Process Start(int frameWidth, int frameHeight, bool warmForRefresh = false)
         {
             var info = CreateStartInfo(_executable, "quiet");
             string gopFrames = GopFrames.ToString(CultureInfo.InvariantCulture);
@@ -160,7 +159,7 @@ public sealed partial class H264444Codec
             return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
         }
 
-        void PrepareRefreshWorker(int frameWidth, int frameHeight, int inputLength, CancellationToken cancellation)
+        private void PrepareRefreshWorker(int frameWidth, int frameHeight, int inputLength, CancellationToken cancellation)
         {
             _refreshWorkerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             var stop = _refreshWorkerStop.Token;
@@ -192,7 +191,7 @@ public sealed partial class H264444Codec
             });
         }
 
-        void DiscardRefreshWorker()
+        private void DiscardRefreshWorker()
         {
             if (_refreshWorker is null) return;
             using var stop = _refreshWorkerStop!;
@@ -203,7 +202,7 @@ public sealed partial class H264444Codec
             if (pending.GetAwaiter().GetResult() is { } worker) CloseWorker(worker);
         }
 
-        static async Task<byte[]> EncodeAsync(Process worker, byte[] bgr, CancellationToken cancellation)
+        private static async Task<byte[]> EncodeAsync(Process worker, byte[] bgr, CancellationToken cancellation)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -244,7 +243,7 @@ public sealed partial class H264444Codec
             }
         }
 
-        static void Stop(Process worker)
+        private static void Stop(Process worker)
         {
             try { if (!worker.HasExited) worker.Kill(entireProcessTree: true); }
             catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
@@ -259,14 +258,14 @@ public sealed partial class H264444Codec
             finally { StopWorker(); }
         }
 
-        void StopWorker()
+        private void StopWorker()
         {
             if (_process is null) return;
             CloseWorker(_process);
             _process = null;
         }
 
-        void CloseWorker(Process worker)
+        private void CloseWorker(Process worker)
         {
             if (_measureWorkerCpu)
             {
@@ -278,7 +277,7 @@ public sealed partial class H264444Codec
         }
     }
 
-    static int FirstSliceType(ReadOnlySpan<byte> data)
+    private static int FirstSliceType(ReadOnlySpan<byte> data)
     {
         while (ReadNal(ref data, out var nal))
         {
@@ -288,7 +287,7 @@ public sealed partial class H264444Codec
         return 0;
     }
 
-    static bool ReadNal(scoped ref ReadOnlySpan<byte> data, out ReadOnlySpan<byte> nal)
+    private static bool ReadNal(scoped ref ReadOnlySpan<byte> data, out ReadOnlySpan<byte> nal)
     {
         ReadOnlySpan<byte> prefix = [0, 0, 1];
         int start = data.IndexOf(prefix);
@@ -328,7 +327,7 @@ public sealed partial class H264444Codec
         }
     }
 
-    static void TerminateWorkerForVerification(Process? worker)
+    private static void TerminateWorkerForVerification(Process? worker)
     {
         if (worker is null) throw new InvalidOperationException("No running FFmpeg worker to terminate");
         worker.Kill(entireProcessTree: true);
@@ -344,7 +343,7 @@ public sealed partial class H264444Codec
         return pixels;
     }
 
-    void DecodeSingleFrame(byte[] data, byte[] pixels, CancellationToken cancellation)
+    private void DecodeSingleFrame(byte[] data, byte[] pixels, CancellationToken cancellation)
     {
         DecodeAsync(["-threads", "2", "-max_pixels", "8294400",
             "-f", "h264", "-i", "pipe:0", "-frames:v", "1", "-threads", "2", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"],
@@ -359,14 +358,14 @@ public sealed partial class H264444Codec
         return allowSixThreads && CanUseSixThreads ? 6 : 4;
     }
 
-    static int PixelBytes(int width, int height)
+    private static int PixelBytes(int width, int height)
     {
         if (width <= 0 || height <= 0 || (long)width * height > 8_294_400)
             throw new InvalidDataException("Invalid H.264 4:4:4 geometry");
         return width * height * 4;
     }
 
-    static bool Has444Sps(ReadOnlySpan<byte> data)
+    private static bool Has444Sps(ReadOnlySpan<byte> data)
     {
         for (int i = 0; i <= data.Length - 8; i++)
         {
@@ -381,7 +380,7 @@ public sealed partial class H264444Codec
         return false;
     }
 
-    static int ReadUnsigned(ReadOnlySpan<byte> bytes, ref int position)
+    private static int ReadUnsigned(ReadOnlySpan<byte> bytes, ref int position)
     {
         int zeros = 0;
         while (position < bytes.Length * 8 && (bytes[position / 8] & (128 >> (position++ % 8))) == 0) zeros++;
@@ -392,7 +391,7 @@ public sealed partial class H264444Codec
         return value - 1;
     }
 
-    static ProcessStartInfo CreateStartInfo(string executable, string logLevel, int filterThreads = 2)
+    private static ProcessStartInfo CreateStartInfo(string executable, string logLevel, int filterThreads = 2)
     {
         var info = new ProcessStartInfo(executable)
         {
@@ -405,7 +404,7 @@ public sealed partial class H264444Codec
         return info;
     }
 
-    async Task DecodeAsync(string[] arguments, byte[] input, byte[] destination, CancellationToken cancellation)
+    private async Task DecodeAsync(string[] arguments, byte[] input, byte[] destination, CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));

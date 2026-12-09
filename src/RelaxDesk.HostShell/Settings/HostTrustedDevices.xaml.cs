@@ -1,6 +1,6 @@
 using System.Windows.Controls;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Settings;
 
 internal sealed partial class HostTrustedDevices : UserControl
 {

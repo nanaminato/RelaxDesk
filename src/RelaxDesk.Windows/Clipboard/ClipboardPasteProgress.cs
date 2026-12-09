@@ -1,12 +1,14 @@
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Transfers;
+
+namespace RelaxDesk.Windows.Clipboard;
 
 public sealed class ClipboardPasteProgress(string name, long totalBytes)
 {
     public enum Phase { Transferring, Verifying, Ready, Cancelled, Failed }
     public sealed record Snapshot(long Bytes, double BytesPerSecond, Phase State, bool Cancelling = false);
 
-    readonly object _sync = new();
-    Snapshot _snapshot = new(0, 0, Phase.Transferring);
+    private readonly object _sync = new();
+    private Snapshot _snapshot = new(0, 0, Phase.Transferring);
     public string Name { get; } = name;
     public long TotalBytes { get; } = totalBytes;
     public Snapshot Current { get { lock (_sync) return _snapshot; } }
@@ -20,7 +22,7 @@ public sealed class ClipboardPasteProgress(string name, long totalBytes)
 
     internal void CheckCancellation()
     {
-        if (Current.Cancelling) throw new RelaxDesk.Core.TransferRejectedException("cancelled");
+        if (Current.Cancelling) throw new TransferRejectedException("cancelled");
     }
 
     internal void Report(long bytes, double speed)

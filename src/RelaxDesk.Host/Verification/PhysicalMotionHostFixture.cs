@@ -1,10 +1,16 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.Win32;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Host.Session;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 internal static class PhysicalMotionHostFixture
 {
@@ -18,7 +24,7 @@ internal static class PhysicalMotionHostFixture
         return Run(endpoint: new IPEndPoint(bind, number), allowedPeer: peer, shortGop: shortGop);
     }
 
-    static bool IsPrivateIPv4(IPAddress address) => address.GetAddressBytes() is
+    private static bool IsPrivateIPv4(IPAddress address) => address.GetAddressBytes() is
         [10, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _];
 
     public static async Task Run(bool verifySessionLimits = false, IPEndPoint? endpoint = null, IPAddress? allowedPeer = null,

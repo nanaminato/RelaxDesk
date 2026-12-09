@@ -2,20 +2,23 @@ using System.IO;
 using System.Net;
 using System.Text.Json;
 using System.Windows;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Windows.Audio;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    sealed class MeasuredAudioSink : IAudioEndpoint
+    private sealed class MeasuredAudioSink : IAudioEndpoint
     {
-        readonly WindowsAudio _endpoint = new(false);
+        private readonly WindowsAudio _endpoint = new(false);
         public long Frames; public int Flushes;
         public bool IsDefaultDevice() => _endpoint.IsDefaultDevice();
-        public Core.AudioFrame? Read() => throw new InvalidOperationException();
+        public AudioFrame? Read() => throw new InvalidOperationException();
         public int Write(ReadOnlySpan<byte> data)
-        { int written = _endpoint.Write(data); Interlocked.Add(ref Frames, written / Core.AudioProtocol.FrameBytes); return written; }
+        { int written = _endpoint.Write(data); Interlocked.Add(ref Frames, written / AudioProtocol.FrameBytes); return written; }
         public void Flush() { Interlocked.Increment(ref Flushes); _endpoint.Flush(); }
         public void Dispose() => _endpoint.Dispose();
     }
@@ -50,11 +53,11 @@ public sealed partial class ViewerWindow
                 // is intentionally discarded rather than replayed late.
                 await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
                 var startAudio = window._audioSession ?? throw new IOException("Audio disabled during startup");
-                long receivedBefore = startAudio.PayloadBytes / Core.AudioProtocol.FrameBytes;
+                long receivedBefore = startAudio.PayloadBytes / AudioProtocol.FrameBytes;
                 long renderedBefore = sink is null ? 0 : Interlocked.Read(ref sink.Frames);
                 await Task.Delay(TimeSpan.FromSeconds(10), deadline.Token);
                 var audio = window._audioSession ?? throw new IOException("Audio disabled during playback");
-                long received = audio.PayloadBytes / Core.AudioProtocol.FrameBytes - receivedBefore;
+                long received = audio.PayloadBytes / AudioProtocol.FrameBytes - receivedBefore;
                 long rendered = (sink is null ? 0 : Interlocked.Read(ref sink.Frames)) - renderedBefore;
                 double ratio = rendered / (double)Math.Max(1, received);
                 Console.WriteLine(JsonSerializer.Serialize(new { receivedFrames = received, renderedFrames = rendered, renderFraction = ratio,

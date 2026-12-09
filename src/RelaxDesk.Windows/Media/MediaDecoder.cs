@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Capture;
+
+namespace RelaxDesk.Windows.Media;
 
 public sealed class DecodedMedia(MediaFrame frame, byte[] pixels, CaptureMetadata metadata, double decodeMilliseconds,
     long decodedAt, bool hardwareDecoded, DecodeTiming timing = default) : IDisposable
@@ -24,12 +26,12 @@ public sealed record DecodedSurface(MediaFrame Frame, GpuVideoFrame Surface, Cap
 
 public sealed class MediaDecoder : IDisposable
 {
-    readonly VideoContinuity _continuity = new();
-    readonly object _pixelSync = new();
-    readonly Stack<byte[]> _availablePixels = new(3);
-    int _pixelSize;
+    private readonly VideoContinuity _continuity = new();
+    private readonly object _pixelSync = new();
+    private readonly Stack<byte[]> _availablePixels = new(3);
+    private int _pixelSize;
 
-    byte[] RentPixels(int length)
+    private byte[] RentPixels(int length)
     {
         lock (_pixelSync)
         {
@@ -43,7 +45,7 @@ public sealed class MediaDecoder : IDisposable
         return new byte[length];
     }
 
-    void ReturnPixels(byte[] pixels)
+    private void ReturnPixels(byte[] pixels)
     {
         lock (_pixelSync)
         {
@@ -51,21 +53,22 @@ public sealed class MediaDecoder : IDisposable
                 _availablePixels.Push(pixels);
         }
     }
-    readonly Action _requestKeyFrame;
-    readonly Action<string> _diagnostic;
-    H264Decoder? _decoder;
-    readonly H264444Codec.Decoder? _chroma444;
-    readonly CancellationToken _cancellation;
-    readonly bool _losslessRgbDelta;
-    readonly bool _chromaShortGop;
-    byte[]? _rgbReference;
-    long _rgbReferenceSequence;
-    int _width, _height;
-    MediaCodec _codec;
-    bool _requested, _disableHardware;
-    bool? _previousHardwareEncoder;
-    long _displayGeneration;
-    int _videoGeneration;
+
+    private readonly Action _requestKeyFrame;
+    private readonly Action<string> _diagnostic;
+    private H264Decoder? _decoder;
+    private readonly H264444Codec.Decoder? _chroma444;
+    private readonly CancellationToken _cancellation;
+    private readonly bool _losslessRgbDelta;
+    private readonly bool _chromaShortGop;
+    private byte[]? _rgbReference;
+    private long _rgbReferenceSequence;
+    private int _width, _height;
+    private MediaCodec _codec;
+    private bool _requested, _disableHardware;
+    private bool? _previousHardwareEncoder;
+    private long _displayGeneration;
+    private int _videoGeneration;
     public int Generation { get; private set; }
     internal bool ReusedFirstFrame { get; private set; }
     public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true,
@@ -87,7 +90,7 @@ public sealed class MediaDecoder : IDisposable
     internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? ChromaStageTiming => _chroma444?.LastStages;
     internal int ChromaWorkerStarts => _chroma444?.WorkerStarts ?? 0;
 
-    bool WaitForKeyFrame()
+    private bool WaitForKeyFrame()
     {
         _rgbReferenceSequence = 0;
         _continuity.RequireKeyFrame();
@@ -99,7 +102,7 @@ public sealed class MediaDecoder : IDisposable
         return false;
     }
 
-    bool Prepare(MediaFrame frame, out bool flushDecoder)
+    private bool Prepare(MediaFrame frame, out bool flushDecoder)
     {
         ReusedFirstFrame = false;
         flushDecoder = false;
@@ -136,7 +139,8 @@ public sealed class MediaDecoder : IDisposable
         }
         return true;
     }
-    void DiscardDecoder()
+
+    private void DiscardDecoder()
     {
         _decoder?.Dispose();
         _decoder = null;
@@ -178,7 +182,7 @@ public sealed class MediaDecoder : IDisposable
     internal void TerminateChromaWorkerForVerification() =>
         (_chroma444 ?? throw new InvalidOperationException("No 4:4:4 decoder")).TerminateWorkerForVerification();
 
-    DecodedMedia? Decode(MediaFrame frame, bool pooled)
+    private DecodedMedia? Decode(MediaFrame frame, bool pooled)
     {
         if (!Prepare(frame, out bool flushDecoder)) return null;
         long started = Stopwatch.GetTimestamp();
@@ -218,7 +222,7 @@ public sealed class MediaDecoder : IDisposable
         }
     }
 
-    bool DecodeRgb(MediaFrame frame, byte[] pixels)
+    private bool DecodeRgb(MediaFrame frame, byte[] pixels)
     {
         long previousSequence = _rgbReferenceSequence;
         _rgbReferenceSequence = 0;
@@ -247,7 +251,7 @@ public sealed class MediaDecoder : IDisposable
         return true;
     }
 
-    bool DecodeH264(MediaFrame frame, byte[] pixels, bool flushDecoder)
+    private bool DecodeH264(MediaFrame frame, byte[] pixels, bool flushDecoder)
     {
         if (flushDecoder)
         {

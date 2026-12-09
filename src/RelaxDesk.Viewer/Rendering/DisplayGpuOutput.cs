@@ -1,7 +1,9 @@
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Rendering;
 
 internal sealed record DisplayGpuTarget(nint Hwnd, DisplayWindowRegion Region, int FrameWidth, int FrameHeight,
     bool Closing, Action Closed)
@@ -15,8 +17,8 @@ internal sealed record DisplayGpuTarget(nint Hwnd, DisplayWindowRegion Region, i
 // renderer has released the swapchain and acknowledged retirement.
 internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderTiming?>? observe) : IDisposable
 {
-    readonly Dictionary<nint, (D3D11Renderer Renderer, DisplayBounds Source)> _renderers = [];
-    readonly HashSet<Action> _retirementPosted = [];
+    private readonly Dictionary<nint, (D3D11Renderer Renderer, DisplayBounds Source)> _renderers = [];
+    private readonly HashSet<Action> _retirementPosted = [];
     public bool HasBlockedOutput => _renderers.Values.Any(entry => entry.Renderer.OutputBlocked);
 
     public void Update(DisplayGpuTarget[] targets, DecodedSurface? frame, ViewerPreferences preferences,
@@ -58,7 +60,7 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
         }
     }
 
-    void Remove(nint hwnd)
+    private void Remove(nint hwnd)
     {
         if (_renderers.Remove(hwnd, out var entry)) entry.Renderer.Dispose();
     }

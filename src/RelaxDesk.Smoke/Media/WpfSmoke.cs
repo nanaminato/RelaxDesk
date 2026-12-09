@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using RelaxDesk.Smoke.Support;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class WpfSmoke
 {

@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class SystemAudioCodecBenchmark
 {

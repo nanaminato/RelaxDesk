@@ -1,8 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Connection;
 
 public sealed record ConnectionFileDirectory(string Origin, Guid ServerId, string DeviceId)
 {
@@ -28,7 +29,7 @@ public sealed record ComputerConnectionFile(
     public const int CurrentVersion = 1;
     public const int MaximumBytes = 32 * 1024;
 
-    static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -76,7 +77,7 @@ public sealed record ComputerConnectionFile(
         return Build(confirmedFingerprint, directories);
     }
 
-    void Validate()
+    private void Validate()
     {
         if (Version != CurrentVersion || Name is null || Name.Any(char.IsControl) ||
             Preferences is null || Preferences.MicrophoneDeviceId is not null || Preferences.LoginNames is not { Length: 0 } ||
@@ -87,7 +88,7 @@ public sealed record ComputerConnectionFile(
         Build(HostFingerprint, []);
     }
 
-    SavedComputer Build(string? fingerprint, IReadOnlyList<DeviceDirectorySettings> directories)
+    private SavedComputer Build(string? fingerprint, IReadOnlyList<DeviceDirectorySettings> directories)
     {
         DeviceRelayTarget Route(ConnectionFileDirectory item)
         {

@@ -4,7 +4,7 @@ using System.Security;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 /// <summary>
 /// Launches the broker-selected protected input worker in the authenticated
@@ -13,26 +13,26 @@ namespace RelaxDesk.Session;
 /// </summary>
 public static class InteractiveSessionLauncher
 {
-    const uint TokenDuplicate = 0x0002;
-    const uint TokenQuery = 0x0008;
-    const uint TokenAdjustPrivileges = 0x0020;
-    static readonly object LaunchSync = new();
+    private const uint TokenDuplicate = 0x0002;
+    private const uint TokenQuery = 0x0008;
+    private const uint TokenAdjustPrivileges = 0x0020;
+    private static readonly object LaunchSync = new();
     [StructLayout(LayoutKind.Sequential)]
-    struct TokenPrivileges { public uint Count; public uint LuidLow; public int LuidHigh; public uint Attributes; }
+    private struct TokenPrivileges { public uint Count; public uint LuidLow; public int LuidHigh; public uint Attributes; }
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool LookupPrivilegeValue(string? system, string name, out long luid);
+    private static extern bool LookupPrivilegeValue(string? system, string name, out long luid);
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool AdjustTokenPrivileges(SafeAccessTokenHandle token, bool disableAll,
+    private static extern bool AdjustTokenPrivileges(SafeAccessTokenHandle token, bool disableAll,
         ref TokenPrivileges state, uint length, out TokenPrivileges previous, out uint required);
 
     [DllImport("advapi32.dll", EntryPoint = "AdjustTokenPrivileges", SetLastError = true)]
-    static extern bool RestoreTokenPrivileges(SafeAccessTokenHandle token, bool disableAll,
+    private static extern bool RestoreTokenPrivileges(SafeAccessTokenHandle token, bool disableAll,
         ref TokenPrivileges state, uint length, nint previous, nint required);
 
-    sealed class SessionPrivilege : IDisposable
+    private sealed class SessionPrivilege : IDisposable
     {
-        readonly SafeAccessTokenHandle _token;
-        TokenPrivileges _previous;
+        private readonly SafeAccessTokenHandle _token;
+        private TokenPrivileges _previous;
         public SessionPrivilege()
         {
             if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenAdjustPrivileges, out _token))
@@ -57,19 +57,20 @@ public static class InteractiveSessionLauncher
             finally { _token.Dispose(); }
         }
     }
-    const uint TokenAssignPrimary = 0x0001;
-    const uint TokenAdjustDefault = 0x0080;
-    const uint TokenAdjustSessionId = 0x0100;
-    const uint MaximumAllowed = 0x02000000;
-    const int SecurityIdentification = 1;
-    const int TokenPrimary = 1;
-    const int TokenSessionId = 12;
-    const int TokenUiAccess = 26;
-    const uint CreateUnicodeEnvironment = 0x00000400;
-    const uint CreateNoWindow = 0x08000000;
+
+    private const uint TokenAssignPrimary = 0x0001;
+    private const uint TokenAdjustDefault = 0x0080;
+    private const uint TokenAdjustSessionId = 0x0100;
+    private const uint MaximumAllowed = 0x02000000;
+    private const int SecurityIdentification = 1;
+    private const int TokenPrimary = 1;
+    private const int TokenSessionId = 12;
+    private const int TokenUiAccess = 26;
+    private const uint CreateUnicodeEnvironment = 0x00000400;
+    private const uint CreateNoWindow = 0x08000000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct StartupInfo
+    private struct StartupInfo
     {
         public uint Size;
         public string? Reserved;
@@ -81,26 +82,29 @@ public static class InteractiveSessionLauncher
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct ProcessInformation
+    private struct ProcessInformation
     {
         public nint Process, Thread;
         public uint ProcessId, ThreadId;
     }
 
-    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("kernel32.dll")]
+    private static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("wtsapi32.dll", SetLastError = true)]
-    static extern bool WTSQueryUserToken(uint session, out SafeAccessTokenHandle token);
-    [DllImport("kernel32.dll")] static extern nint GetCurrentProcess();
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(nint handle);
+    private static extern bool WTSQueryUserToken(uint session, out SafeAccessTokenHandle token);
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint handle);
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool OpenProcessToken(nint process, uint access, out SafeAccessTokenHandle token);
+    private static extern bool OpenProcessToken(nint process, uint access, out SafeAccessTokenHandle token);
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool DuplicateTokenEx(SafeAccessTokenHandle existing, uint access, nint attributes,
+    private static extern bool DuplicateTokenEx(SafeAccessTokenHandle existing, uint access, nint attributes,
         int impersonationLevel, int tokenType, out SafeAccessTokenHandle duplicate);
     [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool SetTokenInformation(SafeAccessTokenHandle token, int infoClass, ref uint sessionId, uint length);
+    private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int infoClass, ref uint sessionId, uint length);
     [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateProcessAsUser(SafeAccessTokenHandle token, string application, string commandLine,
+    private static extern bool CreateProcessAsUser(SafeAccessTokenHandle token, string application, string commandLine,
         nint processAttributes, nint threadAttributes, bool inheritHandles, uint creationFlags,
         nint environment, string? currentDirectory, ref StartupInfo startup, out ProcessInformation process);
 

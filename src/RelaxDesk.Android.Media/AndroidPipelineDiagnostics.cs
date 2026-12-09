@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
 
 namespace RelaxDesk.Mobile.Media;
 

@@ -3,8 +3,9 @@ using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
+using RelaxDesk.Core.Transport;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Rendezvous;
 
 public sealed record DeviceRelayTarget(DeviceDirectorySettings Directory, string DeviceId, string HostFingerprint)
 {
@@ -74,7 +75,7 @@ public static class DeviceRelayProtocol
         key.VerifyData(ViewerTranscript(token, channel, sequence), Convert.FromHexString(proof),
             HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
-    static byte[] ViewerTranscript(string token, SessionStreamKind channel, long sequence) =>
+    private static byte[] ViewerTranscript(string token, SessionStreamKind channel, long sequence) =>
         Encoding.ASCII.GetBytes(FormattableString.Invariant($"RelaxDesk relay viewer v1\n{token}\n{(int)channel}\n{sequence}"));
 
     internal static string SignCancellation(ECDsa key, string token) =>
@@ -86,5 +87,5 @@ public static class DeviceRelayProtocol
         key.VerifyData(CancelTranscript(token), Convert.FromHexString(proof),
             HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
-    static byte[] CancelTranscript(string token) => Encoding.ASCII.GetBytes($"RelaxDesk relay cancel v1\n{token}");
+    private static byte[] CancelTranscript(string token) => Encoding.ASCII.GetBytes($"RelaxDesk relay cancel v1\n{token}");
 }

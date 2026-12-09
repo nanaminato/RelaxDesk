@@ -1,3 +1,5 @@
+namespace RelaxDesk.Smoke.Packaging;
+
 internal sealed record OfficeApplications(string Host, string Viewer, string Shell, string Service, string Smoke, string Tests);
 internal sealed record OfficeAcceptanceCase(string Name, string Application, string[] Arguments, int Seconds = 120);
 

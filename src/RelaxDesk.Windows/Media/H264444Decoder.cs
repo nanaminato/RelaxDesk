@@ -1,19 +1,18 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Media;
 
 public sealed partial class H264444Codec
 {
-    const int DecoderPixelPipeBytes = 256 * 1024;
+    private const int DecoderPixelPipeBytes = 256 * 1024;
 
     public Decoder CreateDecoder(int filterThreads = 2, bool packedBgr = true, bool allowSixThreads = false)
         => CreateDecoder(filterThreads, packedBgr, DecoderPixelPipeBytes, allowSixThreads);
@@ -26,16 +25,16 @@ public sealed partial class H264444Codec
 
     public sealed class Decoder : IDisposable
     {
-        const int MaxTagSize = 0xFF_FFFF;
-        readonly H264444Codec _codec;
-        readonly int _filterThreads;
-        readonly bool _packedBgr;
-        readonly int _outputPipeBytes;
-        readonly bool _allowSixThreads;
-        readonly MemoryStream _input = new();
-        Process? _process;
-        NamedPipeServerStream? _pixelPipe;
-        int _width, _height, _timestamp;
+        private const int MaxTagSize = 0xFF_FFFF;
+        private readonly H264444Codec _codec;
+        private readonly int _filterThreads;
+        private readonly bool _packedBgr;
+        private readonly int _outputPipeBytes;
+        private readonly bool _allowSixThreads;
+        private readonly MemoryStream _input = new();
+        private Process? _process;
+        private NamedPipeServerStream? _pixelPipe;
+        private int _width, _height, _timestamp;
         internal int WorkerStarts { get; private set; }
         internal bool MeasureStages { get; set; }
         internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? LastStages { get; private set; }
@@ -85,7 +84,7 @@ public sealed partial class H264444Codec
             }
         }
 
-        void DecodeFrame(byte[] data, byte[] pixels, bool keyFrame, CancellationToken cancellation)
+        private void DecodeFrame(byte[] data, byte[] pixels, bool keyFrame, CancellationToken cancellation)
         {
             if (_process is null && !keyFrame) throw new IOException("H.264 4:4:4 reference unavailable");
             if (!WriteInput(data, _process is null, keyFrame))
@@ -105,7 +104,7 @@ public sealed partial class H264444Codec
             _timestamp += 20;
         }
 
-        Process Start()
+        private Process Start()
         {
             var info = CreateStartInfo(_codec._executable, "quiet", _filterThreads);
             string[] arguments = ["-probesize", "32", "-analyzeduration", "1",
@@ -143,7 +142,7 @@ public sealed partial class H264444Codec
             }
         }
 
-        bool WriteInput(ReadOnlySpan<byte> data, bool first, bool keyFrame)
+        private bool WriteInput(ReadOnlySpan<byte> data, bool first, bool keyFrame)
         {
             _input.SetLength(0);
             if (first)
@@ -194,29 +193,29 @@ public sealed partial class H264444Codec
             return true;
         }
 
-        void WriteTagHeader(int length, byte packetType, bool keyFrame)
+        private void WriteTagHeader(int length, byte packetType, bool keyFrame)
         {
             _input.Write([9, (byte)(length >> 16), (byte)(length >> 8), (byte)length,
                 (byte)(_timestamp >> 16), (byte)(_timestamp >> 8), (byte)_timestamp, (byte)(_timestamp >> 24),
                 0, 0, 0, keyFrame ? (byte)0x17 : (byte)0x27, packetType, 0, 0, 0]);
         }
 
-        void WriteTagEnd(int length) => WriteLength(length + 11, shortLength: false);
+        private void WriteTagEnd(int length) => WriteLength(length + 11, shortLength: false);
 
-        void WriteNal(ReadOnlySpan<byte> nal, bool shortLength)
+        private void WriteNal(ReadOnlySpan<byte> nal, bool shortLength)
         {
             WriteLength(nal.Length, shortLength);
             _input.Write(nal);
         }
 
-        void WriteLength(int length, bool shortLength)
+        private void WriteLength(int length, bool shortLength)
         {
             Span<byte> bytes = stackalloc byte[4];
             BinaryPrimitives.WriteInt32BigEndian(bytes, length);
             _input.Write(shortLength ? bytes[2..] : bytes);
         }
 
-        async Task ReadFrameAsync(Process worker, byte[] pixels, CancellationToken cancellation)
+        private async Task ReadFrameAsync(Process worker, byte[] pixels, CancellationToken cancellation)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -262,7 +261,7 @@ public sealed partial class H264444Codec
             }
         }
 
-        static void ExpandBgr(byte[] pixels, int source)
+        private static void ExpandBgr(byte[] pixels, int source)
         {
             int destination = pixels.Length;
             // Walk backward so the expanded pixels cannot overwrite unconsumed BGR.
@@ -289,7 +288,7 @@ public sealed partial class H264444Codec
             }
         }
 
-        static void Stop(Process worker)
+        private static void Stop(Process worker)
         {
             try { if (!worker.HasExited) worker.Kill(entireProcessTree: true); }
             catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }

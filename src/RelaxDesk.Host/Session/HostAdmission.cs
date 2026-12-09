@@ -5,34 +5,46 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
+using RelaxDesk.Session.Rdp;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Diagnostics;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+using RelaxDesk.Windows.Session;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Session;
 
 internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shell, PasswordVerifier password,
     string backend, string? fileRoot, FileTransferResumeStore? resumes, string? display, CancellationToken stop,
     DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null, TimeSpan? idleSessionDuration = null,
     WindowsTotpPolicyStore? totpPolicyStore = null, bool chromaShortGopFixture = false, string? expectedDisplayIdentity = null)
 {
-    readonly AttachmentRouter _attachments = new();
-    readonly SingleSessionAdmission _sessions = new();
-    readonly AdmissionRateLimits _limits = new();
-    readonly DeviceTrustStore _trust = trustStore ?? DeviceTrustStore.CurrentUser();
-    readonly WindowsTotpPolicyStore _totpPolicy = totpPolicyStore ?? new();
-    readonly TotpAttemptLimits _totpLimits = new(TimeProvider.System);
-    readonly SemaphoreSlim _totpInteractions = new(3);
-    const int IngressPerSource = 6;
-    readonly SemaphoreSlim _ingress = new(16);
-    readonly Dictionary<string, int> _ingressBySource = new();
-    readonly SemaphoreSlim _passwordWork = new(2);
-    readonly HashSet<Task> _workers = new();
-    readonly object _sync = new();
-    int _inputCleanupFailed;
-    string? _lockedDisplayIdentity;
-    IPEndPoint? _listeningEndpoint;
-    bool _splitStack;
+    private readonly AttachmentRouter _attachments = new();
+    private readonly SingleSessionAdmission _sessions = new();
+    private readonly AdmissionRateLimits _limits = new();
+    private readonly DeviceTrustStore _trust = trustStore ?? DeviceTrustStore.CurrentUser();
+    private readonly WindowsTotpPolicyStore _totpPolicy = totpPolicyStore ?? new();
+    private readonly TotpAttemptLimits _totpLimits = new(TimeProvider.System);
+    private readonly SemaphoreSlim _totpInteractions = new(3);
+    private const int IngressPerSource = 6;
+    private readonly SemaphoreSlim _ingress = new(16);
+    private readonly Dictionary<string, int> _ingressBySource = new();
+    private readonly SemaphoreSlim _passwordWork = new(2);
+    private readonly HashSet<Task> _workers = new();
+    private readonly object _sync = new();
+    private int _inputCleanupFailed;
+    private string? _lockedDisplayIdentity;
+    private IPEndPoint? _listeningEndpoint;
+    private bool _splitStack;
 
     public async Task Run(IPAddress address, int port, bool automatic, CancellationTokenSource lifetime, IPAddress? allowedPeer = null)
     {
@@ -104,7 +116,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         }
     }
 
-    bool TryAcquireIngress(string key)
+    private bool TryAcquireIngress(string key)
     {
         lock (_sync)
         {
@@ -115,7 +127,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         }
     }
 
-    void ReleaseIngress(string key)
+    private void ReleaseIngress(string key)
     {
         lock (_sync)
         {
@@ -126,10 +138,10 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         }
     }
 
-    void Listening() => ShellBridge.Emit("listening", _listeningEndpoint!.Address.ToString(),
+    private void Listening() => ShellBridge.Emit("listening", _listeningEndpoint!.Address.ToString(),
         _listeningEndpoint.Port, serverFingerprint: identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256));
 
-    async Task Handle(TcpListener listener, TcpClient socket, string key)
+    private async Task Handle(TcpListener listener, TcpClient socket, string key)
     {
         using var diagnostic = DiagnosticCorrelation.Begin();
         string stage = "tls";
@@ -196,7 +208,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         }
     }
 
-    async Task SendApprovedCandidates(TcpListener listener, SslStream stream, Packet request, string ip, CancellationToken cancellation)
+    private async Task SendApprovedCandidates(TcpListener listener, SslStream stream, Packet request, string ip, CancellationToken cancellation)
     {
         if (request.DeviceKey is not { Length: > 0 and <= 512 } key ||
             request != new Packet(ApprovedCandidateQuery.RequestKind, DeviceKey: key) ||
@@ -217,7 +229,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), diagnostic: HostSessionLog.Write);
     }
 
-    async Task Authenticate(TcpListener listener, TcpClient socket, SslStream tls, Packet hello, string ip, CancellationToken handshake)
+    private async Task Authenticate(TcpListener listener, TcpClient socket, SslStream tls, Packet hello, string ip, CancellationToken handshake)
     {
         if (!_limits.Take("auth-global", "", 120) || !_limits.Take("auth-ip", ip, 20))
         { await Status(tls, "admission-rate-limited-v5", handshake); return; }
@@ -524,7 +536,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         }
     }
 
-    async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct)
+    private async Task<bool> CheckDesktop(SslStream tls, CancellationToken ct)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         var snapshot = WindowsSessionAccess.Read();
@@ -544,7 +556,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         return false;
     }
 
-    bool MachineAuthorizesLockedDevice(string device)
+    private bool MachineAuthorizesLockedDevice(string device)
     {
         if (Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") != "1") return false;
         using var user = WindowsIdentity.GetCurrent();
@@ -552,18 +564,18 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             sid.Value, device, identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256));
     }
 
-    bool CanUseMachineAuthorizedDesktop(string device)
+    private bool CanUseMachineAuthorizedDesktop(string device)
     {
         var snapshot = WindowsSessionAccess.Read();
         return IsMachineRecoveryCandidate(snapshot) && MachineAuthorizesLockedDevice(device);
     }
 
-    static bool IsMachineRecoveryCandidate(WindowsSessionSnapshot snapshot) =>
+    private static bool IsMachineRecoveryCandidate(WindowsSessionSnapshot snapshot) =>
         snapshot.IsActiveLockedConsole ||
         (snapshot.ConnectionState == 4 && snapshot.SessionId is > 0 and < uint.MaxValue &&
             snapshot.SessionId != snapshot.ConsoleSessionId);
 
-    async Task<(AdminInputConnection Worker, WindowsDisplaySelection Display)?> StartLockedConsole(
+    private async Task<(AdminInputConnection Worker, WindowsDisplaySelection Display)?> StartLockedConsole(
         SslStream tls, string deviceKey, Guid policyRevision, CancellationToken ct)
     {
         try
@@ -623,7 +635,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         }
     }
 
-    static bool RecentlyYieldedToExternalRdp()
+    private static bool RecentlyYieldedToExternalRdp()
     {
         try
         {
@@ -636,15 +648,16 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    async Task<bool> Known(string device)
+    private async Task<bool> Known(string device)
     {
         try { return !shell.IsDeviceRevoked(device) && Array.IndexOf(await _trust.Load(), device) >= 0; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or System.Security.SecurityException)
         { return false; }
     }
 
-    static Task Status(SslStream stream, string value, CancellationToken ct) => Wire.Write(stream, new(value), ct);
-    static bool Expected(Exception error) => error is IOException or SocketException or AuthenticationException or
+    private static Task Status(SslStream stream, string value, CancellationToken ct) => Wire.Write(stream, new(value), ct);
+
+    private static bool Expected(Exception error) => error is IOException or SocketException or AuthenticationException or
         OperationCanceledException or InvalidDataException or JsonException or CryptographicException or
         System.Runtime.InteropServices.ExternalException or System.Threading.Channels.ChannelClosedException or
         UnauthorizedAccessException or System.Security.SecurityException;

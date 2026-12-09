@@ -1,4 +1,4 @@
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Session;
 
 internal static class VideoBitrateChoices
 {

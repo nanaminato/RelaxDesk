@@ -2,16 +2,17 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using RelaxDesk.Core.Rendezvous;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public sealed record ConnectionQrRelay(DeviceDirectorySettings Server, string DeviceId);
 
 public sealed record ConnectionQr(int Port, IReadOnlyList<string> Addresses, ConnectionQrRelay? Relay)
 {
-    const string Prefix = "relaxdesk:connect:1:";
-    const int MaxAddresses = 24;
-    const int MaxBytes = 1800;
+    private const string Prefix = "relaxdesk:connect:1:";
+    private const int MaxAddresses = 24;
+    private const int MaxBytes = 1800;
 
     public static string[] DirectAddresses(IPAddress listener, IEnumerable<string> localAddresses)
     {
@@ -27,7 +28,7 @@ public sealed record ConnectionQr(int Port, IReadOnlyList<string> Addresses, Con
             .ToArray();
     }
 
-    static bool IsPortable(IPAddress address) =>
+    private static bool IsPortable(IPAddress address) =>
         !IPAddress.IsLoopback(address) && !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any) &&
         !address.Equals(IPAddress.Broadcast) && !address.IsIPv6LinkLocal && !address.IsIPv6Multicast &&
         !address.IsIPv4MappedToIPv6 &&

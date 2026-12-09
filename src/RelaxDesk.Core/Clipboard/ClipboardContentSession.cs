@@ -1,29 +1,32 @@
 using System.Net.Sockets;
 using System.Threading.Channels;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Clipboard;
 
 // Keep the clipboard provider and Lamport state for the authenticated session.
 // Each replacement TLS stream starts with its own transport sequence.
 public sealed class ClipboardContentSession : IAsyncDisposable
 {
-    static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(5);
-    static readonly TimeSpan RecoveryLimit = TimeSpan.FromSeconds(30);
-    readonly AccessGate _gate;
-    readonly CancellationTokenSource _stop;
-    readonly CancellationToken _parent;
-    readonly Action<string> _diagnostic;
-    readonly bool _filesInitiallyGranted, _receiveFiles;
-    readonly Func<CancellationToken, Task<Stream?>>? _reattach;
-    readonly Channel<ClipboardContentUpdate> _updates = Channel.CreateBounded<ClipboardContentUpdate>(
+    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RecoveryLimit = TimeSpan.FromSeconds(30);
+    private readonly AccessGate _gate;
+    private readonly CancellationTokenSource _stop;
+    private readonly CancellationToken _parent;
+    private readonly Action<string> _diagnostic;
+    private readonly bool _filesInitiallyGranted, _receiveFiles;
+    private readonly Func<CancellationToken, Task<Stream?>>? _reattach;
+
+    private readonly Channel<ClipboardContentUpdate> _updates = Channel.CreateBounded<ClipboardContentUpdate>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
-    readonly TaskCompletionSource<bool> _fileFallback = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    readonly bool _delayedImages;
-    readonly object _imageLock = new();
-    (Guid Id, long Version, byte[] Bytes)? _offeredImage;
-    Func<long, bool>? _sourceIsCurrent;
-    Func<Guid, Task<byte[]?>>? _pullImage;
-    int _disposed, _recovering;
+
+    private readonly TaskCompletionSource<bool> _fileFallback = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly bool _delayedImages;
+    private readonly object _imageLock = new();
+    private (Guid Id, long Version, byte[] Bytes)? _offeredImage;
+    private Func<long, bool>? _sourceIsCurrent;
+    private Func<Guid, Task<byte[]?>>? _pullImage;
+    private int _disposed, _recovering;
     public Task<bool> FileFallback => _fileFallback.Task;
     public bool FileFallbackActive => Volatile.Read(ref _recovering) != 0;
     public Task Completion { get; }
@@ -50,7 +53,7 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         _stop.Cancel();
     }
 
-    async Task Run(Stream initial, Func<IContentClipboard> create, int interval)
+    private async Task Run(Stream initial, Func<IContentClipboard> create, int interval)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         IContentClipboard Create()
@@ -158,7 +161,7 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         }
     }
 
-    ClipboardContentUpdate PrepareImageOffer(ClipboardContentUpdate update, long version)
+    private ClipboardContentUpdate PrepareImageOffer(ClipboardContentUpdate update, long version)
     {
         lock (_imageLock)
         {
@@ -173,20 +176,20 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         }
     }
 
-    byte[]? CurrentImage(Guid id)
+    private byte[]? CurrentImage(Guid id)
     {
         if (!_gate.Allows(SessionCapabilities.ClipboardImage)) return null;
         lock (_imageLock)
             return _offeredImage is { } image && image.Id == id && _sourceIsCurrent?.Invoke(image.Version) == true ? image.Bytes : null;
     }
 
-    static void Close(Stream stream)
+    private static void Close(Stream stream)
     {
         try { stream.Dispose(); }
         catch (Exception error) when (error is IOException or ObjectDisposedException) { }
     }
 
-    async Task RunTransport(Stream stream, ClipboardContentSynchronizer worker, CancellationToken parentToken)
+    private async Task RunTransport(Stream stream, ClipboardContentSynchronizer worker, CancellationToken parentToken)
     {
         using var transport = CancellationTokenSource.CreateLinkedTokenSource(parentToken);
         using var close = transport.Token.Register(() => Close(stream));

@@ -1,15 +1,15 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Capture;
 
 public sealed class PointerSyncTracker
 {
     [StructLayout(LayoutKind.Sequential)]
-    struct CursorPoint { public int X, Y; }
+    private struct CursorPoint { public int X, Y; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct CursorInfo
+    private struct CursorInfo
     {
         public int Size;
         public uint Flags;
@@ -17,19 +17,19 @@ public sealed class PointerSyncTracker
         public CursorPoint ScreenPosition;
     }
 
-    const uint CursorShowing = 0x00000001;
+    private const uint CursorShowing = 0x00000001;
 
     [DllImport("user32.dll")]
-    static extern bool GetCursorInfo(ref CursorInfo info);
+    private static extern bool GetCursorInfo(ref CursorInfo info);
 
-    readonly Func<bool> _globalCursorShowing;
-    bool _initialized;
-    long _lastGeneration = -1;
-    RemoteCursorMode _lastMode = RemoteCursorMode.Default;
-    uint _lastType;
-    int _lastWidth, _lastHeight, _lastPitch, _lastHotspotX, _lastHotspotY;
-    byte[] _lastRawShape = [];
-    RemotePointerUpdate? _cachedShapeUpdate;
+    private readonly Func<bool> _globalCursorShowing;
+    private bool _initialized;
+    private long _lastGeneration = -1;
+    private RemoteCursorMode _lastMode = RemoteCursorMode.Default;
+    private uint _lastType;
+    private int _lastWidth, _lastHeight, _lastPitch, _lastHotspotX, _lastHotspotY;
+    private byte[] _lastRawShape = [];
+    private RemotePointerUpdate? _cachedShapeUpdate;
 
     public PointerSyncTracker(Func<bool>? isGlobalCursorShowing = null)
     {
@@ -89,7 +89,7 @@ public sealed class PointerSyncTracker
         _ => TransitionShape(sample, displayGeneration)
     };
 
-    RemotePointerUpdate? TransitionSimple(RemoteCursorMode mode, long displayGeneration)
+    private RemotePointerUpdate? TransitionSimple(RemoteCursorMode mode, long displayGeneration)
     {
         if (_initialized && _lastGeneration == displayGeneration && _lastMode == mode)
             return null;
@@ -99,7 +99,7 @@ public sealed class PointerSyncTracker
         return new RemotePointerUpdate(mode, DisplayGeneration: displayGeneration);
     }
 
-    RemotePointerUpdate? TransitionShape(CaptureMetadata metadata, long displayGeneration)
+    private RemotePointerUpdate? TransitionShape(CaptureMetadata metadata, long displayGeneration)
     {
         int width = (int)metadata.PointerWidth;
         int height = (int)metadata.PointerHeight;

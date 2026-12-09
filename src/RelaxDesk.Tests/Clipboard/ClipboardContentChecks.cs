@@ -6,20 +6,26 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Clipboard;
 
 static class ClipboardContentChecks
 {
-    static byte[] Chunk(string type,byte[] body)
+    private static byte[] Chunk(string type,byte[] body)
     {byte[] result=new byte[body.Length+12];BinaryPrimitives.WriteInt32BigEndian(result,body.Length);Encoding.ASCII.GetBytes(type).CopyTo(result,4);body.CopyTo(result,8);BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(body.Length+8),ClipboardPng.Crc(result.AsSpan(4,body.Length+4)));return result;}
-    static byte[] Png(byte red=10,int width=1,int height=1)
+
+    private static byte[] Png(byte red=10,int width=1,int height=1)
     {
         byte[] header=new byte[13];BinaryPrimitives.WriteInt32BigEndian(header,width);BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4),height);header[8]=8;header[9]=6;
         using var compressed=new MemoryStream();using(var zlib=new ZLibStream(compressed,CompressionLevel.Fastest,true))zlib.Write(new byte[]{0,red,20,30,255});
         return new byte[]{137,80,78,71,13,10,26,10}.Concat(Chunk("IHDR",header)).Concat(Chunk("IDAT",compressed.ToArray())).Concat(Chunk("IEND",[])).ToArray();
     }
     // Structurally valid PNG larger than the former 8 MiB image cap.
-    static byte[] BigPng()
+    private static byte[] BigPng()
     {
         const int width=1600,height=1600,stride=width*4+1;
         byte[] header=new byte[13];BinaryPrimitives.WriteInt32BigEndian(header,width);BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4),height);header[8]=8;header[9]=6;
@@ -27,11 +33,14 @@ static class ClipboardContentChecks
         using var compressed=new MemoryStream();using(var zlib=new ZLibStream(compressed,CompressionLevel.Fastest,true))zlib.Write(raw);
         return new byte[]{137,80,78,71,13,10,26,10}.Concat(Chunk("IHDR",header)).Concat(Chunk("IDAT",compressed.ToArray())).Concat(Chunk("IEND",[])).ToArray();
     }
-    sealed class MemoryClipboard(ClipboardContent initial):IContentClipboard
+
+    private sealed class MemoryClipboard(ClipboardContent initial):IContentClipboard
     {
-        readonly object _sync=new();ClipboardContent _content=initial.Own();long _version=1;
+        private readonly object _sync=new();
+        private ClipboardContent _content=initial.Own();
+        private long _version=1;
         public Action? BeforeRead; public int Reads,Writes,WriteAttempts;public bool Busy,Fail,Disposed;public ClipboardFormats LastFormats;
-        bool _localFileSelection;
+        private bool _localFileSelection;
         public Func<Guid, Task<byte[]?>>? PullImage;
         public Guid? ImageOffer { get { lock (_sync) return _content.ImageOffer; } }
         public string? Text { get { lock (_sync) return _content.Text; } }
@@ -44,15 +53,17 @@ static class ClipboardContentChecks
         {lock(_sync){WriteAttempts++;writtenVersion=_version;if(Busy||_version!=expectedVersion)return false;Writes++;_content=value.Own();_localFileSelection=false;writtenVersion=++_version;return true;}}
         public void Dispose()=>Disposed=true;
     }
-    sealed class IdleStream(bool prefix=false):Stream
+
+    private sealed class IdleStream(bool prefix=false):Stream
     {
-        int _reads;public bool Disposed;
+        private int _reads;public bool Disposed;
         public override bool CanRead=>true;public override bool CanSeek=>false;public override bool CanWrite=>true;public override long Length=>throw new NotSupportedException();public override long Position{get=>throw new NotSupportedException();set=>throw new NotSupportedException();}
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken cancellationToken=default){if(prefix&&_reads++==0){buffer.Span[0]=1;return 1;}await Task.Delay(Timeout.Infinite,cancellationToken);return 0;}
         public override void Flush(){}public override int Read(byte[] buffer,int offset,int count)=>throw new NotSupportedException();public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();public override void SetLength(long value)=>throw new NotSupportedException();public override void Write(byte[] buffer,int offset,int count){}
         protected override void Dispose(bool disposing){Disposed=true;base.Dispose(disposing);}
     }
-    sealed class SlowStream(byte[] data):MemoryStream(data)
+
+    private sealed class SlowStream(byte[] data):MemoryStream(data)
     {
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken ct=default)
         {
@@ -60,7 +71,8 @@ static class ClipboardContentChecks
             return await base.ReadAsync(buffer[..Math.Min(buffer.Length,4096)],ct);
         }
     }
-    sealed class SlowWriter:MemoryStream
+
+    private sealed class SlowWriter:MemoryStream
     {
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken ct=default)
         {
@@ -68,9 +80,11 @@ static class ClipboardContentChecks
             await base.WriteAsync(buffer,ct);
         }
     }
-    static async Task Until(Func<bool> predicate)
+
+    private static async Task Until(Func<bool> predicate)
     {using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));while(!predicate())await Task.Delay(10,timeout.Token);}
-    static async Task<(TcpClient Host,TcpClient Viewer)> ConnectPair(CancellationToken ct)
+
+    private static async Task<(TcpClient Host,TcpClient Viewer)> ConnectPair(CancellationToken ct)
     {
         using var listener=new TcpListener(IPAddress.Loopback,0);
         listener.Start();
@@ -85,7 +99,7 @@ static class ClipboardContentChecks
         catch{viewer.Dispose();throw;}
     }
 
-    static async Task CheckDelayedImages(Action<bool> check)
+    private static async Task CheckDelayedImages(Action<bool> check)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var (senderSocket, receiverSocket) = await ConnectPair(timeout.Token);
@@ -128,7 +142,7 @@ static class ClipboardContentChecks
         check(await a.PullImage!(a.ImageOffer!.Value) is null);
     }
 
-    static async Task CheckRecoveryStopsAfterAuthenticationFailure(Action<bool> check)
+    private static async Task CheckRecoveryStopsAfterAuthenticationFailure(Action<bool> check)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = deadline.Token;
@@ -149,13 +163,13 @@ static class ClipboardContentChecks
         check(attempts == 1 && !ClipboardFormats.Granted(gate).Any);
     }
 
-    static async Task CheckRecovery(Action<bool> check)
+    private static async Task CheckRecovery(Action<bool> check)
     {
         const string powerShellPipeline = """
-            Get-ChildItem "$env:LOCALAPPDATA\RelaxDesk\logs" -Filter *.log |
-              Select-String 'backend=|capture_fallback|capture_compatibility|dxgi_changes|remote-cursor-create-fallback' |
-              Select-Object -Last 20
-            """;
+                                          Get-ChildItem "$env:LOCALAPPDATA\RelaxDesk\logs" -Filter *.log |
+                                            Select-String 'backend=|capture_fallback|capture_compatibility|dxgi_changes|remote-cursor-create-fallback' |
+                                            Select-Object -Last 20
+                                          """;
         string lfPipeline = powerShellPipeline.ReplaceLineEndings("\n");
         string crlfPipeline = powerShellPipeline.ReplaceLineEndings("\r\n") + "\r\n";
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));

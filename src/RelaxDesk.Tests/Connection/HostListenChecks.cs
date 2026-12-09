@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Connection;
 
 static class HostListenChecks
 {
@@ -26,7 +29,7 @@ static class HostListenChecks
         CheckCandidateGeneration();
     }
 
-    static void CheckFallback()
+    private static void CheckFallback()
     {
         var attempts = new List<(IPAddress Address, int Port, bool DualMode)>();
         var listeners = HostListenAddress.StartListeners(IPAddress.IPv6Any, 0, automatic: true, backlog: 4,
@@ -52,7 +55,7 @@ static class HostListenChecks
         }
     }
 
-    static async Task CheckConnection(IPAddress wildcard, IPAddress target)
+    private static async Task CheckConnection(IPAddress wildcard, IPAddress target)
     {
         using var listener = HostListenAddress.StartListeners(wildcard, 0, automatic: false, backlog: 4).Single();
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
@@ -68,7 +71,7 @@ static class HostListenChecks
         Console.WriteLine($"PASS Host {target.AddressFamily} wildcard parsing and TCP loopback connection");
     }
 
-    static async Task CheckAutomatic()
+    private static async Task CheckAutomatic()
     {
         if (!HostListenAddress.TryParseSelection("auto", out var address, out bool automatic) || !automatic)
             throw new InvalidOperationException("Automatic listening selection was rejected");
@@ -87,7 +90,7 @@ static class HostListenChecks
             async Task CheckFamily(IPAddress target)
             {
                 var listener = listeners.SingleOrDefault(item => item.Server.AddressFamily == target.AddressFamily)
-                    ?? listeners.Single();
+                               ?? listeners.Single();
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 using var client = new TcpClient(target.AddressFamily);
                 await client.ConnectAsync(target, port, deadline.Token);
@@ -103,11 +106,11 @@ static class HostListenChecks
         }
     }
 
-    static void CheckCandidateGeneration()
+    private static void CheckCandidateGeneration()
     {
         var loopback = NetworkInterface.GetAllNetworkInterfaces()
             .First(network => network.NetworkInterfaceType == NetworkInterfaceType.Loopback &&
-                network.OperationalStatus == OperationalStatus.Up);
+                              network.OperationalStatus == OperationalStatus.Up);
         var loopbackAddresses = LocalCandidateAddresses.Gather([loopback]);
         if (loopbackAddresses.Length == 0 || !LocalCandidateAddresses.Gather([new VanishedAdapter(), loopback]).SequenceEqual(loopbackAddresses))
             throw new InvalidOperationException("A vanished adapter suppressed addresses from a working interface");
@@ -203,13 +206,13 @@ static class HostListenChecks
         Console.WriteLine("PASS approved path cache pin, expiry, network generation and revocation");
     }
 
-    sealed class VanishedAdapter : NetworkInterface
+    private sealed class VanishedAdapter : NetworkInterface
     {
         public override OperationalStatus OperationalStatus => OperationalStatus.Up;
         public override IPInterfaceProperties GetIPProperties() => throw new NetworkInformationException();
     }
 
-    sealed class Clock : TimeProvider
+    private sealed class Clock : TimeProvider
     {
         public long Now { get; set; }
         public override long TimestampFrequency => 1000;

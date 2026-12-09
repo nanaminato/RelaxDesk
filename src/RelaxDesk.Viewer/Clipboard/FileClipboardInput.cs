@@ -1,42 +1,47 @@
-using RelaxDesk.Core.Localization;
 using System.IO;
-using System.Windows.Controls;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Windows.Transfers;
+using RelaxDesk.Viewer.Clipboard;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    TaskCompletionSource<ILocalFileClipboard?>? _localFileClipboard;
-    CancellationTokenSource? _fileClipboardLifetime;
-    FileClipboardTransfer? _fileClipboardTransfer;
-    Func<Action<LocalClipboardFiles>,Action<ClipboardFiles,long>,IContentClipboard>? _fileClipboardVerificationFactory=null;
-    Task? _automaticClipboardCopy;
-    Task? _clipboardOfferPolling;
-    string? _lastClipboardOffer;
-    CancellationTokenSource? _activeClipboardCopy;
-    Func<FileClipboardTransfer,CancellationToken,Task>? _pendingClipboardCopy;
-    string _fileClipboardStatus = "";
-    void SetFileClipboardStatus(string value)
+    private TaskCompletionSource<ILocalFileClipboard?>? _localFileClipboard;
+    private CancellationTokenSource? _fileClipboardLifetime;
+    private FileClipboardTransfer? _fileClipboardTransfer;
+    private Func<Action<LocalClipboardFiles>,Action<ClipboardFiles,long>,IContentClipboard>? _fileClipboardVerificationFactory=null;
+    private Task? _automaticClipboardCopy;
+    private Task? _clipboardOfferPolling;
+    private string? _lastClipboardOffer;
+    private CancellationTokenSource? _activeClipboardCopy;
+    private Func<FileClipboardTransfer,CancellationToken,Task>? _pendingClipboardCopy;
+    private string _fileClipboardStatus = "";
+
+    private void SetFileClipboardStatus(string value)
     {
         _fileClipboardStatus = value;
         UpdateViewTitle();
     }
 
-    static string ClipboardStagingDirectory()
+    private static string ClipboardStagingDirectory()
     {
         string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RelaxDesk","Clipboard");
         Directory.CreateDirectory(folder);
         return folder;
     }
 
-    bool CanStageProtectedFolderCopy() => FileClipboardAllowed &&
-        _fileClipboardLifetime is { IsCancellationRequested: false } &&
-        _localFileClipboard?.Task is { IsCompletedSuccessfully: true, Result: WindowsTextClipboard { UsesVirtualFiles: true } } &&
-        _automaticClipboardCopy is not { IsCompleted: false };
+    private bool CanStageProtectedFolderCopy() => FileClipboardAllowed &&
+                                                  _fileClipboardLifetime is { IsCancellationRequested: false } &&
+                                                  _localFileClipboard?.Task is { IsCompletedSuccessfully: true, Result: WindowsTextClipboard { UsesVirtualFiles: true } } &&
+                                                  _automaticClipboardCopy is not { IsCompleted: false };
 
-    void StageProtectedFolderCopy()
+    private void StageProtectedFolderCopy()
     {
         if (!CanStageProtectedFolderCopy() || _sessionPermissions is not { } gate ||
             _fileClipboardLifetime is not { } lifetime) return;
@@ -51,10 +56,10 @@ public sealed partial class ViewerWindow
         }, offerId: null);
     }
 
-    void QueueClipboardCopy(AccessGate gate,CancellationToken sessionToken,Func<FileClipboardTransfer,CancellationToken,Task> copy,string? offerId=null)
+    private void QueueClipboardCopy(AccessGate gate,CancellationToken sessionToken,Func<FileClipboardTransfer,CancellationToken,Task> copy,string? offerId=null)
         => Dispatcher.BeginInvoke(()=>EnqueueClipboardCopy(gate,sessionToken,copy,offerId));
 
-    void EnqueueClipboardCopy(AccessGate gate,CancellationToken sessionToken,Func<FileClipboardTransfer,CancellationToken,Task> copy,string? offerId)
+    private void EnqueueClipboardCopy(AccessGate gate,CancellationToken sessionToken,Func<FileClipboardTransfer,CancellationToken,Task> copy,string? offerId)
     {
         if(!ReferenceEquals(_sessionPermissions,gate)||sessionToken.IsCancellationRequested||
             !FileClipboardAllowed||_fileClipboardLifetime is not {IsCancellationRequested:false} lifetime)return;
@@ -69,7 +74,7 @@ public sealed partial class ViewerWindow
             _automaticClipboardCopy=CopyClipboardFiles(lifetime.Token);
     }
 
-    async Task PollClipboardOffers(ClipboardContentSession clipboard,AccessGate gate,CancellationToken ct)
+    private async Task PollClipboardOffers(ClipboardContentSession clipboard,AccessGate gate,CancellationToken ct)
     {
         try
         {
@@ -115,7 +120,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    async Task CopyClipboardFiles(CancellationToken ct)
+    private async Task CopyClipboardFiles(CancellationToken ct)
     {
         while(!ct.IsCancellationRequested&&_pendingClipboardCopy is {} copy)
         {
@@ -142,14 +147,19 @@ public sealed partial class ViewerWindow
             finally{_activeClipboardCopy=null;}
         }
     }
-    bool FileClipboardAllowed=>_sessionPermissions is{} gate&&ClipboardFormats.Granted(gate).Files&&_fileQueue?.Enabled==true&&_fileClient?.SupportsClipboardFiles==true&&_richClipboardSession is not null;
-    async Task<ILocalFileClipboard> LocalFileClipboard(CancellationToken ct)
+
+    private bool FileClipboardAllowed=>_sessionPermissions is{} gate&&ClipboardFormats.Granted(gate).Files&&_fileQueue?.Enabled==true&&_fileClient?.SupportsClipboardFiles==true&&_richClipboardSession is not null;
+
+    private async Task<ILocalFileClipboard> LocalFileClipboard(CancellationToken ct)
     {if(!FileClipboardAllowed||_localFileClipboard is null)throw new IOException(Strings.Get("Ui.FileClipboardInput.Text259"));return await _localFileClipboard.Task.WaitAsync(ct)??throw new IOException(Strings.Get("Ui.FileClipboardInput.Text257"));}
-    async Task<FileClipboardTransfer> FileClipboardFlow(CancellationToken ct)
+
+    private async Task<FileClipboardTransfer> FileClipboardFlow(CancellationToken ct)
     {if(_fileClipboardTransfer is not null)return _fileClipboardTransfer;var local=await LocalFileClipboard(ct);return _fileClipboardTransfer??=new(_fileClient!,_fileQueue!,local,()=>FileClipboardAllowed);}
-    void StopFileClipboard()
+
+    private void StopFileClipboard()
     {_fileClipboardLifetime?.Cancel();SetFileClipboardStatus("");}
-    async Task EndFileClipboard()
+
+    private async Task EndFileClipboard()
     {
         StopFileClipboard();_localFileClipboard?.TrySetResult(null);_localFileClipboard=null;
         _pendingClipboardCopy=null;

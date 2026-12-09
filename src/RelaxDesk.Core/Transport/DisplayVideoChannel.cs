@@ -1,18 +1,23 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
+
+namespace RelaxDesk.Core.Transport;
 
 // One reliable, authenticated session stream per display. The session owns the
 // stream admission and closes obsolete streams when its display layout changes.
 public sealed class DisplayVideoChannel : IVideoFrameChannel
 {
-    const string BindKind = "display-media-bind-v1";
+    private const string BindKind = "display-media-bind-v1";
     public const string AttachmentKind = "display-media-attach-v1";
     public const string RequestKind = "display-media-request-v1";
     public const string OfferKind = "display-media-offer-v1";
     public const string UnavailableKind = "display-media-unavailable-v1";
-    readonly DisplayWindowRegion _region;
-    readonly TcpTlsVideoChannel _video;
+    private readonly DisplayWindowRegion _region;
+    private readonly TcpTlsVideoChannel _video;
 
-    DisplayVideoChannel(Stream stream, DisplayWindowRegion region)
+    private DisplayVideoChannel(Stream stream, DisplayWindowRegion region)
     {
         this._region = region;
         _video = new(stream, displayGeneration: true, videoGeneration: true);
@@ -69,17 +74,17 @@ public sealed class DisplayVideoChannel : IVideoFrameChannel
         return _video.Write(frame, cancellation);
     }
 
-    void ValidateFrame(MediaFrame frame)
+    private void ValidateFrame(MediaFrame frame)
     {
         if (frame.DisplayGeneration != _region.Generation || frame.VideoGeneration <= 0 ||
             frame.Width != _region.VideoRegion.Width || frame.Height != _region.VideoRegion.Height)
             throw new InvalidDataException("Video frame does not match its bound display layout");
     }
 
-    static DisplayWindowRegion GetRegion(DisplaySessionInfo session, string displayId, int? maximumVideoHeight) =>
+    private static DisplayWindowRegion GetRegion(DisplaySessionInfo session, string displayId, int? maximumVideoHeight) =>
         DisplayWindowLayout.CalculateIndependent(session, maximumVideoHeight).SingleOrDefault(region => region.DisplayId == displayId)
         ?? throw new InvalidDataException("Display media binding is outside the current grant");
 
-    static Packet Binding(DisplayWindowRegion region) => new(BindKind, Width: region.VideoRegion.Width,
+    private static Packet Binding(DisplayWindowRegion region) => new(BindKind, Width: region.VideoRegion.Width,
         Height: region.VideoRegion.Height, DisplayId: region.DisplayId, DisplayGeneration: region.Generation);
 }

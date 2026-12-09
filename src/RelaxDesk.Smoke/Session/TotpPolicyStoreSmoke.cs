@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using Microsoft.Win32;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Windows.Connection;
+
+namespace RelaxDesk.Smoke.Session;
 
 internal static class TotpPolicyStoreSmoke
 {

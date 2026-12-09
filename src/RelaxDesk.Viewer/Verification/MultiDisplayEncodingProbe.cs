@@ -1,8 +1,9 @@
 using System.Diagnostics;
 using System.IO;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal static class MultiDisplayEncodingProbe
 {
@@ -25,7 +26,7 @@ internal static class MultiDisplayEncodingProbe
         }
     }
 
-    static (bool Hardware, double Fps, double P95, long Bytes) Encode(int display, Barrier start, bool hardware)
+    private static (bool Hardware, double Fps, double P95, long Bytes) Encode(int display, Barrier start, bool hardware)
     {
         const int width = 3840, height = 2160, frames = 60, warmup = 15;
         byte[] pixels = CodecVerification.Pattern(width, height, 17 * display);

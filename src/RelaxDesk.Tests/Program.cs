@@ -1,7 +1,22 @@
 using System.Buffers.Binary;
 using System.Globalization;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Tests;
+using RelaxDesk.Tests.Audio;
+using RelaxDesk.Tests.Clipboard;
+using RelaxDesk.Tests.Connection;
+using RelaxDesk.Tests.Display;
+using RelaxDesk.Tests.Input;
+using RelaxDesk.Tests.Media;
+using RelaxDesk.Tests.Rendezvous;
+using RelaxDesk.Tests.Session;
+using RelaxDesk.Tests.Transfers;
+using RelaxDesk.Tests.Transport;
+
 if (args is ["--pipeline-metrics"]) { Console.WriteLine($"PASS {await MetricsChecks.Run()} pipeline metrics checks"); return; }
 if (args is ["--display-window-layout"]) { DisplayWindowLayoutChecks.Run(); return; }
 if (args is ["--display-video-channel"]) { await DisplayVideoChannelChecks.Run(); return; }
@@ -527,12 +542,15 @@ finally { listener.Stop(); }
 
 Console.WriteLine($"PASS {count} protocol/access/TLS/localization integration checks");
 
-sealed class CountingWireStream : MemoryStream
+namespace RelaxDesk.Tests
 {
-    public int Writes { get; private set; }
-    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+    sealed class CountingWireStream : MemoryStream
     {
-        Writes++;
-        return base.WriteAsync(buffer, cancellationToken);
+        public int Writes { get; private set; }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Writes++;
+            return base.WriteAsync(buffer, cancellationToken);
+        }
     }
 }

@@ -2,13 +2,16 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Tests.Transfers;
 
 internal static class FilePacingChecks
 {
-    sealed class MemorySink : IIncomingTransferFile
+    private sealed class MemorySink : IIncomingTransferFile
     {
-        readonly MemoryStream _bytes = new();
+        private readonly MemoryStream _bytes = new();
         public Task Write(long offset, byte[] data, CancellationToken ct)
         {
             if (offset != _bytes.Length) throw new InvalidDataException("Sink offset mismatch");

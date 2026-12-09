@@ -5,17 +5,22 @@ using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Viewer.Rendering;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    Action<MediaFrame>? _videoPresentedForPauseVerification;
-    Action<bool>? _videoPauseAcknowledgedForVerification;
+    private Action<MediaFrame>? _videoPresentedForPauseVerification;
+    private Action<bool>? _videoPauseAcknowledgedForVerification;
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    static extern nint SendNoticeMessage(nint window, int message, nint wParam, nint lParam);
+    private static extern nint SendNoticeMessage(nint window, int message, nint wParam, nint lParam);
 
     public static void VerifyVideoSettings(Application app,string hostApplication,string mode)
     {
@@ -45,12 +50,12 @@ public sealed partial class ViewerWindow
         };
         if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add(path);
         foreach (string value in new[] { "127.0.0.1", number.ToString(), backend }) info.ArgumentList.Add(value);
-        if (mode == "h264-444-host-fallback") info.Environment.Remove(RelaxDesk.Windows.H264444Codec.PathVariable);
+        if (mode == "h264-444-host-fallback") info.Environment.Remove(H264444Codec.PathVariable);
         if (mode is "video-quality-budget-rgb" or "video-quality-budget-rgb-auto") info.Environment["RELAXDESK_TEST_CBR_INIT_FAILURE"] = autoRgb ? "oversized" : "1";
         using var host=Process.Start(info)??throw new IOException("Settings Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         // The child Host has already inherited the configured FFmpeg path.
         if (mode == "h264-444-fallback")
-            Environment.SetEnvironmentVariable(RelaxDesk.Windows.H264444Codec.PathVariable, null);
+            Environment.SetEnvironmentVariable(H264444Codec.PathVariable, null);
         string Read()=>host.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult()??throw new IOException("Host closed");string pin=Read().Split(": ")[1],token=Read().Split(": ")[1];_=Read();
         var logs=Task.Run(async()=>
         {
@@ -104,9 +109,9 @@ public sealed partial class ViewerWindow
         if (mode is "window-resolution-gpu" or "encoder-runtime-fallback-gpu" or "same-size-decoder-gpu") window.gpuRendering.IsChecked = true;
         if (sameSizeDecode) window.networkMode.SelectedIndex = 1;
         if (mode == "same-size-decoder-bitmap")
-            window.videoDecodeMode.SelectedIndex = (int)RelaxDesk.Windows.VideoDecodeMode.Software;
+            window.videoDecodeMode.SelectedIndex = (int)VideoDecodeMode.Software;
         if (mode == "experience-preset")
-            window.experiencePreset.SelectedValue = RelaxDesk.Windows.VideoExperiencePreset.Compatibility;
+            window.experiencePreset.SelectedValue = VideoExperiencePreset.Compatibility;
         if (mode is "software-encode" or "software-encode-budget" or "software-resolution-budget" or "hardware-encode-fallback" or "host-encoder-policy")
             window.videoEncoderPreference.SelectedIndex = (int)(mode is "software-encode" or "software-encode-budget" or "software-resolution-budget"
                 ? VideoEncoderPreference.SoftwareOnly : VideoEncoderPreference.HardwarePreferred);
@@ -135,7 +140,7 @@ public sealed partial class ViewerWindow
         if (mode == "software-decode")
         {
             window.gpuRendering.IsChecked = true;
-            window.videoDecodeMode.SelectedIndex = (int)RelaxDesk.Windows.VideoDecodeMode.Software;
+            window.videoDecodeMode.SelectedIndex = (int)VideoDecodeMode.Software;
         }
         if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "host-444-policy")
             window.pictureMode.SelectedIndex = 2;
@@ -249,8 +254,8 @@ public sealed partial class ViewerWindow
                     }
                     var stats = window._statisticsSource?.Invoke() ?? throw new IOException("Decoder statistics unavailable");
                     var stageName = gpuMode ? "decode_h264_gpu_generation_start" : "decode_h264_generation_start";
-                    var decode = stats.Pipeline.Stages.Single(stage => stage.Name == stageName);
-                    var reused = stats.Pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode_h264_generation_reuse");
+                    var decode = Enumerable.Single<StageTiming>(stats.Pipeline.Stages, stage => stage.Name == stageName);
+                    var reused = Enumerable.SingleOrDefault<StageTiming>(stats.Pipeline.Stages, stage => stage.Name == "decode_h264_generation_reuse");
                     if (decode.Samples != 5 || stats.VideoWidth != 2560 || stats.VideoHeight != 1440 ||
                         (gpuMode ? stats.GpuFrames == 0 || stats.CpuFrames != 0 || stats.ReadbackBytes != 0 : stats.CpuFrames == 0))
                         throw new IOException("Same-size changes did not present all five video generations on the selected path");
@@ -262,7 +267,7 @@ public sealed partial class ViewerWindow
                         $"PASS same-size H.264 decoder reuse renderer={(gpuMode ? "gpu" : "bitmap")} reused={reused.Samples} p50_ms={reused.P50Milliseconds:F2} p95_ms={reused.P95Milliseconds:F2}"));
                     if (gpuMode)
                     {
-                        var submit = stats.Pipeline.Stages.Single(stage => stage.Name == "gpu_generation_first_submit");
+                        var submit = Enumerable.Single<StageTiming>(stats.Pipeline.Stages, stage => stage.Name == "gpu_generation_first_submit");
                         if (submit.Samples != 5)
                             throw new IOException("Same-size GPU changes did not record all five first submissions");
                         Console.WriteLine(FormattableString.Invariant(
@@ -292,7 +297,7 @@ public sealed partial class ViewerWindow
                 {
                     string pacingNotice = RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncodePacingLimited");
                     await Until(() => window._sessionToolbar is { } toolbar &&
-                        System.Text.RegularExpressions.Regex.IsMatch(toolbar.MediaPathText, @" · (?:[5-9]|1[0-4]) FPS") &&
+                        System.Text.RegularExpressions.Regex.IsMatch((string)toolbar.MediaPathText, @" · (?:[5-9]|1[0-4]) FPS") &&
                         toolbar.MediaPathText.Contains(pacingNotice, StringComparison.Ordinal));
                     var beforeRecovery = window._videoSettingsSession!.Current;
                     if (beforeRecovery.FramesPerSecond != 30)
@@ -422,12 +427,12 @@ public sealed partial class ViewerWindow
                     await Until(() => window._videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 30,
                         Bitrate: 6_000_000, MaximumHeight: 1080, Generation: 1 } } &&
                         window._sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
-                    if (window._nativeView is not null || window._preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Compatibility)
+                    if (window._nativeView is not null || window._preferences.ExperiencePreset != VideoExperiencePreset.Compatibility)
                         throw new IOException("Compatibility preset did not preserve its bitmap and saved settings");
-                    MenuItem FindPreset(RelaxDesk.Windows.VideoExperiencePreset preset) =>
+                    MenuItem FindPreset(VideoExperiencePreset preset) =>
                         ((MenuItem)window._sessionToolbar!.VideoSettingsAction.Items[^1]).Items.OfType<MenuItem>()
                             .Single(item => Equals(item.Tag, preset));
-                    var saver = FindPreset(RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth);
+                    var saver = FindPreset(VideoExperiencePreset.LowBandwidth);
                     string saverLabel = RelaxDesk.Core.Localization.Strings.Format("Viewer.PresetReconnectOption",
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.Preset.LowBandwidth"));
                     if (!Equals(saver.Header, saverLabel)) throw new IOException("Session preset hid deferred encoder and renderer changes");
@@ -435,13 +440,13 @@ public sealed partial class ViewerWindow
                     await Until(() => window._videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 15,
                         Bitrate: 2_000_000, MaximumHeight: 720, Generation: 2 } } &&
                         window._sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
-                    if (!FindPreset(RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth).IsChecked || window._nativeView is not null ||
-                        window._preferences is not { ExperiencePreset: RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth,
+                    if (!FindPreset(VideoExperiencePreset.LowBandwidth).IsChecked || window._nativeView is not null ||
+                        window._preferences is not { ExperiencePreset: VideoExperiencePreset.LowBandwidth,
                             Gpu: true, EncoderPreference: VideoEncoderPreference.Auto })
                         throw new IOException("Live preset did not persist reconnect-only settings without disturbing the active media path");
-                    FindPreset(RelaxDesk.Windows.VideoExperiencePreset.Custom).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    FindPreset(VideoExperiencePreset.Custom).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     if (window._videoSettingsSession is not { Pending: false, Current.Generation: 2 } ||
-                        window._preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Custom)
+                        window._preferences.ExperiencePreset != VideoExperiencePreset.Custom)
                         throw new IOException("Switching to Custom modified the live parameters");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS experience presets: connection defaults, live settings, labeled deferred media changes and Custom");
@@ -471,7 +476,7 @@ public sealed partial class ViewerWindow
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal) == true);
                     if (!window._sessionToolbar!.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal))
                         throw new IOException("Runtime fallback name did not match the software encoder");
-                    GpuMediaNotice? GpuNotice() => window.OwnedWindows.OfType<GpuMediaNotice>().SingleOrDefault();
+                    GpuMediaNotice? GpuNotice() => Enumerable.OfType<GpuMediaNotice>(window.OwnedWindows).SingleOrDefault();
                     if (mode == "encoder-runtime-fallback-gpu")
                     {
                         if (!window._gpuViewportActive || GpuNotice() is not { IsVisible: true } notice ||
@@ -544,7 +549,7 @@ public sealed partial class ViewerWindow
                     void ToggleFollow()
                     {
                         string label = RelaxDesk.Core.Localization.Strings.Get("Viewer.FollowWindowResolution");
-                        var item = window._sessionToolbar!.VideoSettingsAction.Items.OfType<MenuItem>()
+                        var item = Enumerable.OfType<MenuItem>(window._sessionToolbar!.VideoSettingsAction.Items)
                             .SelectMany(menu => menu.Items.OfType<MenuItem>()).Single(entry => Equals(entry.Header, label));
                         item.IsChecked = !item.IsChecked;
                         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -603,12 +608,12 @@ public sealed partial class ViewerWindow
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareDecodingActive"), StringComparison.Ordinal) != true)
                         throw new IOException("Media path did not report the active GPU decoder");
                     string stageName = gpuMode ? "decode_h264_gpu_generation_start" : "decode_h264_generation_start";
-                    var firstDecodes = windowStats.Pipeline.Stages.SingleOrDefault(stage => stage.Name == stageName);
+                    var firstDecodes = Enumerable.SingleOrDefault<StageTiming>(windowStats.Pipeline.Stages, stage => stage.Name == stageName);
                     if (firstDecodes is not { Samples: >= 5, P50Milliseconds: > 0 })
                         throw new IOException("Missing first decode timings for presented video generations");
                     Console.WriteLine(FormattableString.Invariant(
                         $"window_resolution first_decode_samples={firstDecodes.Samples} first_decode_p50_ms={firstDecodes.P50Milliseconds:F2} first_decode_p95_ms={firstDecodes.P95Milliseconds:F2}"));
-                    foreach (var timing in windowStats.Pipeline.Stages.Where(stage =>
+                    foreach (var timing in Enumerable.Where<StageTiming>(windowStats.Pipeline.Stages, stage =>
                         stage.Name is "gpu_generation_first_submit" or "gpu_generation_first_draw" or
                             "gpu_generation_first_present" or "gpu_renderer_init"))
                         Console.WriteLine(FormattableString.Invariant(
@@ -720,7 +725,7 @@ public sealed partial class ViewerWindow
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "software-decode" && (window._gpuViewportActive || window._nativeView is not null ||
-                    window._preferences.DecodeMode != RelaxDesk.Windows.VideoDecodeMode.Software ||
+                    window._preferences.DecodeMode != VideoDecodeMode.Software ||
                     window._settingsCodec != MediaCodec.H264 ||
                     window._sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareDecodingActive"), StringComparison.Ordinal) != true))
@@ -796,7 +801,7 @@ public sealed partial class ViewerWindow
                         var statistics = window._statisticsSource?.Invoke() ??
                             throw new IOException("Expected 4:4:4 pipeline statistics");
                         var pipeline = statistics.Pipeline;
-                        var decode = pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode_h264_444");
+                        var decode = Enumerable.SingleOrDefault<StageTiming>(pipeline.Stages, stage => stage.Name == "decode_h264_444");
                         if (window._settingsCodec != MediaCodec.H264444 || decode is not { Samples: >= 60 } ||
                             pipeline.ApplicationBytes <= 0 || window._gpuViewportActive)
                             throw new IOException("Sustained 4:4:4 playback fell back or did not use the bitmap decoder");
@@ -805,7 +810,7 @@ public sealed partial class ViewerWindow
                             $"PASS sustained WPF 4:4:4 frames={displayed} fps={displayed / clock.Elapsed.TotalSeconds:F2} decode_p50_ms={decode.P50Milliseconds:F2} decode_p95_ms={decode.P95Milliseconds:F2}"));
                         Console.WriteLine(FormattableString.Invariant(
                             $"chroma_loopback elapsed_s={clock.Elapsed.TotalSeconds:F3} received={statistics.Received - initialStatistics.Received} submitted={displayed} dropped={pipeline.Dropped - initialStatistics.Pipeline.Dropped} composition_callbacks={compositionCallbacks}"));
-                        foreach (var stage in pipeline.Stages.Where(stage => stage.Name is "render_submit" or "decode_to_render_submit" or "frame_interval"))
+                        foreach (var stage in Enumerable.Where<StageTiming>(pipeline.Stages, stage => stage.Name is "render_submit" or "decode_to_render_submit" or "frame_interval"))
                             Console.WriteLine(FormattableString.Invariant(
                                 $"chroma_loopback_stage stage={stage.Name} samples={stage.Samples} p50_ms={stage.P50Milliseconds:F2} p95_ms={stage.P95Milliseconds:F2}"));
                         window.OpenStatistics();
@@ -948,7 +953,7 @@ public sealed partial class ViewerWindow
                     if(window._preferences.AutomaticVideoQuality||!Equals(window.videoFrameRate.SelectedValue,60))throw new IOException("Manual menu did not synchronize Advanced");
                     if(window._fileClient?.EffectiveRateLimitBytesPerSecond!=20*1024*1024)throw new IOException("Manual quality retained adaptive file ceiling");
                     string automaticLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.AutomaticQuality");
-                    var auto = window._sessionToolbar!.VideoSettingsAction.Items.OfType<MenuItem>()
+                    var auto = Enumerable.OfType<MenuItem>(window._sessionToolbar!.VideoSettingsAction.Items)
                         .Single(item => Equals(item.Header, automaticLabel));
                     auto.IsChecked=true;auto.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     await Until(()=>window._videoSettingsSession is{Ready:true,Current:{FramesPerSecond:30,Bitrate:6_000_000,Generation:4,MaximumHeight:720}});generation=4;
@@ -965,7 +970,7 @@ public sealed partial class ViewerWindow
                 {
                     foreach (int bitrate in new[] { 500_000, 1_000_000, 40_000_000, 100_000_000, 8_000_000 })
                     {
-                        if (!window.videoBitrate.Items.OfType<ComboBoxItem>().Any(item => Equals(item.Tag, bitrate)))
+                        if (!Enumerable.OfType<ComboBoxItem>(window.videoBitrate.Items).Any(item => Equals(item.Tag, bitrate)))
                             throw new IOException("Bitrate preset missing from the pre-connection menu");
                         var choice = ((MenuItem)toolbar.VideoSettingsAction.Items[1]).Items.OfType<MenuItem>()
                             .Single(item => Equals(item.Tag, bitrate));

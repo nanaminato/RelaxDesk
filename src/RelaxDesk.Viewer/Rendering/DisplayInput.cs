@@ -1,19 +1,23 @@
 using RelaxDesk.SharedUI;
-using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
-using RelaxDesk.Core;
+using System.Windows.Threading;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Viewer.Rendering;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    DisplayViewerSession? _displaySession;
-    DispatcherTimer? _displayDeadline;
-    bool _gpuViewportActive;
-    string? _rememberedDisplay, _displayToRestore, _displayToRemember;
-    void ApplyDisplayTopology(DisplaySessionInfo state,CpuBitmapRenderer cpu)
+    private DisplayViewerSession? _displaySession;
+    private DispatcherTimer? _displayDeadline;
+    private bool _gpuViewportActive;
+    private string? _rememberedDisplay, _displayToRestore, _displayToRemember;
+
+    private void ApplyDisplayTopology(DisplaySessionInfo state,CpuBitmapRenderer cpu)
     {
         if(_displaySession?.Generation!=state.Generation)return;
         CloseDisplayWindows(clearFrame: true);
@@ -22,31 +26,34 @@ public sealed partial class ViewerWindow
         {
             ResetSyncedPointerToDefault();
             _displayDeadline?.Stop();cpu.Clear();EndViewport();if(_nativeView is not null)_nativeView.Visibility=Visibility.Collapsed;
-            displayUnavailable.Visibility=Visibility.Visible;LocalizedText.Bind(status,"Text","Ui.DisplayInput.Text188");
+            displayUnavailable.Visibility=Visibility.Visible;LocalizedText.Bind<TextBlock>(status,"Text","Ui.DisplayInput.Text188");
         }
         else
         {
             RefreshRemoteCursorDpi();
             displayUnavailable.Visibility=Visibility.Collapsed;if(_gpuViewportActive&&_nativeView is not null)_nativeView.Visibility=Visibility.Visible;
-            if(!_displaySession.Ready)StartDisplayDeadline();else _displayDeadline?.Stop();LocalizedText.Bind(status,"Text","Ui.DisplayInput.Text189");
+            if(!_displaySession.Ready)StartDisplayDeadline();else _displayDeadline?.Stop();LocalizedText.Bind<TextBlock>(status,"Text","Ui.DisplayInput.Text189");
             if(!_outgoing.TryWrite(new("display-configured-v2",++_sequence,DisplayGeneration:state.Generation)))_session?.Cancel();
             if(!_outgoing.TryWrite(new("keyframe-v2",++_sequence)))_session?.Cancel();
         }
         RefreshDisplayMenu();
     }
-    void StartDisplaySession(SessionClient connection)
+
+    private void StartDisplaySession(SessionClient connection)
     {
         EndDisplaySession();_displaySession=connection.DisplayState is{} state?new(state,connection.DisplayVersion==DisplayProtocol.TopologyVersion):null;
         _displayToRestore = _rememberedDisplay;
         if(_displaySession is not null)StartDisplayDeadline();
     }
-    void StartDisplayDeadline()
+
+    private void StartDisplayDeadline()
     {
         _displayDeadline?.Stop();var current=_session;
         _displayDeadline=new(){Interval=TimeSpan.FromSeconds(15)};
-        _displayDeadline.Tick+=(_,_)=>{_displayDeadline?.Stop();if(ReferenceEquals(_session,current)){LocalizedText.Bind(status,"Text","Ui.DisplayInput.Text404");current?.Cancel();}};_displayDeadline.Start();
+        _displayDeadline.Tick+=(_,_)=>{_displayDeadline?.Stop();if(ReferenceEquals(_session,current)){LocalizedText.Bind<TextBlock>(status,"Text","Ui.DisplayInput.Text404");current?.Cancel();}};_displayDeadline.Start();
     }
-    void RefreshDisplayMenu()
+
+    private void RefreshDisplayMenu()
     {
         _sessionToolbar?.SetDisplays(_displaySession?.Snapshot,_displaySession?.CanSelect==true,SelectRemoteDisplay,
             CanOpenDisplayWindows ? ToggleDisplayWindows : null, _displayWindows.Count > 0);
@@ -55,9 +62,10 @@ public sealed partial class ViewerWindow
         _sessionToolbar?.SetTextInput(inputReady&&_inputVersion==2?OpenTextInput:null);
         _sessionToolbar?.SetSecureAttention(_lockedConsoleInput && inputReady ? SendSecureAttention : null);
     }
-    void SelectRemoteDisplay(string id) => SelectRemoteDisplay(id, remember: true);
 
-    void SelectRemoteDisplay(string id, bool remember)
+    private void SelectRemoteDisplay(string id) => SelectRemoteDisplay(id, remember: true);
+
+    private void SelectRemoteDisplay(string id, bool remember)
     {
         if(_displaySession?.CanSelect!=true||_session is null||_session.IsCancellationRequested)return;
         var state = _displaySession.Snapshot;
@@ -76,9 +84,10 @@ public sealed partial class ViewerWindow
         CloseDisplayWindows(clearFrame: true);
         ReleaseHeldInputs();CloseTextInput();ResetViewportPan();ResetSyncedPointerToDefault();long generation=_displaySession.Begin(id);
         if(!_outgoing.TryWrite(new("display-select-v2",++_sequence,DisplayId:id,DisplayGeneration:generation))){_session.Cancel();return;}
-        StartDisplayDeadline();RefreshDisplayMenu();LocalizedText.Bind(status,"Text","Ui.DisplayInput.Text349");
+        StartDisplayDeadline();RefreshDisplayMenu();LocalizedText.Bind<TextBlock>(status,"Text","Ui.DisplayInput.Text349");
     }
-    void DisplayPresented(MediaFrame frame)
+
+    private void DisplayPresented(MediaFrame frame)
     {
         if(_displaySession is not { } display || !display.Presented(frame.DisplayGeneration))return;
         if(!_outgoing.TryWrite(new("display-ready-v2",++_sequence,DisplayGeneration:frame.DisplayGeneration))){_session?.Cancel();return;}
@@ -91,7 +100,7 @@ public sealed partial class ViewerWindow
         if (target is not null && target != state.Selected) SelectRemoteDisplay(target, remember: false);
     }
 
-    void RememberPresentedDisplay(DisplaySessionInfo state)
+    private void RememberPresentedDisplay(DisplaySessionInfo state)
     {
         string? preferred = _displayToRemember;
         _displayToRemember = null;
@@ -103,7 +112,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    static string? DisplayPreferenceIdentity(DisplaySessionInfo state, string id) =>
+    private static string? DisplayPreferenceIdentity(DisplaySessionInfo state, string id) =>
         id == "all" ? id : state.Displays.FirstOrDefault(item => item.Id == id)?.Identity?.ToUpperInvariant();
 
     internal static string? ResolveRememberedDisplay(DisplaySessionInfo state, string? preferred)
@@ -113,5 +122,5 @@ public sealed partial class ViewerWindow
         return matches.Length == 1 ? matches[0] : null;
     }
 
-    void EndDisplaySession(){_displayDeadline?.Stop();_displayDeadline=null;_displaySession=null;CloseDisplayWindows(clearFrame: true);_displayToRestore=_displayToRemember=null;displayUnavailable.Visibility=Visibility.Collapsed;_sessionToolbar?.SetDisplays(null,false,null);_sessionToolbar?.SetRemoteInputReady(false);_sessionToolbar?.SetTextInput(null);_sessionToolbar?.SetSecureAttention(null);}
+    private void EndDisplaySession(){_displayDeadline?.Stop();_displayDeadline=null;_displaySession=null;CloseDisplayWindows(clearFrame: true);_displayToRestore=_displayToRemember=null;displayUnavailable.Visibility=Visibility.Collapsed;_sessionToolbar?.SetDisplays(null,false,null);_sessionToolbar?.SetRemoteInputReady(false);_sessionToolbar?.SetTextInput(null);_sessionToolbar?.SetSecureAttention(null);}
 }

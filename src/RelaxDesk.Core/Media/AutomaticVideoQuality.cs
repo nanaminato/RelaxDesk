@@ -1,4 +1,6 @@
-namespace RelaxDesk.Core;
+using RelaxDesk.Core.Transport;
+
+namespace RelaxDesk.Core.Media;
 
 public sealed record ConnectionQualitySample(double Seconds, double RttMilliseconds, long Frames, long MediaBytes,
     long ViewerDrops, int TransportRevision, VideoQueueStatistics? HostQueue = null, QuicSendStatistics? HostSend = null,
@@ -9,16 +11,16 @@ public enum AutomaticQualityPreference { Smoothness, Bandwidth }
 // Uses existing authenticated heartbeat/media counters, never a synthetic bandwidth probe.
 public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference = AutomaticQualityPreference.Smoothness)
 {
-    const double HostBackpressureWindowFraction = 0.20;
-    const int RecoveryWindowsRequired = 3;
+    private const double HostBackpressureWindowFraction = 0.20;
+    private const int RecoveryWindowsRequired = 3;
 
-    ConnectionQualitySample? _previous;
-    VideoSettings? _recoveryLimit;
-    double _minimumRtt = double.MaxValue, _lastChange = double.NegativeInfinity;
-    int _badWindows, _healthyWindows, _cpuLimitedWindows, _recoveryWindows;
-    bool _recoveryProbe;
-    double _lossFloor, _quietRtt, _quietLoss;
-    int _quietWindows;
+    private ConnectionQualitySample? _previous;
+    private VideoSettings? _recoveryLimit;
+    private double _minimumRtt = double.MaxValue, _lastChange = double.NegativeInfinity;
+    private int _badWindows, _healthyWindows, _cpuLimitedWindows, _recoveryWindows;
+    private bool _recoveryProbe;
+    private double _lossFloor, _quietRtt, _quietLoss;
+    private int _quietWindows;
 
     public static VideoSettings Initial(int fpsCeiling, int bitrateCeiling, int generation, bool allowScaling = false,
         AutomaticQualityPreference preference = AutomaticQualityPreference.Smoothness)
@@ -170,7 +172,7 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         return target;
     }
 
-    static int? HeightForBitrate(int bitrate) => bitrate switch
+    private static int? HeightForBitrate(int bitrate) => bitrate switch
     {
         < 5_000_000 => 720,
         < 12_000_000 => 1080,

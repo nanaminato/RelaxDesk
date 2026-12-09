@@ -2,10 +2,17 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using System.Text.Json;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using System.Text.Json;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Session;
+
+namespace RelaxDesk.Smoke.Session;
 
 internal static class SessionAccessSmoke
 {
@@ -35,7 +42,7 @@ internal static class SessionAccessSmoke
         Console.WriteLine("PASS password authentication denies missing device identity; verified-device loopback fixture still requires local approval; no physical input or UAC tested");
     }
 
-    static void VerifyLockedConsoleClassification()
+    private static void VerifyLockedConsoleClassification()
     {
         var lockedConsole = new WindowsSessionSnapshot(2, 0, true, "Default", "Winlogon", Locked: true, ConsoleSessionId: 2);
         WindowsSessionSnapshot[] unavailable =
@@ -55,7 +62,7 @@ internal static class SessionAccessSmoke
         Console.WriteLine("PASS active locked console classification and fail-closed ordinary access");
     }
 
-    static async Task RejectMissingDevice(string hostPath)
+    private static async Task RejectMissingDevice(string hostPath)
     {
         using var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start(); int port = ((IPEndPoint)reservation.LocalEndpoint).Port; reservation.Stop();
@@ -104,14 +111,14 @@ internal static class SessionAccessSmoke
         finally { if (!host.HasExited) host.Kill(true); await host.WaitForExitAsync(); await errors; }
     }
 
-    static async Task RejectInvalidHandshake(string hostPath)
+    private static async Task RejectInvalidHandshake(string hostPath)
     {
         using var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
         int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
         reservation.Stop();
         using var host = Process.Start(ChildProcess.Create(hostPath, "--shell", "127.0.0.1", port.ToString(), "test-full-control"))
-            ?? throw new IOException("Host launch failed");
+                         ?? throw new IOException("Host launch failed");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
         try
         {
@@ -166,7 +173,7 @@ internal static class SessionAccessSmoke
         }
     }
 
-    static async Task Verify(string hostPath, bool proveDevice, bool denied, bool? workerLoss = null, bool allFeatures = false, bool invalidProfile = false)
+    private static async Task Verify(string hostPath, bool proveDevice, bool denied, bool? workerLoss = null, bool allFeatures = false, bool invalidProfile = false)
     {
         var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
@@ -182,7 +189,7 @@ internal static class SessionAccessSmoke
         string[] features = SessionCapabilities.All;
         string[] hostOptions = ["--shell", "--file-root", fileRoot];
         using var host = Process.Start(ChildProcess.Create(hostPath, [..hostOptions, "127.0.0.1", port.ToString(), backend]))
-            ?? throw new IOException("Host launch failed");
+                         ?? throw new IOException("Host launch failed");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var viewer = new SessionClient
@@ -218,7 +225,7 @@ internal static class SessionAccessSmoke
             if (!request.GetProperty("fullControl").GetBoolean())
                 throw new IOException("Approval event omitted full-control status");
             if (proveDevice && (connect.IsCompleted ||
-                request.GetProperty("deviceFingerprint").GetString() != DeviceIdentity.Fingerprint(key)))
+                                request.GetProperty("deviceFingerprint").GetString() != DeviceIdentity.Fingerprint(key)))
                 throw new IOException("Device fingerprint missing or skipped local approval");
             string? id = request.GetProperty("sessionId").GetString();
             const string command = "APPROVE";

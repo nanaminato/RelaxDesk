@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using OtpNet;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Connection;
 
 public enum DeviceAdmissionPolicy
 {

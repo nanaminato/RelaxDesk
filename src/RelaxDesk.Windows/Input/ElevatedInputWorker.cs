@@ -1,6 +1,9 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Input;
 
 public static class ElevatedInputWorker
 {

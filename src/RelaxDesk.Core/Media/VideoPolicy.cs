@@ -1,6 +1,6 @@
 using RelaxDesk.Core.Localization;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 [Flags]
 public enum VideoPolicyLimits

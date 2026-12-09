@@ -1,26 +1,26 @@
+using RelaxDesk.SharedUI;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.SharedUI;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    static readonly TimeSpan LocalInputPauseDuration = TimeSpan.FromSeconds(60);
-    LocalInputHooks? _localInputHooks;
-    DispatcherTimer? _localInputPauseTimer;
-    string? _localInputPauseSession;
+    private static readonly TimeSpan LocalInputPauseDuration = TimeSpan.FromSeconds(60);
+    private LocalInputHooks? _localInputHooks;
+    private DispatcherTimer? _localInputPauseTimer;
+    private string? _localInputPauseSession;
 
-    void ConfigureLocalInputPause()
+    private void ConfigureLocalInputPause()
     {
         PauseLocalInput.Click += PauseLocalInputClicked;
         Closed += (_, _) => EndLocalInputPause();
     }
 
-    void PauseLocalInputClicked(object sender, RoutedEventArgs args)
+    private void PauseLocalInputClicked(object sender, RoutedEventArgs args)
     {
         string? sessionId = _displayedSessionId;
         if (!CanPauseLocalInput || sessionId is null) return;
@@ -59,12 +59,13 @@ internal sealed partial class HostWindow
         UpdateLocalInputPause();
     }
 
-    bool CanKeepLocalInputPaused => Host.Running && _activeInput && !_stoppingSharing && !_closing && !_fullControlRequest &&
-        _displayedSessionId is not null && _displayedSessionId == _localInputPauseSession;
-    bool CanPauseLocalInput => _localInputHooks is null && Host.Running && _activeInput && !_stoppingSharing && !_closing &&
-        !_fullControlRequest && _displayedSessionId is not null;
+    private bool CanKeepLocalInputPaused => Host.Running && _activeInput && !_stoppingSharing && !_closing && !_fullControlRequest &&
+                                            _displayedSessionId is not null && _displayedSessionId == _localInputPauseSession;
 
-    static bool IsUnlockedInputDesktop()
+    private bool CanPauseLocalInput => _localInputHooks is null && Host.Running && _activeInput && !_stoppingSharing && !_closing &&
+                                       !_fullControlRequest && _displayedSessionId is not null;
+
+    private static bool IsUnlockedInputDesktop()
     {
         try
         {
@@ -74,13 +75,13 @@ internal sealed partial class HostWindow
         catch (WindowsSessionUnavailableException) { return false; }
     }
 
-    void UpdateLocalInputPause()
+    private void UpdateLocalInputPause()
     {
         if (_localInputHooks is not null && !CanKeepLocalInputPaused) EndLocalInputPause();
         PauseLocalInput.IsEnabled = CanPauseLocalInput;
     }
 
-    void EndLocalInputPause()
+    private void EndLocalInputPause()
     {
         if (_localInputHooks is null) return;
         _localInputPauseTimer?.Stop();
@@ -95,19 +96,19 @@ internal sealed partial class HostWindow
 
 internal sealed class LocalInputHooks(TimeSpan duration, Action activated, Action stopSharing, TimeProvider? time = null) : IDisposable
 {
-    const int KeyboardHook = 13;
-    const int MouseHook = 14;
-    const int KeyDown = 0x0100;
-    const int SystemKeyDown = 0x0104;
-    const int F11 = 0x7A;
-    const int F12 = 0x7B;
-    readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
-    readonly TimeProvider _clock = time ?? TimeProvider.System;
-    nint _keyboard, _mouse;
-    HookProcedure? _keyboardProcedure, _mouseProcedure;
-    long _started = (time ?? TimeProvider.System).GetTimestamp();
-    bool _armed;
-    bool _revoked;
+    private const int KeyboardHook = 13;
+    private const int MouseHook = 14;
+    private const int KeyDown = 0x0100;
+    private const int SystemKeyDown = 0x0104;
+    private const int F11 = 0x7A;
+    private const int F12 = 0x7B;
+    private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    private readonly TimeProvider _clock = time ?? TimeProvider.System;
+    private nint _keyboard, _mouse;
+    private HookProcedure? _keyboardProcedure, _mouseProcedure;
+    private long _started = (time ?? TimeProvider.System).GetTimestamp();
+    private bool _armed;
+    private bool _revoked;
 
     internal bool Expired => _revoked || _clock.GetElapsedTime(_started) >=
         (_armed ? duration : TimeSpan.FromSeconds(10));
@@ -125,7 +126,7 @@ internal sealed class LocalInputHooks(TimeSpan duration, Action activated, Actio
         return _mouse != 0;
     }
 
-    nint FilterKeyboard(int code, nint message, nint data)
+    private nint FilterKeyboard(int code, nint message, nint data)
     {
         if (code != 0 || !SuppressKey(Marshal.ReadInt32(data),
                 message == KeyDown || message == SystemKeyDown, (Marshal.ReadInt32(data, 8) & 0x10) != 0, OtherKeysHeld))
@@ -152,13 +153,13 @@ internal sealed class LocalInputHooks(TimeSpan duration, Action activated, Actio
         return true;
     }
 
-    nint FilterMouse(int code, nint message, nint data) =>
+    private nint FilterMouse(int code, nint message, nint data) =>
         code == 0 && SuppressesPhysicalInput && (Marshal.ReadInt32(data, 12) & 0x01) == 0
             ? 1 : CallNextHookEx(0, code, message, data);
 
     // Losing an up event for a key held before activation can leave the
     // foreground application with a stuck key or mouse button.
-    static bool OtherKeysHeld()
+    private static bool OtherKeysHeld()
     {
         for (int key = 1; key <= 254; key++)
             if (key != F11 && GetAsyncKeyState(key) < 0) return true;
@@ -175,21 +176,21 @@ internal sealed class LocalInputHooks(TimeSpan duration, Action activated, Actio
         GC.KeepAlive(_keyboardProcedure);
     }
 
-    delegate nint HookProcedure(int code, nint message, nint data);
+    private delegate nint HookProcedure(int code, nint message, nint data);
 
     [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW")]
-    static extern nint GetModuleHandle(string? module);
+    private static extern nint GetModuleHandle(string? module);
 
     [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW")]
-    static extern nint SetWindowsHookEx(int hook, HookProcedure callback, nint module, uint thread);
+    private static extern nint SetWindowsHookEx(int hook, HookProcedure callback, nint module, uint thread);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool UnhookWindowsHookEx(nint hook);
+    private static extern bool UnhookWindowsHookEx(nint hook);
 
     [DllImport("user32.dll")]
-    static extern nint CallNextHookEx(nint hook, int code, nint message, nint data);
+    private static extern nint CallNextHookEx(nint hook, int code, nint message, nint data);
 
     [DllImport("user32.dll")]
-    static extern short GetAsyncKeyState(int key);
+    private static extern short GetAsyncKeyState(int key);
 }

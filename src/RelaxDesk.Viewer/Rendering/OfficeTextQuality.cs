@@ -8,14 +8,16 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Rendering;
 
 internal static class OfficeTextQuality
 {
-    const int Width = 1280, Height = 720, Frames = 24;
+    private const int Width = 1280, Height = 720, Frames = 24;
 
     public sealed record TextQualityMetrics(
         double LumaMae,
@@ -61,7 +63,7 @@ internal static class OfficeTextQuality
 
     public static void ExportReference(string path) => SaveBgraPng(path, RenderReference(), Width, Height);
 
-    static void Measure(byte[] reference, bool hardware, bool scrolling)
+    private static void Measure(byte[] reference, bool hardware, bool scrolling)
     {
         const int gradientWidth = 256, gradientHeight = 128;
         int gradientX = Width - gradientWidth, gradientY = Height - gradientHeight;
@@ -279,7 +281,7 @@ internal static class OfficeTextQuality
         Console.WriteLine($"PASS RelaxDesk text quality quantitative suite: stages={stagesDir} crops={cropsDir} summary={summaryPath}");
     }
 
-    static string ProbeLiveDesktopCapture(string stagesDir)
+    private static string ProbeLiveDesktopCapture(string stagesDir)
     {
         try
         {
@@ -310,7 +312,7 @@ internal static class OfficeTextQuality
         }
     }
 
-    static (byte[] DecodedBgra, byte[] Rendered1To1, byte[] RenderedFit) RunStage3And4Capture(byte[] srcBgra, int w, int h, int bitrate)
+    private static (byte[] DecodedBgra, byte[] Rendered1To1, byte[] RenderedFit) RunStage3And4Capture(byte[] srcBgra, int w, int h, int bitrate)
     {
         using var encoder = new H264Encoder(null, w, h, hardware: true, fps: 30, bitrate: bitrate);
         using var gpuDecoder = new H264Decoder(w, h, hardware: true);
@@ -343,7 +345,7 @@ internal static class OfficeTextQuality
         }
     }
 
-    static CodecPathSample MeasureDeflateBgra(byte[] srcBgra, int w, int h, int dpi)
+    private static CodecPathSample MeasureDeflateBgra(byte[] srcBgra, int w, int h, int dpi)
     {
         var encSw = Stopwatch.StartNew();
         using var ms = new MemoryStream();
@@ -365,7 +367,7 @@ internal static class OfficeTextQuality
             EvaluateMetrics(srcBgra, decoded, w, h));
     }
 
-    static CodecPathSample MeasureH264GpuRenderPath(byte[] srcBgra, int w, int h, int dpi, int bitrate, string? customLabel = null)
+    private static CodecPathSample MeasureH264GpuRenderPath(byte[] srcBgra, int w, int h, int dpi, int bitrate, string? customLabel = null)
     {
         using var encoder = new H264Encoder(null, w, h, hardware: true, fps: 30, bitrate: bitrate);
         using var decoder = new H264Decoder(w, h, hardware: true);
@@ -402,7 +404,7 @@ internal static class OfficeTextQuality
         }
     }
 
-    static CodecPathSample MeasureH264CpuDecodePath(byte[] srcBgra, int w, int h, int dpi, bool hardwareEncode, bool hardwareDecode, int bitrate)
+    private static CodecPathSample MeasureH264CpuDecodePath(byte[] srcBgra, int w, int h, int dpi, bool hardwareEncode, bool hardwareDecode, int bitrate)
     {
         using var encoder = new H264Encoder(null, w, h, hardware: hardwareEncode, fps: 30, bitrate: bitrate);
         using var decoder = new H264Decoder(w, h, hardware: hardwareDecode);
@@ -432,7 +434,7 @@ internal static class OfficeTextQuality
             EvaluateMetrics(srcBgra, lastBgra, w, h));
     }
 
-    static CodecPathSample MeasureHybridRegionPatchOn1080p(byte[] srcBgra, int w, int h, int dpi)
+    private static CodecPathSample MeasureHybridRegionPatchOn1080p(byte[] srcBgra, int w, int h, int dpi)
     {
         // Base H.264 frame at 8 Mbps + lossless RDR1 compensation over active editor/text dirty region (~12% screen area)
         using var encoder = new H264Encoder(null, w, h, hardware: true, fps: 30, bitrate: 8_000_000);
@@ -468,7 +470,7 @@ internal static class OfficeTextQuality
             EvaluateMetrics(srcBgra, hybridSurface, w, h));
     }
 
-    static (TextQualityMetrics Settle0, TextQualityMetrics Settle6, int TransBytes, int SettleBytes, byte[] Settle0Bgra, byte[] Settle6Bgra)
+    private static (TextQualityMetrics Settle0, TextQualityMetrics Settle6, int TransBytes, int SettleBytes, byte[] Settle0Bgra, byte[] Settle6Bgra)
         MeasureStaticSettleTransition(byte[] targetBgra, int w, int h, int bitrate)
     {
         // Simulate switching from an active dark application workspace with UI chrome/cards to a full-screen ClearType document/spreadsheet.
@@ -508,7 +510,7 @@ internal static class OfficeTextQuality
         return (EvaluateMetrics(targetBgra, s0.Img, w, h), EvaluateMetrics(targetBgra, s6.Img, w, h), s6.TransLen, s6.ExtraLen, s0.Img, s6.Img);
     }
 
-    static List<ViewportScaleSample> MeasureViewportScalingMatrix(byte[] srcBgra, int w, int h)
+    private static List<ViewportScaleSample> MeasureViewportScalingMatrix(byte[] srcBgra, int w, int h)
     {
         var list = new List<ViewportScaleSample>();
         using var encoder = new H264Encoder(null, w, h, hardware: true, fps: 30, bitrate: 12_000_000);
@@ -548,7 +550,7 @@ internal static class OfficeTextQuality
         }
     }
 
-    static byte[] RenderWithNativeD3D11(GpuVideoFrame surface, int clientWidth, int clientHeight, ViewportOptions viewport, out double steadyDrawMs)
+    private static byte[] RenderWithNativeD3D11(GpuVideoFrame surface, int clientWidth, int clientHeight, ViewportOptions viewport, out double steadyDrawMs)
     {
         nint parent = CreateTestHostWindow(clientWidth + 32, clientHeight + 64);
         nint child = 0;
@@ -568,7 +570,7 @@ internal static class OfficeTextQuality
         }
     }
 
-    static byte[] BuildReferenceViewport(byte[] srcBgra, int srcW, int srcH, int clientW, int clientH, ViewportOptions opts)
+    private static byte[] BuildReferenceViewport(byte[] srcBgra, int srcW, int srcH, int clientW, int clientH, ViewportOptions opts)
     {
         var layout = VideoViewport.Calculate(clientW, clientH, srcW, srcH, opts);
         if (layout.SourceWidth == layout.DestinationWidth && layout.SourceHeight == layout.DestinationHeight &&
@@ -721,7 +723,7 @@ internal static class OfficeTextQuality
             Math.Round(legacyColored > 0 ? (double)legacyColorErr / (3.0 * legacyColored) : 0, 3));
     }
 
-    static byte[] RenderReference()
+    private static byte[] RenderReference()
     {
         var bitmap = RenderReferenceBitmap();
         var pixels = new byte[Width * Height * 4];
@@ -758,7 +760,7 @@ internal static class OfficeTextQuality
         return bitmap;
     }
 
-    static byte[] RenderWpfDirectWriteDesktop(int w, int h, int dpi)
+    private static byte[] RenderWpfDirectWriteDesktop(int w, int h, int dpi)
     {
         double scale = dpi / 96.0;
         double dipW = w / scale, dipH = h / scale;
@@ -803,7 +805,7 @@ internal static class OfficeTextQuality
         return bgra;
     }
 
-    static byte[] RenderWin32ClearTypeDesktop(int w, int h, int dpi)
+    private static byte[] RenderWin32ClearTypeDesktop(int w, int h, int dpi)
     {
         double s = dpi / 96.0;
         int Scale(int px) => Math.Max(8, (int)Math.Round(px * s));
@@ -933,7 +935,7 @@ internal static class OfficeTextQuality
         }
     }
 
-    static void SaveBgraPng(string path, byte[] bgra, int width, int height)
+    private static void SaveBgraPng(string path, byte[] bgra, int width, int height)
     {
         var bmp = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, bgra, width * 4);
         var encoder = new PngBitmapEncoder();
@@ -942,7 +944,7 @@ internal static class OfficeTextQuality
         encoder.Save(fs);
     }
 
-    static void SaveNv12PlaneSheetPng(string path, byte[] nv12, int width, int height)
+    private static void SaveNv12PlaneSheetPng(string path, byte[] nv12, int width, int height)
     {
         // Left half: full-res Y luma; Right half: 2x nearest-expanded false-color Cb/Cr visualization
         byte[] vis = new byte[width * height * 4];
@@ -969,7 +971,7 @@ internal static class OfficeTextQuality
         SaveBgraPng(path, vis, width, height);
     }
 
-    static void SaveZoomedComparisonStripPng(string path, int srcW, int srcH, Int32Rect roi, int zoomFactor, params (string Label, byte[] Pixels)[] panels)
+    private static void SaveZoomedComparisonStripPng(string path, int srcW, int srcH, Int32Rect roi, int zoomFactor, params (string Label, byte[] Pixels)[] panels)
     {
         int headerH = 34;
         int pad = 12;
@@ -1028,7 +1030,7 @@ internal static class OfficeTextQuality
         png.Save(fs);
     }
 
-    static string BuildMarkdownReport(
+    private static string BuildMarkdownReport(
         string liveCaptureStatus,
         string codecCapsJson,
         TextQualityMetrics legacyGpuColor,
@@ -1083,12 +1085,12 @@ internal static class OfficeTextQuality
         return sb.ToString();
     }
 
-    static uint Rgb(byte r, byte g, byte b) => (uint)(r | (g << 8) | (b << 16));
+    private static uint Rgb(byte r, byte g, byte b) => (uint)(r | (g << 8) | (b << 16));
 
-    static nint CreateClearTypeFont(int height, string family) =>
+    private static nint CreateClearTypeFont(int height, string family) =>
         CreateFontW(height, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5 /* CLEARTYPE_QUALITY */, 0, family);
 
-    static nint CreateTestHostWindow(int width, int height)
+    private static nint CreateTestHostWindow(int width, int height)
     {
         nint hwnd = CreateWindowExW(0, "STATIC", "RelaxDesk Text Quality Offscreen Host",
             0x00CF0000 | 0x02000000 /* WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN */,
@@ -1098,7 +1100,7 @@ internal static class OfficeTextQuality
         return hwnd;
     }
 
-    static void PumpPendingMessages()
+    private static void PumpPendingMessages()
     {
         while (PeekMessageW(out var msg, 0, 0, 0, 1))
         {
@@ -1108,7 +1110,7 @@ internal static class OfficeTextQuality
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Bitmapinfoheader
+    private struct Bitmapinfoheader
     {
         public uint biSize;
         public int biWidth, biHeight;
@@ -1119,32 +1121,55 @@ internal static class OfficeTextQuality
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Rect { public int Left, Top, Right, Bottom; }
+    private struct Rect { public int Left, Top, Right, Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Msg { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public int ptX, ptY; }
+    private struct Msg { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public int ptX, ptY; }
 
-    [DllImport("gdi32.dll")] static extern nint CreateCompatibleDC(nint hdc);
-    [DllImport("gdi32.dll")] static extern bool DeleteDC(nint hdc);
-    [DllImport("gdi32.dll")] static extern nint CreateDIBSection(nint hdc, ref Bitmapinfoheader pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
-    [DllImport("gdi32.dll")] static extern nint SelectObject(nint hdc, nint h);
-    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint ho);
-    [DllImport("gdi32.dll")] static extern nint CreateSolidBrush(uint color);
-    [DllImport("gdi32.dll")] static extern nint CreatePen(int iStyle, int cWidth, uint color);
-    [DllImport("gdi32.dll")] static extern bool MoveToEx(nint hdc, int x, int y, nint lppt);
-    [DllImport("gdi32.dll")] static extern bool LineTo(nint hdc, int x, int y);
-    [DllImport("gdi32.dll")] static extern int SetBkMode(nint hdc, int mode);
-    [DllImport("gdi32.dll")] static extern uint SetTextColor(nint hdc, uint color);
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern nint CreateFontW(int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight, uint bItalic, uint bUnderline, uint bStrikeOut, uint iCharSet, uint iOutPrecision, uint iClipPrecision, uint iQuality, uint iPitchAndFamily, string pszFaceName);
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern bool TextOutW(nint hdc, int x, int y, string lpString, int c);
-    [DllImport("gdi32.dll")] static extern bool GdiFlush();
-    [DllImport("user32.dll")] static extern int FillRect(nint hDc, ref Rect lprc, nint hbr);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint CreateWindowExW(uint exStyle, string className, string windowName, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
-    [DllImport("user32.dll")] static extern bool ShowWindow(nint hWnd, int nCmdShow);
-    [DllImport("user32.dll")] static extern bool MoveWindow(nint hWnd, int x, int y, int width, int height, bool repaint);
-    [DllImport("user32.dll")] static extern bool DestroyWindow(nint hWnd);
-    [DllImport("user32.dll")] static extern bool PeekMessageW(out Msg lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
-    [DllImport("user32.dll")] static extern bool TranslateMessage(ref Msg lpMsg);
-    [DllImport("user32.dll")] static extern nint DispatchMessageW(ref Msg lpMsg);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern nint GetModuleHandleW(string? lpModuleName);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleDC(nint hdc);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(nint hdc);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateDIBSection(nint hdc, ref Bitmapinfoheader pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
+    [DllImport("gdi32.dll")]
+    private static extern nint SelectObject(nint hdc, nint h);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint ho);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateSolidBrush(uint color);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreatePen(int iStyle, int cWidth, uint color);
+    [DllImport("gdi32.dll")]
+    private static extern bool MoveToEx(nint hdc, int x, int y, nint lppt);
+    [DllImport("gdi32.dll")]
+    private static extern bool LineTo(nint hdc, int x, int y);
+    [DllImport("gdi32.dll")]
+    private static extern int SetBkMode(nint hdc, int mode);
+    [DllImport("gdi32.dll")]
+    private static extern uint SetTextColor(nint hdc, uint color);
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint CreateFontW(int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight, uint bItalic, uint bUnderline, uint bStrikeOut, uint iCharSet, uint iOutPrecision, uint iClipPrecision, uint iQuality, uint iPitchAndFamily, string pszFaceName);
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool TextOutW(nint hdc, int x, int y, string lpString, int c);
+    [DllImport("gdi32.dll")]
+    private static extern bool GdiFlush();
+    [DllImport("user32.dll")]
+    private static extern int FillRect(nint hDc, ref Rect lprc, nint hbr);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint CreateWindowExW(uint exStyle, string className, string windowName, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
+    [DllImport("user32.dll")]
+    private static extern bool MoveWindow(nint hWnd, int x, int y, int width, int height, bool repaint);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(nint hWnd);
+    [DllImport("user32.dll")]
+    private static extern bool PeekMessageW(out Msg lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref Msg lpMsg);
+    [DllImport("user32.dll")]
+    private static extern nint DispatchMessageW(ref Msg lpMsg);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint GetModuleHandleW(string? lpModuleName);
 }

@@ -1,6 +1,7 @@
 using System.Text;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Input;
 
 public sealed record RemoteInput(string Kind,int VirtualKey=0,int ScanCode=0,bool Extended=false,bool Up=false,
     int RepeatCount=1,bool Repeat=false,int X=0,int Y=0,int Button=0,int WheelX=0,int WheelY=0,string? Text=null,int Display=0)
@@ -11,7 +12,7 @@ public sealed record RemoteInput(string Kind,int VirtualKey=0,int ScanCode=0,boo
 public static class InputProtocol
 {
     public const int Version=2,MaximumTextUnits=1024,MaximumRepeat=32,MaximumMessageRepeats=1024;
-    static readonly UTF8Encoding Utf8=new(false,true);
+    private static readonly UTF8Encoding Utf8=new(false,true);
     public static bool TextValid(string? text)
     {
         if(text is not {Length:>0 and <=MaximumTextUnits}||text.Any(c=>c=='\0'||c<32&&c is not ('\r' or '\n' or '\t')))return false;
@@ -58,8 +59,8 @@ public static class InputProtocol
 // physical key/button. No text/composition contents are retained here.
 public sealed class PressedRemoteInputs
 {
-    readonly List<RemoteInput> _held=[];
-    static bool Same(RemoteInput a,RemoteInput b)=>a.Kind==b.Kind&&(a.Kind=="button"?a.Button==b.Button:a.ScanCode!=0&&b.ScanCode!=0?a.ScanCode==b.ScanCode&&a.Extended==b.Extended:a.ScanCode==b.ScanCode&&a.VirtualKey==b.VirtualKey&&a.Extended==b.Extended);
+    private readonly List<RemoteInput> _held=[];
+    private static bool Same(RemoteInput a,RemoteInput b)=>a.Kind==b.Kind&&(a.Kind=="button"?a.Button==b.Button:a.ScanCode!=0&&b.ScanCode!=0?a.ScanCode==b.ScanCode&&a.Extended==b.Extended:a.ScanCode==b.ScanCode&&a.VirtualKey==b.VirtualKey&&a.Extended==b.Extended);
     public int Count=>_held.Count;
     public bool IsKeyHeld(int virtualKey)=>_held.Any(input=>input.Kind=="key"&&input.VirtualKey==virtualKey);
     public void Update(RemoteInput input)

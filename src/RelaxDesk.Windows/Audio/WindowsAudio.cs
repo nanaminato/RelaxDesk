@@ -1,34 +1,38 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Audio;
 
 // Apartment-owned WASAPI shared streams. Create/use/dispose on one dedicated STA.
 // Host authorization and transport belong to the caller; construction opens a device.
 public sealed partial class WindowsAudio:IAudioEndpoint
 {
     private const long SharedMicrophoneBuffer100Ns = 2_500_000;
-    readonly int _owner=Environment.CurrentManagedThreadId;
-    readonly bool _capture, _microphone;
-    readonly bool _exclusive;
-    readonly string? _selectedDevice;
-    int SampleBytes => _microphone ? 2 : AudioProtocol.FrameBytes;
-    object? _enumeratorObject,_clientObject,_service;
-    IAudioClock? _renderClock;
-    ulong _renderFrequency;
-    IMMDevice? _device;IAudioClient? _client;uint _capacity;bool _started,_disposed;
-    SafeWaitHandle? _captureEvent;
-    nint _audioScheduling;
-    long _sequence;
-    bool _microphoneTimestampFallback;
+    private readonly int _owner=Environment.CurrentManagedThreadId;
+    private readonly bool _capture, _microphone;
+    private readonly bool _exclusive;
+    private readonly string? _selectedDevice;
+    private int SampleBytes => _microphone ? 2 : AudioProtocol.FrameBytes;
+    private object? _enumeratorObject,_clientObject,_service;
+    private IAudioClock? _renderClock;
+    private ulong _renderFrequency;
+    private IMMDevice? _device;
+    private IAudioClient? _client;
+    private uint _capacity;
+    private bool _started,_disposed;
+    private SafeWaitHandle? _captureEvent;
+    private nint _audioScheduling;
+    private long _sequence;
+    private bool _microphoneTimestampFallback;
     public string DeviceId{get;private set;}="";
     internal uint CaptureBufferFrames => _capacity;
     internal bool HasAudioScheduling => _audioScheduling != 0;
     public WindowsAudio(bool capture) : this(capture, microphone: false, null) { }
 
-    WindowsAudio(bool capture, bool microphone, string? deviceId, EventWaitHandle? captureReady = null,
+    private WindowsAudio(bool capture, bool microphone, string? deviceId, EventWaitHandle? captureReady = null,
         bool raw = false, bool exclusive = false)
     {
         if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)throw new InvalidOperationException("Audio requires an owned STA thread");
@@ -108,15 +112,18 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         }
         catch{Dispose();throw;}
     }
-    void Guard(bool checkDesktop = true)
+
+    private void Guard(bool checkDesktop = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_owner != Environment.CurrentManagedThreadId)
             throw new InvalidOperationException("Audio apartment changed");
         if (checkDesktop) WindowsSessionAccess.EnsureAllowed();
     }
-    static void Check(int result){Marshal.ThrowExceptionForHR(result);}
-    static void Check(int result, string operation)
+
+    private static void Check(int result){Marshal.ThrowExceptionForHR(result);}
+
+    private static void Check(int result, string operation)
     {
         if (result < 0 && Marshal.GetExceptionForHR(result) is { } error)
         {
@@ -143,7 +150,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         return packet is { } value ? new(++_sequence, value.Timestamp100ns, value.Discontinuity || _sequence == 1, value.Samples) : null;
     }
 
-    unsafe (long Timestamp100ns, bool Discontinuity, T[] Samples)? ReadCapture<T>(int elementsPerFrame,
+    private unsafe (long Timestamp100ns, bool Discontinuity, T[] Samples)? ReadCapture<T>(int elementsPerFrame,
         Action<MicrophonePacketTiming>? observe = null) where T : unmanaged
     {
         long readStarted = observe is null ? 0 : Stopwatch.GetTimestamp();
@@ -270,15 +277,16 @@ public sealed partial class WindowsAudio:IAudioEndpoint
     private static extern bool AvRevertMmThreadCharacteristics(nint handle);
 
     [ComImport, Guid("CD63314F-3FBA-4A1B-812C-EF96358728E7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IAudioClock
+    private interface IAudioClock
     {
         [PreserveSig] int GetFrequency(out ulong frequency);
         [PreserveSig] int GetPosition(out ulong position, out ulong qpcPosition);
     }
 
-    [StructLayout(LayoutKind.Sequential,Pack=2)] struct WaveFormat{public ushort Tag,Channels;public uint Rate,AverageBytes;public ushort Align,Bits,Extra;}
+    [StructLayout(LayoutKind.Sequential,Pack=2)]
+    private struct WaveFormat{public ushort Tag,Channels;public uint Rate,AverageBytes;public ushort Align,Bits,Extra;}
     [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMMDeviceEnumerator
+    private interface IMMDeviceEnumerator
     {
         [PreserveSig]int EnumAudioEndpoints(int flow,uint mask,out IMMDeviceCollection collection);
         [PreserveSig]int GetDefaultAudioEndpoint(int flow,int role,out IMMDevice endpoint);
@@ -287,7 +295,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         [PreserveSig]int UnregisterEndpointNotificationCallback(nint callback);
     }
     [ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMMDevice
+    private interface IMMDevice
     {
         [PreserveSig]int Activate(ref Guid iid,uint context,nint parameters,[MarshalAs(UnmanagedType.IUnknown)]out object instance);
         [PreserveSig]int OpenPropertyStore(uint access,out IPropertyStore store);
@@ -295,7 +303,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         [PreserveSig]int GetState(out uint state);
     }
     [ComImport,Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IAudioClient
+    private interface IAudioClient
     {
         [PreserveSig]int Initialize(int mode,uint flags,long duration,long periodicity,ref WaveFormat format,nint session);
         [PreserveSig]int GetBufferSize(out uint frames);
@@ -309,10 +317,10 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         [PreserveSig]int GetService(ref Guid iid,[MarshalAs(UnmanagedType.IUnknown)]out object instance);
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct AudioClientProperties { public uint Size; public int IsOffload, Category; public uint Options; }
+    private struct AudioClientProperties { public uint Size; public int IsOffload, Category; public uint Options; }
 
     [ComImport, Guid("726778CD-F60A-4EDA-82DE-E47610CD78AA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IAudioClient2
+    private interface IAudioClient2
     {
         // IAudioClient vtable precedes the IAudioClient2 methods.
         [PreserveSig] int Initialize(int mode, uint flags, long duration, long periodicity, ref WaveFormat format, nint session);
@@ -332,14 +340,14 @@ public sealed partial class WindowsAudio:IAudioEndpoint
     }
 
     [ComImport,Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IAudioCaptureClient
+    private interface IAudioCaptureClient
     {
         [PreserveSig]int GetBuffer(out nint data,out uint frames,out uint flags,out ulong position,out ulong clock);
         [PreserveSig]int ReleaseBuffer(uint frames);
         [PreserveSig]int GetNextPacketSize(out uint frames);
     }
     [ComImport,Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IAudioRenderClient
+    private interface IAudioRenderClient
     {
         [PreserveSig]int GetBuffer(uint frames,out nint data);
         [PreserveSig]int ReleaseBuffer(uint frames,uint flags);

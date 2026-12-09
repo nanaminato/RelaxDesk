@@ -1,14 +1,16 @@
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+
+namespace RelaxDesk.Windows.Audio;
 
 // All stages use the Host's PCM timestamps. Aggregate records with matching
 // session, stage and window, including fragments emitted after reattachment.
 internal sealed class AudioFrameWindows(string stage, Action<string> log)
 {
     public const long WindowTicks = 100_000_000;
-    const long TicksPerSecond = 10_000_000;
-    const int SampleRate = RelaxDesk.Core.AudioProtocol.Rate;
-    long _window = -1;
-    int _frames;
+    private const long TicksPerSecond = 10_000_000;
+    private const int SampleRate = AudioProtocol.Rate;
+    private long _window = -1;
+    private int _frames;
 
     public void Advance(long timestamp)
     {
@@ -47,9 +49,9 @@ internal sealed class AudioFrameWindows(string stage, Action<string> log)
 // A write attempt is attributed to the window of its first PCM frame.
 internal sealed class AudioWriteWindows(Action<string> log)
 {
-    long _window = -1;
-    long _totalUs, _maxUs;
-    int _attempts, _failed, _over20Ms, _over50Ms;
+    private long _window = -1;
+    private long _totalUs, _maxUs;
+    private int _attempts, _failed, _over20Ms, _over50Ms;
 
     public void Add(long timestamp, TimeSpan elapsed, bool completed)
     {

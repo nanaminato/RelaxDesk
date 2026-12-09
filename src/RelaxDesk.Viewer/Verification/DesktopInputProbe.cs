@@ -3,16 +3,16 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Input;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 // Opt-in input target for physical acceptance on the Host console.
 internal sealed class DesktopInputProbe : Window
 {
     internal const string MouseReadySuffix = " · 指针已就位";
-    readonly WindowsInputToken _token;
-    int _keyDowns, _keyUps, _buttonDowns, _buttonUps;
+    private readonly WindowsInputToken _token;
+    private int _keyDowns, _keyUps, _buttonDowns, _buttonUps;
 
     internal DesktopInputProbeResult Result => new(_token.Elevated, _token.IntegrityRid, _keyDowns, _keyUps, _buttonDowns, _buttonUps);
     internal Button Target { get; }

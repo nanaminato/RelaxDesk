@@ -1,9 +1,9 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using RelaxDesk.Core.Connection;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Rendezvous;
 
 public sealed class DeviceDirectoryClient : IDisposable
 {
@@ -11,9 +11,9 @@ public sealed class DeviceDirectoryClient : IDisposable
         error.HttpRequestError == HttpRequestError.SecureConnectionError ||
         error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
 
-    readonly Uri _server;
-    readonly Guid _expectedServerId;
-    readonly HttpClient _http;
+    private readonly Uri _server;
+    private readonly Guid _expectedServerId;
+    private readonly HttpClient _http;
 
     public DeviceDirectoryClient(DeviceDirectorySettings settings) :
         this(settings.Origin, settings.ServerId, DeviceDirectoryTls.Handler(settings))
@@ -79,7 +79,7 @@ public sealed class DeviceDirectoryClient : IDisposable
         return entry;
     }
 
-    async Task<DeviceDirectoryRegistration?> Prove(ECDsa key, DeviceDirectoryChallengeRequest request, CancellationToken cancellation)
+    private async Task<DeviceDirectoryRegistration?> Prove(ECDsa key, DeviceDirectoryChallengeRequest request, CancellationToken cancellation)
     {
         if (!DeviceDirectoryProtocol.IsChallengeRequest(request)) throw new ArgumentException("Invalid directory proof input");
         var challenge = await Send<DeviceDirectoryChallenge>("v1/directory/challenge", request, null, cancellation);
@@ -91,12 +91,12 @@ public sealed class DeviceDirectoryClient : IDisposable
         return registration;
     }
 
-    void VerifyServer(Guid serverId)
+    private void VerifyServer(Guid serverId)
     {
         if (serverId != _expectedServerId) throw new AuthenticationException("Unexpected directory server ID");
     }
 
-    async Task<T?> Send<T>(string path, object? payload, HttpStatusCode? missing, CancellationToken cancellation) where T : class
+    private async Task<T?> Send<T>(string path, object? payload, HttpStatusCode? missing, CancellationToken cancellation) where T : class
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));

@@ -1,7 +1,7 @@
 using System.Text.Json;
-using RelaxDesk.Session;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.Service;
+namespace RelaxDesk.Service.Setup;
 
 internal static class SetupCommands
 {

@@ -4,27 +4,31 @@ using System.Net.Sockets;
 using System.Threading.Channels;
 
 // Forwards opaque encrypted UDP between a loopback viewer and host.
+namespace RelaxDesk.Smoke.Network;
+
 internal sealed class UdpLossRelay : IAsyncDisposable
 {
-    sealed record DownstreamProfile(TimeSpan Delay, int DropEvery, double LossProbability, NetworkImpairmentRelay.SharedBudget? Budget);
-    readonly record struct DelayedDatagram(byte[] Bytes, IPEndPoint Viewer, long ReadyAt,
+    private sealed record DownstreamProfile(TimeSpan Delay, int DropEvery, double LossProbability, NetworkImpairmentRelay.SharedBudget? Budget);
+
+    private readonly record struct DelayedDatagram(byte[] Bytes, IPEndPoint Viewer, long ReadyAt,
         NetworkImpairmentRelay.SharedBudget? Budget);
-    readonly UdpClient _socket = new(new IPEndPoint(IPAddress.Loopback, 0));
-    readonly CancellationTokenSource _lifetime = new();
-    readonly Task _forward;
-    readonly Task? _delayedForward;
-    readonly Channel<DelayedDatagram>? _delayed;
-    const int ProfileLossSeed = 8402;
-    readonly Random _profileLoss = new(ProfileLossSeed);
-    DownstreamProfile _profile;
-    volatile bool _shaping;
-    NetworkImpairmentRelay.SharedBudget? _sharedDownstream;
-    long _downstreamBytes;
-    int _sent;
-    int _dropped;
-    int _delayQueueDrops;
-    int _shaped;
-    int _reorderedPairs;
+
+    private readonly UdpClient _socket = new(new IPEndPoint(IPAddress.Loopback, 0));
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly Task _forward;
+    private readonly Task? _delayedForward;
+    private readonly Channel<DelayedDatagram>? _delayed;
+    private const int ProfileLossSeed = 8402;
+    private readonly Random _profileLoss = new(ProfileLossSeed);
+    private DownstreamProfile _profile;
+    private volatile bool _shaping;
+    private NetworkImpairmentRelay.SharedBudget? _sharedDownstream;
+    private long _downstreamBytes;
+    private int _sent;
+    private int _dropped;
+    private int _delayQueueDrops;
+    private int _shaped;
+    private int _reorderedPairs;
 
     public const int ShapedBytesPerSecond = 512 * 1024;
 
@@ -51,7 +55,7 @@ internal sealed class UdpLossRelay : IAsyncDisposable
     public long DownstreamBytes => Interlocked.Read(ref _downstreamBytes);
     public void EnableLoss(int every = 4) => SetDownstreamLoss(every);
     public void DisableLoss() => SetDownstreamLoss(0);
-    void SetDownstreamLoss(int every) => Volatile.Write(ref _profile, Volatile.Read(ref _profile) with { DropEvery = every });
+    private void SetDownstreamLoss(int every) => Volatile.Write(ref _profile, Volatile.Read(ref _profile) with { DropEvery = every });
 
     public void ConfigureDownstream(TimeSpan delay, double lossProbability = 0, NetworkImpairmentRelay.SharedBudget? budget = null)
     {
@@ -68,7 +72,7 @@ internal sealed class UdpLossRelay : IAsyncDisposable
         _shaping = true;
     }
 
-    async Task Forward(IPEndPoint host)
+    private async Task Forward(IPEndPoint host)
     {
         IPEndPoint? viewer = null;
         byte[]? held = null;
@@ -139,7 +143,7 @@ internal sealed class UdpLossRelay : IAsyncDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    async Task SendDelayed()
+    private async Task SendDelayed()
     {
         var ct = _lifetime.Token;
         try

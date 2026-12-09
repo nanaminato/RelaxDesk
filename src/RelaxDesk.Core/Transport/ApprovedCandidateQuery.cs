@@ -2,8 +2,11 @@ using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public static class ApprovedCandidateQuery
 {

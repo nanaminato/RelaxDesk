@@ -1,29 +1,31 @@
 using System.Buffers.Binary;
+using RelaxDesk.Core.Media;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 // Datagram authentication, connection binding, pacing and socket lifetime are
 // owned by the transport supplying these delegates.
 public sealed class DatagramVideoChannel : IVideoFrameChannel
 {
-    static readonly byte[] Heartbeat = [0x52, 0x44, 0x48, 0x31]; // RDH1
-    const uint HeartbeatMagic = 0x31484452; // RDH1
+    private static readonly byte[] Heartbeat = [0x52, 0x44, 0x48, 0x31]; // RDH1
+    private const uint HeartbeatMagic = 0x31484452; // RDH1
     public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromMilliseconds(750);
     public static readonly TimeSpan SilenceLimit = TimeSpan.FromSeconds(3);
-    const uint Magic = 0x31464452; // RDF1
-    const int HeaderSize = 20;
-    const int MaxFrameBytes = 8 * 1024 * 1024;
-    const int MaxPending = 4;
-    static readonly TimeSpan AssemblyLifetime = TimeSpan.FromMilliseconds(150);
-    enum RetirementReason { Expired, Capacity, NewerFrameCompleted }
+    private const uint Magic = 0x31464452; // RDF1
+    private const int HeaderSize = 20;
+    private const int MaxFrameBytes = 8 * 1024 * 1024;
+    private const int MaxPending = 4;
+    private static readonly TimeSpan AssemblyLifetime = TimeSpan.FromMilliseconds(150);
 
-    sealed class Assembly(int bytes, int fragments, long started, MediaFrame? frame)
+    private enum RetirementReason { Expired, Capacity, NewerFrameCompleted }
+
+    private sealed class Assembly(int bytes, int fragments, long started, MediaFrame? frame)
     {
-        const int FragmentsPerBlock = 8;
+        private const int FragmentsPerBlock = 8;
         public readonly int Length = bytes;
         public MediaFrame? Frame { get; private set; } = frame;
         // Allocate a block only when one of its fragments arrives before the header.
-        byte[]?[]? _earlyBlocks = frame is null ? new byte[(fragments + FragmentsPerBlock - 1) / FragmentsPerBlock][] : null;
+        private byte[]?[]? _earlyBlocks = frame is null ? new byte[(fragments + FragmentsPerBlock - 1) / FragmentsPerBlock][] : null;
         public readonly bool[] Received = new bool[fragments];
         public readonly long Started = started;
         public int Count;
@@ -66,22 +68,22 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         }
     }
 
-    readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> _send;
-    readonly Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>> _receive;
-    readonly bool _displayGeneration, _videoGeneration;
-    readonly TimeProvider _clock;
-    readonly int _fragmentBytes;
-    readonly bool _detectSilence;
-    readonly Action? _missingTailDetected;
-    readonly Action<string>? _recoveryDiagnostic;
-    int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples;
-    long _receivedFragments;
-    readonly SortedList<long, Assembly> _pending = new(MaxPending);
-    long _retiredSequence, _lastSentSequence;
-    long _lastDelivered, _delivered, _missing, _discardedAssemblies, _probedTailSequence;
-    long _lastArrival, _lastMediaTimestamp;
-    double _arrivalJitter = double.NaN;
-    int _depth;
+    private readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> _send;
+    private readonly Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>> _receive;
+    private readonly bool _displayGeneration, _videoGeneration;
+    private readonly TimeProvider _clock;
+    private readonly int _fragmentBytes;
+    private readonly bool _detectSilence;
+    private readonly Action? _missingTailDetected;
+    private readonly Action<string>? _recoveryDiagnostic;
+    private int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples;
+    private long _receivedFragments;
+    private readonly SortedList<long, Assembly> _pending = new(MaxPending);
+    private long _retiredSequence, _lastSentSequence;
+    private long _lastDelivered, _delivered, _missing, _discardedAssemblies, _probedTailSequence;
+    private long _lastArrival, _lastMediaTimestamp;
+    private double _arrivalJitter = double.NaN;
+    private int _depth;
 
     public DatagramVideoStatistics ReadStatistics()
     {
@@ -158,7 +160,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         Interlocked.Exchange(ref _lastSentSequence, frame.Sequence);
     }
 
-    static Span<byte> CopyPart(ReadOnlySpan<byte> source, Span<byte> destination, scoped ref int skip)
+    private static Span<byte> CopyPart(ReadOnlySpan<byte> source, Span<byte> destination, scoped ref int skip)
     {
         if (destination.IsEmpty) return destination;
         if (skip >= source.Length)
@@ -233,7 +235,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         }
     }
 
-    static bool IsHeartbeat(ReadOnlySpan<byte> message, out long latestSequence)
+    private static bool IsHeartbeat(ReadOnlySpan<byte> message, out long latestSequence)
     {
         latestSequence = 0;
         if (message.Length is not (4 or 12) || BinaryPrimitives.ReadUInt32LittleEndian(message) != HeartbeatMagic)
@@ -246,7 +248,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         return true;
     }
 
-    MediaFrame? Add(ReadOnlySpan<byte> message)
+    private MediaFrame? Add(ReadOnlySpan<byte> message)
     {
         if (message.Length < HeaderSize || message.Length > HeaderSize + _fragmentBytes ||
             BinaryPrimitives.ReadUInt32LittleEndian(message) != Magic) return default;
@@ -302,14 +304,14 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         return assembly.Frame;
     }
 
-    MediaFrame ReadHeader(ReadOnlySpan<byte> fragment, long sequence, int bytes)
+    private MediaFrame ReadHeader(ReadOnlySpan<byte> fragment, long sequence, int bytes)
     {
         var header = MediaProtocol.ReadDatagramHeader(fragment, sequence, bytes, _displayGeneration,
             _videoGeneration, out int metadata, out int payload);
         return header with { Metadata = new byte[metadata], Data = new byte[payload] };
     }
 
-    void RetireThrough(long sequence, RetirementReason reason)
+    private void RetireThrough(long sequence, RetirementReason reason)
     {
         _retiredSequence = sequence;
         while (_pending.Count != 0 && _pending.GetKeyAtIndex(0) <= sequence)

@@ -1,20 +1,22 @@
 using RelaxDesk.SharedUI;
 using System.IO;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Diagnostics;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    ConnectionErrorDetails? _connectionError;
-    int _errorGeneration; bool _errorCopying;
-    readonly CancellationTokenSource _errorPanelLifetime = new();
-    Func<string, CancellationToken, Task>? _errorCopyForVerification;
-    void ConfigureErrorDetails()
+    private ConnectionErrorDetails? _connectionError;
+    private int _errorGeneration;
+    private bool _errorCopying;
+    private readonly CancellationTokenSource _errorPanelLifetime = new();
+    private Func<string, CancellationToken, Task>? _errorCopyForVerification;
+
+    private void ConfigureErrorDetails()
     {
         clearError.Click += (_, _) => ClearConnectionError(); copyError.Click += async (_, _) => await CopyConnectionError();
         errorReport.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy,
@@ -22,15 +24,18 @@ public sealed partial class ViewerWindow
             (_, args) => { args.CanExecute = _connectionError is not null && !_errorCopying && errorReport.SelectionLength > 0; args.Handled = true; }));
         Closed += (_, _) => _errorPanelLifetime.Cancel();
     }
-    void ClearConnectionError()
+
+    private void ClearConnectionError()
     { _connectionError = null; _errorGeneration++; errorReport.Clear(); errorDetails.IsExpanded = false; errorDetails.Visibility = Visibility.Collapsed; copyError.IsEnabled = false; copyErrorFeedback.Text = ""; }
-    void ShowConnectionError(Exception error, string stage)
+
+    private void ShowConnectionError(Exception error, string stage)
     {
         _connectionError = ConnectionErrorDetails.Capture(error, stage, DiagnosticCorrelation.Current);
         _errorGeneration++; errorReport.Text = _connectionError.Report(); errorDetails.Visibility = Visibility.Visible; errorDetails.IsExpanded = false;
         copyError.IsEnabled = !_errorCopying; copyErrorFeedback.Text = "";
     }
-    async Task CopyConnectionError(string? selection = null)
+
+    private async Task CopyConnectionError(string? selection = null)
     {
         if (_connectionError is null || _errorCopying || selection is { Length: 0 }) return;
         int generation = _errorGeneration; string report = selection ?? _connectionError.Report(); _errorCopying = true; copyError.IsEnabled = false;
@@ -52,7 +57,7 @@ public sealed partial class ViewerWindow
 
 internal static class DiagnosticClipboardCopy
 {
-    static int _active;
+    private static int _active;
     public static Task Write(string report, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -61,7 +66,7 @@ internal static class DiagnosticClipboardCopy
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var worker = new Thread(() =>
         {
-            try { ct.ThrowIfCancellationRequested(); Clipboard.SetDataObject(report, true); done.TrySetResult(); }
+            try { ct.ThrowIfCancellationRequested(); System.Windows.Clipboard.SetDataObject(report, true); done.TrySetResult(); }
             catch (Exception error) { done.TrySetException(error); }
             finally { Interlocked.Exchange(ref _active, 0); }
         }) { IsBackground = true,Name = "RelaxDesk diagnostic copy" };

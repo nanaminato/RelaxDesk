@@ -1,7 +1,8 @@
 using System.Buffers.Binary;
 using System.Security.Authentication;
+using RelaxDesk.Core.Connection;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Transport;
 
 public enum NetworkMode { Auto = 1, Tcp = 2, Udp = 3 }
 
@@ -14,8 +15,8 @@ public interface IQuicDatagrams : IDisposable
 
 public static class QuicDatagramAttachment
 {
-    const uint Request = 0x31425152; // RQB1
-    const uint Confirmation = 0x31435152; // RQC1
+    private const uint Request = 0x31425152; // RQB1
+    private const uint Confirmation = 0x31435152; // RQC1
     public static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(3);
 
     public static async Task<int> Connect(IQuicDatagrams quic, string ticket, CancellationToken cancellation)

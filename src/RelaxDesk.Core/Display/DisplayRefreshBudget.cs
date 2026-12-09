@@ -1,9 +1,9 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Display;
 
 public sealed class DisplayRefreshBudget
 {
-    readonly Queue<TimeSpan> _transitions=[];
-    TimeSpan _last;
+    private readonly Queue<TimeSpan> _transitions=[];
+    private TimeSpan _last;
     public bool TryBegin(TimeSpan elapsed)
     {
         if(elapsed<_last||elapsed<TimeSpan.Zero)throw new InvalidDataException("Topology clock moved backwards");_last=elapsed;

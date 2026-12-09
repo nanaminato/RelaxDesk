@@ -1,16 +1,17 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    sealed class QualityClock : TimeProvider
+    private sealed class QualityClock : TimeProvider
     {
-        long _value;
+        private long _value;
         public override long TimestampFrequency => 1000;
         public override long GetTimestamp() => _value;
         public void Advance() => _value += 1100;
@@ -68,9 +69,9 @@ public sealed partial class ViewerWindow
                 window.automaticQualityPreference.SelectedIndex = (int)AutomaticQualityPreference.Smoothness;
                 window.automaticResolutionReduction.IsChecked = true;
                 var capped = window._preferences with { VideoMaximumHeight = 720 };
-                Check(PreferredVideoSettings(capped, 1, true, out int? adaptiveHeight) is
+                Check(ViewerWindow.PreferredVideoSettings(capped, 1, true, out int? adaptiveHeight) is
                     { FramesPerSecond: 30, Bitrate: 8_000_000, MaximumHeight: 720 } && adaptiveHeight == 1080);
-                Check(PreferredVideoSettings(capped, 1, false, out adaptiveHeight).MaximumHeight is null && adaptiveHeight is null);
+                Check(ViewerWindow.PreferredVideoSettings(capped, 1, false, out adaptiveHeight).MaximumHeight is null && adaptiveHeight is null);
                 var devices = new SavedComputerStore(Path.Combine(fixtureDirectory, "devices.json"));
                 devices.Update(_ => new(SavedComputerStore.CurrentFormat, [
                     new(Guid.NewGuid(), "Software encoder", new("127.0.0.1", 45830), null, "", window._preferences, null, false, DateTimeOffset.UtcNow)

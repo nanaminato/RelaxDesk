@@ -1,8 +1,15 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Verification;
+
+namespace RelaxDesk.Smoke.Network;
 
 internal static class NetworkImpairmentSmoke
 {

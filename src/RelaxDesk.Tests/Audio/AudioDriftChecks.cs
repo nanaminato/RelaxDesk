@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+
+namespace RelaxDesk.Tests.Audio;
 
 internal static class AudioDriftChecks
 {
@@ -25,7 +27,7 @@ internal static class AudioDriftChecks
                 int bytes = drift.Correct(new(i + 1, (long)(now / sourceScale) + jitter, false, pcm), scratch);
                 rendered += bytes < 0 ? 960 : bytes / AudioProtocol.FrameBytes;
                 if (bytes > 0 && (MemoryMarshal.Cast<byte, short>(scratch)[0] != 1000 ||
-                    MemoryMarshal.Cast<byte, short>(scratch)[1] != -1200))
+                                  MemoryMarshal.Cast<byte, short>(scratch)[1] != -1200))
                     throw new IOException("Drift correction changed constant stereo levels");
             }
             double target = iterations * 960d * outputScale / sourceScale;

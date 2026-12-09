@@ -1,6 +1,7 @@
 using System.Net;
+using RelaxDesk.Session.Rdp;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Broker;
 
 internal sealed class RdpDirectAttempt(string id, AuthenticatedAgent requester, uint console, IPEndPoint originalPeer, Action checkPolicy)
 {
@@ -10,7 +11,7 @@ internal sealed class RdpDirectAttempt(string id, AuthenticatedAgent requester, 
     public TaskCompletionSource<bool> Outcome { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public uint Session => requester.Identity.SessionId;
     public bool Consumed => Volatile.Read(ref _consumed) != 0;
-    int _consumed;
+    private int _consumed;
 
     public bool Valid
     {

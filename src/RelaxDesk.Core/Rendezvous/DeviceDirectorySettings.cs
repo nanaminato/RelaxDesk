@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Rendezvous;
 
 public sealed record DeviceDirectorySettings(Uri Origin, Guid ServerId, string? CertificateSha256 = null)
 {

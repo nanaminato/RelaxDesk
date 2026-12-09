@@ -1,5 +1,7 @@
-using RelaxDesk.Core;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Windows.Connection;
+
+namespace RelaxDesk.Windows.Verification;
 
 public static class ConnectionHistoryContracts
 {

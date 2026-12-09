@@ -8,10 +8,14 @@ using Android.OS;
 using Android.Views;
 using Android.Views.InputMethods;
 using Android.Widget;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Mobile.Media;
 using System.Security.Authentication;
-using CoreRemoteInput = RelaxDesk.Core.RemoteInput;
+using CoreRemoteInput = RelaxDesk.Core.Input.RemoteInput;
 using Orientation = Android.Widget.Orientation;
 using Resource = RelaxDesk.Android.Resource;
 

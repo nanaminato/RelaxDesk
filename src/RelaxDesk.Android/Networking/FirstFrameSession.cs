@@ -1,7 +1,11 @@
 using System.Net;
 using System.Security.Authentication;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
 using RelaxDesk.Mobile.Media;
 
 namespace RelaxDesk.Mobile;

@@ -1,13 +1,16 @@
 using System.Diagnostics;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
-namespace RelaxDesk.Host;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Windows.Audio;
+
+namespace RelaxDesk.Host.Verification;
 
 internal sealed class TestAudioEndpoint:IAudioEndpoint
 {
-    readonly bool _fail;
+    private readonly bool _fail;
     public TestAudioEndpoint(bool fail){this._fail=fail;HostSessionLog.Write("test_audio_open");}
-    long _last,_sequence;bool _disposed;
+    private long _last,_sequence;
+    private bool _disposed;
     public bool IsDefaultDevice()=>!_disposed;
     public AudioFrame? Read()
     {

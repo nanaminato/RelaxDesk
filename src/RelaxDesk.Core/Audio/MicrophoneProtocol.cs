@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 public sealed record MicrophoneFrame(long Sequence, long Timestamp100Ns, byte[] Opus, bool Discontinuity = false)
 {
@@ -26,8 +26,8 @@ public static class MicrophoneProtocol
     public const int DefaultBitrate = 32000;
     public const int MaximumPacketBytes = 1275;
     public const int HeaderBytes = 24;
-    const uint Magic = 0x324D4452; // RDM2
-    const uint DiscontinuityFlag = 0x80000000;
+    private const uint Magic = 0x324D4452; // RDM2
+    private const uint DiscontinuityFlag = 0x80000000;
 
     public static async Task Write(Stream stream, MicrophoneFrame frame, CancellationToken cancellation = default)
     {
@@ -104,15 +104,15 @@ public enum MicrophonePlayout { Silence, Decode, Conceal }
 /// <summary>Bounded reorder buffer for one authorized capture epoch. Take is called every 20 ms.</summary>
 public sealed class MicrophoneJitterBuffer
 {
-    readonly object _sync = new();
-    readonly SortedDictionary<long, (MicrophoneFrame Frame, long ReceivedAt)> _packets = new();
-    readonly TimeProvider _clock;
-    static readonly TimeSpan MaximumAge = TimeSpan.FromMilliseconds(120);
-    readonly int _capacity, _prefill;
-    const int MaximumConsecutiveConcealment = 3;
-    long _next = 1, _newest, _newestCaptureTimestamp;
-    bool _playing;
-    int _missing;
+    private readonly object _sync = new();
+    private readonly SortedDictionary<long, (MicrophoneFrame Frame, long ReceivedAt)> _packets = new();
+    private readonly TimeProvider _clock;
+    private static readonly TimeSpan MaximumAge = TimeSpan.FromMilliseconds(120);
+    private readonly int _capacity, _prefill;
+    private const int MaximumConsecutiveConcealment = 3;
+    private long _next = 1, _newest, _newestCaptureTimestamp;
+    private bool _playing;
+    private int _missing;
 
     public MicrophoneJitterBuffer(int capacity = 6, int prefill = 2, TimeProvider? clock = null)
     {
@@ -133,7 +133,7 @@ public sealed class MicrophoneJitterBuffer
         return false;
     }
 
-    bool Push(MicrophoneFrame frame, bool takeOwnership)
+    private bool Push(MicrophoneFrame frame, bool takeOwnership)
     {
         MicrophoneProtocol.Validate(frame);
         lock (_sync)
@@ -226,14 +226,14 @@ public sealed class MicrophoneJitterBuffer
         }
     }
 
-    void DiscardFirst()
+    private void DiscardFirst()
     {
         var first = _packets.First();
         Array.Clear(first.Value.Frame.Opus);
         _packets.Remove(first.Key);
     }
 
-    void ClearPackets()
+    private void ClearPackets()
     {
         foreach (var packet in _packets.Values) Array.Clear(packet.Frame.Opus);
         _packets.Clear();

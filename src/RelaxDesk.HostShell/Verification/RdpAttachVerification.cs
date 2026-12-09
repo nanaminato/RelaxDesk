@@ -1,14 +1,17 @@
+using RelaxDesk.HostShell.Connection;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Principal;
 using System.Windows;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.HostShell.Services;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 /// <summary>
 /// Contract for the disconnect ->loopback attach ->broker-lease rebuild
@@ -18,13 +21,13 @@ namespace RelaxDesk.HostShell;
 /// </summary>
 internal static class RdpAttachVerification
 {
-    sealed class FakeDesktop
+    private sealed class FakeDesktop
     {
         public WindowsSessionSnapshot Value;
         public FakeDesktop(WindowsSessionSnapshot value) { Value = value; }
     }
 
-    sealed class Flag
+    private sealed class Flag
     {
         public volatile bool Value;
         public Flag(bool value) { Value = value; }
@@ -151,7 +154,7 @@ internal static class RdpAttachVerification
                         throw new IOException($"RDP attach expected one held client, attached={attached} released={released}");
                     Check(attached == 1 && released == 0);
                     Check(HasLog("service_lease_recovered") ||
-                        window.Host.LifecycleSnapshot().Any(line => line.Contains("service_lease_recovered", StringComparison.Ordinal)));
+                        Enumerable.Any<string>(window.Host.LifecycleSnapshot(), line => line.Contains("service_lease_recovered", StringComparison.Ordinal)));
                     string[] lifecycle = window.Host.LifecycleSnapshot();
                     int endedIndex = Array.FindIndex(lifecycle, line => line.Contains("service_lease_ended", StringComparison.Ordinal));
                     int attachIndex = Array.FindIndex(lifecycle, line => line.Contains("session_attach_ready", StringComparison.Ordinal));

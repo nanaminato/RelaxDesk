@@ -1,8 +1,8 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 internal sealed class OpusEncoder(int rate, int channels, int application) : IDisposable
 {
-    readonly OpusHandle _handle = OpusNative.Open(true, rate, channels, application);
+    private readonly OpusHandle _handle = OpusNative.Open(true, rate, channels, application);
 
     public void SetBitrate(int bitrate) => OpusNative.Check(OpusNative.SetEncoderControl(_handle, 4002, bitrate));
 
@@ -30,7 +30,7 @@ internal sealed class OpusEncoder(int rate, int channels, int application) : IDi
 
 internal sealed class OpusDecoder(int rate, int channels) : IDisposable
 {
-    readonly OpusHandle _handle = OpusNative.Open(false, rate, channels);
+    private readonly OpusHandle _handle = OpusNative.Open(false, rate, channels);
 
     public void Reset() => OpusNative.Check(OpusNative.ResetDecoder(_handle, 4028));
 

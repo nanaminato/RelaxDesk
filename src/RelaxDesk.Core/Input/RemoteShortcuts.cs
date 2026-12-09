@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Input;
 
 public enum RemoteShortcut { Copy, Paste, Cut, SelectAll, Undo, Redo, Save, Find, AddressBar, TaskManager, CloseWindow, SwitchWindow, Explorer, Desktop, Run }
 public readonly record struct KeyTransition(int Code, bool Up);

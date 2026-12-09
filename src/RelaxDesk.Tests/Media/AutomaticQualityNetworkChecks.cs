@@ -1,12 +1,15 @@
 using System.Text.Json;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Media;
+
+namespace RelaxDesk.Tests.Media;
 
 internal static class AutomaticQualityNetworkChecks
 {
-    const int WindowSeconds = 5, ImpairAt = 15, RecoverAt = 155, StopAt = 335, Ceiling = 8_000_000;
+    private const int WindowSeconds = 5, ImpairAt = 15, RecoverAt = 155, StopAt = 335, Ceiling = 8_000_000;
 
-    sealed record Profile(string Name, int BitsPerSecond, int ExtraLatencyMs, double PacketLoss);
-    sealed record Change(int Second, string Phase, int Fps, int Bitrate, int? Height);
+    private sealed record Profile(string Name, int BitsPerSecond, int ExtraLatencyMs, double PacketLoss);
+
+    private sealed record Change(int Second, string Phase, int Fps, int Bitrate, int? Height);
 
     public static int Run(bool report = false)
     {
@@ -62,7 +65,7 @@ internal static class AutomaticQualityNetworkChecks
                 if (policy.Observe(sample, current, 30, Ceiling, allowScaling: true) is not { } next) continue;
                 Check(second - lastChange >= 10);
                 Check(next.Bitrate is >= VideoSettingsProtocol.MinimumBitrate and <= Ceiling &&
-                    next.FramesPerSecond is >= 5 and <= 30 && next.Generation == current.Generation);
+                      next.FramesPerSecond is >= 5 and <= 30 && next.Generation == current.Generation);
                 changes.Add(new(second, impaired ? profile.Name : "LAN", next.FramesPerSecond, next.Bitrate, next.MaximumHeight));
                 lastChange = second;
                 current = next;

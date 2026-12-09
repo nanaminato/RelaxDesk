@@ -5,27 +5,34 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
-using RelaxDesk.Windows;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 internal static class TaskbarInputVerification
 {
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern nint FindWindow(string name,string? title);
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] static extern bool ShowWindow(nint window,int command);
-    [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(nint window, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
-    [StructLayout(LayoutKind.Sequential)] struct PropertyKey { public Guid Format; public uint Id; }
-    [StructLayout(LayoutKind.Explicit,Size=24)] struct PropVariant { [FieldOffset(0)] public ushort Type; [FieldOffset(8)] public nint Text; }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern nint FindWindow(string name,string? title);
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint window,int command);
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(nint window, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyKey { public Guid Format; public uint Id; }
+    [StructLayout(LayoutKind.Explicit,Size=24)]
+    private struct PropVariant { [FieldOffset(0)] public ushort Type; [FieldOffset(8)] public nint Text; }
     [ComImport,Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IPropertyStore
+    private interface IPropertyStore
     {
         uint GetCount(); void GetAt(uint index,out PropertyKey key); void GetValue(ref PropertyKey key,out PropVariant value);
         void SetValue(ref PropertyKey key,ref PropVariant value); void Commit();
     }
-    static void SetAppId(nint window,string? id)
+
+    private static void SetAppId(nint window,string? id)
     {
         Guid iid=typeof(IPropertyStore).GUID;
         Marshal.ThrowExceptionForHR(SHGetPropertyStoreForWindow(window,ref iid,out var store));
@@ -33,7 +40,8 @@ internal static class TaskbarInputVerification
         var value=new PropVariant{Type=(ushort)(id is null?0:31),Text=id is null?0:Marshal.StringToCoTaskMemUni(id)};
         try{store.SetValue(ref key,ref value);}finally{if(value.Text!=0)Marshal.FreeCoTaskMem(value.Text);Marshal.ReleaseComObject(store);}
     }
-    sealed class Target : Window
+
+    private sealed class Target : Window
     {
         public int Downs,Ups;
         public string AppId { get; }

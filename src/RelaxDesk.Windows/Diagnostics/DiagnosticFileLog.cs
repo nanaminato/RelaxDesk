@@ -2,20 +2,21 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Diagnostics;
 
 // Diagnostic text only: never pass protocol bodies, credentials or user content.
 // File work stays on one worker; callers never wait for disk or acquire its mutex.
 public sealed class DiagnosticFileLog : IAsyncDisposable
 {
-    sealed record Entry(string? Line, TaskCompletionSource? Barrier = null);
-    const int MaximumMessageCharacters = 2048;
-    readonly string _path;
-    readonly long _maximumBytes;
-    readonly int _archives;
-    readonly Channel<Entry> _queue;
-    readonly Task _worker;
-    long _dropped, _failures;
+    private sealed record Entry(string? Line, TaskCompletionSource? Barrier = null);
+
+    private const int MaximumMessageCharacters = 2048;
+    private readonly string _path;
+    private readonly long _maximumBytes;
+    private readonly int _archives;
+    private readonly Channel<Entry> _queue;
+    private readonly Task _worker;
+    private long _dropped, _failures;
     public string FilePath => _path;
     public long Dropped => Interlocked.Read(ref _dropped);
     public long FileFailures => Interlocked.Read(ref _failures);
@@ -54,7 +55,8 @@ public sealed class DiagnosticFileLog : IAsyncDisposable
         }
         catch (Exception error) when (error is OperationCanceledException or ChannelClosedException) { return false; }
     }
-    void Guard(string file)
+
+    private void Guard(string file)
     {
         if (Directory.Exists(file)) throw new IOException("Diagnostic file is a directory");
         for (string? current = file; current is not null; current = Path.GetDirectoryName(current))
@@ -63,8 +65,10 @@ public sealed class DiagnosticFileLog : IAsyncDisposable
             catch (FileNotFoundException) { } catch (DirectoryNotFoundException) { }
         }
     }
-    string Archive(int index) => _path + "." + index;
-    void Append(string line)
+
+    private string Archive(int index) => _path + "." + index;
+
+    private void Append(string line)
     {
         // Serialize rotation between processes sharing this same-user log path.
         string name = "Local\\RelaxDesk.Log." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_path.ToUpperInvariant())));
@@ -90,7 +94,8 @@ public sealed class DiagnosticFileLog : IAsyncDisposable
         }
         finally { mutex.ReleaseMutex(); }
     }
-    async Task Consume()
+
+    private async Task Consume()
     {
         await foreach (var entry in _queue.Reader.ReadAllAsync())
         {
@@ -110,13 +115,15 @@ public sealed class DiagnosticFileLog : IAsyncDisposable
 
 public static class DiagnosticCorrelation
 {
-    static readonly AsyncLocal<string?> CurrentCorrelation = new();
+    private static readonly AsyncLocal<string?> CurrentCorrelation = new();
     public static string Current => CurrentCorrelation.Value ?? "none";
     public static IDisposable Begin()
     {
         string? previous = CurrentCorrelation.Value; CurrentCorrelation.Value = Guid.NewGuid().ToString("N");
         return new Scope(previous);
     }
-    sealed class Scope(string? previous) : IDisposable
-    { bool _disposed; public void Dispose() { if (!_disposed) { CurrentCorrelation.Value = previous; _disposed = true; } } }
+
+    private sealed class Scope(string? previous) : IDisposable
+    {
+        private bool _disposed; public void Dispose() { if (!_disposed) { CurrentCorrelation.Value = previous; _disposed = true; } } }
 }

@@ -1,6 +1,7 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Clipboard;
 
 public interface ILocalFileClipboard
 {
@@ -15,16 +16,17 @@ public interface IFileClipboardPublisher
 }
 public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipboardPublisher
 {
-    readonly WindowsFileRoot? _clipboardFileRoot;
-    readonly Action<ClipboardFiles?>? _fileOffer;
-    readonly ClipboardFileSources? _fileSources;
-    readonly Action<LocalClipboardFiles>? _localFilesChanged;
-    readonly Action<ClipboardFiles, long>? _remoteFilesReceived;
-    long _observedClipboardVersion, _publishedFileVersion;
-    readonly object _fileCommandSync=new();
-    Action<ClipboardFormats>? _fileCommand;
-    Action? _cancelFileCommand;
-    async Task<T> ScheduleFileCommand<T>(Func<ClipboardFormats,T> operation,CancellationToken ct)
+    private readonly WindowsFileRoot? _clipboardFileRoot;
+    private readonly Action<ClipboardFiles?>? _fileOffer;
+    private readonly ClipboardFileSources? _fileSources;
+    private readonly Action<LocalClipboardFiles>? _localFilesChanged;
+    private readonly Action<ClipboardFiles, long>? _remoteFilesReceived;
+    private long _observedClipboardVersion, _publishedFileVersion;
+    private readonly object _fileCommandSync=new();
+    private Action<ClipboardFormats>? _fileCommand;
+    private Action? _cancelFileCommand;
+
+    private async Task<T> ScheduleFileCommand<T>(Func<ClipboardFormats,T> operation,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();var done=new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         Action cancel=()=>done.TrySetCanceled();
@@ -51,15 +53,17 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
         });
         return await done.Task.WaitAsync(ct);
     }
-    void RunFileCommand(ClipboardFormats formats)
+
+    private void RunFileCommand(ClipboardFormats formats)
     {
         Action<ClipboardFormats>? command;lock(_fileCommandSync){command=_fileCommand;_fileCommand=null;_cancelFileCommand=null;}command?.Invoke(formats);
     }
-    void CancelFileCommand(){lock(_fileCommandSync){_fileCommand=null;_cancelFileCommand?.Invoke();_cancelFileCommand=null;}}
+
+    private void CancelFileCommand(){lock(_fileCommandSync){_fileCommand=null;_cancelFileCommand?.Invoke();_cancelFileCommand=null;}}
     // Explorer, the RDP clipboard service or a clipboard manager can hold the
     // clipboard for a few milliseconds. File commands are interactive, so retry
     // briefly instead of failing a whole copy/paste.
-    bool TryOpenClipboard()
+    private bool TryOpenClipboard()
     {
         for(int attempt=0;attempt<10;attempt++)
         {
@@ -68,7 +72,8 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
         }
         return false;
     }
-    void ClearPublishedFiles()
+
+    private void ClearPublishedFiles()
     {
         if(_publishedFileVersion==0&&_publishedFileMarker is null)return;
         if(!TryOpenClipboard())return;
@@ -84,7 +89,8 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
         }
         finally{CloseClipboard();}
     }
-    ClipboardContentSnapshot ReadFileBaseline(ClipboardFormats formats)
+
+    private ClipboardContentSnapshot ReadFileBaseline(ClipboardFormats formats)
     {
         if(!ReadContent(formats,out var snapshot))throw new IOException("Clipboard is busy; copy again and retry");
         return snapshot;

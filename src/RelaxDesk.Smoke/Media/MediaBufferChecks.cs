@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.IO.Compression;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class MediaBufferChecks
 {
@@ -46,8 +49,8 @@ internal static class MediaBufferChecks
         byte[] tile = new byte[64 * 64 * 4];
         new Random(42).NextBytes(tile);
         for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x += 64)
-                tile.AsSpan(y % 64 * 64 * 4, 64 * 4).CopyTo(tiledNoise.AsSpan((y * width + x) * 4));
+        for (int x = 0; x < width; x += 64)
+            tile.AsSpan(y % 64 * 64 * 4, 64 * 4).CopyTo(tiledNoise.AsSpan((y * width + x) * 4));
         MeasureRgb("repeated_noise", tiledNoise);
         Console.WriteLine("PASS media buffer ownership, queue drop, decode failure return, and byte-exact RGB selection");
 
@@ -91,14 +94,14 @@ internal static class MediaBufferChecks
         }
     }
 
-    static void CheckRgbDelta(byte[] metadata)
+    private static void CheckRgbDelta(byte[] metadata)
     {
         const int width = 257, height = 193, period = 128;
         byte[] tile = new byte[period * period * 4], first = new byte[width * height * 4];
         new Random(13).NextBytes(tile);
         for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++)
-                tile.AsSpan(((y % period) * period + x % period) * 4, 4).CopyTo(first.AsSpan((y * width + x) * 4, 4));
+        for (int x = 0; x < width; x++)
+            tile.AsSpan(((y % period) * period + x % period) * 4, 4).CopyTo(first.AsSpan((y * width + x) * 4, 4));
         byte[] shifted = new byte[first.Length];
         first.AsSpan(width * 4 * 17).CopyTo(shifted);
         byte[] tiles = LosslessRgbTiles.TryEncode(first, width, height) ?? throw new IOException("Expected repeated RGB tiles");
@@ -152,14 +155,14 @@ internal static class MediaBufferChecks
             LosslessRgbDelta.TryEncode(current, previous, width, height, sequence) ?? throw new IOException("Expected RGB delta");
     }
 
-    static (long Bytes, double Milliseconds) Measure(int frames, Action<int> action)
+    private static (long Bytes, double Milliseconds) Measure(int frames, Action<int> action)
     {
         long bytes = GC.GetAllocatedBytesForCurrentThread(), started = Stopwatch.GetTimestamp();
         for (int i = 0; i < frames; i++) action(i);
         return ((GC.GetAllocatedBytesForCurrentThread() - bytes) / frames, Stopwatch.GetElapsedTime(started).TotalMilliseconds / frames);
     }
 
-    static void Check(bool condition)
+    private static void Check(bool condition)
     {
         if (!condition) throw new InvalidDataException("Media buffer contract failed");
     }

@@ -2,18 +2,20 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Devices;
 
 internal enum ComputerReachability { Unknown, Checking, Online, Offline, Unverified }
 
 internal sealed class ComputerPresence
 {
-    readonly Dictionary<Guid, (SavedComputer Device, ComputerReachability State, int Failures, TimeSpan? RoundTrip)> _states = [];
-    readonly SemaphoreSlim _scan = new(1, 1);
-    long _generation;
+    private readonly Dictionary<Guid, (SavedComputer Device, ComputerReachability State, int Failures, TimeSpan? RoundTrip)> _states = [];
+    private readonly SemaphoreSlim _scan = new(1, 1);
+    private long _generation;
 
     public void Invalidate()
     {
@@ -29,7 +31,7 @@ internal sealed class ComputerPresence
         _states.TryGetValue(device.Id, out var current) && SameAddress(device, current.Device)
             ? current.RoundTrip : null;
 
-    static bool SameAddress(SavedComputer device, SavedComputer other) =>
+    private static bool SameAddress(SavedComputer device, SavedComputer other) =>
         device.Endpoint == other.Endpoint && device.Relay == other.Relay &&
         device.PathPreference == other.PathPreference &&
         device.RequiredDirectEndpoint == other.RequiredDirectEndpoint &&
@@ -165,13 +167,13 @@ internal sealed class ComputerPresence
         }
     }
 
-    static ComputerReachability Best(ComputerReachability first, ComputerReachability second) =>
+    private static ComputerReachability Best(ComputerReachability first, ComputerReachability second) =>
         first == ComputerReachability.Online || second == ComputerReachability.Online ? ComputerReachability.Online :
         first == ComputerReachability.Unverified || second == ComputerReachability.Unverified ? ComputerReachability.Unverified :
         first == ComputerReachability.Unknown || second == ComputerReachability.Unknown ? ComputerReachability.Unknown :
         ComputerReachability.Offline;
 
-    static async Task<ComputerReachability> ProbeDirect(ConnectionEndpoint endpoint, string? pin, CancellationToken token,
+    private static async Task<ComputerReachability> ProbeDirect(ConnectionEndpoint endpoint, string? pin, CancellationToken token,
         Action<TimeSpan>? observeRoundTrip)
     {
         var result = await HostStatusProtocol.Probe(endpoint, pin, token);

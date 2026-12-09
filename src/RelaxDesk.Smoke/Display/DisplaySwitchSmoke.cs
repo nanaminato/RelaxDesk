@@ -1,15 +1,22 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Smoke.Display;
 
 internal static class DisplaySwitchSmoke
 {
-    sealed class DecoderWorker:IDisposable
+    private sealed class DecoderWorker:IDisposable
     {
-        readonly System.Collections.Concurrent.BlockingCollection<(MediaFrame Frame,TaskCompletionSource<bool> Done)> _queue=new(1);
-        readonly Task _worker;
+        private readonly System.Collections.Concurrent.BlockingCollection<(MediaFrame Frame,TaskCompletionSource<bool> Done)> _queue=new(1);
+        private readonly Task _worker;
         public int Generation;
         public DecoderWorker()=>_worker=Task.Factory.StartNew(()=>
         {
@@ -57,7 +64,7 @@ internal static class DisplaySwitchSmoke
                         catch (OperationCanceledException) when (drainStop.IsCancellationRequested) { }
                         catch (EndOfStreamException) { }
                         catch (IOException error) when (error.InnerException is SocketException
-                            { SocketErrorCode: SocketError.ConnectionAborted or SocketError.ConnectionReset }) { }
+                                                            { SocketErrorCode: SocketError.ConnectionAborted or SocketError.ConnectionReset }) { }
                     }
                     var videoDrain = DrainVideo();
                     var expectedEnd = sessionDeadline == "maximum" ? SessionEndReason.MaximumDuration : SessionEndReason.InputIdleTimeout;

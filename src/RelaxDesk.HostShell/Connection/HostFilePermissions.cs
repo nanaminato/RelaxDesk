@@ -1,22 +1,21 @@
-using RelaxDesk.SharedUI;
-using RelaxDesk.Core.Localization;
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    string? _selectedFileRoot;
-    void EnsureDefaultFileRoot()
+    private string? _selectedFileRoot;
+
+    private void EnsureDefaultFileRoot()
     {
         _selectedFileRoot = null;
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "Transfers");
         try
         {
             Directory.CreateDirectory(path);
-            _ = new RelaxDesk.Windows.WindowsFileRoot(path);
+            _ = new WindowsFileRoot(path);
             _selectedFileRoot = path;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

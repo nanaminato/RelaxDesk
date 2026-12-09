@@ -1,8 +1,10 @@
 using System.Windows;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
@@ -15,7 +17,7 @@ public sealed partial class ViewerWindow
         var directory = new DeviceDirectorySettings(new Uri("https://relay.example:8443"), Guid.NewGuid());
         var relay = new DeviceRelayTarget(directory, "920607170", new string('A', 64));
         var otherRelay = relay with { Directory = directory with { ServerId = Guid.NewGuid() } };
-        string relayKey = RelayStorageKey(relay);
+        string relayKey = ViewerWindow.RelayStorageKey(relay);
         int checks = 0;
         void Check(bool value) { if (!value) throw new InvalidOperationException($"Saved credential check {checks + 1} failed"); checks++; }
         window.Loaded += (_, _) =>
@@ -37,10 +39,10 @@ public sealed partial class ViewerWindow
                 Check(window.token.Password == password);
                 window.rememberCredentials.IsChecked = false;
                 Check(store.Read(endpoint) is null);
-                var target = new ConnectionTarget("127.0.0.2", 48200, false, "", password, [], UserName: "fixture-user");
+                var target = new ViewerWindow.ConnectionTarget("127.0.0.2", 48200, false, "", password, [], UserName: "fixture-user");
                 window.SaveConnectedCredential(target, remember: false);
                 Check(store.Read(endpoint) is null);
-                Check(window._preferences.LoginNames.Single().UserName == "fixture-user");
+                Check(Enumerable.Single<ViewerLoginName>(window._preferences.LoginNames).UserName == "fixture-user");
                 window.SaveConnectedCredential(target, remember: true);
                 Check(store.Read(endpoint)?.Password == password);
                 window.SetRelayTarget(relay);
@@ -58,7 +60,7 @@ public sealed partial class ViewerWindow
                 Check(window.token.Password.Length == 0 && window.loginName.Text.Length == 0 && window.rememberCredentials.IsChecked == false);
                 window.port.Text = "48200";
                 Check(window.token.Password == password && window.loginName.Text == "fixture-user");
-                window.SetHistory([new RelaxDesk.Core.ConnectionEndpoint("127.0.0.2", 48200)]);
+                window.SetHistory([new ConnectionEndpoint("127.0.0.2", 48200)]);
                 window.recentConnections.SelectedIndex = 0;
                 Check(window.token.Password == password && window.rememberCredentials.IsChecked == true);
                 store.Save(endpoint, "replacement-user", "Replacement-password-123");
@@ -83,7 +85,7 @@ public sealed partial class ViewerWindow
                     next.port.Text = "48200";
                     Check(next.loginName.Text == "上次登录用户" && next.token.Password.Length == 0);
                     next.loginName.Text = "未登录的新用户名";
-                    Check(next._preferences.LoginNames.Single().UserName == "上次登录用户");
+                    Check(Enumerable.Single<ViewerLoginName>(next._preferences.LoginNames).UserName == "上次登录用户");
                 }
                 finally { next.Close(); }
                 Console.WriteLine($"PASS {checks} Windows Credential Manager and WPF credential checks: Unicode roundtrip, endpoint isolation, username mismatch clears password, opt-in save, unchecked deletion, replacement and idempotent deletion; isolated synthetic credentials, no real login");

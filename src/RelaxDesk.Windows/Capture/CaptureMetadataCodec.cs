@@ -1,20 +1,21 @@
-using System.Buffers.Binary;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.IO.Compression;
-using RelaxDesk.Core;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Media;
+
+namespace RelaxDesk.Windows.Capture;
 
 public static class CaptureMetadataCodec
 {
-    const int Header = 64;
+    private const int Header = 64;
     public static bool UsesHostPointer(ReadOnlySpan<byte> metadata) => metadata.Length >= Header &&
         (BinaryPrimitives.ReadInt32LittleEndian(metadata[12..]) > 0 ||
          (BinaryPrimitives.ReadInt32LittleEndian(metadata[12..]) == 0 &&
           BinaryPrimitives.ReadUInt32LittleEndian(metadata[28..]) == CaptureMetadata.HostManagedPointer));
     public sealed class PointerEncoder
     {
-        byte[] _previous = [];
-        byte[]? _compressed;
+        private byte[] _previous = [];
+        private byte[]? _compressed;
 
         public byte[] Encode(CaptureMetadata metadata)
         {
@@ -44,8 +45,8 @@ public static class CaptureMetadataCodec
 
     public sealed class NativePointerDecoder
     {
-        byte[] _previousCompressed = [];
-        ReadOnlyMemory<byte> _previousShape;
+        private byte[] _previousCompressed = [];
+        private ReadOnlyMemory<byte> _previousShape;
 
         public byte[] Decode(byte[] metadata)
         {
@@ -71,7 +72,7 @@ public static class CaptureMetadataCodec
         }
     }
 
-    static byte[] Encode(CaptureMetadata m, byte[]? compressed)
+    private static byte[] Encode(CaptureMetadata m, byte[]? compressed)
     {
         int pointerOffset = checked(Header + m.DirtyRectangles.Length + m.MoveRectangles.Length);
         if ((long)pointerOffset + m.PointerShape.Length > MediaProtocol.MetadataLimit)
@@ -98,7 +99,7 @@ public static class CaptureMetadataCodec
             data[(Header + f[1])..pointerOffset], f[4], f[5], f[6] != 0, (uint)f[7], (uint)f[8], (uint)f[9], (uint)f[10], f[11], f[12], shape);
     }
 
-    static void ReadFields(byte[] data, Span<int> f)
+    private static void ReadFields(byte[] data, Span<int> f)
     {
         if (data.Length < Header || data.Length > MediaProtocol.MetadataLimit) throw new InvalidDataException("Invalid capture metadata");
         for (int i = 0; i < f.Length; i++) f[i] = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(i * 4));
@@ -109,7 +110,7 @@ public static class CaptureMetadataCodec
             throw new InvalidDataException("Invalid capture metadata fields");
     }
 
-    static int PointerLength(ReadOnlySpan<byte> pointer, int pointerOffset)
+    private static int PointerLength(ReadOnlySpan<byte> pointer, int pointerOffset)
     {
         if (pointer.Length <= 4) throw new InvalidDataException("Missing compressed pointer");
         int size = BinaryPrimitives.ReadInt32LittleEndian(pointer);
@@ -117,7 +118,7 @@ public static class CaptureMetadataCodec
         return size;
     }
 
-    static void ExpandPointer(ReadOnlySpan<byte> pointer, Span<byte> pixels)
+    private static void ExpandPointer(ReadOnlySpan<byte> pointer, Span<byte> pixels)
     {
         using var decoder = new BrotliDecoder();
         if (decoder.Decompress(pointer[4..], pixels, out int read, out int written) != OperationStatus.Done ||

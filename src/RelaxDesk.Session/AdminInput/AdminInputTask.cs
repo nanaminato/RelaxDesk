@@ -3,8 +3,10 @@ using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Xml.Linq;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.AdminInput;
 
 internal interface IAdminInputTaskRegistration
 {
@@ -14,11 +16,11 @@ internal interface IAdminInputTaskRegistration
 
 internal sealed class AdminInputTask : IAdminInputTaskRegistration
 {
-    const string Arguments = "--local-consent $(Arg0) $(Arg1) $(Arg2) $(Arg3) \"$(Arg4)\"";
-    const int InteractiveToken = 3, Highest = 1, Exec = 0, FileNotFound = unchecked((int)0x80070002);
-    const int Create = 2, DoNotAddPrincipalAce = 16;
+    private const string Arguments = "--local-consent $(Arg0) $(Arg1) $(Arg2) $(Arg3) \"$(Arg4)\"";
+    private const int InteractiveToken = 3, Highest = 1, Exec = 0, FileNotFound = unchecked((int)0x80070002);
+    private const int Create = 2, DoNotAddPrincipalAce = 16;
 
-    static string Name(string executable)
+    private static string Name(string executable)
     {
         string? worker = Path.GetDirectoryName(executable);
         string? release = Path.GetFileName(Path.GetDirectoryName(worker));
@@ -30,9 +32,9 @@ internal sealed class AdminInputTask : IAdminInputTaskRegistration
         return "RelaxDesk.Input." + release[4..];
     }
 
-    static string SecurityDescriptor(string owner) => $"O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGX;;;{owner})";
+    private static string SecurityDescriptor(string owner) => $"O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGX;;;{owner})";
 
-    static dynamic Connect()
+    private static dynamic Connect()
     {
         var type = Type.GetTypeFromProgID("Schedule.Service", throwOnError: true)!;
         dynamic scheduler = Activator.CreateInstance(type)!;
@@ -40,7 +42,7 @@ internal sealed class AdminInputTask : IAdminInputTaskRegistration
         return scheduler;
     }
 
-    static object? Find(dynamic folder, string name)
+    private static object? Find(dynamic folder, string name)
     {
         try { return folder.GetTask(name); }
         // COM interop can map HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) to a
@@ -99,7 +101,7 @@ internal sealed class AdminInputTask : IAdminInputTaskRegistration
         _ = task.RunEx(arguments, useSessionId, sessionId, null);
     }
 
-    static object Resolve(string executable, string owner)
+    private static object Resolve(string executable, string owner)
     {
         owner = LocalAgentPipe.CanonicalUser(owner);
         dynamic scheduler = Connect();
@@ -109,7 +111,7 @@ internal sealed class AdminInputTask : IAdminInputTaskRegistration
         return task;
     }
 
-    static void Validate(dynamic task, string executable, string owner)
+    private static void Validate(dynamic task, string executable, string owner)
     {
         dynamic definition = task.Definition;
         if ((int)definition.Actions.Count != 1 || (int)definition.Triggers.Count != 0 ||

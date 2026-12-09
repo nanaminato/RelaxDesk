@@ -1,15 +1,15 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Audio;
 
 public delegate void MicrophonePcmFrame(ReadOnlySpan<short> samples, long timestamp100Ns);
 
 /// <summary>Formats shared-mode mono PCM as 20 ms codec calls without retaining old samples across capture gaps.</summary>
 public sealed class MicrophonePcmFramer
 {
-    readonly short[] _pending = new short[MicrophoneProtocol.SamplesPerFrame];
-    int _buffered;
-    long _timestamp;
-    bool _wasMuted;
-    double _previousGain;
+    private readonly short[] _pending = new short[MicrophoneProtocol.SamplesPerFrame];
+    private int _buffered;
+    private long _timestamp;
+    private bool _wasMuted;
+    private double _previousGain;
 
     public double Append(ReadOnlySpan<short> input, long timestamp100Ns, bool discontinuity,
         double gain, bool muted, MicrophonePcmFrame send)

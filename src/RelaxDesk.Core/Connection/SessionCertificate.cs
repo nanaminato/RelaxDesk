@@ -1,7 +1,8 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-namespace RelaxDesk.Core;
+
+namespace RelaxDesk.Core.Connection;
 
 public static class SessionCertificate
 {

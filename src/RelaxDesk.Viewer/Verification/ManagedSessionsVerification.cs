@@ -1,3 +1,4 @@
+using RelaxDesk.Viewer.Connection;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -5,10 +6,12 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Viewer.Verification;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Devices;
 
 public sealed partial class ComputerManagerWindow
 {

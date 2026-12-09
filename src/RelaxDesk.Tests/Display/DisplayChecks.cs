@@ -1,4 +1,6 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Display;
+
+namespace RelaxDesk.Tests.Display;
 
 internal static class DisplayChecks
 {

@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Protocol;
 
 // Capabilities belong to whole-device approval.
 public static class SessionCapabilities

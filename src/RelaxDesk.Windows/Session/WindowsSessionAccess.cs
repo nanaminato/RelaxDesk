@@ -1,14 +1,14 @@
-using RelaxDesk.Core.Localization;
 using System.Runtime.InteropServices;
 using System.Text;
+using RelaxDesk.Core.Localization;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Session;
 
 public sealed record WindowsSessionSnapshot(uint? SessionId, int? ConnectionState, bool? VisibleWindowStation,
     string? ThreadDesktop, string? InputDesktop, bool? Locked = null, uint? ConsoleSessionId = null,
     int? InputDesktopOpenError = null, bool AllowSecureDesktop = false)
 {
-    static bool DesktopAllowed(string? name, bool allowSecure) =>
+    private static bool DesktopAllowed(string? name, bool allowSecure) =>
         name == "Default" || (allowSecure && string.Equals(name, "Winlogon", StringComparison.OrdinalIgnoreCase));
 
     public string? Denial => SessionId is null ? "session-query-failed" : SessionId == 0 ? "session-zero" :
@@ -47,21 +47,30 @@ public sealed class WindowsSessionUnavailableException(string reason) : IOExcept
 /// <summary>Read-only checks of this process/session. Never changes desktops, tokens or sessions.</summary>
 public static class WindowsSessionAccess
 {
-    [DllImport("kernel32.dll", SetLastError=true)] static extern bool ProcessIdToSessionId(uint processId,out uint sessionId);
-    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
-    [DllImport("user32.dll")] static extern nint GetThreadDesktop(uint threadId);
-    [DllImport("user32.dll")] static extern nint GetProcessWindowStation();
-    [DllImport("user32.dll", SetLastError=true)] static extern nint OpenInputDesktop(uint flags,bool inherit,uint access);
-    [DllImport("user32.dll")] static extern bool CloseDesktop(nint desktop);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    private static extern bool ProcessIdToSessionId(uint processId,out uint sessionId);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")]
+    private static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("user32.dll")]
+    private static extern nint GetThreadDesktop(uint threadId);
+    [DllImport("user32.dll")]
+    private static extern nint GetProcessWindowStation();
+    [DllImport("user32.dll", SetLastError=true)]
+    private static extern nint OpenInputDesktop(uint flags,bool inherit,uint access);
+    [DllImport("user32.dll")]
+    private static extern bool CloseDesktop(nint desktop);
     [DllImport("user32.dll", EntryPoint="GetUserObjectInformationW", SetLastError=true)]
-    static extern unsafe bool GetName(nint handle,int index,void* buffer,uint length,out uint needed);
+    private static extern unsafe bool GetName(nint handle,int index,void* buffer,uint length,out uint needed);
     [DllImport("wtsapi32.dll", EntryPoint="WTSQuerySessionInformationW", SetLastError=true)]
-    static extern bool QuerySession(nint server,uint sessionId,int info,out nint buffer,out uint bytes);
-    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(nint buffer);
-    const int ConnectState = 8, SessionInfoEx = 25;
+    private static extern bool QuerySession(nint server,uint sessionId,int info,out nint buffer,out uint bytes);
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(nint buffer);
 
-    static (int? State, bool? Locked) ReadSessionState(uint sessionId)
+    private const int ConnectState = 8, SessionInfoEx = 25;
+
+    private static (int? State, bool? Locked) ReadSessionState(uint sessionId)
     {
         nint memory = 0;
         // WTSINFOEXW level 1 holds an 8-byte-aligned union. Its prefix is
@@ -82,7 +91,7 @@ public static class WindowsSessionAccess
         finally { if (memory != 0) WTSFreeMemory(memory); }
     }
 
-    static unsafe string? Name(nint handle)
+    private static unsafe string? Name(nint handle)
     {
         const int capacity = 512;
         byte* bytes = stackalloc byte[capacity];

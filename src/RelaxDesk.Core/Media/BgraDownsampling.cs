@@ -1,4 +1,4 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 public static class BgraDownsampling
 {

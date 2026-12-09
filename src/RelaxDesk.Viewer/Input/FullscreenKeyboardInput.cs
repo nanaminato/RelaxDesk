@@ -1,43 +1,47 @@
 using System.Runtime.InteropServices;
-using RelaxDesk.Windows;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using RelaxDesk.Windows.Connection;
+using RelaxDesk.Viewer.Input;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    const int LowLevelKeyboardHook = 13;
-    const uint ExtendedKey = 0x01;
-    const uint InjectedKey = 0x10;
+    private const int LowLevelKeyboardHook = 13;
+    private const uint ExtendedKey = 0x01;
+    private const uint InjectedKey = 0x10;
 
     [StructLayout(LayoutKind.Sequential)]
-    struct KeyboardHookData
+    private struct KeyboardHookData
     {
         public int VirtualKey;
         public uint ScanCode, Flags, Time;
         public nuint ExtraInfo;
     }
 
-    delegate nint KeyboardHookCallback(int code, nint message, nint data);
+    private delegate nint KeyboardHookCallback(int code, nint message, nint data);
     [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
-    static extern nint SetKeyboardHook(int type, KeyboardHookCallback callback, nint module, uint thread);
-    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(nint hook);
-    [DllImport("user32.dll")] static extern nint CallNextHookEx(nint hook, int code, nint message, nint data);
-    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int virtualKey);
+    private static extern nint SetKeyboardHook(int type, KeyboardHookCallback callback, nint module, uint thread);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWindowsHookEx(nint hook);
+    [DllImport("user32.dll")]
+    private static extern nint CallNextHookEx(nint hook, int code, nint message, nint data);
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
     [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW")]
-    static extern nint GetCurrentModule(string? moduleName);
+    private static extern nint GetCurrentModule(string? moduleName);
 
-    KeyboardHookCallback? _fullscreenKeyboardCallback;
-    nint _fullscreenKeyboardHook;
-    nint _fullscreenKeyboardOwner;
-    readonly HashSet<(int Key, uint Scan, bool Extended)> _capturedKeys = [];
-    readonly HashSet<(int Key, uint Scan, bool Extended)> _forwardingKeys = [];
+    private KeyboardHookCallback? _fullscreenKeyboardCallback;
+    private nint _fullscreenKeyboardHook;
+    private nint _fullscreenKeyboardOwner;
+    private readonly HashSet<(int Key, uint Scan, bool Extended)> _capturedKeys = [];
+    private readonly HashSet<(int Key, uint Scan, bool Extended)> _forwardingKeys = [];
 
-    bool _fullscreenShortcutPending;
+    private bool _fullscreenShortcutPending;
 
-    void InstallFullscreenKeyboard()
+    private void InstallFullscreenKeyboard()
     {
         _fullscreenKeyboardOwner = new WindowInteropHelper(this).Handle;
         _fullscreenKeyboardCallback = RouteFullscreenKeyboard;
@@ -46,20 +50,20 @@ public sealed partial class ViewerWindow
             System.Diagnostics.Trace.TraceWarning("Fullscreen keyboard redirection unavailable (Win32 {0}).", Marshal.GetLastWin32Error());
     }
 
-    void RemoveFullscreenKeyboard()
+    private void RemoveFullscreenKeyboard()
     {
         if (_fullscreenKeyboardHook != 0) UnhookWindowsHookEx(_fullscreenKeyboardHook);
         _fullscreenKeyboardHook = 0;
         _fullscreenKeyboardCallback = null;
     }
 
-    bool RoutesWindowsShortcutsToRemote => RedirectWindowsShortcuts(_preferences.WindowsShortcuts, _fullScreen);
+    private bool RoutesWindowsShortcutsToRemote => RedirectWindowsShortcuts(_preferences.WindowsShortcuts, _fullScreen);
 
-    readonly HashSet<int> _windowsHandledKeys = [];
+    private readonly HashSet<int> _windowsHandledKeys = [];
 
-    bool LetWindowsHandleKey(int key, nint flags, bool up) => LetWindowsHandleKey(key, flags, up, localWindow: false);
+    private bool LetWindowsHandleKey(int key, nint flags, bool up) => LetWindowsHandleKey(key, flags, up, localWindow: false);
 
-    bool LetWindowsHandleKey(int key, nint flags, bool up, bool localWindow)
+    private bool LetWindowsHandleKey(int key, nint flags, bool up, bool localWindow)
     {
         // Keep both halves of a press on the same desktop even if the
         // modifier is released first. WPF and the child HWND can see the same message.
@@ -72,9 +76,9 @@ public sealed partial class ViewerWindow
         return local;
     }
 
-    bool CanRedirectFullscreenKeyboard() =>
+    private bool CanRedirectFullscreenKeyboard() =>
         RoutesWindowsShortcutsToRemote && !_fullscreenShortcutPending && IsActive && WindowState != WindowState.Minimized &&
-        GetForegroundWindow() == _fullscreenKeyboardOwner &&
+        ViewerWindow.GetForegroundWindow() == _fullscreenKeyboardOwner &&
         _smoke is null && _inputAuthorized && _viewportInputReady &&
         _session is { IsCancellationRequested: false } &&
         (_displaySession is null || _displaySession.Ready) &&
@@ -83,7 +87,7 @@ public sealed partial class ViewerWindow
     internal static bool RedirectWindowsShortcuts(WindowsShortcutMode mode, bool isFullScreen) =>
         mode == WindowsShortcutMode.Remote || mode == WindowsShortcutMode.FullScreenOnly && isFullScreen;
 
-    nint RouteFullscreenKeyboard(int code, nint message, nint data)
+    private nint RouteFullscreenKeyboard(int code, nint message, nint data)
     {
         if (code == 0 && (int)message is 0x100 or 0x101 or 0x104 or 0x105)
         {
@@ -95,7 +99,7 @@ public sealed partial class ViewerWindow
         return CallNextHookEx(0, code, message, data);
     }
 
-    bool RedirectFullscreenKey(int message, KeyboardHookData key, bool canRedirect)
+    private bool RedirectFullscreenKey(int message, KeyboardHookData key, bool canRedirect)
     {
         bool up = message is 0x101 or 0x105;
         bool extended = (key.Flags & ExtendedKey) != 0;
@@ -139,7 +143,7 @@ public sealed partial class ViewerWindow
         return true;
     }
 
-    ModifierKeys CapturedModifiers()
+    private ModifierKeys CapturedModifiers()
     {
         var modifiers = ModifierKeys.None;
         foreach (var held in _forwardingKeys)

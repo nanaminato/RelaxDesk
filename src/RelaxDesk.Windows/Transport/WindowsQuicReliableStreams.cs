@@ -1,36 +1,36 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Transport;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Transport;
 
 public sealed partial class WindowsQuicDatagrams
 {
     [DllImport(Library, EntryPoint = "rd_quic_stop", CallingConvention = CallingConvention.Cdecl)]
-    static extern void StopEndpoint(Handle endpoint);
+    private static extern void StopEndpoint(Handle endpoint);
     [DllImport(Library, EntryPoint = "rd_quic_enable_streams", CallingConvention = CallingConvention.Cdecl)]
-    static extern int EnableStreams(Handle endpoint);
+    private static extern int EnableStreams(Handle endpoint);
     [DllImport(Library, EntryPoint = "rd_quic_stream_accept", CallingConvention = CallingConvention.Cdecl)]
-    static extern int AcceptStream(Handle endpoint, out nint stream);
+    private static extern int AcceptStream(Handle endpoint, out nint stream);
     [DllImport(Library, EntryPoint = "rd_quic_stream_open", CallingConvention = CallingConvention.Cdecl)]
-    static extern int OpenStream(Handle endpoint, out nint stream);
+    private static extern int OpenStream(Handle endpoint, out nint stream);
     [DllImport(Library, EntryPoint = "rd_quic_stream_read", CallingConvention = CallingConvention.Cdecl)]
-    static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
+    private static extern int ReadStream(StreamHandle stream, [Out] byte[] data, uint capacity);
     [DllImport(Library, EntryPoint = "rd_quic_stream_write", CallingConvention = CallingConvention.Cdecl)]
-    static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
+    private static extern int WriteStream(StreamHandle stream, byte[] data, uint count);
     [DllImport(Library, EntryPoint = "rd_quic_stream_wait", CallingConvention = CallingConvention.Cdecl)]
-    static extern int WaitStream(StreamHandle stream, int writable, NativeQuicReadyCallback? callback, nint context);
+    private static extern int WaitStream(StreamHandle stream, int writable, NativeQuicReadyCallback? callback, nint context);
     [DllImport(Library, EntryPoint = "rd_quic_stream_set_priority", CallingConvention = CallingConvention.Cdecl)]
-    static extern int SetStreamPriority(StreamHandle stream, ushort priority);
+    private static extern int SetStreamPriority(StreamHandle stream, ushort priority);
     [DllImport(Library, EntryPoint = "rd_quic_stream_close", CallingConvention = CallingConvention.Cdecl)]
-    static extern void CloseStream(nint stream);
+    private static extern void CloseStream(nint stream);
 
     public void EnableReliableStreams() => RequireSuccess(EnableStreams(_handle), "enable reliable streams");
 
     public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation, ushort? priority = null) => GetStream(accept: false, cancellation, priority);
     public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null) => GetStream(accept: true, cancellation, priority);
 
-    async ValueTask<Stream> GetStream(bool accept, CancellationToken cancellation, ushort? priority)
+    private async ValueTask<Stream> GetStream(bool accept, CancellationToken cancellation, ushort? priority)
     {
         while (true)
         {
@@ -67,9 +67,9 @@ public sealed partial class WindowsQuicDatagrams
         }
     }
 
-    sealed class StreamHandle : SafeHandleZeroOrMinusOneIsInvalid
+    private sealed class StreamHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
-        readonly Handle _owner;
+        private readonly Handle _owner;
         public StreamHandle(Handle owner, nint value) : base(true) { this._owner = owner; SetHandle(value); }
         protected override bool ReleaseHandle()
         {

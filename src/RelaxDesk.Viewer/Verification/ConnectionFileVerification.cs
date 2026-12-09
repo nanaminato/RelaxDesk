@@ -1,10 +1,12 @@
+using RelaxDesk.Viewer.Devices;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Windows.Connection;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 internal static class ConnectionFileVerification
 {

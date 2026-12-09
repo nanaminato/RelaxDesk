@@ -1,14 +1,16 @@
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Windows.Clipboard;
+using RelaxDesk.Windows.Transfers;
 
-namespace RelaxDesk.Host;
+namespace RelaxDesk.Host.Verification;
 
 // Explicit loopback test backend only. Never accesses the Windows clipboard.
 internal sealed class TestContentClipboard(bool fail=false,WindowsFileRoot? root=null,bool fileMode=false):IContentClipboard,IFileClipboardPublisher
 {
-    readonly object _sync=new();
-    long _version=1;int _reads;
-    ClipboardContent _content=new(Text:"initial isolated content");
+    private readonly object _sync=new();
+    private long _version=1;
+    private int _reads;
+    private ClipboardContent _content=new(Text:"initial isolated content");
     public bool TryRead(ClipboardFormats formats,out ClipboardContentSnapshot snapshot)
     {
         lock(_sync)

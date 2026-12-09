@@ -1,45 +1,47 @@
+using RelaxDesk.SharedUI;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Reflection;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using RelaxDesk.Core.Localization;
-using RelaxDesk.SharedUI;
-using RelaxDesk.Windows;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.HostShell.Hosting;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
-    Process? _virtualDisplayGuard;
-    NamedPipeServerStream? _virtualDisplayPipe;
-    StreamReader? _virtualDisplayReader;
-    StreamWriter? _virtualDisplayWriter;
-    Task<string>? _virtualDisplayEvents;
-    DisplayTopologyLease? _virtualDisplayFallback;
-    string? _virtualSharingDisplay, _virtualSharingIdentity;
-    bool _openingVirtualDisplay, _privateDisplayPending;
+    private Process? _virtualDisplayGuard;
+    private NamedPipeServerStream? _virtualDisplayPipe;
+    private StreamReader? _virtualDisplayReader;
+    private StreamWriter? _virtualDisplayWriter;
+    private Task<string>? _virtualDisplayEvents;
+    private DisplayTopologyLease? _virtualDisplayFallback;
+    private string? _virtualSharingDisplay, _virtualSharingIdentity;
+    private bool _openingVirtualDisplay, _privateDisplayPending;
 
-    void ConfigureVirtualDisplaySharing()
+    private void ConfigureVirtualDisplaySharing()
     {
         StartVirtualDisplay.Click += async (_, _) => await StartVirtualDisplaySharing(privacy: false);
         StartPrivateDisplay.Click += async (_, _) => await StartVirtualDisplaySharing(privacy: true);
     }
 
-    void UpdateVirtualDisplaySharing()
+    private void UpdateVirtualDisplaySharing()
     {
         bool available = start.IsEnabled && !Host.Running && !RestartPending && !_openingVirtualDisplay &&
             _virtualDisplayGuard is null && !ServiceRequired;
         StartVirtualDisplay.IsEnabled = StartPrivateDisplay.IsEnabled = available;
     }
 
-    async Task StartVirtualDisplaySharing(bool privacy)
+    private async Task StartVirtualDisplaySharing(bool privacy)
     {
         if (_openingVirtualDisplay || _virtualDisplayGuard is not null || Host.Running || RestartPending ||
             _closing || ServiceRequired || !start.IsEnabled) return;
         string title = Strings.Get(privacy ? "Host.StartPrivateDisplay" : "Host.StartVirtualDisplay");
-        if (MessageBox.Show(this, Strings.Get(privacy ? "Host.PrivateDisplayConfirm" : "Host.VirtualDisplayConfirm"), title,
+        if (MessageBox.Show((Window)this, Strings.Get(privacy ? "Host.PrivateDisplayConfirm" : "Host.VirtualDisplayConfirm"), title,
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         if (Host.Running || _closing || !VirtualDisplayGuard.IsUnlockedConsole()) return;
 
@@ -101,7 +103,7 @@ internal sealed partial class HostWindow
         }
     }
 
-    async Task ActivatePrivateDisplay()
+    private async Task ActivatePrivateDisplay()
     {
         if (!_privateDisplayPending || _virtualDisplayWriter is not { } writer) return;
         _privateDisplayPending = false;
@@ -110,14 +112,14 @@ internal sealed partial class HostWindow
         catch (InvalidOperationException) { await StopSharing(); }
     }
 
-    async Task ObserveVirtualDisplayGuard(Process guard)
+    private async Task ObserveVirtualDisplayGuard(Process guard)
     {
         try { await guard.WaitForExitAsync(); }
         catch (InvalidOperationException) { return; }
         if (ReferenceEquals(_virtualDisplayGuard, guard)) await StopSharing();
     }
 
-    async Task EndVirtualDisplay()
+    private async Task EndVirtualDisplay()
     {
         var guard = _virtualDisplayGuard;
         var pipe = _virtualDisplayPipe;
@@ -153,12 +155,12 @@ internal sealed partial class HostWindow
                     try
                     {
                         if (!await Task.Run(() => VirtualDisplayGuard.RestoreAfterGuardLoss(fallback)))
-                            LocalizedText.Bind(detail, "Text", "Host.VirtualDisplayRestorePending");
+                            LocalizedText.Bind<TextBlock>(detail, "Text", "Host.VirtualDisplayRestorePending");
                     }
                     catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
                     {
                         Host.RecordLifecycle("virtual_display_fallback_failed " + error.GetType().Name);
-                        LocalizedText.Bind(detail, "Text", "Host.VirtualDisplayRestorePending");
+                        LocalizedText.Bind<TextBlock>(detail, "Text", "Host.VirtualDisplayRestorePending");
                     }
                 }
                 if (events is not null && (await events).Trim() is { Length: > 0 } reason)
@@ -168,11 +170,11 @@ internal sealed partial class HostWindow
         catch (OperationCanceledException)
         {
             // Closing the pipe signals the recovery process even after timeout.
-            LocalizedText.Bind(detail, "Text", "Host.VirtualDisplayRestorePending");
+            LocalizedText.Bind<TextBlock>(detail, "Text", "Host.VirtualDisplayRestorePending");
         }
         catch (IOException)
         {
-            LocalizedText.Bind(detail, "Text", "Host.VirtualDisplayRestorePending");
+            LocalizedText.Bind<TextBlock>(detail, "Text", "Host.VirtualDisplayRestorePending");
         }
         finally
         {

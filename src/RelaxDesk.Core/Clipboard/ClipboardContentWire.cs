@@ -1,27 +1,30 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using RelaxDesk.Core.Protocol;
 
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Clipboard;
 
 // Dedicated authenticated clipboard stream. Raw payload segments never enter
 // the input control queue. Each header is bounded before any payload allocation.
 public static class ClipboardContentWire
 {
-    sealed record Header(string Kind,long Sequence,string Origin,long Revision,int TextBytes,int PngBytes,int HtmlBytes,bool Clear,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]int? FilesBytes=null,
+    private sealed record Header(string Kind,long Sequence,string Origin,long Revision,int TextBytes,int PngBytes,int HtmlBytes,bool Clear,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]int? FilesBytes=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]Guid? ImageOffer=null);
-    static readonly JsonSerializerOptions Json=new(){UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
-    public const int MaximumHeaderBytes=2048;
-    const int WriteChunkBytes=16*1024;
-    static readonly TimeSpan DefaultIdleTimeout=TimeSpan.FromSeconds(10);
 
-    static TimeSpan IdleBudget(TimeSpan? timeout)
+    private static readonly JsonSerializerOptions Json=new(){UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
+    public const int MaximumHeaderBytes=2048;
+    private const int WriteChunkBytes=16*1024;
+    private static readonly TimeSpan DefaultIdleTimeout=TimeSpan.FromSeconds(10);
+
+    private static TimeSpan IdleBudget(TimeSpan? timeout)
     {
         var budget=timeout??DefaultIdleTimeout;
         if(budget<=TimeSpan.Zero||budget>TimeSpan.FromSeconds(30))throw new ArgumentOutOfRangeException(nameof(timeout));
         return budget;
     }
-    static bool Size(int value,int maximum)=>value>=-1&&value<=maximum;
+
+    private static bool Size(int value,int maximum)=>value>=-1&&value<=maximum;
     public static async Task Write(Stream stream,ClipboardContentUpdate update,long sequence,CancellationToken ct=default,TimeSpan? transferTimeout=null)
     {
         var budget=IdleBudget(transferTimeout);
@@ -103,12 +106,13 @@ public static class ClipboardContentWire
         }
         catch(OperationCanceledException)when(!ct.IsCancellationRequested){throw new IOException("Clipboard content read stalled");}
     }
-    static bool ValidImageOperation(ClipboardContentUpdate update) =>
+
+    private static bool ValidImageOperation(ClipboardContentUpdate update) =>
         update.Revision == 1 && update.Content.Text is null && update.Content.Html is null &&
         update.Content.Files is null && update.Content.ImageOffer is null &&
         (update.ImageOperation != ClipboardImageOperation.Request || update.Content.Clear);
 
-    static async Task<(long Sequence,ClipboardContentUpdate Update)> ReadBody(byte[] length,Func<Memory<byte>,Task> read,bool delayedImages, Func<Guid,bool>? acceptsImageResponse)
+    private static async Task<(long Sequence,ClipboardContentUpdate Update)> ReadBody(byte[] length,Func<Memory<byte>,Task> read,bool delayedImages, Func<Guid,bool>? acceptsImageResponse)
     {
         int size=BinaryPrimitives.ReadInt32LittleEndian(length);
         if(size is <2 or >MaximumHeaderBytes)throw new InvalidDataException("Invalid clipboard header length");
@@ -167,8 +171,8 @@ public static class ClipboardContentWire
 // is the cross-direction Lamport value; it is not the transport sequence.
 public sealed class ClipboardContentReceiver(AccessGate gate,Func<ClipboardContentUpdate,bool> receive)
 {
-    readonly object _sync=new();
-    long _sequence;
+    private readonly object _sync=new();
+    private long _sequence;
     public bool TryAccept(long candidate,ClipboardContentUpdate update)
     {
         if(candidate<=0||!ClipboardContentRules.Valid(update))return false;

@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Session;
 
 /// <summary>
 /// Allows a LocalSystem interactive session agent to dynamically follow
@@ -11,24 +11,30 @@ namespace RelaxDesk.Windows;
 /// </summary>
 public static class WindowsDesktopSwitch
 {
-    const uint GenericAll = 0x10000000;
-    const uint DesktopReadObjects = 0x0001;
-    const uint DesktopCreateWindow = 0x0002;
-    const uint DesktopJournalPlayback = 0x0020; // SendInput fails with Win32 5 without it.
-    const uint DesktopWriteObjects = 0x0080;
-    const uint DesktopSwitchDesktop = 0x0100;
-    const uint InputDesktopAccess = DesktopReadObjects | DesktopCreateWindow | DesktopJournalPlayback | DesktopWriteObjects | DesktopSwitchDesktop;
+    private const uint GenericAll = 0x10000000;
+    private const uint DesktopReadObjects = 0x0001;
+    private const uint DesktopCreateWindow = 0x0002;
+    private const uint DesktopJournalPlayback = 0x0020; // SendInput fails with Win32 5 without it.
+    private const uint DesktopWriteObjects = 0x0080;
+    private const uint DesktopSwitchDesktop = 0x0100;
+    private const uint InputDesktopAccess = DesktopReadObjects | DesktopCreateWindow | DesktopJournalPlayback | DesktopWriteObjects | DesktopSwitchDesktop;
 
-    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] static extern nint GetThreadDesktop(uint threadId);
-    [DllImport("user32.dll", SetLastError = true)] static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
-    [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(nint desktop);
-    [DllImport("user32.dll")] static extern bool CloseDesktop(nint desktop);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]
+    private static extern nint GetThreadDesktop(uint threadId);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetThreadDesktop(nint desktop);
+    [DllImport("user32.dll")]
+    private static extern bool CloseDesktop(nint desktop);
     [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW", SetLastError = true)]
-    static extern unsafe bool GetUserObjectInformation(nint handle, int index, void* buffer, uint length, out uint needed);
-    [DllImport("sas.dll", SetLastError = true)] static extern void SendSAS(bool asUser);
+    private static extern unsafe bool GetUserObjectInformation(nint handle, int index, void* buffer, uint length, out uint needed);
+    [DllImport("sas.dll", SetLastError = true)]
+    private static extern void SendSAS(bool asUser);
 
-    static readonly Lazy<bool> LocalSystem = new(() =>
+    private static readonly Lazy<bool> LocalSystem = new(() =>
     {
         try
         {
@@ -56,8 +62,8 @@ public static class WindowsDesktopSwitch
         }
         finally { if (input != 0) CloseDesktop(input); }
     }
-    [ThreadStatic] static nint _attachedDesktop;
-    [ThreadStatic] static nint _originalDesktop;
+    [ThreadStatic] private static nint _attachedDesktop;
+    [ThreadStatic] private static nint _originalDesktop;
 
     internal static void ReleaseThreadDesktop()
     {
@@ -67,7 +73,7 @@ public static class WindowsDesktopSwitch
         _originalDesktop = 0;
     }
 
-    static unsafe string? ReadDesktopName(nint handle)
+    private static unsafe string? ReadDesktopName(nint handle)
     {
         if (handle == 0) return null;
         const int capacity = 512;

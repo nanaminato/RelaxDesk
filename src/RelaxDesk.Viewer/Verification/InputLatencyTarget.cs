@@ -3,13 +3,13 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace RelaxDesk.Viewer;
+namespace RelaxDesk.Viewer.Verification;
 
 // Passive target for an external camera to observe through either remote client.
 internal sealed class InputLatencyTarget : Window
 {
-    readonly TextBlock _status = new() { FontSize = 24, Margin = new Thickness(0, 0, 0, 12) };
-    bool _triggered;
+    private readonly TextBlock _status = new() { FontSize = 24, Margin = new Thickness(0, 0, 0, 12) };
+    private bool _triggered;
 
     internal Border Marker { get; } = new() { Focusable = true };
     internal int Responses { get; private set; }
@@ -44,14 +44,14 @@ internal sealed class InputLatencyTarget : Window
         ShowState(false);
     }
 
-    void Trigger()
+    private void Trigger()
     {
         if (_triggered) return;
         Responses++;
         ShowState(true);
     }
 
-    void ShowState(bool received)
+    private void ShowState(bool received)
     {
         _triggered = received;
         Marker.Background = received ? Brushes.White : Brushes.Black;

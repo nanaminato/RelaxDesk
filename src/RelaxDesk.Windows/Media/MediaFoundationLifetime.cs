@@ -1,14 +1,14 @@
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Media;
 
 public sealed class MediaFoundationLifetime : IDisposable
 {
-    const uint Version = 0x00020070;
-    const uint StartupLite = 1;
-    int _disposed;
+    private const uint Version = 0x00020070;
+    private const uint StartupLite = 1;
+    private int _disposed;
 
-    MediaFoundationLifetime() { }
+    private MediaFoundationLifetime() { }
 
     public static MediaFoundationLifetime? TryStart()
     {
@@ -23,8 +23,8 @@ public sealed class MediaFoundationLifetime : IDisposable
     }
 
     [DllImport("mfplat.dll", ExactSpelling = true)]
-    static extern int MFStartup(uint version, uint flags);
+    private static extern int MFStartup(uint version, uint flags);
 
     [DllImport("mfplat.dll", ExactSpelling = true)]
-    static extern int MFShutdown();
+    private static extern int MFShutdown();
 }

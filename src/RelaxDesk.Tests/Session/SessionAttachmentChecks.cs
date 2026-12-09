@@ -1,8 +1,10 @@
-using RelaxDesk.Core;
+using RelaxDesk.Core.Session;
+
+namespace RelaxDesk.Tests.Session;
 
 static class SessionAttachmentChecks
 {
-    const string Owner = "S-1-5-21-1-2-3-1001", Other = "S-1-5-21-1-2-3-1002";
+    private const string Owner = "S-1-5-21-1-2-3-1001", Other = "S-1-5-21-1-2-3-1002";
 
     public static async Task Run()
     {
@@ -82,7 +84,7 @@ static class SessionAttachmentChecks
         await Task.CompletedTask;
     }
 
-    static WindowsSessionInventory Snapshot(uint console, params (uint Session, string Sid, WtsConnectState State)[] sessions) =>
+    private static WindowsSessionInventory Snapshot(uint console, params (uint Session, string Sid, WtsConnectState State)[] sessions) =>
         new(console, sessions.Select(item => new WindowsSessionEntry(item.Session, item.Sid, item.Sid == Owner ? "administrator" : "other",
             item.State, Locked: item.State == WtsConnectState.Disconnected, ProtocolType: item.Session == 1 ? 0 : 2)).ToArray(), RdpSessionAttachmentPolicy.DefaultRdpPort);
 }

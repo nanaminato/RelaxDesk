@@ -2,8 +2,14 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Smoke.Support;
+using RelaxDesk.Windows.Media;
+
+namespace RelaxDesk.Smoke.Media;
 
 internal static class VideoSettingsSmoke
 {
@@ -29,7 +35,7 @@ internal static class VideoSettingsSmoke
             Packet packet;
             do { packet = await Wire.Read(client.Control, timeout.Token); }
             while (packet.Kind == "component-unavailable-v5" ||
-                (initialPolicy && packet.Kind == PointerProtocol.UpdateKind));
+                   (initialPolicy && packet.Kind == PointerProtocol.UpdateKind));
             return packet;
         }
         try

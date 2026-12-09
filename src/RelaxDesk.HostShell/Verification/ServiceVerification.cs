@@ -1,13 +1,17 @@
+using RelaxDesk.HostShell.Connection;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Principal;
 using System.Windows;
-using RelaxDesk.Core;
-using RelaxDesk.Session;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.HostShell.Services;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.HostShell;
+namespace RelaxDesk.HostShell.Verification;
 
 internal static class ServiceVerification
 {
@@ -38,7 +42,7 @@ internal static class ServiceVerification
                     {
                         Check(await broker.StandardOutput.ReadLineAsync(deadline.Token)=="BROKER_READY");output=broker.StandardOutput.ReadToEndAsync(deadline.Token);
                         window.ServiceRequired=true;int port=Port();await window.StartSharing("127.0.0.1",port,"test-hardware");Check(!window.Host.Running);
-                        var desktop = new RelaxDesk.Windows.WindowsSessionSnapshot(10, 0, true, "Default", "Default");
+                        var desktop = new WindowsSessionSnapshot(10, 0, true, "Default", "Default");
                         var currentDesktop = desktop;
                         window.ReadServiceDesktop = () => currentDesktop;
                         int brokerPid = broker.Id;
@@ -72,8 +76,8 @@ internal static class ServiceVerification
                         }
                         await broker.WaitForExitAsync(deadline.Token);string tail=await output;
                         if(!abrupt)Check(broker.ExitCode==0&&tail.Contains("broker_stopped active_agents=0",StringComparison.Ordinal));
-                        await Until(()=>window.Host.Snapshot().Any(line=>line.Contains("session_cleanup",StringComparison.Ordinal) &&
-                            line.Contains("input_release_attempted=True",StringComparison.Ordinal)));
+                        await Until(()=>Enumerable.Any<string>(window.Host.Snapshot(), line=>line.Contains("session_cleanup",StringComparison.Ordinal) &&
+                                                                                                         line.Contains("input_release_attempted=True",StringComparison.Ordinal)));
                         if (abrupt)
                         {
                             using var replacement = Process.Start(startInfo) ?? throw new IOException("Replacement broker launch failed");
@@ -123,7 +127,7 @@ internal static class ServiceVerification
                 }
                 Console.WriteLine($"PASS {checks} WPF service-agent/Host/TLS checks: opt-in, fresh Viewer consent, listener survives lease loss and recovers on the same desktop, explicit stop clears listener; console broker and simulated WTS only");
             }
-            catch(Exception error){Console.Error.WriteLine(error);foreach(var line in window.Host.Snapshot())Console.Error.WriteLine(line);Environment.ExitCode=1;}
+            catch(Exception error){Console.Error.WriteLine(error);foreach(var line in window.Host.Snapshot())Console.Error.WriteLine((string?)line);Environment.ExitCode=1;}
             finally{await window.DisconnectService();await window.StopSharing();SessionRdpAttach.PolicyEnabled=previousPolicy;window.Close();}
         };
         app.Run(window);

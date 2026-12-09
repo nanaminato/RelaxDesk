@@ -2,13 +2,14 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Windows.Audio;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Verification;
 
 public static class AudioStreamContracts
 {
-    sealed class FirstWriteGate : MemoryStream
+    private sealed class FirstWriteGate : MemoryStream
     {
         public int Writes { get; private set; }
         public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -22,7 +23,7 @@ public static class AudioStreamContracts
         }
     }
 
-    sealed class Endpoint : IAudioEndpoint
+    private sealed class Endpoint : IAudioEndpoint
     {
         public readonly ConcurrentQueue<AudioFrame> Capture = new();
         public readonly ConcurrentQueue<byte[]> Written = new();
@@ -41,8 +42,9 @@ public static class AudioStreamContracts
         public void Flush() { }
         public void Dispose() { }
     }
-    static long Now() => (long)(Stopwatch.GetTimestamp() * (10_000_000d / Stopwatch.Frequency));
-    static AudioFrame Frame(long sequence, bool discontinuity, byte value) => new(sequence, Now(), discontinuity, Enumerable.Repeat(value, 1920).ToArray());
+
+    private static long Now() => (long)(Stopwatch.GetTimestamp() * (10_000_000d / Stopwatch.Frequency));
+    private static AudioFrame Frame(long sequence, bool discontinuity, byte value) => new(sequence, Now(), discontinuity, Enumerable.Repeat(value, 1920).ToArray());
 
     public static async Task Run()
     {

@@ -4,11 +4,11 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 
-namespace RelaxDesk.Session;
+namespace RelaxDesk.Session.Deployment;
 
 internal sealed record MicrophoneDriverPayload(string InfPath, Version Version)
 {
-    const string DriverPrefix = "VirtualMicrophoneDriver/RelaxDeskVirtualMicrophone.";
+    private const string DriverPrefix = "VirtualMicrophoneDriver/RelaxDeskVirtualMicrophone.";
 
     internal static MicrophoneDriverPayload VerifyRelease(string packageRoot)
     {
@@ -39,7 +39,7 @@ internal sealed record MicrophoneDriverPayload(string InfPath, Version Version)
         return VerifyRelease(root);
     }
 
-    static void CheckHostRuntime(ServiceFilePolicy policy, string root)
+    private static void CheckHostRuntime(ServiceFilePolicy policy, string root)
     {
         // Check before descending so a reparse point cannot redirect enumeration.
         var directories = new Stack<string>();
@@ -97,7 +97,7 @@ internal sealed record MicrophoneDriverPayload(string InfPath, Version Version)
         return match;
     }
 
-    bool MatchesInstalledCopy(string storeInf)
+    private bool MatchesInstalledCopy(string storeInf)
     {
         foreach (string extension in new[] { ".inf", ".sys", ".cat" })
         {
@@ -147,7 +147,7 @@ internal sealed record MicrophoneDriverPayload(string InfPath, Version Version)
         return version;
     }
 
-    static string ValidateMember(string root, string extension, string? expectedHash)
+    private static string ValidateMember(string root, string extension, string? expectedHash)
     {
         string path = ServiceFilePolicy.Member(root, DriverPrefix + extension);
         if (expectedHash is not { Length: 64 } || !expectedHash.All(char.IsAsciiHexDigit) ||
@@ -179,7 +179,7 @@ internal sealed record MicrophoneDriverPayload(string InfPath, Version Version)
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct InfSignerInfo
+    private struct InfSignerInfo
     {
         public uint Size;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string? CatalogFile;
@@ -188,27 +188,27 @@ internal sealed record MicrophoneDriverPayload(string InfPath, Version Version)
     }
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool SetupVerifyInfFileW(string inf, nint alternatePlatform, ref InfSignerInfo signer);
+    private static extern bool SetupVerifyInfFileW(string inf, nint alternatePlatform, ref InfSignerInfo signer);
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool SetupGetInfDriverStoreLocationW(string file, nint alternatePlatform, string? locale,
+    private static extern bool SetupGetInfDriverStoreLocationW(string file, nint alternatePlatform, string? locale,
         StringBuilder value, uint capacity, out uint required);
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool SetupGetInfPublishedNameW(string driverStoreLocation, StringBuilder value, uint capacity, out uint required);
+    private static extern bool SetupGetInfPublishedNameW(string driverStoreLocation, StringBuilder value, uint capacity, out uint required);
 
-    sealed class InfHandle() : SafeHandleMinusOneIsInvalid(true)
+    private sealed class InfHandle() : SafeHandleMinusOneIsInvalid(true)
     {
         protected override bool ReleaseHandle() { SetupCloseInfFile(handle); return true; }
     }
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern InfHandle SetupOpenInfFileW(string file, string deviceClass, uint style, nint errorLine);
+    private static extern InfHandle SetupOpenInfFileW(string file, string deviceClass, uint style, nint errorLine);
 
     [DllImport("setupapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool SetupGetLineTextW(nint context, InfHandle inf, string section, string key,
+    private static extern bool SetupGetLineTextW(nint context, InfHandle inf, string section, string key,
         StringBuilder value, uint capacity, out uint required);
 
     [DllImport("setupapi.dll", ExactSpelling = true)]
-    static extern void SetupCloseInfFile(nint inf);
+    private static extern void SetupCloseInfFile(nint inf);
 }

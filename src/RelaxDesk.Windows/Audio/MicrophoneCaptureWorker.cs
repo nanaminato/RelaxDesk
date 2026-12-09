@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Threading.Channels;
-using RelaxDesk.Core;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Windows.Session;
 
-namespace RelaxDesk.Windows;
+namespace RelaxDesk.Windows.Audio;
 
 public readonly record struct MicrophoneSendStatistics(long Frames, long OpusBytes, long QueueDrops, long StaleDrops);
 public sealed class MicrophoneDeviceUnavailableException(Exception inner)
@@ -26,22 +28,23 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         }, cancellation);
     }
 
-    sealed record Settings(string? DeviceId, int Bitrate, double Gain, bool Muted, long Revision = 0);
-    readonly CancellationTokenSource _stop;
-    readonly Channel<(MicrophoneFrame Frame, Settings Settings, int Epoch, long CapturedAt)> _frames;
-    readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    Settings _settings;
-    double _peak;
-    long _peakRevision = -1, _sentRevision = -1;
-    int _disposed, _sendStarted, _captureEpoch, _recovering;
-    int _sentEpoch = -1;
-    long _sentFrames, _opusBytes, _queueDrops, _staleDrops;
-    readonly TaskCompletionSource _sendDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private sealed record Settings(string? DeviceId, int Bitrate, double Gain, bool Muted, long Revision = 0);
+
+    private readonly CancellationTokenSource _stop;
+    private readonly Channel<(MicrophoneFrame Frame, Settings Settings, int Epoch, long CapturedAt)> _frames;
+    private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Settings _settings;
+    private double _peak;
+    private long _peakRevision = -1, _sentRevision = -1;
+    private int _disposed, _sendStarted, _captureEpoch, _recovering;
+    private int _sentEpoch = -1;
+    private long _sentFrames, _opusBytes, _queueDrops, _staleDrops;
+    private readonly TaskCompletionSource _sendDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public MicrophoneCaptureWorker(string? deviceId, int bitrate, CancellationToken lifetime)
         : this(new Settings(deviceId, bitrate, 1, false), lifetime) { }
 
-    MicrophoneCaptureWorker(Settings initial, CancellationToken lifetime)
+    private MicrophoneCaptureWorker(Settings initial, CancellationToken lifetime)
     {
         ValidateBitrate(initial.Bitrate);
         _settings = initial;
@@ -86,12 +89,12 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         Change(value => value with { Gain = gain, Muted = muted });
     }
 
-    static void ValidateGain(double gain)
+    private static void ValidateGain(double gain)
     {
         if (!double.IsFinite(gain) || gain is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(gain));
     }
 
-    void Change(Func<Settings, Settings> change)
+    private void Change(Func<Settings, Settings> change)
     {
         Settings previous;
         Settings next;
@@ -106,7 +109,7 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         while (!ReferenceEquals(Interlocked.CompareExchange(ref _settings, next, previous), previous));
     }
 
-    static void ValidateBitrate(int bitrate)
+    private static void ValidateBitrate(int bitrate)
     {
         if (bitrate is < 6000 or > 128000) throw new ArgumentOutOfRangeException(nameof(bitrate));
     }
@@ -172,7 +175,7 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         }
     }
 
-    void Capture()
+    private void Capture()
     {
         WindowsAudio? endpoint = null;
         MicrophoneOpusEncoder? encoder = null;
@@ -319,7 +322,7 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         }
     }
 
-    static long CaptureClock100Ns() =>
+    private static long CaptureClock100Ns() =>
         checked((long)(Stopwatch.GetTimestamp() * (10_000_000d / Stopwatch.Frequency)));
 
     internal static bool IsStaleCapture(long timestamp100Ns, long now100Ns) =>

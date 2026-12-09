@@ -1,11 +1,11 @@
-namespace RelaxDesk.Core;
+namespace RelaxDesk.Core.Media;
 
 // Leave headroom for capture, control and audio when CPU encoding is saturated.
 public sealed class SoftwareEncodeRate
 {
-    const int WindowFrames = 8;
-    int _samples;
-    double _milliseconds;
+    private const int WindowFrames = 8;
+    private int _samples;
+    private double _milliseconds;
     public int Limit { get; private set; } = 144;
 
     public bool Observe(double elapsedMilliseconds)

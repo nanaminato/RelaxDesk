@@ -1,33 +1,57 @@
 using System.Runtime.InteropServices;
-namespace RelaxDesk.Windows;
+using RelaxDesk.Core.Input;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Input;
+
+namespace RelaxDesk.Windows.Session;
 
 public sealed class Desktop : IDisposable
 {
-    [DllImport("user32.dll", SetLastError = true)] static extern nint GetDC(nint hwnd);
-    [DllImport("user32.dll")] static extern int ReleaseDC(nint hwnd, nint dc);
-    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
-    [DllImport("gdi32.dll", SetLastError = true)] static extern nint CreateCompatibleDC(nint dc);
-    [DllImport("gdi32.dll", SetLastError = true)] static extern nint CreateCompatibleBitmap(nint dc, int w, int h);
-    [DllImport("gdi32.dll", SetLastError = true)] static extern nint SelectObject(nint dc, nint obj);
-    [DllImport("gdi32.dll")] static extern uint GetObjectType(nint obj);
-    [DllImport("gdi32.dll")] static extern nint GetCurrentObject(nint dc, uint type);
-    [DllImport("gdi32.dll", SetLastError = true)] static extern bool BitBlt(nint dst, int x, int y, int w, int h, nint src, int sx, int sy, uint op);
-    [DllImport("gdi32.dll", SetLastError = true)] static extern int GetDIBits(nint dc, nint bmp, uint start, uint lines, byte[] bits, ref Info info, uint usage);
-    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
-    [DllImport("gdi32.dll")] static extern bool DeleteDC(nint dc);
-    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] static extern nint SetThreadDpiAwarenessContext(nint context);
-    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
-    [DllImport("user32.dll")] static extern bool GetIconInfo(nint cursor, out IconInfo info);
-    [DllImport("user32.dll")] static extern bool DrawIconEx(nint dc, int x, int y, nint cursor, int width, int height, uint step, nint brush, uint flags);
-    [StructLayout(LayoutKind.Sequential)] struct CursorInfo { public int Size; public uint Flags; public nint Cursor; public int X, Y; }
-    [StructLayout(LayoutKind.Sequential)] struct IconInfo { public int IsIcon, HotspotX, HotspotY; public nint Mask, Color; }
-    [StructLayout(LayoutKind.Sequential)] struct Info { public uint Size; public int Width, Height; public ushort Planes, Bits; public uint Compression, ImageSize; public int X, Y; public uint Used, Important, Color; }
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern nint GetDC(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(nint hwnd, nint dc);
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern nint CreateCompatibleBitmap(nint dc, int w, int h);
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern nint SelectObject(nint dc, nint obj);
+    [DllImport("gdi32.dll")]
+    private static extern uint GetObjectType(nint obj);
+    [DllImport("gdi32.dll")]
+    private static extern nint GetCurrentObject(nint dc, uint type);
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool BitBlt(nint dst, int x, int y, int w, int h, nint src, int sx, int sy, uint op);
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int GetDIBits(nint dc, nint bmp, uint start, uint lines, byte[] bits, ref Info info, uint usage);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint obj);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(nint dc);
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")]
+    private static extern nint SetThreadDpiAwarenessContext(nint context);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")]
+    private static extern bool GetIconInfo(nint cursor, out IconInfo info);
+    [DllImport("user32.dll")]
+    private static extern bool DrawIconEx(nint dc, int x, int y, nint cursor, int width, int height, uint step, nint brush, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorInfo { public int Size; public uint Flags; public nint Cursor; public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IconInfo { public int IsIcon, HotspotX, HotspotY; public nint Mask, Color; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Info { public uint Size; public int Width, Height; public ushort Planes, Bits; public uint Compression, ImageSize; public int X, Y; public uint Used, Important, Color; }
     public int Width { get; }
     public int Height { get; }
-    readonly WindowsInputSession _input;
-    readonly WindowsDisplaySelection? _selection;
-    readonly int _originX,_originY;
+    private readonly WindowsInputSession _input;
+    private readonly WindowsDisplaySelection? _selection;
+    private readonly int _originX,_originY;
     public Desktop(WindowsDisplaySelection? selection=null)
     {
         this._selection=selection;_input=selection is null?new():new(selection);
@@ -47,7 +71,8 @@ public sealed class Desktop : IDisposable
         if(previousDpi==0)throw new IOException("Per-monitor capture DPI context unavailable");
         try{return CapturePhysical(includePointer);}finally{SetThreadDpiAwarenessContext(previousDpi);}
     }
-    byte[] CapturePhysical(bool includePointer)
+
+    private byte[] CapturePhysical(bool includePointer)
     {
         EnsureInteractiveDesktop();
         _selection?.EnsureCurrent();
@@ -84,7 +109,8 @@ public sealed class Desktop : IDisposable
             if (screen != 0) ReleaseDC(0, screen);
         }
     }
-    void DrawPointer(nint memory)
+
+    private void DrawPointer(nint memory)
     {
         var cursor = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
         if (!GetCursorInfo(ref cursor) || cursor.Flags != 1 || cursor.Cursor == 0 ||
@@ -100,14 +126,15 @@ public sealed class Desktop : IDisposable
             if (icon.Color != 0) DeleteObject(icon.Color);
         }
     }
-    static void ValidateHandle(nint value, uint type, string operation)
+
+    private static void ValidateHandle(nint value, uint type, string operation)
     {
         int error = Marshal.GetLastWin32Error();
         if (value == 0 || GetObjectType(value) != type) throw new IOException($"{operation}: invalid GDI handle/type; Win32 {error}");
     }
 
     public void Inject(int code,bool up,int x,int y)=>_input.InjectLegacy(code,up,x,y);
-    public void Inject(RelaxDesk.Core.RemoteInput value)=>_input.Inject(value);
+    public void Inject(RemoteInput value)=>_input.Inject(value);
     public void ReleaseAll(){try{_input.ReleaseAll();}catch(IOException){}}
     public void Dispose()=>_input.Dispose();
 }

@@ -1,7 +1,13 @@
 using System.Security.Principal;
 using RelaxDesk.Core;
 using RelaxDesk.Service;
+using RelaxDesk.Service.Hosting;
+using RelaxDesk.Service.Rdp;
+using RelaxDesk.Service.Setup;
 using RelaxDesk.Session;
+using RelaxDesk.Session.Broker;
+using RelaxDesk.Session.Deployment;
+using RelaxDesk.Session.Rdp;
 
 if(args is ["--version"]){Console.WriteLine(BuildIdentity.Display);return;}
 if (args is ["--dump-sessions"])
